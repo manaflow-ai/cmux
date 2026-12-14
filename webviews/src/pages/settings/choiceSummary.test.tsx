@@ -10,7 +10,7 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { renderPage, rowElement } = await import("./testing");
-const { rowSummary } = await import("./components/SettingRow");
+const { rowSummary } = await import("./rowSummary");
 
 let page: Rendered | null = null;
 afterEach(() => {

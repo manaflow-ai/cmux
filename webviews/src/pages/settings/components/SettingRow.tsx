@@ -15,7 +15,7 @@ import { rowsByKey, type SchemaRow } from "../schema";
 import { managedText, type SettingsStore } from "../store";
 import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
-import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
+import { PHASE1_CONDITIONAL, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
 import { CloudGitHubLoginRowBody } from "./CloudGitHubRows";
 import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, useLocalGitHubAccountName } from "./cloudGitHubSync";
@@ -23,6 +23,7 @@ import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
 import { RowNotes } from "./RowNotes";
+import { rowSummary } from "../rowSummary";
 import { RowNotice } from "./RowNotice";
 
 /**
@@ -53,16 +54,6 @@ function rowMenu(key: string, state: RowState, store: SettingsStore): ContextMen
 /** Editable text, whose right-click keeps WebKit's Cut, Copy and Paste. */
 const TEXT_FIELDS =
   'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, [contenteditable]:not([contenteditable="false"])';
-
-/**
- * The row's one summary line: the set choice's own summary when it has one (it says what that choice
- * does: `sidebar.minimalMode` names the parts of the sidebar it hides), else the row's.
- */
-export function rowSummary(row: SchemaRow, value: unknown, isEnglish = locale() === "en"): string | null {
-  const choice = row.choices?.find((candidate) => candidate.value === value)?.summary;
-  if (choice) return text(choice);
-  return (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
-}
 
 /** One setting: title and its one short summary line on the left, its editor on the right. It
  * renders when its props or its own key's state change, never for another key's change. */
