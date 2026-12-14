@@ -103,7 +103,9 @@ GUARDS: list[Guard] = [
     ("XCStrings structure",
      ["python3", "-I", "scripts/lint-xcstrings.py"], ("*.xcstrings", "scripts/lint-xcstrings.py")),
     ("Localization parity",
-     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}"],
+     # --limit 0: the whole listing, since the gate diffs it against the base's. In the first 40 lines, a change that
+     # translates strings moved other lines into view, and those read as findings it added (cmux#83093, 2026-12-14).
+     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}", "--limit", "0"],
      ("*.xcstrings", "scripts/localization_catalog.py", "scripts/localization-allowed-omissions.json",
       "scripts/localization-plurals.json")),
     ("Workspace Swift package groups",

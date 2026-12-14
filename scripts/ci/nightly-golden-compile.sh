@@ -131,6 +131,25 @@ env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=
     build 2>&1 | tee -a "$log"
 status=${PIPESTATUS[0]}
 set -e
+# The main nightly app builds both slices (ARCHS="arm64 x86_64"); its x86_64 compiles have no other writer to the
+# fleet store, so half of that job's lookups missed. Warm them here, same DerivedData and settings; a failure only
+# costs hits, never the golden's status.
+if [[ "$status" == 0 && "${CMUX_GOLDEN_X86_64:-1}" == 1 ]]; then
+  set +e
+  env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=1 \
+    ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
+    xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \
+      -destination 'generic/platform=macOS' \
+      ${xcode_jobs[@]+"${xcode_jobs[@]}"} \
+      -clonedSourcePackagesDirPath "$source_packages" -packageCachePath "$package_cache" \
+      ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
+      "OTHER_SWIFT_FLAGS=\$(inherited) $CMUX_NIGHTLY_NEXT_SWIFT_DEFINES" \
+      ${cache_settings[@]+"${cache_settings[@]}"} \
+      ${size_opt_args[@]+"${size_opt_args[@]}"} \
+      build 2>&1 | tee -a "$log"
+  echo "golden x86_64 warm: exit ${PIPESTATUS[0]}" | tee -a "$log"
+  set -e
+fi
 # One greppable line for the warm/cold trend: how much of this compile came from the cache.
 hits_line="$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$log" 2>/dev/null | tail -n 1 || true)"
 echo "golden compile cache: ${hits_line:-no cacheable-tasks line (compile cache off)}" | tee -a "$log"

@@ -217,6 +217,12 @@ nightly_phase "host build root (source clone, DerivedData decision)"
 # host/src, so no key of it could replay on another Mac or for another user).
 if [[ -n "${host_root:-}" && "$build_root" != "$PWD" && "$derived_data" == /* ]]; then
   read_compilation_cache_settings "$build_root" "$derived_data"
+elif [[ "$derived_data" != /* ]]; then
+  # A slot that built in its own tree (no host build root on this runner, or the lock was held) keeps DerivedData
+  # inside the checkout, where the prefix map /^repo gave every key /^repo/build-universal while the golden compile
+  # (nightly-golden-compile.sh, DerivedData mapped to /^dd) filed /^dd: a build-nightly-app read the shared
+  # compile cache with 0 hits in 1200 lookups. Map it to /^dd too so the keys agree.
+  read_compilation_cache_settings "" "$PWD/$derived_data"
 fi
 # Every binary artifact (Iroh, Sentry-Dynamic, WebRTC, CCmuxAppFFI) is in this tree's own SourcePackages before the
 # build: one missing or recorded in another tree drops the artifact state and resolves again
