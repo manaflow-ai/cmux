@@ -58,7 +58,7 @@ class SideInstanceStepKeychainTests(parked.SideInstanceParkedLaunchTests):
     def test_a_step_home_without_a_keychain_gets_one(self):
         result = self.side("launch", "probe", "--shown", CMUX_CI_STEP_KEY="step-1")
         self.assertEqual(result.returncode, 0, result.stderr)
-        kc = Path(self.env["HOME"]).resolve() / "Library/Keychains/login.keychain-db"
+        kc = Path(self.env["HOME"]).resolve() / "Library/Keychains/cmux-step.keychain-db"
         self.assertIn(f"the step's own login keychain (its HOME had none): ", result.stdout)
         verbs = [c[0] for c in self.calls()]
         self.assertEqual(verbs, ["default-keychain", "create-keychain", "unlock-keychain", "set-keychain-settings",
