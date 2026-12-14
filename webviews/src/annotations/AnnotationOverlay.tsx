@@ -11,7 +11,7 @@ import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
 import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
-import { Icon } from "../agent-session/acpmux/icons/Icon";
+import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { MAX_ANNOTATION_ATTACHMENTS } from "./attachmentLimits";
 import { unionOf, visibleRects } from "./annotationAnchor";
