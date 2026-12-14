@@ -21,6 +21,11 @@
 #   - puts scripts/ci/api_call_log/gh first on PATH, a shim that logs one line and execs the real gh with the same
 #     argv; the first call on each token also logs that token's hour (GET /rate_limit, which costs no quota);
 #   - puts sitecustomize.py on PYTHONPATH, which wraps http.client to log requests to api.github.com;
+#   - copies fetch_hook.cjs, which wraps fetch and node:https the same way, to $RUNNER_TEMP/api-call-log/js: the
+#     file each workflow's NODE_OPTIONS loader loads into JavaScript action steps after the job's first bash step.
+#     A bash step's own NODE_OPTIONS and BUN_OPTIONS stay as the step had them: every process a step starts
+#     inherits them, and a program that records its environment (cmux's agent hooks persist NODE_OPTIONS for
+#     resume) would record the CI hook as its own (cmux#81676: test_campfire/omp_extension_install);
 #   - defines python3/python in the step's own shell, which give `-I`/`-E` programs (they ignore PYTHONPATH) the
 #     same hook (isolated.py), and curl, which names a request to api.github.com with its X-RateLimit headers (it
 #     adds -D, unless the caller already reads its own headers);
@@ -51,6 +56,12 @@ _api_call_log_setup() {
     # Only where gh is installed: a shim on a machine with no gh would turn `command -v gh` true.
     if command -v gh >/dev/null 2>&1; then export PATH="$dir/bin:$PATH"; fi
     export PYTHONPATH="$dir/py${PYTHONPATH:+:$PYTHONPATH}"
+    # JavaScript action steps: fetch_hook.cjs where the workflows' NODE_OPTIONS loader looks for it, when this copy
+    # carries it (a job that fetched the older file list has none). Never into this step's NODE_OPTIONS or
+    # BUN_OPTIONS: its children inherit those and may record them (see the top of this file).
+    if [ -f "$src/fetch_hook.cjs" ] && mkdir -p "$dir/js" 2>/dev/null; then
+      cp "$src/fetch_hook.cjs" "$dir/js/fetch_hook.cjs" 2>/dev/null || true
+    fi
     export BASH_ENV="$dir/env.sh"
     return 0
   fi
@@ -58,6 +69,24 @@ _api_call_log_setup() {
 }
 # xtrace off while this runs (a `bash -x` step would trace these lines); the group's own trace goes nowhere.
 { case $- in *x*) _api_call_log_x=1 ;; *) _api_call_log_x="" ;; esac; set +x; } 2>/dev/null
+# Each workflow's NODE_OPTIONS loads the gh-call hook into JavaScript action steps, which BASH_ENV never reaches.
+# A bash step drops that loader here, so its own node runs see the NODE_OPTIONS they had without it (a test that
+# records its environment read it as its own: cmux#81676).
+# Only the loader's own word goes (it has no spaces): the rest of NODE_OPTIONS is not split or rejoined, so a quoted value
+# with spaces keeps its bytes. It sits wherever it sits: alone, first, last, or after an option a step added.
+_api_call_log_loader="--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;"
+case " ${NODE_OPTIONS:-} " in
+  *" $_api_call_log_loader"*)
+    _api_call_log_n=" $NODE_OPTIONS "
+    _api_call_log_rest=${_api_call_log_n#*" $_api_call_log_loader"}
+    _api_call_log_n="${_api_call_log_n%%" $_api_call_log_loader"*} ${_api_call_log_rest#* }"
+    _api_call_log_n=${_api_call_log_n# }
+    _api_call_log_n=${_api_call_log_n% }
+    if [ -n "$_api_call_log_n" ]; then export NODE_OPTIONS="$_api_call_log_n"; else unset NODE_OPTIONS; fi
+    unset _api_call_log_n _api_call_log_rest
+    ;;
+esac
+unset _api_call_log_loader
 # The step shell's own stderr, read before the call below redirects it (readlink runs in a subshell).
 _api_call_log_fd2=$(readlink "/proc/$$/fd/2" 2>/dev/null) || _api_call_log_fd2=""
 _api_call_log_flush=""

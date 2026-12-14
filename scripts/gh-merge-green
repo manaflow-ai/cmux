@@ -1830,8 +1830,8 @@ merged_tree_checks() {
 merged_tree_gate
 review_receipt_gate final
 if [ "$dry_run" -eq 1 ]; then
-  printf 'dry-run: every gate passes for %s at %s; would run: gh pr merge %s --repo %s --match-head-commit %s%s\n' \
-    "$ref" "$sha" "$num" "$repo" "$sha" "$(printf ' %q' "$@")"
+  printf 'dry-run: every gate passes for %s at %s; would run: cmux-gh land %s#%s --sha %s\n' \
+    "$ref" "$sha" "$repo" "$num" "$sha"
   [ -z "$trust_fork_head" ] || echo "dry-run: would first comment merge-source-trust for $trust_fork_head" >&2
   [ -z "$override_reason" ] || echo "dry-run: would first comment merge-override: $override_reason" >&2
   outcome='dry-run passed'
@@ -1918,32 +1918,22 @@ if [ -n "$current_state" ] && [ "$current_state" != open ]; then
     'reopen the pull request, then retry'
 fi
 
-rest_merge_method() {
-  local method='' arg
-  while [ "$#" -gt 0 ]; do
-    arg="$1"
-    case "$arg" in
-      --squash|--merge|--rebase)
-        [ -z "$method" ] || return 1
-        method="${arg#--}"
-        ;;
-      --match-head-commit)
-        [ "$#" -ge 2 ] && [ "$2" = "$sha" ] || return 1
-        shift
-        ;;
-      --match-head-commit=*)
-        [ "${arg#*=}" = "$sha" ] || return 1
-        ;;
-      *)
-        return 1
-        ;;
-    esac
-    shift
-  done
-  [ -n "$method" ] || method=squash
-  printf '%s\n' "$method"
-}
-
+# Every merge goes through `cmux-gh land OWNER/REPO#N --sha HEAD`: land_judge (Leo holds, reds, conflicts) plus the
+# controller's row check, pinned to the head every gate above judged; a pinned land merges now or is refused, never
+# queued (Leo, 2026-12-11: "do not queue for those. do not ever queue."). Never GitHub's merge itself: no `gh pr merge`
+# of its own (checked only by the gh shim) and no REST merge PUT (tools/direct_merge_guard.py in cmux-infra refuses
+# both in agent shells). Run through gh() above, so a busy slot or an expired hub wait is asked again. The land picks
+# the repository's merge method: --squash/--merge/--rebase/--delete-branch/--subject/--body are not passed on.
+# GH_MERGE_GREEN_LANDER: tests' stand-in. Detector: tests/test_gh_merge_green.py
+# test_the_merge_goes_only_through_cmux_gh_land_pinned.
+lander=${GH_MERGE_GREEN_LANDER:-$(type -P cmux-gh || true)}
+if [ -z "$lander" ]; then
+  refuse "not merged: $ref: no cmux-gh on this host, and gh-merge-green merges only through cmux-gh land" \
+    "install cmux-gh (or run cmux-gh land $ref --sha $sha on a host that has it)"
+fi
+if [ "$#" -gt 0 ] && [ "$*" != --squash ]; then
+  printf 'note: %s: merge flags (%s) are not passed on: cmux-gh land merges with the repository'"'"'s method\n' "$ref" "$*" >&2
+fi
 merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
 # A land refusal only because the merge lints are still running detached is a wait, not a verdict: cmux-infra#6960 at
 # f050c502 (2026-12-13 11:48Z) refused on "checks still running ... merge lints ... running detached ... for 12 s;
@@ -1993,7 +1983,7 @@ merge_lint_nap() {  # $1: first|last; prints the seconds to sleep, or fails when
   [ "$nap" -le "$left" ] || nap=$left
   printf '%s\n' "${GH_MERGE_GREEN_LINT_NAP_S:-$nap}"
 }
-merge_once() { gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; }
+merge_once() { gh_bin="$lander" gh land "$repo#$num" --sha "$sha" 2>"$merge_error_file"; }
 lint_tries_max=${GH_MERGE_GREEN_LINT_TRIES:-8}
 merge_lint_verdict() {  # prints the verdict file prefix the refusal names on this host (the judge elides it with ...), or nothing
   local prefix
@@ -2037,24 +2027,7 @@ merge_waiting_out_lints() {
   return 1
 }
 if ! merge_waiting_out_lints "$@"; then
-  if graphql_quota_error "$merge_error_file"; then
-    # Handled here: only the REST merge's own rate limit (gh() records it) makes this a rate limit.
-    fallback_answered
-    if ! merge_method=$(rest_merge_method "$@" --match-head-commit "$sha"); then
-      rm -f "$merge_error_file"
-      refuse \
-        "not green: GraphQL merge was rate-limited and REST fallback has unsupported merge flags" \
-        'retry after the GraphQL quota resets, or use only --squash, --merge, or --rebase'
-    fi
-    if ! merge_response=$(gh api --method PUT "repos/$repo/pulls/$num/merge" \
-        -f "sha=$sha" -f "merge_method=$merge_method" 2>"$merge_error_file") || \
-       ! jq -e '.merged == true and (.sha // "") != ""' <<<"$merge_response" >/dev/null 2>&1; then
-      rm -f "$merge_error_file"
-      refuse \
-        "not green: GraphQL merge was rate-limited and REST merge failed for $ref" \
-        'restore GitHub API access, then retry the same exact head'
-    fi
-  else
+  {
     merge_error=$(cat "$merge_error_file")
     rm -f "$merge_error_file"
     # The shim's own lines ("gh-quota: waiting up to 80s for the gh hub ...", "... is chat-only ...", "...: still
@@ -2105,11 +2078,11 @@ if ! merge_waiting_out_lints "$@"; then
       exit 75
     else
       refuse_with_details \
-        "not merged: gh pr merge refused $ref at $sha: ${merge_reason:-no error text}" \
+        "not merged: cmux-gh land refused $ref at $sha: ${merge_reason:-no error text}" \
         "$merge_error" \
-        'repair what gh pr merge names, then retry the exact head'
+        'repair what cmux-gh land names, then retry the exact head'
     fi
-  fi
+  }
 fi
 rm -f "$merge_error_file"
 outcome=merged
