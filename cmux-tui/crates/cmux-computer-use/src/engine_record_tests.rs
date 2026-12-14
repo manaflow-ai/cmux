@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::desktop::fake::FakeDesktop;
+use crate::policy::Mode;
 use crate::record::{mp4, synthetic};
 
 fn ctx_of(session: &str) -> CallContext {
