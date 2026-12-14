@@ -77,6 +77,7 @@ import {
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import { UserBubble } from "./conversation/UserBubble";
 import { ROW_ICON } from "./conversation/messageActionsModel";
+import { sendPromptNow } from "./conversation/pendingSteerModel";
 import { PendingActionsRow, useSentNow } from "./conversation/PendingSteer";
 import { TurnActionsContext } from "./conversation/turnActions";
 import { acpmuxPerf } from "./perf";
@@ -374,13 +375,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const leavingNow = useRef(leaving);
   leavingNow.current = leaving;
-  // acpmux's next snapshot reflects a successful Send now, but the action must vanish right after the queue_edit reply so a second click cannot resend.
-  // Also share PendingSteer's sentNowState store and track in-flight sendNow calls so Stop & send / Steer disables immediately at click time.
-  const [sentNow, setSentNow] = useState<ReadonlySet<string>>(new Set());
-  const sharedSentNow = useSentNow();
-  const [sendingNow, setSendingNow] = useState<ReadonlySet<string>>(new Set());
-  const sendingNowRef = useRef(sendingNow);
-  sendingNowRef.current = sendingNow;
+  const { ids: sentNow, sending: sendingNow } = useSentNow();
   const queueing = useQueueing();
   const [editing, setEditingId] = useState<string>();
   // The open edit as the latest render saw it, for calls settling later.
@@ -657,19 +652,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const stopPress = useRef<() => void>(undefined);
   useEffect(() => () => stopPress.current?.(), []);
   useEffect(() => {
-    setSentNow((current) => {
-      const next = new Set(
-        [...current].filter((id) => {
-          const entry = queue.find((candidate) => candidate.id === id);
-          return entry !== undefined && !entry.next;
-        }),
-      );
-      return next.size === current.size ? current : next;
-    });
-    setSendingNow((current) => {
-      const next = new Set([...current].filter((id) => queue.some((entry) => entry.id === id)));
-      return next.size === current.size ? current : next;
-    });
     setLeaving((current) => {
       const kept = [...current].filter((id) => queue.some((entry) => entry.id === id));
       return kept.length === current.size ? current : new Set(kept);
@@ -838,11 +820,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const note = paused && !pauseSaid;
   const holdsUntil = heldUntil !== undefined && heldUntil > Date.now() && shown.length > 0;
   const willStopTurn = running && !canSteer;
-  const isSentNow = (id: string) => sentNow.has(id) || sharedSentNow.ids.has(id);
   const firstSendable = onChange
     ? shown.find(
         (entry) =>
-          entry.author === undefined && !entry.next && !entry.held && !isSentNow(entry.id) && !sendingNow.has(entry.id),
+          entry.author === undefined &&
+          !entry.next &&
+          !entry.held &&
+          !sentNow.has(entry.id) &&
+          !sendingNow.has(entry.id),
       )
     : undefined;
   const queueActions = useRef<ComposerQueueHandle>({
@@ -971,30 +956,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const sendNow =
     onChange &&
     ((entry: QueuedEntry) => {
-      if (entry.next || isSentNow(entry.id) || sendingNowRef.current.has(entry.id)) return;
-      const nextSending = new Set(sendingNowRef.current);
-      nextSending.add(entry.id);
-      sendingNowRef.current = nextSending;
-      setSendingNow(nextSending);
-      void onChange(entry.id, { op: "steer" })
-        .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
-        .then((ok) => {
-          if (!ok || !mounted.current) return;
-          setSentNow((current) => new Set(current).add(entry.id));
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (!mounted.current) return;
-          setSendingNow((current) => {
-            if (!current.has(entry.id)) return current;
-            const next = new Set(current);
-            next.delete(entry.id);
-            sendingNowRef.current = next;
-            return next;
-          });
-        });
+      if (entry.next) return;
+      void sendPromptNow(entry.id, () =>
+        onChange(entry.id, { op: "steer" }).catch((error: unknown) =>
+          mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" }),
+        ),
+      ).catch(() => undefined);
     });
-  const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !isSentNow(entry.id));
+  const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
   queueActions.current = {
     stopAndSend: () => {
       if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current, document))
@@ -1365,6 +1334,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const actions = (entry: QueuedEntry) => {
     if (theirs(entry)) return null;
     const busy = sendingNow.has(entry.id);
+    const label = busy ? t("steerQueue.state.sending") : sendNowLabel;
     return (
       <span className="acpmux-queued-actions" ref={revealControls}>
         {canSendNow(entry) && (
@@ -1386,13 +1356,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               data-pending-state={busy ? "sending" : "queued"}
               disabled={busy}
               aria-busy={busy || undefined}
-              aria-label={sendNowLabel}
-              aria-keyshortcuts={willStopTurn ? "Meta+Enter" : undefined}
+              aria-label={label}
+              aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
               onClick={() => sendNow?.(entry)}
             >
               <Icon name="composer.steer" size={14} />
-              <span>{sendNowLabel}</span>
-              {willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+              <span>{label}</span>
+              {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
             </button>
           </Tooltip>
         )}
@@ -1434,6 +1404,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const offersSend = mine && canSendNow(entry);
     if (!hasHover && !offersSend) return null;
     const busy = sendingNow.has(entry.id);
+    const label = busy ? t("steerQueue.state.sending") : sendNowLabel;
     return (
       <PendingActionsRow
         copyText={copyText || undefined}
@@ -1487,13 +1458,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 data-pending-state={busy ? "sending" : "queued"}
                 disabled={busy}
                 aria-busy={busy || undefined}
-                aria-label={sendNowLabel}
-                aria-keyshortcuts={willStopTurn ? "Meta+Enter" : undefined}
+                aria-label={label}
+                aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
                 onClick={() => sendNow?.(entry)}
               >
-                {willStopTurn && <Icon name="composer.steer" size={14} />}
-                <span>{sendNowLabel}</span>
-                {willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+                {!busy && willStopTurn && <Icon name="composer.steer" size={14} />}
+                <span>{label}</span>
+                {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
               </button>
             </Tooltip>
           ) : undefined
