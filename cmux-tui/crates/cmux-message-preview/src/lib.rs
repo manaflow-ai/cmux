@@ -98,6 +98,7 @@ impl Default for Words {
 /// One piece of the message, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Piece {
+    /// Text already folded and trimmed by the parser.
     Words(String),
     Table(Table),
 }
@@ -129,16 +130,25 @@ impl MessagePreview {
     /// it has no words, its pictures' count. Empty for a message with nothing
     /// to show.
     pub fn text(&self, words: &Words) -> String {
-        let parts: Vec<String> = self
-            .pieces
-            .iter()
-            .map(|piece| match piece {
-                Piece::Words(w) => w.clone(),
-                Piece::Table(t) if t.columns.is_empty() => words.untitled_table.clone(),
-                Piece::Table(t) => words.table.replace("{}", &t.columns.join(" / ")),
-            })
-            .collect();
-        let line = folded(&parts.join(" "));
+        let mut line = String::new();
+        for piece in &self.pieces {
+            match piece {
+                Piece::Words(w) => {
+                    if !w.is_empty() {
+                        if !line.is_empty() {
+                            line.push(' ');
+                        }
+                        line.push_str(w);
+                    }
+                }
+                Piece::Table(t) if t.columns.is_empty() => {
+                    append_folded(&mut line, &words.untitled_table);
+                }
+                Piece::Table(t) => {
+                    append_folded(&mut line, &words.table.replace("{}", &t.columns.join(" / ")));
+                }
+            }
+        }
         if !line.is_empty() || self.images.is_empty() {
             return line;
         }
@@ -167,7 +177,13 @@ pub fn lines(markdown: &str, words: &Words) -> Vec<String> {
 /// `s` with every run of white space as one space, trimmed.
 pub(crate) fn folded(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut space = false;
+    append_folded(&mut out, s);
+    out
+}
+
+/// Append trimmed, folded text, separated from any existing text by one space.
+fn append_folded(out: &mut String, s: &str) {
+    let mut space = !out.is_empty();
     for ch in s.chars() {
         if ch.is_whitespace() {
             space = !out.is_empty();
@@ -179,7 +195,6 @@ pub(crate) fn folded(s: &str) -> String {
             out.push(ch);
         }
     }
-    out
 }
 
 #[cfg(test)]
