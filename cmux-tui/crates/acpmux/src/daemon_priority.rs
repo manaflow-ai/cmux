@@ -183,7 +183,7 @@ pub fn join_target(
 pub fn cli_join_daemon() -> bool {
     let before = std::env::var_os(JOIN_TRACE_ENV).map(|_| own_cgroup());
     let moved = crate::qos::enabled()
-        && !std::env::var_os(KEEP_CGROUP_ENV).is_some_and(|v| v == "1")
+        && std::env::var_os(KEEP_CGROUP_ENV).is_none_or(|v| v != "1")
         && imp::join_daemon();
     if let (Some(before), Some(trace)) = (before, std::env::var_os(JOIN_TRACE_ENV)) {
         // The kernel's own answer after the write, not ours: `/proc/self/cgroup` again.
