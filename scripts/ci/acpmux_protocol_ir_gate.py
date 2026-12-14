@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = "cmux-tui/crates/acpmux/spec/"
 PROTOCOL_DIR = "cmux-tui/crates/acpmux/src/protocol/"
 # Crates whose types reach the IR: acpmux and its own acpmux-* crates, and cmux-wallpaper (feature "schema").
-SCHEMA_CRATES = re.compile(r"^cmux-tui/crates/(acpmux|acpmux-[a-z0-9-]+|cmux-wallpaper)/src/.+\.rs$")
+SCHEMA_CRATES = re.compile(r"^cmux-tui/crates/(acpmux|acpmux-[a-z0-9-]+|cmux-wallpaper)/src/.+\.rs$", re.DOTALL)
 SCHEMA_TEXT = re.compile(r"\bJsonSchema\b|\bschemars\b")
 ALWAYS = (
     "scripts/ci/acpmux_protocol_ir_gate.py",
@@ -37,9 +37,51 @@ ALWAYS = (
 )
 
 
-def git_show(rev: str, path: str) -> str:
-    proc = subprocess.run(["git", "-C", str(ROOT), "show", f"{rev}:{path}"], capture_output=True, text=True)
-    return proc.stdout if proc.returncode == 0 else ""
+def schema_paths(rev: str, paths: list[str]) -> set[str]:
+    """Only read named blobs. A path can be absent on one side, but a failed read must stop the gate."""
+    hits = set()
+    git = ["git", "-C", str(ROOT)]
+    for start in range(0, len(paths), 128):
+        batch = paths[start:start + 128]
+        listing = subprocess.run([*git, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", *batch],
+                                 capture_output=True, check=True).stdout
+        blobs = []
+        for entry in listing.split(b"\0"):
+            if entry:
+                meta, name = entry.split(b"\t", 1)
+                _, kind, oid = meta.split()
+                if kind == b"blob":
+                    blobs.append((oid, name.decode("utf-8", "surrogateescape")))
+        if not blobs:
+            continue
+        # Use object IDs, not rev:path lines. A filename can itself contain a newline.
+        data = subprocess.run([*git, "cat-file", "--batch"], input=b"".join(oid + b"\n" for oid, _ in blobs),
+                              capture_output=True, check=True).stdout
+        pos = 0
+        for oid, path in blobs:
+            end = data.index(b"\n", pos)
+            header = data[pos:end].split()
+            if len(header) != 3 or header[:2] != [oid, b"blob"]:
+                raise ValueError(f"cannot read {rev}:{path}")
+            pos = end + 1
+            end = pos + int(header[2])
+            if data[end:end + 1] != b"\n":
+                raise ValueError(f"short read for {rev}:{path}")
+            if SCHEMA_TEXT.search(data[pos:end].decode("utf-8")):
+                hits.add(path)
+            pos = end + 1
+    return hits
+
+
+def changed_ir_inputs(paths: list[str], base: str) -> list[str]:
+    candidates = list(dict.fromkeys(p for p in paths if SCHEMA_CRATES.match(p) and not unconditional(p)))
+    hits = schema_paths("HEAD", candidates)
+    hits.update(schema_paths(base, [p for p in candidates if p not in hits]))
+    return [p for p in paths if unconditional(p) or p in hits]
+
+
+def unconditional(path: str) -> bool:
+    return path in ALWAYS or path.startswith((SPEC, PROTOCOL_DIR))
 
 
 def ir_inputs(paths: list[str], read_head, read_base) -> list[str]:
@@ -47,7 +89,7 @@ def ir_inputs(paths: list[str], read_head, read_base) -> list[str]:
     schema (a deleted or a newly schema-free file changes the IR as much as an added one)."""
     hits = []
     for path in paths:
-        if path in ALWAYS or path.startswith(SPEC) or path.startswith(PROTOCOL_DIR):
+        if unconditional(path):
             hits.append(path)
         elif SCHEMA_CRATES.match(path) and (SCHEMA_TEXT.search(read_head(path)) or SCHEMA_TEXT.search(read_base(path))):
             hits.append(path)
@@ -63,10 +105,10 @@ def main(argv: list[str]) -> int:
     if args.changed:
         paths = [line.strip() for line in Path(args.changed).read_text().splitlines() if line.strip()]
     else:
-        out = subprocess.run(["git", "-C", str(ROOT), "diff", "--no-renames", "--name-only", args.base, "HEAD"],
-                             capture_output=True, text=True, check=True).stdout
-        paths = [line for line in out.splitlines() if line]
-    hits = ir_inputs(paths, lambda p: git_show("HEAD", p), lambda p: git_show(args.base, p))
+        out = subprocess.run(["git", "-C", str(ROOT), "diff", "--no-renames", "--name-only", "-z", args.base, "HEAD", "--"],
+                             capture_output=True, check=True).stdout
+        paths = [p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p]
+    hits = changed_ir_inputs(paths, args.base)
     if not hits:
         print("acpmux protocol IR: no IR input changed (no schema type, protocol module or spec file); nothing to build")
         return 1 if args.list else 0
