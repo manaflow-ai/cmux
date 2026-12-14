@@ -39,6 +39,10 @@ impl Hub {
                 if crate::byo_endpoint::Kind::of_env(&p.env).is_some() {
                     o.insert("endpoint".into(), json!(true));
                 }
+                // Particle's inference: the app lists it only while Particle's release gate is open.
+                if crate::byo_endpoint::is_particle(name, p) {
+                    o.insert("particle".into(), json!(true));
+                }
                 // What a remote device (a phone) may start with it: the modes
                 // a session it starts runs in, the start mode first, or why
                 // not (`web_modes::remote_start`, the remote guard's rules).
