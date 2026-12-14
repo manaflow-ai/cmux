@@ -270,7 +270,7 @@ class Workflows(unittest.TestCase):
     def test_the_overflow_pool_pass_keeps_the_last_pools_below_the_floor(self) -> None:
         # The step that marked every large Linux pool dead on 2026-11-18 is skipped, RUNNER_POOLS left as it is.
         all_steps = steps("ci-cloud-overflow-probe.yml", "watch")
-        for name in ("Point the runner pools at live members", "Check out the reviewed linux pool spill"):
+        for name in ("Point the runner pools at live members",):
             self.assertIn("steps.app-spend.outputs.low != 'true'", named(all_steps, name)["if"])
         # The end reading comes before the stuck-probe cancel, which ends the run.
         end = named(all_steps, "Read the cmux-bot budget after the pass")

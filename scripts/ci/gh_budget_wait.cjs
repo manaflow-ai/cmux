@@ -259,7 +259,9 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
         if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: error && error.status, headers: (error && error.response && error.response.headers) || {}, tok, options }));
         const kind = classify(error);
         if (kind === 'rate') emit(() => refusedLine({ env, method: options.method, url: options.url, error, tok, options }));
-        if (!kind) throw error;
+        // The promotion queue probe has a shared deadline. Its outer hook
+        // owns retries and preserves the signal when forwarding to a spare.
+        if (!kind || (options.method === 'GET' && options.request?.skipQuotaWait === true)) throw error;
         let want;
         let note;
         if (kind === 'rate' && !spareTried) {
