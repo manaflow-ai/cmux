@@ -104,6 +104,14 @@ impl PreviewSource for PollingPreview {
     fn stream(&self, windows: &[String], long_side: u32, fps: u32, generation: u64) {
         {
             let mut wanted = self.shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+            // Hub changes publish stream requests after releasing the hub's
+            // mutex, so concurrent callers can arrive out of generation order.
+            // Compare serial numbers modulo u64, as the hub wraps its counter.
+            // Reject an older (or half-range ambiguous) request before it can
+            // replace a newer window set, including an empty stop request.
+            if generation.wrapping_sub(wanted.generation) >= (1_u64 << 63) {
+                return;
+            }
             *wanted = Wanted { windows: windows.to_vec(), long_side, fps, generation };
         }
         self.shared.changed.notify_all();
