@@ -42,8 +42,8 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
   const CASES: Case[] = [
     {
       name: "queued prompt",
-      entry: "agent-pane.composer",
-      variant: "queued",
+      entry: "agent-pane.queue-system-notes",
+      variant: "band",
       row: ".acpmux-queued[data-reveal-host]",
       text: ".acpmux-queued-clamp",
       controls: ".acpmux-queued-actions",
@@ -105,19 +105,11 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
         controls: box(strip),
         opacity: Number(getComputedStyle(strip).opacity),
         cover: parseFloat(getComputedStyle(words).getPropertyValue("--ui-reveal-cover")) || 0,
-        cut: words.scrollWidth > words.clientWidth + 1,
-        diag: {
-          rows: document.querySelectorAll(row).length,
-          host: box(host),
-          kids: [...words.querySelectorAll("*")].map((el) => ({
-            cls: el.className,
-            ...box(el),
-            sw: el.scrollWidth,
-            cw: el.clientWidth,
-            text: (el.textContent ?? "").slice(0, 40),
-          })),
-          strip: box(strip),
-        },
+        // The words or a box in them is cut: the line's ellipsis may sit on its name chip or its
+        // reason (SubagentDoneLine.tsx cuts the reason first, then the chip), not on the words' box.
+        cut: [words, ...words.querySelectorAll("*")].some(
+          (el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1,
+        ),
       };
     }, c);
 
@@ -146,12 +138,14 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
               c,
             );
             const rest = await measure(page, c);
-            console.log(`DIAG ${c.name} ${width}: ${JSON.stringify(rest)}`);
             // Long fixture words: cut at this width, so they meet the controls' place.
             if (c.flows) expect(rest.cut).toBe(true);
             // No room kept: the words' box runs past where the controls start (a kept column or
             // margin ends it at or before them), and nothing covers them at rest.
-            expect(rest.text.right).toBeGreaterThan(rest.controls.left + 4);
+            // A line whose words fit draws whole and shrinks to them (the row is a data-reveal-overlap
+            // host, ui/motion/motion.css): no room kept for the controls can cut it, so only a cut
+            // line must run under them.
+            if (rest.cut) expect(rest.text.right).toBeGreaterThan(rest.controls.left + 4);
             expect(rest.cover).toBe(0);
 
             await page.locator(c.row).first().hover();
