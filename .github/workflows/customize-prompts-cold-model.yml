@@ -63,6 +63,7 @@ jobs:
             scripts/ci/gh_budget_wait.cjs
             /.gitmodules
             .github/actions/ci-infra-lay
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay

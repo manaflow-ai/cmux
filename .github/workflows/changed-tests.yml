@@ -106,6 +106,7 @@ jobs:
           fetch-depth: 2
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /.github/workflows/
             /ci/
             /scripts/ci/
@@ -148,7 +149,14 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
-        run: python3 tests/test_ci_changed_tests_full_tree.py
+        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router
+        # (scripts/ci/detect_ci_change_areas.py _tree_is_complete) read this tree as narrow, narrowed it to
+        # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
+        # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
+        # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
+        run: |
+          git sparse-checkout disable
+          python3 tests/test_ci_changed_tests_full_tree.py
 
       # Every attempt lays ci-infra/stable (or CI_INFRA_PIN) here, the same source the land gates test against: the
       # checkout's tests come back to the commit's bytes, then the current copies are laid, less any the commit holds

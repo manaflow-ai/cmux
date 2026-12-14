@@ -42,7 +42,7 @@ fn picks_instructions_then_dirty_newest_first_then_the_newest() {
     );
     // Every file once, all of them under the caps.
     assert_eq!(picked.len(), 10);
-    let unique: std::collections::HashSet<_> = picked.iter().collect();
+    let unique: HashSet<_> = picked.iter().collect();
     assert_eq!(unique.len(), picked.len());
 }
 
@@ -130,7 +130,7 @@ fn dirty_lists_changed_and_untracked_files_relative_to_the_folder() {
 fn picking_from_a_large_folder() {
     let items = (0..300_000).map(|n| file(&format!("d{}/f{n}.rs", n % 3000), 100, n)).collect();
     let listed = manifest(items);
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let picked = pick(&listed, &["d1/f1.rs".to_owned()]);
     eprintln!("hot-pick: 300000 files in {} us", started.elapsed().as_micros());
     assert_eq!(picked.len(), MAX_FILES);

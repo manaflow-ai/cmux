@@ -95,6 +95,108 @@ mod write_budget_tests {
         // A 4 GB checkpoint is held to the hour.
         assert_eq!(gap_for_bytes(4_000_000_000, floor), Duration::from_secs(3600));
     }
+
+    #[test]
+    fn work_fold_prunes_answered_requests_in_live_fold_and_legacy_checkpoints() {
+        use super::super::journal::WorkFold;
+        use super::{FoldInputs, Folds};
+        use crate::store::{EventRecord, RecordHead};
+        let inputs = FoldInputs {
+            own: None,
+            roots: Vec::new(),
+            remote_claude: false,
+            sandbox_profile: "p".into(),
+            env_policy: "e".into(),
+        };
+        let mut folds = Folds::new(&inputs);
+        let step_rec = |folds: &mut Folds, rec: EventRecord| {
+            let head = RecordHead::parsed(&rec);
+            folds.step(&head, "inc1", &inputs, super::super::journal::open_work_reads, 0);
+        };
+        step_rec(
+            &mut folds,
+            EventRecord {
+                seq: 1,
+                at: 1,
+                dir: "mux".into(),
+                kind: "host_started".into(),
+                msg: serde_json::json!({"incarnation": "inc1"}),
+                host_seq: Some(1),
+            },
+        );
+        let payload = "x".repeat(1024);
+        let n = 1_000u64;
+        for i in 0..n {
+            let id = format!("tg-{i}");
+            step_rec(
+                &mut folds,
+                EventRecord {
+                    seq: 2 + i * 2,
+                    at: 2 + i * 2,
+                    dir: "in".into(),
+                    kind: "_acpmux/claude/tool_gate".into(),
+                    msg: serde_json::json!({"id": id, "method": "_acpmux/claude/tool_gate", "params": {"toolCall": payload}}),
+                    host_seq: Some(2 + i * 2),
+                },
+            );
+            step_rec(
+                &mut folds,
+                EventRecord {
+                    seq: 3 + i * 2,
+                    at: 3 + i * 2,
+                    dir: "out".into(),
+                    kind: "response".into(),
+                    msg: serde_json::json!({"id": id, "result": {"decision": "allow"}}),
+                    host_seq: Some(3 + i * 2),
+                },
+            );
+        }
+        // Leave one open request at the end.
+        step_rec(
+            &mut folds,
+            EventRecord {
+                seq: 2 + n * 2,
+                at: 2 + n * 2,
+                dir: "in".into(),
+                kind: "_acpmux/claude/tool_gate".into(),
+                msg: serde_json::json!({"id": "open-1", "method": "_acpmux/claude/tool_gate", "params": {"toolCall": payload}}),
+                host_seq: Some(2 + n * 2),
+            },
+        );
+        let serialized = serde_json::to_vec(&folds.work).unwrap();
+        let raw_json: serde_json::Value = serde_json::from_slice(&serialized).unwrap();
+        assert_eq!(raw_json["requests"].as_array().unwrap().len(), 1);
+        assert_eq!(raw_json["requests"][0][0], "open-1");
+        // Without pruning, 1000 x 1 KB requests would exceed 1 MB; pruned is ~15 KB.
+        assert!(
+            serialized.len() < 64 * 1024,
+            "pruned WorkFold should stay small, got {} bytes",
+            serialized.len()
+        );
+        // Simulate a legacy checkpoint on disk whose `requests` still holds all answered payloads.
+        let mut legacy = raw_json.clone();
+        let reqs = legacy["requests"].as_array_mut().unwrap();
+        for i in 0..n {
+            reqs.push(serde_json::json!([format!("tg-{i}"), "_acpmux/claude/tool_gate", {"toolCall": payload}, i]));
+        }
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+        let mut loaded: WorkFold = serde_json::from_slice(&legacy_bytes).unwrap();
+        loaded.prune_answered();
+        let after_bytes = serde_json::to_vec(&loaded).unwrap();
+        assert!(
+            after_bytes.len() * 10 < legacy_bytes.len(),
+            "legacy prune should cut >90%: before={} after={}",
+            legacy_bytes.len(),
+            after_bytes.len()
+        );
+        eprintln!(
+            "BENCH work_fold_checkpoint requests={} legacy_bytes={} pruned_bytes={} reduction_pct={:.1}",
+            n,
+            legacy_bytes.len(),
+            after_bytes.len(),
+            (1.0 - after_bytes.len() as f64 / legacy_bytes.len() as f64) * 100.0
+        );
+    }
 }
 
 /// The incarnation of no host: the folds it gives are those of any incarnation not started yet.
@@ -253,6 +355,10 @@ impl Hub {
         let bytes = self.store.adoption_checkpoint(&session.id)?;
         let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
         drop(bytes);
+        point.folds.work.prune_answered();
+        if let Some(unstarted) = point.unstarted.as_mut() {
+            unstarted.work.prune_answered();
+        }
         let same = point.unstarted_same;
         if same {
             point.unstarted = Some(point.folds.clone());

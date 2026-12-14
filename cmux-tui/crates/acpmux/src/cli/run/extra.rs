@@ -1860,7 +1860,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     let peers = client.request("_acpmux/peers", json!({})).await?;
                     let list =
                         peers.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
-                    let (name, host, port) = crate::host_enroll::pick_target(&list, &target);
+                    // The port the stored peer names is not asked of the daemon: the daemon
+                    // step reports the one it listens on, and the peer step repoints a peer
+                    // still naming an old one.
+                    let (name, host, _) = crate::host_enroll::pick_target(&list, &target);
                     if !json_out
                         && let Some(note) = crate::host_enroll::hub_route_note(&list, &name)
                     {
@@ -1869,7 +1872,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     let plan = crate::host_enroll::Plan {
                         name,
                         host,
-                        port,
+                        port: None,
                         harnesses,
                         remote_binary,
                         reverse,

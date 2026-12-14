@@ -174,6 +174,16 @@ type ConfigOptions = NonNullable<NonNullable<AcpmuxSnapshot["summary"]>["configO
 
 const providerHarnesses: CatalogHarness[] = [
   {
+    id: "muse",
+    // l10n-allow: a product's name
+    name: "Muse Code",
+    brand: "meta",
+    families: ["muse", "muse-code"],
+    modelSource: "probe",
+    docsUrl: "https://dev.meta.ai/docs/muse-code",
+    models: [],
+  },
+  {
     id: "grok",
     // l10n-allow: a product's name
     name: "Grok Build",
@@ -188,9 +198,19 @@ const providerHarnesses: CatalogHarness[] = [
     ],
   },
   {
+    id: "github-copilot-cli",
+    // l10n-allow: product name
+    name: "GitHub Copilot CLI",
+    brand: "copilot",
+    families: ["github-copilot-cli", "copilot"],
+    modelSource: "probe",
+    docsUrl: "https://docs.github.com/copilot/how-tos/copilot-cli/install-copilot-cli",
+    models: [],
+  },
+  {
     id: "github-copilot",
     // l10n-allow: a product's name
-    name: "GitHub Copilot",
+    name: "GitHub Copilot (OpenCode)",
     brand: "opencode",
     families: ["github-copilot"],
     modelSource: "catalog",
@@ -216,6 +236,13 @@ const providerHarnesses: CatalogHarness[] = [
 
 function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
   const byId = new Map(harnesses.map((harness) => [harness.id, harness]));
+  // The network feed can predate a newly supported CLI (for example Kiro).
+  // Preserve its install row without reviving models removed by the feed.
+  for (const bundled of (bundledCatalog as ModelCatalog).harnesses) {
+    if (bundled.modelSource === "probe" && !bundled.models.length && !byId.has(bundled.id)) {
+      byId.set(bundled.id, bundled);
+    }
+  }
   for (const fallback of providerHarnesses) {
     const harness = byId.get(fallback.id);
     if (!harness) byId.set(fallback.id, fallback);
@@ -227,6 +254,9 @@ function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
         models: fallback.models,
       });
   }
+  const provider = byId.get("github-copilot");
+  if (provider?.name === "GitHub Copilot" && provider.brand === "opencode")
+    byId.set(provider.id, { ...provider, name: "GitHub Copilot (OpenCode)" });
   return [...byId.values()];
 }
 
