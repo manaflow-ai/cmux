@@ -385,6 +385,11 @@ pub struct Session {
     /// The turn id whose forced cancellation was already published. A second
     /// Stop for the same turn must not publish another forced answer.
     pub(super) cancel_forced_turn: StdMutex<Option<String>>,
+    /// The turn a stall ends and how long its model was silent, recorded before its agent gets
+    /// the cancel (`stalled_turn.rs`): the agent's own `cancelled` answer to that cancel can end
+    /// the turn before the stall's forced answer does, and is then still the stall's end
+    /// (`turns/finish.rs`).
+    pub(super) stalled_cut: StdMutex<Option<(String, u64)>>,
     /// The turn whose own prompt is not handed to its agent yet, and whether a Stop fenced it
     /// meanwhile (`cancel.rs`). A fenced prompt is never written (`steer_end.rs`), so its Stop
     /// sends the agent no `session/cancel`: with no prompt of the turn to stop, a harness could
