@@ -183,7 +183,8 @@ def parse_codex_stream(lines: list[str], times: list[float] | None = None) -> Tr
             tr.tool_calls.append({"name": f"{item.get('server', '')}.{item.get('tool', '')}",
                                   "args": item.get("arguments") or {},
                                   "result_text": (text or json.dumps(item.get("error") or ""))[:4000],
-                                  "is_error": bool(item.get("error")) or item.get("status") == "failed" or bool(result.get("isError"))})
+                                  "is_error": bool(item.get("error")) or item.get("status") == "failed" or bool(result.get("isError")),
+                                  **metrics.result_fields(text)})
         elif kind == "item.completed" and item.get("type") == "agent_message":
             tr.final_text = item.get("text", "")
             tr.turns += 1
