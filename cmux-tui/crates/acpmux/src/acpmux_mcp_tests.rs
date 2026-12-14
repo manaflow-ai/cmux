@@ -703,7 +703,8 @@ async fn far_work_info_and_batch_aliases_read_each_source_once() {
     let info = call(&client, &tool("info", json!({"name":"far/lane"}))).await;
     assert_eq!(info["structuredContent"]["lastSeq"], 42, "{info}");
     let targets = [target(0, "far/lane", "far/lane"), target(1, "far/lane", "far/lane")];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert!(aliases.iter().all(|names| names.iter().any(|n| n == "far/abc")), "{aliases:?}");
     server.await.unwrap();
 }
@@ -724,7 +725,8 @@ async fn one_session_by_name_and_by_id_is_one_chain() {
         by_tag,
         target(4, "nobody", "nobody"),
     ];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert!(aliases[0].contains(&a), "{aliases:?}");
     assert_eq!(send::same_session(&aliases), vec![vec![0, 1, 3], vec![2], vec![4]]);
 }
@@ -743,14 +745,16 @@ async fn an_unresolved_peer_session_stays_in_one_chain_with_its_tag_target() {
     let mut other = target(2, "down-host/lane-q", "down-host/lane-q");
     other.tag = Some("area=x".to_owned());
     let targets = [target(0, p, p), tagged, other, target(3, "here", "here")];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert_eq!(send::same_session(&aliases), vec![vec![0, 1, 2], vec![3]], "{aliases:?}");
     // A healthy batch's tag targets on one host stay side by side.
     let mut q = target(0, "down-host/lane-q", "down-host/id-q");
     q.tag = Some("t".to_owned());
     let mut p = target(1, "down-host/lane-p", "down-host/id-p");
     p.tag = Some("t".to_owned());
-    let aliases = send::aliases(&client, &[q, p]).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &[q, p], deadline).await;
     assert_eq!(send::same_session(&aliases), vec![vec![0], vec![1]], "{aliases:?}");
 }
 
@@ -770,7 +774,8 @@ async fn different_sessions_on_one_host_are_different_chains() {
         target(4, "host-b/dep-land", "host-b/dep-land"),
         target(5, "fleet-repair", "fleet-repair"),
     ];
-    let aliases = send::aliases(&client, &targets).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let aliases = send::aliases(&client, &targets, deadline).await;
     assert_eq!(
         send::same_session(&aliases),
         vec![vec![0], vec![1], vec![2, 4], vec![3, 5]],
