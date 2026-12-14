@@ -1879,8 +1879,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         noteMotion("jump", detail: String(format: "toTop=%d animated=%d from=%.2f bottom=%.2f by ", toTop ? 1 : 0, animated ? 1 : 0,
                                           scrollView.contentOffset.y, bottomOffset.y) + ChatMotionLog.callers())
         #endif
-        // A jump ends the reader's own drag and fling first, before its layout pass.
-        scrollView.haltScrollMomentum()
+        // A top jump ends the reader's own drag and fling before its layout pass. The bottom jump
+        // stops its own motion at its entry point so that every bottom-jump caller has this guard.
+        if toTop { scrollView.haltScrollMomentum() }
         endFoldHold(force: true)
         guard !toTop else {
             stopChase()
@@ -2404,6 +2405,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Now the jump is the follow's own chase (`ChatFollowChase.Mode.jump`) from where the reader is:
     /// laid out there first, then written each frame toward the newest row as it is that frame.
     private func jumpToBottom(animated: Bool) {
+        // A direct bottom jump must not inherit a finger flick's deceleration into its chase.
+        scrollView.haltScrollMomentum()
         stopChase()
         // Newer turns on disk: the list becomes the chat's newest turns first (nothing is read back).
         list.showNewest()

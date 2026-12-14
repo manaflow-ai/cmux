@@ -32,6 +32,20 @@ import UIKit
         #expect(view.stops == [CGPoint(x: 0, y: 400)])
     }
 
+    @Test func aBottomTargetCanMoveOnlyAfterMomentumStops() {
+        let view = MovingScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        view.contentSize = CGSize(width: 100, height: 1_000)
+        view.contentOffset = CGPoint(x: 0, y: 400)
+        view.fakeDecelerating = true
+
+        #expect(view.haltScrollMomentum())
+        view.fakeDecelerating = false
+        view.setContentOffset(CGPoint(x: 0, y: 900), animated: true)
+
+        #expect(view.stops == [CGPoint(x: 0, y: 400)])
+        #expect(view.contentOffset == CGPoint(x: 0, y: 900))
+    }
+
     @Test func aDragIsCancelledAndItsRecognizerStaysOn() {
         let view = MovingScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         view.fakeTracking = true
