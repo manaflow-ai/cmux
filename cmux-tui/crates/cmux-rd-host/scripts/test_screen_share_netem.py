@@ -211,6 +211,35 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         ])
         self.assertEqual(netem.drop_gate(records[:2], 5_000), [])
 
+    def test_stage_join_indexes_input_history_once(self):
+        class CountedRecord(dict):
+            reads = 0
+
+            def __getitem__(self, key):
+                if key == "recv_us":
+                    CountedRecord.reads += 1
+                return super().__getitem__(key)
+
+        log = [CountedRecord(recv_us=i, inject_us=i + 250) for i in range(1, 2049)]
+        samples = [{"sent_ns": i * 1000, "decoded_ns": i * 1000 + 1_000_000}
+                   for i in range(2048, 1920, -1)]
+        rows = netem.stage_samples(samples, log)
+        self.assertEqual(rows, [{"total": 1.0, "up": 0.0, "inject": 0.25}] * len(samples))
+        self.assertLessEqual(CountedRecord.reads, 3 * len(log) + 3 * len(samples))
+
+    def test_stage_join_preserves_first_match_and_sample_order(self):
+        log = [{"recv_us": 2000, "inject_us": 2300},
+               {"recv_us": 1000, "inject_us": 1100},
+               {"recv_us": 1000, "inject_us": 1200}]
+        samples = [{"sent_ns": i, "decoded_ns": i + 1_000_000}
+                   for i in (1_500_000, 1_000_000, 2_001_000, 999_000)]
+        self.assertEqual(netem.stage_samples(samples, log), [
+            {"total": 1.0, "up": 0.5, "inject": 0.3},
+            {"total": 1.0, "up": 0.0, "inject": 0.1},
+            {"total": 1.0},
+            {"total": 1.0, "up": 0.001, "inject": 0.1},
+        ])
+
     def test_stage_join_splits_a_key_press_on_one_clock(self):
         # Viewer ns and host µs on one CLOCK_MONOTONIC: key sent at 1000 µs.
         sample = {"sent_ns": 1_000_000, "capture_us": 3_000, "complete_ns": 9_000_000,
