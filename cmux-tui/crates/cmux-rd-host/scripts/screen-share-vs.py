@@ -655,6 +655,18 @@ def nsrect(text):
     return tuple(float(n) for n in nums) if len(nums) == 4 else None
 
 
+def listed_brief(devices, first=3):
+    """What a hub's device list DEVICES holds, bounded: its count, how many are online, and the
+    online ones first (an account keeps every registration, so the full list runs to thousands)."""
+    rows = [d for d in devices if isinstance(d, dict)]
+    online = [d for d in rows if d.get("online")]
+    shown = [f"{d.get('id')} {d.get('name')!r}" for d in (online or rows)[:first]]
+    more = len(online or rows) - len(shown)
+    which = "online" if online else "listed"
+    return (f"it lists {len(rows)} devices, {len(online)} online; {which}: {', '.join(shown) or 'none'}"
+            + (f" and {more} more" if more > 0 else ""))
+
+
 def share_blocker(host_row, viewer_row, device):
     """Why the app viewer cannot view hub device DEVICE yet, or None once it can. The host app's
     hub row HOST_ROW must not say sharing is off (a row without `sharing` is not read), and the
@@ -669,8 +681,7 @@ def share_blocker(host_row, viewer_row, device):
     devices = (viewer_row if isinstance(viewer_row, dict) else {}).get("devices") or []
     row = next((d for d in devices if isinstance(d, dict) and d.get("id") == device), None)
     if row is None:
-        listed = sorted(str(d.get("id")) for d in devices if isinstance(d, dict))
-        return f"the viewer's hub does not list the host device {device} (it lists {listed})"
+        return f"the viewer's hub does not list the host device {device} ({listed_brief(devices)})"
     if not row.get("online"):
         return f"the viewer's hub lists the host device {device} offline"
     if not row.get("shared"):
@@ -2025,6 +2036,17 @@ def vnc_url(user, password, host):
     return f"vnc://{quote(user, safe='')}:{quote(password, safe='')}@{host}"
 
 
+def clip(text, limit=400):
+    """TEXT cut to LIMIT chars keeping its head, where an error names its cause, and a short tail.
+    `repr(e)[-400:]` kept only the tail: a long error lost what it was about (run 49225727267 kept a
+    list of device ids and dropped "the viewer's hub does not list the host device")."""
+    text = text if isinstance(text, str) else str(text)
+    if len(text) <= limit:
+        return text
+    tail = limit // 4
+    return f"{text[:limit - tail - 5]} ... {text[-tail:]}"
+
+
 def redact_vnc(text):
     """TEXT with any vnc:// URL's password replaced: never log or print it."""
     return re.sub(r"(vnc://[^:/@\s]*:)[^@\s]*@", r"\1***@", text or "")
@@ -2141,7 +2163,7 @@ def cmd_apple(args):
             loc = locate_marker(state, args.locate, args.locate_wait, "the Screen Sharing window")
             out.update(loc)
     except Exception as e:  # noqa: BLE001 - one JSON line either way
-        out["error"] = redact_vnc(repr(e))[-400:]
+        out["error"] = clip(redact_vnc(repr(e)))
         if opened:
             # Quit what this run started (by process list, not the window it never found); the
             # caller then has nothing left to close.
@@ -4072,7 +4094,7 @@ class Orchestrator:
                                    {"null": led.get("error") or "the app logged no stage ledger"})
                 rec["app_ledger_lines"] = led.get("lines")
         except Exception as e:  # noqa: BLE001
-            rec.update({"ok": False, "error": repr(e)[-400:]})
+            rec.update({"ok": False, "error": clip(repr(e))})
             if app_mode:
                 rec["evidence"] = self.app_failure_evidence(started)
             if self.presented_source is None:
@@ -4175,7 +4197,7 @@ class Orchestrator:
             rec.update({k: rep.get(k) for k in ("p50_ms", "p95_ms", "n", "method", "error")
                         if rep.get(k) is not None})
         except Exception as e:  # noqa: BLE001
-            rec.update({"ok": False, "error": repr(e)[-400:]})
+            rec.update({"ok": False, "error": clip(repr(e))})
         finally:
             try:
                 self.rig({"cmd": "stop"})  # the marker this leg started
@@ -4210,7 +4232,7 @@ class Orchestrator:
                     rec.update(rep)
                     rec["ok"] = "error" not in rep
                 except Exception as e:  # noqa: BLE001
-                    rec.update({"ok": False, "error": repr(e)[-400:]})
+                    rec.update({"ok": False, "error": clip(repr(e))})
                 if n < 1:
                     rec["warmup"] = True
                 self.log(rec)
@@ -4271,7 +4293,7 @@ class Orchestrator:
             self.shape_run("clear")
             self.shaped = False
         except Exception as e:  # noqa: BLE001
-            rec["clear_error"] = repr(e)[-400:] + " (the watchdog clears it after --shape-max-s)"
+            rec["clear_error"] = clip(repr(e)) + " (the watchdog clears it after --shape-max-s)"
         self.log(rec)
 
     def shape_run(self, verb):
@@ -4317,7 +4339,7 @@ class Orchestrator:
             self.log({"clock_end": clock1,
                       "drift_ms": (clock1["offset_ns"] - clock0["offset_ns"]) / 1e6})
         except Exception as e:  # noqa: BLE001 - the drift check never costs the table
-            self.log({"clock_end_error": repr(e)[-400:]})
+            self.log({"clock_end_error": clip(repr(e))})
         self.table(results, clock0, rows)
         return self.budget(stacks, rows, clock0)
 
@@ -4441,7 +4463,7 @@ def cmd_run(args):
             # and its cause instead of only missing its table (a wifi-away leg whose `sudo -n` asked for a password).
             if getattr(args, "out", None):
                 with open(args.out, "a") as out:
-                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": repr(e)[-400:]}) + "\n")
+                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": clip(repr(e))}) + "\n")
     budgets = [b for b in budgets if b]
     if budgets:  # every leg failed: no table, so the failure below is the last line
         print()

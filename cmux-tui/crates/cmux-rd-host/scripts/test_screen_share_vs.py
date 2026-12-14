@@ -1345,6 +1345,25 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("not shared", vs.share_blocker({}, {"devices": [{"id": "H", "online": True}]}, "H"))
         self.assertIn("does not list", vs.share_blocker({}, {}, "H"))
 
+    def test_share_blocker_bounds_the_listed_devices(self):
+        # Run 49225727267: 1378 listed ids filled the error and its tail trim dropped the cause.
+        devices = [{"id": f"old-{i:04d}", "name": "Mac", "online": False} for i in range(1378)]
+        devices.append({"id": "V", "name": "viewer", "online": True, "shared": True})
+        why = vs.share_blocker({}, {"devices": devices}, "H")
+        self.assertTrue(why.startswith("the viewer's hub does not list the host device H"), why)
+        self.assertIn("1379 devices, 1 online", why)
+        self.assertIn("V 'viewer'", why)
+        self.assertNotIn("old-0000", why)
+        self.assertLess(len(why), 300)
+
+    def test_clip_keeps_the_head(self):
+        self.assertEqual(vs.clip("short"), "short")
+        long = "RuntimeError('the cause " + "x" * 2000 + " end')"
+        cut = vs.clip(long)
+        self.assertLessEqual(len(cut), 400)
+        self.assertTrue(cut.startswith("RuntimeError('the cause"))
+        self.assertTrue(cut.endswith(" end')"))
+
     def test_an_incomplete_observe_leaves_total_at_decode(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools)
