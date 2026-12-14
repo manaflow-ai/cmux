@@ -1164,9 +1164,6 @@ public final class LiveCoordinator {
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         wire(session)
         sessions[mac.id] = session
-        #if canImport(CmuxMobileLinkFFI)
-        Task { [weak self] in await self?.relayColdOpen(session) }
-        #endif
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
             // Their state follows this session's link from its first phase change.
             session.terminals = parked.filter { $0.session != nil }

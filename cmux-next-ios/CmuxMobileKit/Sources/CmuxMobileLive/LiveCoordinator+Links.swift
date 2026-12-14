@@ -371,6 +371,12 @@ extension LiveCoordinator {
             return
         }
         guard session.currentLink === link, sessions[macID] === session else { return }
+#if canImport(CmuxMobileLinkFFI)
+        // Pairing writes the Mac's trusted push identity. Start the relay cold open only now;
+        // the session is created before pairing completes, so a launch-time task can otherwise
+        // return with no trust record and never request the cache.
+        await relayColdOpen(session)
+#endif
         // Served: allowed, also by a Mac that predates pairing or a phone without keys.
         if macAccess[macID] != .allowed { macAccess[macID] = .allowed }
         PhoneSurfaceLatency.linkServed(link)  // samples of the feature surfaces are tagged with how this link travels
