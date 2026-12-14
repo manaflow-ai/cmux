@@ -828,7 +828,12 @@ final class RemoteTmuxController {
     /// file/image paths); callers fall back to their normal insertion for empty or
     /// multi-line text, which can't be carried safely on a one-line control command.
     func pasteIntoMirror(surfaceId: UUID, text: String) -> Bool {
-        guard !text.isEmpty, !text.contains(where: { $0 == "\n" || $0 == "\r" }) else { return false }
+        // Inspect unicodeScalars rather than Character: Swift merges CRLF ("\r\n")
+        // into a single Character grapheme cluster that equals neither "\r" nor "\n".
+        guard !text.isEmpty,
+              !text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {
+            return false
+        }
         guard let target = pasteTarget(forSurfaceId: surfaceId) else { return false }
         return target.connection.pastePane(paneId: target.paneId, text: text)
     }
