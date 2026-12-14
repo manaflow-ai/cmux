@@ -7,7 +7,8 @@ module.exports = async ({require, __original_require__, github, octokit, getOcto
 // fail the nightly: run 41153241702's decide died on "API rate limit exceeded for installation".
 // A rate-limited read first goes again on the spare token (another installation's budget), when the
 // job minted one. Otherwise every request waits for the limit's reset (Retry-After, else
-// x-ratelimit-reset) and tries again; any other error is unchanged. The core budget resets hourly, so
+// x-ratelimit-reset) and tries again. Transient HTTP failures on reads have a separate, short retry budget.
+// The core budget resets hourly, so
 // one 65-minute window covers the whole decision: every reset and Retry-After wait of every request
 // comes out of it (run 44849687076 gave up at a 20-minute cap at 01:42Z; the reset was 01:51Z).
 const spareReader = process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : null;
@@ -16,6 +17,7 @@ const spareReader = process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_
 const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
 const deadline = Math.min(Date.now() + 65 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
 if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('request', async (request, options) => {
+  let transientRetries = 0;
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await request(options);
@@ -25,7 +27,18 @@ if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('req
       const message = String((error && error.message) || '');
       const limited = (status === 403 || status === 429) &&
         (headers['x-ratelimit-remaining'] === '0' || headers['retry-after'] !== undefined || /rate limit/i.test(message));
-      if (!limited) throw error;
+      if (!limited) {
+        // Octokit reports a connection timeout as status 500, even without a
+        // response. Retry only reads: never replay a potentially committed write.
+        const method = String(options.method || 'GET').toUpperCase();
+        const delay = [1000, 3000][transientRetries];
+        if (method !== 'GET' || ![408, 500, 502, 503, 504].includes(status) ||
+            delay === undefined || Date.now() + delay >= deadline) throw error;
+        transientRetries += 1;
+        core.warning(`GitHub API transient error (${status}) on GET ${options.url}; retrying in ${delay / 1000} s (${transientRetries}/2)`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
       if (spareReader && String(options.method || 'GET').toUpperCase() === 'GET') {
         try {
           const { headers: { authorization, ...spareHeaders } = {}, request: _hooks, ...route } = options;

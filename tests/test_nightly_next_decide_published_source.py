@@ -85,5 +85,70 @@ class DecidePublishedSourceTests(unittest.TestCase):
         self.assertIn("release marker", output["__warning"])
 
 
+
+RETRY_HARNESS = r"""
+const assert = require('node:assert/strict');
+const decide = require(process.argv[2]);
+const now = 1800000000000;
+Date.now = () => now;
+delete process.env.SPARE_READ_TOKEN;
+process.env.UNSIGNED_RUN = 'invalid'; // Stop after installing the actual request hook.
+process.env.UNSIGNED_ATTEMPT = '';
+async function check(method, status, failures, expectedCalls, expectedWaits, shouldPass, tightDeadline = false) {
+  let wrapped;
+  process.env.JOB_END_EPOCH = String((now + 90000 + (tightDeadline ? 500 : 120000)) / 1000);
+  const github = {hook: {wrap: (name, fn) => { assert.equal(name, 'request'); wrapped = fn; }}};
+  const core = {setFailed: () => {}, warning: () => {}, error: () => {}};
+  await decide({require, github, context: {eventName: 'push'}, core});
+  assert.equal(typeof wrapped, 'function');
+  const waits = [];
+  const originalTimeout = global.setTimeout;
+  global.setTimeout = (fn, ms) => { waits.push(ms); fn(); };
+  let calls = 0;
+  const error = Object.assign(new Error(status === 500 ? 'Connect Timeout Error' : 'HTTP error'), {status});
+  if (status === 429) error.response = {headers: {'retry-after': '1'}};
+  const request = async () => {
+    calls += 1;
+    if (calls <= failures) throw error;
+    return {data: 'exact response'};
+  };
+  try {
+    if (shouldPass) {
+      assert.deepEqual(await wrapped(request, {method, url: '/fixture'}), {data: 'exact response'});
+    } else {
+      await assert.rejects(wrapped(request, {method, url: '/fixture'}), e => e === error);
+    }
+    assert.equal(calls, expectedCalls);
+    assert.deepEqual(waits, expectedWaits);
+  } finally {
+    global.setTimeout = originalTimeout;
+  }
+}
+(async () => {
+  await check('GET', 500, 1, 2, [1000], true);
+  await check('GET', 503, 2, 3, [1000, 3000], true);
+  await check('GET', 500, 3, 3, [1000, 3000], false);
+  await check('GET', 404, 1, 1, [], false);
+  await check('GET', 403, 1, 1, [], false);
+  await check('POST', 500, 1, 1, [], false);
+  await check('GET', 500, 1, 1, [], false, true);
+  await check('GET', 429, 1, 2, [5000], true);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class DecideRequestRetryTests(unittest.TestCase):
+    def test_read_only_transient_retry_is_bounded_and_preserves_rate_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp) / "retry.js"
+            harness.write_text(RETRY_HARNESS, encoding="utf-8")
+            result = subprocess.run(
+                ["node", str(harness), str(DECIDE)], capture_output=True, text=True,
+                timeout=15, stdin=subprocess.DEVNULL,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
