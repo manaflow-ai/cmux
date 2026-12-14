@@ -20,6 +20,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import MappingProxyType
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -134,10 +136,37 @@ ALLOWED: dict[str, str] = {
         'waits at most 120 s when every pool is spent',
     'ci-macos.yml: Try parallel GitHub artifact transport':
         'retry only: an artifact download is retried after a failure, at most 4 tries, 1-8 s apart',
+    'cloud-chat-proof.yml: Read the pinned zip\'s artifact again, resumably':
+        'a download, not a poll: at most 8 resumed reads of one artifact, 5 s growing between them, each bounded at 10 min and ending when the zip tests whole; one API call per read (the signed-URL redirect), none to learn a state',
+    # From cmux feat-cmux-next's own copy (2026-12-12): steps that landed there while this check was red on other
+    # steps, with that copy's reasons. cmux-next-batch.yml still runs next_batch.py on cmux.
     'cmux-next-batch.yml: Run the batch':
         'a batch, only when CMUX_NEXT_BATCH_ENABLED=1: the flagged loop pages GraphQL with one 10 s retry on a timeout; the batch also waits for its dispatched runs, one read every 15 s to find a run (10 min) and every 90 s for it to finish',
     'cmux-next-batch.yml: Wait for quiet, then dispatch a batch':
         'only when CMUX_NEXT_BATCH_ENABLED=1: one debounce sleep between two run listings, then a dispatch; the flagged loop (GraphQL paging with one 10 s retry) is in the batch subcommand this step does not run',
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant":
+        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
+        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
+    'cmux-tui-artifacts.yml: Fetch reused targets from R2 and verify source attestations':
+        "retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit runs a verify again only after GitHub refused "
+        "it for the rate limit, sleeping to the reset (rate_limit reads are free) within CMUX_GH_RATE_LIMIT_WAIT_S and "
+        "the job's deadline",
+    # webviews_test_history.py's one loop is fetch-verdict's wait (85792eca2): one artifact listing every VERDICT_POLL_S
+    # (30 s), only while the webviews-base-verdict run at the sha is unfinished, up to --wait seconds. No cmux workflow
+    # runs fetch-verdict yet (2026-12-12), so none of these steps enters it; a step that does needs its own entry.
+    'ci-web.yml: Hand the duration manifest to the shards':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    'ci-web.yml: Download the files that passed at the previous head':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    "ci-web.yml: Restore the base's webview test history":
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    'ci-web.yml: Restore the history':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    "cmux-next-web.yml: Restore the base's webview test history":
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
     "gallery-advisory.yml: Update the PR's gallery section":
         'pr_status.py: a request is retried only after a rate limit or 5xx (at most 5 waits); the settle re-read after a write runs at most 4 rounds',
     'pr-status.yml: Write the line':
@@ -221,17 +250,6 @@ ALLOWED: dict[str, str] = {
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",
     # Found once #71550's shared reader met steps that landed while it was in review: rate-limit retries the word scan
     # missed (gh through a wrapper, a path or a variable), and loops with a command the reader cannot read (fail closed).
-    # Added 2026-12-12: these landed while this check was red on other steps (cmux#80524, cmux#80904).
-    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key":
-        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
-        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
-    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant":
-        "bounded: at most 120 artifact reads, 10 s apart, on a CI pool App token (pool-token-pick.sh); github.token "
-        "only when no pool token has 500 calls left; a dispatch-only export a few times a week",
-    'cmux-tui-artifacts.yml: Fetch reused targets from R2 and verify source attestations':
-        "retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit runs a verify again only after GitHub refused "
-        "it for the rate limit, sleeping to the reset (rate_limit reads are free) within CMUX_GH_RATE_LIMIT_WAIT_S and "
-        "the job's deadline",
     'cmux-next-fast-gates.yml: Post the cmux-next/fast-gates status':
         "retry only: one status POST on the cmux-bot App token, then each CI pool token, then github.token; only when "
         "every token is refused for the rate limit does it wait for the soonest reset (rate_limit reads are free, at "
@@ -335,9 +353,25 @@ ALLOWED: dict[str, str] = {
     'screen-share-remote-commands-timing.yml: Install the matching published cmux-tui client':
         'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
 }
+# The nightly-build-app.yml entries hold once nightly.yml calls build-nightly-app from that file; a tree from before
+# that move has no such file, and its nightly.yml entry covers the step.
+if not (ROOT / ".github" / "workflows" / "nightly-build-app.yml").is_file():
+    ALLOWED = {k: v for k, v in ALLOWED.items() if not k.startswith("nightly-build-app.yml: ")}
 
 
 class GithubTokenPollingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._repo_polling_snapshot = None
+
+    @classmethod
+    def repo_polling_snapshot(cls):
+        # Both repository checks consume the same read-only detector result.
+        # Keep the lifetime to this class run; synthetic trees still scan independently.
+        if cls._repo_polling_snapshot is None:
+            cls._repo_polling_snapshot = MappingProxyType(dict(polling_steps(WORKFLOWS)))
+        return cls._repo_polling_snapshot
+
     def test_nightly_tick_waits_on_the_published_ref_after_dispatch(self) -> None:
         text = (WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8")
         start = text.index("      - name: Ask for a nightly of the tip, unless one is running")
@@ -350,15 +384,47 @@ class GithubTokenPollingTests(unittest.TestCase):
         self.assertNotIn("gh run watch", step)
 
     def test_no_new_github_token_polling_loop(self) -> None:
-        new = {key: line for key, line in polling_steps(WORKFLOWS).items() if key not in ALLOWED}
+        new = {key: line for key, line in self.repo_polling_snapshot().items() if key not in ALLOWED}
         self.assertFalse(new, (
             "these steps sleep in a loop and call the GitHub API with github.token, which spends the "
             "budget every workflow shares (see this file's docstring for what to do instead):\n"
             + "\n".join(f"  {key}  ({line})" for key, line in sorted(new.items()))))
 
     def test_the_allowlist_has_no_stale_entries(self) -> None:
-        stale = sorted(set(ALLOWED) - set(polling_steps(WORKFLOWS)))
+        stale = sorted(set(ALLOWED) - set(self.repo_polling_snapshot()))
         self.assertFalse(stale, f"no longer polling, remove from ALLOWED: {stale}")
+
+
+class PollingSnapshotTests(unittest.TestCase):
+    def test_shared_snapshot_is_read_only_lazy_and_refreshed_for_each_class_run(self):
+        class Probe(GithubTokenPollingTests):
+            pass
+
+        with mock.patch.object(sys.modules[__name__], "polling_steps",
+                               side_effect=[{"first": "one"}, {"second": "two"}]) as scan:
+            Probe.setUpClass()
+            scan.assert_not_called()
+            first = Probe.repo_polling_snapshot()
+            self.assertEqual(dict(first), {"first": "one"})
+            with self.assertRaises(TypeError):
+                first["first"] = "caller edit"
+            self.assertIs(Probe.repo_polling_snapshot(), first)
+            scan.assert_called_once_with(WORKFLOWS)
+            Probe.setUpClass()
+            self.assertEqual(dict(Probe.repo_polling_snapshot()), {"second": "two"})
+            self.assertEqual(scan.call_count, 2)
+
+    def test_a_failed_scan_is_never_cached_as_a_clean_result(self):
+        class Probe(GithubTokenPollingTests):
+            pass
+
+        with mock.patch.object(sys.modules[__name__], "polling_steps",
+                               side_effect=[RuntimeError("unreadable"), {"finding": "line"}]) as scan:
+            Probe.setUpClass()
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                Probe.repo_polling_snapshot()
+            self.assertEqual(dict(Probe.repo_polling_snapshot()), {"finding": "line"})
+            self.assertEqual(scan.call_count, 2)
 
 
 class IosFleetWaitTests(unittest.TestCase):
