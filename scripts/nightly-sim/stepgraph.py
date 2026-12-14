@@ -150,13 +150,16 @@ def bin_text(run: str, bin_dir: Path | None = None) -> str:
 
 
 def script_text(root: Path, run: str) -> str:
-    """The code of the one-purpose scripts RUN starts (scripts/ci/nightly-steps/*.sh wrappers, the one-job.sh
-    branches it names), one level deep: what the step does, not every command a shared dispatcher holds."""
+    """The code of the nightly step scripts RUN starts, one level deep.
+
+    Include the resume helper and only the branches of a shared dispatcher
+    that the step invokes.
+    """
     out = []
     # $PUBLISH_TOOLING and .publish-tooling/scripts are this tree's scripts/ (the publish tooling is checked out at
     # the workflow commit).
     run = re.sub(r"\"?\$\{?PUBLISH_TOOLING\}?/", "scripts/", run).replace(".publish-tooling/scripts/", "scripts/")
-    for rel, arg in dict.fromkeys(re.findall(r"(scripts/ci/nightly-steps/[\w.-]+\.sh)\"?(?:\s+\"?([\w-]+))?", run)):
+    for rel, _arg in dict.fromkeys(re.findall(r"((?:scripts/ci/nightly-steps/[\w.-]+\.sh|scripts/cmux-next/start-nightly-helpers\.sh))\"?(?:\s+\"?([\w-]+))?", run)):
         path = root / rel
         if not path.is_file():
             continue
