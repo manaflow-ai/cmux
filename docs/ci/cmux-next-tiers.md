@@ -5,6 +5,21 @@ A pull request into `feat-cmux-next` runs only the checks its change can break.
 against its first parent) and picks the tiers; the `cmux-next path routing`
 job's summary lists each tier and the reason for it.
 
+## Verify a held pull request from GitHub
+
+For a same-repository draft, use the existing PR checks first. When broader
+verification is necessary, add the `full-ci` label to the current head. With
+one-shot routing enabled, a later push does not inherit that request: remove
+and re-add the label only when the new head needs full CI. A draft stays a
+draft throughout verification.
+
+Inspect the path-routing summary, then the individual checks for that exact
+head. In particular, the fleet Swift test job executes the named priority
+suites, not the broad post-merge suite. A skipped or unavailable job is not
+evidence that its tests ran. Prefer rerunning the failed or unavailable job
+when the head is unchanged; avoid launching another full wave merely to
+refresh its status.
+
 A same-repository pull request runs every tier the router picks on its own
 branch, with no label and no side `next-batch/*` push (#22303), except the two
 heavy app compiles: `cmux-next Release compile (Xcode 26)` and `cmux app scheme
@@ -18,8 +33,7 @@ verdict (the controller unreachable or timed out, or no client), the job fails
 with "no verdict", never green, and the Mac Release compile runs instead where
 the change has a Release-only input (path_route's `mac_release`); re-run the job
 once the fleet answers. A red only the Linux toolchain
-shows: add `full-ci` and push again (labels do not re-run this workflow), and the
-Mac Release compile decides. A fork pull
+shows: request `full-ci` for the current head, and the Mac Release compile decides. A fork pull
 request runs `cmux-next checks`, the fast tier and, for a CmuxNext `.swift`
 change, the Release compile; the other Mac tiers wait for a maintainer's
 `full-ci`. It never gets an owned runner, a secret or a tree dispatch. To run

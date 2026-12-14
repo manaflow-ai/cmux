@@ -96,6 +96,7 @@ jobs:
       apis: ${{ steps.resolve.outputs.apis }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -206,6 +207,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -229,6 +231,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ steps.nightly.outputs.sha }}
           path: .old-phones/mac-nightly
@@ -237,6 +240,7 @@ jobs:
       - name: The extra Mac host
         if: ${{ inputs.extra_mac != '' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.extra_mac }}
           path: .old-phones/mac-extra
@@ -244,6 +248,7 @@ jobs:
 
       - name: Phone build 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.phones.outputs.sha1 }}
           path: .old-phones/trees/${{ needs.phones.outputs.sha1 }}
@@ -251,6 +256,7 @@ jobs:
       - name: Phone build 2
         if: ${{ needs.phones.outputs.sha2 != '' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.phones.outputs.sha2 }}
           path: .old-phones/trees/${{ needs.phones.outputs.sha2 }}
@@ -258,6 +264,7 @@ jobs:
       - name: Phone build 3
         if: ${{ needs.phones.outputs.sha3 != '' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.phones.outputs.sha3 }}
           path: .old-phones/trees/${{ needs.phones.outputs.sha3 }}

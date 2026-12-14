@@ -731,6 +731,24 @@ class NightlyGateTest(unittest.TestCase):
         self.assertIn("new_red_only.sh", run)
         self.assertIn("scripts/ci/new_red_only.sh", t.steps["persisted-formats"].inputs)
 
+    def test_startup_timings_unit_gate_routes_its_own_inputs(self) -> None:
+        table = ci_steps.load()
+        name = "cmux-startup-timings-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertIn("cargo test --locked -p cmux-startup-timings --lib", step.run)
+        for path in ("cmux-tui/crates/cmux-startup-timings/Cargo.toml",
+                     "cmux-tui/crates/cmux-startup-timings/src/lib.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/startup_timings_tests.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/startup_timings.rs",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     "ci/steps.d/cmux-startup-timings-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-tui-core/src/mux.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
     def test_view_rows_unit_gate_routes_its_crate_and_build_inputs(self) -> None:
         table = ci_steps.load()
         name = "cmux-view-rows-unit"
@@ -966,6 +984,10 @@ PIPELINE_LINUX_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "'cmux-linux' }}"
 PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                                 + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
+# The kit gate (cmux-infra pr_router.py kit_gate, tests/test_ci_pr_kit_route.py): a same-repo landing pull request
+# whose change routes ios-kit runs those two jobs anyway (cmux#72470 had taken every pull request off them).
+PIPELINE_KIT_ON_A_PULL_REQUEST = ("(github.event_name == 'pull_request' && inputs.kit && "
+                                  "github.event.pull_request.head.repo.full_name == github.repository)")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
@@ -2496,7 +2518,8 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
             "jobs": "${{ needs.route.outputs.table || '' }}",
             "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
-            "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}"})
+            "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}",
+            "kit": "${{ needs.route.outputs.kit == 'true' }}"})
 
     def test_browser_suites_run_on_a_pr_only_with_full_ci(self) -> None:
         """NOW's pr_verdict, 2026-11-26 08:57Z: `pr router / pr pipeline / web-browser` ended 3 of the newest 20 PR
@@ -2559,8 +2582,8 @@ class PipelineTest(unittest.TestCase):
             if name in splits:
                 table_job, only = splits[name]
                 with self.subTest(split=name):
-                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_NO_PULL_REQUEST} && "
-                                                f"(inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{table_job}')) }}}}")
+                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_KIT_ON_A_PULL_REQUEST} || ({PIPELINE_NO_PULL_REQUEST} && "
+                                                f"(inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{table_job}'))) }}}}")
                     runs = [s["run"] for s in job["steps"] if f"ci/run run --job {table_job} " in s.get("run", "")]
                     self.assertEqual(runs, [f'ci/run run --job {table_job} ${{PATHS_FILE:+--paths-file "$PATHS_FILE"}} '
                                             f'--only {" ".join(only)}'])
@@ -2579,7 +2602,8 @@ class PipelineTest(unittest.TestCase):
                     # The land tier (#54886's condition and label guard): runs only at the head handed to land.
                     deferred = "!inputs.defer_web_browser && " if name == "web-browser" else ""
                     tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_HEAVY_LAND_TIER
-                    never = f"{PIPELINE_NO_PULL_REQUEST} && " if name in PIPELINE_NEVER_ON_A_PULL_REQUEST else ""
+                    never = (f"{PIPELINE_KIT_ON_A_PULL_REQUEST} || {PIPELINE_NO_PULL_REQUEST} && "
+                             if name in PIPELINE_NEVER_ON_A_PULL_REQUEST else "")
                     self.assertEqual(job["if"], f"${{{{ {never}{deferred}({routed}) && {tier} && {PIPELINE_LABEL_GUARD} }}}}")
                 else:
                     self.assertEqual(job["if"], f"${{{{ {routed} }}}}")
