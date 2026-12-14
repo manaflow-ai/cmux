@@ -16,11 +16,12 @@ import math
 import re
 import struct
 
-from .routing_metrics import route_summary
+from .routing_metrics import qualified_name, route_summary
 
 ACTING = {"click", "type_text", "press_key", "hotkey", "scroll", "drag", "set_value",
           "perform_action", "invoke_menu", "move_cursor", "move_pointer", "launch_app", "set_window_frame",
           "dismiss_alert", "batch"}
+OBSERVING = {"screenshot", "get_ui_tree", "list_windows", "list_apps", "wait", "status"}
 NO_EFFECT_RE = re.compile(r"(\bno[ _]effect\b|\bNo change\b)", re.I)
 
 
@@ -107,13 +108,22 @@ def strip_images(line: str) -> str:
 
 
 def annotate_repeats(calls: list[dict]) -> None:
-    """Mark an acting call identical to the previous acting call (same tool, same args)."""
+    """Count repeated acting attempts with the same qualified tool and arguments.
+
+    Same-server observations can intervene. Other or opaque calls break the
+    chain because their effects are unknown. Repetition alone says nothing
+    about whether either attempt succeeded or was necessary.
+    """
     prev = None
     for c in calls:
-        name = base_name(c.get("name", ""))
+        server, tool = qualified_name(c.get("name", ""))
+        name = base_name(tool)
         if name not in ACTING:
+            c.pop("repeat", None)
+            if name not in OBSERVING or (prev is not None and server != prev[0]):
+                prev = None
             continue
-        key = (name, json.dumps(c.get("args", {}), sort_keys=True))
+        key = (server, tool, json.dumps(c.get("args", {}), sort_keys=True))
         c["repeat"] = key == prev
         prev = key
 
@@ -125,9 +135,8 @@ def trial_summary(calls: list[dict], turn_usage: list[dict]) -> dict:
     imgs = [i for c in calls for i in c.get("images", [])]
     fresh = sum((u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) for u in turn_usage)
     img_tokens = sum(i.get("est_tokens") or 0 for i in imgs)
-    looks = {"screenshot", "get_ui_tree", "list_windows", "list_apps", "wait", "status"}
     names = [base_name(c.get("name", "")) for c in calls]
-    relooks = sum(1 for a, b in zip(names, names[1:]) if a in ACTING and b in looks)
+    relooks = sum(1 for a, b in zip(names, names[1:]) if a in ACTING and b in OBSERVING)
     return {
         **route_summary(calls),
         "tool_time_s": round(sum(lat), 2), "think_time_s": round(sum(think), 2),
@@ -136,6 +145,7 @@ def trial_summary(calls: list[dict], turn_usage: list[dict]) -> dict:
         "result_text_bytes": sum(c.get("result_bytes") or 0 for c in calls),
         "no_effect": sum(1 for c in calls if c.get("no_effect")),
         "repeats": sum(1 for c in calls if c.get("repeat")),
+        "repeat_metric_version": 2,
         "tool_errors": sum(1 for c in calls if c.get("is_error")),
         "not_offered": sum(1 for c in calls if c.get("not_offered")),
         "relooks_after_action": relooks,
