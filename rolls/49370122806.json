@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49370122806",
+  "recorded_at": "2026-12-14T19:29:30Z",
+  "reason": "cmux-tui 617b0a8981f0 changes the image's cmux-tui (pinned 5717d6596113)",
+  "dry_run": false,
+  "cmux_tui": "617b0a8981f01dcae313f4c9fb94c24cff385d3b",
+  "fixes": [
+    {
+      "sha": "617b0a8981f01dcae313f4c9fb94c24cff385d3b",
+      "mergedAt": "2026-12-14T18:32:58Z",
+      "subject": "cli: share compact app-action metadata for help and argument guidance (#83396)"
+    },
+    {
+      "sha": "90c1b2008145c0d8ff0e842be490a95fd7eb977f",
+      "mergedAt": "2026-12-14T18:32:41Z",
+      "subject": "Computer Use: fill available worker slots during session bursts (#83292)"
+    },
+    {
+      "sha": "9e969f1a4254e7bea01dcb62c97c65c432759fb1",
+      "mergedAt": "2026-12-14T18:29:02Z",
+      "subject": "Require complete observation before accepting unique wait targets (#83443)"
+    },
+    {
+      "sha": "2addf077e75fbfbad167d1f43e1113ad1d9a2635",
+      "mergedAt": "2026-12-14T18:27:46Z",
+      "subject": "ci: execute native Windows Computer Use backend tests (#83520)"
+    },
+    {
+      "sha": "5df0a699a89fcfa71a16ff472bb30430f699b5e8",
+      "mergedAt": "2026-12-14T18:23:06Z",
+      "subject": "fix(computer-use): report failed approval answer delivery (#83509)"
+    },
+    {
+      "sha": "44c42bc4f9c0e4b85d5c97b6d28ce1d8e11e3ff0",
+      "mergedAt": "2026-12-14T18:19:29Z",
+      "subject": "Read current menu items when Computer Use waits by element ID (#83487)"
+    },
+    {
+      "sha": "8aade58c152507c9d9aeb893909467b6a2c50fab",
+      "mergedAt": "2026-12-14T18:17:48Z",
+      "subject": "perf(acpmux): inspect send status without cloning deliveries (#83533)"
+    },
+    {
+      "sha": "f5e910b2a6d675b4e7e986e0e0ea8c31ba7d569f",
+      "mergedAt": "2026-12-14T18:10:52Z",
+      "subject": "perf(computer-use): borrow native-size preview pixels (#83569)"
+    },
+    {
+      "sha": "7bc072853fd255997240a5de5d66d3c58dd94cd9",
+      "mergedAt": "2026-12-14T18:09:36Z",
+      "subject": "Require consistent native selection evidence in Computer Use (#83416)"
+    },
+    {
+      "sha": "861cd575399251cd9f4ac133fdda5dcb7667725e",
+      "mergedAt": "2026-12-14T18:09:29Z",
+      "subject": "computer-use: bound persistent audit labels and test metadata-only records (#83438)"
+    },
+    {
+      "sha": "2764a0b0f0fd4bcb96134113e5f9ff808a80281f",
+      "mergedAt": "2026-12-14T18:05:59Z",
+      "subject": "test(computer-use): execute pure Windows tests on other hosts (#83595)"
+    },
+    {
+      "sha": "9724026b9571df935f7b35fd702d2ecd20cd2bf3",
+      "mergedAt": "2026-12-14T18:05:48Z",
+      "subject": "perf(computer-use): skip unused window baseline for unobserved actions (#83557)"
+    },
+    {
+      "sha": "8d1bc269320960c41b7783ba46bf7573adfa6f0d",
+      "mergedAt": "2026-12-14T18:05:31Z",
+      "subject": "perf(computer-use): reuse horizontal resampling intervals (#83571)"
+    },
+    {
+      "sha": "aace432f57eb76d56343f3c359d07c78a1c14639",
+      "mergedAt": "2026-12-14T18:05:07Z",
+      "subject": "fix(computer-use): order cursor visibility changes with render publication (#83523)"
+    },
+    {
+      "sha": "5837e96c688142a6163f77fb1fbd0fca1791c2b0",
+      "mergedAt": "2026-12-14T18:02:15Z",
+      "subject": "Computer Use: retire idle preview pollers when their owner drops (#83348)"
+    },
+    {
+      "sha": "ffa1a1dbaaf945625ddc0018af484ecbebca178a",
+      "mergedAt": "2026-12-14T18:02:04Z",
+      "subject": "Computer Use: abandon superseded preview polling passes (#83491)"
+    },
+    {
+      "sha": "54721ecdffdc9f096750b664b55cc45140fd937f",
+      "mergedAt": "2026-12-14T18:01:58Z",
+      "subject": "Computer Use: skip stream reconciliation on preview activation (#83478)"
+    },
+    {
+      "sha": "d24c5d599ba3b0cf61376751e03870a5349abbe5",
+      "mergedAt": "2026-12-14T18:01:43Z",
+      "subject": "perf(computer-use): compare window outcome IDs in linear passes (#83538)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T19:29:30Z",
+    "snapshot_id": "sh-a6e7abf1d9f04d52801ac77c428a5d58",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49370122806): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "089ebada0a7fbe4b9c81c416dbc467b38a3c4488",
+    "image": "cloud-native-auto-617b0a89-49370122806-1",
+    "revision": "ci-49370122806-1",
+    "at": "2026-12-14T19:29:30Z"
+  },
+  "rolled_back": false
+}
