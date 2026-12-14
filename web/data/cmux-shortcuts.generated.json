@@ -3283,11 +3283,25 @@
             "key": "=",
             "modifiers": [
               "ctrl",
+              "shift",
               "cmd"
             ]
           },
           "chord": null,
-          "aliases": []
+          "aliases": [
+            {
+              "keys": [
+                {
+                  "key": "=",
+                  "modifiers": [
+                    "ctrl",
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": null
+            }
+          ]
         },
         {
           "id": "toggleFloatingPane",
@@ -9638,7 +9652,7 @@
             "key": "=",
             "modifiers": [
               "ctrl",
-              "shift",
+              "opt",
               "cmd"
             ]
           },

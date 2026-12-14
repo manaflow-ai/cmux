@@ -361,80 +361,25 @@
       "kind": "mark",
       "color": {
         "tone": "#3186FF",
-        "overlays": [
-          {
-            "x1": 24,
-            "y1": 42,
-            "x2": 52,
-            "y2": 66,
-            "stops": [
-              [
-                0,
-                "#08B962",
-                1
-              ],
-              [
-                0.72,
-                "#08B962",
-                0
-              ]
-            ]
+        "glows": {
+          "fetch": {
+            "url": "https://antigravity.google/assets/image/brand/Google-Antigravity-Press-Kit.zip",
+            "zip": "svg/antigravity-icon__full-color.svg"
           },
-          {
-            "x1": 82,
-            "y1": 32,
-            "x2": 56,
-            "y2": 64,
-            "stops": [
-              [
-                0,
-                "#F94543",
-                1
-              ],
-              [
-                0.85,
-                "#F94543",
-                0
-              ]
-            ]
-          },
-          {
-            "x1": 50,
-            "y1": 16,
-            "x2": 56,
-            "y2": 48,
-            "stops": [
-              [
-                0,
-                "#FABC12",
-                1
-              ],
-              [
-                0.75,
-                "#FABC12",
-                0
-              ]
-            ]
-          }
-        ]
+          "precision": 2
+        }
       },
       "source": {
-        "url": "https://antigravity.google/favicon.svg",
-        "file": "antigravity.google favicon.svg, the mark's outline path with Google brand gradient overlays following the official Antigravity mark.",
-        "license": "Trademark of Google; site artwork."
+        "url": "https://antigravity.google/press/",
+        "file": "press kit Google-Antigravity-Press-Kit.zip: svg/antigravity-icon__one-color.svg (the mark, unchanged; view box cropped from the 180-unit canvas to the glyph, squared) and svg/antigravity-icon__full-color.svg (the brand style: its #3186FF base and its blurred color shapes, glows/antigravity.svg, clipped to the mark as the file's mask does)",
+        "license": "Trademark of Google; press-kit artwork (\"Press assets\" on antigravity.google/press). Drawn unaltered, only to identify the Antigravity agent a chat runs; it implies no endorsement."
       },
       "import": {
         "fetch": {
-          "url": "https://antigravity.google/favicon.svg"
+          "url": "https://antigravity.google/assets/image/brand/Google-Antigravity-Press-Kit.zip",
+          "zip": "svg/antigravity-icon__one-color.svg"
         },
-        "paths": [
-          {
-            "from": [
-              0
-            ]
-          }
-        ],
-        "viewBox": "13.9 15.1 83.6 83.6",
+        "viewBox": "22.5 22.8 134.3 134.3",
         "precision": 2
       }
     },
@@ -1647,7 +1592,8 @@
       "name": "Antigravity",
       "brand": "antigravity",
       "aliases": [
-        "agy"
+        "agy",
+        "antigravity-acp"
       ]
     },
     {
@@ -1870,7 +1816,7 @@
       "xai",
       "grok"
     ],
-    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "antigravity"], ["agy", "antigravity"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
+    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "antigravity"], ["agy", "antigravity"], ["Antigravity", "antigravity"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
       "prime-agent",
       "prime"
     ], ["vercel-ai-gateway", "vercel"],

@@ -9,10 +9,12 @@ cmux includes the following third-party software:
 <!-- notices-section: manual-agent-brand-marks -->
 ## Agent brand marks
 
-The coding agent and provider marks in `design/agent-icons/svg/` (and the
-catalogs generated from them) are their owners' trademarks; they identify the
-agent a session uses and imply no endorsement. `design/agent-icons/manifest.json`
-records each mark's source and license. Simple Icons path data is CC0-1.0. The
+The coding agent and provider marks in `design/agent-icons/svg/` and their
+brand colors in `design/agent-icons/glows/` (and the catalogs generated from
+them) are their owners' trademarks; they identify the agent a session uses and
+imply no endorsement. `design/agent-icons/manifest.json` records each mark's
+source and license. The Antigravity mark and its full-color shapes are Google's
+press-kit artwork (antigravity.google/press), drawn unaltered. Simple Icons path data is CC0-1.0. The
 Rovo Dev mark comes from `@atlaskit/logo` (Apache-2.0, Copyright Atlassian). The
 GitHub Copilot mark is the Primer `copilot-24` octicon (MIT, below).
 
