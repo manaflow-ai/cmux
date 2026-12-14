@@ -1744,7 +1744,7 @@ test("in-transcript queued prompts render as normal UserBubbles with inline atta
   expect(edits).toEqual([["q-ann", { op: "steer" }]]);
 });
 
-test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText includes its label", async () => {
+test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText reads as the chip label", async () => {
   const { withAnnotations } = await import("./annotations/annotationModel");
   const annOnly = withAnnotations("", [
     {
