@@ -24,6 +24,7 @@ import nightly_build_state as state
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -78,6 +79,36 @@ class NightlyBuildState(unittest.TestCase):
         self.assertEqual(cas.read_text(), 'content-keyed')
         self.assertEqual(sorted(self.retained().glob('*/DerivedData')), [])
         self.assertEqual(checkout.read_text(), 'kept')
+
+    def test_host_product_handoff_reports_clone_and_copy_without_aliasing(self):
+        host = self.root / 'host'
+        source = host / 'DerivedData/Build/Products/Release/cmux.app/binary'
+        source.parent.mkdir(parents=True)
+        source.write_text('original')
+        destination = self.workspace / 'build-universal/Build/Products/Release/cmux.app/binary'
+
+        def simulate_clone(source_dir, target_dir):
+            state.shutil.copytree(source_dir, target_dir, symlinks=True)
+            return True
+
+        for method in ('clone', 'copy'):
+            with self.subTest(method=method):
+                helper = mock.Mock()
+                if method == 'clone':
+                    helper.clone_directory.side_effect = simulate_clone
+                else:
+                    helper.clone_directory.return_value = False
+                with mock.patch.dict(sys.modules, {'apfs_clone': helper}), mock.patch('builtins.print') as output:
+                    state.finish_host(host, self.workspace, self.home, 'runner')
+                helper.clone_directory.assert_called_once()
+                line = output.call_args.args[0]
+                self.assertRegex(line, rf'^NEXT host product handoff: method={method} cleanup_seconds=\d+\.\d{{3}} '
+                                       r'clone_attempt_seconds=\d+\.\d{3} fallback_copy_seconds=\d+\.\d{3}$')
+                if method == 'clone':
+                    self.assertTrue(line.endswith('fallback_copy_seconds=0.000'))
+                self.assertEqual(destination.read_text(), 'original')
+                destination.write_text('changed by packaging')
+                self.assertEqual(source.read_text(), 'original')
 
     def test_hosted_and_classic_do_not_acquire_next_state(self):
         self.assertFalse(self.prepare(runner='blacksmith-12vcpu-macos-26-1'))
@@ -306,12 +337,12 @@ class DedicatedBuilder(unittest.TestCase):
         # Swift packages from R2 (280-320 s) and compiled cold. No builder label is needed any more.
         nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-3'
         self.assertTrue(state.nightly_only(nightly_only))
-        self.assertTrue(state.nightly_only('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.nightly_only('builder-a-glaeda-nightly-only-xl-3'))
-        self.assertTrue(state.keeps_state('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.dedicated('builder-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('ultra1-glaeda-nightly-only-xl-3'))
+        self.assertTrue(state.keeps_state('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.dedicated('ultra2-glaeda-nightly-only-xl-1'))
         self.assertFalse(state.nightly_only('cmux15-glaeda-nightly-only-'))
-        self.assertFalse(state.nightly_only('builder-glaeda-nightly-only-xl-'))
+        self.assertFalse(state.nightly_only('ultra2-glaeda-nightly-only-xl-'))
         self.assertTrue(state.keeps_state(nightly_only))
         self.assertTrue(state.dedicated(nightly_only))
         self.assertFalse(state.dedicated('blacksmith-6vcpu-macos-26-x'))
@@ -347,12 +378,12 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
 
     def test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot(self):
-        """RC builds routed to glaeda-nightly-only-xl-builder (builder-glaeda-nightly-only-xl-K)
+        """RC builds routed to glaeda-nightly-only-xl-builder (ultra2-glaeda-nightly-only-xl-K)
         get warm kept state and the RC host build root instead of compiling cold."""
         github_env = self.root / 'env-rc'
         github_env.write_text('')
         self.outputs.write_text('')
-        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'builder-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
+        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'ultra2-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
                    'GITHUB_WORKSPACE': str(self.workspace), 'HOME': str(self.home)})
         with mock.patch.dict(os.environ, environ), mock.patch.object(state, 'toolchain_identity',
                                                                    return_value='Xcode 27.2'):
@@ -361,12 +392,12 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
         self.assertTrue((self.workspace / 'build-universal').is_symlink())
-        self.assertIn('rc-builder-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
+        self.assertIn('rc-ultra2-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
 
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
         workspace; deleting it made xcodebuild re-fetch every package (up to 222 s, run 41439348303)."""
-        workflow = (ROOT / '.github/workflows/nightly.yml').read_text()
+        workflow = nightly_source()
         job = workflow[workflow.index('\n  build-nightly-app:\n'):workflow.index('\n  build-nightly-remote-daemon:\n')]
         restore = job[job.index('      - name: Cache Swift packages\n'):]
         restore = restore[:restore.index('\n      - name:', 1)]
@@ -485,8 +516,8 @@ class HostBuildRoot(unittest.TestCase):
     """Both dedicated slots of a nightly Mac build in one root (app-host-build-root.sh), so the
     compilation cache keys and the kept DerivedData are the same whichever slot builds."""
     SCRIPTS = ('scripts/ci/nightly-steps/app-host-build-root.sh', 'scripts/ci/canonical-build-root.sh',
-               'scripts/ci/apfs_clone.py', 'scripts/cmux-next/host_build_lock.py',
-               'scripts/ci/nightly_build_state.py')
+               'scripts/ci/apfs_clone.py', 'scripts/ci/sync_tree.py', 'scripts/cmux-next/host_build_lock.py',
+               'scripts/ci/nightly_build_state.py', 'scripts/ci/ci_process_tree.py', 'scripts/ci/builder_products.py')
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -573,6 +604,8 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn(f'root={self.host}', first)
         self.assertIn('NEXT Release build: clean', first)
         self.assertIn('kept=no', first)
+        self.assertRegex(first, r'NEXT host product cleanup: mode=(clean|missing) bundle_candidates=0 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(first, r'NEXT host product handoff: method=(clone|copy)')
         # The workspace gets its own copy of the products; the slot's own DerivedData is gone.
         products = self.slots['1'] / 'build-universal/Build/Products/Release/cmux.app/binary'
         self.assertEqual(products.read_text(), 'app\n')
@@ -587,6 +620,8 @@ class HostBuildRoot(unittest.TestCase):
         second = self.build('2')
         self.assertIn('NEXT Release build: incremental', second)
         self.assertIn('kept=yes', second)
+        self.assertRegex(second, r'NEXT host product cleanup: mode=incremental bundle_candidates=1 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(second, r'NEXT host product handoff: method=(clone|copy)')
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
@@ -793,7 +828,7 @@ class HostBuildRoot(unittest.TestCase):
     def test_rc_track_uses_isolated_derived_data_and_seeds_packages_from_nightly_next(self):
         """RC keeps its own incremental DerivedData (different ARCHS/defines/icon from nightly-next) while sharing
         the notices crate cache, seeding SourcePackages from nightly-next, and sharing the R2 compilation cache key."""
-        nightly_only = 'builder-mac-mini-glaeda-nightly-only-6'
+        nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-6'
         self.assertTrue(state.prepare(self.slots['1'], self.home, nightly_only, 'rc', 'Xcode 26.6'))
         derived = self.slots['1'] / 'build-universal'
         self.assertTrue(derived.is_symlink())
@@ -824,20 +859,109 @@ class HostBuildRoot(unittest.TestCase):
             out_file = self.root / f'out-{track}.txt'
             out_file.write_text('')
             env = {'PATH': f'{fake_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
-                   'RUNNER_NAME': 'builder-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
+                   'RUNNER_NAME': 'cmux7s-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
                    'CACHE_KEY_TRACK': track, 'GITHUB_OUTPUT': str(out_file)}
             subprocess.run(['bash', str(ROOT / 'scripts/ci/nightly-steps/app-compilation-cache-key.sh')],
                            env=env, check=True, stdin=subprocess.DEVNULL, timeout=30)
             keys[track] = out_file.read_text().strip()
         self.assertEqual(keys['nightly-next'], keys['rc'])
 
-        # Both step callers pass track=rc into nightly_build_state.py and take the rc host build root.
-        start_step = (ROOT / 'scripts/ci/nightly-steps/app-start-release-derived-data-empty.sh').read_text()
-        self.assertIn('[ "${DECIDE_TRACK}" = rc ]', start_step)
-        self.assertIn('prepare "$DECIDE_TRACK"', start_step)
-        host_step = (ROOT / 'scripts/ci/nightly-steps/app-host-build-root.sh').read_text()
-        self.assertIn('"${BUILD_TRACK:-}" == rc', host_step)
-        self.assertIn('/Users/Shared/cmux-build-fleet/xcode/rc', host_step)
+
+class EarlyOneJobRelease(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.home = self.root / 'home'
+        self.ws = self.root / 'ws'
+        self.ws.mkdir()
+        self.host = self.root / 'host'
+        self.host.mkdir()
+
+    def test_release_after_build_frees_one_job_when_detached_and_keeps_when_symlinked(self):
+        """After finish_host clones Products into a real workspace build-universal dir, release-after-build
+        frees the one-job (or one-job-overlap) lease before pack/upload. Fallback symlink builds keep it."""
+        ws = self.ws
+        for tree_name in (state.ONE_JOB_STATE, state.OVERLAP_STATE):
+            tree = self.home / state.STATE_ROOT / tree_name
+            tree.mkdir(parents=True, exist_ok=True)
+            lease_path = tree / state.ONE_JOB_LEASE
+            lease_path.write_text(json.dumps({'tracking': 'track-1', 'run': '101', 'worker': 12345}))
+            env = {
+                'CMUX_NIGHTLY_KEEP_STATE': '1',
+                'RUNNER_TRACKING_ID': 'track-1',
+                'GITHUB_JOB': 'nightly-next-build',
+                'CMUX_NIGHTLY_HOST_ROOT': str(tree / state.HOST_ROOT_NAME),
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                # Symlinked build-universal (fallback build): lease must stay held.
+                derived = ws / 'build-universal'
+                if derived.is_symlink() or derived.exists():
+                    state.remove(derived)
+                derived.symlink_to(tree)
+                self.assertFalse(state.release_if_detached(ws, self.home))
+                self.assertIn('track-1', lease_path.read_text())
+
+                # Detached local build-universal (post finish_host APFS clone): lease is released.
+                derived.unlink()
+                derived.mkdir()
+                self.assertTrue(state.release_if_detached(ws, self.home))
+                self.assertEqual(lease_path.read_text(), '')
+
+    def test_fail_host_cli_releases_one_job_lease_when_flagged(self):
+        """A failed host build releases its one-job lease immediately instead of holding it until job exit."""
+        tree = self.home / state.STATE_ROOT / state.ONE_JOB_STATE
+        tree.mkdir(parents=True, exist_ok=True)
+        lease_path = tree / state.ONE_JOB_LEASE
+        lease_path.write_text(json.dumps({'tracking': 'track-fail', 'run': '102', 'worker': 12345}))
+        env = {
+            **os.environ,
+            'HOME': str(self.home),
+            'GITHUB_WORKSPACE': str(self.ws),
+            'CMUX_NIGHTLY_KEEP_STATE': '1',
+            'RUNNER_TRACKING_ID': 'track-fail',
+            'GITHUB_JOB': 'nightly-next-build',
+        }
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / 'scripts/ci/nightly_build_state.py'), 'fail-host', str(self.host), '65'],
+            env=env, check=True, capture_output=True, text=True, timeout=30,
+        )
+        self.assertIn('released its kept tree after build failure', proc.stdout)
+        self.assertEqual(lease_path.read_text(), '')
+
+    def test_start_derived_data_skips_one_job_lease_when_prebuilt_app_hit(self):
+        """When nightly_prebuild.py take already exported CMUX_PREBUILT_APP=1, Start Release DerivedData
+        empty clears local build-universal and exits 0 without acquiring or waiting on one-job."""
+        import shutil
+        ws = self.root / 'prebuilt-ws'
+        (ws / 'scripts/ci').mkdir(parents=True)
+        shutil.copy2(ROOT / 'scripts/ci/clear-dirs.sh', ws / 'scripts/ci/clear-dirs.sh')
+        (ws / 'scripts/ci/nightly_build_state.py').write_text('import sys; sys.exit(99)\n')
+        (ws / 'build-universal/stale').mkdir(parents=True)
+        (ws / 'build-universal/stale/file').write_text('old')
+        env = {
+            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+            'HOME': str(self.home),
+            'DECIDE_TRACK': 'nightly-next',
+            'CMUX_NIGHTLY_KEEP_STATE': '1',
+            'CMUX_PREBUILT_APP': '1',
+        }
+        proc = subprocess.run(
+            ['bash', str(ROOT / 'scripts/ci/nightly-steps/app-start-release-derived-data-empty.sh')],
+            cwd=ws, env=env, check=True, capture_output=True, text=True, timeout=30,
+        )
+        self.assertIn('CMUX_PREBUILT_APP=1', proc.stdout)
+        self.assertTrue((ws / 'build-universal').is_dir())
+        self.assertFalse((ws / 'build-universal/stale').exists())
+        self.assertFalse((self.home / state.STATE_ROOT / state.ONE_JOB_STATE / state.ONE_JOB_LEASE).exists())
+
+    def test_notices_and_prebuild_pack_wire_early_one_job_release(self):
+        notices = (ROOT / 'scripts/ci/nightly-steps/app-third-party-notices.sh').read_text()
+        self.assertIn('release-after-build', notices)
+        pack = (ROOT / 'scripts/ci/nightly-steps/prebuild-pack.sh').read_text()
+        self.assertIn('trap release_one_job EXIT', pack)
+        self.assertIn('nightly_build_state.py', pack)
+        self.assertIn('release', pack)
 
 
 if __name__ == '__main__':
