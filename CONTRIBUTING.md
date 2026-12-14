@@ -103,10 +103,10 @@ before pushing.
 
 For changes under `webviews/` or `web/`, run `scripts/web-lint.sh` from the
 repository root. This checks the changed web files using the same checks as CI.
-For other maintained JS/TS sources, `bun run biome:check` is also available.
+For other maintained JS/TS sources, run `bun run biome:check` from the root.
 The root `biome.json` excludes generated bundles, build outputs, vendored trees
-and review-tool metadata; formatting and import sorting are disabled in this
-recipe.
+and review-tool metadata. Formatting and import sorting are disabled; keep this
+recipe out of required CI until the remaining source lint diagnostics are paid down.
 
 ## Tests and CI
 
