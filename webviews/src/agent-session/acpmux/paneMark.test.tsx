@@ -4,7 +4,9 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
+import { drawChatLoadCue } from "./chatSnapshot/paint";
 import { PaneSpinner } from "./PaneMark";
 import { PANE_MARK, paneMarkBox, paneRing } from "./paneMarkGeometry";
 
@@ -34,6 +36,17 @@ test("its ring is the host's ring: 16.5 across, not the 13 px of the transcript'
   expect(markup).toContain(`stroke-width="${PANE_MARK.thickness}"`);
   // The old one: Spinner size 20, its arc r 5.25 in a 16 box, 13.1 px across.
   expect(radius * 2).toBeGreaterThan(((5.25 * 20) / 16) * 2 + 3);
+});
+
+test("the saved history's loading cue draws the same pane spinner before React loads", () => {
+  const doc = new JSDOM(`<div class="acpmux-spacer"><div class="acpmux-thread"></div></div>`).window.document;
+  drawChatLoadCue(doc);
+  expect(doc.querySelector("[data-chat-load-cue]")).toBeNull();
+  doc.querySelector(".acpmux-thread")!.innerHTML = '<div class="acpmux-row" data-row-id="last"></div>';
+  drawChatLoadCue(doc);
+  const ring = doc.querySelector("[data-chat-load-cue] > svg");
+  const pane = new JSDOM(renderToStaticMarkup(<PaneSpinner />)).window.document.querySelector("svg");
+  expect(ring?.isEqualNode(pane)).toBe(true);
 });
 
 test("it sits in the host cover's box: the pane below the tab row, centered", () => {
