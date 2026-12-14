@@ -130,6 +130,8 @@ class CloudFirstSendTest(unittest.TestCase):
         expected = f"CMUX-FOLDER-{folder_nonce}:" + (canary if reconnect else "NAECO")
 
         def element(index, role, label):
+            if label == "Folder":
+                role = "AXPopUpButton"
             return {"element_index": index, "role": role, "label": label, "_window": 7}
 
         def nodes(_pid, window_id):
@@ -283,7 +285,7 @@ class CloudFirstSendTest(unittest.TestCase):
             if status == 1:
                 self.assertEqual(receipt["steps"][-1].get("outline"), "outline-folder-miss.txt")
                 rows = outline.read_text().splitlines()
-                self.assertIn("AXButton | Folder", "\n".join(rows))
+                self.assertIn("AXPopUpButton | Folder", "\n".join(rows))
                 self.assertTrue(any(row.startswith("AXTextArea | Type a question") for row in rows))
                 self.assertNotIn(str(folder), outline.read_text())
                 self.assertNotIn("private account", outline.read_text())

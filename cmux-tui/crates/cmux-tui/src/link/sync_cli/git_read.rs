@@ -27,8 +27,8 @@ pub(in crate::link::sync_cli) fn bounded(
     folder: &Path,
     args: &[&str],
 ) -> anyhow::Result<(i32, File)> {
-    let mut out = tempfile::tempfile().context("cannot create git scratch")?;
-    let mut err = tempfile::tempfile().context("cannot create git scratch")?;
+    let out = tempfile::tempfile().context("cannot create git scratch")?;
+    let err = tempfile::tempfile().context("cannot create git scratch")?;
     let mut command = cmux_process::Command::new(cmux_git::run::PROGRAM);
     for (name, _) in std::env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"GIT_") {
