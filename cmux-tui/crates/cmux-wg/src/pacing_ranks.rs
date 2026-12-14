@@ -92,7 +92,7 @@ impl GuardShare {
 /// it a transfer under a busy chat had the starve rule alone: one packet each
 /// [`STARVE_AFTER`], 38 kbit/s whatever the link carries. **0 is that again.**
 /// [`TRANSFER_SHARE_ENV`] overrides it for a process.
-pub(super) const TRANSFER_SHARE_PERCENT: u64 = 0;
+pub(super) const TRANSFER_SHARE_PERCENT: u64 = 5;
 /// `CMUX_WG_TRANSFER_SHARE_PERCENT`: [`TRANSFER_SHARE_PERCENT`] for this process, 0 to 20, read once.
 pub(super) const TRANSFER_SHARE_ENV: &str = "CMUX_WG_TRANSFER_SHARE_PERCENT";
 /// The most the weighted ranks may be given under the strict ones.
