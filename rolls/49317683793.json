@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49317683793",
+  "recorded_at": "2026-12-14T15:23:06Z",
+  "reason": "cmux-tui e2129de8eca6 changes the image's cmux-tui (pinned 6c2d53df837f)",
+  "dry_run": false,
+  "cmux_tui": "e2129de8eca69f3c7a0ab0b39cba8e3f4d8cfbf6",
+  "fixes": [
+    {
+      "sha": "e2129de8eca69f3c7a0ab0b39cba8e3f4d8cfbf6",
+      "mergedAt": "2026-12-14T14:40:16Z",
+      "subject": "cli: classify invalid replies consistently across request stages (#83281)"
+    },
+    {
+      "sha": "5adc32411f5ed880f0b4a94dc17e978ccbd26adf",
+      "mergedAt": "2026-12-14T14:36:45Z",
+      "subject": "Derive Computer Use batch action schemas from standalone tools (#83351)"
+    },
+    {
+      "sha": "3e73446c8283106cb8c3ccf8d818c296829464bb",
+      "mergedAt": "2026-12-14T14:32:14Z",
+      "subject": "Scope workflow restart fixture observations and emit correlated checkpoints (#83345)"
+    },
+    {
+      "sha": "86fce8032b7d9e85ff398f95f9ab689d51fca2ad",
+      "mergedAt": "2026-12-14T14:29:46Z",
+      "subject": "Report pooled input latency in network impairment benchmarks (#83352)"
+    },
+    {
+      "sha": "1b784d748bf730e8d2de1e2a0bcf4f51e5b1f444",
+      "mergedAt": "2026-12-14T14:28:33Z",
+      "subject": "Document NEXT Rust source ownership and focused test targets (#83347)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T15:23:06Z",
+    "snapshot_id": "sh-e19ba2f488ac4df8a5f4fbce1c9b5579",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49317683793): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "442e1f7770b90c53960ca05a885d8e26997fe121",
+    "image": "cloud-native-auto-e2129de8-49317683793-1",
+    "revision": "ci-49317683793-1",
+    "at": "2026-12-14T15:23:06Z"
+  },
+  "rolled_back": false
+}
