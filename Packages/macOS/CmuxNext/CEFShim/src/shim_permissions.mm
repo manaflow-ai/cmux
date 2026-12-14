@@ -14,6 +14,7 @@
 
 #include "cmux_page_path.h"
 #include "include/cef_permission_handler.h"
+#include "permission_answer_scope.h"
 #include "permission_prompt_policy.h"
 #include "shim_internal.h"
 
@@ -81,6 +82,13 @@ class Handler : public CefPermissionHandler {
   bool OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id, const CefString& requesting_origin,
                               uint32_t requested_permissions,
                               CefRefPtr<CefPermissionPromptCallback> callback) override {
+    // Shown from inside the shim's own answer for this tab: a follow-up view of requests Chromium
+    // just granted (the permission element, meet.google.com). Allow or Deny would decide them twice,
+    // a CHECK; Ignore lets Chromium finalize them (permission_answer_scope.h). CEF runs it posted.
+    if (browser && PermissionAnswerScope::AnswerForShown(browser->GetIdentifier()) == ShownPromptAnswer::kIgnore) {
+      callback->Continue(CEF_PERMISSION_RESULT_IGNORE);
+      return true;
+    }
     // A cmux page reaching its own loopback daemon: granted at once (cmux_page_path.h).
     if (GrantsCmuxPageLocalNetwork(requesting_origin.ToString(), requested_permissions)) {
       callback->Continue(CEF_PERMISSION_RESULT_ACCEPT);
@@ -249,6 +257,8 @@ int cmux_shim_permission_continue(int prompt_token, int result) {
   // would keep), so the page's next use asks again.
   const bool unserved = result == 1 && (prompt.requested & kPermissionGeolocation) && LocationInHelper() &&
                         !AllowPageLocation(prompt.browser_id, prompt.origin);
+  // Chromium decides synchronously here and may show this tab's next prompt before it returns.
+  const PermissionAnswerScope answering(prompt.browser_id);
   switch (result) {
     case 1: callback->Continue(CEF_PERMISSION_RESULT_ACCEPT); break;
     case 2: callback->Continue(CEF_PERMISSION_RESULT_DENY); break;
