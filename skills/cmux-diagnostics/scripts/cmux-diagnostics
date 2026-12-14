@@ -87,22 +87,26 @@ fi
 printf 'cmux_tag: %s\n' "${CMUX_TAG:-unset}"
 
 section "cli"
-if command -v cmux >/dev/null 2>&1; then
-  printf 'cmux_path: %s\n' "$(safe_path "$(command -v cmux)")"
-  if cmux --version >/dev/null 2>&1; then
-    printf 'cmux_version: %s\n' "$(cmux --version 2>/dev/null | head -n 1)"
+cmux_cli="$(command -v cmux || true)"
+if [[ -n "${CMUX_BUNDLED_CLI_PATH:-}" && -f "$CMUX_BUNDLED_CLI_PATH" && -x "$CMUX_BUNDLED_CLI_PATH" ]]; then
+  cmux_cli="$CMUX_BUNDLED_CLI_PATH"
+fi
+if [[ -n "$cmux_cli" ]]; then
+  printf 'cmux_path: %s\n' "$(safe_path "$cmux_cli")"
+  if version="$("$cmux_cli" --version 2>/dev/null)"; then
+    printf 'cmux_version: %s\n' "${version%%$'\n'*}"
   else
     printf 'cmux_version: unavailable\n'
   fi
-  run_status "cmux_app_ping" cmux app ping
-  run_status "cmux_app_capabilities" cmux app capabilities
-  run_status "cmux_daemon_session_list" cmux session list
+  run_status "cmux_app_ping" "$cmux_cli" app ping
+  run_status "cmux_app_capabilities" "$cmux_cli" app capabilities
+  run_status "cmux_daemon_session_list" "$cmux_cli" session list
   if [[ "$include_context" -eq 1 ]]; then
     printf 'app_identify_json:\n'
-    cmux --json app identify 2>/dev/null || printf '  unavailable\n'
+    "$cmux_cli" --json app identify 2>/dev/null || printf '  unavailable\n'
     if [[ -n "${CMUX_TUI_TERMINAL_ID:-}" ]]; then
       printf 'caller_terminal_json:\n'
-      cmux --json terminal "$CMUX_TUI_TERMINAL_ID" show 2>/dev/null || printf '  unavailable\n'
+      "$cmux_cli" --json terminal "$CMUX_TUI_TERMINAL_ID" show 2>/dev/null || printf '  unavailable\n'
     fi
   fi
 else
@@ -114,15 +118,43 @@ printf 'cmux_json: '
 file_summary "$HOME/.config/cmux/cmux.json"
 printf 'legacy_settings_json: '
 file_summary "$HOME/.config/cmux/settings.json"
-if command -v cmux >/dev/null 2>&1; then
-  printf 'auto_resume_agent_sessions: '
-  cmux settings get terminal.autoResumeAgentSessions 2>/dev/null || printf 'unavailable\n'
+# Match cmux-config's platform defaults and override without migrating files.
+next_source=default
+if [[ -n "${CMUX_NEXT_CONFIG_FILE:-}" ]]; then
+  next_source=override
+  next_file="$CMUX_NEXT_CONFIG_FILE"
+  case "$next_file" in
+    '~') next_file="$HOME" ;;
+    '~/'*) next_file="$HOME/${next_file:2}" ;;
+    /*) ;;
+    *) next_file="$PWD/$next_file" ;;
+  esac
+elif [[ "$(uname -s)" == Darwin ]]; then
+  next_file="$HOME/.config/cmux-next/cmux-next.json"
+else
+  next_file="$HOME/.config/cmux/cmux-next.json"
+fi
+printf 'next_settings_source: %s\n' "$next_source"
+printf 'next_settings_file: '
+file_summary "$next_file"
+if [[ "$next_source" == default && "$next_file" == "$HOME/.config/cmux-next/cmux-next.json" && ! -e "$next_file" ]]; then
+  printf 'next_legacy_location: '
+  file_summary "$HOME/.config/cmux/cmux-next.json"
+fi
+if [[ -z "$cmux_cli" ]]; then
+  printf 'next_settings_validation: unavailable (cmux missing)\n'
+elif [[ -f "$next_file" ]]; then
+  # Explicit file argument avoids the default resolver's one-time migration.
+  # Report only the verdict, since validation errors can contain private values.
+  run_status "next_settings_validation" "$cmux_cli" settings validate "$next_file"
+else
+  printf 'next_settings_validation: skipped (no regular file)\n'
 fi
 
 section "agent hooks"
-if command -v cmux >/dev/null 2>&1; then
+if [[ -n "$cmux_cli" ]]; then
   # Read-only: reports installed, partial or absent per provider.
-  cmux agent hook status 2>&1 | sed "s#$HOME#~#g" || printf 'agent_hook_status: failed\n'
+  "$cmux_cli" agent hook status 2>&1 | sed "s#$HOME#~#g" || printf 'agent_hook_status: failed\n'
 else
   printf 'agent_hook_status: cmux missing\n'
 fi
