@@ -89,16 +89,18 @@ mod tests {
     }
 
     #[test]
-    fn option_aliases_are_shortcuts() {
+    fn option_aliases_are_normalized_to_opt() {
         let entry = json!({ "keyboard": [
-            { "key": "opt+." },
-            { "key": "option+1" }
+            { "key": "alt+o" },
+            { "key": "option+shift+o" },
+            { "key": "opt+o" },
         ] });
         assert_eq!(
             shortcuts(&entry),
             vec![
-                json!({ "key": ".", "modifiers": ["opt"] }),
-                json!({ "key": "1", "modifiers": ["opt"] }),
+                json!({ "key": "o", "modifiers": ["opt"] }),
+                json!({ "key": "o", "modifiers": ["opt", "shift"] }),
+                json!({ "key": "o", "modifiers": ["opt"] }),
             ]
         );
     }
