@@ -3296,6 +3296,96 @@ class SetThemeTest(unittest.TestCase):
                 hv.set_theme("/tmp/s.sock", "dark")
 
 
+class ScreenshotFreshnessTest(unittest.TestCase):
+    def test_screencapture_success_without_new_file_refuses_stale_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            with unittest.mock.patch.object(hv, "window_id", return_value=123), \
+                    unittest.mock.patch.object(hv.subprocess, "run",
+                                               return_value=subprocess.CompletedProcess([], 0, "", "")):
+                with self.assertRaises(hv.LookError):
+                    hv.Shooter()(42, path)
+            self.assertFalse(path.exists())
+
+    def test_missing_window_does_not_leave_stale_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            with unittest.mock.patch.object(hv, "window_id", return_value=None):
+                with self.assertRaises(hv.LookError):
+                    hv.Shooter()(42, path)
+            self.assertFalse(path.exists())
+
+    def test_kit_success_without_new_file_refuses_stale_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            kit = unittest.mock.Mock()
+            kit.window_shot.return_value = "kit"
+            with self.assertRaises(hv.LookError):
+                hv.Shooter(kit)(42, path)
+            self.assertFalse(path.exists())
+
+    def test_kit_accepts_fresh_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+            kit = unittest.mock.Mock()
+
+            def capture(pids, dest):
+                dest.write_bytes(b"fresh shot")
+                return "kit"
+
+            kit.window_shot.side_effect = capture
+            self.assertEqual(hv.Shooter(kit)(42, path), "kit")
+            self.assertEqual(path.read_bytes(), b"fresh shot")
+
+    def test_screencapture_accepts_fresh_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shot.png"
+            path.write_bytes(b"old shot")
+
+            def capture(*args, **kwargs):
+                path.write_bytes(b"fresh shot")
+                return subprocess.CompletedProcess([], 0, "", "")
+
+            with unittest.mock.patch.object(hv, "window_id", return_value=123), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=capture):
+                self.assertEqual(hv.Shooter()(42, path), "screencapture")
+            self.assertEqual(path.read_bytes(), b"fresh shot")
+
+    def test_failed_first_theme_leaves_no_previous_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            stage = out / "after"
+            stage.mkdir()
+            for mode in ("light", "dark"):
+                (stage / f"{mode}.png").write_bytes(b"old shot")
+            with unittest.mock.patch.object(hv, "set_theme", side_effect=hv.LookError("theme unavailable")):
+                with self.assertRaises(hv.LookError):
+                    hv.theme_pair("after", out, "/unused", 42, unittest.mock.Mock(),
+                                  unittest.mock.Mock(), {"errors": []})
+            self.assertEqual(list(stage.glob("*.png")), [])
+
+    def test_failed_second_theme_keeps_only_fresh_first_shot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            stage = out / "after"
+            stage.mkdir()
+            for mode in ("light", "dark"):
+                (stage / f"{mode}.png").write_bytes(b"old shot")
+
+            def shoot(pid, dest):
+                dest.write_bytes(b"fresh shot")
+
+            with unittest.mock.patch.object(hv, "set_theme", side_effect=[[], hv.LookError("theme unavailable")]):
+                with self.assertRaises(hv.LookError):
+                    hv.theme_pair("after", out, "/unused", 42, unittest.mock.Mock(), shoot, {"errors": []})
+            self.assertEqual((stage / "light.png").read_bytes(), b"fresh shot")
+            self.assertFalse((stage / "dark.png").exists())
+
+
 class ShooterFallbackTest(unittest.TestCase):
     """cmux#78469's look (2026-12-10): `screencapture -l` failed on a Mac without the Screen Recording grant, so the
     look took no still; a bench copy's own `debug.window_snapshot` takes it instead."""
