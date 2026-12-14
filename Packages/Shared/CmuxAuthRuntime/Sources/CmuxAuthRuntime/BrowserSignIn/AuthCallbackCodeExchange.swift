@@ -1,4 +1,5 @@
 public import CMUXAuthCore
+import CmuxEgress
 import CryptoKit
 public import Foundation
 import Security
@@ -77,11 +78,13 @@ public struct NativeSignInCodeRedeemer: AuthCallbackCodeRedeeming {
     /// - Parameters:
     ///   - authWebOrigin: The origin of the hosted sign-in pages.
     ///   - scheme: This build's callback scheme; the code is bound to it.
-    ///   - transport: The network call, `URLSession.shared` by default.
+    ///   - transport: The network call, the egress gate's session by default.
     public init(
         authWebOrigin: URL,
         scheme: String,
-        transport: @escaping Transport = { try await URLSession.shared.data(for: $0) }
+        transport: @escaping Transport = {
+            try await CmuxEgress.shared(site: "CmuxAuthRuntime.AuthCallbackCodeExchange").data(for: $0)
+        }
     ) {
         endpoint = authWebOrigin.appendingPathComponent("api/native/token")
         self.scheme = scheme
