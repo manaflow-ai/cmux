@@ -13,9 +13,17 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 
 WORKERS = 16
+# A pack can read 404 for a while after its write-once upload succeeded: the edge keeps a 404 it served for the same
+# URL earlier (nightly-next run 49234911759, 2026-12-14 08:17Z: tool-packs/.../cmux-cloud-v2-bridge.tar.zst read 404
+# through curl's five 5-second retries, and the whole nightly failed to publish). Keep reading the public URL for
+# READBACK_SECONDS before calling it missing (240 s keeps the step inside nightly-next-one's 600 s join); wrong
+# bytes still fail on the first read.
+READBACK_SECONDS = float(os.environ.get("CMUX_PACK_READBACK_SECONDS", "240"))
+READBACK_PAUSE_SECONDS = 15.0
 UPLOADER = Path(__file__).resolve().parents[1] / "ci" / "upload-r2-object.py"
 
 
@@ -72,14 +80,22 @@ def upload(pack: Pack, bucket: str, endpoint: str) -> None:
 
 
 def verify(pack: Pack) -> None:
+    deadline = time.monotonic() + READBACK_SECONDS
     with tempfile.TemporaryDirectory(prefix="language-pack-check.") as temporary:
         downloaded = Path(temporary) / pack.asset.name
-        result = subprocess.run([
-            "curl", "-fsSL", "--max-time", "300", "--retry", "5", "--retry-all-errors",
-            "--retry-delay", "5", "-o", str(downloaded), pack.url,
-        ])
-        if result.returncode:
-            raise RuntimeError(f"readback failed for {pack.url} (exit {result.returncode})")
+        while True:
+            result = subprocess.run([
+                "curl", "-fsSL", "--max-time", "300", "--retry", "5", "--retry-all-errors",
+                "--retry-delay", "5", "-o", str(downloaded), pack.url,
+            ])
+            if not result.returncode:
+                break
+            if time.monotonic() + READBACK_PAUSE_SECONDS > deadline:
+                raise RuntimeError(f"readback failed for {pack.url} (exit {result.returncode}) "
+                                   f"after {READBACK_SECONDS:.0f} s")
+            print(f"publish-language-packs: {pack.url} not readable yet (exit {result.returncode}); "
+                  f"reading again in {READBACK_PAUSE_SECONDS:.0f} s", file=sys.stderr, flush=True)
+            time.sleep(READBACK_PAUSE_SECONDS)
         check_bytes(downloaded, pack, pack.url)
     print(f"==> {pack.object_key} is live: {pack.url}", flush=True)
 

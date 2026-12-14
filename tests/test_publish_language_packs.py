@@ -109,6 +109,40 @@ class PublishLanguagePacksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "has sha256"):
                 publisher.verify(item)
 
+    def test_public_readback_waits_out_a_cached_404(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        reads = []
+
+        def download(command):
+            reads.append(command)
+            if len(reads) < 3:
+                return subprocess.CompletedProcess(command, 56)
+            Path(command[command.index("-o") + 1]).write_bytes(b"correct")
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(publisher.subprocess, "run", side_effect=download), \
+                patch.object(publisher.time, "sleep") as pause, \
+                patch.object(publisher, "READBACK_SECONDS", 300.0):
+            publisher.verify(item)
+        self.assertEqual(len(reads), 3)
+        self.assertEqual(pause.call_count, 2)
+
+    def test_public_readback_gives_up_after_its_window(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        clock = [0.0]
+
+        def pause(seconds):
+            clock[0] += seconds
+
+        with patch.object(publisher.subprocess, "run",
+                          side_effect=lambda command: subprocess.CompletedProcess(command, 56)) as run, \
+                patch.object(publisher.time, "sleep", side_effect=pause), \
+                patch.object(publisher.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(publisher, "READBACK_SECONDS", 60.0):
+            with self.assertRaisesRegex(RuntimeError, "readback failed .* after 60 s"):
+                publisher.verify(item)
+        self.assertEqual(run.call_count, 5)  # reads at 0, 15, 30, 45 and 60 s
+
     def test_upload_uses_the_pinned_key_and_requires_write_once(self):
         with tempfile.TemporaryDirectory() as directory:
             asset = Path(directory) / "en.tar.zst"
