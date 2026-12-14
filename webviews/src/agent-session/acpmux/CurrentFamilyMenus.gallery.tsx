@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { BUNDLED_MODEL_CATALOG } from "./modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "./bundledModelCatalog";
 import { MODEL_PICKER } from "./composerSelectors";
 
 type Props = { harness: "claude" | "codex"; surface: "composer" | "retry" };

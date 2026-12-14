@@ -7,6 +7,7 @@ calls first had its runs-on pinned to a label few runners carry, while many runn
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import textwrap
@@ -179,6 +180,26 @@ class RoutingSimTest(unittest.TestCase):
         rc, out = self.run_compare(base, head)
         self.assertNotIn("new-literal-label", out)
         self.assertIn("queue: [few-runners]", out)  # the capacity finding still holds
+
+    def test_label_the_base_lists_as_live_is_not_new(self):
+        # A job moved onto a label the base's .github/live-runner-labels.txt lists adds no label (2026-12-14,
+        # cmux#82883: the lane-host jobs moving from their old alias to cmux-agent-host-linux).
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
+        narrow = "few-runners"  # NARROW's label
+        (base / ".github" / "live-runner-labels.txt").write_text(f"# live\n{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertNotIn("new-literal-label", out)
+
+    def test_head_listing_a_label_does_not_bless_it(self):
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        narrow = "few-runners"  # NARROW's label
+        (head / ".github" / "live-runner-labels.txt").write_text(f"{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
 
     def test_no_census_runs_structural_checks(self):
         import contextlib
