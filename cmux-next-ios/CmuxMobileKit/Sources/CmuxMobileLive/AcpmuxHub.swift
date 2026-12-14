@@ -1891,6 +1891,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         return true
     }
+#endif
 
     // MARK: Messages shown while they wait (I62)
 
