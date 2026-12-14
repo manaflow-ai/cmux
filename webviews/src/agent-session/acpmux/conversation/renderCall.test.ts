@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import { mcpCall } from "./mcpCalls";
 import { renderCall, renderId, renderPages } from "./renderCall";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -94,5 +95,80 @@ describe("renderCall", () => {
       }),
     );
     expect(call).toBeUndefined();
+  });
+
+  test("recognizes Antigravity lazy call_mcp_tool cmux_exec path-backed renders and in-place updates", () => {
+    const firstTool = tool({
+      id: "ag-1",
+      title: "MCP Tool cmux_exec",
+      inputSummary: JSON.stringify({
+        ServerName: "cmux",
+        ToolName: "cmux_exec",
+        Arguments: { script: 'return await cmux.render({ path: "/tmp/demo.html", title: "Demo v1" });' },
+      }),
+      output: JSON.stringify({
+        calls: 1,
+        call_log: [
+          {
+            name: "render",
+            ok: true,
+            shown: { path: "/tmp/demo.html", title: "Demo v1", renderId: "r11223344a0" },
+          },
+        ],
+        logs: [],
+        result: { rendered: true, id: "r11223344a0", path: "/tmp/demo.html" },
+      }),
+    });
+    expect(mcpCall(firstTool)).toEqual({
+      server: "cmux",
+      tool: "cmux_exec",
+      args: { script: 'return await cmux.render({ path: "/tmp/demo.html", title: "Demo v1" });' },
+      description: undefined,
+    });
+    expect(renderCall(firstTool)).toEqual({
+      html: "",
+      path: "/tmp/demo.html",
+      title: "Demo v1",
+      id: "r11223344a0",
+    });
+
+    const secondTool = tool({
+      id: "ag-2",
+      title: "MCP Tool cmux_exec",
+      inputSummary: JSON.stringify({
+        ServerName: "cmux",
+        ToolName: "cmux_exec",
+        Arguments: {
+          script: 'return await cmux.render({ path: "/tmp/demo-v2.html", id: "r11223344a0", title: "Demo v2" });',
+        },
+      }),
+      output: JSON.stringify({
+        calls: 1,
+        call_log: [
+          {
+            name: "render",
+            ok: true,
+            shown: { path: "/tmp/demo-v2.html", title: "Demo v2", id: "r11223344a0" },
+          },
+        ],
+        logs: [],
+        result: { rendered: true, id: "r11223344a0", updated: true, path: "/tmp/demo-v2.html" },
+      }),
+    });
+    const rows: AcpmuxRow[] = [
+      {
+        id: "r1",
+        version: 1,
+        at: 0,
+        kind: "activity",
+        items: [
+          { kind: "tool", text: "MCP Tool cmux_exec", tool: firstTool },
+          { kind: "tool", text: "MCP Tool cmux_exec", tool: secondTool },
+        ],
+      },
+    ];
+    const pages = renderPages(rows);
+    expect(pages.get("ag-1")).toBe(pages.get("ag-2"));
+    expect(pages.get("ag-1")?.calls.map((c) => c.path)).toEqual(["/tmp/demo.html", "/tmp/demo-v2.html"]);
   });
 });
