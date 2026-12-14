@@ -974,6 +974,10 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         _ if builtin.as_ref().is_some_and(|(auth, _)| *auth != Auth::SignedOut) => {
             builtin.unwrap_or((Auth::Unknown, None))
         }
+        Some(e) if crate::recovery::openclaw_gateway_not_started(&s.family, e) => (
+            Auth::SignedOut,
+            Some(format!("its Gateway is not running; `openclaw onboard` sets it up ({e})")),
+        ),
         Some(e) if SIGN_IN.is_match(e) || auth_failure(e) == Auth::Expired => {
             (auth_failure(e), Some(e.clone()))
         }

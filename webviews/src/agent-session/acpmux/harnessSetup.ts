@@ -83,13 +83,32 @@ function phase(run: number, next: SetupPhase) {
   if (timer) clearTimeout(timer);
   timer = undefined;
   publish({ ...current, phase: next });
-  // A ready harness acpmux never lists (an install that put the CLI where acpmux does not look)
-  // fails rather than leaving the chip on Starting.
-  if (next.kind === "ready")
-    timer = setTimeout(
-      () => phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" }),
-      deps?.listMs ?? LIST_MS,
-    );
+  // A ready harness acpmux never lists fails rather than leaving the chip on Starting, unless
+  // acpmux learned meanwhile that it is signed out: a fresh install reads "unknown" until its first
+  // model probe answers "Authentication required" (Cursor, 2026-12-13), and that is a Sign In.
+  if (next.kind === "ready") {
+    const setup = deps;
+    const id = current.pick.harness;
+    timer = setTimeout(() => {
+      timer = undefined;
+      void notListed(run, setup, id);
+    }, setup?.listMs ?? LIST_MS);
+  }
+}
+
+/// The ready harness acpmux still does not list: its sign-in when acpmux now finds it signed out,
+/// else the failure for a program cmux cannot run.
+async function notListed(run: number, setup: SetupDeps | undefined, id: string) {
+  const checked = setup ? await health(run, setup, id, false) : undefined;
+  if (!alive(run)) return;
+  const owed = checked?.verdict === "installed-signed-out" || needsLogin(checked?.auth);
+  const command = owed ? checked?.login?.trim() || login || loginFor([], [], id) : undefined;
+  if (command) {
+    login = command;
+    phase(run, { kind: "signIn" });
+    return;
+  }
+  phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
 }
 
 const alive = (run: number) => run === generation;
