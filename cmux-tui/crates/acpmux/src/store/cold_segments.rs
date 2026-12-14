@@ -224,18 +224,17 @@ pub(crate) fn read_index(session: &Path, index: u32) -> Result<Index> {
 }
 
 mod segment_file;
-use segment_file::{ChunkDecoder, ChunkEncoder};
+use segment_file::decode_chunk;
 pub(crate) use segment_file::{SegmentFile, open_segment};
 
 /// Whether the archive at `zst` decodes to `index`'s bytes (its SHA-256 and length).
 fn archive_holds(zst: &Path, index: &Index) -> Result<()> {
     let mut file = crate::config::private_state_file(zst)?;
-    let (mut decoder, mut bytes) = (ChunkDecoder::new(&file)?, Vec::with_capacity(CHUNK_RAW));
     let mut hash = Sha256::new();
     let mut raw = 0u64;
     for (i, chunk) in index.chunks.iter().enumerate() {
         anyhow::ensure!(chunk[0] == raw, "chunk {i} starts at {} where {raw} was due", chunk[0]);
-        decoder.decode_into(&mut file, chunk, &mut bytes).with_context(|| format!("chunk {i}"))?;
+        let bytes = decode_chunk(&mut file, chunk).with_context(|| format!("chunk {i}"))?;
         raw += bytes.len() as u64;
         hash.update(&bytes);
     }
@@ -499,7 +498,6 @@ fn write_archive(
         };
         let mut hash = Sha256::new();
         let (mut chunks, mut raw_off, mut comp_off) = (Vec::new(), 0u64, 0u64);
-        let mut encoder = ChunkEncoder::new(level)?;
         let mut chunk = Vec::with_capacity(CHUNK_RAW + 64 * 1024);
         let mut line = Vec::new();
         let mut first: Option<u64> = None;
@@ -508,8 +506,11 @@ fn write_archive(
                 if chunk.is_empty() {
                     return Ok(());
                 }
-                let comp = encoder.encode(chunk)?;
-                out.write_all(comp)?;
+                let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), level)?;
+                encoder.include_checksum(true)?;
+                encoder.write_all(chunk)?;
+                let comp = encoder.finish()?;
+                out.write_all(&comp)?;
                 chunks.push([
                     raw_off,
                     chunk.len() as u64,
@@ -629,8 +630,6 @@ fn write_warm(session: &Path, index: u32, tag: &str) -> Result<(PathBuf, Index)>
             #[cfg(test)]
             left: DISK_FULL_AFTER.with(std::cell::Cell::get),
         };
-        let (mut decoder, mut bytes) =
-            (ChunkDecoder::new(&archive)?, Vec::with_capacity(CHUNK_RAW));
         let mut hash = Sha256::new();
         let mut raw = 0u64;
         for (i, chunk) in doc.chunks.iter().enumerate() {
@@ -639,7 +638,7 @@ fn write_warm(session: &Path, index: u32, tag: &str) -> Result<(PathBuf, Index)>
                 "chunk {i} starts at {} where {raw} was due",
                 chunk[0]
             );
-            decoder.decode_into(&mut archive, chunk, &mut bytes).with_context(|| {
+            let bytes = decode_chunk(&mut archive, chunk).with_context(|| {
                 format!("cold segment {} is damaged at chunk {i}", zst.display())
             })?;
             hash.update(&bytes);
@@ -1139,11 +1138,9 @@ fn keep_for_bench(session: &Path, index: u32, doc: &Index) {
         let dir = Path::new(&keep).join(session.file_name().unwrap_or_default());
         crate::home_fs::create_dirs(&dir)?;
         let mut file = crate::config::private_state_file(&zst_path(session, index))?;
-        let (mut decoder, mut bytes) = (ChunkDecoder::new(&file)?, Vec::with_capacity(CHUNK_RAW));
         let mut out = crate::home_fs::create_file(dir.join(format!("{index:06}.ndjson")))?;
         for chunk in &doc.chunks {
-            decoder.decode_into(&mut file, chunk, &mut bytes)?;
-            out.write_all(&bytes)?;
+            out.write_all(&decode_chunk(&mut file, chunk)?)?;
         }
         Ok(())
     })();
