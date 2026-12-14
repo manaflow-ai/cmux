@@ -51,6 +51,28 @@ needs no display and no model.
 
 A trial with an agent error or timeout counts as a failure, never as missing.
 
+## Acceptance cases for semantic interaction tools
+
+Use owned fixtures and a disposable desktop. For a new capability, add a
+deterministic engine case for the policy and result contract, then a native
+tool-tier case on every platform claiming support. A fake tree establishes
+engine behavior only; it cannot establish native focus, delivery or save
+behavior. The following are acceptance cases, not claims of shipped support.
+
+| Capability | Native fixture and independent check |
+| --- | --- |
+| Menu commands ([#75653](https://github.com/manaflow-ai/cmux/issues/75653)) | A document app with a Save command and two menus containing the same item title. The unique command runs once; an ambiguous or denied command makes no change. Check a fixture counter or file contents. |
+| Open document ([#75654](https://github.com/manaflow-ai/cmux/issues/75654)) | Open a randomized test document in an approved app. Verify the document identity and contents in the app; a running process or newly created window alone is insufficient. |
+| Clipboard ([#75655](https://github.com/manaflow-ai/cmux/issues/75655)) | Use synthetic text on a disposable machine only. Verify explicit read and write authorization independently, refusal for unknown or protected provenance, and preservation of a concurrent human clipboard change. Scan test output and audit records for unintended copies of the sentinel. Never use or log the person's prior clipboard value. |
+| File dialogs ([#75765](https://github.com/manaflow-ai/cmux/issues/75765)) | Open and save randomized files within the fixture's directory. Check exact bytes and filename, cancellation, unrelated dialogs, denied destinations and absence of unintended writes. A native service-owned dialog needs native evidence before claiming support. |
+| Selection and accessibility actions | A list, a combo box and an expandable control with duplicate labels, disabled items and delayed changes. Check the selected value, expansion state and action count; refuse an ambiguous or stale element. |
+
+For each supported background case, run the person-window checks too. Test
+refusal and Stop with a fixture whose state can be checked independently,
+including that a canceled or retried call cannot apply the effect twice.
+Exercise permission revocation between discovery and action. Report unsupported
+platforms and unexecuted cases separately from passes.
+
 ## Pre-registration and held-out tasks
 
 Tasks are split into `dev` (10, used while building cmux CU) and `heldout`
