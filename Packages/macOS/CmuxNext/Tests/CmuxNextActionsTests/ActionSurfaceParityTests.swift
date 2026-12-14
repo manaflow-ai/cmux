@@ -82,6 +82,12 @@ import Testing
         #expect(gaps.isEmpty, "actions missing from their target's menu:\n\(gaps.joined(separator: "\n"))")
     }
 
+    /// The pane's + button menu offers New Browser Tab (`openBrowser.chromium`, a tab action) after the tab menu
+    /// lost its New folder (#76346, #81719): its rows create the pane's tabs, so it counts for the tab kind.
+    @Test func thePlusButtonMenuCountsForTheTabsItCreates() {
+        #expect(ActionMenuContext.newTab.contentKinds.contains(.tab))
+    }
+
     /// The menus are generated from the placements: each menu shows exactly
     /// the actions placed in it, nothing hand-added and nothing dropped. A menu with a curated More
     /// (`ContextMenuEssentials.Rows.more`, the workspace row, #66977) shows only placed rows and leaves

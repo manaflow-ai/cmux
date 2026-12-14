@@ -274,14 +274,14 @@ class Wiring(unittest.TestCase):
         self.jobs = jobs_text()
 
     def test_two_jobs(self) -> None:
-        # Two runner jobs only: every job a pull request starts costs a runner. The one extra a job may need is the
-        # ci-infra-overlay call (#78543); a job that lays ci-stable itself (.github/actions/ci-infra-lay) needs none.
-        self.assertEqual(set(self.jobs) - {"ci-infra-overlay"}, {"billing", "ios-billing"})
+        # Two runner jobs only: every job a pull request starts costs a runner. Each lays ci-stable itself
+        # (.github/actions/ci-infra-lay), so no fetch job runs beside them.
+        self.assertEqual(set(self.jobs), {"billing", "ios-billing"})
 
     def test_routing_is_tested_with_the_ci_overlay(self) -> None:
         billing = self.jobs["billing"]
-        # RFD 0284: either form lays ci-stable scripts/ci: the ci-infra-overlay job's artifact, or .github/actions/ci-infra-lay in the job itself.
-        self.assertTrue("    needs: ci-infra-overlay\n" in billing or "uses: ./.github/actions/ci-infra-lay" in billing)
+        # RFD 0284: the job lays ci-stable scripts/ci itself with .github/actions/ci-infra-lay.
+        self.assertIn("uses: ./.github/actions/ci-infra-lay", billing)
         self.assertLess(
             billing.index("- name: Lay ci-stable scripts/ci"),
             billing.index("- name: Test the lane's routing and selection"),
@@ -316,6 +316,14 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.billing.outputs.ios == 'true' || needs.billing.outputs.storekit_kind != ''", block)
         self.assertIn("IOS: ${{ needs.billing.outputs.ios }}", block)
         self.assertIn("STOREKIT_KIND: ${{ needs.billing.outputs.storekit_kind }}", block)
+
+    def test_storekit_only_route_lays_ci_scripts_before_xcode(self) -> None:
+        block = self.jobs["ios-billing"]
+        lay = block.index("- name: Lay ci-stable scripts/ci")
+        select_xcode = block.index("- name: Select Xcode")
+        self.assertLess(lay, select_xcode)
+        self.assertNotIn("if:", block[lay:select_xcode])
+        self.assertIn('bash scripts/ci/require_selected_test_execution.sh "$log_path" BillingStoreKitTests', block)
 
     def test_listed_billing_packages_run_on_linux_not_the_mac(self) -> None:
         # RFD 0051: a billing package swift-linux-packages.txt lists runs in the

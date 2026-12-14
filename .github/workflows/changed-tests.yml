@@ -87,8 +87,10 @@ env:
 
 # A newer push cancels the older head's run. ready_for_review gets a group of its own: in the shared group the run it
 # starts cancelled the draft's run at the same head (tests/test_ci_pr_runs_cancel_superseded.py).
+# A docs-only-fallback call evaluates this group in the caller's context, so it keys itself by the caller's run:
+# sharing the direct run's group, the call cancelled it (tests/test_ci_fallback_call_keeps_direct_run.py).
 concurrency:
-  group: changed-tests-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: changed-tests-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.workflow != 'Changed test files' && format('-call-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -99,11 +101,13 @@ jobs:
     steps:
       - name: Checkout routing inputs
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /.github/workflows/
             /ci/
             /scripts/ci/
@@ -134,6 +138,7 @@ jobs:
       - name: Checkout the full tree for changed tests
         if: steps.candidates.outputs.full == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -146,7 +151,14 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
-        run: python3 tests/test_ci_changed_tests_full_tree.py
+        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router
+        # (scripts/ci/detect_ci_change_areas.py _tree_is_complete) read this tree as narrow, narrowed it to
+        # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
+        # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
+        # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
+        run: |
+          git sparse-checkout disable
+          python3 tests/test_ci_changed_tests_full_tree.py
 
       # Every attempt lays ci-infra/stable (or CI_INFRA_PIN) here, the same source the land gates test against: the
       # checkout's tests come back to the commit's bytes, then the current copies are laid, less any the commit holds
@@ -160,6 +172,7 @@ jobs:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
           GIT_TERMINAL_PROMPT: "0"
           GIT_CONFIG_COUNT: "0"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           ref=ci-infra/stable
@@ -169,8 +182,18 @@ jobs:
           git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
           git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
           timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
+          # A changed test ci-stable still replaces (its staged copy went stale after a push, cmux#82289, or it was
+          # never staged) fails this step naming "staged copy stale, restage" and the one-line restage, instead of
+          # running ci-stable's copy as if it were the edit. The head's own copy is never trusted (RFD 0284).
           if [ -f "$d/scripts/ci/staged_tests.py" ]; then
-            python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+            if grep -q -- '--changed-file' "$d/scripts/ci/staged_tests.py" 2>/dev/null && grep -q 'stale_errors' "$d/scripts/ci/staged_tests.py"; then
+              rc=0; python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" \
+                --changed-file "$RUNNER_TEMP/changed-tests-paths" --pr "${PR_NUMBER:-PR}" || rc=$?
+              if [ "$rc" = 1 ]; then echo "::error::a changed test would run ci-stable's copy, not this pull request's edit: restage it (above)"; exit 1; fi
+              [ "$rc" = 0 ] || stale "staged_tests.py keep failed"
+            else
+              python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+            fi
           fi
           git checkout -q HEAD -- tests
           cp -a "$d/scripts/ci/." scripts/ci/

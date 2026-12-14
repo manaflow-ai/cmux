@@ -191,9 +191,20 @@ pub(super) async fn move_steps(
             Folder::Worktree { repo, branch, subdir, snapshot: false, .. } => {
                 format!("a worktree of {repo} {branch}{}", sub_text(subdir))
             }
+            Folder::Worktree { repo, branch, subdir, snapshot: true, .. } if branch.is_empty() => {
+                format!(
+                    "a detached checkout of {repo} at HEAD{} (detached HEAD: pushed under \
+                     {SNAPSHOT_REFS}, outside refs/heads)",
+                    sub_text(subdir)
+                )
+            }
             Folder::Worktree { repo, branch, subdir, snapshot: true, .. } => format!(
                 "a detached checkout of {repo} at this {branch}'s HEAD{} ({branch} is shared: \
                  never pushed; the commit goes under {SNAPSHOT_REFS}, outside refs/heads)",
+                sub_text(subdir)
+            ),
+            Folder::Bundle { top, branch, subdir, .. } if branch.is_empty() => format!(
+                "{top} at detached HEAD{} (no owner/name origin to push to: its commits go as a git bundle)",
                 sub_text(subdir)
             ),
             Folder::Bundle { top, branch, subdir, .. } => format!(

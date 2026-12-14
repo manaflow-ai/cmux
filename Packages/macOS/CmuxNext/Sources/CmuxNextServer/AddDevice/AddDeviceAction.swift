@@ -28,6 +28,9 @@ public nonisolated enum AddDeviceAction: Equatable, Sendable {
     case openCode
     /// Push into the install-on-a-new-device subview inside Add a Device.
     case openInstall
+    /// Push into the Connect over SSH subview (way ``AddDeviceWay/network``), as the web sheet's
+    /// Connect over SSH row does.
+    case openNetwork
     /// Return to the root screen of Add a Device.
     case back
     /// Copy the primary signed-out terminal install/pair command from the root screen.

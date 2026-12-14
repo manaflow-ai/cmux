@@ -46,7 +46,7 @@ concurrency:
   # A label other than launch-tti gets a group of its own, so it never cancels a measurement in flight.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'launch-tti' && format('-label-{0}', github.run_id) || '' }}
   # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -68,11 +68,13 @@ jobs:
             ref: ${{ github.event_name == 'workflow_dispatch' && inputs.after || github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ matrix.ref }}
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: 3281c18ad94f0e8ba5d8ddffeaa7ab5227c8015c
@@ -84,6 +86,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           path: .floor
@@ -96,6 +99,7 @@ jobs:
 
       # The simctl arm's script from this workflow's own commit (a leg's ref may predate it).
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

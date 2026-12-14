@@ -119,7 +119,9 @@ jobs:
           sparse: |
             scripts/cmux-next/media/whats-new-clips.py
             .gitmodules
+            .github/actions/ci-infra-lay
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -139,6 +141,7 @@ jobs:
       # last, so no later checkout cleans it away.
       - name: Check out the fleet client action
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           path: .fleet-client
           persist-credentials: false
@@ -300,6 +303,7 @@ jobs:
             scripts/cmux-next/media/tour.py
             release-notes/next/clips
             .gitmodules
+            .github/actions/ci-infra-lay
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:

@@ -61,6 +61,35 @@ async fn a_handle_the_hub_lists_is_sent_to_by_id() {
     assert_eq!(recipient_in(&hub, "machine-b/Kiwi").name.as_deref(), Some("Kiwi"));
 }
 
+/// A hub-relayed send the receiver acked into its idle inbox (no wake) carries `heldInInbox` in
+/// its status, as a peer or local delivery does, so `acpmux send --status` says it sits unread.
+/// Before, the hub path settled it as plain "delivered" and coordinators read briefs to idle
+/// lanes as received.
+#[test]
+fn a_hub_receipt_held_in_an_idle_inbox_reports_held_in_inbox() {
+    let receipt = |state: &str, detail: &str| -> Receipt {
+        serde_json::from_value(json!({"messageId": "m1", "state": state, "attempt": 1,
+            "promptId": "m1", "detail": detail, "createdAt": 1}))
+        .unwrap()
+    };
+    let held_detail =
+        super::super::mesh_relay::acceptance(&json!({"heldInInbox": true, "threadId": "t1"}));
+    let held = status_of(&receipt("delivered", &held_detail), "host/lane");
+    assert_eq!(held["status"], "delivered", "{held}");
+    assert_eq!(held["accepted"][crate::rpc::HELD_IN_INBOX], true, "{held}");
+    for (state, detail) in [
+        ("delivered", "started; turnId u1"),
+        ("delivered", "inbox; threadId t1"),
+        ("read", held_detail.as_str()),
+    ] {
+        let row = status_of(&receipt(state, detail), "host/lane");
+        assert!(
+            row["accepted"].get(crate::rpc::HELD_IN_INBOX).is_none(),
+            "{state} {detail}: {row}"
+        );
+    }
+}
+
 /// gap:surface:naming: a send no session made names its program in the relay record it
 /// carries; one a session made carries none, and a name no relay record fits carries none.
 #[test]

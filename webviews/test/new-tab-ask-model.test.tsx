@@ -92,7 +92,7 @@ test("Return on a New Tab asks the agent on the model its chip names", async () 
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { newTabScreenActions } = await import("../src/agent-session/acpmux/newtab/screenActions");
   const { NewTabComposerChips } = await import("../src/agent-session/acpmux/App");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const calls: { method: string; params?: Record<string, unknown> }[] = [];
   (window as unknown as { cmuxAcpmuxActions: unknown }).cmuxAcpmuxActions = new Proxy(
     {},

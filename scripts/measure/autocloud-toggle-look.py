@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The app half of scripts/measure/autocloud-toggle-look.sh: a chat's own AutoCloud switch (the place chip in its
 composer, cmux#63536) driven the way a person's pointer does, on a published NIGHTLY side instance with only
-Settings > Machines' AutoCloud on (cloud.autoCloud true, experiments.cloudToggle false).
+Settings > Machines' AutoCloud enrollment on (cloud.autoCloudEnroll and cloud.autoCloud true, experiments.cloudToggle
+false).
 
   autocloud-toggle-look.py --app APP --pid-file F --out DIR --side SCRIPT --name NAME --folder DIR
                            [--control-socket S] [--dmg URL]
@@ -208,7 +209,8 @@ def main() -> int:
         receipt["error"] = "the copy's control socket never answered"
         return finish(receipt, out, 3)
     time.sleep(4)
-    receipt["settings"] = {k: lkr.read_key(sock, k) for k in ("cloud.autoCloud", "experiments.cloudToggle")}
+    receipt["settings"] = {k: lkr.read_key(sock, k) for k in (
+        "cloud.autoCloudEnroll", "cloud.autoCloud", "labs.autoCloud", "experiments.cloudToggle")}
     lkr.say(f"ATL settings {json.dumps(receipt['settings'])}")
     cli, env = cmv.cli_of(app, sock)
     t_start = stamp()
