@@ -165,6 +165,38 @@ class ScreenShareNetemCliTests(unittest.TestCase):
             netem.teardown = old
         self.assertEqual(killed, ["kill", "wait"])
 
+    def test_readline_deadline_ignores_wall_clock_steps(self):
+        for wall in (10_000, -10_000):
+            with self.subTest(wall=wall):
+                now = [100.0]
+                waits = []
+                clock = types.SimpleNamespace(
+                    monotonic=lambda: now[0],
+                    time=unittest.mock.Mock(side_effect=[wall, 10_000]),
+                )
+                lines = types.SimpleNamespace(take=lambda: None)
+
+                def readable(fds, timeout):
+                    self.assertEqual(fds, [lines])
+                    waits.append(timeout)
+                    now[0] += timeout
+                    return []
+
+                with unittest.mock.patch.object(netem, "time", clock), \
+                        unittest.mock.patch.object(netem, "_readable", readable):
+                    self.assertIsNone(netem.readline(lines, 102.0))
+                self.assertEqual(waits, [2.0])
+                clock.time.assert_not_called()
+
+    def test_readline_returns_buffered_line_without_waiting(self):
+        clock = types.SimpleNamespace(
+            monotonic=unittest.mock.Mock(side_effect=AssertionError("clock read")),
+            time=unittest.mock.Mock(side_effect=AssertionError("wall clock read")),
+        )
+        lines = types.SimpleNamespace(take=lambda: "ready\n")
+        with unittest.mock.patch.object(netem, "time", clock):
+            self.assertEqual(netem.readline(lines, 0), "ready\n")
+
     def test_lines_written_in_one_burst_are_all_read(self):
         # The host prints displays, key and candidates in one write; each must come back
         # without another select wake (a buffered readline() hid all but the first).
@@ -172,14 +204,14 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         r, w = os.pipe()
         os.write(w, b'{"displays":[]}\n{"key":"ab"}\n{"candidate":"host 10.0.0.1:1"}\n')
         lines = netem.Lines(types.SimpleNamespace(fileno=lambda: r))
-        got = [netem.readline(lines, netem.time.time() + 1) for _ in range(3)]
+        got = [netem.readline(lines, netem.time.monotonic() + 1) for _ in range(3)]
         self.assertEqual([g.strip() for g in got],
                          ['{"displays":[]}', '{"key":"ab"}', '{"candidate":"host 10.0.0.1:1"}'])
-        self.assertIsNone(netem.readline(lines, netem.time.time() + 0.05))
+        self.assertIsNone(netem.readline(lines, netem.time.monotonic() + 0.05))
         os.write(w, b'{"tail":1}')
         os.close(w)
-        self.assertEqual(netem.readline(lines, netem.time.time() + 1), '{"tail":1}')
-        self.assertEqual(netem.readline(lines, netem.time.time() + 1), "")
+        self.assertEqual(netem.readline(lines, netem.time.monotonic() + 1), '{"tail":1}')
+        self.assertEqual(netem.readline(lines, netem.time.monotonic() + 1), "")
         os.close(r)
 
     def test_recovery_requires_restoration_and_a_live_host(self):
