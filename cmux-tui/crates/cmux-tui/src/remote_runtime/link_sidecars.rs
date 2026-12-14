@@ -116,12 +116,18 @@ impl PendingSidecars {
         self.cell.attach(connection);
         self.ports.attach(multiplexer);
         let changes = self.changes.clone();
-        let forward = tokio::spawn(network_watch::forward(changes, Arc::downgrade(connection)));
+        // The network changes' forward to the session: aborted at each relink and at the drop.
+        let forwards = cmux_scope::Scope::new("remote link network forward");
+        let forward = forwards.spawn_named(
+            "network_watch::forward",
+            network_watch::forward(changes, Arc::downgrade(connection)),
+        );
         LinkSidecars {
             // Held so the kernel watch, which the merge reads, lives as long as the link.
             _watch: self.watch.clone(),
             wakes: self.wakes.clone(),
             merge: self.merge.take(),
+            forwards,
             forward,
             ports_relinks: tokio::task::JoinSet::new(),
             cell: self.cell.clone(),
@@ -155,6 +161,8 @@ pub(super) struct LinkSidecars {
     _watch: NetworkWatch,
     wakes: NetworkWatch,
     merge: Option<cmux_scope::Scope>,
+    /// The owner of `forward` (and of each one a relink starts in its place).
+    forwards: cmux_scope::Scope,
     forward: tokio::task::JoinHandle<()>,
     /// The port forwards' moves to the newest session (`LinkPorts::relink`), beside the
     /// session's serving: a terminal does not wait for the forwards' routes. They run one after
@@ -199,16 +207,17 @@ impl LinkSidecars {
             }
         });
         self.forward.abort();
-        self.forward = tokio::spawn(network_watch::forward(
-            self.wakes.subscribe(),
-            Arc::downgrade(connection),
-        ));
+        self.forward = self.forwards.spawn_named(
+            "network_watch::forward",
+            network_watch::forward(self.wakes.subscribe(), Arc::downgrade(connection)),
+        );
     }
 }
 
 impl Drop for LinkSidecars {
     fn drop(&mut self) {
         self.forward.abort();
+        let _aborted = self.forwards.abort();
         // The merge ends with its scope, aborted here (a drop cannot wait for it).
         if let Some(merge) = self.merge.take() {
             let _aborted = merge.abort();

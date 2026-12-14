@@ -639,8 +639,7 @@ async fn a_stopping_daemon_costs_no_resume_attempt() {
             // Open the gate's read end here, so the blocked open above returns and the test
             // fails instead of hanging on its blocking task.
             use std::os::unix::fs::OpenOptionsExt;
-            let _unblock =
-                OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&gate);
+            let _unblock = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&gate);
             panic!("no link start after the daemon stopped; ssh runs: {:?}", host.log())
         }
     }
@@ -665,14 +664,14 @@ fn probe_answer(app: &str) -> String {
 
 /// [`probe_answer`] of another build (`other`: its version and identity) when set.
 fn probe_answer_of(app: &str, other: Option<&str>) -> String {
-    let version = other.unwrap_or(crate::distribution::DISTRIBUTION_VERSION);
+    let version = other.unwrap_or(crate::distribution::distribution_version());
     serde_json::to_string(&cmux_remote::ssh_bootstrap::RemoteProbe {
         app: app.into(),
         version: version.into(),
         distribution_version: Some(version.into()),
         npm_bootstrap_version: match other {
             Some(other) => Some(other.into()),
-            None => crate::distribution::NPM_BOOTSTRAP_VERSION.map(str::to_owned),
+            None => crate::distribution::npm_bootstrap_version().map(str::to_owned),
         },
         build_identity: Some(other.unwrap_or(crate::build_identity::identity()).into()),
         remote_protocol: cmux_remote_protocol::REMOTE_PROTOCOL_VERSION,

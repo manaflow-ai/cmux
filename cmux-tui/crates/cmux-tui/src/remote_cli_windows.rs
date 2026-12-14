@@ -95,8 +95,8 @@ fn run_probe(args: &[String]) -> anyhow::Result<()> {
     let value = serde_json::json!({
         "app": "cmux-tui",
         "version": env!("CARGO_PKG_VERSION"),
-        "distribution_version": crate::distribution::DISTRIBUTION_VERSION,
-        "npm_bootstrap_version": crate::distribution::NPM_BOOTSTRAP_VERSION,
+        "distribution_version": crate::distribution::distribution_version(),
+        "npm_bootstrap_version": crate::distribution::npm_bootstrap_version(),
         "build_identity": crate::build_identity::identity(),
         "build_time": crate::build_identity::time(),
         "remote_protocol": REMOTE_PROTOCOL_VERSION,

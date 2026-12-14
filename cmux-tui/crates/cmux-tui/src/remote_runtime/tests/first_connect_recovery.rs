@@ -226,7 +226,7 @@ async fn a_network_change_redials_a_parked_first_connect_at_once() {
     assert_eq!(fixture.calls.load(Ordering::Acquire), 1);
 
     let (server, _clients) = fixture.serve().await;
-    let changed = std::time::Instant::now();
+    let changed = Instant::now();
     watch.signal();
     let (connection, _) = tokio::time::timeout(HANG_GUARD, dial)
         .await
@@ -617,7 +617,7 @@ async fn a_relink_does_not_wait_on_the_lost_sessions_close() {
     drop(clients);
     server.shutdown().await.unwrap();
     let (server, _clients) = fixture.serve().await;
-    let back = std::time::Instant::now();
+    let back = Instant::now();
     tokio::time::timeout(HANG_GUARD, sessions.changed())
         .await
         .expect("the link did not open a new session")

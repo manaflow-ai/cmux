@@ -11182,22 +11182,37 @@ connection that declared `loopback-forward-v1`: each forwarded connection is one
 `tcp-tunnel` stream with `loopback-host` and `loopback-port` (remote-rpc.md), whose
 bytes cross the carrier raw, with their own window, and survive a carrier change.
 The lines, replies, events and error codes stay as above; the open's result adds
-`tunnel: true`. A daemon without `loopback-splice` refuses the first such open,
+`tunnel: true`. A daemon without `loopback-splice-v2` refuses the first such open,
 and the link then passes every `loopback-*` line to the daemon as before.
 `loopback-status` always goes to the daemon.
 
-### loopback-splice
+### loopback-splice-v2 and loopback-splice
 
 The session host's end of such a stream. On a fresh Unix connection (after the
 carrier role stamp, as for `mux-control`), the first line
-`{id, cmd:"loopback-splice", host, port, stream?}` runs `loopback-open`'s checks
+`{id, cmd:"loopback-splice-v2", host, port, stream?}` runs `loopback-open`'s checks
 in its order (a Unix client, the policy, the host, the port, a slot, the connect
 with its 3 s timeout and the peer check) and writes the same audit records
 (`stream` is the tunnel stream id, for the record). The answer is one line,
 `{id, ok:true, data:{address}}` or an error with the same `error_code`s; after a
 success the rest of the connection is the forwarded connection's bytes, both
-ways, with no framing, and the audit record follows its end (`closed`, or
-`disconnected` when either side failed).
+ways, in frames, and the audit record follows its end (`closed`, or
+`disconnected` when either side failed or aborted).
+
+A frame is a big-endian `u32` header, then its bytes. A header from 1 to 65536
+is that many bytes of data; `0` is the sender's clean half-close (a TCP FIN);
+`4294967295` (`u32::MAX`) aborts the connection. A half ends cleanly only with
+its `0` frame: an abort frame, a malformed frame, or a connection that ends
+without the `0` frame is an abort. The session host then resets the tunnel
+stream, so the client sees an error, never a clean end with bytes missing; the
+daemon ends the target with a TCP reset (`SO_LINGER` 0), not a FIN.
+
+`{id, cmd:"loopback-splice", ...}` is the same command with no framing (the
+connection's end is its only end, clean or not). The daemon still serves it for
+a session host from before `loopback-splice-v2`. A session host sends only the
+framed line; a daemon from before it answers with an unknown-command error,
+which the session host turns into `unsupported`, and the link falls back to
+`loopback-open` on `mux-control` as above.
 
 ## Browser runtimes
 
