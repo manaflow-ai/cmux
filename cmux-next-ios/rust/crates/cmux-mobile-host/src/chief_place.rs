@@ -98,6 +98,11 @@ fn place() -> &'static Place {
 
 /// The app's `chief` line.
 pub fn set(socket: Option<PathBuf>) {
+    // Local log only: which socket Chief's channels dial from now on.
+    match &socket {
+        Some(path) => tracing::info!(socket = %path.display(), "chief: the app named the owner's socket"),
+        None => tracing::info!("chief: the app is not connected to the owner; waiting for its socket"),
+    }
     place().set(socket);
 }
 
