@@ -39,7 +39,7 @@ fn npm_installs_end_on_the_program_discovery_runs() {
 fn only_an_executable_file_counts_as_installed() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("claude");
+    let file = dir.path().join("opencode");
     std::fs::write(&file, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!is_executable(&file));
@@ -97,5 +97,26 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
             Verdict::Listed,
             "{host} is not in docs/privacy.md's connects table"
         );
+    }
+}
+
+#[test]
+fn pi_installs_the_maintained_cli_and_adapter() {
+    assert_eq!(
+        npm_packages("pi"),
+        &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unusable_launcher_is_not_an_install() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode");
+    std::fs::write(&path, "#!/bin/sh\nexit 126\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for id in ["opencode", "muse"] {
+        assert!(result_line(id, &path).is_err(), "{id}");
     }
 }

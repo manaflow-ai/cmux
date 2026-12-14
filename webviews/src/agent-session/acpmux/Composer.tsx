@@ -5,9 +5,8 @@ import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatMachine, chatPlace } from "./chatMachine";
-import { cloudV2On, isCloudV2Chat } from "./cloudV2";
-import { MachineChip } from "./machine/MachineChip";
+import { chatPlace } from "./chatMachine";
+import { cloudV2On } from "./cloudV2";
 import React, {
   useCallback,
   useEffect,
@@ -149,7 +148,6 @@ import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
 import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
-import { useAutoCloudLab } from "./chatDisplay";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
@@ -857,8 +855,6 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
-  onMoveTo,
-  onMachineNotice,
   placeControl,
   offloads,
   offloadReasons,
@@ -2593,12 +2589,6 @@ function ComposerFrame({
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length || annotationDraft.annotations.length);
-  // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
-  const claimsNow = useRef({ queued: 0, hasDraft: false });
-  useEffect(() => {
-    claimsNow.current = { queued: ownQueue(snapshot.queue).length, hasDraft };
-  });
-  const machineClaims = useCallback(() => claimsNow.current, []);
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
@@ -2693,8 +2683,6 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
-  // The machine chip follows the app's AutoCloud environment data.
-  const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
       locationVisible &&
@@ -2908,13 +2896,8 @@ function ComposerFrame({
   // Slot as last rendered, kept until its session changes (new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
   const keepLocationSlot = stripNow.keep;
-  // Page's route to its acpmux, for the machine chip name (chatMachine.ts); ComposerContext keys lists on that name, not this object.
+  // Page's route to its acpmux; ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
-  // The machine chip's machine (chatMachine.ts), as the location row names it.
-  const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
-  // Its machine's last reading (acpmux's peer health), for the card's meters.
-  const chipPeer = snapshot.summary?.peer;
-  const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
   const context = locationVisible ? (
     <ComposerContext
       projectChoices={projectChoices}
@@ -3883,40 +3866,7 @@ function ComposerFrame({
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
-        // The machine chip, then the Customize button when its experiment is on (ComposerCustomizer.tsx).
-        footCenter={
-          <>
-            {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {/* A Cloud v2 chat runs on its own machine and does not move from this chip. */}
-            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
-              <span className="acpmux-machine-chip-slot" data-place="center">
-                <MachineChip
-                  session={snapshot.sessionId}
-                  kind={chipMachine.kind}
-                  name={chipMachine.name}
-                  localName={localName}
-                  ramFreeGB={chipReading?.ramFreeGB}
-                  load1={chipReading?.load1}
-                  cores={chipReading?.cores}
-                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
-                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
-                  onRefresh={onRefreshMachines}
-                  offloads={offloads}
-                  offloadReasons={offloadReasons}
-                  onOffload={onOffload}
-                  onMoveTo={onMoveTo}
-                  {...(onMachineNotice ? { say: onMachineNotice } : {})}
-                  claims={machineClaims}
-                />
-                {/* The Customize button (an experiment) is centered here too: beside the chip it sits
-                    off the chip's end (machineChip.css), never on it. */}
-                <ComposerCustomizer />
-              </span>
-            ) : (
-              <ComposerCustomizer />
-            )}
-          </>
-        }
+        footCenter={<ComposerCustomizer />}
         // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when
         // the location strip goes, and holds its place (inert, ContextRing) before usage is reported so
         // nothing moves (hq#1957). The context-usage setting (showContextUsage) or its right-click hides

@@ -1397,7 +1397,7 @@ jobs:
         id: pick
         if: github.ref == 'refs/heads/nightly-next'
         continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
-        timeout-minutes: 8
+        timeout-minutes: 4
         env:
           VERIFY_XCODE_27_2: ${{ inputs.verify_xcode_27_2 && needs.decide.outputs.build_only == 'true' }}
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
@@ -2178,7 +2178,7 @@ jobs:
       - &x37
         name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
         if: success() && steps.release-derived-data.outputs.mode != '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        run: python3 scripts/ci/nightly_build_state.py mark-built
+        run: s="$PUBLISH_TOOLING/ci/nightly_build_state.py"; [[ -f "$s" ]] || s=scripts/ci/nightly_build_state.py; python3 "$s" mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
         if: *same-if-27
