@@ -169,6 +169,10 @@ impl Hub {
         for (model, levels) in walked {
             efforts.entry(model).or_insert(levels);
         }
+        // Grok lists each model's levels on the model itself (`meta_effort.rs`).
+        for (model, levels) in super::meta_effort::catalog_efforts(models) {
+            efforts.entry(model).or_insert(levels);
+        }
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,

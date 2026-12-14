@@ -37,6 +37,7 @@ pub fn current_effort(m: &SessionMeta) -> Option<String> {
         let id = effort_option_id(options)?;
         current_option(m, &id)
     })
+    .or_else(|| super::meta_effort::current(m))
 }
 
 /// The effort a Claude Code process is spawned with (`--effort`): the one it reported, else a

@@ -283,6 +283,7 @@ mod model_options;
 mod model_probe;
 mod model_probe_efforts;
 mod models_view;
+mod meta_effort;
 mod muse_effort;
 mod outside_hooks;
 mod probe_retry;
