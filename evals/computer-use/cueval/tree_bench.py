@@ -9,10 +9,6 @@ import platform
 import statistics
 import time
 
-from .arms import load_arm, mcp_config
-from .mcp import McpClient
-
-
 def checked(result):
     if result.is_error or not isinstance(result.data, dict):
         raise RuntimeError("MCP observation failed or returned unexpected data")
@@ -93,6 +89,9 @@ def main():
             or not 1 <= args.min_markers <= args.min_nodes <= args.max_nodes
             or not args.marker_prefix or not args.title or not args.app_id):
         parser.error("invalid sample, timeout, or coverage requirements")
+    from .arms import load_arm, mcp_config
+    from .mcp import McpClient
+
     arm = load_arm("cmux-cu")
     config = mcp_config(arm, {})["mcpServers"][arm["mcp"]["server_name"]]
     prefix = arm.get("tool_prefix", "")

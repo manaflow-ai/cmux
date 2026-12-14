@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT
 import unittest
 
-from .tree_bench import snapshot
+if __package__:
+    from .tree_bench import snapshot
+else:  # Changed test files CI discovers this module directly.
+    from tree_bench import snapshot
 
 
 class SnapshotTests(unittest.TestCase):
