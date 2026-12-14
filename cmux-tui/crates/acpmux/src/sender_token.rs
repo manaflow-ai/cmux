@@ -1,4 +1,4 @@
-//! The host's sender token: how our own tools on this machine (the outbox relay, glaeda-gh, the
+//! The host's sender token: how our own tools on this machine (the outbox relay, cmux-gh, the
 //! watchers) prove a send is theirs, with no process reads (Leo, 2026-11-11, on our outbox
 //! relay's notice drawn as "Unverified sender": "generally the "unverified sender" things should
 //! be more verified").

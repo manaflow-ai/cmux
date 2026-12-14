@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWLISTS = (
     "tests/ci_label_providers.json",
     "tests/classic-cloud-route-allowlist.json",
+    "tests/dev_nightly_parity_allowlist.json",
     "tests/egress_seeded.json",
     "tests/egress_ungated.json",
     "tests/fleet-rule-allowlist.json",

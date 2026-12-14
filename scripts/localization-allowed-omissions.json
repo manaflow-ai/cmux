@@ -3267,14 +3267,6 @@
       "de": "Reviewed native UI spelling, established developer terminology, or the named macOS Dock component; an explicit translated entry remains required."
     }
   },
-  "sidebar.remoteMachines.cpu": {
-    "class": "technical",
-    "source": "CPU %1$lld/%2$lld"
-  },
-  "sidebar.remoteMachines.resourcesLabel": {
-    "class": "format",
-    "source": "%1$@: %2$@"
-  },
   "sidebar.status.compactLabel": {
     "source": "Status: %@",
     "identityLocales": {
@@ -8772,6 +8764,27 @@
         "reason": "Tabs is the standard German plural noun for browser tabs.",
         "values": [
           "%lld Tabs"
+        ]
+      }
+    }
+  },
+  "settingsPage.github.grant.cli": {
+    "class": "brand",
+    "source": "GitHub CLI"
+  },
+  "settingsPage.github.grant.app": {
+    "source": "GitHub App: %@",
+    "identityLocales": {
+      "de": {
+        "reason": "GitHub App is a product name and the colon-then-status shape reads natively; the status is translated separately.",
+        "values": [
+          "GitHub App: %@"
+        ]
+      },
+      "pl": {
+        "reason": "GitHub App is a product name and the colon-then-status shape reads natively; the status is translated separately.",
+        "values": [
+          "GitHub App: %@"
         ]
       }
     }
