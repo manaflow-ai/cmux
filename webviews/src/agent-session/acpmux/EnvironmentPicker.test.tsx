@@ -10,6 +10,7 @@ import type { RunMode } from "./sandboxRun";
 import { translate } from "./i18n";
 import { setCloudPlanForTest } from "./cloudMachines";
 import { settleReact } from "../../../test/support/domTeardown";
+import { openPicker } from "./pickerOpeners";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -823,4 +824,29 @@ test("Other devices lists Cloud machines inline, agent machines behind their row
     "lane-1",
     "lane-2",
   ]);
+});
+
+// cmux#82714: a started chat on This Mac with no move and no Cloud row had a one-row list, This Mac itself, and a
+// press drew it as a popover over the prompt that changed nothing. With nothing to pick, no press or shortcut opens
+// one, and the face says so (no chevron, data-nothing-to-pick); Machines… stays on the right-click menu.
+test("a list holding only the row already picked opens no popover over the prompt", async () => {
+  const { container } = await renderDevices([DEVICES[0]!, DEVICES[1]!], { otherDevices: false });
+  const picker = container.querySelector(".acpmux-location-picker")!;
+  expect(picker.hasAttribute("data-nothing-to-pick")).toBe(true);
+  await open(container);
+  expect(document.querySelector(".acpmux-env-popover")).toBeNull();
+  expect(container.querySelector(".acpmux-location-button")?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => void openPicker("Computer"));
+  await settle();
+  expect(document.querySelector(".acpmux-env-popover")).toBeNull();
+  // Every machine is still a pick through Machines… on the right-click menu.
+  await openMachines(container);
+  expect(optionRows().map(rowLabel)).toEqual([translate("composer.thisMac"), "studio"]);
+});
+
+test("a list with another row to pick still opens", async () => {
+  const { container } = await renderDevices([DEVICES[0]!, DEVICES[1]!], { current: "studio", otherDevices: false });
+  expect(container.querySelector(".acpmux-location-picker")?.hasAttribute("data-nothing-to-pick")).toBe(false);
+  await open(container);
+  expect(optionRows().map(rowLabel)).toEqual([translate("composer.thisMac"), "studio"]);
 });
