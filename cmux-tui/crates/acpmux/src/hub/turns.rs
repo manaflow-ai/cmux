@@ -1276,10 +1276,8 @@ impl Hub {
                 self.hold_stalled_count(session);
                 // The conversation the chat's own profile resumes, if the fallback cannot start.
                 let kept = super::fallback_start::ConversationMark::of(session);
-                let turn = session.turn();
-                self.detach_child(session).await;
+                self.detach_child_keeping_turn(session).await;
                 self.resume_before_turn();
-                *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = turn;
                 self.set_status(session, NotWaiting::Running);
                 {
                     let mut m = session.meta.lock().unwrap();
@@ -1437,10 +1435,8 @@ impl Hub {
                     // An agent its failed start left behind is not the chat's, and the
                     // conversation is the one it had.
                     (Err(e2), _) => {
-                        let turn = session.turn();
-                        self.detach_child(session).await;
+                        self.detach_child_keeping_turn(session).await;
                         self.resume_before_turn();
-                        *session.turn.lock().unwrap_or_else(|e| e.into_inner()) = turn;
                         self.set_status(session, NotWaiting::Running);
                         kept.restore(session);
                         self.move_profile(session, &from, &e2.message, &turn_id, true);

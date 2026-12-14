@@ -8,7 +8,6 @@ fn hub(argv: &[&str]) -> Arc<Hub> {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     Hub::new(cfg, store)
 }
-
 fn listed(ids: &[&str]) -> Value {
     json!({"availableModels": ids.iter().map(|id| json!({"modelId": id, "name": id.to_uppercase()})).collect::<Vec<_>>()})
 }
@@ -1148,4 +1147,17 @@ async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launc
     let original = options.clone();
     crate::hub::muse_effort::options(&meta, &mut options);
     assert_eq!(options, original);
+}
+
+#[tokio::test]
+async fn grok_reasoning_follows_the_current_acp_model_without_a_model_option() {
+    let hub = hub(&["grok", "agent", "stdio"]);
+    let options = json!([effort_option("reasoning", &["low", "high"])]);
+    let mut available = listed(&["grok-build-0.1", "grok-4.7"]);
+    available["currentModelId"] = json!("grok-4.7");
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from("acme", Some(&options), Some(&available), now));
+    let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
+    assert_eq!(efforts["grok-4.7"], ["low", "high"]);
+    assert!(!efforts.contains_key("grok-build-0.1"));
 }
