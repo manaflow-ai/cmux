@@ -238,15 +238,20 @@ enum LabelText {
         /// at 13 pt is 16 pt, as a Latin one). nil: the laid-out storage's fonts.
         var fonts: NSAttributedString?
 
+        static func metrics(of font: NSFont) -> (ascent: CGFloat, descent: CGFloat, leading: CGFloat) {
+            (font.ascender.rounded(), (-font.descender).rounded(.up), font.leading.rounded(.up))
+        }
+
         /// The rounded ascent and the line height of the fonts of `text` in `range`; nil without a font.
         static func metrics(of text: NSAttributedString, in range: NSRange) -> (ascent: CGFloat, height: CGFloat)? {
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let range = NSIntersectionRange(range, NSRange(location: 0, length: text.length))
             text.enumerateAttribute(.font, in: range) { value, _, _ in
                 guard let font = value as? NSFont else { return }
-                ascent = max(ascent, font.ascender.rounded())
-                descent = max(descent, (-font.descender).rounded(.up))
-                leading = max(leading, font.leading.rounded(.up))
+                let metrics = Self.metrics(of: font)
+                ascent = max(ascent, metrics.ascent)
+                descent = max(descent, metrics.descent)
+                leading = max(leading, metrics.leading)
             }
             return ascent > 0 ? (ascent, ascent + descent + leading) : nil
         }
