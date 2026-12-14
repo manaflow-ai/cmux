@@ -1298,6 +1298,11 @@ pub struct Hub {
     /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
     /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
     pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
+    /// The auth files each ACP probe saw before it ran (`probe_one_at`), for a harness it left
+    /// with no list: a signed-out Grok lists nothing, so its `grok login` (an `auth.json` written)
+    /// probes it again on the next read (`changed_acp_fingerprints`), not only after Refresh.
+    pub(super) probed_auths:
+        StdMutex<HashMap<String, crate::harness_health::agent_files::AuthFingerprint>>,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,

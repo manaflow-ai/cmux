@@ -214,6 +214,7 @@ impl Hub {
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
             probed_binaries: StdMutex::new(HashMap::new()),
+            probed_auths: StdMutex::new(HashMap::new()),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,

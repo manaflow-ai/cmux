@@ -1214,3 +1214,36 @@ for line in sys.stdin:
     );
     assert!(efforts.get("opencode/big-pickle").is_none_or(Vec::is_empty), "{efforts:?}");
 }
+
+/// A signed-out Grok's probe fails and records no list. Before, only its binary stood in, so a
+/// `grok login` (its `auth.json` written) was seen only after Refresh models or the next minute's
+/// read ("for grok i have to press refresh model for the models to load", 2026-12-13). The auth
+/// files that probe saw stand in too: the next read after the sign-in probes it again, once.
+#[tokio::test]
+async fn a_signed_out_grok_whose_probe_failed_is_probed_again_after_its_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("grok");
+    std::fs::write(&bin, b"grok-2.0.15").unwrap();
+    let home = dir.path().join("grok-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let hub = hub_with_harnesses(json!({
+        "grok": {"argv": [bin, "agent", "stdio"], "env": {"GROK_HOME": home}},
+    }));
+    let env = std::collections::BTreeMap::from([(
+        "GROK_HOME".to_owned(),
+        home.display().to_string(),
+    )]);
+    let signed_out = crate::harness_health::agent_files::auth_fingerprint("grok", &env).unwrap();
+    hub.probed_binaries
+        .lock()
+        .unwrap()
+        .insert("grok".into(), crate::live_models::CacheKey::of(&bin).unwrap());
+    hub.probed_auths.lock().unwrap().insert("grok".into(), signed_out);
+    assert_eq!(hub.model_lists.acp("grok"), None, "the signed-out probe listed nothing");
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "nothing changed");
+
+    std::fs::write(home.join("auth.json"), br#"{"token":"fixture"}"#).unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["grok".to_owned()]), "its login");
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per login");
+}

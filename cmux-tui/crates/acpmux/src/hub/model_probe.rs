@@ -654,6 +654,12 @@ impl Hub {
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(name.to_owned(), b.clone());
         }
+        if let Some(a) = &auth {
+            self.probed_auths
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.to_owned(), a.clone());
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
