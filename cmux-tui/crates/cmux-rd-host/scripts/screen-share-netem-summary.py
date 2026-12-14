@@ -92,8 +92,9 @@ for path in sys.argv[1:]:
         key = (d.get("label", ""), row, d.get("rtt_ms"), d.get("loss_pct"))
         rows.setdefault(key, []).append(d)
 fmt = lambda v: "-" if v is None else f"{v:.0f}"
-print("| build | row | connected | recovered | keys arrived | connect p50/p95 ms | first frame p50/p95 ms | shown input-to-photon ms (pooled p50/p95; fallback median p50/p95 of p95) | stall after full drop p50/max ms | back after the network p50/max ms | timeout-inclusive input p50/p95/p99 ms (coverage; bound ms) | fps | Mbit/s |")
-print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+header = "| build | row | connected | recovered | keys arrived | connect p50/p95 ms | first frame p50/p95 ms (reported/attempts) | shown input-to-photon ms (pooled p50/p95; fallback median p50/p95 of p95) | stall after full drop p50/max ms | back after the network p50/max ms | timeout-inclusive input p50/p95/p99 ms (coverage; bound ms) | fps | Mbit/s |"
+print(header)
+print("|" + "---|" * (header.count("|") - 1))
 for key in sorted(rows, key=sort_key):
     label, row, rtt, loss = key
     ds = rows[key]
@@ -110,7 +111,7 @@ for key in sorted(rows, key=sort_key):
     mbit = [d["mbit_per_s"] for d in ds if d.get("mbit_per_s") is not None]
     bitrate = f"{statistics.median(mbit):.2f}" if mbit else "-"
     print(f"| {label} | {row} | {len(conn)}/{len(ds)} | {recovered}/{len(ds)} | {n_keys}/{n_keys + lost} | {fmt(pct(conn,50))}/{fmt(pct(conn,95))} "
-          f"| {fmt(pct(ff,50))}/{fmt(pct(ff,95))} | {input_latency_cell(ds)} "
+          f"| {fmt(pct(ff,50))}/{fmt(pct(ff,95))} ({len(ff)}/{len(ds)}) | {input_latency_cell(ds)} "
           f"| {fmt(pct(stalls,50))}/{fmt(max(stalls) if stalls else None)} "
           f"| {fmt(pct(back,50))}/{fmt(max(back) if back else None)} | {timeout_latency_cell(ds)} | {fmt(statistics.median(fps) if fps else None)} "
           f"| {bitrate} |")
