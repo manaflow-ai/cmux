@@ -168,14 +168,17 @@ fn poll_windows<'a>(
     windows: &'a [String],
     long_side: u32,
     generation: u64,
-    _start_after: Option<&str>,
+    start_after: Option<&str>,
     last: &mut HashMap<String, u64>,
 ) -> Option<&'a str> {
     let current = || {
         shared.wanted.lock().unwrap_or_else(PoisonError::into_inner).generation == generation
     };
+    // The hub supplies sorted, deduplicated windows. Resume at the
+    // successor of the last attempt even if that window was removed.
+    let start = start_after.map_or(0, |after| windows.partition_point(|w| w.as_str() <= after));
     let mut attempted = None;
-    for window in windows {
+    for window in windows[start..].iter().chain(&windows[..start]) {
         // A newer stream request supersedes every remaining capture in this pass.
         if !current() {
             break;
