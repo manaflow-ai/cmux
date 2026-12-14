@@ -164,6 +164,8 @@ const NOTICE_KINDS: &[&str] = &[
     // (`hub/auto_resume/capacity_failover.rs`).
     "capacity_failover",
     "capacity_restored",
+    // A capacity cut retrying the same model (`hub/auto_resume.rs` CAPACITY_RETRY_RECORD).
+    "capacity_retry",
     "policy_unenforced",
     "recap",
     "stopping",

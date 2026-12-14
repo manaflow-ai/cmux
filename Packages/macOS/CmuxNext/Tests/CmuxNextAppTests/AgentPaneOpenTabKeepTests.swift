@@ -38,8 +38,17 @@ struct AgentPaneOpenTabKeepTests {
         #expect(opened.map(\.inPlace) == [true, true, false])
     }
 
+    @Test func terminalLoginRequestsASplitWithoutReplacingTheComposer() async {
+        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
+        var opened: [AgentPaneOpenTab] = []
+        model.onOpenTab = { opened.append($0) }
+        model.transport.gestures.record()
+        _ = await Self.ask(model, ["kind": "terminal", "text": "copilot login", "run": true, "keep": true, "beside": true])
+        #expect(opened == [AgentPaneOpenTab(kind: .terminal, text: "copilot login", keep: true, beside: true)])
+    }
+
     /// Option-Return on the New Tab page sends `beside` for a browser open (a new tab where links go); a plain
-    /// Return sends none, so the address navigates the page's tab (Lawrence 2026-11-11). A terminal never takes it.
+    /// Return sends none, so the address navigates the page's tab (Lawrence 2026-11-11). An ordinary terminal never takes it.
     @Test func besideReachesTheHostOnlyForABrowserTheTabAsksFor() async {
         let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
         var opened: [AgentPaneOpenTab] = []

@@ -3,6 +3,7 @@ public import CmuxNextActions
 public import CmuxNextAgentActivity
 public import CmuxNextAgentPane
 import CmuxNextCompat
+import CmuxNextDesign
 import CmuxNextWakeups
 
 /// What the app does for the Dock menu's rows; the App forwards each to the path its own
@@ -201,7 +202,10 @@ public nonisolated struct DockMenuChoices: Equatable, Sendable {
     /// is one besides this Mac.
     @MainActor public static func make(harnesses: [AcpmuxHarnessRow], machines: [AgentChatDestinations.Destination]) -> DockMenuChoices {
         // A terminal harness opens a terminal, not a chat (#33727).
-        let usable = harnesses.filter { $0.problem == nil && $0.kind != "terminal" }.sorted { $0.id < $1.id }
+        // A Particle harness leaves while Particle's release gate is closed (``AcpmuxHarnessRow/particle``).
+        let particleOpen = DesignSettings.shared.releaseGate("particleInferenceRelease")
+        let usable = harnesses.filter { $0.problem == nil && $0.kind != "terminal" && !$0.hiddenByReleaseGate(particleOpen: particleOpen) }
+            .sorted { $0.id < $1.id }
             .map { Choice(id: $0.id, title: $0.name ?? harnessTitle($0.id)) }
         let ready = machines.filter { $0.isReady && $0.route != .pending }.map { Choice(id: $0.id, title: $0.title) }
         return DockMenuChoices(harnesses: usable, machines: ready.count > 1 ? ready : [])
