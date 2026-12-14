@@ -1339,7 +1339,7 @@ class AttributionGate(unittest.TestCase):
         self.assertIn("'cmux-linux'", gate["runs-on"])
         self.assertNotIn("secrets.", yaml.safe_dump(gate))
         self.assertEqual({k for k, v in gate["permissions"].items() if v == "write"}, set())
-        self.assertIn("conclusion == 'success'", gate["if"])
+        self.assertIn("""contains(fromJSON('["success","cancelled"]'), github.event.workflow_run.conclusion)""", gate["if"])
         self.assertIn("(vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0'", gate["if"])
         self.assertEqual(attribute["needs"], "gate")
         # A skipped or failed gate leaves need empty: only an explicit `false` skips attribute.
@@ -1348,7 +1348,60 @@ class AttributionGate(unittest.TestCase):
         self.assertIn("cmux-need-secret", attribute["runs-on"])
         step = next(s for s in gate["steps"] if s.get("id") == "gate")
         self.assertTrue(step["continue-on-error"])
-        self.assertEqual(step["run"], "python3 scripts/ci/classify_failures.py gate")
+        self.assertEqual(step["run"], 'python3 scripts/ci/classify_failures.py gate ${DISPATCH_RUN_ID:+--run-id "$DISPATCH_RUN_ID"}')
+        self.assertEqual(step["env"]["DISPATCH_RUN_ID"], "${{ inputs.run_id }}")
+        self.assertEqual(gate["permissions"].get("actions"), "read")
+
+    def test_controller_dispatches_ask_the_gate_too(self) -> None:
+        # 2026-12-14 08:47Z: 81 of the 120 queued Attribute dispatches were cancelled runs, each waiting for a secret VM.
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        gate, attribute = workflow["jobs"]["gate"], workflow["jobs"]["attribute"]
+        self.assertIn("(github.event_name == 'workflow_dispatch' && inputs.run_id != '')", gate["if"])
+        self.assertIn("(github.event_name == 'workflow_dispatch' && inputs.run_id != '' && needs.gate.outputs.need != 'false')",
+                      attribute["if"])
+
+    def test_a_cancelled_run_the_pull_request_moved_past_skips_without_a_comment(self) -> None:
+        run = self.run_event("cancelled")
+        for name, gh in {"newer head": FakeGitHub(head="b" * 40), "closed": FakeGitHub(state="closed")}.items():
+            with self.subTest(case=name):
+                need, why = cf.gate(gh, run)
+                self.assertFalse(need, why)
+
+    def test_the_cancelled_skip_matches_what_act_does_for_the_same_run(self) -> None:
+        gh = FakeGitHub(head="b" * 40)
+        run = self.run_event("cancelled")
+        self.assertTrue(cf.moved_past(run, cf.run_pull(gh, run)))
+        result = cf.act(gh, cf.Writer(gh, True), run, cf.bare_report(run))
+        self.assertTrue(result["line"].startswith("skipped"), result)
+        self.assertFalse(cf.gate(gh, run)[0])
+
+    def test_a_cancelled_run_with_the_bots_comment_or_unread_runs_attribute(self) -> None:
+        run = self.run_event("cancelled")
+        marked = FakeGitHub(head="b" * 40, comments=[bot_comment(f"x\n{cf.MARKER}\ny")])
+        self.assertTrue(cf.gate(marked, run)[0])
+
+        class Refused(FakeGitHub):
+            def comments(self, number: int) -> list[dict]:
+                raise RuntimeError("GET comments: HTTP 403 rate limit exceeded")
+        self.assertTrue(cf.gate(Refused(head="b" * 40), run)[0])
+        # Still this pull request's head: attribute reports why it stopped.
+        self.assertTrue(cf.gate(FakeGitHub(), run)[0])
+
+    def test_gate_reads_a_dispatched_run_by_id(self) -> None:
+        run = self.run_event("cancelled")
+
+        class Dispatched(FakeGitHub):
+            def run(self, run_id: int) -> dict:
+                self.asked = run_id
+                return run
+        gh = Dispatched(head="b" * 40)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(out), "GH_TOKEN": "t"}), \
+                    mock.patch.object(cf, "GitHub", return_value=gh):
+                self.assertEqual(cf.main(["gate", "--run-id", "42"]), 0)
+            self.assertEqual(out.read_text(), "need=false\n")
+        self.assertEqual(gh.asked, 42)
 
     def test_workflow_supports_controller_gate_switch_and_dispatch(self) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
