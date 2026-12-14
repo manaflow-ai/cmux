@@ -1530,16 +1530,23 @@ impl Spawner {
 
     /// The directory subagents run in: `asked` when it exists on this host
     /// and the subagent instructions reach it, else the default with the
-    /// reason.
-    fn run_dir(&self, asked: Option<&str>, s: &SubagentSettings) -> (PathBuf, Option<String>) {
+    /// reason. A folder that is missing or empty is an error: the spawn
+    /// starts nothing (a89-a101, 2026-12-13: 12 of 19 agents started in the
+    /// scratch folder with only a note, and lost their first minutes, or
+    /// their run, looking for the repository).
+    fn run_dir(
+        &self,
+        asked: Option<&str>,
+        s: &SubagentSettings,
+    ) -> Result<(PathBuf, Option<String>), String> {
         let default = s.cwd.clone();
         let Some(asked) = asked else {
-            return (default, None);
+            return Ok((default, None));
         };
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
-        match resolve_cwd(asked, &home) {
+        Ok(match resolve_cwd(asked, &home) {
             Err(e) if e.contains("give the exact folder") => (
                 default.clone(),
                 Some(format!(
@@ -1547,10 +1554,7 @@ impl Spawner {
                     default.display()
                 )),
             ),
-            Err(e) => (
-                default.clone(),
-                Some(format!("{e}, so they run in {}", default.display())),
-            ),
+            Err(e) => return Err(e),
             // Without a preset system prompt the subagent instructions live
             // only in the default directory's CLAUDE.md.
             Ok(dir)
@@ -1570,7 +1574,7 @@ impl Spawner {
                 )
             }
             Ok(dir) => (dir, None),
-        }
+        })
     }
 
     /// The lifetime of `task` as it starts (action_lifetime.rs): the person's remembered
@@ -1825,7 +1829,10 @@ impl Spawner {
             }
         };
         let run = self.engine_settings(queued.engine.as_ref());
-        let (dir, _) = self.run_dir(saved.cwd.as_deref(), &run);
+        // Checked when it was queued; gone since, it runs in the default.
+        let (dir, _) = self
+            .run_dir(saved.cwd.as_deref(), &run)
+            .unwrap_or_else(|_| (run.cwd.clone(), None));
         let floor = if from_log {
             Some(crate::approval::ASK.to_owned())
         } else {
@@ -1895,10 +1902,23 @@ pub fn resolve_cwd(asked: &str, home: &Path) -> Result<PathBuf, String> {
         ));
     }
     if !dir.is_dir() {
-        return Err(format!("{} does not exist on this host", dir.display()));
+        return Err(format!(
+            "{} does not exist on this host; {MAKE_CHECKOUT}",
+            dir.display()
+        ));
+    }
+    // a93-a101 (2026-12-13): an empty folder (a checkout never made) is no
+    // place to work either; nine agents found no repository there.
+    if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_none()) {
+        return Err(format!("{} is empty; {MAKE_CHECKOUT}", dir.display()));
     }
     Ok(dir)
 }
+
+/// How to get a folder a subagent can work in, named by every refusal of
+/// a missing or empty one.
+const MAKE_CHECKOUT: &str =
+    "make the checkout first (`wt new REPO lane/NAME`) and spawn again with the folder it prints";
 
 /// The folders macOS guards, relative to the home folder (as acpmux's
 /// `protected_folders`).
@@ -2006,9 +2026,14 @@ impl Spawner {
         // an ask child or subagent lives, every subagent runs with policy ask.
         // No answer from the brain fails closed (ask).
         let floor = self.spawn_floor();
+        // A folder missing or empty here starts nothing (`run_dir`).
+        let mut dir_refused = None;
         let (dir, dir_note) = match &cloud {
             Some(c) => (c.dir.clone(), None),
-            None => self.run_dir(cwd.as_deref(), &run),
+            None => self.run_dir(cwd.as_deref(), &run).unwrap_or_else(|e| {
+                dir_refused = Some(e);
+                (run.cwd.clone(), None)
+            }),
         };
         // The run's settings in the directory they start in.
         // How hard they think: as asked, else as hard as the calling turn.
@@ -2018,10 +2043,17 @@ impl Spawner {
             ..run.clone()
         };
         // A subagent that runs here when others of the spawn run on peers.
+        // (The asked folder is the peer's; here only a note.)
         let (local_dir, local_dir_note) = match &cloud {
-            Some(_) => self.run_dir(cwd.as_deref(), &run),
+            Some(_) => self.run_dir(cwd.as_deref(), &run).unwrap_or_else(|e| {
+                (
+                    run.cwd.clone(),
+                    Some(format!("{e}, so they run in {}", run.cwd.display())),
+                )
+            }),
             None => (dir.clone(), None),
         };
+        let refused = refused.or(dir_refused);
         let local_launch = SubagentSettings {
             cwd: local_dir.clone(),
             ..launch.clone()
