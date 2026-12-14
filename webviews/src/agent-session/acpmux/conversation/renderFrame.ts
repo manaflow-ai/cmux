@@ -73,7 +73,9 @@ function isFrameVisibleInViewport(element: HTMLIFrameElement): boolean {
 function parseRenderAction(data: Record<string, unknown>): RenderActionPayload | undefined {
   if (data.action === "run-command" && typeof data.command === "string" && data.command.trim().length > 0) {
     const cwd = typeof data.cwd === "string" && data.cwd.length > 0 ? data.cwd : undefined;
-    return cwd ? { action: "run-command", command: data.command, cwd } : { action: "run-command", command: data.command };
+    return cwd
+      ? { action: "run-command", command: data.command, cwd }
+      : { action: "run-command", command: data.command };
   }
   if (data.action === "open-url" && typeof data.url === "string" && data.url.trim().length > 0) {
     return { action: "open-url", url: data.url };
@@ -95,10 +97,7 @@ function createActionToken(): string {
 /// the frame reports (frozen while an action confirmation is in flight), and forwards allowlisted
 /// `cmux-render-action` messages only when `onAction` is explicitly provided by a local owner chat
 /// and the message carries this mount's private capability `actionToken`.
-export function useRenderFrame(
-  html: string,
-  options?: { onAction?: (payload: RenderActionPayload) => Promise<void> },
-) {
+export function useRenderFrame(html: string, options?: { onAction?: (payload: RenderActionPayload) => Promise<void> }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
   const onActionRef = useRef(options?.onAction);

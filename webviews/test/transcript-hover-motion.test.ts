@@ -49,7 +49,8 @@ test("keyboard focus and action visibility remain independent of pointer capabil
   for (const action of actions) {
     if (fadeActions.includes(action)) {
       const focus = rules.find(
-        ({ rule }) => rule.selectorText.includes(`${action}:has(:focus-visible)`) && rule.style.getPropertyValue("transition"),
+        ({ rule }) =>
+          rule.selectorText.includes(`${action}:has(:focus-visible)`) && rule.style.getPropertyValue("transition"),
       );
       expect(focus).toBeDefined();
       expect(focus!.media).toEqual(["(prefers-reduced-motion: no-preference)"]);

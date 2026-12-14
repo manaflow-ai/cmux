@@ -579,7 +579,9 @@ test("the Gemini tab's Accounts panel wears the Gemini mark on its Antigravity r
   await settle();
   const footer = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar")!;
   await act(async () => footer.click());
-  const badge = dom.window.document.querySelector('[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]');
+  const badge = dom.window.document.querySelector(
+    '[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]',
+  );
   expect(badge?.getAttribute("data-agent")).toBe("antigravity");
 });
 
@@ -771,18 +773,37 @@ test("an empty OpenRouter probe still offers Refresh while checking", async () =
   let refreshed = 0;
   root = createRoot(host);
   const entry = { id: "openrouter", name: "OpenRouter", checking: true as const, models: [], pickable: true };
-  await act(async () => root!.render(
-    <ModelPicker catalog={[claude, entry]} harness="claude" model="opus" label="Opus" efforts={[]} recents={[]}
-      onLand={() => {}} onCombo={() => {}} onHarness={() => {}} onEffort={() => {}} quick={{}}
-      catalogRefresh={{ refresh: () => { refreshed++; } }} />,
-  ));
+  await act(async () =>
+    root!.render(
+      <ModelPicker
+        catalog={[claude, entry]}
+        harness="claude"
+        model="opus"
+        label="Opus"
+        efforts={[]}
+        recents={[]}
+        onLand={() => {}}
+        onCombo={() => {}}
+        onHarness={() => {}}
+        onEffort={() => {}}
+        quick={{}}
+        catalogRefresh={{
+          refresh: () => {
+            refreshed++;
+          },
+        }}
+      />,
+    ),
+  );
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
   const doc = dom.window.document;
   await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
   await settle();
   const list = doc.querySelector('.acpmux-cols [role="listbox"]')!;
-  const action = [...list.querySelectorAll<HTMLElement>('[role="button"]')].find((b) => /refresh/i.test(b.textContent ?? ""));
+  const action = [...list.querySelectorAll<HTMLElement>('[role="button"]')].find((b) =>
+    /refresh/i.test(b.textContent ?? ""),
+  );
   expect(action).toBeDefined();
   await act(async () => action!.click());
   expect(refreshed).toBe(1);

@@ -402,7 +402,8 @@ export function ComposerContext({
       newChat,
     );
     // cmux Cloud off by release flag: no Cloud machine is a choice; the one a started chat runs on still names it.
-    if (!cloudOn) return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
+    if (!cloudOn)
+      return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
     return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>

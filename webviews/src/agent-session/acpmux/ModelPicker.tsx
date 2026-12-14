@@ -2700,7 +2700,11 @@ export function ModelPicker(given: ModelPickerProps) {
                           install();
                         }}
                       >
-                        <span className="acpmux-menu-label flex-1 truncate">{selected.id === "vercel-ai-gateway" ? t("permission.external.openSettings") : t("harnesses.install")}</span>
+                        <span className="acpmux-menu-label flex-1 truncate">
+                          {selected.id === "vercel-ai-gateway"
+                            ? t("permission.external.openSettings")
+                            : t("harnesses.install")}
+                        </span>
                       </Button>
                     )}
                   </>
@@ -2756,7 +2760,10 @@ export function ModelPicker(given: ModelPickerProps) {
                       </div>
                     )}
                   </>
-                ) : selected && !searching && !starredView && (blockedProbe(selected) || (selected.checking && !selected.models.length)) ? (
+                ) : selected &&
+                  !searching &&
+                  !starredView &&
+                  (blockedProbe(selected) || (selected.checking && !selected.models.length)) ? (
                   <>
                     <div className={emptyNote}>{selected.checking ? statusTexts.checking : unavailableText}</div>
                     {catalogRefresh && (

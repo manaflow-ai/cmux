@@ -11,7 +11,10 @@ fn profile(env: &[(&str, &str)], models: &[&str]) -> HarnessProfile {
     HarnessProfile {
         kind: HarnessKind::Acp,
         argv: vec!["opencode".into(), "acp".into()],
-        env: env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<BTreeMap<_, _>>(),
+        env: env
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect::<BTreeMap<_, _>>(),
         description: None,
         fallback: None,
         family: None,

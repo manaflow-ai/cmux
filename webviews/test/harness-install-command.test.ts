@@ -44,8 +44,11 @@ function run(
   stub("curl", `${probe}; echo "curl $*" >> "${log}"; ${dropped}; ${curlScript}`);
   // The wait between network checks takes no time here.
   stub("sleep", "exit 0");
-  stub("brew", `echo "brew $*" >> "${log}"
-if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi`);
+  stub(
+    "brew",
+    `echo "brew $*" >> "${log}"
+if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi`,
+  );
   stub("cargo", `echo "cargo $*" >> "${log}"`);
   // Only builtins: PATH holds nothing but these stubs.
   stub("bash", `IFS= read -r script; echo "bash <$script>" >> "${log}"`);
@@ -124,7 +127,20 @@ test("without npm, a download the network dropped waits for the network, then in
   }
 });
 
-const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro", "cursor", "muse", "hermes", "prime", "omp"] as const;
+const vendorScripts = [
+  "claude",
+  "codex",
+  "opencode",
+  "antigravity",
+  "openclaw",
+  "grok",
+  "kiro",
+  "cursor",
+  "muse",
+  "hermes",
+  "prime",
+  "omp",
+] as const;
 
 test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capable dsh", () => {
   for (const [id, packages] of [

@@ -743,11 +743,16 @@ mod slot_range_tests {
                 .all(|p| p.harness == "antigravity" && p.args.is_empty())
         );
         for preset in &other {
-            assert_eq!(preset.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str), Some("0"));
+            assert_eq!(
+                preset.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str),
+                Some("0")
+            );
             assert!(
                 !preset.env.contains_key("CLAUDE_CODE_DISABLE_AUTO_MEMORY")
                     && !preset.env.contains_key("SUBROUTER_SESSION_KEY")
-                    && !preset.env.contains_key(crate::session_dir::AUTO_MODE_SERVER_ENV),
+                    && !preset
+                        .env
+                        .contains_key(crate::session_dir::AUTO_MODE_SERVER_ENV),
                 "Family::Other compactor preset must not carry Claude-only env vars: {:?}",
                 preset.env
             );

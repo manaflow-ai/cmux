@@ -118,8 +118,21 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
 };
 
 export const setupHarnesses = new Set([
-  "muse", "muse-code", "grok", "prime", "pi", "deepseek", "kiro", "openclaw", "cursor", "hermes", "omp",
-  "github-copilot", "openrouter", "copilot", "github-copilot-cli",
+  "muse",
+  "muse-code",
+  "grok",
+  "prime",
+  "pi",
+  "deepseek",
+  "kiro",
+  "openclaw",
+  "cursor",
+  "hermes",
+  "omp",
+  "github-copilot",
+  "openrouter",
+  "copilot",
+  "github-copilot-cli",
 ]);
 
 export type HarnessRow = {

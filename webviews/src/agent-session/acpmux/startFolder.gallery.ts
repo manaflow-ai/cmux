@@ -146,7 +146,12 @@ export default agentPaneEntry({
           truncated: false,
         },
         "github.repos.checkout": {
-          value: { root: CLONE_WORKTREE, branch: "cmux/lane", base: "main", checkout: "/Users/you/cmux/repos/acme/api" },
+          value: {
+            root: CLONE_WORKTREE,
+            branch: "cmux/lane",
+            base: "main",
+            checkout: "/Users/you/cmux/repos/acme/api",
+          },
           replayed: false,
         },
         "workspace.useFolder": { status: "ok", cwd: CLONE_WORKTREE },

@@ -515,9 +515,28 @@ fn classic_agy_keeps_the_exact_conversation_and_only_resumes_a_running_local_ter
 #[test]
 fn classic_terminal_providers_keep_live_and_ended_ids_but_never_replay_launchers() {
     for kind in [
-        "claude", "codex", "muse", "antigravity", "grok", "pi", "omp", "campfire", "amp", "cursor",
-        "gemini", "kiro", "opencode", "rovodev", "hermes-agent", "copilot", "codebuddy", "factory",
-        "qoder", "kimi", "ollama", "custom",
+        "claude",
+        "codex",
+        "muse",
+        "antigravity",
+        "grok",
+        "pi",
+        "omp",
+        "campfire",
+        "amp",
+        "cursor",
+        "gemini",
+        "kiro",
+        "opencode",
+        "rovodev",
+        "hermes-agent",
+        "copilot",
+        "codebuddy",
+        "factory",
+        "qoder",
+        "kimi",
+        "ollama",
+        "custom",
     ] {
         let binding = json!({"source": "agent-hook", "kind": kind, "checkpointId": "saved-id"});
         let agent = json!({"kind": kind, "sessionId": "saved-id",

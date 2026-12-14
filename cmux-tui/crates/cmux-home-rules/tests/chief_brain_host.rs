@@ -412,7 +412,11 @@ fn the_owner_connecting_adopts_a_running_or_handed_off_host_without_home() {
         "a host that ran here and handed off for an update starts again"
     );
     let r = owner_connected(false, false, json!({"canStart": true}));
-    assert_eq!(r, json!({"answer": "no", "effects": []}), "a Chief never run stays off until Home opens");
+    assert_eq!(
+        r,
+        json!({"answer": "no", "effects": []}),
+        "a Chief never run stays off until Home opens"
+    );
     let r = owner_connected(true, false, json!({"canStart": true}));
     assert_eq!(r["effects"], json!([{"kind": "start"}]), "Home opened: as before");
     let r = owner_connected(false, true, json!({"canStart": true, "shutdownMarker": true}));

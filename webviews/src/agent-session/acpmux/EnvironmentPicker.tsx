@@ -118,7 +118,9 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
   return (
     <EnvironmentPickerRows
       {...props}
-      environments={props.environments.filter((environment) => environment.kind !== "cloud" || environment.id === props.current)}
+      environments={props.environments.filter(
+        (environment) => environment.kind !== "cloud" || environment.id === props.current,
+      )}
       onConnect={onConnect ? (kind) => (CLOUD_CONNECT_KINDS.has(kind) ? undefined : onConnect(kind)) : undefined}
       cloudSignedIn={undefined}
       saved={undefined}

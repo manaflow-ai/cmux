@@ -22,4 +22,11 @@ export function renderFrameURL(): string | undefined {
 
 /// Whether this agent pane can frame render cards on its native offline endpoint.
 export const canRender = () => renderFrameURL() !== undefined;
-export { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame, type RenderActionPayload } from "./renderFrame";
+export {
+  ranRenders,
+  rememberRanRender,
+  renderRunKey,
+  RenderActionContext,
+  useRenderFrame,
+  type RenderActionPayload,
+} from "./renderFrame";

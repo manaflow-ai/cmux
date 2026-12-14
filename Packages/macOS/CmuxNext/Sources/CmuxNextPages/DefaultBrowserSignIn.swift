@@ -5,7 +5,8 @@ import CmuxNextCompat
 /// Opens a model/account sign-in page in the user's macOS default browser (never inside cmux
 /// unless cmux itself is their default browser). Returns `nil` when opening the default browser fails.
 @MainActor
-public enum DefaultBrowserSignIn {
+public struct DefaultBrowserSignIn {
+    public init() {}
     public static func isCmuxDefault(for url: URL, main: Bundle = .main) -> Bool {
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return false }
         if app.standardizedFileURL == main.bundleURL.standardizedFileURL { return true }

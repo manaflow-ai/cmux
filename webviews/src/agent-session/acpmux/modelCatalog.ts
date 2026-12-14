@@ -70,7 +70,9 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
       ...harness,
       models: harness.models.some((model) => !isDefaultChoice(model))
         ? harness.models
-        : (byHarness.get(harness.id)?.length ? byHarness.get(harness.id)! : harness.models),
+        : byHarness.get(harness.id)?.length
+          ? byHarness.get(harness.id)!
+          : harness.models,
       ...(topModels.has(harness.id) ? { topModels: topModels.get(harness.id) } : {}),
     }),
   );

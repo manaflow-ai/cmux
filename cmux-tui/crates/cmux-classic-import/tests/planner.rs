@@ -564,14 +564,14 @@ fn classic_window_dock_is_planned_deduped_and_baselined() {
         let next_key = format!("next-{}", ws.key);
         ledger.workspaces.insert(ws.key.clone(), Entry::new(Stage::Done, Some(&next_key), None));
     }
-    let live: BTreeSet<String> = snapshot.windows[0]
-        .workspaces
-        .iter()
-        .map(|ws| format!("next-{}", ws.key))
-        .collect();
+    let live: BTreeSet<String> =
+        snapshot.windows[0].workspaces.iter().map(|ws| format!("next-{}", ws.key)).collect();
     let dock_only = plan::plan(&snapshot, Some(&ledger), &live, &set(&[]), Mode::Manual);
     assert!(dock_only.windows[0].workspaces.is_empty());
-    assert_eq!(dock_only.windows[0].dock.as_ref().map(|d| d.key.as_str()), Some("dock:classic-win-0"));
+    assert_eq!(
+        dock_only.windows[0].dock.as_ref().map(|d| d.key.as_str()),
+        Some("dock:classic-win-0")
+    );
 
     // Once the dock is recorded done and live, it is skipped as already_migrated.
     let dock_key = "dock:classic-win-0".to_string();

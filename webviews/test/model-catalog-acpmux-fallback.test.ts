@@ -275,10 +275,9 @@ test("a stalled native catalog refresh releases the next read", async () => {
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 0)) as typeof setTimeout;
   try {
-    await expect(Promise.race([
-      loadModelCatalog(true),
-      new Promise((resolve) => realSetTimeout(() => resolve("stuck"), 100)),
-    ])).rejects.toThrow(/no model catalog/);
+    await expect(
+      Promise.race([loadModelCatalog(true), new Promise((resolve) => realSetTimeout(() => resolve("stuck"), 100))]),
+    ).rejects.toThrow(/no model catalog/);
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
