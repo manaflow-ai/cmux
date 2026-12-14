@@ -303,6 +303,17 @@ def test_a_bundle_from_another_team_is_not_installed() -> None:
         assert mac.running()
 
 
+def test_the_signer_team_cannot_be_overridden_by_environment() -> None:
+    with tempfile.TemporaryDirectory(prefix="dev-daily-") as scratch:
+        mac = Mac(scratch, running=True)
+        (mac.state / "signed-team").write_text("OTHERTEAM")
+        mac.publish("2026-10-11T19:02:10Z", "bbbb  cmux-NEXT-DEV.zip\n")
+        result = mac.update(env={"CMUX_NEXT_DEV_TEAM": "OTHERTEAM"})
+        assert result.returncode != 0, result.stdout
+        assert "Developer ID" in result.stderr, result.stderr
+        assert mac.running()
+
+
 def main() -> int:
     failures = 0
     for name, test in sorted(globals().items()):

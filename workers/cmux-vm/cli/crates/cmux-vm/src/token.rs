@@ -231,6 +231,7 @@ pub fn remove(env: &dyn Fn(&str) -> Option<String>) -> Result<bool, String> {
 
 #[cfg(target_os = "macos")]
 mod platform {
+    use security_framework::os::macos::keychain::SecKeychain;
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
     };
@@ -241,6 +242,14 @@ mod platform {
     const NOT_FOUND: i32 = -25300;
 
     pub fn read(_env: &dyn Fn(&str) -> Option<String>) -> Result<Option<Vec<u8>>, String> {
+        // A headless CLI cannot answer a login Keychain prompt. Disable the
+        // Security framework's interaction for this read so an item that needs
+        // approval fails closed instead of blocking on UI.
+        let _no_prompt = SecKeychain::disable_user_interaction().map_err(|error| {
+            format!(
+                "cannot read the VM token from the login Keychain without UI: {error}"
+            )
+        })?;
         match get_generic_password(SERVICE, ACCOUNT) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.code() == NOT_FOUND => Ok(None),

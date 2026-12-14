@@ -46,5 +46,13 @@ path = "tests/test_pr_red_checks_comment.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_pr_review_link.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_pr_status.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_pr_target_trust_gate.py"
 lane = "linux-guard"

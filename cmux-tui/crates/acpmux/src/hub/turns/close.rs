@@ -305,6 +305,7 @@ impl Hub {
                 sessions.remove(&session.id);
             }
             self.remove_live_session_index(&session.id);
+            self.keep_reply_to(session);
             // Tell watchers after local resolution can no longer find it, while the sessions lock
             // still prevents a fixed-ID replacement from publishing first.
             let _ = self.events.send(HubEvent {
@@ -351,12 +352,20 @@ impl Hub {
         session: &Arc<Session>,
         generation: Option<u64>,
     ) -> bool {
-        self.detach_child_inner(session, generation, true).await
+        self.detach_child_inner(session, generation, true, false).await
     }
 
     /// Recovery may terminate only the host whose work it checked on its live link.
     pub(in crate::hub) async fn detach_claude_recovery_child(&self, session: &Arc<Session>) {
-        let _ = self.detach_child_inner(session, None, false).await;
+        let _ = self.detach_child_inner(session, None, false, false).await;
+    }
+
+    /// Stop the child of a turn that goes on on another agent (a failover): the turn is never
+    /// ended meanwhile, so a Stop in the gap before the next agent starts finds it and is taken
+    /// (`cancel.rs`). Ending it and putting it back after left a window in which the chat had no
+    /// agent and no turn, and the Stop was refused with "session has no live agent".
+    pub(in crate::hub) async fn detach_child_keeping_turn(&self, session: &Arc<Session>) {
+        let _ = self.detach_child_inner(session, None, true, true).await;
     }
 
     async fn detach_child_inner(
@@ -364,6 +373,7 @@ impl Hub {
         session: &Arc<Session>,
         generation: Option<u64>,
         force_end_host: bool,
+        keep_turn: bool,
     ) -> bool {
         // A shutdown that hands this agent to the next daemon began: the agent, its turn and its
         // permission prompts are that daemon's (`shutdown.rs`). Read under the child lock, held
@@ -431,6 +441,9 @@ impl Hub {
         self.hosts_changed(Some(&session.id));
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
+        if keep_turn {
+            return true;
+        }
         session.clear_turn();
         if session.status() != SessionStatus::Closed {
             self.set_status(session, NotWaiting::Idle);

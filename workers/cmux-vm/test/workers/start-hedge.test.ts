@@ -100,3 +100,60 @@ describe("a person's start the provider holds open", () => {
     expect(starts()).toHaveLength(1);
   });
 });
+
+describe("a person's start stuck behind the provider's own state", () => {
+  it("resends once when the VM reads starting past the bound", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "paused");
+    const fake = h.upstream.vms.get(vm.upstreamId);
+    if (fake === undefined) throw new Error("no fake VM");
+    holdStarts(1);
+    // The provider reads `starting` and never finishes the first start; the resend takes.
+    fake.state = "starting";
+    const response = await start(key, vm.vmId);
+    expect(response.status).toBe(200);
+    expect(await stateOf(response)).toBe("running");
+    expect(starts()).toHaveLength(2);
+  });
+
+  it("resends while a pause is in flight, and once more when that pause lands", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "paused");
+    const fake = h.upstream.vms.get(vm.upstreamId);
+    if (fake === undefined) throw new Error("no fake VM");
+    fake.state = "pausing";
+    // The first start hangs; the resend sent while pausing is refused 409; the pause then lands and the third takes.
+    let n = 0;
+    h.upstream.hooks.beforeStart = async () => {
+      n += 1;
+      if (n === 1) {
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return new Response("error code: 524", { status: 524 });
+      }
+      if (n === 2) {
+        fake.state = "paused";
+        return Response.json({ message: "the VM is pausing" }, { status: 409 });
+      }
+      return null;
+    };
+    const response = await start(key, vm.vmId);
+    expect(response.status).toBe(200);
+    expect(await stateOf(response)).toBe("running");
+    expect(starts()).toHaveLength(3);
+  });
+
+  it("sends one resend only while the VM stays starting", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "paused");
+    const fake = h.upstream.vms.get(vm.upstreamId);
+    if (fake === undefined) throw new Error("no fake VM");
+    fake.state = "starting";
+    holdStarts(3);
+    const pending = start(key, vm.vmId);
+    for (let wait = 0; wait < 100; wait += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(starts()).toHaveLength(2);
+    fake.state = "running";
+    expect((await pending).status).toBe(200);
+    expect(starts()).toHaveLength(2);
+  });
+});

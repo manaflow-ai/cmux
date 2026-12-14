@@ -1,5 +1,6 @@
 import CMUXAuthCore
 import CmuxEgress
+import CmuxTelemetryUplink
 import Foundation
 import struct CmuxMobileModel.MacPresenceReading
 import struct CmuxMobileModel.ServiceFailureMessage
@@ -359,6 +360,7 @@ public struct LiveAPI: Sendable {
         return request
     }
 
+
     /// `POST` `pathAndQuery` with a JSON body already encoded, bearer refreshed once on a 401.
     func relayCache(pathAndQuery: String, json: String) async throws -> Data {
         try await relayCacheSend(pathAndQuery: pathAndQuery, json: json, missing: false)!.data
@@ -417,6 +419,14 @@ public struct LiveAPI: Sendable {
         throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
     }
 
+    /// `GET /v1/diagnostics/timeline`: whether the service grants this account the verbose session timeline
+    /// (a verified manaflow.ai email; docs/OBSERVABILITY.md "Session timeline").
+    public func timelineGranted() async throws -> Bool {
+        struct Answer: Decodable { var granted: Bool }
+        return try JSONDecoder().decode(Answer.self, from: try await call("GET", "v1/diagnostics/timeline")).granted
+
+    }
+
     /// The request ``call(_:_:body:)`` sends, before its bearer.
     func makeRequest(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
         var request = URLRequest(url: baseURL.appending(path: path))
@@ -435,12 +445,27 @@ public struct LiveAPI: Sendable {
         // A rejected token (expired while the app slept) is refreshed once.
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401, !forceRefresh { continue }
-            guard (200..<300).contains(status) else {
-                throw Self.failure(status: status, data: data, requestID: Self.requestID(response as? HTTPURLResponse))
+            let began = ContinuousClock.now
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch {
+                BackendCallTimeline.failed(method, path, since: began, error: error)
+                throw error
             }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let requestID = Self.requestID(response as? HTTPURLResponse)
+            if status == 401, !forceRefresh {
+                BackendCallTimeline.answered(method, path, since: began, status: status, bytes: data.count, code: nil, requestID: requestID)
+                continue
+            }
+            guard (200..<300).contains(status) else {
+                let failure = Self.failure(status: status, data: data, requestID: requestID)
+                BackendCallTimeline.answered(method, path, since: began, status: status, bytes: data.count, code: failure.code, requestID: requestID)
+                throw failure
+            }
+            BackendCallTimeline.answered(method, path, since: began, status: status, bytes: data.count, code: nil, requestID: requestID)
             return data
         }
         throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
@@ -541,7 +566,7 @@ extension LiveAPI {
 
 /// What a person reads for a failed service call: never the HTTP status, the code
 /// or the type. The service's own message shows when it reads as a sentence.
-extension LiveAPI.Failure: LocalizedError {
+extension LiveAPI.Failure: LocalizedError, LinkServiceFailure {
     public var errorDescription: String? {
         switch status {
         case 401: return "Your session expired. Sign in again."

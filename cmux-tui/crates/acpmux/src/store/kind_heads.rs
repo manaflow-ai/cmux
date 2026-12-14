@@ -29,6 +29,7 @@ pub(crate) const KEYED_KINDS: &[&str] = &[
     "dequeued",
     "inbox",
     "inbox_noticed",
+    "inbox_returned",
     "inbox_answered",
     "inbox_removed",
 ];

@@ -46,6 +46,7 @@ on:
       - "scripts/ci/cargo_test_verdict.py"
       - "scripts/ci/git_tree.py"
       - "scripts/ci/affected_jobs_replay.py"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/tree_result.py"
       - ".github/actions/tree-result/**"
       - "tests/test_ci_tree_result.py"
@@ -53,6 +54,7 @@ on:
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
       - ".github/actions/ghostty-zig-packages/**"
+      - ".github/actions/ci-infra-lay/**"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json"
       - "Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json"
       - "Resources/cmux-cli-path/fish/vendor_conf.d/cmux-cli-path.fish"
@@ -172,8 +174,10 @@ on:
       - "samples/apps/hello-python/**"
       - "samples/apps/standup/**"
       - "scripts/ci/cargo-test-selected.sh"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/cargo-test-wine.sh"
       - "scripts/ci/cloud_capture_provision.py"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/pinned-shell.sh"
       - "scripts/cmux-next/**"
       - "scripts/cmux-next/cmux-tui.pin"
@@ -195,6 +199,11 @@ on:
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/apt-retry.sh"
+      - "scripts/ci/**"
+      - "scripts/ci/apt-retry.sh"
+      - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   workflow_dispatch:
 
 concurrency:
@@ -209,8 +218,8 @@ permissions:
   contents: read
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # libghostty-vt always builds from the ghostty-next gitlink: an empty
   # value overrides any runner-level CMUX_GHOSTTY_SRC (build.rs treats it
   # as unset).
@@ -218,13 +227,6 @@ env:
   GHOSTTY_ZIG_SOURCE: ghostty-next
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-tui-windows-check
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
-
   route:
     name: route (crate graph)
     # Off pull requests (CI 10x, 2026-11-21: 1.33% of PR runner-minutes, 1.36% of heads it alone caught): it runs
@@ -235,7 +237,6 @@ jobs:
     outputs:
       windows_gnu_check: ${{ steps.graph.outputs.windows_gnu_check }}
       windows_gnu_check_tree: ${{ steps.graph.outputs.windows_gnu_check_tree }}
-    needs: ci-infra-overlay
     steps:
       # The merge commit and its parents: HEAD^1 is the base the pull request merges into.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -245,10 +246,9 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Jobs routed by the crate graph (scripts/ci/affected_jobs.py, scripts/ci/affected-jobs.json): each runs
       # when the change touches an input of a crate it builds (the crate, its path dependencies with their
@@ -282,6 +282,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -300,18 +301,25 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: git submodule update --init --depth 1 ghostty-next
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Install Linux and MinGW build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64: already installed"
+          # nasm: aws-lc-sys assembles its x86_64 Windows code with it (tests/test_ci_windows_check_nasm.py).
+          if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 nasm >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64 nasm: already installed"
           else
-            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64 nasm
           fi
 
       - name: Cache Zig package downloads
-        if: ${{ (steps.tree.outputs.hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.tree.outputs.hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/zig
@@ -320,7 +328,7 @@ jobs:
             cmux-tui-zig-
 
       - name: Cache Zig package downloads (restore only off base branches)
-        if: ${{ (steps.tree.outputs.hit != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.tree.outputs.hit != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/zig
@@ -350,7 +358,7 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
@@ -359,10 +367,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: cargo check cmux-tui-core, cmux-tui and acpmux for Windows
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -401,9 +408,15 @@ jobs:
             fi
           done
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The Windows tests Wine can run, on this Linux runner (scripts/ci/cargo-test-wine.sh): a unix-only
       # change to them shows red here after merge instead of only on a dispatched Windows runner. What
-      # Wine cannot run (owner-only DACLs, job-object process reads, integrity levels) stays on cmux-tui.yml's
+      # Wine cannot run (owner-only DACLs, job-object process reads, integrity levels, AF_UNIX sockets) stays on cmux-tui.yml's
       # test (windows). It runs after a red cargo check too, so one run names both.
       - name: Install Wine
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
@@ -419,6 +432,12 @@ jobs:
             exit 1
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Windows tests under Wine (platform, SDK, daemon client)
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -428,9 +447,9 @@ jobs:
           # windows_processes reads a child through a job object, which Wine does not implement.
           ../scripts/ci/cargo-test-wine.sh --locked -p cmux-tui-platform --lib -- --test-threads=1 --skip windows_processes::
           ../scripts/ci/cargo-test-wine.sh --locked -p cmux-sdk -p cmux-daemon-client --lib
-          # A session circuit on Windows reaches the daemon's own AF_UNIX socket and nothing else.
-          ../scripts/ci/cargo-test-wine.sh --locked -p acpmux --lib --features hub-carrier -- --test-threads=1 \
-            session_service::tests::only_an_own_socket_is_reached_on_windows hub_carrier_session_windows::
+          # The session circuit's AF_UNIX tests (session_service::tests::only_an_own_socket_is_reached_on_windows,
+          # hub_carrier_session_windows::) run on test (windows) in cmux-tui.yml: the runner's Wine 9.0 has no
+          # AF_UNIX socket (bind fails with WSAEAFNOSUPPORT, 10047).
 
       - name: Record this green result for its input tree
         if: ${{ success() && steps.tree.outputs.hit != 'true' }}

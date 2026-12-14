@@ -186,7 +186,12 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        self.live_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due(names, now)
+        let failed = self.probe_failures_to_reprobe();
+        let max_age = super::probe_retry::reprobe_age(&failed);
+        self.live_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .claim_due_by(names, now, max_age)
     }
 
     /// Stale while revalidating, by age: a read of `_acpmux/models` probes each
@@ -287,30 +292,77 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
     ) {
+        self.probe_live_models_from(wait, only, None).await;
+    }
+
+    /// [`Self::probe_live_models`]; `retry`: the token of the retry it runs (`probe_retry.rs`).
+    pub(super) async fn probe_live_models_from(
+        self: &Arc<Self>,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        retry: Option<u64>,
+    ) {
         // A live list starts the CLI with its credentials: none while
         // launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; live model probes skipped");
+            if let Some(token) = retry
+                && let Some(only) = only.as_ref()
+            {
+                for name in only {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token).await;
+                }
+            }
             return;
         }
         // Nor for a capture fixture (`harness_fixture.rs`): its harnesses run nothing,
         // and finding the CLIs would read this host's PATH.
         if crate::harness_fixture::active().is_some() {
+            if let Some(token) = retry
+                && let Some(only) = only.as_ref()
+            {
+                for name in only {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token).await;
+                }
+            }
             return;
         }
         self.wait_startup().await;
         let cfg = Arc::new(self.config.read().await.clone());
-        let handles: Vec<_> = cfg
+        let scheduled: Vec<_> = cfg
             .harnesses
             .iter()
             .filter(|(name, _)| {
                 self.probes(name) && only.as_ref().is_none_or(|o| o.contains(*name))
             })
             .filter_map(|(name, profile)| Some((name.clone(), live_cli(name, profile)?)))
+            .collect::<Vec<_>>();
+        if let Some(token) = retry
+            && let Some(only) = only.as_ref()
+        {
+            for name in only {
+                if !scheduled.iter().any(|(scheduled, _)| scheduled == name) {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token).await;
+                }
+            }
+        }
+        let handles: Vec<_> = scheduled
+            .into_iter()
             .map(|(name, cli)| {
                 let hub = self.clone();
                 let cfg = cfg.clone();
                 tokio::spawn(async move {
+                    hub.live_ages
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .started(&name, std::time::Instant::now());
+                    // ProbeStarted, whichever entry point began it (`probe_retry.rs`).
+                    let origin = retry.map_or(
+                        super::probe_retry::ProbeOrigin::Fresh,
+                        super::probe_retry::ProbeOrigin::Retry,
+                    );
+                    let run =
+                        hub.probe_started(&name, super::probe_retry::ProbeKind::Live, origin).await;
                     // Nobody waits on it: one of the daemon's background CLI slots
                     // (`background_cli`), shared with the ACP probes, the harness check and
                     // auto-update; its CLI then runs at background priority.
@@ -319,11 +371,13 @@ impl Hub {
                     let id = name.clone();
                     // Resolving a profile can consult its credential store. Only do it for a scheduled probe.
                     match tokio::task::spawn_blocking(move || target(&cfg, &id, cli)).await {
-                        Ok(Ok(target)) => hub.probe_live(target, asker).await,
+                        Ok(Ok(target)) => hub.probe_live(target, asker, run).await,
                         _ => {
-                            hub.record_probe_error(
+                            hub.probe_failed(
                                 &name,
                                 "could not resolve the harness model probe".into(),
+                                super::probe_retry::ProbeKind::Live,
+                                run.generation(),
                             )
                             .await;
                         }
@@ -338,14 +392,71 @@ impl Hub {
         }
     }
 
-    async fn probe_live(self: &Arc<Self>, target: Target, asker: crate::background_cli::Asker) {
+    /// The model ids harness `name`'s CLI lists when it runs with `var` (`CLAUDE_CONFIG_DIR`,
+    /// `CODEX_HOME`) set to an account's own `home`: what that account's plan offers
+    /// (`_acpmux/accounts/models`). None when the harness has no live list (an ACP agent other
+    /// than Codex). Read at background priority, under the same MDM bound as the harness's own
+    /// list, and kept nowhere here: the caller keeps it.
+    pub(crate) async fn probe_account_models(
+        self: &Arc<Self>,
+        name: &str,
+        var: &str,
+        home: &std::path::Path,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        // As the harness's own lists: nothing while launches are off, nor for a capture fixture.
+        if crate::launch_policy::agent_launch_disabled()
+            || crate::harness_fixture::active().is_some()
+        {
+            return Ok(None);
+        }
+        let target = {
+            let cfg = self.config.read().await;
+            let Some(profile) = cfg.harnesses.get(name) else { return Ok(None) };
+            let Some(cli) = live_cli(name, profile) else { return Ok(None) };
+            target(&cfg, name, cli)?
+        };
+        let mut env = target.env.clone();
+        env.insert(var.to_owned(), home.display().to_string());
+        let latch = self.off_latch();
+        let cwd = tokio::task::spawn_blocking(crate::protected_folders::unattended_cwd)
+            .await
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let listed = match self.probe_bound(&latch, &target.argv) {
+            Err(e) => Err(e),
+            Ok(mut bound) => {
+                let probe = crate::live_models::probe_as(
+                    target.cli,
+                    &target.argv,
+                    &env,
+                    &cwd,
+                    PROBE_TIMEOUT,
+                    crate::background_cli::Asker::Background,
+                );
+                tokio::select! {
+                    listed = probe => listed,
+                    () = super::full_access_bound::full_access_forced_off(bound.as_mut()) => {
+                        Err(anyhow::anyhow!("MDM forced full access off, which its profile pins"))
+                    }
+                }
+            }
+        };
+        let folder = cwd.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::probe_cleanup::remove_probe_transcripts(&folder)
+        })
+        .await;
+        Ok(Some(listed?.into_iter().map(|m| m.id).collect()))
+    }
+
+    async fn probe_live(
+        self: &Arc<Self>,
+        target: Target,
+        asker: crate::background_cli::Asker,
+        run: super::probe_retry::ProbeRun,
+    ) {
         // MDM's off as the list starts: its one read, taken first (review 120 of #23322).
         let latch = self.off_latch();
         let program = target.argv.first().map(std::path::PathBuf::from);
-        self.live_ages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .started(&target.harness, std::time::Instant::now());
         // The cache clock and the program's identity before the CLI is asked: a refresh, a
         // profile change or an update while it runs leaves what it read stale (`model_lists`).
         let written = self.model_lists.stamp();
@@ -392,25 +503,52 @@ impl Hub {
             Ok(models) => models,
             Err(e) => {
                 tracing::warn!(agent = %harness, error = %format!("{e:#}"), "live model list failed");
-                // A cached or reported list stays; the reason shows beside it.
-                self.record_probe_error(&harness, format!("{e:#}")).await;
+                // A cached or reported list stays; retried before the reason shows beside it.
+                self.probe_failed(
+                    &harness,
+                    format!("{e:#}"),
+                    super::probe_retry::ProbeKind::Live,
+                    run.generation(),
+                )
+                .await;
                 return;
             }
         };
         tracing::info!(agent = %harness, models = models.len(), ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "live model list");
+        if !self.probe_run_is_current(
+            &harness,
+            super::probe_retry::ProbeKind::Live,
+            run.generation(),
+        ) {
+            return;
+        }
         if let Some(key) = binary.clone() {
             let (name, list) = (harness.clone(), models.clone());
+            let version = self
+                .health
+                .rows()
+                .into_iter()
+                .find(|row| row.id == harness)
+                .and_then(|row| row.version);
             let _ = tokio::task::spawn_blocking(move || {
-                Cache::new(Cache::default_dir()).store(&name, &key, &list)
+                Cache::new(Cache::default_dir()).store_with_version(
+                    &name,
+                    &key,
+                    &list,
+                    version.as_deref(),
+                )
             })
             .await;
         }
         let changed = self.model_lists.put_live(&harness, models, binary, written);
-        if changed {
-            self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).remove(&harness);
+        let state_changed = self.probe_answered_for_generation(
+            &harness,
+            super::probe_retry::ProbeKind::Live,
+            run.generation(),
+        );
+        let launcher_removed = self.config.write().await.unavailable.remove(&harness).is_some();
+        if changed || state_changed || launcher_removed {
             self.announce_harnesses().await;
-        } else {
-            self.clear_probe_error(&harness).await;
         }
     }
 

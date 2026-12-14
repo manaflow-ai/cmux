@@ -250,10 +250,10 @@ fn a_long_relayed_name_is_recorded_whole_and_named_within_from_agent() {
     let relay = bound.relay.clone().unwrap();
     assert_eq!(relay.session.as_deref(), Some(session.as_str()));
     let name = relay.name();
-    assert_eq!(name.chars().count(), crate::hub::MAX_FROM_AGENT_CHARS);
+    assert_eq!(name.chars().count(), crate::prompt_provenance::MAX_FROM_AGENT_CHARS);
     assert!(format!("vm-1/{session}").starts_with(&name), "{name}");
     let label = json!({"_meta": {"acpmux": {"fromAgent": name}}});
-    assert_eq!(crate::hub::declared_sender(&label).unwrap(), Some(name.clone()));
+    assert_eq!(crate::prompt_provenance::declared_sender(&label).unwrap(), Some(name.clone()));
     let stamped = stamp_sender(stamp_declared(named_sender(&name, "t"), Some(&name)), Some(&bound));
     let record = sender_record(Some(&stamped), None, None);
     assert_eq!(
@@ -329,4 +329,32 @@ fn sender_actor_metadata_uses_the_stamped_session_not_provenance_from() {
     assert_eq!(record["actorKind"], "codex_worker");
     assert_eq!(record["parent"], "root");
     assert_eq!(record["delegator"], "root");
+}
+
+#[test]
+fn workspace_roster_peer_sender_retains_only_matching_canonical_links() {
+    let stamped = json!({"fromSessionId":"mux-a", "fromHarness":"claude"});
+    let clean = json!({"sessionId":"mux-a", "name":"lane-a"});
+    let raw = json!({
+        "agent_link":"cmux://agent/claude/native-session",
+        "tab_link":"cmux://tab/tab_0123456789abcdef0123456789abcdef",
+        "other":"unrelated"
+    });
+    let mut sender = clean.clone();
+    links::copy_peer(&mut sender, &raw, Some(&stamped));
+    assert_eq!(sender["agent_link"], raw["agent_link"]);
+    assert_eq!(sender["tab_link"], raw["tab_link"]);
+    assert!(sender.get("other").is_none());
+
+    let mut sender = clean.clone();
+    links::copy_peer(
+        &mut sender,
+        &raw,
+        Some(&json!({"fromSessionId":"other","fromHarness":"claude"})),
+    );
+    assert_eq!(sender, clean);
+    let bad =
+        json!({"agent_link":"cmux://agent/codex/native-session", "tab_link":"https://example.org"});
+    links::copy_peer(&mut sender, &bad, Some(&stamped));
+    assert_eq!(sender, clean);
 }

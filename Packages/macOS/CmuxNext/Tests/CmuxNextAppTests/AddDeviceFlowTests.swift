@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CmuxNextMobile
 @testable import CmuxNextServer
 import CmuxNextWakeupsTestSupport
@@ -77,15 +78,26 @@ import Testing
         await model.begin()
         #expect(model.way == .network, "an ssh config host is something to add")
         #expect(model.networkProblem != nil)
+        let view = try Self.open("cmux.addDevice.row.connectSSH", of: model)
+        #expect(Self.texts(in: view).contains(AddDeviceStrings.sshConfig))
         let devbox = try #require(model.available.first)
         #expect(model.perform(.pick(devbox)))
         #expect(fake.added.map(\.0) == ["devbox"])
-        let view = AddDeviceView(model: model)
-        #expect(Self.texts(in: view).contains(AddDeviceStrings.sshConfig))
     }
 
+    /// Clicks a row of the root screen and returns the card drawn on the screen it opens.
+    static func open(_ row: String, of model: AddDeviceModel) throws -> AddDeviceView {
+        let home = AddDeviceView(model: model)
+        #expect(model.screen == .home, "the card opens on its root screen")
+        let button = try #require(AddDeviceShotsTests.find(home, id: row) as? NSButton, "\(row) is on the root screen")
+        button.performClick(nil)
+        return AddDeviceView(model: model)
+    }
+
+    /// Every label's text in the card: AppKit fields and the ChromeLabel that ThemedLabel draws with.
     static func texts(in view: NSView) -> [String] {
-        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { texts(in: $0) }
+        let own = (view as? NSTextField)?.stringValue ?? (view as? ChromeLabel)?.stringValue
+        return (own.map { [$0] } ?? []) + view.subviews.flatMap { texts(in: $0) }
     }
 
     @Test func opensOnSetUpANewDeviceWhenNothingIsLeftToAdd() async {
@@ -109,7 +121,8 @@ import Testing
         await model.begin()
         #expect(model.way == .newDevice)
         #expect(model.offersOtherComputer)
-        let view = AddDeviceView(model: model)
+        let view = try Self.open("cmux.addDevice.row.installNewDevice", of: model)
+        #expect(model.screen == .installNewDevice)
         #expect(Self.texts(in: view).contains(AddDeviceStrings.otherComputerHint))
         let other = try #require(AddDeviceShotsTests.find(view, id: "cmux.addDevice.button.otherComputer") as? NSButton)
         other.performClick(nil)
@@ -125,12 +138,15 @@ import Testing
 
     /// The network way says before Add that enroll signs in with an ssh key, not a password
     /// (HQ #4877 break 6): a password-only computer otherwise fails only on the reach row.
-    @Test func theNetworkWaySaysItNeedsAnSSHKeyBeforeAdd() async {
+    @Test func theNetworkWaySaysItNeedsAnSSHKeyBeforeAdd() async throws {
         let fake = Fake()
         let model = AddDeviceModel(services: fake.services())
         await model.begin()
         #expect(model.way == .network)
-        #expect(Self.texts(in: AddDeviceView(model: model)).contains(AddDeviceStrings.sshKeyHint))
+        let view = try Self.open("cmux.addDevice.row.connectSSH", of: model)
+        #expect(model.screen == .network, "Connect over SSH opens the ssh way, it does not skip to a blank name")
+        #expect(fake.byName == 0)
+        #expect(Self.texts(in: view).contains(AddDeviceStrings.sshKeyHint))
         #expect(AddDeviceStrings.sshKeyHint.contains("key"))
     }
 

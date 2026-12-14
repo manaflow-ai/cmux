@@ -777,8 +777,9 @@ def evaluate(expression, context):
             value = evaluate(part, context)
             out.append("" if value is None else ("true" if value is True else "false" if value is False else str(value)))
         return "".join(out)
-    if text.startswith("${{") and text.endswith("}}"):
-        text = text[3:-2]
+    match = gh_expressions.STRIPPED.fullmatch(text)
+    if match:
+        text = match.group(1)
     tokens, at = [], 0
     # Linear in the expression: re-slicing and stripping the rest per token made a 5 KB runs-on cost 0.1 s, and
     # the cascade's release-compile sweep (7,500 cases x 2 expressions) ran past 30 minutes.
@@ -1001,7 +1002,8 @@ class Wiring(unittest.TestCase):
         probe = (ROOT / ".github/workflows/main-compile-probe.yml").read_text()
         self.assertEqual(set(re.findall(r"seed_derived_data\.py (\w+)", probe)), {"adopt"})
         self.assertNotIn("cache-save", probe)
-        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.document(probe)), set())
+        # At most the read-only CI_INFRA_READ_TOKEN (RFD 0284); no seed-writing secret.
+        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.document(probe)) - {"CI_INFRA_READ_TOKEN"}, set())
         self.assertEqual(workflow_jobs.secret_names(adopt), set())
 
     def test_the_seed_downloads_while_packages_resolve(self):

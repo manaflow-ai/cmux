@@ -1,6 +1,6 @@
 title: Jump to latest is centered again; the hat counts past 99
 category: improved
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: agent-pane.jump-place/pill-end-128
 before: agent-pane.jump-place/end
 

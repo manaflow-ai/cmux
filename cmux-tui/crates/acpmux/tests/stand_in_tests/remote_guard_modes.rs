@@ -2,7 +2,6 @@
 //! resolves it (refused when it cannot be), carries no mode field, and is
 //! accepted only in a mode the reviewed per-harness table lists.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

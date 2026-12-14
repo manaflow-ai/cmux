@@ -19,6 +19,8 @@
 # Why not by default: the nightly signs with this file from its own commit but checks the build's tree, which can be
 # older (nightly.yml "Parse signing and notarize scripts"), and an older tree has no skip lines.
 #
+# Each $( ... ) body is parsed too, as bash 3.2 parses it when it runs (scripts/ci/bash32_comsub_check.py): `-n` alone
+# passes a case pattern with no leading paren inside $( ), which macOS /bin/bash then refuses (cmux#78446).
 # --no-parse leaves the parse out (a Linux runner with no bash 3.2; CMUX_PARSE_BASH picks the bash that parses).
 # Exits 1 and names each file (and line) that fails.
 #
@@ -48,6 +50,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 PARSE_BASH="${CMUX_PARSE_BASH:-/bin/bash}"
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="${CMUX_PARSE_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$ROOT_DIR"
 
@@ -111,7 +114,8 @@ if [ -s "$work/present" ]; then
       web/services/vms/images/*)
         echo "$script:(the Linux VM images; a line added here rebakes the devbox image)" >>"$work/skips"; continue ;;
     esac
-    first="$(head -n 1 "$script" 2>/dev/null || true)"
+    first=""
+    IFS= read -r first 2>/dev/null <"$script" || true
     case "$first" in
       '#!'*zsh*|'#!'*ksh*|'#!'*fish*) echo "$script:(not bash: ${first%%[[:space:]]})" >>"$work/skips" ;;
     esac
@@ -132,10 +136,6 @@ if [ "$every" = 1 ] && [ -s "$work/missing" ]; then
 fi
 while IFS= read -r script; do
   checked=$((checked + 1))
-  if [ "$parse" = 1 ] && ! "$PARSE_BASH" -n "$script"; then
-    echo "::error file=$script::does not parse under $PARSE_BASH" >&2
-    failed=1
-  fi
   # bash 4 builtins parse under 3.2 but fail when run (exit 127): the kit's simulator step died on mapfile from
   # #60888 on. A script named for the Mac runs on its /bin/bash. (--every reads every script for more, below.)
   if [ "$every" = 0 ]; then
@@ -149,6 +149,16 @@ while IFS= read -r script; do
     esac
   fi
 done <"$work/check"
+
+# Run `bash -n` and the $( ... ) body parse in parallel across workers (with --check-syntax): parsing ~1,500 scripts
+# serially took 66-77 s on macOS builders. `bash -n` never parses a $( ... ) body: bash 3.2 parses it again only when
+# it runs, and that parse ends a bare case pattern (`arm64|aarch64)`) or misreads a heredoc with an apostrophe
+# (cmux#78446). bash32_comsub_check.py has the bash under test parse both `-n` and every body, with nothing run.
+if [ "$parse" = 1 ] && [ -s "$work/check" ]; then
+  if ! python3 -I "$SELF_DIR/bash32_comsub_check.py" --bash "$PARSE_BASH" --check-syntax --files-from "$work/check"; then
+    failed=1
+  fi
+fi
 
 if [ "$every" = 1 ]; then
   # What bash 3.2 lacks, each named with the bash that added it. A comment, a line marked `# bash32-parse: ok (WHY)`

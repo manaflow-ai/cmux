@@ -479,6 +479,8 @@ async fn a_grant_added_to_the_config_counts_without_a_restart() {
     let can_move = |allowed: &[MeshControlFrom]| {
         let mut sender = from("", "");
         sender.from.user = Some("person-1".to_owned());
+        // A move also needs the sender's hub-stamped daemon id (`MeshControlFrom::allows`).
+        sender.from.daemon_id = Some("d-person-1-laptop".to_owned());
         allowed.iter().any(|entry| entry.allows(&sender.from, Some("person-1"), "move"))
     };
     assert!(!can_move(&hook.current_allowed(&hub).await));

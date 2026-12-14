@@ -106,11 +106,7 @@ enum PaletteSourcesBridge {
             guard rows.isEmpty, let title = services.registry.title(for: "machine.add") else { return rows }
             return [PaletteTargetOption(id: "add-machine", title: title, symbol: "plus", recovery: PaletteTargetRecovery(action: "machine.add", title: title))]
         }
-        // Switch Host…: every row of the Hosts section (`MachineSectionRow.rows`), SSH, joined and this Mac, connected or not.
-        let hosts = RefreshingPaletteTargetSource(kind: .machine, actions: Set(descriptors.filter { $0.paletteTargetSource == "hosts" }.map(\.id)), next: ssh) { [weak services] in
-            (services?.hostsSidebar.rows() ?? []).map { PaletteTargetOption(id: $0.id, title: $0.name, symbol: $0.symbol ?? "server.rack") }
-        }
-        return AgentChatDestinations(services: services).paletteTargets(next: services.joinedMachines.paletteTargets(descriptors, next: hosts))
+        return AgentChatDestinations(services: services).paletteTargets(next: services.joinedMachines.paletteTargets(descriptors, next: ssh))
     }
 
     /// The active window's focused objects when the palette opens: the
