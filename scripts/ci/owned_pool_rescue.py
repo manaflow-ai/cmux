@@ -554,6 +554,8 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/ios-fast-verdict-dispatch.yml",
     # feat-cmux-next only; its Computer Use helper check takes the side label on attempt 1.
     ".github/workflows/cmux-next-cua-helper-identity.yml",
+    # feat-cmux-next only (cmux#82289); its dev-landing-compile reads vars.CI_SIDE_LANE_RUNNER.
+    ".github/workflows/cmux-next-dev-landing.yml",
     ".github/workflows/cmux-next-media.yml",  # feat-cmux-next only
     # feat-cmux-next only; its ci-web.yml call's react-apps-base-check reads vars.CI_LINUX_GATE_OWNED_RUNNER.
     ".github/workflows/cmux-next-post-merge.yml",
