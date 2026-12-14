@@ -225,6 +225,7 @@ mod tests {
             expires_at_unix: 200,
             grant: None,
             region: None,
+            home: None,
         }
     }
 

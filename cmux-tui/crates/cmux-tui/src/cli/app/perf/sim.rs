@@ -901,10 +901,10 @@ fn run_in<'scope, 'env>(
     let interval = Duration::from_millis(shape.churn_interval_ms.max(10));
     let mut tick = 0usize;
     while phases.running(Instant::now()) && !interrupted() {
-        if !shape.churn.is_empty() {
-            if let Some(step) = shape.churn.get(tick % shape.churn.len()).cloned() {
-                sim.churn(&step, tick);
-            }
+        if !shape.churn.is_empty()
+            && let Some(step) = shape.churn.get(tick % shape.churn.len()).cloned()
+        {
+            sim.churn(&step, tick);
         }
         tick += 1;
         if shape.burst_every_s > 0

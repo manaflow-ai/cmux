@@ -123,7 +123,7 @@ async function mountCodexChat(
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { setStartModeSource } = await import("../src/agent-session/acpmux/startMode");
   // acpmux sets no start mode here: the chip names only a mode picked for the harness.
   setStartModeSource(async () => undefined);

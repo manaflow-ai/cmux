@@ -214,16 +214,16 @@ fn fits(shares: &[LinkShare]) -> bool {
         // tombstone before admitting its first guest so revocation can never overflow the file.
         if share.team_id.is_some() {
             for guest in &share.guests {
-                if let Some(account) = &guest.account {
-                    if !share.invitees.iter().any(|invitee| &invitee.account == account) {
-                        share.invitees.push(Invitee {
-                            account: account.clone(),
-                            role: share.role.unwrap_or(Role::View),
-                            invited_at: u64::MAX,
-                            state: InviteState::Removed,
-                            granted_by: None,
-                        });
-                    }
+                if let Some(account) = &guest.account
+                    && !share.invitees.iter().any(|invitee| &invitee.account == account)
+                {
+                    share.invitees.push(Invitee {
+                        account: account.clone(),
+                        role: share.role.unwrap_or(Role::View),
+                        invited_at: u64::MAX,
+                        state: InviteState::Removed,
+                        granted_by: None,
+                    });
                 }
             }
         }
