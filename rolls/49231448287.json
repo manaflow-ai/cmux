@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49231448287",
+  "recorded_at": "2026-12-14T07:06:47Z",
+  "reason": "cmux-tui 1a08a381a193 changes the image's cmux-tui (pinned 38ce87a72aa4)",
+  "dry_run": false,
+  "cmux_tui": "1a08a381a1935695932e31fdcbb501ff23965824",
+  "fixes": [
+    {
+      "sha": "9de21eec46714665f054f5bd1fa7e465f9d7672a",
+      "mergedAt": "2026-12-14T06:01:47Z",
+      "subject": "fix(suggest-tasks): inherit suggesting session harness and model instead of defaulting to Claude Code (#82806)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T07:06:47Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49231448287#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
