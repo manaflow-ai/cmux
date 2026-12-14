@@ -27,7 +27,7 @@ export function thoughtDuration(item: AcpmuxActivity): number | undefined {
 export function isQuietThought(item: AcpmuxActivity): boolean {
   const text = item.text.trim();
   if (!text) return true;
-  if (text.length >= QUIET_THOUGHT_CHARS) return false;
+  if (text.length >= QUIET_THOUGHT_CHARS || hasThoughtHeading(text)) return false;
   const ms = thoughtDuration(item);
   return ms === undefined || ms < QUIET_THOUGHT_MS;
 }
@@ -226,6 +226,21 @@ export type ThoughtPart = { title: string } | { text: string };
 /// A whole-line heading: Codex's reasoning summaries open each part with `**Heading**`, some models
 /// with `# Heading`.
 const HEADING = /^\s*(?:#{1,6}\s+(.+?)\s*#*|\*\*([^*]+?)\*\*)\s*$/;
+/// An inline bold lead-in on one line (Gemini's `**Analyzing the bug:** Let me check...` or
+/// `**Step 1**: ...`): splits into a heading title plus body text with no raw `**` markers.
+const INLINE_HEADING = /^\s*\*\*([^*]+?)(?::\*\*\s+|\*\*\s*[:—–-]\s+)(.+)$/;
+
+/// Whether `text` contains a structured heading line (`**Heading**`, `# Heading`, or an inline bold
+/// lead-in such as `**Heading:** body`).
+export function hasThoughtHeading(text: string): boolean {
+  for (const line of text.split("\n")) {
+    const heading = HEADING.exec(line);
+    if ((heading?.[1] ?? heading?.[2])?.trim()) return true;
+    const inline = INLINE_HEADING.exec(line);
+    if (inline?.[1]?.trim()) return true;
+  }
+  return false;
+}
 
 /// A thought's text in parts: each heading line a title of its own, drawn without its marks (never
 /// `**Heading**` in the text, never glued after "Thought"), and the text around it.
@@ -240,12 +255,21 @@ export function thoughtParts(text: string): ThoughtPart[] {
   for (const line of text.split("\n")) {
     const heading = HEADING.exec(line);
     const title = (heading?.[1] ?? heading?.[2])?.trim();
-    if (!title) {
-      lines.push(line);
+    if (title) {
+      flush();
+      parts.push({ title });
       continue;
     }
-    flush();
-    parts.push({ title });
+    const inline = INLINE_HEADING.exec(line);
+    const inlineTitle = inline?.[1]?.trim();
+    if (inlineTitle) {
+      flush();
+      parts.push({ title: inlineTitle });
+      const body = inline?.[2]?.trim();
+      if (body) lines.push(body);
+      continue;
+    }
+    lines.push(line);
   }
   flush();
   return parts;

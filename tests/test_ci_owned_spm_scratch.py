@@ -93,10 +93,14 @@ class Scratch(unittest.TestCase):
         # A new root's size before any is measured: small, so the tests' disk always has room unless one says not.
         self.floor = unittest.mock.patch.object(scratch, "ROOT_BYTES_UNMEASURED", 1024)
         self.floor.start()
+        # No job growth unless a test says: the reserve a test sets is then the whole of a new root's admission.
+        self.growth = unittest.mock.patch.object(scratch, "job_growth_bytes", return_value=0)
+        self.growth.start()
 
     def tearDown(self):
         self.reserve.stop()
         self.floor.stop()
+        self.growth.stop()
         for holder in scratch.HOLDERS:
             holder.kill()
             holder.wait()
@@ -144,7 +148,7 @@ class Scratch(unittest.TestCase):
         self.assertFalse((self.workspace / "Packages/Shared/A/.build/product").exists())
 
     def test_the_fingerprint_covers_the_toolchain_and_the_workspace_path(self):
-        with unittest.mock.patch.object(scratch.subprocess, "run") as run:
+        with unittest.mock.patch.object(scratch, "run_bounded") as run:
             run.return_value = unittest.mock.Mock(stdout="Xcode 26.6\n", stderr="")
             old = scratch.toolchain_fingerprint(Path("/a"))
             self.assertNotEqual(old, scratch.toolchain_fingerprint(Path("/b")))
@@ -162,7 +166,7 @@ class Scratch(unittest.TestCase):
                 return unittest.mock.Mock(stdout=bonsplit["commit"] + "\n", stderr="")
             return unittest.mock.Mock(stdout="Xcode 26.6\n", stderr="")
 
-        with unittest.mock.patch.object(scratch.subprocess, "run", side_effect=run):
+        with unittest.mock.patch.object(scratch, "run_bounded", side_effect=run):
             old = scratch.toolchain_fingerprint(Path("/a"))
             bonsplit["commit"] = "b" * 40
             self.assertNotEqual(old, scratch.toolchain_fingerprint(Path("/a")))
@@ -222,7 +226,7 @@ class Scratch(unittest.TestCase):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import owned_spm_scratch as s; "
                 "s.HOLD_SECONDS = 1; s.main(['x', 'hold', sys.argv[2]])")
         holder = subprocess.Popen([sys.executable, "-c", code, str(ROOT / "scripts/ci"), str(lock)],
-                                  stdout=subprocess.PIPE, text=True)
+                                  stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(holder.stdout.readline().strip(), scratch.HELD)
         holder.wait(timeout=30)
         with open(lock, "a") as handle:
@@ -817,6 +821,42 @@ class Scratch(unittest.TestCase):
         verdict = {}
         self.lease(verdict=verdict)
         self.assertEqual((verdict["state"], verdict["reason"]), ("warm", "kept"))
+
+    def test_a_new_root_needs_no_room_twice_for_the_growth_glaeda_reserved(self):
+        # SHARED_ROOT_DOUBLE_RESERVE: floor 30 + growth 20 GiB, a measured 26 GiB root. The job's root is its
+        # own build, inside the growth glaeda admitted it for: 36 GiB free makes it (floor + the 6 past the
+        # growth), not 76 (floor + growth + root). 35 GiB still refuses.
+        gib = 1024**3
+        self.checkout()
+        self.lease()
+        self.built("root-0")
+        with unittest.mock.patch.object(scratch, "tree_stats", return_value=(26 * gib, 0.0)), \
+                unittest.mock.patch.object(scratch, "prune", return_value=[]), \
+                unittest.mock.patch.object(scratch, "disk_reserve_bytes", return_value=50 * gib), \
+                unittest.mock.patch.object(scratch, "job_growth_bytes", return_value=20 * gib):
+            with unittest.mock.patch.object(scratch, "free_bytes", return_value=35 * gib):
+                self.assertIsNone(self.lease())
+            self.assertFalse((self.scratch / "root-1").exists())
+            with unittest.mock.patch.object(scratch, "free_bytes", return_value=36 * gib):
+                self.assertEqual(self.lease().parent.name, "root-1")
+
+    def test_a_mirrored_file_is_a_clone_newer_than_any_build_with_the_checkouts_mode(self):
+        self.checkout()
+        origin = self.workspace / "Packages/Shared/A/Package.swift"
+        os.chmod(origin, 0o640)
+        os.utime(origin, (1, 1))
+        target = Path(self.tmp.name) / "target"
+        target.write_text("old")
+        cloned = scratch.clone_into(origin, target, 0o600)
+        if sys.platform == "darwin":
+            self.assertTrue(cloned)  # macOS tmp is APFS
+        if cloned:
+            self.assertEqual(target.read_text(), origin.read_text())
+            self.assertEqual(scratch.stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertGreater(target.stat().st_mtime, 1000)
+        self.assertEqual([p.name for p in target.parent.iterdir() if p.name.endswith(".mirror")], [])
+        scratch.copy_into(origin, target, 0o644)
+        self.assertEqual(target.read_text(), origin.read_text())
 
     def test_no_new_root_without_room_above_the_reserve(self):
         self.checkout()

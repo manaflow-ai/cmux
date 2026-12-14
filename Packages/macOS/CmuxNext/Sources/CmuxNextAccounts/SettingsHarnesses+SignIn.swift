@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextAgentPane
+import CmuxNextDesign
 import CmuxAgentBrands
 public import CmuxNextOnboarding
 import CmuxNextPages
@@ -19,6 +20,7 @@ extension SettingsHarnesses: AgentSignInSource {
     /// the check did not find that cmux can install (Claude Code, Codex) is listed as not installed, for
     /// the step's Install; one with no row only when the daemon answered the list.
     var signInRows: [OnboardingAgent] {
+        let rows = rows.filter { !$0.hiddenByReleaseGate(particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) }
         let ids = Set(rows.filter { $0.kind != "terminal" && !$0.isCloudBridge }.map { $0.id.lowercased() })
         let listed: [OnboardingAgent] = rows.compactMap { row in
             guard row.kind != "terminal", !row.isCloudBridge, row.problem == nil,

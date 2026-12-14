@@ -230,7 +230,7 @@ TEST("default socket discovery shortens paths that exceed sockaddr_un") {
 TEST("long session socket path uses a bindable digest fallback") {
     std::lock_guard lock(environment_mutex);
     ScopedEnvironment environment({"XDG_RUNTIME_DIR", "TMPDIR"});
-    environment.set("XDG_RUNTIME_DIR", "/run/user/501");
+    environment.set("XDG_RUNTIME_DIR", "/r");
     environment.unset("TMPDIR");
 
     const auto session = std::string("legacy-") + std::string(200, 'x');
@@ -241,7 +241,7 @@ TEST("long session socket path uses a bindable digest fallback") {
     }
     const auto& path = result.value();
     const auto expected =
-        std::string("/run/user/501/cmux-tui-hashed-") +
+        std::string("/r/cmux-tui-hashed-") +
         std::to_string(static_cast<unsigned long>(::getuid())) +
         "/e538a84493067947f7376110a6f695dd3db062b67eee939c3660c07f3f47dce2.sock";
     CHECK_EQ(path, expected);
@@ -308,7 +308,7 @@ TEST("hashed session socket path falls back to slash tmp when runtime base is to
 TEST("very long session length uses a bounded digest fallback") {
     std::lock_guard lock(environment_mutex);
     ScopedEnvironment environment({"XDG_RUNTIME_DIR", "TMPDIR"});
-    environment.set("XDG_RUNTIME_DIR", "/run/user/501");
+    environment.set("XDG_RUNTIME_DIR", "/r");
     environment.unset("TMPDIR");
 
     const auto session = std::string(64U * 1024U, 'x');
@@ -318,7 +318,7 @@ TEST("very long session length uses a bounded digest fallback") {
         return;
     }
     CHECK(result.value().starts_with(
-        "/run/user/501/cmux-tui-hashed-" +
+        "/r/cmux-tui-hashed-" +
         std::to_string(static_cast<unsigned long>(::getuid())) + "/"));
     CHECK(result.value().ends_with(".sock"));
     CHECK(result.value().size() < sizeof(sockaddr_un{}.sun_path));
@@ -331,7 +331,7 @@ TEST("non-ASCII long session uses shared UTF-8 SHA-256 digest") {
     });
     environment.unset("CMUX_TUI_SOCKET");
     environment.unset("CMUX_MUX_SOCKET");
-    environment.set("XDG_RUNTIME_DIR", "/run/user/501");
+    environment.set("XDG_RUNTIME_DIR", "/r");
     environment.unset("TMPDIR");
 
     // Build the repeated UTF-8 vector without depending on source-file encoding.
@@ -350,7 +350,7 @@ TEST("non-ASCII long session uses shared UTF-8 SHA-256 digest") {
         return;
     }
     const auto expected =
-        std::string("/run/user/501/cmux-tui-hashed-") +
+        std::string("/r/cmux-tui-hashed-") +
         std::to_string(static_cast<unsigned long>(::getuid())) +
         "/0d3fd777d54547652e50e049becfce29b81513bc248da9d22bbd37593f0d52e3.sock";
     CHECK_EQ(result.value(), expected);

@@ -138,7 +138,9 @@ impl Hub {
         let own = self.subrouter_priority(session, &meta, for_person);
         let priority = self.inherit_priority(session, own);
         // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-        let profile = &crate::subrouter_priority::profile_with(profile, priority);
+        let mut launch = crate::subrouter_priority::profile_with(profile, priority);
+        super::muse_effort::at_spawn(&mut launch.argv, &meta);
+        let profile = &launch;
         let tap = self.session_tap(session);
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
@@ -442,7 +444,7 @@ impl Hub {
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
                     && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                 {
-                    self.record_probe_error(&meta.harness, e.message.clone()).await;
+                    self.record_start_refusal(&meta.harness, e.message.clone()).await;
                 }
                 return Err(e);
             }
@@ -456,7 +458,7 @@ impl Hub {
         {
             let mut e = Self::explain_start_failure(session, e).await;
             if Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await {
-                self.record_probe_error(&meta.harness, e.message.clone()).await;
+                self.record_start_refusal(&meta.harness, e.message.clone()).await;
             }
             return Err(e);
         }
@@ -736,7 +738,7 @@ impl Hub {
                         })
                         && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                     {
-                        self.record_probe_error(&meta.harness, e.message.clone()).await;
+                        self.record_start_refusal(&meta.harness, e.message.clone()).await;
                     }
                     return Err(e);
                 }
@@ -848,6 +850,7 @@ impl Hub {
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
+                    .filter(|o| !super::muse_effort::synthetic(o))
                     .filter_map(|o| {
                         Some((o.get("id")?.as_str()?.to_owned(), o.get("currentValue")?.clone()))
                     })

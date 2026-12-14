@@ -106,10 +106,10 @@ pub(super) fn error(class: Class, request: &Request) -> Outcome {
         }
         Class::StartPending => {
             let mut details = json!({"machine_name": machine_name(request), "stage": {}});
-            if let Machine::Target(id) = &request.machine {
-                if let Some(map) = details.as_object_mut() {
-                    map.insert("machine_id".into(), json!(id));
-                }
+            if let Machine::Target(id) = &request.machine
+                && let Some(map) = details.as_object_mut()
+            {
+                map.insert("machine_id".into(), json!(id));
             }
             failed(
                 "cloud.start_pending",

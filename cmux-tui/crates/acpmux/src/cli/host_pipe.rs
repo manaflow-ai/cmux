@@ -12,6 +12,13 @@ use cmux_remote::provider::MachinePipeDialer;
 use cmux_remote::resume_hold::Held;
 
 pub async fn run(machine: String, port: u16) -> Result<()> {
+    // `parse` sets SIGPIPE to its default for `acpmux ls | head`; a held pipe writes ssh's stream
+    // to a socket, and one ssh already closed killed it with no word (exit 141, nothing on stderr,
+    // 2026-12-14). Ignored, the write fails as an error this pipe reports.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let dialer = MachinePipeDialer::new(crate::config::socket_path(), machine);
     let stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
     match dialer.hold(port, stdio).await {

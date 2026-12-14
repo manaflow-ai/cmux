@@ -99,7 +99,7 @@ exception, so changing a runner type can require both a workflow edit and a
 repository-variable update.
 
 Linux uses Blacksmith. macOS uses Blacksmith cloud runners, plus the owned
-Glaeda minis for the lanes the pool picker routes to them. WarpBuild is paid
+Mac minis for the lanes the pool picker routes to them. WarpBuild is paid
 overflow and is not a steady state for any lane. Most jobs in `manaflow-ai`
 avoid GitHub-hosted runners; the small exception set is documented in
 "Guard" and stays explicit because those jobs need hosted provenance,
@@ -302,10 +302,10 @@ before. Fork runs never pin an Xcode (each job selects its pool's newest SDK
 26 Xcode) and only use ephemeral `blacksmith-*` pools.
 
 Owned Mac minis (fleet RFC cmuxterm-hq#573) join as class pools keyed by the
-label glaeda issues to a dedicated member once it has verified the pinned
+label the scheduler issues to a dedicated member once it has verified the pinned
 Xcode build: `glaeda-<class>-xcode-<version>`, today `glaeda-std-xcode-26.6`.
 The version comes from `CMUX_CI_XCODE_APP_PR`, so moving that pin moves the
-pool, and no machine carries the new label until glaeda has verified the new
+pool, and no machine carries the new label until the scheduler has verified the new
 Xcode on it. With `CI_PR_POOL_OWNED=1` the default order is
 `glaeda-std-xcode-<version>` (48 GB minis), then `glaeda-light-xcode-<version>`
 (16 GB), then the Blacksmith pools as overflow. An owned pool's capacity is
@@ -351,7 +351,7 @@ the existing office route unchanged while allowing a reversible canary.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `CI_PR_POOL_OWNED` | unset (off) | `1` puts owned pools first and turns on the rescue below |
-| `CI_OWNED_POOL_SLOTS` | unset (no slots) | JSON, owned pool label to machine count, the `conforming_count` from `glaeda-mini-fleet pools --json`: `{"glaeda-std-xcode-26.6": 12, "glaeda-light-xcode-26.6": 2}`. A class (`{"std": 12, "light": 2}`) or a bare count (`12`, the std class) means that class at the lane's Xcode pin |
+| `CI_OWNED_POOL_SLOTS` | unset (no slots) | JSON mapping each pool label to its `conforming_count` from `cmux-mini-fleet pools --json`. A class (`{"std": 12, "light": 2}`) or a bare count (`12`, the std class) means that class at the lane's Xcode pin |
 | `CI_OWNED_MAIN_RESERVE` | `0` | machines, and root runners, main's full-suite dispatch leaves free for pull requests; above 0 it takes an owned pool only whole (below) |
 | `GLAEDA_ROUTE_APP_ID` + secret `GLAEDA_ROUTE_APP_KEY` | unset (snapshot only) | the org's `manaflow-glaeda-route` App. `ci.yml`'s `changes` job mints a token with `administration: read` for same-repository pull requests and main's full-suite dispatch only, on its ephemeral Linux runner, and the picker lists the repository's runners: the online runners carrying an owned label are that pool's capacity, and the idle ones its free runners, less what runs of the last `LIVE_WINDOW_MINUTES` took. That replaces the counts of `CI_OWNED_POOL_SLOTS` (which still turns a pool's root routing on) and the snapshot's owned counts and age: capacity, and which labels route (a pool's root, gui and side labels route while an online runner carries them, `routing_slots()`). Any failure falls back to them |
 
@@ -405,7 +405,7 @@ artifact. The queue janitor folds new ones into its snapshot's `warm`
 admission, with the runner taken from the jobs API rather than the artifact.
 With live runners, the picker routes by cost (`warm_distance.py
 route_admission()`): each online root runner that carries its static label,
-which glaeda-cmux-runner gives every root runner at install, costs its
+which cmux-runner gives every root runner at install, costs its
 expected wait (0 when idle, else what its current job has left, from the
 janitor's `running` and the fitted job lengths) plus the compile predicted for
 its start: a kept build of the merge base, of the same pull request (a
@@ -418,7 +418,7 @@ runner is waited for only within `CI_PR_POOL_QUEUE_ROUNDS` x 900 s, at most
 600 s, which the rescue already allows every CI run's attempt-1 owned job
 (`owned_pool_rescue.queue_seconds()`), so with the rounds at 0 only idle
 runners are pinned. A job's root follows the free token, not the runner, so
-glaeda's job-started hook gives such an admission the root with the lowest
+the job-started hook gives such an admission the root with the lowest
 predicted compile. No job writes a runner label, so the routing App needs
 only the organization permission "Self-hosted runners: Read-only"; without it
 the picker cannot list live runners and never routes by warmth. A warm runner
@@ -426,7 +426,7 @@ taken between the pick and the queue leaves admission waiting, and the rescue
 moves it to Blacksmith like any other stuck owned job.
 
 Distance routing (`CI_OWNED_WARM_DISTANCE`, on unless `0`) replaces the exact
-keys with the distance glaeda's hook ranks roots by. The `owned-warm-keys`
+keys with the distance the runner hook ranks roots by. The `owned-warm-keys`
 artifact also carries `roots`, every canonical root's stamp (merge base, pull
 request and that pull request's own app Swift files), uploaded after the warm
 distance record adds them. The picker folds the artifacts uploaded since the
@@ -452,13 +452,13 @@ When `keep` replaces another pull request's build, it parks that build in
 6 h; out of space, `keep` evicts parked builds oldest first, and
 `owned_build_state.py evict-parked` does the same for disk tooling). Admission's
 `check` for that pull request (`CMUX_OWNED_PR`) swaps it back in,
-glaeda's hook ranks the root by it, and `roots` publishes it as `parked`, so
+the runner hook ranks the root by it, and `roots` publishes it as `parked`, so
 distance routing sends a re-push to the mini holding its own build.
 On a mini with more than one root, the root that keeps the mini's only main
 build stays at main (`holds_last_main`). A pull request compiled there is kept
 in its PR slot instead, its next push adopts from the slot (`check`'s
 `adopt_from`), and every other pull request starts near main's head.
-glaeda-idle-warm refreshes that root first when main moves. That
+The warm-up job refreshes that root first when main moves. That
 start ranks far even when the pull request changes a package interface,
 where every other start rebuilds the app.
 
@@ -472,7 +472,7 @@ data.jsonl --git <cmux checkout> --out scripts/ci/warm-distance-model.json`.
 
 The compile estimates correct themselves. Besides each tier's p50 the model
 keeps `tiers_by_start`, the p50 per tier and start kind (a kept build or a
-seed) with its count, and `predict()` (and glaeda's hook, for a root's kept
+seed) with its count, and `predict()` (and the runner hook, for a root's kept
 build) uses a cell once it has 5 compiles, else the tier: a near compile from
 a kept build ran about 90 s, one from a seed about 155 s, against the near
 tier's 140 s. `scripts/ci/warm_model_refit.py` runs daily on mini-6 beside
@@ -494,7 +494,7 @@ online root runners by mini (the runner name less `-glaeda` or
 `-glaeda-<K>`), picks a mini none of whose root runners is busy, and pins
 admission to an idle root runner there that carries its `glaeda-runner-`
 label. Warmth is the mini's, since warm-keys covers every root of a mini and
-glaeda's hook gives admission the warm root: a mini with any root runner warm
+the runner hook gives admission the warm root: a mini with any root runner warm
 for the merge base comes first, then one warm for the pull request, else the
 run ID picks, so concurrent runs land on different minis and a mini with more
 root runners is not favored. With no such mini it takes an idle warm runner
@@ -529,7 +529,7 @@ main's run gets its failed jobs re-run whether or not main moved. A retry
 attempt never takes a persistent pool, so the re-run lands on Blacksmith as a
 whole, and so does a manual "Re-run all jobs".
 
-An owned runner can also refuse a job: glaeda's job-started hook exits 1 when
+An owned runner can also refuse a job: the job-started hook exits 1 when
 the host is busy, and the job fails within seconds (or, for a GUI job waiting on
 the mini's one gui token, within about 4 minutes). GitHub does not retry it.
 The watcher treats a job on the persistent pool that failed within 360
@@ -599,7 +599,7 @@ falls back to that flow, and a DerivedData over 40 GB is dropped. Only a
 successful compile's DerivedData is kept, cloned right after the compile,
 before the staging and packaging steps rewrite Build/Products. Only pull
 request runs and main's full-suite dispatch keep or read this state; a main
-run leaves the Mac warm for the main commit the next pull requests merge onto. Moves are renames on one volume, glaeda's host lock keeps one job
+run leaves the Mac warm for the main commit the next pull requests merge onto. Moves are renames on one volume, the host lock keeps one job
 per Mac, and nothing is uploaded: an owned run writes only its own Mac's state.
 The four steps are non-product recipe steps (`product_input_identity.py`), so
 no pool's product key changes. Blacksmith and fork runs never take them.
@@ -840,11 +840,11 @@ Owned minis serve pull request runs through the pool picker instead; see
 
 Macos jobs outside `ci.yml` have no picker. Each is a side lane: its runs-on
 reads `vars.CI_LIGHT_LANE_RUNNER` or `vars.CI_SIDE_LANE_RUNNER`, both
-`glaeda-side-<class>-xcode-<version>` labels. glaeda puts them only on a mini's
+side-lane labels for that class and Xcode version. The scheduler puts them only on a mini's
 non-root runners, so a side lane never holds a root runner a compile or
 app-host job is waiting for.
 
-- Light lanes (glaeda's hook classes them light: `swift test`, `swiftc` or
+- Light lanes (the runner hook classes them light: `swift test`, `swiftc` or
   `go test` into the workspace or a temporary directory, with no GUI,
   keychain, fixed port or canonical root): iroh-v2 `client`,
   cloud-command-deadlines `command-regressions`, terminal-hang-diagnostics
@@ -927,8 +927,8 @@ incremental builds without trusting an old bundle stamp.
 | `iroh-release-gate.yml` `tailscale-version-skew` | owned via `e2e_runner_pool.py` (its `runner` job) on attempt 1 of a trusted ref, only while a machine is free now; else Blacksmith macOS 15 | app-host tests into `$RUNNER_TEMP` DerivedData, no secrets; takes the gui token for its tests |
 | `iroh-release-gate.yml` `simulator-e2e` | Blacksmith macOS 15 | staging or production secrets in `$HOME`, shared user DerivedData, keychain and console-session changes |
 | `test-ios.yml`, `ios-screenshots.yml` | owned via `ios_runner_pool.py` behind `CI_IOS_OWNED=1` | needs the `glaeda-ios-sim` label (an iOS 26.x simulator runtime) |
-| `app-host-test-rerun.yml` `rerun` | `CI_SIDE_LANE_RUNNER` for macOS 26 products, attempt 1 only; macOS 15 products on Blacksmith macOS 15 | gui; it takes the product's root itself (`glaeda-canonical-root take`) |
-| `cmux-tui.yml` macOS `lint`, `test`, `cdp-browser-smoke` | `CI_SIDE_LANE_RUNNER`, attempt 1 only | isolated (glaeda classes them by workflow and id) |
+| `app-host-test-rerun.yml` `rerun` | `CI_SIDE_LANE_RUNNER` for macOS 26 products, attempt 1 only; macOS 15 products on Blacksmith macOS 15 | the GUI job acquires the product's root itself |
+| `cmux-tui.yml` macOS `lint`, `test`, `cdp-browser-smoke` | `CI_SIDE_LANE_RUNNER`, attempt 1 only | isolated (the scheduler classifies them by workflow and id) |
 | `cmux-tui.yml` release-path dogfood `build` (`cmux-tui-build-package.yml`) | Blacksmith macOS 15 | the release packaging build, shared with the release and nightly callers; on the side label it sat queued until the run was cancelled (#20612); never `MACOS_RUNNER_PR`, the 12 vCPU macOS 26 label the nightly app build needs |
 | `cmux-tui-artifacts.yml` `cmux-next-daemon-tests` | `CI_NEXT_DAEMON_POOL` when set, else `CI_NEXT_PROMOTE_POOL`, on attempt 1 of a feat-cmux-next push (set the daemon pool only to a label whose runners are online and admit cmux-tui-artifacts jobs: no owned-pool rescue watches that slot); else, on every attempt of a cmux-tui-pin-* push, `CI_PIN_DAEMON_POOL` when it names neither the side lane nor that daemon pool, else `blacksmith-16vcpu-ubuntu-2404` (a Linux run never writes the daemon-tests marker, so the feat-cmux-next push of that tree still tests it on macOS before promotion); else `CI_SIDE_LANE_RUNNER` on every attempt of another trusted event (a cmux-tui-artifacts-retry re-run included); Blacksmith macOS 15 when owned pools are off | isolated; never `MACOS_RUNNER_PR`, which a re-run used to reach |
 | `app-ffi-release.yml` `build` | `CI_NEXT_PROMOTE_POOL` on attempt 1 of a feat-cmux-next push; else `MACOS_RUNNER_26` | the FFI xcframework every app build links: built on the trusted promote mini (its hook admits only feat-cmux-next pushes), published by the separate ephemeral publish job; Blacksmith alone left it queued 12 hours (run 39402525970) |
@@ -951,7 +951,7 @@ The `tart-*` runner choices (`tart-canary`, `tart-dual` and `tart-small` in
 `test-e2e.yml`, `tart-ios` in `test-ios.yml`) were removed on 2026-09-25.
 Every Tart VM (the AWS EC2 Mac hosts, runners `tart-cmux-aws-m4pro-*`) was
 offline, jobs that picked one queued for hours, and the hosts cost money while
-allocated. The owned glaeda minis plus Blacksmith cover the load.
+allocated. The owned Mac minis plus Blacksmith cover the load.
 
 To bring it back, revert the pull request that removed it. That restores the
 dispatch options, the runner identity steps (runner name `tart-cmux-*` and the
@@ -1206,7 +1206,7 @@ The first reviewed role bindings are:
 - `cmux_macos_native_build -> cmux.macos.dev-check@1`
 - `cmux_linux_ci -> cmux.ci.guard@1`
 
-CMUX owns those workload profiles and their pass/fail semantics through `scripts/ci/cmux_workload_profile.py`. Glaeda owns the machine enrollment record, candidate eligibility, local admission, and acceptance receipt that binds the exact canonical `cmux-workload-result/v1` bytes.
+CMUX owns those workload profiles and their pass/fail semantics through `scripts/ci/cmux_workload_profile.py`. The scheduler owns the machine enrollment record, candidate eligibility, local admission, and acceptance receipt that binds the exact canonical `cmux-workload-result/v1` bytes.
 
 Enrollment does not register a GitHub runner or change repository runner variables. Required CI continues to use the policy above until a separately reviewed CI routing change promotes a fleet role.
 
@@ -1285,10 +1285,10 @@ first seeds SwiftPM binary targets such as `CCmuxAppFFI` into the mini's shared
 cache and resolves each package's pins with the job's read-only token (#57947).
 The command step itself never sees the token.
 
-A glaeda mini checks the snapshot out through glaeda's git shim. The shim
+A Mac mini checks out the snapshot through the runner’s Git shim. The shim
 waits for its mirror only when the run asks for the run's own commit, so the
 merge snapshot `lane-gh ci` dispatches goes straight to github.com. Each
 github.com fetch is bounded: 60 s with no bytes ends it, and the shim starts no
-new try past 240 s (glaeda#2906). A stall then fails the checkout step in
+new try past 240 s. A stall then fails the checkout step in
 minutes with exit 5 ("no verdict") instead of holding the runner to its
 10-minute timeout.

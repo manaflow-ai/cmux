@@ -237,14 +237,17 @@ class GrantTests(unittest.TestCase):
                    ("app", "call", "cloud.machines", "--json"): {"last_error": "machines read: 503", "link_route": None}}
         clock = [0.0]
         with patch.object(m, "cmux", side_effect=lambda *w, timeout: (0, json.dumps({"result": answers[w]}), "")), \
+                patch.object(m, "bridge", return_value=(0, json.dumps({"result": {"signed_in": False}}), "")), \
                 patch("subprocess.Popen", return_value=quiet_child()), patch("time.monotonic", side_effect=lambda: clock[0]), \
                 patch("time.sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)), \
                 patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")):
             why = m.launch()
             m.launcher = None
             m.quit()
-        self.assertTrue(why.startswith("the app is not ready: cloud list-machines after 300 s"), why)
-        self.assertIn("machines read: 503", why)
+        # launch gates on `cloud doctor` (the machine list is no step of it); list_why still names the list's error.
+        self.assertTrue(why.startswith("the app is not ready: cloud doctor after 300 s"), why)
+        with patch.object(m, "cmux", side_effect=lambda *w, timeout: (0, json.dumps({"result": answers[w]}), "")):
+            self.assertIn("machines read: 503", m.list_why())
 
     def test_cache_claude_login_stores_for_the_signed_in_account_and_removes_at_quit(self):
         from unittest.mock import patch
@@ -276,6 +279,7 @@ class GrantTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, out, "")
 
         with patch.object(m, "cmux", return_value=(0, json.dumps({"result": status}), "")), \
+                patch.object(m, "bridge", return_value=(0, json.dumps({"result": status}), "")), \
                 patch("subprocess.Popen", return_value=quiet_child()), patch("subprocess.run", side_effect=run):
             self.assertEqual(m.launch(), "")
             entries = [matrix.claude_login_cache.name("stack-user-1", "team-1"),

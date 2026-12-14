@@ -224,6 +224,9 @@ final class CEFSpareWindow {
             runtime.orphans.adopt(browser: other.browser, window: other.window, created: other.created)
         }
         guard browser != 0 else { return false }
+        // The page can load ahead before a tab owns it. Seed the same pane-ground state
+        // before freezing it so its first frame cannot expose Chromium's white default.
+        spare.placeholder?.applyPageBackground(to: browser)
         // No one sees it: no frames, timers or tasks until a tab takes it.
         page = (browser, spare, CEFPageFreeze.freeze(browser, runtime: runtime), false, nil)
         return true
@@ -453,13 +456,8 @@ final class CEFSpareWindow {
 }
 
 extension CEFRuntime {
-    /// True when any web page has a live browser: a tab of a web store (not the cmux pages' store), no
-    /// spare window's placeholder. A hibernated or closed tab has no browser here. Stops at the first.
-    var hasLiveWebPage: Bool {
-        tabsByBrowser.values.contains { tab in
-            !tab.isClosed && tab.host.placeholder !== tab && pageSpareWindow?.serves(tab.host.key) != true
-        }
-    }
+    func isLiveWebPage(_ tab: CEFTab) -> Bool { !tab.isClosed && tab.host.placeholder !== tab && pageSpareWindow?.serves(tab.host.key) != true }
+    var hasLiveWebPage: Bool { liveWebPageBrowsers.contains { tabsByBrowser[$0].map(isLiveWebPage) == true } }
 }
 
 extension CEFPaneHost {
