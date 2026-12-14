@@ -108,7 +108,7 @@ import UIKit
     ///
     /// `offline`: the link is down the whole way up, so every ask for an older page is answered
     /// with none and older turns still on the Mac, as the chat's own source answers with no link.
-    func chatAtTop(first: Int, below: CGFloat, offline: Bool = false) async throws -> Chat {
+    func chatAtTop(first: Int, below: CGFloat, offline: Bool = false, toast: CGFloat? = nil) async throws -> Chat {
         let source = Pages()
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
@@ -125,6 +125,7 @@ import UIKit
             empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil
         )
         controller.reducesMotion = { false }
+        if let toast { controller.topToastHeight = { toast } }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -186,15 +187,19 @@ import UIKit
     /// spinner, which never turns with no link) and no word that older messages exist. The list now
     /// says so there, in a line as tall as the session line, with no room left empty above it. When
     /// the link is back the older pages go in above the reader, whose rows stay where they are.
-    @Test(arguments: [CGFloat(0), 60])
-    func theEndOfWhatThisPhoneKeptSaysOlderMessagesNeedTheMac(below: CGFloat) async throws {
+    ///
+    /// `toast`: how tall the screen's top toast is ("Connecting to m…", Retry). One row is 36 pt;
+    /// at the larger text sizes it wraps (66) and puts Retry on a row of its own (120). The line
+    /// rests under it at each, and when the height changes under a reader resting at the top.
+    @Test(arguments: zip([CGFloat(0), 60, 0], [CGFloat(36), 66, 120]))
+    func theEndOfWhatThisPhoneKeptSaysOlderMessagesNeedTheMac(below: CGFloat, toast: CGFloat) async throws {
         try await ChatListEngine.$steadyInThisTest.withValue(true) {
-            try await staysOnTheirRows(linkReturns: true, below: below, offline: true)
+            try await staysOnTheirRows(linkReturns: true, below: below, offline: true, toast: toast)
         }
     }
 
-    private func staysOnTheirRows(linkReturns: Bool, below: CGFloat, offline: Bool = false) async throws {
-        let chat = try await chatAtTop(first: 179, below: below, offline: offline)
+    private func staysOnTheirRows(linkReturns: Bool, below: CGFloat, offline: Bool = false, toast toastHeight: CGFloat? = nil) async throws {
+        let chat = try await chatAtTop(first: 179, below: below, offline: offline, toast: toastHeight)
         defer { chat.window.isHidden = true }
         if offline {
             await chat.frames(20)
@@ -204,15 +209,16 @@ import UIKit
                 + "older \(chat.store.hasEarlierHistory), loading \(chat.store.isLoadingEarlier), on disk \(chat.store.turnsOnDisk), "
                 + "room \(chat.layout.room.before), offset \(chat.scroll.contentOffset.y), spinner \(chat.controller.edgeSpinners.isShowing(.top)), "
                 + "waiting \(chat.controller.turnsWaitingAbove), turns \(chat.store.turns.count), rows \(chat.layout.items.count)"
-            #expect(top < 130, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
+            let pill = toastHeight ?? 36
+            #expect(top < pill + 100, "\(top) pt above the oldest turn held, with no link to load older ones over: \(state)")
             let note = try #require(chat.olderNote, "nothing says older messages exist: \(state)")
             #expect(note.text == "Older messages load when m is reachable")
             #expect(chat.scroll.contentOffset.y >= -chat.scroll.adjustedContentInset.top - 0.5, "the list rests above its top: \(state)")
             #expect(!chat.controller.edgeSpinners.isShowing(.top), "no spinner turns with no link")
             #expect(chat.controller.edgeSpinners.noteFrame == note.frame)
-            // The screen's top toast ("Connecting to m…", Retry) hangs 8 pt under the list's top rest
-            // and is 36 pt tall: the line rests under it, not behind it (a pair, 2026-12-14).
-            let toast = CGRect(x: 0, y: 8, width: chat.scroll.bounds.width, height: 36)
+            // The screen's top toast ("Connecting to m…", Retry) hangs 8 pt under the list's top
+            // rest: the line rests under it, not behind it (a pair, 2026-12-14).
+            let toast = CGRect(x: 0, y: 8, width: chat.scroll.bounds.width, height: pill)
             #expect(!note.frame.intersects(toast) && note.frame.minY >= toast.maxY + 4, "the line \(note.frame) lies under the top toast \(toast)")
             // The toast coming and going moves no row: its room is kept while the line shows.
             if let row = chat.readersRow, let was = chat.onScreen(row) {
@@ -224,6 +230,23 @@ import UIKit
                 await chat.frames(12)
                 #expect(abs((chat.onScreen(row) ?? .infinity) - was) < 0.5, "the reader's row moved when the toast left")
                 #expect(chat.olderNote?.frame == note.frame, "the line moved with the toast")
+            }
+            // The person's text size changes with the reader resting at the top: the toast is 40 pt
+            // taller, and the line is still under it with the list still at its top.
+            if below == 0 {
+                let taller = pill + 40
+                chat.controller.topToastHeight = { taller }
+                chat.controller.topToastChanged()
+                await chat.frames(12)
+                let line = try #require(chat.olderNote).frame
+                #expect(line.minY >= 8 + taller + 4, "the line \(line) lies under a toast now \(taller) pt tall")
+                #expect(abs(chat.scroll.contentOffset.y + chat.scroll.adjustedContentInset.top) < 0.5,
+                        "the reader left the top: \(chat.scroll.contentOffset.y)")
+                chat.controller.topToastHeight = { pill }
+                chat.controller.topToastChanged()
+                await chat.frames(12)
+                #expect(chat.olderNote?.frame == note.frame, "the line is back where it was")
+                #expect(abs(chat.scroll.contentOffset.y + chat.scroll.adjustedContentInset.top) < 0.5)
             }
             #expect(note.frame.minY >= 0 && note.frame.maxY <= top, "the line \(note.frame) is over the rows (the first at \(top))")
         } else if linkReturns {

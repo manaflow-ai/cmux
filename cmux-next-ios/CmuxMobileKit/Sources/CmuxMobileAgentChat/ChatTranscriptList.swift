@@ -1323,7 +1323,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let newer = store.hasNewerHistory || waitingBelow
         let first = layout.items.first?.gap ?? 0
         // Older turns the Mac cannot be asked for now: their line's room, not a spinner's.
-        quietTopRoom = older && !waitingAbove ? olderNote.map { edgeSpinners.noteRoom($0, width: collectionView.bounds.width) } : nil
+        let lineRoomWas = quietTopRoom
+        quietTopRoom = older && !waitingAbove
+            ? olderNote.map { edgeSpinners.noteRoom($0, width: collectionView.bounds.width, toast: topToast()) } : nil
+        // The toast's height changed under the line (the person's text size): a reader resting at
+        // the top stays at the top, so the line stays clear of the toast. Elsewhere rows are held.
+        if let was = lineRoomWas, let now = quietTopRoom, abs(was - now) > 0.5,
+           offset <= max(0, layout.room.before - was) - collectionView.adjustedContentInset.top + 0.5 {
+            restsAtTopAfterReload = true
+        }
         let before = older ? quietTopRoom ?? ChatEdgeSpinners.block - first : 0
         let after = newer ? max(0, ChatEdgeSpinners.blockBottom - layout.trailingGap) : 0
         if length != nil {
@@ -1349,8 +1357,27 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The spinner's block shrank to the line's in this reload: the reload ends with the reader
     /// no higher than the list's top rest.
     private var blockGaveWay = false
+    /// The line's room changed under a reader resting at the top: the reload ends with them there.
+    private var restsAtTopAfterReload = false
     /// The line's room kept before the rows in the spinner's block's place (`keepEdgeBlocks`).
     private var quietTopRoom: CGFloat?
+    /// The screen's top toast's height, when something else knows it (tests); nil: measured
+    /// (`ChatEdgeSpinners.toastHeight`).
+    var topToastHeight: (() -> CGFloat)?
+
+    /// How tall the screen's top toast is while the link is down. It is drawn over the transcript
+    /// by the screen, at the person's own text size (never the chat's zoom, which is on the list).
+    private func topToast() -> CGFloat {
+        if let topToastHeight { return topToastHeight() }
+        let category = (collectionView.superview ?? collectionView).traitCollection.preferredContentSizeCategory
+        return ChatEdgeSpinners.toastHeight(store.connectingLine, width: collectionView.bounds.width, category: category)
+    }
+
+    /// The top toast's height may have changed (the person's text size): the line's room follows.
+    func topToastChanged() {
+        guard quietTopRoom != nil else { return }
+        reload()
+    }
 
     /// What the top edge says while older turns are on a Mac that cannot be reached
     /// (`AgentChatStore.olderNeedsMac`), in the list that keeps a block there.
@@ -2303,6 +2330,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 ChatPerfSignal.count("chat.heldPt", Double(abs(top - held.top)))
             }
             break
+        }
+        if restsAtTopAfterReload {
+            restsAtTopAfterReload = false
+            if !collectionView.isDragging, !collectionView.isDecelerating {
+                collectionView.contentOffset.y = topRest - collectionView.adjustedContentInset.top
+            }
         }
         if blockGaveWay {
             blockGaveWay = false

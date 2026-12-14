@@ -453,10 +453,13 @@ public final class AgentChatStore {
     /// (``linkGrace`` with Retry, else ``quietStatus``), or "Updating…" once a catch-up has lasted
     /// the shared quiet bound. A chat with nothing kept shows its loading state instead
     /// (``AgentChatLoadingState``).
+    /// What ``connectionLine`` says while the link is down.
+    public var connectingLine: String { "Connecting to \(summary.macName)…" }
+
     public var connectionLine: String? {
         guard hasTurns else { return nil }
         if summary.status == .disconnected {
-            return (reconnect == nil ? quietStatus : linkGrace).isShown ? "Connecting to \(summary.macName)…" : nil
+            return (reconnect == nil ? quietStatus : linkGrace).isShown ? connectingLine : nil
         }
         return isLoadingHistory && quietStatus.isShown ? "Updating…" : nil
     }

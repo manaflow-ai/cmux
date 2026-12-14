@@ -94,6 +94,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Turns the list holds back above its first row until their heights are known (tests: the
     /// list asks for no older page while one waits).
     var turnsWaitingAbove: Int { list.steadyWaitingTurns }
+    /// The screen's top toast's height, said by a test instead of measured; `topToastChanged`
+    /// after a change.
+    var topToastHeight: (() -> CGFloat)? {
+        get { list.topToastHeight }
+        set { list.topToastHeight = newValue }
+    }
+    func topToastChanged() { list.topToastChanged() }
     private var scrollView: ChatTranscriptCollectionView { list.collectionView }
     /// Workspace chats have no navigation bar to provide a native top edge: TabsKit's top bar is
     /// drawn over the page, and this strip under it shapes the system's edge to the bar
@@ -390,6 +397,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The person's own text size changed: a chat's zoom steps from the new size.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatTranscriptController, _: UITraitCollection) in
             if let display = controller.appliedDisplay { controller.applyDisplay(display) }
+            // The screen's top toast is drawn at that size: the room kept under it follows.
+            controller.list.topToastChanged()
         }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.contentInsetAdjustmentBehavior = .never

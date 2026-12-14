@@ -1,5 +1,7 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxSpinner
+import SwiftUI
 import UIKit
 
 /// The transcript's two paging spinners: one at the top edge of its rows while older turns are
@@ -60,15 +62,32 @@ final class ChatEdgeSpinners {
     static let noteBelow: CGFloat = 20
     /// Space between the screen's top toast and the line.
     static let noteUnderToast: CGFloat = 8
+    /// Space over the screen's top toast (`BannerHost`'s own).
+    static let toastTop: CGFloat = 8
     /// Space over the line: the room the screen's top toast takes at the list's top rest
-    /// (`BannerHost`: 8 pt, the pill at 36 pt or its text's height at a larger type size, 8 pt
-    /// which is ``noteUnderToast``). The line shows only with no link, which is when the toast
-    /// reads "Connecting to {Mac}…": at the top rest the toast lay exactly over the line (a pair,
-    /// 2026-12-14). Kept whether or not the toast is up (it waits out the link's grace, and can be
-    /// dismissed), so the toast coming or going moves no row.
-    static var noteAbove: CGFloat {
-        8 + max(36, UIFontMetrics(forTextStyle: .footnote).scaledValue(for: 36)).rounded(.up) + noteUnderToast
+    /// (``toastTop``, the toast `toast` tall, ``noteUnderToast``). The line shows only with no
+    /// link, which is when the toast reads "Connecting to {Mac}…": at the top rest the toast lay
+    /// exactly over the line (a pair, 2026-12-14). Kept whether or not the toast is up (it waits
+    /// out the link's grace, and can be dismissed), so the toast coming or going moves no row.
+    static func noteAbove(toast: CGFloat) -> CGFloat { toastTop + max(36, toast.rounded(.up)) + noteUnderToast }
+
+    /// How tall the screen's top toast is while it reads `line` with Retry, `width` wide at text
+    /// size `category`: the toast's own view (`ConnectionBanner`), laid out off screen. A fixed
+    /// 36 pt was wrong at the larger sizes, where it wraps and puts Retry on a row of its own (a
+    /// pair, 2026-12-14: three rows, over the line).
+    static func toastHeight(_ line: String, width: CGFloat, category: UIContentSizeCategory) -> CGFloat {
+        let key = "\(line)|\(width)|\(category.rawValue)"
+        if let known = toastHeights[key] { return known }
+        let state = ConnectionBannerState.page(line, spinner: true, id: "agentChat.connectionLine", action: (title: nil, id: "agentChat.retry"))
+        let host = UIHostingController(rootView: ConnectionBanner(state, retry: {}).dynamicTypeSize(DynamicTypeSize(category) ?? .large))
+        host.safeAreaRegions = []
+        let height = host.sizeThatFits(in: CGSize(width: max(width, 100), height: .greatestFiniteMagnitude)).height.rounded(.up)
+        if toastHeights.count > 16 { toastHeights = [:] }
+        toastHeights[key] = height
+        return height
     }
+
+    private static var toastHeights: [String: CGFloat] = [:]
     /// Space left and right of the line.
     static let noteMargin: CGFloat = 24
     /// The top edge's line while older turns are on a Mac that cannot be reached
@@ -76,10 +95,10 @@ final class ChatEdgeSpinners {
     /// view over the list's content, as the spinners are.
     private let note = UILabel()
 
-    /// The room the line `text` takes over the first row's gap in a list `width` wide:
-    /// ``noteAbove``, its lines, ``noteBelow``.
-    func noteRoom(_ text: String, width: CGFloat) -> CGFloat {
-        Self.noteAbove + noteHeight(text, width: width) + Self.noteBelow
+    /// The room the line `text` takes over the first row's gap in a list `width` wide, under a
+    /// top toast `toast` tall: ``noteAbove(toast:)``, its lines, ``noteBelow``.
+    func noteRoom(_ text: String, width: CGFloat, toast: CGFloat) -> CGFloat {
+        Self.noteAbove(toast: toast) + noteHeight(text, width: width) + Self.noteBelow
     }
 
     private func noteHeight(_ text: String, width: CGFloat) -> CGFloat {
