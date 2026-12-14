@@ -13,6 +13,8 @@ inputs = [
   "cmux-tui/crates/cmux-startup-timings/**",
   "cmux-tui/crates/cmux-tui-core/src/startup_timings.rs",
   "cmux-tui/crates/cmux-tui-core/src/startup_timings_tests.rs",
+  "cmux-tui/crates/cmux-tui-core/src/restore_progress.rs",
+  "cmux-tui/crates/cmux-tui-core/src/restore_progress_tests.rs",
   "cmux-tui/rust-toolchain.toml",
   "cmux-tui/.cargo/**",
   ".cargo/**",
@@ -32,4 +34,12 @@ log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 cargo test --locked -p cmux-startup-timings --lib 2>&1 | tee "$log"
 grep -Eq '^test result: ok\. ([5-9]|[1-9][0-9]+) passed; 0 failed; 0 ignored' "$log"
+# The previous layout has the restore test in core; the new one must run it here.
+if [ -f crates/cmux-startup-timings/src/restore_progress.rs ]; then
+  test -f crates/cmux-startup-timings/src/restore_progress_tests.rs
+  grep -Eq '^test result: ok\. ([6-9]|[1-9][0-9]+) passed; 0 failed; 0 ignored' "$log"
+  grep -F 'test restore_progress::tests::a_new_count_advances_the_restore_and_a_repeated_one_does_not ... ok' "$log"
+else
+  test -f crates/cmux-tui-core/src/restore_progress_tests.rs
+fi
 '''

@@ -228,7 +228,7 @@ public final class HomeChiefOnboardingChief {
     /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,
     /// without the ones this account cannot run. `keepDefault` keeps acpmux's "default" row, whose
     /// `resolvedModel` says which model the harness's default runs.
-    static func catalogModels(_ harness: String, catalog: JSONValue?, keepDefault: Bool = false) -> [ChiefEngineReport.Model] {
+    nonisolated static func catalogModels(_ harness: String, catalog: JSONValue?, keepDefault: Bool = false) -> [ChiefEngineReport.Model] {
         guard let entries = catalog?["harnesses"]?.arrayValue,
               let entry = entries.first(where: { $0["harness"]?.stringValue == harness }),
               let rows = entry["models"]?.arrayValue else { return [] }

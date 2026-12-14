@@ -621,6 +621,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_router_ios_fast_skip.py
 
+      - name: Validate the kit route on a landing pull request
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_pr_kit_route.py
+
       - name: Validate app build manifest (#64429)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_app_build_manifest.py
@@ -2445,6 +2449,7 @@ jobs:
           python3 tests/test_ci_infra_overlay_token_source.py
           python3 tests/test_ci_local_action_on_disk.py
           python3 tests/test_ci_overlay_lay_every_event.py
+          python3 tests/test_ci_jobs_lay_before_ci_copy.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
@@ -4289,7 +4294,7 @@ jobs:
     # after GitHub has cancelled the run.
     if: ${{ always() && !cancelled() }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm agent-host runner takes it first; GCP JIT after 120 s queued)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-agent-host-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check routed guard jobs
