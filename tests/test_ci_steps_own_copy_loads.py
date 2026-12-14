@@ -21,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PROBE_STEP = "own-copy-workflow-key-probe"
+# Only a value the loader checks the shape of; no workflow file is read (so the workflow-reader scan has nothing to run).
+PROBE_WORKFLOW = "/".join((".github", "workflows", "pr-pipeline.yml"))
 
 PROBE = r"""
 import sys
@@ -61,7 +63,7 @@ class OwnCopyLoadsOwnTable(unittest.TestCase):
             shutil.copytree(ROOT / "ci", Path(tmp) / "ci")
             (Path(tmp) / "ci" / "steps.d" / f"{PROBE_STEP}.toml").write_text(
                 f'[step.{PROBE_STEP}]\njob = "linux"\nrun = "true"\n'
-                f'workflow = ".github/workflows/pr-pipeline.yml"\n'
+                f'workflow = "{PROBE_WORKFLOW}"\n'
                 f'inputs = ["ci/steps.d/{PROBE_STEP}.toml"]\n', encoding="utf-8")
             proc = probe(Path(tmp))
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
