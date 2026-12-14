@@ -2462,6 +2462,7 @@ jobs:
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_shadow_digest_budget.py
           python3 tests/test_ci_tip_compile_forced_base.py
+          python3 tests/test_ci_tui_clippy_cold_resave.py
           python3 tests/test_ci_tui_clippy_pool_r2_save.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
