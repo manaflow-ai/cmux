@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49267631075",
+  "recorded_at": "2026-12-14T10:51:08Z",
+  "reason": "cmux-tui b018b6e7762d changes the image's cmux-tui (pinned 952a80277f8e)",
+  "dry_run": false,
+  "cmux_tui": "b018b6e7762d9d1fad183cb7aa2453b3df3dd444",
+  "fixes": [
+    {
+      "sha": "ebe363a4ca5a3910a8493cdb5cc5fa26f7bfdd63",
+      "mergedAt": "2026-12-14T09:57:11Z",
+      "subject": "perf(palette): score recent entries without repeated map lookups (#83069)"
+    },
+    {
+      "sha": "2b49afd1dfb51859b4e034caff399cdfa5929633",
+      "mergedAt": "2026-12-14T09:54:31Z",
+      "subject": "perf(acpmux): SIMD memchr line scanning, zero-copy BufReader fast path, and u128 kind-mask filtering in store scans (#82988)"
+    },
+    {
+      "sha": "16c199cecaf87fb6c25e20ecba13e450eeee5489",
+      "mergedAt": "2026-12-14T01:54:09-08:00",
+      "subject": "acpmux placement: admit on memory pressure and free RAM, not swap used (#82846)"
+    },
+    {
+      "sha": "e3482bc47dbec333144ce272f9ea904c7867a605",
+      "mergedAt": "2026-12-14T01:51:54-08:00",
+      "subject": "cmux-next: retry-prompts base red: one prompt per localized call, no vacuous Try again (#83094)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T10:51:08Z",
+    "snapshot_id": "sh-c6fad80281e247e5a1e8f1f025157625",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49267631075): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0fa91a7a41a2e4320c4dc95d1f873d4b2b579c35",
+    "image": "cloud-native-auto-b018b6e7-49267631075-1",
+    "revision": "ci-49267631075-1",
+    "at": "2026-12-14T10:51:08Z"
+  },
+  "rolled_back": false
+}
