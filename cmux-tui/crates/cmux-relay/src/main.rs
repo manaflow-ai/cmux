@@ -67,6 +67,7 @@ async fn main() -> anyhow::Result<()> {
                 expires_at_unix,
                 grant: None,
                 region: None,
+                home: None,
             };
             println!("{}", authority.issue(&claims)?);
             Ok(())
