@@ -61,7 +61,8 @@ async fn send_as(
     input.send(Message::request(2, method::SESSION_PROMPT, params).to_line()).await.unwrap();
     let mut accepted = Vec::new();
     loop {
-        let line = tokio::time::timeout(Duration::from_secs(600), outgoing.recv()).await;
+        // Past the longest wait a prompt may declare (10 min), so a capped wait ends on its own.
+        let line = tokio::time::timeout(Duration::from_secs(3600), outgoing.recv()).await;
         let reply: Value = serde_json::from_str(&line.unwrap().unwrap()).unwrap();
         if reply.get("method") == Some(&json!(method::MUX_PROMPT_ACCEPTED)) {
             accepted.push(reply["params"].clone());
