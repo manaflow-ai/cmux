@@ -31,6 +31,11 @@
 //! cold archive (`store/cold.rs`) or cold segments; the pack is a second copy, about a twelfth
 //! of the log's size, in the chat's folder, and goes with it.
 //!
+//! Each seal also encodes the open tail, and the next names new chunks in its place, so after a
+//! seal the store removes every chunk no manifest names that is older than [`sweep_grace`]
+//! ([`pack::Store::sweep_unnamed`]). Before that, a chat's pack kept every tail it ever sealed,
+//! and a long chat's `history-pack` held about twice what its manifest named.
+//!
 //! `ACPMUX_PACK_AS_IT_GROWS=0` turns it off (nothing is installed; a pack is then made only at
 //! a move, as before).
 //!
@@ -46,6 +51,13 @@ fn enabled() -> bool {
         std::env::var("ACPMUX_PACK_AS_IT_GROWS").ok().as_deref().map(str::trim),
         Some("0" | "false" | "off")
     )
+}
+
+/// How old a chunk no manifest names must be before a seal removes it: a move's export or a
+/// peer that read the manifest before this seal may still ask for a tail it named. Zero under
+/// test, so a test sees the store right after a seal.
+fn sweep_grace() -> std::time::Duration {
+    if test_sizes() { std::time::Duration::ZERO } else { std::time::Duration::from_secs(3600) }
 }
 
 /// What one seal of a chat did.
@@ -185,6 +197,17 @@ impl Hub {
         }
         let sealed = sealed?;
         self.trust_pack(id, &store, stamp, &sealed.manifest);
+        // The tails earlier seals encoded and this manifest no longer names (module docs).
+        match store.sweep_unnamed(std::time::SystemTime::now() - sweep_grace()) {
+            Ok(swept) if swept.chunks > 0 => tracing::debug!(
+                session = %id,
+                "chat pack: {} unnamed chunks removed ({} bytes)",
+                swept.chunks,
+                swept.bytes
+            ),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(session = %id, "chat pack not swept: {error}"),
+        }
         Ok(Some(sealed))
     }
 

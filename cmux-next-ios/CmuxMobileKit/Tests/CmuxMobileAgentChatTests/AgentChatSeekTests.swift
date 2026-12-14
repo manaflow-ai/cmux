@@ -24,7 +24,7 @@ import Testing
 
     static func number(_ turn: AgentTurn?) -> Int { turn.flatMap { Int($0.id.dropFirst()) } ?? -1 }
 
-    @Test func aSeekUpAndThenDownShowsThePageThereAndLosesNoTurn() async {
+    @Test func aSeekUpAndThenDownShowsThePageThereAndLosesNoTurn() async throws {
         let store = Self.store()
         AgentChatSpillTests.fill(store, count: 600)
         let original = store.turns
@@ -41,6 +41,9 @@ import Testing
         // One page and the newest turns: nothing the seek passed stayed in memory.
         #expect(store.turns.count == 20 + AgentChatStore.liveKeep)
         #expect(store.turnsSeen == 600)
+        // A place outside the turns fails here by name: an index out of range inside #expect
+        // kills the whole test process instead (a simulator run, 2026-12-13).
+        try #require(first >= original.startIndex && first + 20 <= original.endIndex, "the page is inside the turns: \(first)")
         #expect(Array(store.shownTurns) == Array(original[first..<(first + 20)]))
 
         // Down, to the four hundredth: among the turns on disk after the window.
@@ -51,6 +54,7 @@ import Testing
         #expect(store.turnsOnDisk == first)
         #expect(store.turns.count == 20 + AgentChatStore.liveKeep)
         #expect(store.turnsSeen == 600)
+        try #require(first >= original.startIndex && first + 20 <= original.endIndex, "the page is inside the turns: \(first)")
         #expect(Array(store.shownTurns) == Array(original[first..<(first + 20)]))
 
         // A place inside the window, or next to it, is no seek: the list's own paging reaches it.

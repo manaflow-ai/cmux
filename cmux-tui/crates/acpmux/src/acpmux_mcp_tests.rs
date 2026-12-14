@@ -105,6 +105,7 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "machine_start",
             "new",
             "fork",
+            "move_chat",
             "wait",
             "cancel",
             "machine_read",
@@ -125,10 +126,9 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
     assert_eq!(tools[9]["inputSchema"]["required"], json!(["id"]));
 }
 
-/// The first shape's fields are as they were (a snapshot of names, types and enums; their
-/// descriptions were shortened, since every schema byte is sent on every turn): only new
-/// optional fields were added, and `required` went, because a batch names its recipients and
-/// texts in `messages`; a call without them is still refused for want of to and text (below).
+/// The first shape's fields are as they were (names, types, enums; shortened descriptions):
+/// only optional fields were added, and `required` went because batches pass recipients/texts in
+/// `messages` (a call without them is still refused for want of to and text below).
 #[test]
 fn the_send_schema_keeps_its_first_shape() {
     let props = &tools()[0]["inputSchema"]["properties"];
@@ -1177,6 +1177,7 @@ async fn bg_tools_refuse_arguments_that_are_not_an_object() {
 #[tokio::test]
 async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
     let (_hub, client, _dir) = daemon().await;
+    let me = session(&client, "bg-wait-me").await;
     // The census of 2026-11-23 (cmuxterm-hq docs/findings/2026-11-23-mcp-tool-error-census.md):
     // the shapes refused "give run or pr" and "repo must be OWNER/REPO" gave a repo beside the id.
     for args in [
@@ -1185,7 +1186,7 @@ async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
         json!({"repo": "manaflow-ai/cmux", "id": "bg-581e5d78d9cd", "description": "step A"}),
         json!({"repo": "-", "id": "bg-581e5d78d9cd", "description": "hq main fetch"}),
     ] {
-        let r = bg::call(&client, "any", "run_wait", &args).await;
+        let r = bg::call(&client, &me, "run_wait", &args).await;
         let t = text(&r);
         assert!(!t.contains("repo is required"), "{args}: {r}");
         assert!(!t.contains("give run"), "{args}: {r}");
@@ -1194,7 +1195,7 @@ async fn run_wait_given_a_bg_task_id_reads_the_task_and_names_bg_output() {
         assert!(t.contains("bg_output"), "{args}: {r}");
     }
     // A run id with no repo is still the repo refusal: only a bg- value is a task.
-    let r = bg::call(&client, "any", "run_wait", &json!({"run": 5})).await;
+    let r = bg::call(&client, &me, "run_wait", &json!({"run": 5})).await;
     assert!(text(&r).contains("repo is required"), "{r}");
 }
 

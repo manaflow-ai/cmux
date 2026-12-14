@@ -4,8 +4,8 @@
 The signer's timeout-minutes (300) covers Apple's notarization wait and the publish lease's wait, so a compile that
 stalled in it held nightly-next's push slot, and every nightly behind it, for up to five hours. Run 43673773157 on
 2026-11-15: "Build nightly app (Release)" on the second signer Mac ran 80+ minutes against 6-19 minute one-job builds
-on the signer mini. The signer (nightly-next-one) now compiles nothing: nightly-next-build compiles the app, bounded
-below the hour, and the signer takes it or stops.
+on the signer mini. On Actions the signer takes the builder's app or stops. The standalone publisher runs
+the same bounded Release step as the builder because it executes only nightly-next-one.
 """
 from __future__ import annotations
 
@@ -25,10 +25,20 @@ MAX_MINUTES = 90
 
 
 class NightlyNextBuildStepBoundTest(unittest.TestCase):
-    def test_the_signer_does_not_compile(self):
-        job = workflow_jobs.jobs(WORKFLOW)["nightly-next-one"]
-        self.assertEqual([s for s in job["steps"] if isinstance(s, dict) and s.get("name") == STEP], [],
-                         f"nightly-next-one runs {STEP!r} again; nightly-next-build compiles the app it signs")
+    def test_only_the_standalone_runner_can_build_without_a_prebuilt_app(self):
+        jobs = workflow_jobs.jobs(WORKFLOW)
+        steps = jobs["nightly-next-one"]["steps"]
+        stop = next(s for s in steps if s.get("name", "").startswith("Stop when no prebuilt app arrived"))
+        self.assertFalse(stop.get("continue-on-error"))
+        self.assertIn("exit 1", stop["run"])
+        release, = [s for s in steps if s.get("name") == STEP]
+        builder = next(s for s in jobs["nightly-next-build"]["steps"] if s.get("name") == STEP)
+        self.assertEqual(release, builder)
+        self.assertLess(steps.index(stop), steps.index(release))
+        self.assertEqual(release["if"], "(inputs.nightly_next_unsigned_run == '') && "
+                         "steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT")
+        self.assertEqual(stop["if"], release["if"] + " && !(github.actor == 'nightly-one-mac' && "
+                         "startsWith(runner.name, 'nightly-one-mac-') && needs.nightly-next-build.result == 'skipped')")
 
     def test_the_builder_release_build_is_bounded(self):
         job = workflow_jobs.jobs(WORKFLOW)["nightly-next-build"]

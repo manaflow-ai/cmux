@@ -1,3 +1,4 @@
+import { loginTerminal } from "../loginTerminal";
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
 import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
@@ -216,6 +217,7 @@ export type PaneComposerDeps = {
   harnessHealth: HarnessHealth | undefined;
   healthHarness: string | undefined;
   recheckHealth: () => void;
+  harnessUpdated: () => void;
   setUpdateOffer: React.Dispatch<React.SetStateAction<UpdateOffer | undefined>>;
   setSignInNoticeVisible: React.Dispatch<React.SetStateAction<boolean>>;
   rulesLocal: boolean;
@@ -293,6 +295,7 @@ export type PaneComposerDeps = {
   /// Return during a Cloud start queues the message for the started chat; false: it waits.
   onCloudStartQueue?: (text: string) => boolean;
   composerDrawn: AcpmuxSnapshot;
+  queueTranscriptTarget?: HTMLElement | null;
   guestsHere: boolean;
   composerSnapshot: AcpmuxSnapshot;
   isSideSession: boolean;
@@ -496,6 +499,7 @@ export function drawPaneComposer({
   harnessHealth,
   healthHarness,
   recheckHealth,
+  harnessUpdated,
   setUpdateOffer,
   setSignInNoticeVisible,
   rulesLocal,
@@ -559,6 +563,7 @@ export function drawPaneComposer({
   cloudStarting,
   onCloudStartQueue,
   composerDrawn,
+  queueTranscriptTarget,
   guestsHere,
   composerSnapshot,
   isSideSession,
@@ -831,13 +836,7 @@ export function drawPaneComposer({
                     if (action === "signIn") {
                       if (switchLoginCommand && !startsElsewhere) {
                         healthStale.current = true;
-                        void callNative("tab.open", {
-                          kind: "terminal",
-                          text: switchLoginCommand,
-                          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-                          run: true,
-                          keep: true,
-                        }).catch(() => undefined);
+                        void callNative("tab.open", loginTerminal(switchLoginCommand, snapshot.summary?.cwd)).catch(() => undefined);
                       }
                       return;
                     }
@@ -870,7 +869,7 @@ export function drawPaneComposer({
                 native={callNative}
                 {...(chatSignIns.healthSignIn && { signIn: chatSignIns.healthSignIn })}
                 turnRunning={snapshot.isWorking}
-                onUpdated={recheckHealth}
+                onUpdated={harnessUpdated}
                 onOffer={setUpdateOffer}
                 onSignInVisible={setSignInNoticeVisible}
               />
@@ -1105,6 +1104,7 @@ export function drawPaneComposer({
             cloudStarting={cloudStarting}
             {...(onCloudStartQueue ? { onCloudStartQueue } : {})}
             snapshot={composerDrawn}
+            queueTranscriptTarget={queueTranscriptTarget}
             guestHarnesses={guestsHere ? composerSnapshot.catalog : undefined}
             headerCwd={snapshot.summary?.cwd ?? ""}
             turnQueue={composerTurnQueue}

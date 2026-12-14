@@ -69,21 +69,41 @@ final class WorkspaceListTimeline: Sendable {
         let codes = codes
         // task-owner: counts one page's rows off the read's path and says the page; ends when done.
         let counting = Task.detached(priority: .utility) { [totals] in
-            let parsed = WorkspaceSync.Page(reply)
-            let rows = parsed?.workspaces.count ?? 0
-            let expired = parsed?.snapshotExpired ?? false
+            let counted = Self.counted(reply)
+            let rows = counted.rows
+            let expired = counted.expired
             totals.withLock { totals in
-                totals.rows += rows
+                // The list's own rows: a catch-up's rows are ones the pages already gave, as they are now.
+                if !counted.catchUp { totals.rows += rows }
                 if expired { totals.restarts += 1 }
             }
             var codes = codes
             if expired { codes["reason"] = "snapshot_expired" }
             var numbers: [String: Double] = ["page": Double(index), "rows": Double(rows), "bytes": Double(reply.count), "bytes_out": Double(asked)]
             if let ms { numbers["ms"] = ms } else { codes["rule"] = "bundled_with_setup" }
-            if let total = parsed?.total { numbers["total_rows"] = Double(total) }
+            if counted.catchUp { codes["rule"] = "catch_up" }
+            if let total = counted.total { numbers["total_rows"] = Double(total) }
             SessionTimeline.shared.emit(.list, expired ? "restart" : "page", codes: codes, numbers: numbers)
         }
         totals.withLock { $0.counting.append(counting) }
+    }
+
+    /// What one reply of the read carried: a page's rows, or the rows a catch-up after the last page
+    /// (`since`, a `delta` reply) changed. Those come under `changed`, not `workspaces`: counted as a
+    /// page's they read as "0 rows" whatever the reply weighed (254 KB after a daemon restart, 2026-12-11).
+    struct Counted: Equatable {
+        var rows = 0
+        var catchUp = false
+        var expired = false
+        var total: Int?
+    }
+
+    static func counted(_ reply: Data) -> Counted {
+        guard let parsed = WorkspaceSync.Page(reply) else { return Counted() }
+        if parsed.data["delta"] as? Bool == true {
+            return Counted(rows: (parsed.data["changed"] as? [Any])?.count ?? 0, catchUp: true)
+        }
+        return Counted(rows: parsed.workspaces.count, expired: parsed.snapshotExpired, total: parsed.total)
     }
 
     /// `firstRows`, saying when rows first showed.

@@ -222,3 +222,72 @@ test("a streaming delta reads no render input again and keeps the cards' pages",
   }
   expect(parsed).toBe(0);
 });
+
+test("a completed cmux_exec card survives live folds, long work and reopening, and waits for Run", async () => {
+  const { RENDER, turnView, turnHeaderId } = await import("../src/agent-session/acpmux/conversation/turns");
+  const html = '<title>Replay demo</title><button onclick="this.textContent=1">Replay</button>';
+  const exec = {
+    id: "exec-9295",
+    title: "mcp__cmux__cmux_exec",
+    status: "completed",
+    output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { html } }] }),
+  };
+  const prompt: AcpmuxRow = { id: "demo", version: 1, at: 1, kind: "user", text: "Show it here" };
+  const activity: AcpmuxRow = {
+    id: "steps",
+    version: 1,
+    at: 2,
+    kind: "activity",
+    items: [{ kind: "tool", text: "", tool: exec }],
+  };
+  const later = Array.from({ length: 180 }, (_, i): AcpmuxRow => ({
+    id: `later-${i}`,
+    at: 3 + i,
+    version: 1,
+    kind: "activity",
+    items: [{ kind: "tool", text: "", tool: { id: `t${i}`, title: "Read", status: "completed" } }],
+  }));
+  const project = (rows: AcpmuxRow[], working: boolean, open = false) =>
+    turnView(rows, new Set(open ? [turnHeaderId(prompt.id)] : []), {
+      working,
+      agentFamily: "antigravity",
+    }).filter((row) => row.kind === RENDER);
+  const pending: AcpmuxRow = {
+    ...activity,
+    items: [{ kind: "tool", text: "", tool: { ...exec, status: "in_progress" } }],
+  };
+  expect(project([prompt, pending], true)).toHaveLength(0);
+  const reading: AcpmuxRow = {
+    ...activity,
+    items: [{ kind: "tool", text: "", tool: { id: "read", title: "Read notes", kind: "read", status: "in_progress" } }],
+  };
+  const mixed = { ...activity, items: [...activity.items!, ...reading.items!] };
+  const status = (row: AcpmuxRow) => turnView([prompt, row], new Set(), { working: true }).at(-1)?.doing;
+  expect(status(reading)).toBeTruthy();
+  expect(status(mixed)).toBe(status(reading));
+  const live = project([prompt, activity], true);
+  expect(live.map((row) => row.id)).toEqual(["render-exec-9295"]);
+  await draw(live);
+  expect(title()).toBe("Replay demo");
+  expect(host.querySelector("iframe")).toBeNull();
+  act(() => button("Run")!.click());
+  const frame = host.querySelector("iframe");
+  expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+  const history = [prompt, { ...activity, readAtOpen: 1 }, ...later];
+  const ended: AcpmuxRow[] = [
+    ...history,
+    { id: "answer", version: 1, at: 200, kind: "assistant", text: "Here it is." },
+    { id: "end", version: 1, at: 201, kind: "turnSummary", status: "completed" },
+  ];
+  for (const rows of [
+    project(history, true),
+    project(history, true, true),
+    project(ended, false),
+    project(structuredClone(ended), false, true),
+    project(history.slice(1), false),
+  ]) {
+    expect(rows.map((row) => row.id)).toEqual(["render-exec-9295"]);
+    await draw(rows);
+    expect(host.querySelector("iframe")).toBe(frame);
+  }
+});

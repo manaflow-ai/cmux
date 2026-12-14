@@ -7,7 +7,7 @@ name: device-hub entitlement logs
 # request path, outcome and colo. The lines carry no user, device, token or address, and the reader prints only
 # lines that match that exact shape.
 # Dispatch only, from feat-cmux-next. Existing credentials only: the Cloudflare read token (the same one
-# cmux-mobile-link-stats.yml uses; the device hub lives in that account).
+# the mobile link stats job used; the device hub lives in that account).
 on:
   # GitHub only accepts a dispatch for a workflow it has registered, and a dispatch-only file that lives off the
   # default branch never registers (dispatch by name answers 404). This push trigger, limited to this file on

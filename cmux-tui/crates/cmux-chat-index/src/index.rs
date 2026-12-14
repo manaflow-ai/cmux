@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::{PathRole, classify_path};
 use crate::entry::{ChatEntry, ChatKey};
 use crate::roots::ChatRoot;
-use crate::scan::{RootScan, read_file, scan_root};
+use crate::scan::{RootScan, scan_root};
 use crate::stamp::{FileStamp, FileState};
 use crate::store_file;
 
@@ -168,6 +168,37 @@ struct CacheFile {
     roots: Vec<(String, RootScan)>,
 }
 
+#[derive(Serialize)]
+struct CacheFileRef<'a> {
+    version: u32,
+    roots: Vec<(String, RootScanRef<'a>)>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RootScanRef<'a> {
+    entries: EntriesRef<'a>,
+    files: FilesRef<'a>,
+    skipped: usize,
+    database: bool,
+}
+
+struct EntriesRef<'a>(&'a BTreeMap<OsString, Vec<ChatEntry>>);
+
+impl Serialize for EntriesRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.values().flatten())
+    }
+}
+
+struct FilesRef<'a>(&'a HashMap<PathBuf, FileState>);
+
+impl Serialize for FilesRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ChatIndex {
     slots: Vec<Slot>,
@@ -215,6 +246,29 @@ impl ChatIndex {
         self.save_with(cache, &store_file::write_private)
     }
 
+    /// Serializes the cache JSON without deep-cloning every root's entries and file states.
+    /// Callers holding a mutex over [`ChatIndex`] can serialize under the lock and drop the lock
+    /// before writing and fsyncing the returned bytes to disk.
+    pub fn serialize_cache(&self) -> io::Result<Vec<u8>> {
+        let roots = self
+            .slots
+            .iter()
+            .map(|slot| {
+                (
+                    slot.root.id(),
+                    RootScanRef {
+                        entries: EntriesRef(&slot.by_path),
+                        files: FilesRef(&slot.files),
+                        skipped: slot.scan.skipped,
+                        database: slot.scan.database,
+                    },
+                )
+            })
+            .collect();
+        serde_json::to_vec(&CacheFileRef { version: CACHE_VERSION, roots })
+            .map_err(io::Error::other)
+    }
+
     /// [`Self::save`] through `write` ([`crate::write_private`]'s shape): the caller's own way to
     /// write the file (acpmux writes under the home it holds through the folder it locked).
     pub fn save_with(
@@ -222,9 +276,7 @@ impl ChatIndex {
         cache: &Path,
         write: &dyn Fn(&Path, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        let roots = self.slots.iter().map(|slot| (slot.root.id(), slot.to_scan())).collect();
-        let bytes = serde_json::to_vec(&CacheFile { version: CACHE_VERSION, roots })
-            .map_err(io::Error::other)?;
+        let bytes = self.serialize_cache()?;
         write(cache, &bytes)
     }
 
@@ -511,20 +563,29 @@ fn rescan(slot: &mut Slot) {
 
 /// Reads `path` again. Returns the keys of its old and new entries.
 fn update_file(slot: &mut Slot, path: &Path) -> Vec<ChatKey> {
+    let read =
+        match crate::adapters::read_changed_file(slot.root.harness, path, slot.files.get(path)) {
+            Ok(read) => read,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::IsADirectory
+                ) =>
+            {
+                slot.files.remove(path);
+                return slot.remove_path(path);
+            }
+            // A transient read failure must not erase the last successful snapshot.
+            Err(_) => return Vec::new(),
+        };
     let mut keys = slot.remove_path(path);
-    let prev = slot.files.remove(path);
-    if !path.is_file() {
-        return keys;
+    let mut entries: Vec<ChatEntry> = read.entry.into_iter().collect();
+    crate::adapters::finish_file(slot.root.harness, &slot.root.path, &mut entries);
+    for entry in entries {
+        keys.push(entry.key());
+        slot.add_entry(entry);
     }
-    if let Ok(read) = read_file(slot.root.harness, path, prev.as_ref()) {
-        let mut entries: Vec<ChatEntry> = read.entry.into_iter().collect();
-        crate::adapters::finish_file(slot.root.harness, &slot.root.path, &mut entries);
-        for entry in entries {
-            keys.push(entry.key());
-            slot.add_entry(entry);
-        }
-        slot.files.insert(path.to_path_buf(), read.state);
-    }
+    slot.files.insert(path.to_path_buf(), read.state);
     keys
 }
 
@@ -543,4 +604,97 @@ fn owning_root<'a>(root: &'a ChatRoot, path: &Path) -> Option<&'a Path> {
         .chain(root.aliases.iter())
         .map(|spelling| spelling.as_path())
         .find(|spelling| path.starts_with(spelling))
+}
+
+#[cfg(test)]
+mod serialize_cache_tests {
+    use super::*;
+    use crate::entry::AdapterKind;
+    use crate::roots::RootSource;
+
+    fn sample_index(n: usize) -> (tempfile::TempDir, ChatIndex) {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join("projects");
+        for i in 0..n {
+            let p = projects
+                .join(format!("-work-proj-{}", i % 25))
+                .join(format!("00000000-0000-4000-8000-{i:012}.jsonl"));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let line = format!(
+                r#"{{"type":"user","isSidechain":false,"cwd":"/Users/leoli/Projects/proj-{}","sessionId":"00000000-0000-4000-8000-{i:012}","timestamp":"2026-10-01T01:{:02}:{:02}.000Z","message":{{"role":"user","content":"Implement efficiency pass {i} across acpmux and cmux-git"}}}}"#,
+                i % 25,
+                (i / 60) % 60,
+                i % 60
+            );
+            std::fs::write(&p, format!("{line}\n")).unwrap();
+        }
+        let root = ChatRoot {
+            harness: AdapterKind::ClaudeCode,
+            real_path: projects.canonicalize().unwrap(),
+            path: projects,
+            source: RootSource::Default,
+            aliases: Vec::new(),
+            accounts: Vec::new(),
+        };
+        let mut index = ChatIndex::new(vec![root]);
+        index.rescan_all();
+        (dir, index)
+    }
+
+    #[test]
+    fn serialize_cache_matches_legacy_to_scan_roundtrip() {
+        let (_dir, index) = sample_index(40);
+        let fast_bytes = index.serialize_cache().unwrap();
+        let legacy_roots: Vec<(String, RootScan)> =
+            index.slots.iter().map(|s| (s.root.id(), s.to_scan())).collect();
+        let legacy_bytes =
+            serde_json::to_vec(&CacheFile { version: CACHE_VERSION, roots: legacy_roots }).unwrap();
+
+        let fast: CacheFile = serde_json::from_slice(&fast_bytes).unwrap();
+        let legacy: CacheFile = serde_json::from_slice(&legacy_bytes).unwrap();
+        assert_eq!(fast.version, legacy.version);
+        assert_eq!(fast.roots.len(), legacy.roots.len());
+        assert_eq!(fast.roots[0].0, legacy.roots[0].0);
+        assert_eq!(fast.roots[0].1.entries, legacy.roots[0].1.entries);
+        assert_eq!(fast.roots[0].1.skipped, legacy.roots[0].1.skipped);
+        assert_eq!(fast.roots[0].1.database, legacy.roots[0].1.database);
+        let fast_files: BTreeMap<_, _> =
+            fast.roots[0].1.files.iter().map(|(k, v)| (k, v)).collect();
+        let legacy_files: BTreeMap<_, _> =
+            legacy.roots[0].1.files.iter().map(|(k, v)| (k, v)).collect();
+        assert_eq!(fast_files, legacy_files);
+    }
+
+    #[test]
+    #[ignore = "micro-benchmark: zero-clone serialize_cache vs deep-clone to_scan on 3,000 chats"]
+    fn bench_serialize_cache_vs_deep_clone_3000_chats() {
+        let (_dir, index) = sample_index(3_000);
+        assert_eq!(index.chats().len(), 3_000);
+        let rounds = 10;
+
+        let t_old = std::time::Instant::now();
+        let mut old_len = 0;
+        for _ in 0..rounds {
+            let roots: Vec<(String, RootScan)> =
+                index.slots.iter().map(|s| (s.root.id(), s.to_scan())).collect();
+            let bytes = serde_json::to_vec(&CacheFile { version: CACHE_VERSION, roots }).unwrap();
+            old_len = bytes.len();
+            std::hint::black_box(bytes);
+        }
+        let old_ms = t_old.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+
+        let t_new = std::time::Instant::now();
+        let mut new_len = 0;
+        for _ in 0..rounds {
+            let bytes = index.serialize_cache().unwrap();
+            new_len = bytes.len();
+            std::hint::black_box(bytes);
+        }
+        let new_ms = t_new.elapsed().as_secs_f64() * 1000.0 / rounds as f64;
+
+        eprintln!(
+            "BENCH chat_index serialize n=3000 ({new_len}B JSON): before_clone={old_ms:.2}ms after_zero_clone={new_ms:.2}ms speedup={:.2}x (old_len={old_len}B)",
+            old_ms / new_ms
+        );
+    }
 }

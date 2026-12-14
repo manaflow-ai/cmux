@@ -25,7 +25,7 @@ public nonisolated struct AgentHarnessRows {
                 "removable": .bool(source == "user"),
                 "default": .bool(id == defaultID),
             ]
-            for key in ["family", "icon", "iconSpec", "unavailable", "probeError", "sourcePath"] {
+            for key in ["family", "icon", "iconSpec", "unavailable", "probeError", "sourcePath", "particle"] {
                 if let value = entry[key], value != .null { row[key] = value }
             }
             return .object(row)
