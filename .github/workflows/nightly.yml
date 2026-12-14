@@ -6791,7 +6791,12 @@ jobs:
       - *x101
       - *release-the-nightly-next-publi
       - name: Upload nightly variant artifacts
-        if: ${{ !env.LEFT_SLOT }}
+        # A newer feed under the publish lease retires this push. Keep equal builds and recovery artifacts.
+        if: >-
+          !env.LEFT_SLOT && !(github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' &&
+          github.run_attempt == '1' && needs.decide.outputs.track == 'nightly-next' &&
+          needs.decide.outputs.should_publish == 'true' && steps.source.outputs.source == 'own' &&
+          steps.recheck.outputs.superseded == 'true' && steps.upload_next_appcasts.outputs.feed_written != 'true')
         id: one-up-variant
         continue-on-error: true
         uses: *a-upload
@@ -6805,7 +6810,12 @@ jobs:
           retention-days: 3  # retention-class: report
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
-        if: "!cancelled() && steps.one-up-variant.outcome == 'failure' && (!env.LEFT_SLOT)"
+        if: >-
+          !cancelled() && steps.one-up-variant.outcome == 'failure' &&
+          (!env.LEFT_SLOT && !(github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' &&
+          github.run_attempt == '1' && needs.decide.outputs.track == 'nightly-next' &&
+          needs.decide.outputs.should_publish == 'true' && steps.source.outputs.source == 'own' &&
+          steps.recheck.outputs.superseded == 'true' && steps.upload_next_appcasts.outputs.feed_written != 'true'))
         uses: *a-upload
         with: *one-up-variant
       - name: Upload tested DMG digests
