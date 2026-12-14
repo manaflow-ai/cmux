@@ -264,10 +264,6 @@
       "kind": "seed",
       "why": "Builds the headless debug cmux-tui once per input key and stores it for later runs."
     },
-    "cmux-tui-linux-bench.yml": {
-      "kind": "probe",
-      "why": "Times one cmux-tui Linux leg on a runner named at dispatch, build only; the push on its own path only registers the file and its build job skips on it."
-    },
     "cmux-tui-team-signed.yml": {
       "kind": "deploy",
       "why": "Signs a base commit's cmux-tui build; needs signing keys."
