@@ -45,7 +45,8 @@ p = sys.argv[1]
 clause = "(startsWith(github.ref, '"'"'refs/heads/rc-dry/'"'"') || inputs.rc_dry == '"'"'intel'"'"') && github.repository_owner == '"'"'manaflow-ai'"'"' && '"'"'mac-std'"'"' || "
 text = open(p).read()
 decision = "(needs.decide.outputs.rc_dry_run == '"'"'true'"'"') && " + clause.split(" && ", 1)[1]
-for route in (clause, decision):
+control = clause.replace("rc-dry/'"'"') || ", "rc-dry/'"'"') || startsWith(github.ref, '"'"'refs/heads/rc/'"'"') || ", 1)
+for route in (clause, control, decision):
     text = text.replace("${{ " + route, "${{ ")
 open(p, "w").write(text)
 ' "$WORKFLOW_FILE"
