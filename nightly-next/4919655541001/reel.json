@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "build": "4919655541001",
+  "notes": "notes/4919655541001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 82653,
+      "title": "ci: mirror checkouts bring the ci-infra-lay action their fallbacks bring",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82643,
+      "title": "acpmux: only an explicit daemon start replaces a stalled holder from a client",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82671,
+      "title": "acpmux: the store-pressure test asserts the open-chat compaction #78794 made",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82698,
+      "title": "ci(routing-sim): lane-host-runners' per-job lhr JIT runners replay as elastic (cmux#78472 phantom queue)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82051,
+      "title": "cmux NEXT: the Cloud v2 bridge ships as a tool pack by default, -89.1 MB installed (CMUX-570)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82724,
+      "title": "Fix AutoCloud nightly readback setup",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82393,
+      "title": "ios chief: keep pictures on disk by hash, so a cold launch reads none again",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82696,
+      "title": "ci: route edits to the detector split modules like edits to the detector",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82169,
+      "title": "cmux-wg: repair on a full link no longer costs the bulk two thirds of it; repair turns are logged",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77191,
+      "title": "Settings > Account: clear account switching, one Teams list, one GitHub list, Switch Account crash fix",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82662,
+      "title": "acpmux: a failover keeps its turn while the next agent starts",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79967,
+      "title": "Fix virtualized jump-to-latest scrolling during row remeasurement",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79967/hv-6f5068e31756-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 80127,
+      "title": "Installed apps follow the shared web-dev.json dev server only when it names their bundle",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77993,
+      "title": "acpmux: Cloud v2's bridge harness is never the This Mac default",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77993/hv-f823adcc27ec-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77158,
+      "title": "fix(settings): comment out Shared Links in Privacy & Security",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82666,
+      "title": "tests: the routing-key guard names resolve-nightly-cmux-tui-client and pins its mint to contents: read",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81446,
+      "title": "fix(acpmux): number pending annotations across messages",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/81446/hv-6c56be875f6c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 82600,
+      "title": "iOS agent chat: a tall older page no longer moves a reader resting at the top",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82672,
+      "title": "Expose failed cloud image smoke details",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82681,
+      "title": "webviews: drop deleted gallery entry from icon-button-centers; lower stale perf baseline rows",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82681/hv-cea2ad1f4559-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 82512,
+      "title": "ci: lay ci-stable scripts/ci inside each job, batch 14 of #81601 (RFD 0284)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82668,
+      "title": "tests: drop the stale verify-signed-nightly entry from SIGNING_MATERIAL_UNPICKED",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82705,
+      "title": "perf(worktree-care): accelerate disk walks with macOS getattrlistbulk(2) and parallel traversal",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82677,
+      "title": "fix(ci): check:ui-review's count lines are not webviews findings on the tip's gate",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82704,
+      "title": "fix(composer): align crown trailing icons and divider, remove composer machine pill",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82704/hv-5f7582f45b15-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 72757,
+      "title": "perf(startup): prepare Chromium keychain during restored chat frame",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72757/hv-e2a3be53a432-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 78748,
+      "title": "nightly prebuild: take the one-job lease with cmux-infra's nightly_build_state.py",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76327,
+      "title": "fix(settings): every accent stays choosable in the swatch row",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76327/hv-ab977e08fbed-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77227,
+      "title": "Sidebar: Folder, Git branch and Agent status show on agent chat rows",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77227/after-toggles.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 82567,
+      "title": "acpmux: keep the kind copies of cold segments compressed",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80890,
+      "title": "fix(agent-pane): skip dropped read-ahead pages",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82562,
+      "title": "acpmux: each hub has its own inbox reader slots",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82562/hv-3c838782e272-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
