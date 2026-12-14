@@ -999,7 +999,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
               rows={1}
               aria-label={labels.note}
               placeholder={labels.placeholder}
-              onChange={(event) => {
+              onInput={(event) => {
                 valueRef.current = event.target.value;
                 setValue(event.target.value);
               }}
