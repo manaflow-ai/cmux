@@ -114,8 +114,9 @@
 #        | browser-host-path [--tree|--pin] (where fetch puts cmux-browser-host)
 #        | agent-screen-detection-path [--tree|--pin] (where fetch puts cmux-agent-screen-detection)
 #        | launch-preread-path [--tree|--pin] (where fetch puts cmux-launch-preread)
-#        | acpmux-path (where a tree fetch puts acpmux; CMUX_TUI_TREE_TARGET=x86_64-apple-darwin:
-#          its x86_64 slice, which fetch-acpmux brings when CMUX_NEXT_ACPMUX_ARCHS asks for x86_64)
+#        | acpmux-path (where fetch-acpmux puts the selected target companion, acpmux.exe on Windows;
+#          defaults to host target, CMUX_TUI_TREE_TARGET overrides it. On macOS arm64,
+#          fetch-acpmux also brings the x86_64 slice when CMUX_NEXT_ACPMUX_ARCHS asks for it.)
 #        | resolve-commit (the commit that published this tree; waits for it)
 #        | resolve-exact (release and RC builds: resolve-commit for HEAD itself, printed
 #          as commit=, key=, source_commit= (HEAD), tip_key=, behind=0 and behind_hours=0
@@ -1463,7 +1464,57 @@ fetch_tree() {
   fetch_tree_companions "$key" "$dir"
 }
 
-# Fetch only the attested acpmux companion for the resolved macOS tree. The
+# The Windows companion is attested by the Windows completion record, not
+# source.json's Unix manifest: Windows can be built by a later commit of the
+# same tree. Verify the publication selected by wait_for_tree (including a
+# compatibility key) and the already verified daemon digest before using it.
+fetch_tree_windows_acpmux() {
+  local key="$1" dir="$2" daemon_sha="$3" temp="$4" asset file want url
+  asset="cmux-tui-acpmux-$TARGET.exe"
+  file=acpmux.exe
+  url="$BASE/tree/$key/$asset"
+  download "$BASE/tree/$key/completion-windows.json" "$temp/completion-windows.json" || {
+    echo "error: tree $key has no Windows completion record; no verified ACPmux" >&2
+    exit 1
+  }
+  want="$(python3 - "$temp/completion-windows.json" "$key" "$(tree_asset)" "$daemon_sha" "$asset" <<'PY_WINDOWS_ACPMUX'
+import json
+import re
+import sys
+
+path, key, daemon, daemon_sha, asset = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as stream:
+        completion = json.load(stream)
+    if completion.get("schemaVersion") != 1 or completion.get("key") != key:
+        raise ValueError("completion does not identify the requested tree")
+    if not re.fullmatch(r"[0-9a-f]{40}", completion.get("sourceCommit", "")):
+        raise ValueError("completion does not identify a Windows source commit")
+    binaries = completion["binaries"]
+    if not re.fullmatch(r"[0-9a-f]{64}", daemon_sha) or binaries.get(daemon) != daemon_sha:
+        raise ValueError("completion does not attest the selected daemon")
+    digest = binaries.get(asset, "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("completion has no valid ACPmux digest")
+    print(digest)
+except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    sys.exit(f"error: invalid Windows completion: {error}")
+PY_WINDOWS_ACPMUX
+)" || exit 1
+  if [[ ! -f "$dir/$file" || "$(sha256_of "$dir/$file")" != "$want" ]]; then
+    download "$url" "$temp/$file" || {
+      echo "error: could not download $url" >&2; exit 1; }
+    [[ "$(sha256_of "$temp/$file")" == "$want" ]] || {
+      echo "error: $url does not match its Windows completion digest" >&2; exit 1; }
+    chmod 755 "$temp/$file"
+    mv -f "$temp/$file" "$dir/$file"
+  fi
+  chmod 755 "$dir/$file"
+  printf '%s\n' "$want" > "$dir/$file.sha256"
+  echo "using attested same-tree acpmux companion: $dir/$file"
+}
+
+# Fetch only the attested acpmux companion for the requested host target. The
 # app build calls this before build-acpmux.sh and does not need the daemon or
 # the app/cloud/browser/plugin companions, which are fetched later by the
 # bundle job. Keep the tree publication and source manifest checks from the
@@ -1471,7 +1522,7 @@ fetch_tree() {
 fetch_tree_acpmux() {
   local key dir temp_dir owner manifest_sha published_sha source_file
   key="$(checkout_tree_key)"
-  TARGET="$GATE_TARGET"
+  TARGET="$(host_tree_target)"
   refuse_dirty_source
   dir="$(tree_dir "$key")"
   mkdir -p "$dir"
@@ -1482,6 +1533,10 @@ fetch_tree_acpmux() {
   require_target_in_tree "$key" "$(checkout_legacy_tree_key)"
   wait_for_tree "$key" "$temp_dir/sha256" "$(checkout_legacy_tree_key)"
   published_sha="$published"
+  if [[ -n "$(exe_suffix)" ]]; then
+    fetch_tree_windows_acpmux "$published_key" "$dir" "$published_sha" "$temp_dir"
+    return 0
+  fi
   source_file="$dir/source.json"
   download "$BASE/tree/$published_key/source.json" "$temp_dir/source.json" 2>/dev/null || {
     echo "error: could not download $BASE/tree/$published_key/source.json" >&2
@@ -1515,7 +1570,7 @@ fetch_tree_acpmux() {
   # names the missing architecture instead of a failed fetch (a developer Mac's
   # RAM bench at 7802ece0, 2026-11-22: the fetch succeeded, reload.sh then said
   # "no published acpmux of its cmux-tui tree could be fetched").
-  if acpmux_wants_x86_64; then
+  if [[ "$TARGET" == "$GATE_TARGET" ]] && acpmux_wants_x86_64; then
     local x86_dir
     TARGET=x86_64-apple-darwin
     x86_dir="$(tree_dir "$key")"
@@ -2648,7 +2703,7 @@ PY
   acpmux-path)
     # Tree mode only: a pin fetch brings no acpmux.
     TARGET="$(host_tree_target)"
-    echo "$(tree_dir "$(checkout_tree_key)")/acpmux"
+    echo "$(tree_dir "$(checkout_tree_key)")/acpmux$(exe_suffix)"
     ;;
   browser-host-path)
     mode_from_args "$@"
