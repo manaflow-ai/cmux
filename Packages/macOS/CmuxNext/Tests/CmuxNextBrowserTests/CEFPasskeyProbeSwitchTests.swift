@@ -5,7 +5,7 @@ import Testing
 /// The browser keeps Chromium's passkey-configuration feature enabled so iCloud Keychain remains
 /// available on Macs without Touch ID. CEFShim replaces the synchronous Apple probe with a cache
 /// filled off the main thread before Chromium initializes.
-@Suite struct CEFPasskeyProbeSwitchTests {
+@MainActor @Suite struct CEFPasskeyProbeSwitchTests {
     @Test(arguments: ["com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.tag"])
     func theBrowserProcessKeepsThePasskeyConfigurationFeatureEnabled(bundle: String) {
         let switches = CEFSwitches.current(forkAPIVersion: 37, bundleIdentifier: bundle, environment: [:])
