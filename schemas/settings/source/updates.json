@@ -172,8 +172,7 @@
             "restart",
             "relaunch",
             "one click"
-          ],
-          "page_hidden": "folded into Automatic Updates (2026-11-22); cmux.json only"
+          ]
         },
         {
           "key": "updates.whatsNewInstall",

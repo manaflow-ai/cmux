@@ -11977,7 +11977,6 @@
         "one click"
       ],
       "kind" : "toggle",
-      "page_hidden" : true,
       "path" : [
         "updates",
         "oneClickInstall"
