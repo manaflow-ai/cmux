@@ -762,10 +762,11 @@ impl Walk {
                 return Ok(None);
             }
         }
-        let children: Vec<Ax> = children
-            .map(|c| c.items().into_iter().filter_map(Ax::from_cf).collect())
-            .unwrap_or_default();
-        if children.is_empty() {
+        // Retain children only as the walk reaches them. At the depth limit
+        // we need only one valid child to know that the result is truncated.
+        let mut children =
+            children.iter().flat_map(|c| c.iter_items()).filter_map(Ax::from_cf).peekable();
+        if children.peek().is_none() {
             return Ok(Some(element));
         }
         if depth + 1 >= self.options.max_depth {
@@ -775,10 +776,14 @@ impl Walk {
         // Where this node's children are: a menu (an unreadable role counts
         // as one: its items are checked), an item's submenu, or as before.
         let next = MenuPlace::below(place, role, raw.title.as_deref());
+        // Menu launch detection needs the entire sibling list, including
+        // siblings past the traversal budget. Keep that policy read intact.
+        let mut siblings = Vec::new();
         let child_launch = match &next {
             Some(n) if n.in_menu && (f.needs_siblings)(n.depth) => {
+                siblings.extend(children.by_ref());
                 // A title that cannot be read leaves the siblings unknown.
-                let titles: Option<Vec<String>> = children
+                let titles: Option<Vec<String>> = siblings
                     .iter()
                     .map(|c| {
                         c.attr("AXTitle").map(|v| v.and_then(|v| v.as_string()).unwrap_or_default())
@@ -789,7 +794,7 @@ impl Walk {
             }
             _ => false,
         };
-        for child in children {
+        for child in siblings.into_iter().chain(children) {
             if self.elements.len() >= self.options.max_nodes {
                 self.truncated = true;
                 break;
