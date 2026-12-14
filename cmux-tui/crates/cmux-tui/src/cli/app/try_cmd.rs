@@ -71,8 +71,8 @@ mod live;
 mod replaced;
 mod resolve;
 mod share;
-mod team_signed;
 mod side;
+mod team_signed;
 mod tip;
 use resolve::read_live;
 
@@ -285,7 +285,7 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
         return 0;
     }
     if let Command::Try { target, dry_run, app, beside } = command {
-        return run_try(global, target, *dry_run, app.as_deref(), *beside, false, false, None);
+        return run_try(global, target, *dry_run, app.as_deref(), *beside, TryVia::default());
     }
     if let Command::Channel { dry_run, app } = command {
         return run_channel(global, *dry_run, app.as_deref());
@@ -811,9 +811,7 @@ fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 
             dry_run,
             Some(&app),
             false,
-            true,
-            true,
-            Some(&mut changed),
+            TryVia { store_locked: true, live_only: true, changed_out: Some(&mut changed) },
         );
         if code == 0 {
             Ok(changed)
@@ -877,16 +875,25 @@ where
     Ok(ChannelApply::Applied { changed })
 }
 
+/// How a try runs past what the person named: the nightly-live channel apply holds the store
+/// lock already (`store_locked`), takes only a live update (`live_only`) and learns whether it
+/// changed anything (`changed_out`); a person's `cmux app try` sets none of them.
+#[derive(Default)]
+struct TryVia<'a> {
+    store_locked: bool,
+    live_only: bool,
+    changed_out: Option<&'a mut bool>,
+}
+
 fn run_try(
     global: &GlobalArgs,
     target: &str,
     dry_run: bool,
     named: Option<&Path>,
     beside: bool,
-    store_locked: bool,
-    live_only: bool,
-    changed_out: Option<&mut bool>,
+    via: TryVia<'_>,
 ) -> i32 {
+    let TryVia { store_locked, live_only, changed_out } = via;
     let messages = messages();
     let started = Instant::now();
     let mut phases = Phases::default();

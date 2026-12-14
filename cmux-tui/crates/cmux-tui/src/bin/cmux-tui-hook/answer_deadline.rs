@@ -80,10 +80,10 @@ pub(super) fn barrier_cleared() {
 /// where the agent reads an object, else nothing. Async-signal-safe (atomic
 /// loads and an initialized `OnceLock` read).
 fn due_answer() -> Option<&'static [u8]> {
-    if BARRIER_HELD.load(Ordering::SeqCst) {
-        if let Some(denial) = DENIAL.get() {
-            return Some(denial.as_slice());
-        }
+    if BARRIER_HELD.load(Ordering::SeqCst)
+        && let Some(denial) = DENIAL.get()
+    {
+        return Some(denial.as_slice());
     }
     EMPTY_OBJECT.load(Ordering::SeqCst).then_some(b"{}\n".as_slice())
 }
