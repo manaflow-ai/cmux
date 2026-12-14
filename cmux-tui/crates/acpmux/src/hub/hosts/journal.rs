@@ -539,7 +539,7 @@ impl Hub {
 
 impl Folds {
     /// Every fold steps `head`, as adopting `incarnation` reads it.
-    fn step(
+    pub(super) fn step(
         &mut self,
         head: &RecordHead<'_>,
         incarnation: &str,
@@ -673,12 +673,9 @@ pub(super) struct WorkFold {
     ancestors: HashSet<String>,
     /// permissionId -> the ids of its "allow always" options.
     lasting: HashMap<String, Vec<String>>,
-    /// The canary passes, then the host starts: that host is sandboxed.
-    /// Only the adopted incarnation's own start counts, with the canary of
-    /// the current profile right before it; missing: unsandboxed.
+    /// Only the adopted incarnation's own start counts; missing: unsandboxed.
     canary_passed: bool,
-    /// Which logged updates are a subagent's, as the tap tells them live: by the subagents
-    /// the log itself started, never by an update's own `_meta`.
+    /// Which logged updates are a subagent's, by the subagents the log itself started.
     subagents: SubagentTree,
     /// The `seq` of the record whose head alone gave `last_host_seq`, proven whole at the end.
     host_seq_at: Option<u64>,
@@ -701,10 +698,14 @@ impl WorkFold {
     pub(super) fn new(inputs: &FoldInputs) -> Self {
         let mut fold = Self::default();
         fold.work.unsandboxed = inputs.remote_claude;
-        // The chat's native roots, current and earlier, are never subagents (as the tap seeds
-        // them).
         fold.subagents = inputs.tree();
         fold
+    }
+
+    pub(super) fn prune_answered(&mut self) {
+        if !self.requests.is_empty() && !self.answered.is_empty() {
+            self.requests.retain(|(r, ..)| !self.answered.contains(&r.to_string()));
+        }
     }
 
     fn step(
@@ -1012,18 +1013,22 @@ impl WorkFold {
                 }
             }
             ("out", "response") if current => {
-                if let Some(id) = e.msg.get("id") {
-                    self.answered.insert(id.to_string());
-                    self.open_request_ids.remove(&id.to_string());
+                if let Some(id) = e.msg.get("id").map(Value::to_string) {
+                    self.open_request_ids.remove(&id);
+                    self.requests.retain(|(r, ..)| *r != id);
+                    self.answered.insert(id);
                 }
             }
             ("in", kind)
                 if current && e.msg.get("id").is_some() && e.msg.get("method").is_some() =>
             {
                 let id = e.msg.get("id").cloned().unwrap_or_default();
-                self.open_request_ids.insert(id.to_string());
-                let params = e.msg.get("params").cloned();
-                self.requests.push((id, kind.to_owned(), params, e.host_seq));
+                let key = id.to_string();
+                let params = (!self.answered.contains(&key)).then(|| e.msg.get("params").cloned());
+                self.open_request_ids.insert(key);
+                if let Some(params) = params {
+                    self.requests.push((id, kind.to_owned(), params, e.host_seq));
+                }
             }
             _ => {}
         }
@@ -1063,17 +1068,12 @@ impl WorkFold {
         work.turn_activity.progress = work.turn_activity.progress.max(progress);
     }
 
-    /// The work recovered, once every record is folded (`scan_failed`: the log could not be read
-    /// to its end), and the `seq` of the record whose head alone gave its `last_host_seq`, which
-    /// the caller proves whole.
-    fn finish(self, scan_failed: bool) -> (OpenWork, Option<u64>) {
+    /// The work recovered once every record is folded, and `host_seq_at` when head-only.
+    fn finish(mut self, scan_failed: bool) -> (OpenWork, Option<u64>) {
+        self.prune_answered();
         let mut work = self.work;
         work.receipts_unproven |= scan_failed || !self.started;
-        work.requests = self
-            .requests
-            .into_iter()
-            .filter(|(id, _, _, _)| !self.answered.contains(&id.to_string()))
-            .collect();
+        work.requests = self.requests;
         work.permissions = self.asked;
         work.ancestor_answers = self.ancestors;
         (work, self.host_seq_at)

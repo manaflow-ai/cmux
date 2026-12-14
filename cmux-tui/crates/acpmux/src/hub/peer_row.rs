@@ -13,17 +13,17 @@ use super::*;
 use serde_json::value::RawValue;
 
 /// A member kept apart from the row's other text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Apart {
-    Stale,
+    ComposerStatus,
     PeerState,
+    Stale,
     Tags,
+    /// `timeBreakdown`, which a census row leaves out (`views::CENSUS_LEAVES_OUT`).
+    TimeBreakdown,
     Title,
     Tools,
     ToolsMutable,
-    ComposerStatus,
-    /// `timeBreakdown`, which a census row leaves out (`views::CENSUS_LEAVES_OUT`).
-    TimeBreakdown,
 }
 
 impl Apart {
@@ -149,8 +149,9 @@ pub struct PeerRow {
     /// object is its whole text.
     /// Shared: a clone (a hub event that announces the row, `RemoteRef`) copies no text.
     base: Arc<str>,
-    /// The members kept apart, each its value's text.
-    apart: Arc<[(Apart, Box<str>)]>,
+    /// The members kept apart, each its value's text (shared so `keeping_tools` and
+    /// `keeping_time_breakdown` copy no payload bytes).
+    apart: Arc<[(Apart, Arc<str>)]>,
     /// The title a list without tools shows (`views::without_summary_tools`), when it is cut.
     short_title: Option<Box<str>>,
     /// The `composerStatus` a list without tools shows (`composer_status::census`): None when it
@@ -262,12 +263,12 @@ impl PeerRow {
             member(&mut out, "stale", if stale { "true" } else { "false" });
         }
         for (which, value) in self.apart.iter() {
-            let value = match which {
+            let value: &str = match which {
                 Apart::Stale if stale.is_some() => continue,
                 Apart::PeerState if peer_state.is_some() => continue,
                 Apart::Tools | Apart::ToolsMutable | Apart::TimeBreakdown if !tools => continue,
-                Apart::Title if !tools => self.short_title.as_ref().unwrap_or(value),
-                Apart::ComposerStatus if !tools => match &self.census_status {
+                Apart::Title if !tools => self.short_title.as_deref().unwrap_or(value),
+                Apart::ComposerStatus if !tools => match self.census_status.as_deref() {
                     Some(census) => census,
                     None => continue,
                 },
@@ -315,17 +316,40 @@ impl PeerRow {
         self.apart.iter().any(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
     }
 
-    /// Its `tools` and `toolsMutable`, as kept.
-    pub(super) fn tools(&self) -> impl Iterator<Item = (&'static str, Value)> + '_ {
-        self.apart
-            .iter()
-            .filter(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
-            .filter_map(|(which, text)| Some((which.key(), serde_json::from_str(text).ok()?)))
+    /// Census notices omit tools. Keeps `previous`'s captured `tools`/`toolsMutable` when this row
+    /// omits `tools`, sharing their packed text with no JSON parse or serialize.
+    pub(super) fn keeping_tools(mut self, previous: Option<&Self>) -> Self {
+        if self.mark.is_none()
+            && self.base.ends_with('}')
+            && !self.apart.iter().any(|(which, _)| *which == Apart::Tools)
+            && let Some(previous) = previous.filter(|p| p.has_tools())
+        {
+            let mut apart: Vec<(Apart, Arc<str>)> = self
+                .apart
+                .iter()
+                .filter(|(which, _)| {
+                    !previous.apart.iter().any(|(pw, _)| {
+                        matches!(pw, Apart::Tools | Apart::ToolsMutable) && pw == which
+                    })
+                })
+                .cloned()
+                .collect();
+            apart.extend(
+                previous
+                    .apart
+                    .iter()
+                    .filter(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
+                    .cloned(),
+            );
+            apart.sort_by_key(|(which, _)| *which);
+            self.apart = apart.into();
+        }
+        self
     }
 
     /// This row with `previous`'s `timeBreakdown` when it carries none: a change row carries the
     /// chart once a turn (`time_breakdown::State::row_snapshot`) and a census row never, so the
-    /// copy kept here would lose the chart it had at the next row. No parse.
+    /// copy kept here would lose the chart it had at the next row. No parse, no text copy.
     pub(super) fn keeping_time_breakdown(mut self, previous: Option<&Self>) -> Self {
         let chart = |row: &Self| {
             row.apart.iter().find(|(which, _)| *which == Apart::TimeBreakdown).cloned()
@@ -335,7 +359,10 @@ impl PeerRow {
             && chart(&self).is_none()
             && let Some(kept) = previous.and_then(chart)
         {
-            self.apart = self.apart.iter().cloned().chain([kept]).collect();
+            let mut apart: Vec<(Apart, Arc<str>)> =
+                self.apart.iter().cloned().chain([kept]).collect();
+            apart.sort_by_key(|(which, _)| *which);
+            self.apart = apart.into();
         }
         self
     }

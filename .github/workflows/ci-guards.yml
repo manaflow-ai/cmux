@@ -276,6 +276,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
 
+      - name: Warm DEV slots keep their simulated warm-hit rate (lease log replayed on a virtual clock)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -I scripts/cmux-next/tests/test_warm_slot_sim.py
+
       - name: The page-live probe's popup step shows the popup's own tab, by id
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_tab_popup_shown.py
@@ -804,6 +808,7 @@ jobs:
           python3 tests/test_ci_mac_grants.py
           python3 tests/test_mac_live_delivery.py
           python3 tests/test_nightly_next_signer_pick.py
+          python3 tests/test_nightly_live_code_signer.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
           python3 tests/test_nightly_job_budget_covers_overlay.py
@@ -953,7 +958,7 @@ jobs:
       - name: Validate iOS package conventions for this change
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python3 tests/test_ci_ios_conventions_diff.py
@@ -979,7 +984,7 @@ jobs:
       - name: Validate no new iOS loading placeholders
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python3 tests/test_ci_ios_loading_placeholders.py
@@ -1102,7 +1107,7 @@ jobs:
         # On a pull request, check --base also refuses a New or Improved
         # highlight nothing can picture (no clip spec, no gallery line).
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           failed=()
           check="python3 scripts/cmux-next/media/whats-new-clips.py check"
@@ -1179,7 +1184,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # TypeScript is pinned exactly in agent-chat's devDependencies, so this
       # check uses the locked local compiler instead of fetching one at runtime.
@@ -1336,7 +1341,7 @@ jobs:
       - name: Warn when this change grows a workflow by more than 5 KB
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           # The PR number from the event file: run_ci_guards.py cannot resolve the pull_request.number expression.
@@ -1529,7 +1534,9 @@ jobs:
 
       - name: Validate the Linux-capable Swift package list
         if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_swift_linux_packages.py
+        run: |
+          python3 tests/test_swift_linux_packages.py
+          python3 tests/test_swift_linux_listed_fleet_public_route.py
 
       - name: Validate the Linux Swift target ratchet (count only goes up)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2433,8 +2440,7 @@ jobs:
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_infra_lay_checkout_sparse.py
-          python3 tests/test_ci_infra_overlay_fetch_environment.py
-          python3 tests/test_ci_infra_overlay_one_artifact.py
+          python3 tests/test_ci_infra_overlay_retired.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
           python3 tests/test_ci_local_action_on_disk.py
@@ -2464,6 +2470,7 @@ jobs:
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_shadow_digest_budget.py
           python3 tests/test_ci_tip_compile_forced_base.py
+          python3 tests/test_ci_tui_clippy_cold_resave.py
           python3 tests/test_ci_tui_clippy_pool_r2_save.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
@@ -2488,6 +2495,7 @@ jobs:
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_guard_base_lays_tests_over_tests.py
           python3 tests/test_lane_host_attempt_spill.py
+          python3 tests/test_mac_fallback_row.py
           python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
@@ -2525,6 +2533,7 @@ jobs:
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
+          python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
@@ -2537,14 +2546,11 @@ jobs:
           python3 tests/test_ci_changed_tests_lay_copied_tests.py || status=1
           python3 tests/test_ci_compile_ts_runner_fits.py || status=1
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
-          python3 tests/test_ci_infra_overlay_one_artifact.py || status=1
-          python3 tests/test_ci_infra_overlay_skips_idle_runs.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
           python3 tests/test_ci_overlay_not_cleaned.py || status=1
           python3 tests/test_ci_windows_check_nasm.py || status=1
-          python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
           python3 tests/test_ci_push_runs_coalesce.py || status=1
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
           python3 tests/test_ci_tui_clippy_pool_r2_save.py || status=1
@@ -2554,7 +2560,6 @@ jobs:
           python3 tests/test_github_refs_wasm_cache.py || status=1
           python3 tests/test_head_tier_git_reads.py || status=1
           python3 tests/test_macos_cross_parity_route.py || status=1
-          python3 tests/test_merge_workflow_overlay_if.py || status=1
           python3 tests/test_nightly_direct_lan_seed_order.py || status=1
           python3 tests/test_nightly_failure_report_app_token.py || status=1
           python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py || status=1
@@ -2562,6 +2567,7 @@ jobs:
           python3 tests/test_nightly_prebuild_regate.py || status=1
           python3 tests/test_nightly_prebuild_speedups.py || status=1
           python3 tests/test_nightly_prebuild_sticky_builder.py || status=1
+          python3 tests/test_nightly_rc_dry_publishes_nothing.py || status=1
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
@@ -2583,6 +2589,7 @@ jobs:
           python3 tests/test_cargo_lock_new_versions.py || status=1
           python3 tests/test_cef_cache_key_checkout_independent.py || status=1
           python3 tests/test_ci_apt_ensure.py || status=1
+          python3 tests/test_ci_checkout_steps_bounded.py || status=1
           python3 tests/test_ci_ephemeral_pool_readers.py || status=1
           python3 tests/test_ci_gh_attestation_has_gh.py || status=1
           python3 tests/test_ci_job_inputs.py || status=1
@@ -2840,7 +2847,7 @@ jobs:
       - name: Validate a change adds no cache an untrusted job writes and a release job trusts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         env:
-          CMUX_RELEASE_CACHE_TRUST_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          CMUX_RELEASE_CACHE_TRUST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 tests/test_ci_release_caches_trusted_writers.py
 
       - name: Validate rust-cache keeps self-hosted runners' ~/.cargo/bin
@@ -3346,6 +3353,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_handoff.py
 
+      - name: Validate a pull request head's darwin-only tree publishes under its own variant key
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_darwin_only_variant.py
+
       - name: Validate the cmux-tui tree request waits out the API limit
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_waits_out_limit.py
@@ -3820,7 +3831,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_sign_runner.py
 
-      - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
+      - name: Validate a signing job on an owned Mac holds the signing slot and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
 
@@ -3834,7 +3845,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_signer_admission_twin.py
 
-      - name: Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac
+      - name: Validate every nightly job runs on our own Mac minis and the publishers hold the signing slot
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_owned_minis_only.py
 
@@ -4163,7 +4174,7 @@ jobs:
           git merge-base origin/main HEAD
 
       - name: Bind package policy to synthetic merge base
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           CHECKED_OUT_SHA: ${{ github.sha }}
         run: |
