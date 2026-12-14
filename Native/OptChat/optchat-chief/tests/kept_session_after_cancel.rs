@@ -176,6 +176,23 @@ fn tick(h: &mut Harness) {
     }
 }
 
+/// Releases the held agent once the stop's cancel reached it. Released
+/// before, the held prompt could answer `end_turn` ahead of the cancel, and
+/// the turn ended by itself with no cancel (4 of 400 loaded runs of
+/// a_turn_the_chief_stops_itself_keeps_its_session_for_the_next_turn,
+/// cmux-ci fleet job 6f17958018e3fd4e29aad67d, 2026-12-14).
+fn release_after_cancel(h: &mut Harness) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while h.agents.inner.lock().unwrap().cancels.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the stop sent no cancel"
+        );
+        tick(h);
+    }
+    h.agents.hold(false);
+}
+
 fn until_prompts(h: &mut Harness, n: usize) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while h.agents.inner.lock().unwrap().prompts.len() < n {
@@ -198,7 +215,7 @@ fn a_turn_the_chief_stops_itself_keeps_its_session_for_the_next_turn() {
     .expect("send answers");
     let sp = spawner(&h);
     run(&mut h, move || sp.stop_turn()).expect("stop answers");
-    h.agents.hold(false);
+    release_after_cancel(&mut h);
     h.settle_posts();
     assert!(
         !h.agents.inner.lock().unwrap().cancels.is_empty(),
@@ -287,7 +304,7 @@ fn the_next_turn_in_a_kept_session_posts_its_reply_once() {
     .expect("send answers");
     let sp = spawner(&h);
     run(&mut h, move || sp.stop_turn()).expect("stop answers");
-    h.agents.hold(false);
+    release_after_cancel(&mut h);
     h.settle_posts();
     h.say("user_local", "two");
     h.settle_posts();
