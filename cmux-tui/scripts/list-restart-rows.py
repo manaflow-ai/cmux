@@ -37,6 +37,7 @@ env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home + "/.config", XDG_STATE_H
 def start():
     p = subprocess.Popen([BIN, "--headless", "--session", "lrrows", "--socket", sock, "--state", state], env=env,
                          stdout=subprocess.DEVNULL, stderr=open(home + "/daemon.err", "ab"))
+    DAEMONS.append(str(p.pid))
     for _ in range(600):
         try: return p, Conn(sock)
         except OSError: time.sleep(0.1)
@@ -60,10 +61,23 @@ def differ(a, b):
         if any(x[0] != y[0] or x[1] != y[1] or x[3] != y[3] for x, y in zip(was, tabs)): shown += 1
         elif any(x[2] != y[2] for x, y in zip(was, tabs)): branch += 1
     return shown, branch
+DAEMONS = []
 def hosts():
-    """The terminal hosts of this run: processes other than the daemon that name its state."""
+    """The terminal hosts of this run: `__terminal-host` processes whose `--owner` ends in
+    `@<pid>` of a daemon this script started, wherever their parent went."""
     out = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True).stdout
-    return [int(l.split(None, 1)[0]) for l in out.splitlines() if home in l and int(l.split(None, 1)[0]) not in (os.getpid(), p.pid)]
+    found = []
+    for l in out.splitlines():
+        pid, _, args = l.strip().partition(" ")
+        if "__terminal-host" not in args or "--owner" not in args: continue
+        owner = args.split("--owner", 1)[1].split()[0].lstrip("=")
+        if owner.rsplit("@", 1)[-1] in DAEMONS: found.append(int(pid))
+    return found
+def sample(a, b):
+    """One row of b that reads differently than in a, as (before, after) tab fields."""
+    for key, tabs in b.items():
+        if a.get(key) != tabs: return "%s -> %s" % (a.get(key), tabs)
+    return "none"
 p, c = start()
 for i in range(N):
     m = c.call("new-workspace", name=f"w{i}", cols=80, rows=24)
@@ -102,8 +116,9 @@ def restart(what, kill_hosts):
         for t in tabs: states[t[4]] = states.get(t[4], 0) + 1
     print("ROWS %s: first list +%.2f s: %d rows; against the rows before the kill: title/cwd/dead differ in %d, git branch alone in %d; terminal states %s%s" % (
         what, t_first, len(first), s, b, states, ("; hosts killed %d" % len(pids)) if kill_hosts else ""))
+    print("ROWS %s: a row that differs in the first list (title, cwd, git_branch, dead, state): %s" % (what, sample(held, first)[:400]))
     last_shown = last_branch = None; prev = first; changes = 0; polls = []
-    while time.time() - t0 < 14:
+    while time.time() - t0 < 20:
         time.sleep(0.25)
         now = rows(c); at = time.time() - t0
         s, b = differ(held, now)
@@ -114,9 +129,13 @@ def restart(what, kill_hosts):
         prev = now
     s10, b10 = differ(first, prev)
     sb, bb = differ(held, prev)
-    print("ROWS %s: rows that read differently in the first list than 14 s later: title/cwd/dead %d, git branch alone %d (of %d)" % (what, s10, b10, len(prev)))
+    print("ROWS %s: rows that read differently in the first list than 20 s later: title/cwd/dead %d, git branch alone %d (of %d)" % (what, s10, b10, len(prev)))
     print("ROWS %s: row changes seen between polls (title-cwd-dead/branch): %s" % (what, ", ".join(polls) or "none"))
-    print("ROWS %s: last poll that differed from before the kill: title/cwd/dead %s, git branch %s; 14 s later against before the kill: %d, %d" % (
+    states = {}
+    for tabs in prev.values():
+        for t in tabs: states[t[4]] = states.get(t[4], 0) + 1
+    print("ROWS %s: terminal states 20 s later %s; hosts alive %d; a row that still differs from before the kill: %s" % (what, states, len(hosts()), sample(held, prev)[:400]))
+    print("ROWS %s: last poll that differed from before the kill: title/cwd/dead %s, git branch %s; 20 s later against before the kill: %d, %d" % (
         what, "never" if last_shown is None else "+%.1f s" % last_shown, "never" if last_branch is None else "+%.1f s" % last_branch, sb, bb))
 restart("daemon killed, hosts alive (adopted)", False)
 time.sleep(2)
