@@ -1769,7 +1769,7 @@ fn source_tab(args: &Args, record: &Record) -> Value {
 /// The chat is frozen in a move this command did not record.
 fn frozen(error: &str, transfer_id: Option<&str>) -> Failed {
     let mut failed = Failed::new("move_unresolved", error);
-    failed.transfer_id = transfer_id.map(str::to_owned);
+    failed.transfer_id = transfer_id.map(Into::into);
     failed.retry_after_seconds = Some(SOURCE_LEASE_SECONDS);
     failed
 }

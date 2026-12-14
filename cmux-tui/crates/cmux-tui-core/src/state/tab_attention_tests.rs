@@ -278,6 +278,9 @@ fn the_raw_tree_carries_a_tab_attention_mark_until_it_clears() {
     );
 }
 
+/// One field update: its name, the tab, the update, and the check of what the event carries.
+type TabUpdateCase<'a> = (&'a str, &'a String, serde_json::Value, fn(&serde_json::Value) -> bool);
+
 /// The fields of `tab.update` that no tree lists (zoom, icon, the unread mark, a browser tab's
 /// back and forward lists) reach a client through the tab's own record on `session.events`
 /// (an upsert of the tab, the stream the app mirrors tab records from), and send no tree event:
@@ -288,7 +291,7 @@ fn tab_update_fields_that_no_tree_lists_reach_session_events_and_send_no_tree_ev
     let mux = Mux::new_for_test("state-tab-update-own-event", SurfaceOptions::default());
     let terminal = tab_id(&mux, terminal_tabs(&mux, 1)[0]);
     let browser = tab_id(&mux, browser_tab(&mux));
-    let cases: Vec<(&str, &String, serde_json::Value, fn(&serde_json::Value) -> bool)> = vec![
+    let cases: Vec<TabUpdateCase<'_>> = vec![
         ("zoom", &terminal, json!({"zoom": 1.5}), |extra| extra["zoom"] == 1.5),
         ("icon", &terminal, json!({"icon": "🔥"}), |extra| extra["icon"] == "🔥"),
         ("marked_unread", &terminal, json!({"marked_unread": true}), |extra| {
