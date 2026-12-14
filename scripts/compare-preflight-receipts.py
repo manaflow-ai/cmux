@@ -123,17 +123,85 @@ def compare(baseline, candidate, across_revisions=False):
     }
 
 
+def profile_group(samples):
+    """Attribute accumulated run wall time; independent runs may overlap."""
+    totals = {stage: math.fsum(sample[f"stage.{stage}"] for sample in samples) for stage in STAGES}
+    accounted = math.fsum(totals.values())
+    ranks = []
+    for stage in sorted(STAGES, key=totals.get, reverse=True):
+        elapsed = totals[stage]
+        ranks.append({
+            "stage": stage,
+            "accumulated_seconds": elapsed,
+            "share_of_accounted_wall_time": elapsed / accounted if accounted else None,
+            "median_seconds": median(sample[f"stage.{stage}"] for sample in samples),
+            "illustrative_savings_if_halved_seconds": elapsed / 2,
+        })
+    feedback = {}
+    for metric in METRICS[1:]:
+        values = [sample[metric] for sample in samples if sample[metric] is not None]
+        feedback[metric] = {"observed_samples": len(values),
+                            "median_seconds": median(values) if values else None}
+    return {
+        "samples": len(samples),
+        "accumulated_run_seconds": math.fsum(sample["total_seconds"] for sample in samples),
+        "accounted_stage_seconds": accounted,
+        "stages": ranks,
+        "feedback": feedback,
+    }
+
+
+def profile(receipts):
+    if not receipts:
+        raise ValueError("profile needs at least one receipt")
+    all_samples = []
+    by_outcome = {}
+    for index, receipt in enumerate(receipts, 1):
+        try:
+            scope, _, values = describe(receipt)
+            outcome = scope["outcome"]["status"]
+            if outcome not in ("passed", "failed", "skipped", "unsupported", "interrupted"):
+                raise ValueError("unknown preflight outcome")
+            if values["total_seconds"] is None:
+                raise ValueError("missing total wall time")
+        except (KeyError, TypeError, ValueError, OverflowError, AttributeError) as error:
+            raise ValueError(f"profile receipt {index}: {error}") from error
+        all_samples.append(values)
+        by_outcome.setdefault(outcome, []).append(values)
+    return {
+        "authority": "evidence_only",
+        "profile": "observed_wall_time_attribution",
+        "all": profile_group(all_samples),
+        "by_outcome": {status: profile_group(samples) for status, samples in sorted(by_outcome.items())},
+        "limitations": ["mixed workloads and machines are allowed; the sample mix determines the ranking",
+                        "each supplied receipt represents one observation; do not resubmit the same run",
+                        "accumulated run wall time is not calendar time or CPU time",
+                        "halving one stage is illustrative, not a predicted speedup"],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, nargs="+", required=True)
-    parser.add_argument("--candidate", type=Path, nargs="+", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--baseline", type=Path, nargs="+")
+    mode.add_argument("--profile", type=Path, nargs="+", help="rank accumulated wall time by stage")
+    parser.add_argument("--candidate", type=Path, nargs="+")
     parser.add_argument("--across-revisions", action="store_true",
                         help="allow source/recipe changes for a caller-controlled workload")
     args = parser.parse_args()
+    if args.profile is not None and (args.candidate is not None or args.across_revisions):
+        parser.error("--profile cannot be combined with --candidate or --across-revisions")
+    if args.baseline is not None and args.candidate is None:
+        parser.error("--baseline requires --candidate")
     try:
-        baseline = [json.loads(path.read_text()) for path in args.baseline]
-        candidate = [json.loads(path.read_text()) for path in args.candidate]
-        result = compare(baseline, candidate, args.across_revisions)
+        if args.profile is not None:
+            if len({path.resolve() for path in args.profile}) != len(args.profile):
+                raise ValueError("duplicate profile receipt path")
+            result = profile([json.loads(path.read_text()) for path in args.profile])
+        else:
+            baseline = [json.loads(path.read_text()) for path in args.baseline]
+            candidate = [json.loads(path.read_text()) for path in args.candidate]
+            result = compare(baseline, candidate, args.across_revisions)
         output = json.dumps(result, indent=2, sort_keys=True, allow_nan=False)
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:
         parser.error(str(error))
