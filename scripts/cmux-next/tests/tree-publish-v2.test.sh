@@ -27,7 +27,12 @@ import sys, yaml
 workflow = yaml.safe_load(open(sys.argv[1]))
 step = next(s for s in workflow["jobs"]["publish-tree"]["steps"]
             if s.get("name") == "Publish the complete tree with the trusted helper")
-open(sys.argv[2], "w").write(step["run"])
+# The step's own literal env (TREE_KEY_VERSION, ...) comes with it, so a value the step sets for its script is never
+# missing here ("TREE_KEY_VERSION: unbound variable", 2026-12-14); an expression (secrets, needs) is the test's to set.
+import shlex
+literal = {k: str(v) for k, v in (step.get("env") or {}).items() if "${{" not in str(v)}
+prelude = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in sorted(literal.items()))
+open(sys.argv[2], "w").write(prelude + step["run"])
 PY
 
 src="$TMP/src"
