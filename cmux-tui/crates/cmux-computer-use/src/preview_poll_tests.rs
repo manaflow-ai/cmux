@@ -65,6 +65,46 @@ fn rect() -> Rect {
 }
 
 #[test]
+fn native_size_preview_passes_original_pixels_to_encoder() {
+    for (width, height, max_edge) in [(40, 20, 40), (20, 40, 40), (40, 20, 960)] {
+        let frame = RawFrame {
+            width,
+            height,
+            rgba: vec![90; (width * height * 4) as usize],
+            scale: 1.0,
+            origin: Point { x: 0.0, y: 0.0 },
+        };
+        let (hash, _) = super::encode_with(&frame, max_edge, None, |w, h, rgba| {
+            assert_eq!((u32::from(w), u32::from(h)), (width, height));
+            assert_eq!(rgba, frame.rgba.as_slice());
+            assert_eq!(rgba.as_ptr(), frame.rgba.as_ptr(), "preview must borrow native-size pixels");
+            Some(vec![1])
+        })
+        .unwrap();
+        assert_eq!(hash, super::digest(width as u16, height as u16, &frame.rgba));
+    }
+}
+
+#[test]
+fn resized_preview_preserves_owned_downscale_pixels_and_digest() {
+    let frame = RawFrame {
+        width: 40,
+        height: 20,
+        rgba: (0..40 * 20 * 4).map(|i| (i % 251) as u8).collect(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+    };
+    let (width, height, expected) = crate::frame::downscale(&frame, 20);
+    let (hash, _) = super::encode_with(&frame, 20, None, |w, h, rgba| {
+        assert_eq!((u32::from(w), u32::from(h)), (width, height));
+        assert_eq!(rgba, expected.as_slice());
+        Some(vec![1])
+    })
+    .unwrap();
+    assert_eq!(hash, super::digest(width as u16, height as u16, &expected));
+}
+
+#[test]
 fn a_running_card_gets_a_jpeg_frame_and_a_still_window_sends_no_more() {
     let (hub, frames, lines) = rig();
     frames.windows.lock().unwrap().insert("7".into(), Some(90));
@@ -173,19 +213,31 @@ fn replacing_a_preview_pass_discards_inflight_work_and_skips_remaining_windows()
         let mut last = HashMap::new();
         // The first capture replaces its own target. All results from this
         // snapshot are now obsolete, including the frame just captured.
-        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, None, &mut last);
+        super::poll_windows(
+            &shared, &hub, &frames,
+            super::PollPass { windows: &windows, long_side: 960, generation },
+            None, &mut last,
+        );
         assert_eq!(*frames.calls.lock().unwrap(), 1);
         assert!(last.is_empty(), "obsolete capture must not reach the encoder cache");
         assert!(hub.card("s0").is_none());
 
         // An already superseded pass performs no more captures.
-        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, None, &mut last);
+        super::poll_windows(
+            &shared, &hub, &frames,
+            super::PollPass { windows: &windows, long_side: 960, generation },
+            None, &mut last,
+        );
         assert_eq!(*frames.calls.lock().unwrap(), 1);
 
         // The replacement pass proceeds normally for all current windows.
         let current = shared.wanted.lock().unwrap().generation;
         assert_ne!(current, generation);
-        super::poll_windows(&shared, &hub, &frames, &hub.streaming(), 960, current, None, &mut last);
+        super::poll_windows(
+            &shared, &hub, &frames,
+            super::PollPass { windows: &hub.streaming(), long_side: 960, generation: current },
+            None, &mut last,
+        );
         assert_eq!(*frames.calls.lock().unwrap(), 1 + count);
         assert_eq!(last.len(), count);
         for i in 0..count {
@@ -193,7 +245,6 @@ fn replacing_a_preview_pass_discards_inflight_work_and_skips_remaining_windows()
         }
     }
 }
-
 
 #[test]
 fn interrupted_preview_passes_rotate_across_persistent_windows() {
@@ -245,7 +296,9 @@ fn interrupted_preview_passes_rotate_across_persistent_windows() {
         for _ in 0..count {
             let generation = shared.wanted.lock().unwrap().generation;
             let attempted = super::poll_windows(
-                &shared, &hub, &frames, &windows, 960, generation, after.as_deref(), &mut last,
+                &shared, &hub, &frames,
+                super::PollPass { windows: &windows, long_side: 960, generation },
+                after.as_deref(), &mut last,
             );
             after = attempted.map(str::to_owned);
             assert!(last.is_empty());
@@ -259,7 +312,9 @@ fn interrupted_preview_passes_rotate_across_persistent_windows() {
         frames.churn = false;
         let generation = shared.wanted.lock().unwrap().generation;
         super::poll_windows(
-            &shared, &hub, &frames, &windows, 960, generation, after.as_deref(), &mut last,
+            &shared, &hub, &frames,
+                super::PollPass { windows: &windows, long_side: 960, generation },
+                after.as_deref(), &mut last,
         );
         assert_eq!(last.len(), count);
         for i in 0..count {
@@ -317,4 +372,29 @@ fn unchanged_preview_never_invokes_jpeg_encoder() {
         super::encode_with(&frame, 960, Some(rotated), |_, _, _| Some(vec![2])).unwrap();
     assert_ne!(changed, rotated);
     assert!(super::encode_with(&frame, 960, Some(rotated), |_, _, _| None).is_none());
+}
+
+#[test]
+fn preview_poller_exits_when_its_owner_is_dropped() {
+    use std::sync::mpsc;
+
+    // Exercise both idle wait predicates: no requested windows, and a
+    // request made before the frame source and hub have been attached.
+    for requested in [false, true] {
+        let poll = PollingPreview::new();
+        if requested {
+            poll.shared.wanted.lock().unwrap().windows.push("fixture".into());
+        }
+        let shared = Arc::clone(&poll.shared);
+        let (exited, done) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            super::run(&shared);
+            let _ = exited.send(());
+        });
+        drop(poll);
+        // A deadline is only a deadlock watchdog; successful shutdown is
+        // observed through the exit event, independent of thread timing.
+        done.recv_timeout(Duration::from_secs(5)).expect("preview poller did not exit");
+        thread.join().expect("preview poller panicked");
+    }
 }

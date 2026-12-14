@@ -800,7 +800,7 @@ final class BrowserHibernation {
         )
         placeholder.onWake = { [weak self] wake in self?.wakeForNavigation(key, wake) }
         if let snapshot = saved.snapshot { snapshots.insert(snapshot, for: key); cache.keepFrameOnDisk(snapshot.image, for: key) } // also the phones' picture (a page never shown sent none), and on disk for the next run's card
-        cache.swapPage(key, with: placeholder)
+        cache.swapPage(key, with: placeholder); if page.engineKind == .cef { cache.cef.releaseSpareForHibernation() }
         cache.dormantTabs.set(key, true)
         hiddenAt[key] = nil
         exemptions[key] = nil // a probe that kept the page before no longer applies (`debug.surfaces`)
