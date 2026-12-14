@@ -392,22 +392,45 @@ import UIKit
         let web = try #require(host.heldWebView)
         let drawn = host.drawnBodyHeight ?? host.bounds.height
         let height = drawn + 40
+        // What the reader sees: the body's own height on screen, read every frame.
+        let before = host.bounds.height
+        var resizedWhileMoving: [CGFloat] = []
+        // The longest gap between two moves since the height came. The transcript rests after
+        // `WebMarkdownPlaces.rest` (0.15 s) without one: a host that stalls that long rested it, and the
+        // height rightly went in, so the "still moving" checks hold only while no gap reached it.
+        var lastMove = ContinuousClock.now
+        var longestGap: Duration = .zero
+        let restBound: Duration = .milliseconds(120)
         // The reader moves the transcript: 2 pt a frame.
         func step() async {
             rig.scroll.contentOffset.y -= 2
+            let now = ContinuousClock.now
+            longestGap = max(longestGap, now - lastMove)
+            lastMove = now
             await Self.frames(rig.window, 1)
+            if longestGap < restBound, abs(host.bounds.height - before) > 0.5 { resizedWhileMoving.append(host.bounds.height) }
         }
         for _ in 0 ..< 3 { await step() }
         try #require(WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript did not read as moving")
         // The page reports its body's new height in a frame the transcript moves in.
         web.onHeight?(height)
+        longestGap = .zero
+        lastMove = ContinuousClock.now
         #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in at once (waiting: \(String(describing: host.waitingHeight)))")
         for _ in 0 ..< 3 { await step() }
-        #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in before it rested")
-        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
+        #expect(host.waitingHeight == height || longestGap >= restBound,
+                "a height drawn while the transcript moved went in before it rested (longest gap between moves \(longestGap))")
+        // The body on screen kept its height in every frame the transcript moved in: the held slot is not enough
+        // (a body given its height at once while keeping the slot passed it).
+        #expect(resizedWhileMoving.isEmpty, "the body changed height under the moving transcript, \(before) -> \(resizedWhileMoving)")
+        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`), and the body takes it.
         await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
         #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
         #expect(!WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript still read as moving")
+        // The body's frame is its content height (`WebMarkdownView`, no collapsed cap in the transcript).
+        await Self.wait(seconds: 2, in: rig.window) { abs(host.bounds.height - height) <= 1 }
+        #expect(abs(host.bounds.height - height) <= 1,
+                "the held height went out of its slot but the body did not take it: \(before) -> \(host.bounds.height), drawn \(height)")
     }
 
     /// The renderer's whole cap in use and bodies on screen waiting for a web view, through drags at listperf's
