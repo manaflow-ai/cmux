@@ -91,6 +91,11 @@ import UIKit
             }.joined(separator: ", ")
         }
 
+        /// The line that stands where older turns would load, when it is drawn.
+        var olderNote: UILabel? {
+            scroll.subviews.lazy.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "agentChat.olderNeedsMac" && !$0.isHidden }
+        }
+
         /// Where `row` is on screen: points below the top of the scroll view.
         func onScreen(_ row: String) -> CGFloat? {
             layout.top(of: row).map { $0 - scroll.contentOffset.y }
@@ -99,11 +104,18 @@ import UIKit
 
     /// The chat's newest turns `first ..< 200`, with older ones elsewhere, the reader dragged up to
     /// the oldest turn held and resting there.
-    func chatAtTop(first: Int, below: CGFloat) async throws -> Chat {
+    ///
+    /// `offline`: the link is down the whole way up, so every ask for an older page is answered
+    /// with none and older turns still on the Mac, as the chat's own source answers with no link.
+    func chatAtTop(first: Int, below: CGFloat, offline: Bool = false) async throws -> Chat {
         let source = Pages()
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
         store.apply(.earlierHistory(true))
+        if offline {
+            store.apply(.status(.disconnected))
+            source.onAsk = { [weak store] in store?.apply(.earlierPage([], hasEarlier: true)) }
+        }
         store.apply(.batch((first ..< 200).flatMap { Self.tall($0) }))
         let controller = ChatTranscriptController(
             placement: .owned, surface: AgentChatSurface(), store: store,
@@ -157,10 +169,30 @@ import UIKit
         }
     }
 
-    private func staysOnTheirRows(linkReturns: Bool, below: CGFloat) async throws {
-        let chat = try await chatAtTop(first: 179, below: below)
+    /// Verdict V2b (c), 2026-12-13: a chat reopened with no link and read up to the oldest turn this
+    /// phone kept showed about 180 pt of nothing above that turn (the room kept for the paging
+    /// spinner, which never turns with no link) and no word that older messages exist. The list now
+    /// says so there, in a line as tall as the session line, with no room left empty above it. When
+    /// the link is back the older pages go in above the reader, whose rows stay where they are.
+    @Test(arguments: [CGFloat(0), 60])
+    func theEndOfWhatThisPhoneKeptSaysOlderMessagesNeedTheMac(below: CGFloat) async throws {
+        try await ChatListEngine.$steadyInThisTest.withValue(true) {
+            try await staysOnTheirRows(linkReturns: true, below: below, offline: true)
+        }
+    }
+
+    private func staysOnTheirRows(linkReturns: Bool, below: CGFloat, offline: Bool = false) async throws {
+        let chat = try await chatAtTop(first: 179, below: below, offline: offline)
         defer { chat.window.isHidden = true }
-        if linkReturns {
+        if offline {
+            await chat.frames(20)
+            let first = try #require(chat.layout.items.first?.id)
+            let top = try #require(chat.layout.top(of: first))
+            #expect(top < 80, "\(top) pt above the oldest turn held, with no link to load older ones over")
+            let note = try #require(chat.olderNote, "nothing says older messages exist")
+            #expect(note.text == "Older messages load when m is reachable")
+            #expect(note.frame.minY >= 0 && note.frame.maxY <= top, "the line \(note.frame) is over the rows (the first at \(top))")
+        } else if linkReturns {
             // The link was down while the reader went up, and is back.
             chat.store.apply(.status(.disconnected))
             chat.store.apply(.historyLoading(true))
@@ -184,7 +216,8 @@ import UIKit
             chat.store.apply(.status(.idle))
             chat.store.apply(.historyLoading(false))
         }
-        page()
+        // With no link nothing was on its way: the list asks again by itself once the link is back.
+        if !offline { page() }
         var worst: CGFloat = 0
         // Each change on the way: frame, the row's place, the offset, the content's height, the room before the rows, the rows.
         var trace: [String] = []
@@ -204,6 +237,7 @@ import UIKit
         #expect(abs(y - rested) < 2, "the reader's row rests \(y - rested) pt from where it was (\(chat.store.turns.count) turns held, \(chat.source.asks) asks): \(said)")
         #expect(worst < 2, "the reader's row was \(worst) pt from its place on the way: \(said)")
         #expect(!chat.controller.surface.following)
+        if offline { #expect(chat.olderNote == nil, "the chat's first turn is in: nothing older is left to say") }
     }
 }
 #endif
