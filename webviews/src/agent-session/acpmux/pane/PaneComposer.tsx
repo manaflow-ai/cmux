@@ -834,7 +834,9 @@ export function drawPaneComposer({
                     if (action === "signIn") {
                       if (switchLoginCommand && !startsElsewhere) {
                         healthStale.current = true;
-                        void callNative("tab.open", loginTerminal(switchLoginCommand, snapshot.summary?.cwd)).catch(() => undefined);
+                        void callNative("tab.open", loginTerminal(switchLoginCommand, snapshot.summary?.cwd)).catch(
+                          () => undefined,
+                        );
                       }
                       return;
                     }
