@@ -161,6 +161,16 @@ class Choosing(unittest.TestCase):
         self.assertEqual(info["errors"], [])
         self.assertNotIn(lf.FIXTURE_TOKEN, json.dumps(steps))
 
+    def test_stop_and_send_follows_the_prompt_from_queue_to_transcript(self):
+        for source in ("ComposerQueue.tsx", "conversation/PendingSteer.tsx", "conversation/pendingSteerModel.ts"):
+            with self.subTest(source=source):
+                path = "webviews/src/agent-session/acpmux/" + source
+                flow, steps, info = self.choose([path], kit=self.validating_kit())
+                self.assertEqual(info["errors"], [])
+                self.assertEqual(flow["name"], "stop-and-send")
+                self.assertEqual([s["key"] for s in steps if "key" in s], ["return", "cmd+return"])
+                self.assertFalse(next(s["chat"] for s in steps if "chat" in s)["reply"])
+
     def test_no_match_is_the_generic_walk(self):
         flow, steps, info = self.choose(["README.md"], kit=self.validating_kit())
         self.assertIsNone(flow)

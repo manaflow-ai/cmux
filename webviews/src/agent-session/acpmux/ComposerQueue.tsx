@@ -895,6 +895,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const remove = onRemove && ((entry: QueuedEntry) => act(entry.id, () => onRemove(entry.id)));
   // A teammate's prompt in a shared chat: shown with its author, never changed here.
   const theirs = (entry: QueuedEntry) => entry.author !== undefined;
+  // While the daemon takes the prompt, its menu and shortcuts must respect the same lock as its buttons.
+  const canActOnRow = (entry: QueuedEntry) => !theirs(entry) && !sendingNow.has(entry.id);
   const whileOwnersHold = (items: ContextMenuItem[]): ContextMenuItem[] => {
     const opened = owners(shown);
     return items.map((entry) => ({
@@ -1174,8 +1176,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     );
   };
   const rowKeyDown = (event: React.KeyboardEvent<HTMLElement>, entry: QueuedEntry, index: number) => {
-    // A teammate's prompt is theirs to change (acpmux `queue.not_author`): its row only walks.
-    const mine = !theirs(entry);
+    // Rows we cannot change still respond to navigation.
+    const mine = canActOnRow(entry);
     const done = () => {
       event.preventDefault();
       event.stopPropagation();
@@ -1282,7 +1284,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
     : undefined;
   const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] =>
-    theirs(entry)
+    !canActOnRow(entry)
       ? []
       : whileOwnersHold([
           ...(canSendNow(entry)
@@ -1698,7 +1700,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             key={entry.id}
             data-prompt-id={entry.id}
             aria-keyshortcuts={
-              theirs(entry)
+              !canActOnRow(entry)
                 ? undefined
                 : willStopTurn && canSendNow(entry)
                   ? "Meta+Enter Enter Alt+ArrowUp Alt+ArrowDown Delete"

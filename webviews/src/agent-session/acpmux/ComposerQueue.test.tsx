@@ -1870,6 +1870,8 @@ test("Stop & send stays pending across the queue-to-transcript handoff before th
   const [button] = actions(host, id);
   await act(async () => button!.click());
   expect(button!.textContent).toBe("steerQueue.state.sending");
+  expect(host.querySelector("[data-prompt-id]")!.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(await openMenu(host, id)).toEqual([]);
   // The daemon publishes the waiting steer while the original queue edit is still in flight.
   await act(async () => {
     root!.render(
