@@ -94,25 +94,14 @@ const ROW_HEIGHT = 40;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => VIEW_WIDTH });
 installJsdomScroller(dom.window as never, () => VIEW_HEIGHT);
 const px = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
-const EMPTY = { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0, x: 0, y: 0, toJSON() {} } as DOMRect;
+const rect = (top: number, height: number, width: number) =>
+  ({ top, bottom: top + height, height, left: 0, right: width, width, x: 0, y: top, toJSON() {} }) as DOMRect;
 dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
   const view = this.closest<HTMLElement>(".acpmux-scroll");
   const row = this.classList.contains("acpmux-row") ? this : this.closest<HTMLElement>(".acpmux-row");
-  if (this.classList.contains("acpmux-scroll"))
-    return { ...EMPTY, bottom: VIEW_HEIGHT, height: VIEW_HEIGHT, right: VIEW_WIDTH, width: VIEW_WIDTH } as DOMRect;
-  if (row && view) {
-    const top = px(row.style.top) - view.scrollTop;
-    return {
-      ...EMPTY,
-      top,
-      y: top,
-      bottom: top + ROW_HEIGHT,
-      height: ROW_HEIGHT,
-      right: VIEW_WIDTH,
-      width: VIEW_WIDTH,
-    };
-  }
-  return EMPTY;
+  if (this.classList.contains("acpmux-scroll")) return rect(0, VIEW_HEIGHT, VIEW_WIDTH);
+  if (row && view) return rect(px(row.style.top) - view.scrollTop, ROW_HEIGHT, VIEW_WIDTH);
+  return rect(0, 0, 0);
 };
 
 // The browser's rule: an entry only for a target that is new to its observer or whose box changed.
@@ -120,18 +109,18 @@ const lastSize = new WeakMap<ResizeObserverCallback, WeakMap<Element, number>>()
 function notifyResizes(all = false) {
   for (const entry of [...observedEntries]) {
     if (!entry.target.isConnected) continue;
-    const rect = entry.target.getBoundingClientRect();
+    const box = entry.target.getBoundingClientRect();
     let seen = lastSize.get(entry.cb);
     if (!seen) lastSize.set(entry.cb, (seen = new WeakMap()));
-    if (!all && seen.get(entry.target) === rect.height) continue;
-    seen.set(entry.target, rect.height);
+    if (!all && seen.get(entry.target) === box.height) continue;
+    seen.set(entry.target, box.height);
     entry.cb(
       [
         {
           target: entry.target,
-          contentRect: rect,
-          borderBoxSize: [{ blockSize: rect.height, inlineSize: rect.width }],
-          contentBoxSize: [{ blockSize: rect.height, inlineSize: rect.width }],
+          contentRect: box,
+          borderBoxSize: [{ blockSize: box.height, inlineSize: box.width }],
+          contentBoxSize: [{ blockSize: box.height, inlineSize: box.width }],
           devicePixelContentBoxSize: [],
         } as unknown as ResizeObserverEntry,
       ],
