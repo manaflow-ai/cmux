@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49184104703",
+  "recorded_at": "2026-12-14T00:38:30Z",
+  "reason": "cmux-tui 181e54a89ae0 changes the image's cmux-tui (pinned 8ebfa69af445)",
+  "dry_run": false,
+  "cmux_tui": "181e54a89ae0433477e6a9d9c28fd00a62843198",
+  "fixes": [
+    {
+      "sha": "d37242bbcb2ee2bb832814ef7f7695e3ebef4ca2",
+      "mergedAt": "2026-12-13T15:50:24-08:00",
+      "subject": "acpmux: session_tmp is Unix-only again, so the Windows cargo check compiles (#82630)"
+    },
+    {
+      "sha": "78f354cc55d0779d6bf053d9cfd6de4d58f52cd7",
+      "mergedAt": "2026-12-13T23:47:45Z",
+      "subject": "acpmux punch: a far machine that restarted is not punch churn (#82565)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T00:38:30Z",
+    "snapshot_id": "sh-c902af1322e1447a9fcc6155f944148b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49184104703): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f7f50f725b21bbfde9612ad7e1d00d19db338eac",
+    "image": "cloud-native-auto-181e54a8-49184104703-1",
+    "revision": "ci-49184104703-1",
+    "at": "2026-12-14T00:38:30Z"
+  },
+  "rolled_back": false
+}
