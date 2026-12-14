@@ -336,3 +336,15 @@ test("a failed update says so in one plain line, the updater's words under Detai
   expect(detail(container)).toBe("Not supported here.");
   expect(button(container, "dismiss")).not.toBeNull();
 });
+
+for (const version of [undefined, " ", "0.3.1"]) {
+  test(`an unverified update never offers a restart for ${JSON.stringify(version)}`, async () => {
+    const container = installDom();
+    const { calls, native } = host();
+    await render(container, outdated, [], "codex", native);
+    await press(container, "update");
+    await answer(calls[0], { ok: true, version });
+    expect(button(container, "restart")).toBeNull();
+    expect(button(container, "retry")).not.toBeNull();
+  });
+}

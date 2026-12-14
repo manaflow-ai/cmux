@@ -626,6 +626,18 @@ impl Writer {
     }
 }
 
+/// A file at its size limit, not a full disk: a new file has room ([`cut_back`]).
+fn too_large(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::FileTooLarge {
+        return true;
+    }
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EFBIG) {
+        return true;
+    }
+    false
+}
+
 /// A full disk or quota.
 fn out_of_space(error: &io::Error) -> bool {
     if matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) {
@@ -642,6 +654,13 @@ fn out_of_space(error: &io::Error) -> bool {
 /// segment's use.
 fn cut_back(active: &mut Active, error: io::Error) -> Failure {
     match active.file.truncate(active.size) {
+        // A segment at its file's size limit (`EFBIG`: `RLIMIT_FSIZE`, or the file system's
+        // largest file) never takes another byte, so a retry into it fails forever; the next one
+        // goes into a new segment, which holds the records after `durable` (`fail`). An empty one
+        // is retried as it is: a record past the limit alone would make a segment per retry.
+        Ok(()) if too_large(&error) && active.size > len64(SEGMENT_HEADER_LEN) => {
+            Failure::Segment(error)
+        }
         Ok(()) => Failure::Write(error),
         Err(_) => Failure::Segment(error),
     }

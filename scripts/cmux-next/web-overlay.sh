@@ -461,7 +461,35 @@ point_at() {
   token="$(ensure_token "$token")"
   mkdir -p "$state"
   (umask 077 && echo "$token" >"$state/dev-server.token")
-  set_key server "$(json_string "http://127.0.0.1:$1/")" token "$(json_string "$token")" enabled true
+  set_key server "$(json_string "http://127.0.0.1:$1/")" token "$(json_string "$token")" apps "$(server_apps)" enabled true
+}
+
+# The bundle ids whose app follows `server` (a JSON list for web-dev.json's `apps`). The shared
+# ~/.config/cmux-next/web-dev.json is read by every installed build, so there an app follows the server
+# only when `apps` names it (WebDevOverride.serverIsFor): on a Mac many lanes share, any lane's dev server
+# pointed every installed NIGHTLY at that lane's code (2026-12-10). A DEV build's or a side copy's
+# own file is followed whatever `apps` says. In order:
+#   CMUX_WEB_DEV_APPS        comma-separated bundle ids, `none` for no app;
+#   an agent session         (CMUX_AGENT_SESSION) none: an agent verifies in its own copy (`cmux app try .`)
+#                            or names the app it means with CMUX_WEB_DEV_APPS;
+#   CMUX_BUNDLE_ID           the app whose terminal runs this (`cmux live start` in your NIGHTLY);
+#   else                     the installed apps (target_apps).
+server_apps() {
+  local ids=() id app
+  if [[ -n "${CMUX_WEB_DEV_APPS:-}" ]]; then
+    [[ "$CMUX_WEB_DEV_APPS" == none ]] || IFS=',' read -r -a ids <<<"$CMUX_WEB_DEV_APPS"
+  elif [[ -n "${CMUX_AGENT_SESSION:-}" ]]; then
+    [[ "$web_dev" != "$HOME/.config/cmux-next/web-dev.json" ]] || echo "web-overlay.sh: an agent session's server is followed by no installed app (set CMUX_WEB_DEV_APPS=<bundle id> to name one, or use \`cmux app try .\`)" >&2
+  elif [[ -n "${CMUX_BUNDLE_ID:-}" ]]; then
+    ids=("$CMUX_BUNDLE_ID")
+  else
+    while IFS= read -r app; do
+      [[ -f "$app/Contents/Info.plist" ]] || continue
+      id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)"
+      [[ -n "$id" ]] && ids+=("$id")
+    done < <(target_apps)
+  fi
+  python3 -c 'import json,sys; print(json.dumps([i.strip() for i in sys.argv[1:] if i.strip()]))' ${ids[@]+"${ids[@]}"}
 }
 
 # The first lines of `status`: what the app loads its web UI from right now, and why, in the order
@@ -592,6 +620,13 @@ if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,}", token):
     overlay_or_shipped([f"Why: {web_dev} names {server} but no valid token, so the app does not trust it.",
                         "`cmux live start` writes a fresh one."])
     sys.exit(0)
+
+# WebDevOverride.serverIsFor: in the shared file a server is followed only by the apps `apps` names.
+apps = config.get("apps")
+if os.path.realpath(os.path.dirname(web_dev)) == os.path.realpath(os.path.expanduser("~/.config/cmux-next")):
+    named = apps if isinstance(apps, list) else []
+    print("followed by: " + (", ".join(map(str, named)) if named else
+          "no installed app (`apps` names none; CMUX_WEB_DEV_APPS=<bundle id> cmux live start names one)"))
 
 root = root if root.endswith("/") else root + "/"
 tree = read(os.path.join(state, "dev-server.tree"))

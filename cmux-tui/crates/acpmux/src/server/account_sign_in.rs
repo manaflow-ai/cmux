@@ -1193,9 +1193,10 @@ fn own_sign_in(hub: &Hub, cli: &Cli, agent: Agent) -> bool {
 pub fn routed(mut answer: Value, route: Option<&str>) -> Value {
     if let Some(route) = route
         && answer.get("state").and_then(Value::as_str) == Some("signInRequired")
+        && let Some(fields) = answer.as_object_mut()
     {
-        answer["state"] = json!("ready");
-        answer["route"] = json!(route);
+        fields.insert("state".into(), json!("ready"));
+        fields.insert("route".into(), json!(route));
     }
     answer
 }

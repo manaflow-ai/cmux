@@ -90,6 +90,11 @@ public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
     /// What the agent working in the workspace does right now (its acpmux lane's step, masked by
     /// acpmux; `sidebar.nowLine`): the row's "Now:" line. Nil while no chat on this Mac works.
     public var agentStep: String? { get { box.fields.agentStep } _modify { unique(); yield &box.fields.agentStep } }
+    /// Whether the workspace's agent chat works, waits for input or idles, in the Priority view's words
+    /// (``SidebarStatusSection/title``), local or on a Cloud machine: what the row's Agent status element says when no
+    /// hook reported a ``status`` (a chat has no hooks). Nil without an agent chat. Read by the compact and templated
+    /// rows only; an expanded row's line keeps its own order.
+    public var chatStatus: String? { get { box.fields.chatStatus } _modify { unique(); yield &box.fields.chatStatus } }
     /// The user's icon or color, else the shown tab's page icon or favicon (``iconFromShownTab``). When nil, the row
     /// draws no icon (WORKSPACE-ROWS-NO-DEFAULT-ICON).
     public var icon: WorkspaceIcon? { get { box.fields.icon } _modify { unique(); yield &box.fields.icon } }

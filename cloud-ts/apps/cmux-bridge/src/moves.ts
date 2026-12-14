@@ -4,7 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
-import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
+import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
@@ -265,11 +265,22 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
     let chat: MoveChat | undefined;
     if (entry.policy !== "here") {
       chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
-      entry = d.registry.put({ ...entry, policy: chat.policy });
+      // The answer says where the chat is now. An Auto chat comes home by itself while this computer is awake
+      // (AutoCloud, in another process): it may be home already though the entry read before said Cloud.
+      entry = d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), policy: chat.policy, place: chat.place });
     }
     if (entry.place === "local") return out("already", entry);
-    const back = await comeBack(d, entry, { ...o, ...(chat ? { chat } : {}) });
-    return out("moved", back.entry, { backupRef: back.result.backupRef });
+    try {
+      const back = await comeBack(d, entry, { ...o, ...(chat ? { chat } : {}) });
+      return out("moved", back.entry, { backupRef: back.result.backupRef });
+    } catch (e) {
+      // AutoCloud brought it home between the policy call and the bring back: it is where it was asked to be.
+      // Chat move readback run 49103734711 failed "the chat does not run in Cloud" this way.
+      if (!(e instanceof CloudError && e.refusal?.code === "not_in_cloud")) throw e;
+      const now = (await getChat(d.client, entry.chatId)).chat;
+      if (now.place !== "local") throw e;
+      return out("already", d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), place: "local", policy: now.policy }));
+    }
   }
   // auto: here while this computer is awake, in Cloud while it is away.
   if (!entry) {

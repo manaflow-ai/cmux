@@ -113,6 +113,63 @@ describe("the room a running turn's rows give back", () => {
     expect(rig.scroller.scrollTop).toBe(END - 35);
   });
 
+  // Leo, 2026-12-12: "this thing sometimes has a gap for no reason and then it goes back down". A
+  // failed turn's error card that went (its turn auto-retried, its × closed it) or a recap that left
+  // was held as room under the last row, then came down a second time once the view was still.
+  test("a box that goes gives no room to hold: its place closes in one move", () => {
+    const failed = { id: "row-98", kind: "turnSummary", status: "failed", version: 1 } as AcpmuxRow;
+    const rows = turn(96).map((row) => (row.id === "row-98" ? failed : row));
+    const rig = makeRig({ rows, running: true });
+    rig.render();
+    for (let frame = 0; frame < 20; frame += 1) rig.advance(16);
+    const before = rig.screenY("row-96")!;
+    rig.resize("row-98", 20);
+    // At once, with no room under the last row: the rows over the card came down 30 px.
+    expect(rig.scroller.scrollTop).toBe(END - 30);
+    expect(rig.screenY("row-96")).toBe(before + 30);
+    expect(rig.screenY("row-99")).toBe(400 - 7 - 50);
+    rig.render();
+    expect(rig.frame.tail?.hold ?? 0).toBe(0);
+    // Nothing more moves once the view is still.
+    rig.advance(TAIL_ROOM_QUIET_MS + 1);
+    expect(rig.screenY("row-96")).toBe(before + 30);
+  });
+
+  test("a recap that leaves gives no room to hold, and a reply that shrinks with it still does", () => {
+    const recap = { id: "row-97", kind: "recap", version: 1 } as AcpmuxRow;
+    const rows = turn(96).map((row) => (row.id === "row-97" ? recap : row));
+    const rig = makeRig({ rows, running: true });
+    rig.render();
+    for (let frame = 0; frame < 20; frame += 1) rig.advance(16);
+    rig.update({ rows: rows.filter((row) => row.id !== "row-97") });
+    // The recap's 50 px and its 8 px gap went at once: nothing is held for them.
+    expect(rig.scroller.scrollTop).toBe(END - 58);
+    rig.render();
+    expect(rig.frame.tail?.hold ?? 0).toBe(0);
+    // A reply drawing shorter is still held as room, as before.
+    rig.resize("row-99", 20);
+    expect(rig.scroller.scrollTop).toBe(END - 58);
+    rig.render();
+    expect(rig.frame.tail?.hold).toBe(30);
+  });
+
+  test("a box that goes while a reply grows: the reply fills the room held first, the box closes at once", () => {
+    const failed = { id: "row-97", kind: "turnSummary", status: "failed", version: 1 } as AcpmuxRow;
+    const rows = turn(96).map((row) => (row.id === "row-97" ? failed : row));
+    const rig = makeRig({ rows, running: true });
+    rig.render();
+    for (let frame = 0; frame < 20; frame += 1) rig.advance(16);
+    // A reply draws 30 px shorter: held as room.
+    rig.resize("row-99", 20);
+    rig.render();
+    expect(rig.frame.tail?.hold).toBe(30);
+    // The card goes (50 to 10) as the reply grows back 20 px: the reply takes 20 of the room held.
+    rig.resize("row-97", 10);
+    rig.resize("row-99", 40);
+    rig.render();
+    expect(rig.frame.tail?.hold).toBe(10);
+  });
+
   test("with no turn running a shorter row brings the rows down, as a view at its end does", () => {
     const rows = turn(96);
     const rig = makeRig({ rows });

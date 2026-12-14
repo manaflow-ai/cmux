@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Start the nearest deltas and the notes fetch (no key, no token)",
+  "nightly_only": "runs BinaryDelta on the finished immutable DMG after signing-keychain cleanup, overlapping verification; tests/test_nightly_next_one_job.py guards ordering and the keyless environment"
+}
