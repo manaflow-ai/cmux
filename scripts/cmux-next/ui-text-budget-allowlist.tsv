@@ -79,7 +79,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextCookieImport/Resources/CookieImport.xcst
 Packages/macOS/CmuxNext/Sources/CmuxNextCookieImport/Resources/CookieImport.xcstrings	cookieImport.error.busy	15	12
 Packages/macOS/CmuxNext/Sources/CmuxNextCookieImport/Resources/CookieImport.xcstrings	cookieImport.error.nothingMatched	11	10
 Packages/macOS/CmuxNext/Sources/CmuxNextCookieImport/Resources/CookieImport.xcstrings	cookieImport.error.reasonRequired	25	20
-Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/AgentShare.xcstrings	agentShare.consent.detail	29	25
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.cli.execUnavailable	38	30
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.cli.machineWorkspaceHasNoPane	32	30
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/Cloud.xcstrings	cloud.cli.machineWorkspacesNotLoaded	34	30
@@ -168,8 +167,7 @@ webviews/src/agent-session/acpmux/Localizable.xcstrings	agentPair.paused.repeati
 webviews/src/agent-session/acpmux/Localizable.xcstrings	composer.cloudStartingPlaceholder	7	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelChecks	9	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelFailing	11	6
-webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepo	27	25
-webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepoFrom	35	25
+webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepoFrom	29	25
 webviews/src/pages/chief-views/Localizable.xcstrings	chiefViews.empty	11	10
 webviews/src/pages/cloud/Localizable.xcstrings	cleanup.policyRetained	32	25
 webviews/src/pages/cloud/Localizable.xcstrings	create.limitReached	30	25
