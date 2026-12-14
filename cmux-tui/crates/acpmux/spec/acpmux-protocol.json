@@ -201,6 +201,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/remote.circuit",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/tailnet/join",
       "params": true,
       "result": true
