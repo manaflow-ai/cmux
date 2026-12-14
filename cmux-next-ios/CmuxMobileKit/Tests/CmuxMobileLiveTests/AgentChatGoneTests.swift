@@ -200,20 +200,30 @@ import Testing
         #expect(await before.presence(of: "sess-gone") == .unknown)
     }
 
-    /// The tab of a chat that is gone: what the test heard of it.
-    func tab(of id: String, on hub: AcpmuxHub, _ heard: Heard) -> Task<Void, Never> {
+    /// A chat's tab: its source, which the hub holds only weakly (a chat nobody keeps goes away
+    /// and its reads stop), and the task that hears it.
+    @MainActor final class Tab {
+        let source: AcpmuxSessionSource
+        let reading: Task<Void, Never>
+        init(source: AcpmuxSessionSource, reading: Task<Void, Never>) { (self.source, self.reading) = (source, reading) }
+        func close() { reading.cancel() }
+    }
+
+    /// The tab of chat `id`, and what the test heard of it.
+    func tab(of id: String, on hub: AcpmuxHub, _ heard: Heard) -> Tab {
         hub.onChatGone = { id, nothingShown in heard.reported.append((id, nothingShown)) }
         let summary = AgentSessionSummary(id: "s20", name: "A chat", harness: "claude", agentName: "Claude", cwd: "/x", workspaceTitle: "main",
                                           macName: "Studio", macID: "m")
-        let events = hub.source(sessionID: id, summary: summary).events()
-        return Task { @MainActor in
+        let source = hub.source(sessionID: id, summary: summary)
+        let events = source.events()
+        return Tab(source: source, reading: Task { @MainActor in
             for await event in events {
                 for one in Self.flat(event) {
                     if case .clientError(let message) = one { heard.said.append(message) }
                     if case .historyLoading(let on) = one { heard.loading = on }
                 }
             }
-        }
+        })
     }
 
     /// A tab is open on a chat the Mac no longer has. Its history read is refused; the phone
@@ -223,8 +233,8 @@ import Testing
         let seen = Seen()
         let (_, _, hub) = try await connected(seen)
         let heard = Heard()
-        let reading = tab(of: "sess-gone", on: hub, heard)
-        defer { reading.cancel() }
+        let open = tab(of: "sess-gone", on: hub, heard)
+        defer { open.close() }
         // The first refusal is said too; the last word is that the chat is gone.
         await ReattachCatchUpLiveTests.waitUntil { !heard.reported.isEmpty && heard.said.last == "This chat is no longer on Studio." }
         #expect(heard.reported.map(\.0) == ["sess-gone"])
@@ -247,8 +257,8 @@ import Testing
         let seen = Seen()
         let (_, _, hub) = try await connected(seen, Mac(capabilities: []))
         let heard = Heard()
-        let reading = tab(of: "sess-gone", on: hub, heard)
-        defer { reading.cancel() }
+        let open = tab(of: "sess-gone", on: hub, heard)
+        defer { open.close() }
         // Four waits between five reads (250 ms doubling): under 4 s. Bounded here so a tab that
         // never stops fails with what it did, not with the suite's time limit.
         let deadline = ContinuousClock.now + .seconds(30)
@@ -268,8 +278,8 @@ import Testing
         let seen = Seen()
         let (_, _, hub) = try await connected(seen, Mac(attachRefused: ["sess-b"]))
         let heard = Heard()
-        let reading = tab(of: "sess-b", on: hub, heard)
-        defer { reading.cancel() }
+        let open = tab(of: "sess-b", on: hub, heard)
+        defer { open.close() }
         await ReattachCatchUpLiveTests.waitUntil { Self.attaches(seen, "sess-b") > AcpmuxSessionSource.goneAfterRefusals }
         #expect(heard.reported.isEmpty, "a chat the Mac has was called gone")
         #expect(!heard.said.contains("This chat is no longer on Studio."))
