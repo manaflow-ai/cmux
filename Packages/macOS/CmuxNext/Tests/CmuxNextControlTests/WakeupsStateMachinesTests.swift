@@ -146,6 +146,18 @@ import Testing
         #expect(active.phaseLabel == "done")
     }
 
+    /// Returns once `condition` holds, woken by each change of the observed values it reads: no poll and no count of
+    /// yields. 200 yields were a guess at how many main-actor turns the work line needs to reach its second wait; with
+    /// this suite's other tests on the main actor too it needed more, and the test failed on its own
+    /// (`targetsHiddenAtTheirTurn` is observed so that a test waits for it this way, `WorkLine`).
+    static func untilObserved(_ condition: @escaping @MainActor () -> Bool) async {
+        while !condition() {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                withObservationTracking { _ = condition() } onChange: { continuation.resume() }
+            }
+        }
+    }
+
     @Test func observationDeadlineAndWorkLinePreserveUncancellableWaitWithoutBusySpinning() async {
         let flag = DeadlineFlag()
         let deadline = ObservationDeadline(owner: "test.deadline.uncancellable", clock: ManualClock())
@@ -172,7 +184,7 @@ import Testing
             await line.waitForTarget(after: earlier, listed: { listed.ready }, mayReturn: { true },
                                      limit: .seconds(600), owner: "test.workline.cancelled")
         }
-        for _ in 0..<200 where line.targetsHiddenAtTheirTurn == 0 { await Task.yield() }
+        await Self.untilObserved { line.targetsHiddenAtTheirTurn > 0 }
         #expect(line.targetsHiddenAtTheirTurn == 1)
         lineTask.cancel()
         for _ in 0..<10 { await Task.yield() }
