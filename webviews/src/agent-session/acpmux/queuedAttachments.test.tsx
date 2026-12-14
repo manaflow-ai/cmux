@@ -588,3 +588,74 @@ for (const previewOnly of [true, false]) {
     expect(lost).toEqual(["my changes"]);
   });
 }
+
+for (const action of ["edit", "pull"]) {
+  for (const change of ["replace image", "change file", "same content"]) {
+    test(`${action} rechecks attachments after reading a queued image: ${change}`, async () => {
+      const container = installDom();
+      const handle = createRef<ComposerQueueHandle>();
+      const returned: string[] = [];
+      let release!: (src: string) => void;
+      const pending = new Promise<string>((resolve) => {
+        release = resolve;
+      });
+      const image = { id: "img-a", mimeType: "image/png", name: "a.png" };
+      const other = { id: "other", prompt: "Unaffected" };
+      const draw = async (refresh: boolean) => {
+        const entry: QueuedPrompt = {
+          id: "waiting",
+          prompt: "Read this",
+          images: [{ ...image, id: refresh && change === "replace image" ? "img-b" : image.id }],
+          inlineParts: [
+            {
+              kind: "file",
+              name: "report.txt",
+              uri: refresh && change === "change file" ? "file:///new/report.txt" : "file:///old/report.txt",
+              mimeType: "text/plain",
+              size: 8,
+            },
+          ],
+        };
+        await act(async () => {
+          root ??= createRoot(container);
+          root.render(
+            <ComposerQueue
+              handle={handle}
+              chat="chat-1"
+              queue={[entry, other]}
+              t={t}
+              readImage={() => pending}
+              onCancelEdit={async (id) => {
+                returned.push(id);
+                return false;
+              }}
+              onPullAll={async (items) => {
+                returned.push(...items.map((item) => item.id));
+                return items.map(() => false);
+              }}
+            />,
+          );
+        });
+      };
+      await draw(false);
+      await act(async () => {
+        if (action === "edit") {
+          container.querySelector<HTMLButtonElement>('[data-prompt-id="waiting"] [data-action="cancel-edit"]')!.click();
+        } else {
+          expect(handle.current?.pullAllToComposer()).toBe(true);
+        }
+        await actTurn();
+      });
+      expect(returned).toEqual([]);
+      await draw(true);
+      await act(async () => {
+        release(PNG_URL);
+        await actTurn();
+      });
+      expect(returned).toEqual([
+        ...(change === "same content" ? ["waiting"] : []),
+        ...(action === "pull" ? ["other"] : []),
+      ]);
+    });
+  }
+}
