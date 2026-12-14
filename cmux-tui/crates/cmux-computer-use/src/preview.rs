@@ -91,6 +91,8 @@ struct State {
     stream_generation: u64,
     streaming_generation: u64,
     tick: u64,
+    #[cfg(test)]
+    stream_reconciliations: usize,
 }
 
 /// The live preview's cards and watchers (see the module docs).
@@ -113,22 +115,43 @@ impl PreviewHub {
     }
 
     fn change(&self, f: impl FnOnce(&mut State, &mut Out)) {
+        self.update(true, f);
+    }
+
+    /// A frame or pointer event cannot change stream membership or generation.
+    fn publish(&self, f: impl FnOnce(&mut State, &mut Out)) {
+        self.update(false, f);
+    }
+
+    fn update(&self, refresh_streams: bool, f: impl FnOnce(&mut State, &mut Out)) {
         let (lines, stream, watchers) = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut out = Out::default();
             f(&mut state, &mut out);
-            let wanted = wanted_windows(&state);
-            if wanted != state.streaming {
-                // A change in the set also invalidates callbacks from the
-                // stream that is being stopped (including an unwatch).
-                state.stream_generation = state.stream_generation.wrapping_add(1);
+            if refresh_streams {
+                #[cfg(test)]
+                {
+                    state.stream_reconciliations += 1;
+                }
+                let wanted = wanted_windows(&state);
+                if wanted != state.streaming {
+                    // A change in the set also invalidates callbacks from the
+                    // stream that is being stopped (including an unwatch).
+                    state.stream_generation = state.stream_generation.wrapping_add(1);
+                }
+                if wanted != state.streaming
+                    || state.stream_generation != state.streaming_generation
+                {
+                    state.streaming = wanted.clone();
+                    state.streaming_generation = state.stream_generation;
+                    out.stream = Some((wanted, state.streaming_generation));
+                }
             }
-            if wanted != state.streaming || state.stream_generation != state.streaming_generation {
-                state.streaming = wanted.clone();
-                state.streaming_generation = state.stream_generation;
-                out.stream = Some((wanted, state.streaming_generation));
-            }
-            let watchers: Vec<Watcher> = state.watchers.iter().map(|(_, w)| w.clone()).collect();
+            let watchers: Vec<Watcher> = if out.lines.is_empty() {
+                Vec::new()
+            } else {
+                state.watchers.iter().map(|(_, w)| w.clone()).collect()
+            };
             (out.lines, out.stream, watchers)
         };
         if let Some((windows, generation)) = stream {
@@ -305,7 +328,7 @@ impl PreviewHub {
             _ => return,
         };
         let session = event.session();
-        self.change(|state, out| {
+        self.publish(|state, out| {
             let Some(card) = state.cards.get_mut(session) else { return };
             card.pointer = Some(at);
             if click {
@@ -334,7 +357,7 @@ impl PreviewHub {
             "data:image/jpeg;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(jpeg)
         ));
-        self.change(|state, out| {
+        self.publish(|state, out| {
             if !state.enabled {
                 return;
             }
