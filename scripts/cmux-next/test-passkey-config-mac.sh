@@ -6,6 +6,10 @@
 #   - with the cache the read returns within its bound, and a working agent's yes or no gets through.
 # Then reads this Mac's own agent both ways and prints the answers (a configured Mac reads yes).
 set -euo pipefail
+if [[ "$(uname -s)" != Darwin ]] || ! command -v xcrun >/dev/null 2>&1; then
+  echo "SKIP: needs macOS with xcrun"
+  exit 0
+fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 shim="$root/Packages/macOS/CmuxNext/CEFShim"
 work="$(mktemp -d "${TMPDIR:-/tmp}/passkey-config-mac.XXXXXX")"
