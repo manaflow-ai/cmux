@@ -208,6 +208,7 @@ import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
 import { setSuggestedTasks, subscribeSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
+import { openStartedOffer } from "../offer/openStartedOffer";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { pageEditHold, pageReleaseHold } from "../../../pages/shared/webSwap";
@@ -2968,7 +2969,7 @@ export function paneSnapshotEffect({
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           const fresh = typeof worktree === "boolean" ? worktree : offer.worktree;
           const cwd = fresh ? await offerWorktree(callNative, offer) : offer.cwd;
-          return client.startOffer(chat, offer, cwd, offerPicks(params));
+          return client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
         },
         // Do it here (cx-lo9yf): acpmux records the answer, then the task's prompt goes to this chat
         // as the person's own (queued behind a running turn).
