@@ -1403,11 +1403,13 @@ function ComposerFrame({
     if (!typed.trim()) pickedSkills.current = new Set();
     const texts: string[] = [];
     let restoredAttachments: ComposerAttachment[] = [];
+    let restoredAnnotations = false;
     for (const item of items) {
       let text = item.text;
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
+        restoredAnnotations ||= annotated.annotations.length > 0;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
@@ -1418,7 +1420,7 @@ function ComposerFrame({
         restoredAttachments = appendAttachments(restoredAttachments, restored.attachments);
     }
     const pulled = texts.join("\n\n");
-    if (!pulled && !restoredAttachments.length) return;
+    if (!pulled && !restoredAttachments.length && !restoredAnnotations) return;
     // The editor parses tokens synchronously: register payload IDs before replacing its document.
     attachmentsRef.current = appendAttachments(attachmentsRef.current, restoredAttachments);
     // Put back, not typed: the sending Enter says nothing about this change.
@@ -2691,7 +2693,7 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
-  // AutoCloud's feature flag (`labs.autoCloud`, default off): off, the machine chip below is not drawn.
+  // The machine chip follows the app's AutoCloud environment data.
   const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
@@ -3885,9 +3887,7 @@ function ComposerFrame({
         footCenter={
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
-                launch: off, a started chat's composer has no machine picker. A Cloud v2 chat runs on its own
-                machine and does not move from this chip: no chip for it either way. */}
+            {/* A Cloud v2 chat runs on its own machine and does not move from this chip. */}
             {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip

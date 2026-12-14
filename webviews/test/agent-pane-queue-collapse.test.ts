@@ -1212,16 +1212,16 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     await list.waitFor();
     expect(await pendingIds(page)).toEqual(PROMPTS.map((_, index) => `q-${index + 1}`));
     expect(await page.locator(".acpmux-composer .acpmux-queued, .acpmux-queue-fold").count()).toBe(0);
-    const text = pending(page, "q-1").locator(".acpmux-queued-text");
+    const text = pending(page, "q-1").locator(".cv-user__bubble");
     await page.waitForFunction(
       (expected) =>
-        document.querySelector('.acpmux-transcript-queue [data-prompt-id="q-1"] .acpmux-queued-text')?.textContent ===
+        document.querySelector('.acpmux-transcript-queue [data-prompt-id="q-1"] .cv-user__bubble')?.textContent ===
         expected,
       long,
     );
     expect(await text.textContent()).toBe(long);
     expect(await text.evaluate((el) => el.clientHeight)).toBeGreaterThan(45);
-    expect(await pending(page, "q-1").locator(".acpmux-queued-status").textContent()).toBe("Queued");
+    expect(await pending(page, "q-1").locator(".acpmux-queued-status").count()).toBe(0);
     await page.close();
   });
 
@@ -1272,7 +1272,7 @@ await requireBrowserLane("agent-pane-queue-collapse.test.ts", async () => {
     await row.getByRole("button", { name: "1 annotation" }).click();
     await page.getByText("Please clarify this sentence.", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
-    await row.locator(".acpmux-queued-status").click({ button: "right" });
+    await row.locator(".cv-annotation-chip").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Edit message" }).click();
     const editor = row.locator("textarea");
     await editor.waitFor();
