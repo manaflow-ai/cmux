@@ -196,9 +196,72 @@ pub fn bind(socket: &Path) -> std::io::Result<Option<UnixListener>> {
     }
 }
 
+/// The file a host runs from, as it was when the host started: an update that replaces it
+/// (a new inode, size or mtime at the same path, or no file) is seen at the next dial.
+pub struct ExeWatch {
+    path: PathBuf,
+    seen: Option<FileId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+}
+
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileId {
+        dev: meta.dev(),
+        ino: meta.ino(),
+        len: meta.len(),
+        mtime: meta.mtime(),
+        mtime_nsec: meta.mtime_nsec(),
+    })
+}
+
+impl ExeWatch {
+    /// Watch `path` from now on.
+    pub fn new(path: PathBuf) -> Self {
+        let seen = file_id(&path);
+        Self { path, seen }
+    }
+
+    /// This process's own binary (the installed path, never `/proc/self/exe`).
+    pub fn current() -> Option<Self> {
+        crate::self_command::SelfCommand::current().ok().map(|me| Self::new(me.exe))
+    }
+
+    /// Whether the file was replaced or removed since the watch began.
+    pub fn replaced(&self) -> bool {
+        self.seen.is_some_and(|seen| file_id(&self.path) != Some(seen))
+    }
+}
+
 /// Serve held-pipe streams on `listener` into `parking` until no pipe and no stream was held
 /// for `idle`.
 pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idle: Duration) {
+    serve_watching(listener, parking, idle, ExeWatch::current()).await;
+}
+
+/// [`serve`], with the binary `watch` names.
+pub async fn serve_watching(
+    listener: UnixListener,
+    parking: Arc<Parking<TcpStream>>,
+    idle: Duration,
+    watch: Option<ExeWatch>,
+) -> Option<PathBuf> {
+    let _ = watch;
+    let listening = listener.local_addr().ok().and_then(|a| a.as_pathname().map(Path::to_path_buf));
+    serve_inner(listener, parking, idle).await;
+    listening
+}
+
+async fn serve_inner(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idle: Duration) {
     let brokers: Arc<Parking<DuplexStream>> = Parking::new(RESUME_GRACE);
     let streams = Arc::new(AtomicUsize::new(0));
     // pipe-host.log beside the socket: the host runs with no stderr, so a debug line is never seen.
