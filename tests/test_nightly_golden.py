@@ -455,8 +455,8 @@ class WorkflowWiringTest(unittest.TestCase):
         compile_job = workflow["jobs"]["compile"]
         verdict = workflow["jobs"]["verdict"]
         self.assertEqual(verdict["needs"], "compile")
-        # The compile job waits only on the ci-stable scripts/ci overlay (RFD 0284), never on another verdict.
-        self.assertEqual(compile_job.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
+        # The compile job waits on nothing, never on another verdict.
+        self.assertIsNone(compile_job.get("needs"))
         self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
         # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.

@@ -87,8 +87,7 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                               "needs.tree-preflight.result": "skipped",
                               "needs.coalesce.outputs.run": "false"}
                     self.assertTrue(evaluate(self.keeper["if"], values))
-        # Only RFD 0284's ci-infra-overlay, a fetch that ends long before any publisher.
-        self.assertIn(self.keeper.get("needs"), (None, "ci-infra-overlay"), "keeper must start before the publisher completes")
+        self.assertIsNone(self.keeper.get("needs"), "keeper must start before the publisher completes")
 
     def test_untrusted_events_and_other_branches_cannot_point(self):
         values = {"github.repository": "manaflow-ai/cmux", "github.event_name": "push",

@@ -293,17 +293,19 @@ def staging_steps(findings: list[tuple[str, str]], pr: str = "PR") -> str:
 
 def stale_errors(findings: list[tuple[str, str]], pr: str = "PR") -> list[str]:
     """One GitHub ::error:: line per finding of replaced(), for the job that runs changed tests (keep
-    --changed-file): the lay put ci-stable's copy where the pull request's edit should run."""
+    --changed-file): the lay put ci-stable's copy where the pull request's edit should run. The step comes first and
+    the only pull request number is this one: cmux#79461's 308-character line, step last, read as "--pr 7946" when
+    cut at 300, and a hardcoded cmux#82289 (the incident of the docstring above) read as the culprit."""
     step = f"python3 cmux/scripts/ci/staged_tests.py stage --pr {pr} --open"
     out = []
     for rel, why in findings:
         if why == "restage":
-            text = (f"{rel}: staged copy stale, restage. cmux-infra staged other bytes of this test (the edit moved "
-                    f"after staging, cmux#82289), so this job would run ci-stable's copy, not your edit. In a "
-                    f"cmux-infra checkout at main: {step}")
+            text = (f"{rel}: staged copy stale, restage. In a cmux-infra checkout at main: {step} . cmux-infra "
+                    f"staged other bytes of this test (your edit moved after staging), so this job would run "
+                    f"ci-stable's copy, not your edit.")
         elif why == "stage":
-            text = (f"{rel}: not staged. ci-stable's copy replaces your edit in every cmux job (RFD 0284), so this job "
-                    f"would run that copy, not your edit. In a cmux-infra checkout at main: {step}")
+            text = (f"{rel}: not staged. In a cmux-infra checkout at main: {step} . ci-stable's copy replaces your "
+                    f"edit in every cmux job (RFD 0284), so this job would run that copy, not your edit.")
         else:
             text = f"{rel}: cmux-infra owns it; ci-stable's copy replaces your edit. Make it in cmux-infra cmux/scripts/ci/"
         out.append(f"::error file={rel}::{text}")

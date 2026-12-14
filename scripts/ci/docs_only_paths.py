@@ -277,16 +277,12 @@ API_CALL_LOG_ENV_BY_COMMIT = API_CALL_LOG_ENV_NO_JS.replace(
 DOCS_FALLBACK_SPLIT = "fromJSON(vars.CI_LINUX_SPLIT || '{}')['docs-only-fallback/gate'] || "
 
 
-# The public CI overlay and the app workflow roll out independently. Keep the
-# two exact forms readable during that transition, but only generate the new one.
+# The forms --check accepts while cmux's workflows catch up; --sync writes only the first.
 def fallback_check_variants(rendered: str) -> tuple[str, ...]:
-    overlay = f"  ci-infra-overlay:\n    if: {gate_condition()}\n"
-    legacy = rendered.replace(overlay, "  ci-infra-overlay:\n", 1)
     # Older app branches predate the per-job runner split key too.
     return tuple(
         form
-        for generation in (rendered, legacy)
-        for candidate in (generation, generation.replace("            scripts/ci/ci_process_tree.py\n", "", 1))
+        for candidate in (rendered, rendered.replace("            scripts/ci/ci_process_tree.py\n", "", 1))
         for routed in (candidate, candidate.replace(DOCS_FALLBACK_SPLIT, "", 1))
         for form in (routed, routed.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_NO_JS),
                      routed.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_BY_COMMIT))
@@ -302,29 +298,9 @@ def render_fallback(root: Path) -> str:
     order = [*DEFAULT_TYPES, *LABEL_ACTIONS, "ready_for_review", "edited", "closed"]
     types.sort(key=lambda t: order.index(t) if t in order else len(order))
     calls = json.dumps(configs, separators=(",", ":"), sort_keys=True)
-    # Keep --sync on the checkout's generation of the fallback. Once the
-    # reusable workflow is retired, never regenerate an overlay job.
-    if (root / ".github/workflows/ci-infra-overlay.yml").is_file():
-        producer = f"""  ci-infra-overlay:
-    if: {gate_condition()}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: docs-only-fallback
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{{{ secrets.CI_INFRA_DEPLOY_KEY }}}}
-
-"""
-        needs = "    needs: ci-infra-overlay\n"
-        action_path = ""
-        lay = """        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-"""
-    else:
-        producer = needs = ""
-        action_path = "            .github/actions/ci-infra-lay\n"
-        lay = "        uses: ./.github/actions/ci-infra-lay\n        with:\n"
+    # The gate lays ci-stable itself (RFD 0284); the ci-infra-overlay job is retired (cmux#82568).
+    action_path = "            .github/actions/ci-infra-lay\n"
+    lay = "        uses: ./.github/actions/ci-infra-lay\n        with:\n"
     out = f"""# Written by scripts/ci/docs_only_paths.py --sync from its WORKFLOWS; edit that file, not this one.
 name: docs-only fallback
 
@@ -353,7 +329,7 @@ concurrency:
   cancel-in-progress: true
 
 {API_CALL_LOG_ENV}jobs:
-{producer}  gate:
+  gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
@@ -366,7 +342,7 @@ concurrency:
       pull-requests: read
     outputs:
       missing: ${{{{ steps.plan.outputs.missing }}}}
-{needs}    steps:
+    steps:
       - name: Checkout the planner
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

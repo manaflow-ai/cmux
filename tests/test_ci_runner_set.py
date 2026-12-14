@@ -87,11 +87,8 @@ class RunnerSetTests(unittest.TestCase):
             POOL,
         ]
         self.assertEqual(" ".join(unrung(runs_on).split()), "${{ " + " || ".join(routes) + " }}")
-        # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
-        # own one-job secret label and places nothing, so no placement job comes before the router.
-        needs = job.get("needs") or []
-        needs = [needs] if isinstance(needs, str) else list(needs)
-        self.assertEqual([n for n in needs if n != "ci-infra-overlay"], [], needs)
+        # No placement job comes before the router: it needs nothing.
+        self.assertFalse(job.get("needs"), job.get("needs"))
         self.assertNotIn("portable-placement", jobs)
 
     def test_light_report_jobs_run_on_blacksmith_every_attempt(self) -> None:

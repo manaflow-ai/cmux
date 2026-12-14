@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check that each scripts/ci reader gets ci-stable after checkout (RFD 0284).
 
-Artifact downloads need an upstream producer unless the calling workflow
-provides it. The composite action resolves stable in the reader job itself.
-Both forms keep deploy credentials out of the reader and must target its tree.
+The composite action ./.github/actions/ci-infra-lay resolves stable in the reader job itself, holds no deploy
+credential and must target the reader's tree. The ci-infra-overlay job and its artifact lays are retired (cmux#82568):
+a workflow that brings either back fails here.
 """
 from __future__ import annotations
 
@@ -18,9 +18,10 @@ import yaml  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 GUARD = "[deterministic guard]"
-JOB = "ci-infra-overlay"
+RETIRED_JOB = "ci-infra-overlay"
 LAY = "Lay ci-stable scripts/ci (RFD 0284)"
-REUSABLE = "ci-infra-overlay.yml"
+RETIRED_REUSABLE = "ci-infra-overlay.yml"
+RETIRED_ARTIFACT = re.compile(r"ci-infra-(?:overlay|tests)-")
 TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh unpack|git checkout FETCH_HEAD --|/var/lib/cmux-git/cmux\.git|steps\.checkout\.outcome == 'failure'")
 # The language-boundaries check runs the base's own copy by design, and a change to its workflow is Leo's call
 # (.github/language-boundaries.toml). update-homebrew checks out only manaflow-ai/homebrew-cmux. nightly.yml runs
@@ -29,7 +30,7 @@ TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh
 # secret-reading step of app-ffi-release.yml runs only on the release ref (tests/test_ci_release_publish_tag_gate.py):
 # both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there. The NIGHTLY workflow
 # family deliberately runs its checked-in scripts, and changed-tests.yml intentionally runs the PR checkout's scripts
-# and tests, so an overlay artifact must never replace them.
+# and tests, so a lay must never replace them.
 CHECKED_IN_WORKFLOWS = {
     "auto-resume-nightly-notarization.yml", "bench-baselines-nightly.yml", "billing-nightly.yml",
     "ios-internal-nightly-trigger.yml", "ios-internal-nightly.yml", "nightly-compilation-cache.yml",
@@ -63,46 +64,42 @@ def readers() -> set[str]:
     return {"scripts/ci"} | tests
 
 
-def only_called(doc: dict) -> bool:
-    on = doc.get("on", doc.get(True)) or {}
-    if not isinstance(on, dict) or "workflow_call" not in on:
-        return False
-    call = on.get("workflow_call") or {}
-    return len(on) == 1 or bool(isinstance(call, dict) and call.get("secrets"))
-
-
 def cmux_tree(step: dict) -> bool:
     text = str(step)
     repo = str((step.get("with") or {}).get("repository", "")) if isinstance(step.get("with"), dict) else ""
     return bool(TREE_RE.search(text)) and repo in ("", "manaflow-ai/cmux", "${{ github.repository }}")
 
 
+def retired_findings(name: str, jobs: dict) -> list[str]:
+    """The retired ci-infra-overlay form (cmux#82568): its job, a need of it, or a lay of its artifact."""
+    out = []
+    for job_name, job in jobs.items():
+        if job_name == RETIRED_JOB or RETIRED_REUSABLE in str(job.get("uses", "")):
+            out.append(f"{name}:{job_name} is the retired {RETIRED_JOB} job")
+        needs = job.get("needs") or []
+        if RETIRED_JOB in ([needs] if isinstance(needs, str) else needs) or f"needs.{RETIRED_JOB}." in str(job.get("if", "")):
+            out.append(f"{name}:{job_name} needs the retired {RETIRED_JOB} job")
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            args = step.get("with") if isinstance(step.get("with"), dict) else {}
+            artifact = str(args.get("pattern") or args.get("name") or "")
+            if (str(step.get("uses", "")).startswith(("actions/download-artifact@", "actions/upload-artifact@"))
+                    and RETIRED_ARTIFACT.match(artifact)):
+                out.append(f"{name}:{job_name} moves the retired {artifact} artifact at step {step.get('name')!r}")
+    return out
+
+
 def findings(name: str, text: str, reads: set[str]) -> list[str]:
     doc = yaml.safe_load(text)
-    called = only_called(doc)
-    out = []
     jobs = {k: j for k, j in (doc.get("jobs") or {}).items() if isinstance(j, dict)}
-
-    def upstream(job_name: str) -> set[str]:
-        seen, todo = set(), [job_name]
-        while todo:
-            needs = jobs.get(todo.pop(), {}).get("needs") or []
-            for n in [needs] if isinstance(needs, str) else needs:
-                if n not in seen:
-                    seen.add(n)
-                    todo.append(n)
-        return seen
-
+    out = retired_findings(name, jobs)
     for job_name, job in jobs.items():
         dumped = str(job)
         for secret in ("CI_INFRA_DEPLOY_KEY", "CI_INFRA_READ_TOKEN"):
-            if secret in dumped and job_name != JOB:
-                out.append(f"{name}:{job_name} holds {secret} (only {JOB} may)")
-        if (name, job_name) in EXEMPT_JOBS:
-            continue
-        if job_name == JOB:
-            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
-                out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
+            if secret in dumped:
+                out.append(f"{name}:{job_name} holds {secret} (the lay action reads ci-stable with none)")
+        if (name, job_name) in EXEMPT_JOBS or job_name == RETIRED_JOB:
             continue
         tree, laid = False, False
         checkout_paths, destinations = set(), set()
@@ -126,25 +123,13 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 dest = "scripts/ci" if checkout == "." else f"{checkout}/scripts/ci"
             if inline and args.get("what", "scripts") == "tests":
                 continue
-            download = (uses.startswith("actions/download-artifact@") and
-                        (args.get("pattern") == "ci-infra-overlay-*" or args.get("name") == "ci-infra-overlay-run"))
-            if download or public or (inline and args.get("what", "scripts") == "scripts"):
+            if public or (inline and args.get("what", "scripts") == "scripts"):
                 if not (dest == "scripts/ci" or dest.endswith("/scripts/ci") or
                         dest == "${{ runner.temp }}/ci-infra-overlay"):
                     out.append(f"{name}:{job_name} invalid scripts lay destination {dest!r}")
                     continue
                 laid = True
                 destinations.add(dest)
-                if download and not called and JOB not in upstream(job_name):
-                    out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
-                continue
-            # cmux#81480 pins the fleet client to the workflow commit on
-            # the legacy branch. The writer adds a lay on migration, so this
-            # exception expires with that workflow's producer.
-            if (JOB in jobs and (name, job_name) == ("ios-sim-linux-build.yml", "build-fleet")
-                    and uses.startswith("actions/checkout@") and args.get("ref") == "${{ github.workflow_sha }}"
-                    and "/scripts/ci/fleet_ios_build.py" in args.get("sparse-checkout", "").splitlines()):
-                tree, laid = True, True
                 continue
             if cmux_tree(step):
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
@@ -183,22 +168,15 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
     return out
 
 
-def fetch_findings(text: str) -> list[str]:
-    doc = yaml.safe_load(text)
-    steps = str([step for job in (doc.get("jobs") or {}).values() for step in job.get("steps") or []
-                 if isinstance(step, dict) and step.get("id") == "fetch"])
-    if "ref=ci-stable" in steps and "${{ vars.CI_INFRA_PIN }}" in steps and not re.search(
-            r"github\.(head_ref|event\.pull_request)|inputs\.", steps):
-        return []
-    return [f"{REUSABLE} fetches a ref other than ci-stable or vars.CI_INFRA_PIN (a pull request could pick it)"]
-
-
 class OverlaySteps(unittest.TestCase):
     def test_every_job_reading_scripts_ci_lays_ci_stable_first(self) -> None:
-        producer = WORKFLOWS / REUSABLE
-        reads, bad = readers(), fetch_findings(producer.read_text()) if producer.exists() else []
+        reads = readers()
+        bad = [f"{RETIRED_REUSABLE} is retired (cmux#82568)"] if (WORKFLOWS / RETIRED_REUSABLE).exists() else []
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
-            if p.name not in EXEMPT | {REUSABLE}:
+            if p.name in EXEMPT:
+                bad += retired_findings(p.name, {k: j for k, j in (yaml.safe_load(p.read_text()).get("jobs") or {}).items()
+                                                 if isinstance(j, dict)})
+            elif p.name != RETIRED_REUSABLE:
                 bad += findings(p.name, p.read_text(), reads)
         # One subTest per finding, so each offender prints its own "FAIL: ... (finding=...)" line. One list assert
         # printed a single FAIL line whatever it named, and new_red_only.sh compares those lines: with the base
@@ -206,8 +184,8 @@ class OverlaySteps(unittest.TestCase):
         # check read "red on the base too" and passed; #80357 (ff9421929799) then added 10 more jobs.
         for finding in bad:
             with self.subTest(finding=finding):
-                self.fail(f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
-                          f"checkout: {finding}")
+                self.fail(f"{GUARD} RFD 0284 lay: run cmux-infra cmux/artifact_overlay_steps.py on this "
+                          f"checkout, or lay with ./.github/actions/ci-infra-lay: {finding}")
 
     def test_the_guard_sees_a_missing_lay_step_and_a_stray_token(self) -> None:
         wf = """on: push
@@ -223,10 +201,32 @@ jobs:
         got = findings("w.yml", wf, {"scripts/ci"})
         self.assertEqual(len(got), 2, got)
         self.assertIn("no lay step since", got[1])
-        laid = wf.replace("    env:\n      T: ${{ secrets.CI_INFRA_DEPLOY_KEY }}\n", "    needs: ci-infra-overlay\n") \
-            .replace("      - run: scripts", f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n"
-                     "        with: {pattern: ci-infra-overlay-*, path: scripts/ci}\n      - run: scripts")
+        laid = wf.replace("    env:\n      T: ${{ secrets.CI_INFRA_DEPLOY_KEY }}\n", "") \
+            .replace("      - run: scripts", f"      - name: \"{LAY}\"\n        uses: ./.github/actions/ci-infra-lay\n"
+                     "        with: {path: scripts/ci}\n      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
+
+    def test_the_guard_refuses_the_retired_overlay_form(self) -> None:
+        wf = f"""on: push
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+  build:
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@abc
+      - name: "{LAY}"
+        uses: actions/download-artifact@x
+        with: {{pattern: ci-infra-overlay-*, path: scripts/ci}}
+      - run: scripts/ci/check.sh
+"""
+        got = findings("w.yml", wf, {"scripts/ci"})
+        for want in ("is the retired ci-infra-overlay job", "needs the retired ci-infra-overlay job",
+                     "moves the retired ci-infra-overlay-* artifact", "no lay step since"):
+            with self.subTest(want=want):
+                self.assertTrue(any(want in g for g in got), got)
+        # An exempt workflow runs its own scripts, but it may not bring the overlay back either.
+        self.assertEqual(len(retired_findings("nightly.yml", yaml.safe_load(wf)["jobs"])), 3)
 
     def test_the_guard_sees_an_overlay_outside_the_readers_checkout(self) -> None:
         for cwd in ("nested", "${{ startsWith(runner.name, 'pool-') && '.' || 'nested' }}"):
@@ -240,9 +240,8 @@ jobs:
         with:
           path: nested
       - name: "{LAY}"
-        uses: actions/download-artifact@x
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
           path: scripts/ci
       - working-directory: {cwd}
         run: python3 scripts/ci/check.py
@@ -272,9 +271,8 @@ jobs:
     steps:
       - uses: actions/checkout@abc
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@x
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
           path: scripts/ci
       - uses: actions/checkout@abc
         with:

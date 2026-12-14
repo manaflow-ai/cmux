@@ -141,8 +141,7 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
     def test_suite_gates_are_disjoint(self) -> None:
         jobs = load()["jobs"]
         self.assertEqual(
-            # ci-infra-overlay lays cmux-infra's scripts/ci for the suites (RFD 0284) and runs whichever suite is asked.
-            {name: job["if"] for name, job in jobs.items() if name != "ci-infra-overlay"},
+            {name: job["if"] for name, job in jobs.items()},
             {
                 "e2e": "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'",
                 "billing": "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'billing'",

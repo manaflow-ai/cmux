@@ -444,8 +444,7 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
     gate_commands = "\n".join(str(step.get("run", "")) for step in gate["steps"])
 
     needs = lint["needs"]
-    expected = ["ci-infra-overlay", "validate-inputs"] if "ci-infra-overlay" in workflow["jobs"] else ["validate-inputs"]
-    assert sorted([needs] if isinstance(needs, str) else needs) == expected, needs
+    assert sorted([needs] if isinstance(needs, str) else needs) == ["validate-inputs"], needs
     assert lint["name"] == "lint (${{ matrix.os }})"
     assert lint["strategy"]["fail-fast"] is False
     [row] = lint["strategy"]["matrix"]["include"]
