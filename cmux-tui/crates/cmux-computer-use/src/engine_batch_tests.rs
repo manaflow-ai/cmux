@@ -175,6 +175,23 @@ fn require_confirmed_lets_a_confirmed_step_through() {
     assert_eq!(out.body["stopped"], false);
 }
 
+/// A guarded step needs the final read-back, but no separate responsiveness
+/// request when that read-back confirms the intended effect.
+#[test]
+fn confirmed_batch_step_skips_responsiveness_probe() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([
+            {"action": "set_value", "element_id": "t", "value": "x", "require": "confirmed"}
+        ]),
+    );
+    assert_eq!(step(&out, 0)["outcome"], "confirmed", "{}", out.body);
+    assert_eq!(step(&out, 0)["require_met"], true, "{}", out.body);
+    assert_eq!(*d.responsive_reads.lock().unwrap(), 0);
+}
+
 /// A step that only delivered (uncertain) stops a `require: confirmed`
 /// batch; the steps after it report not run, never success.
 #[test]

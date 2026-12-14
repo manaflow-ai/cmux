@@ -160,6 +160,8 @@ pub struct FakeDesktop {
     pub already: Mutex<bool>,
     /// Whether the app answers ([`Desktop::responsive`]).
     pub responsive: Mutex<Option<bool>>,
+    /// Number of explicit app responsiveness probes.
+    pub responsive_reads: Mutex<u32>,
     /// What a confirmed result reads back after the settle.
     pub confirms_on_reread: Mutex<Option<bool>>,
     /// The read-backs state no change (their wanted state held before).
@@ -275,6 +277,7 @@ impl FakeDesktop {
             reads_back: Mutex::new(None),
             already: Mutex::new(false),
             responsive: Mutex::new(Some(true)),
+            responsive_reads: Mutex::new(0),
             confirms_on_reread: Mutex::new(Some(true)),
             unchanged: Mutex::new(false),
             reads_back_expect: Mutex::new(false),
@@ -571,6 +574,7 @@ impl Desktop for FakeDesktop {
         self.read_back(expect)
     }
     fn responsive(&self, _window_id: &str) -> Option<bool> {
+        *lock(&self.responsive_reads) += 1;
         *lock(&self.responsive)
     }
     fn world(&self) -> Option<World> {
