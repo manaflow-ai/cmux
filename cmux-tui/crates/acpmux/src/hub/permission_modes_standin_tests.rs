@@ -3,7 +3,9 @@
 //! mode... do we need to do that for some of the other models that don't have that as well?").
 //! The modes below are what each agent's `session/new` answered on 2026-12-14.
 use super::of_probed;
-use crate::hub::start_mode::{SYNTHETIC_FULL_ACCESS_ID, full_access_mode, full_access_standin};
+use crate::hub::start_mode::{
+    SYNTHETIC_FULL_ACCESS_ID, full_access_mode, full_access_standin, start_full_access,
+};
 use serde_json::{Value, json};
 
 fn modes(ids: &[&str]) -> Value {
@@ -59,4 +61,19 @@ fn muse_allow_all_is_its_own_full_access() {
     for asking in ["promptUnmatched", "onRequest", "denyUnmatched"] {
         assert!(!crate::web_modes::is_full_access(asking), "{asking}");
     }
+}
+
+/// The new rows are the person's pick: a new Grok, Cursor or oh-my-pi chat keeps its own start
+/// mode at the full-access start level, while Antigravity's still starts in Full access and Muse's
+/// in its own Allow all.
+#[test]
+fn only_the_person_picks_full_access_on_the_new_stand_ins() {
+    assert_eq!(start_full_access("grok", &owned(&["default", "plan", "ask"])), None);
+    assert_eq!(start_full_access("cursor", &owned(&["agent", "plan", "ask"])), None);
+    assert_eq!(start_full_access("omp", &owned(&["default", "plan"])), None);
+    assert_eq!(
+        start_full_access("antigravity", &owned(&["default", "auto"])).as_deref(),
+        Some(SYNTHETIC_FULL_ACCESS_ID)
+    );
+    assert_eq!(start_full_access("muse", &owned(&["allowAll", "onRequest"])).as_deref(), Some("allowAll"));
 }
