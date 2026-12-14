@@ -171,14 +171,14 @@ test("an open whose frames the host then drops ends the handshake as reconnectin
 });
 
 /// A daemon over a fake socket that answers the handshake reads, then can drop the connection.
-function answeringSocket() {
+function answeringSocket(shouldAnswer: (method: string) => boolean = () => true) {
   const sockets: { onclose?: (event: unknown) => void; readyState: number }[] = [];
   const open = () => {
     const socket: any = {
       readyState: 1,
       send(raw: string) {
         const message = JSON.parse(raw);
-        if (message.id === undefined) return;
+        if (message.id === undefined || !shouldAnswer(message.method)) return;
         const result =
           message.method === "initialize"
             ? { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } }
@@ -195,6 +195,41 @@ function answeringSocket() {
   };
   return { open, sockets };
 }
+
+test("a stalled permission refresh probes the local daemon on the chat-open deadline", async () => {
+  jest.useFakeTimers();
+  let readAt: number | undefined;
+  const probes: number[] = [];
+  const daemon = answeringSocket((method) => {
+    if (method === "_acpmux/permission_groups") readAt = Date.now();
+    if (readAt === undefined) return true;
+    if (method === "_acpmux/peers") probes.push(Date.now() - readAt);
+    return false;
+  });
+  const client = await AcpmuxDirectClient.connect(
+    { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://127.0.0.1:1/", token: "t" },
+    () => {},
+    undefined,
+    daemon.open,
+    "daemon",
+  );
+  try {
+    client.permissions.configure(true);
+    client.permissions.select("gemini-chat");
+    void client.permissions.refresh();
+    await flush();
+    expect(readAt).toBeDefined();
+    // Advance past both thresholds so a regression reports the actual probe time.
+    jest.advanceTimersByTime(15_100);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toBeGreaterThanOrEqual(10_000);
+    expect(probes[0]).toBeLessThanOrEqual(10_001);
+    // A progress check must leave the read pending for a late reply.
+    expect(client.permissions.state.loading).toBe(true);
+  } finally {
+    client.close();
+  }
+});
 
 test("the pane's own reconnect after a lost daemon is jittered", async () => {
   const scheduled: number[] = [];
