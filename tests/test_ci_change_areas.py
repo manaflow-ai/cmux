@@ -50,6 +50,16 @@ def _parsed_workflow(text: str) -> dict:
     return yaml.safe_load(text)
 
 
+def _prime_workflow_cache() -> None:
+    # Each fork runs one test. Only parses done in the parent reach later workers.
+    # Preload the most frequently read workflow. Leave the rest off the serial path.
+    try:
+        _parsed_workflow(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        # Let the tests that read this file report their own failures.
+        return
+
+
 def read_workflow(path: Path) -> dict:
     """Reuse parsing of identical file contents; each test owns its own graph."""
     return copy.deepcopy(_parsed_workflow(path.read_text(encoding="utf-8")))
@@ -5974,10 +5984,9 @@ def test_package_lane_routing_leaves_the_full_suite_jobs_alone() -> None:
         assert "inputs.full_suite == 'true'" in condition, (job, condition)
         assert "swift_packages" not in condition, (job, condition)
 
-    workflow = MACOS_WORKFLOW.read_text(encoding="utf-8")
     gated_jobs = {
         job
-        for job in yaml.safe_load(workflow)["jobs"]
+        for job in read_workflow(MACOS_WORKFLOW)["jobs"]
         if "inputs.full_suite == 'true'" in workflow_job_block(job, MACOS_WORKFLOW)
     }
     assert gated_jobs == full_suite_only | {
@@ -6393,9 +6402,7 @@ def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
     failing test and no CI signal. Derive the composed name from the workflows
     themselves so a future move breaks this test instead of reuse.
     """
-    import yaml
-
-    ci = read_workflow((ROOT / ".github/workflows/ci.yml"))
+    ci = read_workflow(CI_WORKFLOW)
     caller = next(
         (key for key, job in ci["jobs"].items()
          if str(job.get("uses", "")).endswith("/ci-macos.yml")),
@@ -6403,7 +6410,7 @@ def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
     )
     assert caller, "no ci.yml job calls ci-macos.yml"
 
-    macos = read_workflow((ROOT / ".github/workflows/ci-macos.yml"))
+    macos = read_workflow(MACOS_WORKFLOW)
     inner = macos["jobs"]["macos-compile-admission"]["name"]
     composed = f"{caller} / {inner}"
 
@@ -6581,6 +6588,7 @@ def _main() -> int:
         return 0
     import multiprocessing
 
+    _prime_workflow_cache()
     failures = []
     with multiprocessing.get_context("fork").Pool(workers, maxtasksperchild=1) as pool:
         results = pool.imap_unordered(_run_named_test, names)
