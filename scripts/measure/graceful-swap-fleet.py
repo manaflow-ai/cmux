@@ -151,6 +151,8 @@ class Scenario:
         self.out = Path(opts.out).resolve()
         self.scratch = self.out / "scratch"
         self.home = self.scratch / "home"
+        # The Mac's own home, before env() swaps HOME for the app's sake: its Rust toolchain and caches stay in use.
+        self.real_home = os.environ.get("HOME") or os.path.expanduser("~")
         self.config = self.home / ".config" / "cmux" / "cmux-next.json"
         # Harness profiles: `cmux-next` on macOS (cmux-config NEXT_DIR, location.rs; #53567).
         self.harnesses = self.home / ".config" / "cmux-next" / "harnesses"
@@ -170,7 +172,8 @@ class Scenario:
 
     def env(self) -> dict:
         path = os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        return {**os.environ, "HOME": str(self.home), "CFFIXED_USER_HOME": str(self.home),
+        return {**os.environ, **self.tool_homes(self.real_home, os.environ),
+                "HOME": str(self.home), "CFFIXED_USER_HOME": str(self.home),
                 "TMPDIR": str(self.scratch / "tmp") + "/", "CMUX_NEXT_CONFIG_FILE": str(self.config),
                 "CMUX_WEB_SLOT_STATE_DIR": str(self.scratch / "web-slot"), "PATH": path, "APP": self.app,
                 # The dev server's in-page clock (webviews/dev-server/hotSwapTiming.ts) writes here: inpage() reads it.
@@ -179,6 +182,23 @@ class Scenario:
                 # NIGHTLY/NEXT, whose web ABI is not the tree's (step 294dc843: ABI 9 vs 7, every film no-op).
                 "CMUX_WEB_OVERLAY_APP": self.app,
                 "CMUX": self.cli_path, "CMUX_APP_SOCKET": self.socket or ""}
+
+    @staticmethod
+    def tool_homes(real_home: str, environ) -> dict:
+        """The Mac's Rust toolchain and build caches for the dev server's codegen under the fresh HOME. A fresh HOME has
+        no ~/.rustup, so the first rustc call in `bun run dev` (gen-github-refs-wasm.mjs, when the wasm module is not
+        current) had rustup auto-install the pinned toolchain into it: 84 s with no error line on a bench Mac (2026-12-14),
+        past web-overlay.sh's 60 s wait, so the perf cron's hot-swap part stopped at "the dev server did not start".
+        The host's install is used as it is, and RUSTUP_AUTO_INSTALL=0 turns a missing toolchain into a named error."""
+        def kept(name, default):
+            return environ.get(name) or default
+        return {"RUSTUP_HOME": kept("RUSTUP_HOME", f"{real_home}/.rustup"),
+                "CARGO_HOME": kept("CARGO_HOME", f"{real_home}/.cargo"),
+                # gen-github-refs-wasm.mjs: its private toolchain (fleet Macs' cross-volume fallback) and module cache.
+                "CMUX_WASM_RUSTUP_HOME": kept("CMUX_WASM_RUSTUP_HOME", f"{real_home}/.cache/cmux/rustup-wasm"),
+                "CMUX_GITHUB_REFS_WASM_CACHE": kept("CMUX_GITHUB_REFS_WASM_CACHE",
+                                                    f"{real_home}/.cache/cmux/github-refs-wasm"),
+                "RUSTUP_AUTO_INSTALL": "0"}
 
     def rpc(self, method, params=None, timeout=60):
         return bl.rpc_at(self.socket, method, params, timeout)
@@ -574,7 +594,9 @@ class Scenario:
         self.dev_server_log = Path(found.group(1)) if found else self.scratch / "web-slot" / "dev-server.log"
         if done.returncode:
             self.keep_dev_log()
-            raise RuntimeError("the dev server did not start")
+            tail = self.dev_log_tail(40)
+            log(f"GSW-FLEET dev server did not start; dev-server.log tail:\n{tail}")
+            raise RuntimeError(self.start_failure(tail))
         # Every page reloads onto the dev server (an asked change): the chats come back with composer and draft, and hold.
         if not wait_until(lambda: all(r.get("composer_visible") and r.get("composer_text_length") == len(DRAFTS[k])
                                       for k, r in self.chat_pages().items()),
@@ -612,6 +634,18 @@ class Scenario:
             out[k] = {"origin": data.get("cmuxHmrOrigin"), "hmr": data.get("cmuxHmr"),
                       **({"error": got["error"]} if "error" in got else {})}
         return out
+
+    @staticmethod
+    def start_failure(log_tail: str) -> str:
+        """The stop cause when `web-overlay.sh server --local` exits non-zero, with the dev server's own words. The
+        artifact the perf cron keeps is the summary alone, so a bare "did not start" left no cause anywhere (every
+        hot-swap part since 2026-12-13 said only that)."""
+        lines = [line.strip() for line in str(log_tail or "").splitlines() if line.strip()]
+        if not lines or lines[0].startswith("no dev-server.log at "):
+            return f"the dev server did not start: {lines[0] if lines else 'its dev-server.log is empty'}"
+        marked = [line for line in lines if any(w in line for w in ("error", "Error", "ERR", "panic", "failed"))]
+        said = marked[-1] if marked else lines[-1]
+        return f"the dev server did not start: {said[-300:]} ({'last error' if marked else 'last line'} of dev-server.log)"
 
     @staticmethod
     def dev_server_miss(pages, marks) -> str | None:

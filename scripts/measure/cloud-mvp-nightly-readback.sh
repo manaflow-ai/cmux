@@ -20,6 +20,8 @@
 #                  Archives only the receipt.
 #   proof=cloud-start-timing  measure New Tab, Cloud selection, folder setup and first reply with the Cloud v2 picker.
 #                  Requires the display step's delivered sign-in. Archives only the receipt.
+#   proof=managed-first-send  use Settings' Start New Chats In=Cloud default and send without opening a picker.
+#                  Requires the display step's delivered sign-in. Archives only the receipt.
 # Leo, 2026-11-26 (ask-bcaf32b275): "austin was also really wanting to have a demo of the auto/hybrid cloud thing.
 # and have it in the nightly. can we put our mvp in?"
 # Prints CMR PASS/FAIL lines with numbers, then the receipt (CLOUD_MVP_READBACK {json}); report.tgz holds result.json,
@@ -35,7 +37,7 @@ for arg in "$@"; do
     dmg=https://*) dmg="${arg#dmg=}" ;;
     build=*) build="${arg#build=}" ;;
     source=*) source_sha="${arg#source=}" ;;
-    proof=first-send-reconnect|proof=cloud-start-timing) proof="${arg#proof=}" ;;
+    proof=first-send-reconnect|proof=cloud-start-timing|proof=managed-first-send) proof="${arg#proof=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done

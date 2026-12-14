@@ -758,3 +758,58 @@ fn input_that_meets_the_persons_waits_for_them() {
     );
     assert_eq!(r.desktop.focus.lock().unwrap().clone(), Some(typing()));
 }
+
+#[test]
+fn audit_retains_metadata_only_and_bounds_agent_labels() {
+    let r = rig();
+    let context = CallContext {
+        label: format!("Fixture\n\t Agent {} fixture-private-label-tail", "x".repeat(100)),
+        ..ctx("audit-fixture")
+    };
+    let mut out = ToolOutput::ok(json!({
+        "route": "fixture-route",
+        "tree": "fixture-private-tree",
+        "data_base64": "fixture-private-recording",
+        "text": "fixture-private-input"
+    }));
+    out.png_base64 = Some("fixture-private-image".into());
+
+    r.engine.write_audit(&context, "type_text", None, &out);
+    let audit = std::fs::read_to_string(&r.audit).unwrap();
+    let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    assert_eq!(line["session"], "s1");
+    assert_eq!(line["tool"], "type_text");
+    assert_eq!(line["route"], "fixture-route");
+    assert_eq!(line["ok"], true);
+    let label = line["agent"].as_str().unwrap();
+    assert_eq!(label, safe_label(&context.label));
+    assert!(label.starts_with("Fixture Agent "));
+    assert!(label.chars().count() <= LABEL_MAX_CHARS);
+    assert!(!label.chars().any(char::is_control));
+    assert!(!audit.contains("fixture-private-"));
+    let fields = line.as_object().unwrap();
+    assert_eq!(fields.len(), 9);
+    for key in ["ts", "session", "agent", "origin", "tool", "app", "ok", "code", "route"] {
+        assert!(fields.contains_key(key), "{key}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&r.audit).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn audit_preserves_normal_labels_and_omits_error_details() {
+    let r = rig();
+    let context = ctx("audit-error");
+    let out = ToolOutput::error("fixture_error", "fixture-private-error-detail");
+
+    r.engine.write_audit(&context, "screenshot", None, &out);
+    let audit = std::fs::read_to_string(&r.audit).unwrap();
+    let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    assert_eq!(line["agent"], "Claude");
+    assert_eq!(line["code"], "fixture_error");
+    assert_eq!(line["ok"], false);
+    assert!(!audit.contains("fixture-private-error-detail"));
+}

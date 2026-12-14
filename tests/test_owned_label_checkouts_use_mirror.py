@@ -44,6 +44,7 @@ PENDING = {
     "nightly.yml:find-nightly-next-recovery": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:generate-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-deltas": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-deltas-prebuild": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-hedge": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-pkg": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-prebuild": "not converted yet: a github.com fetch on an owned label",

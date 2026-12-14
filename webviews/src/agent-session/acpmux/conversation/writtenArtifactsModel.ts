@@ -2,6 +2,7 @@ import type { AcpmuxRow } from "../model";
 import { type Artifact } from "./artifactPreview";
 import { toolArtifacts } from "./artifactWrites";
 import { PrefixFold } from "./prefixFlatMap";
+import { uniqueArtifacts } from "./artifactDedupe";
 
 /// A file the app opens in its Markdown page (.md and .markdown; .mdx opens as source, so it gets no preview).
 const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
@@ -50,3 +51,26 @@ const latestWrites = new PrefixFold<AcpmuxRow, LatestWrite, ReadonlyMap<string, 
   }
   return latest;
 });
+
+/// Versions in transcript order, with the first occurrence of each document body kept.
+/// Share the completed-write extraction with the latest-write view. An update with no
+/// new writes reuses the folded index, including each file's version array.
+const NO_VERSIONS: readonly Artifact[] = [];
+const versionsByPath = new PrefixFold<AcpmuxRow, LatestWrite, ReadonlyMap<string, readonly Artifact[]>>(
+  rowWrites,
+  (writes) => {
+    const byPath = new Map<string, Artifact[]>();
+    for (const { artifact } of writes) {
+      const path = artifact.path!;
+      const versions = byPath.get(path);
+      if (versions) versions.push(artifact);
+      else byPath.set(path, [artifact]);
+    }
+    for (const [path, versions] of byPath) byPath.set(path, uniqueArtifacts(versions));
+    return byPath;
+  },
+);
+
+export function writtenArtifactVersions(rows: readonly AcpmuxRow[], path: string): readonly Artifact[] {
+  return versionsByPath.read(rows).get(path) ?? NO_VERSIONS;
+}

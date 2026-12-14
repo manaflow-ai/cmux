@@ -238,15 +238,17 @@ export function unmarkScrolling(element: Element, timers: ScrollTimers = default
   if (element.hasAttribute(SCROLLING_ATTRIBUTE)) element.removeAttribute(SCROLLING_ATTRIBUTE);
 }
 
+// Check computed overflow BEFORE scrollHeight/clientHeight: reading layout geometry first forces
+// synchronous layout on every non-scrolling ancestor in `composedPath()` (20-40 nodes per 120Hz wheel tick).
 function scrolls(element: Element, dx: number, dy: number): boolean {
-  const vertical = dy !== 0 && element.scrollHeight > element.clientHeight;
-  const horizontal = dx !== 0 && element.scrollWidth > element.clientWidth;
-  if (!vertical && !horizontal) return false;
   const view = element.ownerDocument.defaultView;
   const style = view?.getComputedStyle(element);
   if (!style) return false;
   const can = (value: string) => value === "auto" || value === "scroll" || value === "overlay";
-  return (vertical && can(style.overflowY)) || (horizontal && can(style.overflowX));
+  const canY = dy !== 0 && can(style.overflowY);
+  const canX = dx !== 0 && can(style.overflowX);
+  if (!canY && !canX) return false;
+  return (canY && element.scrollHeight > element.clientHeight) || (canX && element.scrollWidth > element.clientWidth);
 }
 
 /**
@@ -255,7 +257,9 @@ function scrolls(element: Element, dx: number, dy: number): boolean {
 export function wheelTarget(event: Pick<WheelEvent, "composedPath" | "deltaX" | "deltaY">): Element | null {
   for (const node of event.composedPath()) {
     const element = node as Element;
-    if (typeof element.getAttribute !== "function" || typeof element.scrollHeight !== "number") continue;
+    // Check property presence (`in`) instead of `typeof element.scrollHeight`: reading `scrollHeight`
+    // forces synchronous layout on every non-scrolling ancestor in the composed path at 120Hz.
+    if (!element || typeof element.getAttribute !== "function" || !("scrollHeight" in element)) continue;
     if (scrolls(element, event.deltaX, event.deltaY)) return element;
   }
   return null;
@@ -336,15 +340,34 @@ export function isUserScroll(element: Element, lastInput: UserInput | undefined,
 export function installScrollingMarks(document: Document, timers: ScrollTimers = defaultTimers): void {
   if (installed.has(document)) return;
   installed.add(document);
+  const now = () => document.defaultView?.performance.now() ?? Date.now();
+  // Coalesce repeated 120Hz wheel lookups over the same target and scroll axis within one gesture window:
+  // walking 20+ composedPath ancestors with getComputedStyle on every 8.3ms tick only refreshes the 800ms timer.
+  let cachedWheel: { target: EventTarget | null; axis: number; scroller: Element | null; at: number } | undefined;
   document.addEventListener(
     "wheel",
     (event) => {
-      const target = wheelTarget(event as WheelEvent);
+      const wheel = event as WheelEvent;
+      const t = now();
+      const axis = (wheel.deltaY !== 0 ? 1 : 0) | (wheel.deltaX !== 0 ? 2 : 0);
+      let target: Element | null;
+      if (
+        cachedWheel &&
+        cachedWheel.target === wheel.target &&
+        cachedWheel.axis === axis &&
+        t - cachedWheel.at < 50 &&
+        (cachedWheel.scroller === null ||
+          (cachedWheel.scroller.isConnected && cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE)))
+      ) {
+        target = cachedWheel.scroller;
+      } else {
+        target = wheelTarget(wheel);
+        cachedWheel = { target: wheel.target, axis, scroller: target, at: t };
+      }
       if (target) markScrolling(target, timers);
     },
     { capture: true, passive: true },
   );
-  const now = () => document.defaultView?.performance.now() ?? Date.now();
   const input = (event: Event) =>
     lastUserInput.set(document, {
       at: now(),
@@ -488,7 +511,8 @@ export function nearScroller(path: readonly EventTarget[], x: number, y: number)
 /** Whether `node` is a scroller whose vertical or sideways bar lane holds `x`, `y` (one step of `nearScroller`). */
 function laneHolds(node: EventTarget, x: number, y: number): boolean {
   const element = node as Element;
-  if (typeof element.getBoundingClientRect !== "function" || typeof element.scrollHeight !== "number") return false;
+  // Avoid invoking the `scrollHeight` getter before `overflows()` checks computed overflow style.
+  if (!element || typeof element.getBoundingClientRect !== "function" || !("scrollHeight" in element)) return false;
   const vertical = overflows(element, "y");
   const sideways = overflows(element, "x");
   if (!vertical && !sideways) return false;

@@ -886,7 +886,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]),
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]), "flow_steps": [],
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -946,6 +946,10 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # The flow the look will run (None: the generic walk): the hot-verify client refuses a recorded flow look
     # without --video before it queues one (video_refusal).
     out["flow"] = planned_flow(changed)
+    # Its steps, so the client asks for a worker that can deliver them (cmuxterm-hq build-fleet/hot-verify
+    # look_where: a type or key step needs the console session, gui-console-input-v1). cmux#82919's
+    # chat-picture-rail look (2026-12-14) typed into the composer from an off-console session and ran 1 of 36 steps.
+    out["flow_steps"] = planned_flow_steps(out["flow"])
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -1211,7 +1215,21 @@ class Side:
 
     def remember(self, **fields) -> None:
         data = {**self.state(), **fields}
-        (self.dir() / STATE_FILE).write_text(json.dumps(data, indent=2) + "\n")
+        target = self.dir() / STATE_FILE
+        # The lifecycle reader can run while a try changes its record. Publish the
+        # complete JSON in one rename so a reader never sees a truncated record.
+        partial = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=target.parent,
+                prefix=f".{STATE_FILE}.", delete=False,
+            ) as out:
+                partial = Path(out.name)
+                out.write(json.dumps(data, indent=2) + "\n")
+            os.replace(partial, target)
+        finally:
+            if partial is not None:
+                partial.unlink(missing_ok=True)
 
     def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
@@ -1472,8 +1490,13 @@ class Shooter:
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Every capture must produce a new file, including a retry into an existing output path.
+        path.unlink(missing_ok=True)
         if self.kit_steps is not None:
-            return self.kit_steps.window_shot([pid], path)
+            method = self.kit_steps.window_shot([pid], path)
+            if not path.is_file() or path.stat().st_size == 0:
+                raise LookError("the kit's window shot wrote no image")
+            return method
         wid = window_id(pid)
         if wid is None:
             raise LookError("the copy has no on-screen window")
@@ -3191,6 +3214,10 @@ def theme_pair(stage: str, out: Path, sock: str, pid: int, repaint, shoot, recei
     theme_frames_differ. A read-back the copy could not make goes in receipt["theme_readback_skipped"]. With
     TOLERATE a theme-not-applied refusal removes both shots, goes in receipt["errors"] and returns False, so the
     stage has no pair to post and the look goes on (the after stage: its steps still run); otherwise it raises."""
+    # Invalidate the previous pair before any theme command can fail. A fresh light shot may survive
+    # a later failure, but it must never form a pair with a dark shot from an earlier run.
+    for mode in ("light", "dark"):
+        (out / stage / f"{mode}.png").unlink(missing_ok=True)
     try:
         for index, mode in enumerate(("light", "dark")):
             for note in set_theme(sock, mode, side, pid) or ():
@@ -3484,6 +3511,17 @@ def planned_flow(changed) -> str | None:
     return flow["name"] if flow else None
 
 
+def planned_flow_steps(name: str | None) -> list:
+    """The steps of the flow NAME (planned_flow's answer), [] for the generic walk or a flow that is gone."""
+    if not name:
+        return []
+    try:
+        flows = look_flow.load_flows()
+    except look_flow.FlowError:
+        return []
+    return next((list(f.get("steps") or []) for f in flows if f.get("name") == name), [])
+
+
 def video_refusal(flow: dict | None, no_video: bool) -> str | None:
     """Why a look must not start: a FLOW (its proof is the before and after video and GIF) with --no-video. Said
     before the copy launches, not as flow_pass's error after every step ran (cmux#77990, 2026-12-11: "flow before:
@@ -3702,14 +3740,25 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
             entry["shot"] = f"flow/{stage}-{Path(entry['shot']).name}"
     if flow.get("cleanup"):
         try:
-            run_kit_steps(kit, kit.validate({"steps": flow["cleanup"]}), pid, ctx["sock"], ctx["app"],
-                          work / "cleanup", env=ctx["env"], prepared=ctx["prepared"])
+            cleanup_steps = kit.validate({"steps": flow["cleanup"]})
+            cleanup_results = run_kit_steps(kit, cleanup_steps, pid, ctx["sock"], ctx["app"],
+                                            work / "cleanup", env=ctx["env"], prepared=ctx["prepared"])
+            for index, entry in enumerate(cleanup_results):
+                if entry.get("ok") is False:
+                    info["errors"].append(f"flow {stage} cleanup step {index} ({entry.get('name')}): "
+                                          f"{str(entry.get('answer') or 'failed')[:200]}")
+            if len(cleanup_results) < len(cleanup_steps):
+                info["errors"].append(f"flow {stage} cleanup: {len(cleanup_results)} of {len(cleanup_steps)} steps ran")
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             info["errors"].append(f"flow {stage} cleanup: {str(error)[:300]}")
     return results
 
 
 FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "muse": "Muse Code"}
+# The test agent's FAKE_STABLE_IDS seed: it names each cmux message id by its order in the chat, so a flow's before
+# and after passes echo the same text and their shots differ only by the change (cmux#74932, 2026-12-14: the two
+# passes' shots differed in the daemon's random msg_ ids alone).
+LOOK_ID_SEED = "look"
 
 
 def fake_chat_state(steps: list, scratch: Path) -> str | None:
@@ -3731,7 +3780,7 @@ def fake_chat_state(steps: list, scratch: Path) -> str | None:
         chat["harness"] = named
     path = scratch / "fake-chat-state.json"
     path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
-                                                "family": named}}))
+                                                "family": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED}}}))
     return str(path)
 
 
@@ -4352,12 +4401,23 @@ def checked_output(path: str) -> bool:
 PACKAGE_MANIFESTS = ("Package.swift", "Package.resolved")
 
 
+def cef_shim_source(path: str) -> bool:
+    """Inputs compiled by build-cef-shim.sh in a complete app, never a Swift-only swap."""
+    if path == "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h":
+        return True
+    root = "Packages/macOS/CmuxNext/CEFShim/src/"
+    name = path.removeprefix(root)
+    return (path.startswith(root) and "/" not in name and not name.startswith(".")
+            and name.endswith((".h", ".mm")))
+
+
 def can_build_swift_app(planned: dict) -> bool:
     """Whether a complete fleet app of the head covers every build reason in the plan: the look then shows that app
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the CEF shim sources compiled by the complete app build (cef_shim_source),
+    the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -4374,7 +4434,8 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path) or app_package(path) or checked_output(path))
+                                   or web_bundle_output(path) or app_package(path) or checked_output(path)
+                                   or cef_shim_source(path))
                              for path in paths)
                for reason, paths in build.items())
 
@@ -4384,10 +4445,11 @@ SWAP_REASONS = {"Swift", "Swift, resources or manifests", "strings"}
 
 def swap_carries(planned: dict) -> bool:
     """Whether a swap of the head's Swift into NIGHTLY's copy (look --head-app, swap-binary.sh) carries every build
-    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the FFI and the web ABI need
+    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the CEF shim, FFI and web ABI need
     the complete fleet app (can_build_swift_app); the plan's web and rust layers go in after the swap."""
     build = planned.get("build")
-    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS)
+    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS
+                and not any(cef_shim_source(path) for paths in build.values() for path in paths))
 
 
 def _ci_client() -> str:
@@ -4625,14 +4687,20 @@ def command_run(args) -> int:
                 idle_ttl_s = int(os.environ.get("CMUX_SIDE_TRY_IDLE_TTL_S", "7200"))
             except ValueError:
                 idle_ttl_s = 7200
-            owner_pid = os.environ.get("CMUX_SIDE_TRY_OWNER_PID", "").strip()
+            try:
+                owner_pid = int(os.environ.get("CMUX_SIDE_TRY_OWNER_PID", ""))
+            except ValueError:
+                owner_pid = None
+            if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
+                owner_pid = None
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
                           try_label=label, try_layers=layers,
                           started_at=now_s, last_activity_at=now_s, idle_ttl_s=idle_ttl_s,
-                          **({"owner_pid": int(owner_pid)} if owner_pid.isdigit() else {}))
+                          # A reused copy belongs to this invocation, even when it has no owner.
+                          owner_pid=owner_pid)
         try:
             handed = None
             # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux
