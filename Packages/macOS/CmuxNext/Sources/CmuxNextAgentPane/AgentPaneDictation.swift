@@ -15,6 +15,8 @@ public nonisolated enum AgentPaneDictationCommand: Equatable, Sendable {
     /// Whether the chat's harness takes voice input (ACP `promptCapabilities.audio`): sessions
     /// started from then on keep their audio for the prompt. The page says so whenever it changes.
     case recordAudio(Bool)
+    /// Direct in-box cloud dictation using the user's OpenAI or Gemini API key.
+    case startCloud(CloudDictationCredential)
 }
 
 /// The microphone the agent panes share: at most one listens at a time.
@@ -48,8 +50,10 @@ final class DictationMicrophone {
 /// session, keeping its text.
 final class AgentPaneDictation {
     private let microphone: DictationMicrophone
-    private let makeSession: () -> DictationSession
+    private let makeSession: (() -> DictationSession)?
     private var session: DictationSession?
+    private var pendingCloudCredential: CloudDictationCredential?
+    var cloudResolveTask: Task<Void, Never>?
     /// Delivers an update to the page (a script on the old host, an event on the page host).
     private let send: (DictationUpdate) -> Void
     /// The chat's harness takes voice input (``AgentPaneDictationCommand/recordAudio(_:)``), so
@@ -88,7 +92,7 @@ final class AgentPaneDictation {
     init(
         send: @escaping (DictationUpdate) -> Void,
         microphone: DictationMicrophone = .shared,
-        makeSession: @escaping () -> DictationSession = { AgentPaneDictation.defaultSession() }
+        makeSession: (() -> DictationSession)? = nil
     ) {
         self.send = send
         self.microphone = microphone
@@ -99,7 +103,7 @@ final class AgentPaneDictation {
     convenience init(
         evaluate: @escaping (String) -> Void,
         microphone: DictationMicrophone = .shared,
-        makeSession: @escaping () -> DictationSession = { AgentPaneDictation.defaultSession() }
+        makeSession: (() -> DictationSession)? = nil
     ) {
         self.init(send: { update in
             if let script = Self.script(update) { evaluate(script) }
@@ -108,24 +112,50 @@ final class AgentPaneDictation {
 
     var phase: DictationPhase { session?.phase ?? .idle }
 
-    /// The on-device engine. Debug builds hear a recorded clip instead when
+    /// The on-device or direct cloud engine. Debug builds hear a recorded clip instead when
     /// `CMUX_NEXT_DICTATION_AUDIO_FILE` names one (machines without a microphone).
-    static func defaultSession() -> DictationSession {
+    static func defaultSession(
+        cloudCredential: @escaping @MainActor () -> CloudDictationCredential? = { nil }
+    ) -> DictationSession {
         #if DEBUG
         if let recorded = DictationSession.recorded() { return recorded }
         #endif
-        return DictationSession()
+        return DictationSession(makeTranscriber: { meter in
+            if let credential = cloudCredential() {
+                return CloudDictationTranscriber(credential: credential, levelMeter: meter)
+            }
+            return OnDeviceDictationTranscriber(levelMeter: meter)
+        })
+    }
+
+    func cancelCloudResolve() {
+        cloudResolveTask?.cancel()
+        cloudResolveTask = nil
     }
 
     func handle(_ command: AgentPaneDictationCommand) {
         switch command {
         case .toggle:
-            if phase.isStartable { start() } else { activeSession().stop() }
+            cancelCloudResolve()
+            if phase.isStartable {
+                pendingCloudCredential = nil
+                start()
+            } else {
+                activeSession().stop()
+            }
         case .start:
+            cancelCloudResolve()
+            pendingCloudCredential = nil
+            start()
+        case .startCloud(let credential):
+            cancelCloudResolve()
+            pendingCloudCredential = credential
             start()
         case .stop:
             session?.stop()
         case .cancel:
+            cancelCloudResolve()
+            pendingCloudCredential = nil
             session?.cancel()
         case .openSettings(let permission):
             if let url = Self.settingsURL(permission) { open(url) }
@@ -138,11 +168,15 @@ final class AgentPaneDictation {
     /// the key past ``holdThreshold`` makes it push-to-talk, stopping on
     /// release. Key repeats while held do nothing. Any other event (the
     /// palette's Return, a stale one behind a menu or CLI call) is a plain toggle.
-    func toggle(from event: NSEvent?) {
+    func toggle(from event: NSEvent?, cloud credential: CloudDictationCredential? = nil) {
         let press = shortcutPress(event)
         if press?.isARepeat == true { return }
         let starting = phase.isStartable
-        handle(.toggle)
+        if starting, let credential {
+            handle(.startCloud(credential))
+        } else {
+            handle(.toggle)
+        }
         guard starting, let press, !phase.isStartable else { return }
         endHold()
         held = (press.keyCode, Self.chord(press.modifierFlags), press.timestamp)
@@ -196,6 +230,8 @@ final class AgentPaneDictation {
 
     /// The pane closed: drop any session and its text.
     func close() {
+        cancelCloudResolve()
+        pendingCloudCredential = nil
         endHold()
         endSleepWatch()
         session?.cancel()
@@ -204,7 +240,7 @@ final class AgentPaneDictation {
 
     /// Whether anything is still armed for a session (tests check nothing leaks).
     var holdsResources: Bool {
-        keyUpMonitor != nil || resignObserver != nil || sleepObserver != nil || session?.holdsResources == true
+        cloudResolveTask != nil || keyUpMonitor != nil || resignObserver != nil || sleepObserver != nil || session?.holdsResources == true
     }
 
     private func start() {
@@ -227,9 +263,16 @@ final class AgentPaneDictation {
         sleepObserver = nil
     }
 
+    private func takePendingCloudCredential() -> CloudDictationCredential? {
+        defer { pendingCloudCredential = nil }
+        return pendingCloudCredential
+    }
+
     private func activeSession() -> DictationSession {
         if let session { return session }
-        let made = makeSession()
+        let made = makeSession?() ?? Self.defaultSession(cloudCredential: { [weak self] in
+            self?.takePendingCloudCredential()
+        })
         made.onUpdate = { [weak self] update in
             guard let self else { return }
             self.deliver(update, recordedIn: self.recordingChat)
