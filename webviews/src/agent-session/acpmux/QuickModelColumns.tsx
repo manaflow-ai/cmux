@@ -21,7 +21,7 @@ import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
-import { AddAccountPanel } from "./AddAccountDialog";
+import { AddAccountPanel } from "./lazyScreens";
 import { signsInInPlace } from "./localAccountSignIn";
 import {
   builtinConnectionIdForFamily,
@@ -1013,7 +1013,10 @@ function Columns({
   );
   const levelsOf = (model: QuickModel): Choice[] => {
     if (model.efforts?.length === 0) return [];
-    if (runs(model)) return sessionLevels;
+    // When the live session reports levels, those are authoritative for the running model; if the
+    // session has not reported an effort option yet (reattaching, resuming, or switching), fall
+    // back to the model's catalog/probed efforts instead of showing Reasoning: None.
+    if (runs(model) && sessionLevels.length > 0) return sessionLevels;
     if (!model.efforts) return [];
     const levels = reasoningChoices(
       model.efforts.map((value) => ({ value })),
@@ -1059,18 +1062,36 @@ function Columns({
   // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
   const tuneHasLevels = ladder.length > 0;
   // One fixed default height in every chat (Lucas 2026-11-12: "we should have a default fixed height"): search row, six levels (Low to Ultracode) and Fast, measured from drawn rows so it follows density and text size. More levels scroll between heading and Fast; providers scroll under the levels. An edge drag sets the person's own height.
+  // The size an opening first draws at is the size it keeps (cmux#83634: the menu resized itself while
+  // open). Names, levels and fonts that change while it is open (a pick the session answers with other
+  // levels, another harness's catalog landing, a web font loading, a first level row drawing after an
+  // opening on a model with none) are measured at the next opening, never under the pointer. Only the
+  // person's own Text Size, density or interface size (the names' font) measures an open menu again.
+  const sizedOpening = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!open) return;
-    const key = `${namesKey}\u0001${effortKey}\u0001${menuNameFont(modelsList.current)}`;
-    if (natural?.key === key) return;
+    if (!open) {
+      sizedOpening.current = undefined;
+      return;
+    }
+    const font = menuNameFont(modelsList.current);
+    if (sizedOpening.current !== undefined && sizedOpening.current === font) return;
+    const key = `${namesKey}\u0001${effortKey}\u0001${font}`;
+    if (natural?.key === key) {
+      sizedOpening.current = font;
+      return;
+    }
     const tune = modelsList.current
       ?.closest(".acpmux-cols-body")
       ?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune");
-    const effortWidth = effortColumnWidth(effortLabels, tune);
-    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
+    const measuredEffort = effortColumnWidth(effortLabels, tune);
     const metrics = tuneMetrics(tune);
-    const height = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
-    const settled = (effortWidth !== undefined && height !== undefined) || effortLabels.length === 0;
+    const measuredHeight = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
+    // Settled only on this opening's own measures, so the next opening measures again what this one could not.
+    const settled = (measuredEffort !== undefined && measuredHeight !== undefined) || effortLabels.length === 0;
+    // A part this opening cannot measure (no level row drawn yet) keeps the last opening's meanwhile.
+    const effortWidth = measuredEffort ?? natural?.effort;
+    const height = measuredHeight ?? natural?.height;
+    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
     const menu = modelsList.current?.closest<HTMLElement>(".acpmux-cols");
     const em = menu ? Number.parseFloat(getComputedStyle(menu).fontSize) : NaN;
     // Kept in em of the menu's type (widthOf), not px; the effort column's fit stays in px.
@@ -1081,7 +1102,19 @@ function Columns({
         ...(effortWidth ? { effort: effortWidth } : {}),
         ...(height ? { height } : {}),
       });
-  }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
+    if (width && em > 0) sizedOpening.current = font;
+  }, [
+    open,
+    names,
+    namesKey,
+    effortLabels,
+    effortKey,
+    natural?.key,
+    natural?.effort,
+    natural?.height,
+    popupNode,
+    tuneHasLevels,
+  ]);
   const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
   const focusKey = focus ? keyOf(focus) : "";
   type Shown = {
@@ -1136,7 +1169,7 @@ function Columns({
   const level = setting?.effort;
   const levelChosen = !!setting?.chosen;
   const fastOn = !!setting?.fast;
-  const canLandEffort = focusRuns ? !!effort : menu.inlineEffort === true;
+  const canLandEffort = focusRuns ? !!effort || menu.inlineEffort === true : menu.inlineEffort === true;
   const offers = focus?.offers && focus.offers.length > 1 ? focus.offers : [];
   const runningOffer = picked
     ? focus?.offers?.find((offer) => keyOf(offer) === keyOf(picked))
@@ -1275,8 +1308,12 @@ function Columns({
   const land = (row: QuickModel, next: Shown, byHand = false) => {
     if (row.disabled) return;
     const target = next.model;
-    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session.
-    const canLand = runs(row) && byHand ? !!effort : menu.inlineEffort === true || (runs(row) && !!effort);
+    // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session
+    // (or via `onModelEffort` when the session has not reported its live effort option yet).
+    const canLand =
+      runs(row) && byHand
+        ? !!effort || menu.inlineEffort === true
+        : menu.inlineEffort === true || (runs(row) && !!effort);
     // A held pick with no level keeps none: the column's carried level is no choice.
     const lands = canLand && (next.chosen || !next.picked) ? next.effort : undefined;
     const pendingHere = !!pending && keyOf(target) === keyOf(pending.model);
@@ -1292,7 +1329,10 @@ function Columns({
       if (same) return;
       setHeld({ ...rowHeld, key: keyOf(row), ...(lands ? { effort: lands } : {}), fast: next.fast });
       if (pendingHere) setPending(undefined);
-      if (lands && lands !== now.effort) effort?.onPick(lands);
+      if (lands && lands !== now.effort) {
+        if (effort) effort.onPick(lands);
+        else menu.onModelEffort?.(target.id, lands);
+      }
       if (fast && next.fast !== now.fast) fast.onChange(next.fast);
       return;
     }
@@ -2761,7 +2801,7 @@ function Columns({
                           shown.setUp?.();
                         }}
                       >
-                        <span className="acpmux-cols-name">{t("harnesses.install")}</span>
+                        <span className="acpmux-cols-name">{shown.setUpLabel ?? t("harnesses.install")}</span>
                       </DrivenRow>
                     )}
                     <ModelRowWindow

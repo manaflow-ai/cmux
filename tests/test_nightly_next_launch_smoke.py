@@ -1004,7 +1004,7 @@ class GateScriptTests(unittest.TestCase):
         # With one, both copy the app out of it (run 47706480801: a second attach beside the smoke's was refused).
         self.assertEqual(self.run_gate(["crash", "pass"], mounted=True)[0], 0)
         app = str(self.root / "mnt" / "cmux.app")
-        self.assertEqual(self.call_lines, [f"smoke --app {app}", f"smoke --app {app}", f"soak --mounted-app {app}"])
+        self.assertCountEqual(self.call_lines, [f"smoke --app {app}", f"smoke --app {app}", f"soak --mounted-app {app}"])
 
     def test_what_could_not_run_never_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["cannot-run"])

@@ -8,7 +8,6 @@ fn hub(argv: &[&str]) -> Arc<Hub> {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     Hub::new(cfg, store)
 }
-
 fn listed(ids: &[&str]) -> Value {
     json!({"availableModels": ids.iter().map(|id| json!({"modelId": id, "name": id.to_uppercase()})).collect::<Vec<_>>()})
 }
@@ -824,6 +823,112 @@ async fn a_new_acp_sign_in_file_turns_its_model_list_stale_once() {
     assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
 }
 
+/// Routine OAuth access-token refreshes in `antigravity-oauth-token` (new token/writer_id/mtime,
+/// same `auth_method` and `id_token_email`) must not mark the model list stale or re-probe, while
+/// switching accounts, null `id_token` + `/token/id_token` JWT switches, identity-less JSON
+/// swaps, and signing out still trigger an immediate re-probe.
+#[tokio::test]
+async fn antigravity_oauth_token_refresh_does_not_reprobe_but_account_switch_and_logout_do() {
+    use base64::Engine as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.20").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {
+            "argv": [bin, "acp"],
+            "env": {"HOME": home.path()},
+        },
+    }));
+    let env = hub.config.read().await.harnesses["antigravity"].env.clone();
+    let cli_dir = home.path().join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    let token = cli_dir.join("antigravity-oauth-token");
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"alice@example.com","token":{"access_token":"tok-1"},"writer_id":"w1"}"#,
+    )
+    .unwrap();
+    let read_auth = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    let read_binary = crate::live_models::CacheKey::of(&bin);
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_acp_with(
+        "antigravity",
+        AcpModelList {
+            models: vec![("gemini-4-neon".into(), "Gemini 4 Neon".into())],
+            ..Default::default()
+        },
+        Some((read_binary, read_auth)),
+        1,
+        true,
+        stamp,
+    );
+
+    // Access-token refresh with different payload length and writer_id for the same account.
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"alice@example.com","token":{"access_token":"tok-2-much-longer-refreshed-access-token"},"writer_id":"w2"}"#,
+    )
+    .unwrap();
+    assert!(
+        hub.changed_acp_fingerprints().await.is_empty(),
+        "OAuth token refresh for the same account must not trigger a model re-probe"
+    );
+
+    // Switching to another Google account must still trigger a re-probe immediately.
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"bob@example.com","token":{"access_token":"tok-3"},"writer_id":"w3"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+
+    // Null top-level `id_token` must still fall through to `/token/id_token` JWT `sub` claim.
+    let jwt_for = |claims: &str| {
+        let p = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.as_bytes());
+        format!("hdr.{p}.sig")
+    };
+    std::fs::write(
+        &token,
+        format!(
+            r#"{{"auth_method":"oauth","id_token":null,"token":{{"access_token":"a","id_token":"{}"}}}}"#,
+            jwt_for(r#"{"sub":"user-123"}"#)
+        ),
+    )
+    .unwrap();
+    let fp_sub1 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    std::fs::write(
+        &token,
+        format!(
+            r#"{{"auth_method":"oauth","id_token":null,"token":{{"access_token":"refreshed-longer-token","id_token":"{}"}}}}"#,
+            jwt_for(r#"{"sub":"user-123"}"#)
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::harness_health::agent_files::auth_fingerprint("antigravity", &env),
+        fp_sub1,
+        "JWT sub identity must stay stable across access-token refreshes even when top-level id_token is null"
+    );
+
+    // JSON without email/sub falls back to file metadata so in-place credential swaps are detected.
+    std::fs::write(&token, r#"{"auth_method":"api_key","token":"key-1"}"#).unwrap();
+    let fp_no_id_1 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    std::fs::write(&token, r#"{"auth_method":"api_key","token":"key-2-longer"}"#).unwrap();
+    let fp_no_id_2 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    assert_ne!(fp_no_id_1, fp_no_id_2, "identity-less JSON must fall back to metadata");
+
+    // Signing out (removing the token file) must trigger a re-probe immediately.
+    std::fs::remove_file(&token).unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+}
+
 /// An ACP model list older than `LIVE_MAX_AGE` is due for a background re-probe (catching
 /// keychain-only sign-ins and server-side rollouts), while Codex ACP harnesses are left to
 /// `revalidate_live_models`.
@@ -904,12 +1009,13 @@ async fn acp_disk_cache_restores_efforts_and_binary_identity() {
 /// hardcodes. The reply below is agy 1.5.16's own `session/new` (trimmed to the model fields):
 /// two Gemini releases (its High/XHigh/Medium/Low variants are the `thought_level` option, the
 /// effort picker) plus the Claude and GPT-OSS models agy runs itself. Every one answered a prompt
-/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws the Gemini mark.
+/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws Antigravity's own mark
+/// (#81247); its Gemini models keep the Gemini mark.
 #[tokio::test]
-async fn antigravity_lists_agys_own_models_under_the_gemini_mark() {
+async fn antigravity_lists_agys_own_models_under_its_own_mark() {
     let profile: toml::Value =
         toml::from_str(include_str!("../../harnesses/antigravity.toml")).unwrap();
-    assert_eq!(profile["icon"].as_str(), Some("gemini"));
+    assert_eq!(profile["icon"].as_str(), Some("antigravity"));
     assert!(profile.get("models").is_none(), "Antigravity's models come from agy, not the profile");
 
     let reported = json!({
@@ -1000,6 +1106,10 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     let h = hub(&["acme-acp"]);
     let mut changes = h.subscribe_harness_changes();
 
+    // A launcher can have been marked unavailable before its CLI becomes visible on PATH. A
+    // successful model probe starts that launcher, so it must clear the stale refusal as well.
+    h.config.write().await.unavailable.insert("acme".into(), "stale PATH check".into());
+
     h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
     assert!(changes.try_recv().is_ok(), "new probe error should announce");
     let catalog = h.models_catalog().await;
@@ -1024,6 +1134,7 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     // Clearing the error announces once and removes `probeError` from `models_catalog`.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_ok(), "clearing probe error should announce");
+    assert!(!h.config.read().await.unavailable.contains_key("acme"));
     let catalog = h.models_catalog().await;
     let row = catalog["harnesses"]
         .as_array()
@@ -1103,4 +1214,56 @@ async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
     // A chat still on the old binary's report (no harness_argv to read) changes nothing.
     hub.remember_models(AGENT, &session_meta(AGENT, Some(model_options(&["gemini-4-neon"])), None));
     assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+}
+
+#[tokio::test]
+async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launch() {
+    let hub = hub(&["/usr/bin/muse", "acp"]);
+    let mut options = model_options(&["muse-wonder-full-1.0", "muse-spark-1.2"]);
+    assert!(hub.remember_models_from("acme", Some(&options), None, hub.model_lists.stamp()));
+    let catalog = hub.models_catalog().await;
+    let models = &catalog["harnesses"][0]["models"];
+    assert_eq!(models[0]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh", "max"]));
+    assert_eq!(models[0]["defaultEffort"], "high");
+    assert_eq!(models[1]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh"]));
+
+    let mut meta = session_meta("acme", None, None);
+    meta.harness_argv = vec!["muse".into(), "acp".into()];
+    meta.config_options = Some(options.clone().into());
+    let session = hub.insert_test_session(meta.clone());
+    assert_eq!(hub.session_detail(&session)["configOptions"][1]["currentValue"], "high");
+    assert!(hub.set_muse_effort(&session, &json!("ultra")).await.is_err());
+    let reply = hub.set_muse_effort(&session, &json!("xhigh")).await.unwrap().unwrap();
+    assert_eq!(reply["configOptions"][1]["currentValue"], "xhigh");
+    assert_eq!(current_effort(&session.meta()).as_deref(), Some("xhigh"));
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &session.meta());
+    assert_eq!(argv, ["muse", "acp", "--config", "reasoning_effort=\"xhigh\""]);
+
+    meta.effort_request = Some("max".into());
+    let mut spark = model_options(&["muse-spark-1.2"]);
+    meta.config_options = Some(spark.clone().into());
+    crate::hub::muse_effort::options(&meta, &mut spark);
+    assert_eq!(spark[1]["currentValue"], "high");
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &meta);
+    assert_eq!(argv, ["muse", "acp"]);
+
+    options.as_array_mut().unwrap().push(effort_option("reasoning_effort", &["low", "high"]));
+    let original = options.clone();
+    crate::hub::muse_effort::options(&meta, &mut options);
+    assert_eq!(options, original);
+}
+
+#[tokio::test]
+async fn grok_reasoning_follows_the_current_acp_model_without_a_model_option() {
+    let hub = hub(&["grok", "agent", "stdio"]);
+    let options = json!([effort_option("reasoning", &["low", "high"])]);
+    let mut available = listed(&["grok-build-0.1", "grok-4.7"]);
+    available["currentModelId"] = json!("grok-4.7");
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from("acme", Some(&options), Some(&available), now));
+    let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
+    assert_eq!(efforts["grok-4.7"], ["low", "high"]);
+    assert!(!efforts.contains_key("grok-build-0.1"));
 }

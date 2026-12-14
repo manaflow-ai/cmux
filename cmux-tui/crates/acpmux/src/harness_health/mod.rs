@@ -97,6 +97,10 @@ pub struct Subject {
     pub id: String,
     pub program: String,
     pub family: String,
+    /// A verified Copilot CLI launch, including the registry's npx wrapper.
+    pub copilot_cli: bool,
+    /// Direct Codex CLI / app-server launch (not an ACP adapter or gateway launcher).
+    pub codex_cli: bool,
     /// The profile's `auth.check` command.
     pub check: Vec<String>,
     /// The profile's env for the check (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`);
@@ -121,13 +125,24 @@ impl Subject {
     ) -> Option<Self> {
         let (resolved, unresolved): (Vec<_>, Vec<_>) =
             profile.env.iter().partition(|(_, v)| !v.contains("${"));
+        let copilot = crate::registry::copilot_login(id, &profile.argv);
+        let family = crate::config::derive_family(id, profile);
         Some(Self {
+            copilot_cli: copilot.is_some(),
+            codex_cli: codex_releases::is_codex_cli(&profile.argv, &family),
             id: id.to_owned(),
             program: profile.argv.first()?.clone(),
-            family: crate::config::derive_family(id, profile),
+            family,
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            login: auth.and_then(|a| a.login.clone()),
+            login: auth.and_then(|a| a.login.clone()).or(copilot).or_else(|| {
+                let path = profile.argv.first()?;
+                (id == "cursor"
+                    && Path::new(path).is_absolute()
+                    && Path::new(path).file_name()? == "agent"
+                    && crate::config::cursor_agent_launcher(path))
+                .then(|| format!("{} login", crate::run_elsewhere::shell_quote(path)))
+            }),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
         })
@@ -170,6 +185,7 @@ pub struct HealthService {
     /// People waiting behind `checking` or `updating`: a background check or update holding
     /// the lock stops queueing for background CLI slots while any wait (`background_cli`).
     person: crate::background_cli::PersonWaits,
+    version_refresh: Mutex<codex_releases::VersionRefresh>,
     pub(crate) turns: turns::InstallTurns,
 }
 
@@ -187,11 +203,15 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "codex" => "codex login",
         "claude" => "claude auth login",
         "gemini" => "gemini",
+        "copilot" => "copilot login",
         // Muse's official CLI owns browser/API-key sign-in. The ACP adapter
         // starts that CLI, so keep the same command available to both health
         // cards and `cmux harness login muse`.
         "muse" => "muse login",
         "opencode" => "opencode auth login",
+        "opencode-v2" => "opencode2 auth login",
+        "grok" => "grok login --device-auth",
+        "pi" => "pi-acp --terminal-login",
         // Cursor's CLI prints one cursor.com sign-in link (`agent_login`'s Cursor).
         "cursor" => "cursor-agent login",
         "antigravity" => "agy acp --login",
@@ -199,6 +219,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "unii" => crate::uniichat_endpoint::LOGIN,
         "hermes" => "hermes model",
         "openclaw" => "openclaw onboard",
+        "deepseek" => "dsh web",
         "kiro" => "kiro-cli login",
         // oh-my-pi's terminal counterpart of `/login` (can1357/oh-my-pi
         // `docs/cli-reference.md`, `commands/login.ts`).
@@ -235,6 +256,13 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
     }
     let program = Path::new(&s.program).file_name()?.to_string_lossy().to_lowercase();
     let home_named = |key: &str| !s.unresolved.iter().any(|k| k == key);
+    if s.copilot_cli {
+        if !home_named("COPILOT_HOME") || !home_named("HOME") {
+            return None;
+        }
+        let env = crate::login_env::effective_for(Some("copilot"), &s.env);
+        return agent_files::file_auth("copilot", "copilot", &env);
+    }
     match s.family.as_str() {
         "codex" if program.contains("codex") && home_named("CODEX_HOME") => {
             let env = crate::login_env::effective_for(Some("codex"), &s.env);
@@ -583,7 +611,7 @@ impl HealthService {
                 // A copy saved before this binary's version rules (a dev build's
                 // placeholder `0.0.0-next` read as older than a release) says
                 // outdated by this binary's comparison only.
-                row.outdated = matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+                row.refresh_outdated();
             }
             self.replace_rows(rows);
         }
@@ -593,6 +621,12 @@ impl HealthService {
     /// Whether a capture fixture's rows stand in for this machine's.
     pub(crate) fn fixed(&self) -> bool {
         self.settings.lock().unwrap_or_else(PoisonError::into_inner).fixture.is_some()
+    }
+
+    /// Test only: these rows stand as the last check's.
+    #[cfg(all(test, acpmux_tests_hub))]
+    pub(crate) fn set_rows_for_test(&self, rows: Vec<HarnessHealth>) {
+        self.replace_rows(rows);
     }
 
     /// The last check's rows (the saved copy until the first check).
@@ -680,6 +714,8 @@ impl HealthService {
             return self.rows();
         }
         let previous = self.rows();
+        let codex_cli_ids: std::collections::HashSet<String> =
+            subjects.iter().filter(|s| s.codex_cli).map(|s| s.id.clone()).collect();
         // Each subject starts its CLI (`--version`, `auth.check`): a few at a time
         // (`local_check_slots`), in the background through the daemon's background CLI slots,
         // and one `--version` per program however many profiles run it.
@@ -700,6 +736,7 @@ impl HealthService {
         for row in &mut rows {
             let kept = previous.iter().find(|p| {
                 p.id == row.id
+                    && p.program == row.program
                     && p.channel == row.channel
                     && p.package == row.package
                     && p.latest.is_some()
@@ -707,21 +744,21 @@ impl HealthService {
             let fresh = kept.filter(|p| {
                 p.latest_checked_at.is_some_and(|t| now.saturating_sub(t) < LATEST_TTL_MS)
             });
-            let install = channel::Install {
-                channel: row.channel,
-                package: row.package.clone(),
-                writes: None,
-            };
-            let url = settings.sources.as_ref().and_then(|s| latest::url(&install, s));
+            let lookup = latest::lookup(row, codex_cli_ids.contains(&row.id));
+            let url = settings.sources.as_ref().and_then(|s| latest::url(&lookup, s));
+            // With no sources (fetching is off: ACPMUX_HEALTH_FETCH=0, a test machine) a fresh
+            // saved answer stands, or no row is ever outdated; with sources, only an answer this
+            // lookup can ask again (a Codex row's channel may have moved).
+            let keep = url.is_some() || settings.sources.is_none();
             match (fresh, url) {
-                (Some(p), _) if !check_latest => {
+                (Some(p), _) if !check_latest && keep => {
                     row.latest = p.latest.clone();
                     row.latest_checked_at = p.latest_checked_at;
                 }
                 (_, Some(url)) => {
                     if !asked.contains_key(&url) {
                         let answer = match latest::fetch_json(&url).await {
-                            Ok(body) => latest::parse(row.channel, &body),
+                            Ok(body) => latest::parse(lookup.channel, &body),
                             Err(e) => {
                                 tracing::info!(harness = %row.id, error = %e, "newest version not read");
                                 None
@@ -739,18 +776,21 @@ impl HealthService {
                 }
                 _ => {}
             }
-            row.outdated =
-                matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+            row.refresh_outdated();
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
-        if settings.sources.as_ref().is_some_and(|s| s.npm == latest::Sources::public().npm) {
-            codex_releases::fill(&mut rows, &previous).await;
+        if settings.sources.as_ref().is_some_and(|s| {
+            let public = latest::Sources::public();
+            s.npm == public.npm && s.codex == public.codex
+        }) {
+            codex_releases::fill(&mut rows, &previous, &codex_cli_ids).await;
         }
         self.mark_auto(&mut rows, &settings);
         if let Some(path) = settings.cache.as_deref() {
             save(path, &rows);
         }
+        self.record_version_changes(&previous, &rows);
         self.replace_rows(rows.clone());
         rows
     }
@@ -887,11 +927,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             crate::codex_bundle::resolve_now(&[s.program.clone(), "app-server".into()]).health()
         })
         .flatten();
-    let mut found = if Path::new(&s.program).is_absolute() {
-        Path::new(&s.program).is_file().then(|| s.program.clone())
-    } else {
-        crate::config::which(&s.program)
-    };
+    let mut found = probe::installed_program(&s);
     let real = found.as_deref().and_then(|p| std::fs::canonicalize(p).ok());
     let install = channel::detect(&s.program, real.as_deref(), home);
     let mut problem = None;

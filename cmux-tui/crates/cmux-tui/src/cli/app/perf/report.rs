@@ -414,12 +414,6 @@ pub(super) struct ProfileReport {
     pub notes: Vec<String>,
 }
 
-impl ProfileReport {
-    pub fn metric(&self, key: &str) -> Option<&ProfileMetric> {
-        self.metrics.iter().find(|metric| metric.key == key)
-    }
-}
-
 fn profile_pad(text: &str, width: usize) -> String {
     let len = text.chars().count();
     if len >= width { text.to_owned() } else { format!("{text}{}", " ".repeat(width - len)) }

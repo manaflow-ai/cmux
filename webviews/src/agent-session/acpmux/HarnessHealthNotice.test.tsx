@@ -59,7 +59,7 @@ afterEach(async () => {
   saved.clear();
 });
 
-type Opened = { kind: string; text: string; cwd?: string; run: boolean };
+type Opened = { kind: string; text: string; cwd?: string; run: boolean; keep?: boolean; beside?: boolean };
 type Call = {
   method: string;
   params: Record<string, unknown>;
@@ -144,7 +144,7 @@ test("a signed-out agent CLI says so, and Log In runs its login in a terminal ta
   // An <output>: announced as a status, never an alert.
   expect(notice(container)?.tagName).toBe("OUTPUT");
   await press(container, "login");
-  expect(opened).toEqual([{ kind: "terminal", text: "codex login", cwd: "/work", run: true }]);
+  expect(opened).toEqual([{ kind: "terminal", text: "codex login", cwd: "/work", run: true, keep: true, beside: true }]);
   // Not Now hides it for this chat.
   await press(container, "dismiss");
   expect(notice(container)).toBeNull();
@@ -194,7 +194,7 @@ test("an expired sign-in says so, and Log In runs its login like a signed-out on
   expect(notice(container)?.dataset.harnessNotice).toBe("signedOut");
   expect(text(container)).toContain("Your Codex sign-in expired. Sign in to Codex to continue.");
   await press(container, "login");
-  expect(opened).toEqual([{ kind: "terminal", text: "codex login", cwd: "/work", run: true }]);
+  expect(opened).toEqual([{ kind: "terminal", text: "codex login", cwd: "/work", run: true, keep: true, beside: true }]);
 });
 
 test("an outdated agent CLI draws no line: the model chip offers its update; Skip This Version stays skipped until a newer one", async () => {
@@ -336,3 +336,15 @@ test("a failed update says so in one plain line, the updater's words under Detai
   expect(detail(container)).toBe("Not supported here.");
   expect(button(container, "dismiss")).not.toBeNull();
 });
+
+for (const version of [undefined, " ", "0.3.1"]) {
+  test(`an unverified update never offers a restart for ${JSON.stringify(version)}`, async () => {
+    const container = installDom();
+    const { calls, native } = host();
+    await render(container, outdated, [], "codex", native);
+    await press(container, "update");
+    await answer(calls[0], { ok: true, version });
+    expect(button(container, "restart")).toBeNull();
+    expect(button(container, "retry")).not.toBeNull();
+  });
+}

@@ -28,7 +28,7 @@ fn home_rules_blocking_ops_are_the_listed_ones() {
     let blocking: Vec<String> = ops::op_classes()
         .into_iter()
         .filter(|(_, c)| *c == ops::Cost::Blocking)
-        .map(|(name, _)| name.to_string())
+        .map(|(name, _)| name)
         .collect();
     assert_eq!(blocking, ["chief_home.app_links_unclaimed"], "{blocking:?}");
 }

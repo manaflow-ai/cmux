@@ -1619,20 +1619,20 @@ pub(super) fn connect(socket: &Path) -> Result<UnixStream, String> {
         .map_err(|error| connect_message(socket, &error))
 }
 
-fn connect_message(socket: &Path, error: &std::io::Error) -> String {
+pub(super) fn connect_message(socket: &Path, error: &std::io::Error) -> String {
     let messages = &crate::localization::catalog().app_control;
     let template = if socket_gone(error) { messages.needs_app } else { messages.unreachable };
     template.replace("{path}", &socket.display().to_string()).replace("{error}", &error.to_string())
 }
 
 /// Restarting or quit app; permission/uid failures are persistent, not this.
-fn socket_gone(error: &std::io::Error) -> bool {
+pub(super) fn socket_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
 }
 
 /// Uid-checks the peer before writing: a shared-dir socket can't pose
 /// as the app.
-fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
+pub(super) fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
     let stream = UnixStream::connect(socket)?;
     cmux_tui_core::platform::require_unix_peer_uid(&stream, expected_uid)?;
     Ok(stream)

@@ -33,10 +33,10 @@ public struct BlockingDetector: Sendable {
         #endif
     }
 
-    /// Whether this build has the detector (Debug, bench and Nightly builds).
+    /// Whether this build has the detector enabled (Debug, bench and Nightly builds; RC and Stable stay quiet).
     public var isCompiledIn: Bool {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-        true
+        table.isEnabled
         #else
         false
         #endif

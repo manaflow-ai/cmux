@@ -30,12 +30,7 @@ const MAX: usize = 10 << 20;
 /// The home every test here shares (the process's, set once).
 fn home() -> &'static Path {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let home = std::env::temp_dir().join(format!("acpmux-file-put-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        acpmux::config::set_home_override(home.clone());
-        home
-    })
+    HOME.get_or_init(crate::daemon_env::process_home)
 }
 
 fn hub() -> Arc<Hub> {

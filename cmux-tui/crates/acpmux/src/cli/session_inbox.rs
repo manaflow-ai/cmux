@@ -196,9 +196,12 @@ pub fn describe(reply: &Value) -> String {
         }
         for m in messages {
             text.push_str(&format!(
-                "\n\n[{}] from {}, promptId {}:\n{}",
+                "\n\n[{}] from {}{}{}{}, promptId {}:\n{}",
                 s(&m["kind"]),
                 s(&m["from"]),
+                sender_link(m, "agent_link"),
+                sender_link(m, "tab_link"),
+                sent_at(m),
                 s(&m["promptId"]),
                 s(&m["text"])
             ));
@@ -206,6 +209,23 @@ pub fn describe(reply: &Value) -> String {
         return text;
     }
     format!("Sent into thread {} (promptId {}).", s(&reply["threadId"]), s(&reply["promptId"]))
+}
+
+/// When the message reached the inbox, in UTC (", at 2026-12-05 06:13Z"); "" when it has no time.
+/// A thread lists its whole history, newest first, so a message days old reads like a new one
+/// without it: a reader that pipes a thread through `tail` gets its oldest messages and took
+/// a week-old warning for a fresh one.
+fn sent_at(message: &Value) -> String {
+    let at = &message["at"];
+    let ms = at.as_i64().or_else(|| at.as_str().and_then(|text| text.parse().ok()));
+    ms.and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+        .map(|time| format!(", at {}", time.format("%Y-%m-%d %H:%MZ")))
+        .unwrap_or_default()
+}
+
+/// A thread can have several senders. Show the address beside its own message.
+fn sender_link(message: &Value, key: &str) -> String {
+    message["sender"][key].as_str().map(|link| format!(" {link}")).unwrap_or_default()
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

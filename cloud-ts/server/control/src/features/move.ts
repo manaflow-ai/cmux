@@ -192,6 +192,12 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
 
   const transfer = (id: string) => ctx.sql.get<Transfer>("SELECT * FROM move_transfers WHERE id = ?", id);
 
+  const storedTransfer = (chatId: string, direction: Transfer["direction"], guard: number) =>
+    ctx.sql.get<Transfer>(
+      "SELECT * FROM move_transfers WHERE chat_id = ? AND direction = ? AND state = 'stored' AND guard = ? ORDER BY created_at DESC LIMIT 1",
+      chatId, direction, guard,
+    );
+
   // ---------- to Cloud ----------
 
   function waitStarted(threadId: string): Promise<void> {
@@ -229,20 +235,32 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
 
   async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null): Promise<ThreadInfo> {
     let t = chat.thread_id ? ctx.control.getThread(chat.thread_id) : undefined;
+    let pipelined = false;
     if (!t) {
       // First time in Cloud: a new thread. Its placement runs while `beforeSessionStart` below
       // restores the copy, and the machine loads the session instead of creating one.
       creating = { chatId: chat.id, manifest };
       try {
         // The person's model login rides with the thread's start, as any start's does (model-route.ts).
-        const start = { agent: chat.agent, title: chat.title, model: req.model, size: req.size, machineId: req.machineId, ...(req.credentials ? { credentials: req.credentials } : {}) };
+        const start = {
+          agent: chat.agent,
+          title: chat.title,
+          model: req.model,
+          size: req.size,
+          machineId: req.machineId,
+          ...(req.prompt ? { prompt: req.prompt } : {}),
+          ...(req.credentials ? { credentials: req.credentials } : {}),
+        };
         t = ctx.control.createThread(start, principal);
       } finally {
         creating = null;
       }
       chat.thread_id = t.id;
       save(chat);
-      await waitStarted(t.id);
+      // The first prompt rides with session.start. Returning while that start loads keeps the
+      // move request bounded by transfer time instead of the cold machine and harness startup.
+      pipelined = !!req.prompt;
+      if (!pipelined) await waitStarted(t.id);
     } else {
       const machineId = await machineFor(t, req.size, chat.team_id);
       const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
@@ -257,7 +275,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
     chat.working = 0;
     chat.checkpoint = null;
     save(chat);
-    if (req.prompt) await ctx.control.prompt(t.id, req.prompt);
+    if (req.prompt && !pipelined) await ctx.control.prompt(t.id, req.prompt);
     return ctx.control.getThread(t.id)!;
   }
 
@@ -415,13 +433,18 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
             for (let i = 0; i < 200 && t.status === "working"; i++) await sleep(50);
             if (t.status === "working") return fail(409, "busy", "the turn did not stop");
           }
+          const guard = userTurns(t.id);
+          const existing = storedTransfer(r.id, "down", guard);
+          if (existing) {
+            return json({ transferId: existing.id, manifest: JSON.parse(existing.manifest) as MoveManifest, chat: toChat(r) } satisfies BackBeginResponse);
+          }
           const machineId = await machineFor(t, undefined, r.team_id);
           const out = await ctx.requestMachine<MachineExportResponse>(
             machineId, MOVE_NS, "export", { chatId: r.id, sessionId: t.sessionId, haves: (b.haves ?? []).slice(0, 64) }, startTimeoutMs,
           ); // prettier-ignore
           const bad = checkManifest(out.manifest);
           if (bad) return fail(502, "export_failed", bad);
-          const transferId = storeTransfer(r, "down", out.manifest, null, userTurns(t.id));
+          const transferId = storeTransfer(r, "down", out.manifest, null, guard);
           return json({ transferId, manifest: out.manifest, chat: toChat(r) } satisfies BackBeginResponse);
         });
       } catch (e) {
@@ -435,6 +458,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       const b = (await req.json().catch(() => ({}))) as BackCommitRequest;
       const tr = b.transferId ? transfer(b.transferId) : undefined;
       const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
+      if (tr?.chat_id === r.id && tr.direction === "down" && tr.state === "applied" && r.place === "local") return json({ chat: toChat(r) });
       if (!tr || tr.chat_id !== r.id || tr.direction !== "down" || tr.state !== "stored" || !t) return fail(409, "no_transfer", "no such copy to finish");
       if (r.place !== "cloud") return fail(409, "not_in_cloud", "the chat does not run in Cloud");
       // The copy must still be the chat's latest state: a prompt sent after it was made voids it.
