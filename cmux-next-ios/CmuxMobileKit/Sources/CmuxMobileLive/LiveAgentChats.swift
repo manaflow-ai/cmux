@@ -165,14 +165,24 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     /// length of a list read (the rows a page opened again starts from, a removal on its way), and
     /// a tab of a chat that is gone can only fail (`AcpmuxHub+ChatPresence.swift`). No round trip
     /// when the phone holds the chat's row; else one read by id, while the row shows its progress.
+    /// A Mac that does not answer is asked again by itself (three reads, a jittered pause between
+    /// them); then the open ends as any other does when the Mac's agents cannot be reached.
     private func confirmOnMac(_ chat: AgentChatListing, macID: String) async throws {
         guard acpmux != nil else { return }
-        let hub = try await readyAcpmux(macID)
-        switch await hub.presence(of: chat.id) {
-        case .here: return
-        case .gone: throw WorkspaceCreationError("This chat is no longer on your Mac.", isForPerson: true)
-        case .unknown: throw WorkspaceCreationError("Couldn't check this chat on your Mac. Try again.", isForPerson: true)
+        var pause = Duration.milliseconds(400)
+        for attempt in 1...3 {
+            let hub = try await readyAcpmux(macID)
+            switch await hub.presence(of: chat.id) {
+            case .here: return
+            case .gone: throw WorkspaceCreationError("This chat is no longer on your Mac.", isForPerson: true)
+            case .unknown: break
+            }
+            guard attempt < 3 else { break }
+            // A bounded backoff between reads the Mac did not answer, not a synchronization.
+            try await Task.sleep(for: pause * Double.random(in: 1...1.5))
+            pause *= 2
         }
+        throw WorkspaceCreationError(Self.agentsAway, isForPerson: true)
     }
 
     public func setAgentChatArchived(_ chat: AgentChatListing, archived: Bool, on macID: String) async throws -> AgentChatListing {
