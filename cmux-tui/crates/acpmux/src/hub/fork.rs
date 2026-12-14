@@ -952,7 +952,7 @@ impl Hub {
         let helpers_part = if parent_meta.remote_origin || subagent {
             None
         } else {
-            self.fork_helpers_part(&session, &parent_meta.name, &name, running.is_some())
+            self.fork_helpers_part(session, &parent_meta.name, &name, running.is_some())
         };
         let delivered_before = !fresh && !moved && parent_meta.cmux_context_delivered;
         let cmux_context = match helpers_part {
@@ -960,7 +960,7 @@ impl Hub {
             None => cmux_context,
         };
         let helpers_noted = cmux_context
-            .as_ref()
+            .as_deref()
             .is_some_and(|parts| parts.iter().any(|p| p.source == fork_helpers::SOURCE));
         let mut meta = SessionMeta {
             schema: META_SCHEMA.into(),
