@@ -141,7 +141,7 @@ impl Hub {
             Default::default()
         };
         if let Some((model, levels)) =
-            options.and_then(|opts| crate::model_catalog::option_efforts(opts))
+            options.and_then(|opts| crate::model_catalog::option_efforts(opts, models))
         {
             efforts.entry(model).or_insert(levels);
         }
