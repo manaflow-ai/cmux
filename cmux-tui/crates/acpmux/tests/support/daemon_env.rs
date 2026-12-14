@@ -608,10 +608,9 @@ pub fn home(scratch: &Path) -> PathBuf {
 /// `<scratch>-chat`, beside that home and never in it. `acpmux new` refuses a current folder in
 /// acpmux's own state folder (`cli/session_folder.rs` `implicit_cwd`, #68193), so a chat folder
 /// under the scratch (`<scratch>/p`, `<scratch>/work`) failed each such test's first `new`. Only
-/// the path; [`make_chat_folder`] makes it. A `&Path`, not `impl AsRef<Path>`: every caller
-/// passes `&dir`, which clippy's `needless_borrows_for_generic_args` refused under a generic
-/// (test files across the crate red under `clippy --all-targets`).
-pub fn chat_folder(scratch: &Path) -> PathBuf {
+/// the path; [`make_chat_folder`] makes it.
+pub fn chat_folder(scratch: impl AsRef<Path>) -> PathBuf {
+    let scratch = scratch.as_ref();
     let name = scratch.file_name().expect("a scratch folder has a name").to_string_lossy();
     scratch.with_file_name(format!("{name}-chat"))
 }
