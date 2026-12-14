@@ -21,10 +21,12 @@ import {
 import { DATE } from "./turns";
 import { useChatVirtualizer, type ChatVirtualizerHandle } from "../../../ui/useChatVirtualizer";
 import { ReservePlanner } from "../list/reservePlanner";
-import { teardownDom } from "../../../../test/support/domTeardown";
+import { teardownDom, trackReactScheduler } from "../../../../test/support/domTeardown";
 
 const WIDTH = 680;
 const BASE_AT = Date.UTC(2026, 11, 11, 19, 0, 0);
+
+trackReactScheduler();
 
 const makeRow = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,
