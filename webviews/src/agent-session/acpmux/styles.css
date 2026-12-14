@@ -115,6 +115,11 @@
 .acpmux-context-ring:is(:disabled,[aria-disabled="true"]) .acpmux-context-track{stroke-opacity:1}
 :root[data-cmux-see-through]:not([data-reduce-transparency]) .acpmux-context-ring:is(:disabled,[aria-disabled="true"]){color:var(--cmux-text-secondary,var(--agent-muted))}
 .acpmux-context-ring:focus-visible{outline:1.5px solid var(--agent-text);outline-offset:2px}
+/* The snapshot remains visible while its live transcript takes over (chatSnapshot/shared.ts). The
+   phase selector is the source of truth, so the cue cannot flash for a page with no saved history. */
+.acpmux-chat-load-cue{position:fixed;top:calc(var(--acpmux-header-height, 0px) + 10px);left:50%;z-index:var(--layer-raised, 1);display:inline-flex;align-items:center;min-height:24px;box-sizing:border-box;padding:3px 9px;border:1px solid color-mix(in srgb,var(--agent-text) 14%,transparent);border-radius:999px;background:color-mix(in srgb,var(--agent-bg,var(--cmux-bg)) 88%,var(--agent-text));box-shadow:0 2px 10px color-mix(in srgb,var(--agent-text) 8%,transparent);color:var(--agent-muted,var(--cmux-text-secondary));font:500 var(--text-detail,12px)/1 var(--font-ui);letter-spacing:var(--text-detail--letter-spacing,0);pointer-events:none;opacity:0;visibility:hidden;transform:translate(-50%,-2px);transition:opacity 140ms ease,transform 140ms ease,visibility 140ms linear}
+html[data-chat-load="loading"] .acpmux-chat-load-cue[data-chat-load-cue="loading"],html[data-chat-load="loaded"] .acpmux-chat-load-cue[data-chat-load-cue="loaded"]{opacity:1;visibility:visible;transform:translate(-50%,0)}
+@media (prefers-reduced-motion:reduce){.acpmux-chat-load-cue{transition:none}}
 /* The `percent` look of the context ring (experiment context-ring-look, not shipped): the percent used as a caption beside the ring. */
 .acpmux-context:has(.acpmux-context-caption){display:inline-flex;align-items:center}
 .acpmux-context-caption{font-size:var(--text-caption);line-height:1;color:var(--agent-muted);font-variant-numeric:tabular-nums}

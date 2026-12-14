@@ -222,6 +222,17 @@ export function misfit(snapshot: ChatSnapshot, doc: Document): string | undefine
 export const CHAT_LOAD_ATTRIBUTE = "data-chat-load";
 export type ChatLoadPhase = "loading" | "loaded";
 
+/// Capture-only phase hold. A capture can keep either cue frame on screen with
+/// `?chat-load-cue=loading|loaded` or `CMUX_CHAT_LOAD_CUE=loading|loaded`; no hold
+/// is active unless one of those explicit values is present.
+export function chatLoadCueHold(doc: Document): ChatLoadPhase | undefined {
+  const query = doc.defaultView ? new URLSearchParams(doc.defaultView.location.search).get("chat-load-cue") : null;
+  const environment = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+    ?.CMUX_CHAT_LOAD_CUE;
+  const value = query ?? environment;
+  return value === "loading" || value === "loaded" ? value : undefined;
+}
+
 /// Sets the phase on `doc`'s root; the one place the two phases are written.
 export function setChatLoadPhase(doc: Document, phase: ChatLoadPhase): void {
   doc.documentElement.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);

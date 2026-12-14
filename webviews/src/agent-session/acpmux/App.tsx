@@ -869,6 +869,7 @@ import {
   watchChatSnapshot,
 } from "./chatSnapshot/live";
 import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
+import { ChatLoadCue } from "./chatSnapshot/ChatLoadCue";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
 import { watchLaunchSettle } from "./launchSettle";
 import { watchLaunchInputEcho } from "./launchInputEcho";
@@ -13375,6 +13376,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                     <ModelSwitchCatalog.Provider value={catalog}>
                       <RenderActionContext.Provider value={renderActionContext}>
                         <NoticeSlot>{pane}</NoticeSlot>
+                        <ChatLoadCue />
                       </RenderActionContext.Provider>
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
