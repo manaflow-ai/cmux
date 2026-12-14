@@ -10,6 +10,6 @@ for f in sorted(glob.glob('/tmp/ssm-*send.json')):
     print('PH',Counter(s[i]['phase'] for g,i in gaps if g>24.5))
     for i in big:
         for j in range(max(0,i-3),i+3):
-            y=s[j]; print("F",j,y['phase'],'top',round(y['top'],1),'st',round(y['scrollTop'],1),'fe',round(y['fromEnd'],1),'gap',y['liveGap'],'len',y['length'])
+            y=s[j]; print("F",j,y.get("liveRows",""),y['phase'],'top',round(y['top'],1),'st',round(y['scrollTop'],1),'fe',round(y['fromEnd'],1),'gap',y['liveGap'],'len',y['length'])
         print("--")
 PY
