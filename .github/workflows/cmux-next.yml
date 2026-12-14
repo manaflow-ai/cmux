@@ -5979,13 +5979,14 @@ jobs:
     permissions:
       actions: read
       contents: read
+      id-token: write  # the crash gate's app goes to the fleet store, signed by OIDC
       # Why: note-296
       statuses: write
     # Why: note-72
     timeout-minutes: 60
     # Why: note-364
     outputs:
-      crash_app: ${{ steps.crash-app.outcome == 'success' && format('cmux-next-crash-app-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+      crash_app: ${{ steps.crash-app.outcome == 'success' && format('cmux-next-crash-app-{0}-{1}-{2}', github.event.pull_request.head.sha || github.sha, github.run_id, github.run_attempt) || '' }}
     env:
       # Why: 2026-11-24-cmux-scheme-compile-1.md
       CMUX_SCHEME_FLEET_JOB: ${{ inputs.dev_daily != true && needs.cmux-scheme-compile-fleet.outputs.verdict == 'pass' && needs.cmux-scheme-compile-fleet.outputs.job_id || '' }}
@@ -6455,11 +6456,11 @@ jobs:
         id: crash-app
         if: ${{ !cancelled() && steps.crash-pack.outcome == 'success' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: ./.github/actions/r2-artifact/upload
         with:
-          name: cmux-next-crash-app-${{ github.run_id }}-${{ github.run_attempt }}
+          name: cmux-next-crash-app-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 1  # retention-class: handoff
-          compression-level: 0
+          if-no-files-found: error
           path: ${{ runner.temp }}/crash-gate/app.tgz
 
       # Why: note-78
@@ -6528,16 +6529,18 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      id-token: write  # the fleet store signs the run-scoped app handoff by OIDC; no store key here
     steps:
       - name: Check out the crash gate
         if: ${{ needs.cmux-scheme-compile.outputs.crash_app != '' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: "scripts/cmux-next\nscripts/ci/cmux-next-steps"
+          sparse-checkout: "scripts/cmux-next\nscripts/ci/cmux-next-steps\n.github/actions/r2-artifact"
       - name: Take the app the compile built
         if: ${{ needs.cmux-scheme-compile.outputs.crash_app != '' }}
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 5
+        uses: ./.github/actions/r2-artifact/download
         with:
           name: ${{ needs.cmux-scheme-compile.outputs.crash_app }}
           path: ${{ runner.temp }}/crash-gate
