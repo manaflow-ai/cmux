@@ -137,10 +137,11 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         case .success(let read): code = read
         case .failure(let problem): throw Failure.notSigned(problem)
         }
+        // The signer the person's Add or Use This Build records: each build of a running helper's universal file.
         switch approvals.verdict(for: code) {
         case .added: return nil
-        case .notAdded: throw Failure.notAdded(code.signer)
-        case .changed: return code.signer
+        case .notAdded: throw Failure.notAdded(code.withFileBuilds().signer)
+        case .changed: return code.withFileBuilds().signer
         }
     }
 

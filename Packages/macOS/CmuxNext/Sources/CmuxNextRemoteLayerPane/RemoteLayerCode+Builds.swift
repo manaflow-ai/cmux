@@ -16,11 +16,25 @@ nonisolated extension RemoteLayerCode {
                   let code = made, SecCodeCopySigningInformation(code, [], &info) == errSecSuccess,
                   let build = hex((info as NSDictionary?)?.object(forKey: kSecCodeInfoUnique) as? Data),
                   let check = requirement("identifier \"\(identifier)\" and cdhash H\"\(build)\""),
-                  // concurrency-allow: hashes one slice; only `file(_:)`'s @concurrent callers get here.
+                  // concurrency-allow: hashes one slice; only `file(_:)`'s and the launcher's @concurrent callers get here.
                   SecStaticCodeCheckValidity(code, [], check) == errSecSuccess else { return nil }
             builds.append(build)
         }
         return builds
+    }
+
+    /// Running code holds the one build the kernel runs, of its file's several: the person's Add or Use This Build of
+    /// it covers each build of that universal file, as of a file cmux reads, when the file still holds the build that
+    /// runs (each slice confirmed against its own code). Else, and for a file read whole or a developer's code (kept
+    /// by team), unchanged. A helper added from its running process once held one build, so cmux starting its file
+    /// later, which reads another slice first, showed it in Preview.
+    func withFileBuilds() -> RemoteLayerCode {
+        guard signer.builtHere, signer.cdhashes == [signer.cdhash], !signer.path.isEmpty,
+              let builds = Self.builds(of: URL(fileURLWithPath: signer.path), identifier: signer.identifier),
+              builds.count > 1, builds.contains(signer.cdhash) else { return self }
+        var code = self
+        code.signer.cdhashes = builds
+        return code
     }
 
     /// The architectures a universal Mach-O at `executable` holds (CPU type and subtype, as its header lists them);

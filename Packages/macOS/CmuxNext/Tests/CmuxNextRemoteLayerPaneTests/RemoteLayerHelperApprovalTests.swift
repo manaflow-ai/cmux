@@ -49,6 +49,38 @@ nonisolated struct RemoteLayerHelperApprovalTests {
         #expect(RemoteLayerCode.slices(of: URL(fileURLWithPath: script)).isEmpty)
     }
 
+    /// A helper read from its running process (attached by its socket, or a rebuild in Preview) runs one build of its
+    /// universal file. The person's Add or Use This Build of it covers each build of the file, so cmux starting that
+    /// file later shows it, not Preview (an attached helper once held only the build that ran).
+    @Test func addingARunningHelperCoversEachBuildOfItsFile() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Self.signed)
+        process.arguments = ["30"]
+        try process.run()
+        defer {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        let running = try RemoteLayerCode.process(process.processIdentifier).get()
+        #expect(running.signer.cdhashes == [running.signer.cdhash])  // the kernel's one build
+        let file = try Self.code(Self.signed)
+        #expect(file.signer.cdhashes.contains(running.signer.cdhash))
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        var asked: RemoteLayerHelperSigner?
+        do {
+            _ = try RemoteLayerHelperLauncher.admit(.success(running), approvals: approvals)
+        } catch let failure as RemoteLayerHelperLauncher.Failure {
+            if case .notAdded(let signer) = failure { asked = signer }
+        }
+        let signer = try #require(asked)  // what the card's Add records
+        #expect(Set(signer.cdhashes) == Set(file.signer.cdhashes))
+        let entry = await approvals.add(signer, name: "sleep")
+        #expect(approvals.verdict(for: file) == .added(entry))  // cmux starting the file: shown, not Preview
+        #expect(approvals.verdict(for: running) == .added(entry))
+        // Code already read whole, or a thin file's, is left as read.
+        #expect(file.withFileBuilds().signer == file.signer)
+    }
+
     @Test func aScriptOrUnsignedFileIsNeverAHelper() throws {
         let script = try Self.scratch("helper.sh", Data("#!/bin/sh\nexit 0\n".utf8))
         #expect(throws: RemoteLayerSignatureProblem.script(script)) { try RemoteLayerCode.file(script).get() }
