@@ -2522,7 +2522,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             // terminal tab on this click; coming back to the chat checks the harnesses again.
             logIn: (harness) => {
               healthStale.current = true;
-              return openAccountLogin(healthRowsRef.current, catalogRef.current, harness, cwdRef.current || undefined, callNative);
+              return openAccountLogin(
+                healthRowsRef.current,
+                catalogRef.current,
+                harness,
+                cwdRef.current || undefined,
+                callNative,
+              );
             },
           }
         : undefined,

@@ -134,6 +134,9 @@ impl Hub {
             self.move_to_installed(&updated);
             self.probe_live_models(false, Some(updated.clone())).await;
         }
+        if any_ran {
+            self.refresh_for_version_changes(&rows, Some(&updated)).await;
+        }
         let row = |id: &str| rows.iter().find(|r| r.id == id);
         let version = |id: &str| row(id).and_then(|r| r.version.clone());
         let results: Vec<Value> = ran
