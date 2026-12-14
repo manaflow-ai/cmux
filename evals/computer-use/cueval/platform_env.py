@@ -91,17 +91,20 @@ def python_for_fixtures() -> str:
     return os.environ.get("CUEVAL_FIXTURE_PYTHON", sys.executable)
 
 
-WEB_APP_KINDS = {"catalog", "prefs"}  # web_app.py pages on every platform
+WEB_APP_KINDS = {"catalog", "prefs", "upload"}  # browser fixtures on every platform
 
 
 def web_app_kind(kind: str) -> bool:
-    """Fixtures served as pages in the OS browser: catalog and prefs everywhere, and on
-    macOS the form too (Tk there answers no accessibility and takes no background input)."""
+    """Fixtures served as pages in the OS browser: catalog, prefs and upload everywhere,
+    and on macOS the form too (Tk there answers no accessibility and takes no background input)."""
     return kind in WEB_APP_KINDS or (kind == "form" and platform_name() == "macos")
 
 
 def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.Popen:
-    if web_app_kind(kind):
+    if kind == "upload":
+        cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_upload.py"),
+               "--port", str(opts["port"]), "--state", state_path, "--code", str(opts["code"])]
+    elif web_app_kind(kind):
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_app.py"), "--mode", kind,
                "--port", str(opts["port"]), "--state", state_path]
         for key in ("code", "title", "item", "price", "position", "seed"):
