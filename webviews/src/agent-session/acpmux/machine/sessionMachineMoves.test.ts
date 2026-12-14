@@ -55,6 +55,18 @@ test("no other Mac: no rows, so the row stays plain", () => {
   ).toEqual([]);
 });
 
+test("a Cloud chat gets no rows: Cloud moves stay off (#76198)", () => {
+  expect(
+    deviceEntries(
+      { targets: TARGETS, where: { kind: "cloud", name: "vm-1" }, name: "Medium" },
+      { moveTo: () => {} },
+      false,
+      undefined,
+      t,
+    ),
+  ).toEqual([]);
+});
+
 test("while a move runs, the targets are greyed", () => {
   const rows = deviceEntries(
     { targets: TARGETS, where: { kind: "local" }, name: "x" },

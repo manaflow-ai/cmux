@@ -86,7 +86,7 @@ extension CloudHandlers {
         guard let pane = daemon.store.pane(holding: tab), let index = pane.tabs.firstIndex(where: { $0 === tab }) else { return false }
         let shown = pane.defaultTabIndex == index
         guard let pending = try? services.agentTabs.open(in: pane.handle, of: daemon, session: session), let created = try? await pending.value() else { return false }
-        _ = try? await daemon.connection?.moveTab(created.surface, to: pane.handle, index: index)
+        _ = try? await daemon.connection?.moveTab(created.surface, to: pane.handle, index: pane.tabs.firstIndex(where: { $0 === tab }) ?? index) // read again: tabs may have moved meanwhile
         if shown { services.agentTabs.selectInPaneScoped(AgentTabKey(machine: daemon.machineID, key: created.key)) }
         return true
     }

@@ -76,7 +76,7 @@ import { useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
 import { machineWhere } from "../../machine/machineChipModel";
-import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
+import { deviceEntries, machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
@@ -403,6 +403,17 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     const moves = sessionMachineMoves(sessionForMenu, say);
     const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
     const shownName = machineTitle || (where.kind === "local" ? props.machineName : where.name) || t("place.thisMac");
+    // With Cloud moves off, the menu is the Mac moves alone: no Bring Back, Cancel or Retry rows (they show under the row).
+    if (!SESSION_INFO_MACHINE_MOVES) {
+      const macs = deviceEntries(
+        { targets: header.moveTargets, where, name: shownName },
+        moves,
+        place?.move?.state === "moving",
+        props.machineName,
+        t,
+      );
+      return macs.length ? macs : undefined;
+    }
     const entries = machineMenuEntries(
       {
         onCloud: where.kind === "cloud",

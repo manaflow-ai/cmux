@@ -136,7 +136,7 @@ export function machineMenuEntries(
 
 /// The device rows: where the chat runs now, checked, then every other connected Mac (Rust lists only connected ones),
 /// This Mac among them when the chat runs elsewhere. A pick is `pane.moveToMachine`; "move back" is the same list.
-/// None when there is nowhere to go, so the row stays plain.
+/// None when there is nowhere to go, or the chat runs on Cloud, so the row stays plain.
 export function deviceEntries(
   { targets, where, name }: { targets: readonly HeaderMoveTarget[]; where: MachineChipWhere; name: string },
   actions: Pick<MachineChipActions, "moveTo">,
@@ -144,6 +144,8 @@ export function deviceEntries(
   localName: string | undefined,
   t: Translate,
 ): MachineMenuEntry[] {
+  // A Cloud chat moves nowhere from here: Cloud moves stay off (#76198).
+  if (where.kind === "cloud") return [];
   const thisMac = shownMachineName(localName) ?? t("place.thisMac");
   const home = where.kind !== "local" ? targets.filter((target) => target.kind === "local") : [];
   const others = [...home, ...otherMoveTargets(targets, where, name).filter((target) => target.kind === "ssh")];
