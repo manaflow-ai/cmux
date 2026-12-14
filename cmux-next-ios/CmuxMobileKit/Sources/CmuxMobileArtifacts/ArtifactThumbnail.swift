@@ -269,6 +269,8 @@ extension ArtifactMemo where Value == ArtifactThumbnail {
 public enum ArtifactThumbnailCacheLifecycle {
     public static func clearForSignOut() {
         ArtifactThumbnail.cache.clear()
+        // Files kept from the signed-out account's Macs go with its thumbnails.
+        PreviewCopyCache.shared.clear()
     }
 }
 #endif

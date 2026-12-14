@@ -17,6 +17,10 @@ pub(super) struct SteerNow {
     pub(super) waiting: std::collections::HashMap<String, Option<String>>,
     /// Queued prompts sent now: their steer stops the agent's current step.
     pub(super) step: std::collections::HashSet<String>,
+    /// The steers of `waiting` that are the person's own words: a Send now on one of them is
+    /// their stop, and nothing may say no one asked for it (`queue_edit.rs` `step_now`,
+    /// `claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`).
+    pub(super) persons: std::collections::HashSet<String>,
     /// What each steer of `waiting` is, by prompt id: the turn it starts when its agent reads
     /// it after the turn it was steered into ended (`carried_turn.rs`).
     pub(super) sent: std::collections::HashMap<String, super::carried_turn::SteerSent>,
@@ -58,6 +62,9 @@ pub struct Session {
     /// message acceptance/recovery touches this, never streamed tokens.
     /// Dedupe key is message id plus the target session for sender copies.
     pub(super) message_ids: StdMutex<Option<std::collections::HashSet<String>>>,
+    /// Prompt and inbox records joined by their prompt, digest, and turn ids. Loaded once from
+    /// the journal so resend dedupe never rescans cold segments.
+    pub(super) prompt_index: StdMutex<Option<super::prompt_dedupe_index::PromptDedupeIndex>>,
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
@@ -378,6 +385,11 @@ pub struct Session {
     /// The turn id whose forced cancellation was already published. A second
     /// Stop for the same turn must not publish another forced answer.
     pub(super) cancel_forced_turn: StdMutex<Option<String>>,
+    /// The turn a stall ends and how long its model was silent, recorded before its agent gets
+    /// the cancel (`stalled_turn.rs`): the agent's own `cancelled` answer to that cancel can end
+    /// the turn before the stall's forced answer does, and is then still the stall's end
+    /// (`turns/finish.rs`).
+    pub(super) stalled_cut: StdMutex<Option<(String, u64)>>,
     /// The turn whose own prompt is not handed to its agent yet, and whether a Stop fenced it
     /// meanwhile (`cancel.rs`). A fenced prompt is never written (`steer_end.rs`), so its Stop
     /// sends the agent no `session/cancel`: with no prompt of the turn to stop, a harness could

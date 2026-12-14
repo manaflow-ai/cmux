@@ -94,6 +94,21 @@ fn a_press_that_may_have_run_is_not_clicked_again() {
     assert!(!roles::press_error_falls_back(-25200)); // failure
 }
 
+/// 2026-12-12: an app the kernel paused for swap exhaustion is named
+/// as paused, not as a window with "no accessibility element".
+#[test]
+fn a_kernel_paused_app_is_named_as_paused() {
+    assert!(roles::paused_by_kernel(0x1000));
+    assert!(roles::paused_by_kernel(0x1000 | 0x400 | 0x1));
+    assert!(!roles::paused_by_kernel(0x400)); // pcontrol suspend set, not applied
+    assert!(!roles::paused_by_kernel(0x800)); // throttled, not suspended
+    let m = roles::paused_app_message(26288);
+    assert!(m.contains("pid 26288") && m.contains("swap exhaustion"));
+    assert!(m.contains("proc_clear_vmpressure(26288)"));
+    // This test process is running, so the live read says not paused.
+    assert!(!sys::paused_by_kernel(std::process::id() as i32));
+}
+
 /// Review 3 (8, 9): the scope runs only on the verified minors (26.5+,
 /// 27.0+; earlier versions and other majors run with it off), and any off
 /// switch that says 0 turns it off, whichever source says it.

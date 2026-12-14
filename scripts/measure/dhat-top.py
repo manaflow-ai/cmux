@@ -18,8 +18,11 @@ def main():
     print(f"DHAT {path} gmax_bytes={total} end_bytes={end} sites={len(pps)}")
     groups = {}
     for pp in pps:
-        own = [frames[i] for i in pp["fs"] if any(k in frames[i] for k in ("acpmux", "cmux", "hub::"))]
-        key = " <- ".join(f.split(" (")[0].split(": ", 1)[-1] for f in own[:3]) or frames[pp["fs"][-1]][:120]
+        stack = [frames[i] for i in pp["fs"]]
+        own = [frame for frame in stack if any(name in frame for name in ("acpmux", "cmux", "hub::"))]
+        key = " <- ".join(frame.split(" (")[0].split(": ", 1)[-1] for frame in own[:3])
+        if not key:
+            key = stack[-1][:120] if stack else "[no stack]"
         g = groups.setdefault(key, [0, 0, 0])
         g[0] += pp.get("gb", 0)
         g[1] += pp.get("gbk", 0)

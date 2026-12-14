@@ -8,7 +8,6 @@ fn hub(argv: &[&str]) -> Arc<Hub> {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     Hub::new(cfg, store)
 }
-
 fn listed(ids: &[&str]) -> Value {
     json!({"availableModels": ids.iter().map(|id| json!({"modelId": id, "name": id.to_uppercase()})).collect::<Vec<_>>()})
 }
@@ -904,12 +903,13 @@ async fn acp_disk_cache_restores_efforts_and_binary_identity() {
 /// hardcodes. The reply below is agy 1.5.16's own `session/new` (trimmed to the model fields):
 /// two Gemini releases (its High/XHigh/Medium/Low variants are the `thought_level` option, the
 /// effort picker) plus the Claude and GPT-OSS models agy runs itself. Every one answered a prompt
-/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws the Gemini mark.
+/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws Antigravity's own mark
+/// (#81247); its Gemini models keep the Gemini mark.
 #[tokio::test]
-async fn antigravity_lists_agys_own_models_under_the_gemini_mark() {
+async fn antigravity_lists_agys_own_models_under_its_own_mark() {
     let profile: toml::Value =
         toml::from_str(include_str!("../../harnesses/antigravity.toml")).unwrap();
-    assert_eq!(profile["icon"].as_str(), Some("gemini"));
+    assert_eq!(profile["icon"].as_str(), Some("antigravity"));
     assert!(profile.get("models").is_none(), "Antigravity's models come from agy, not the profile");
 
     let reported = json!({
@@ -1000,6 +1000,10 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     let h = hub(&["acme-acp"]);
     let mut changes = h.subscribe_harness_changes();
 
+    // A launcher can have been marked unavailable before its CLI becomes visible on PATH. A
+    // successful model probe starts that launcher, so it must clear the stale refusal as well.
+    h.config.write().await.unavailable.insert("acme".into(), "stale PATH check".into());
+
     h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
     assert!(changes.try_recv().is_ok(), "new probe error should announce");
     let catalog = h.models_catalog().await;
@@ -1024,6 +1028,7 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     // Clearing the error announces once and removes `probeError` from `models_catalog`.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_ok(), "clearing probe error should announce");
+    assert!(!h.config.read().await.unavailable.contains_key("acme"));
     let catalog = h.models_catalog().await;
     let row = catalog["harnesses"]
         .as_array()
@@ -1103,4 +1108,56 @@ async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
     // A chat still on the old binary's report (no harness_argv to read) changes nothing.
     hub.remember_models(AGENT, &session_meta(AGENT, Some(model_options(&["gemini-4-neon"])), None));
     assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+}
+
+#[tokio::test]
+async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launch() {
+    let hub = hub(&["/usr/bin/muse", "acp"]);
+    let mut options = model_options(&["muse-wonder-full-1.0", "muse-spark-1.2"]);
+    assert!(hub.remember_models_from("acme", Some(&options), None, hub.model_lists.stamp()));
+    let catalog = hub.models_catalog().await;
+    let models = &catalog["harnesses"][0]["models"];
+    assert_eq!(models[0]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh", "max"]));
+    assert_eq!(models[0]["defaultEffort"], "high");
+    assert_eq!(models[1]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh"]));
+
+    let mut meta = session_meta("acme", None, None);
+    meta.harness_argv = vec!["muse".into(), "acp".into()];
+    meta.config_options = Some(options.clone().into());
+    let session = hub.insert_test_session(meta.clone());
+    assert_eq!(hub.session_detail(&session)["configOptions"][1]["currentValue"], "high");
+    assert!(hub.set_muse_effort(&session, &json!("ultra")).await.is_err());
+    let reply = hub.set_muse_effort(&session, &json!("xhigh")).await.unwrap().unwrap();
+    assert_eq!(reply["configOptions"][1]["currentValue"], "xhigh");
+    assert_eq!(current_effort(&session.meta()).as_deref(), Some("xhigh"));
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &session.meta());
+    assert_eq!(argv, ["muse", "acp", "--config", "reasoning_effort=\"xhigh\""]);
+
+    meta.effort_request = Some("max".into());
+    let mut spark = model_options(&["muse-spark-1.2"]);
+    meta.config_options = Some(spark.clone().into());
+    crate::hub::muse_effort::options(&meta, &mut spark);
+    assert_eq!(spark[1]["currentValue"], "high");
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &meta);
+    assert_eq!(argv, ["muse", "acp"]);
+
+    options.as_array_mut().unwrap().push(effort_option("reasoning_effort", &["low", "high"]));
+    let original = options.clone();
+    crate::hub::muse_effort::options(&meta, &mut options);
+    assert_eq!(options, original);
+}
+
+#[tokio::test]
+async fn grok_reasoning_follows_the_current_acp_model_without_a_model_option() {
+    let hub = hub(&["grok", "agent", "stdio"]);
+    let options = json!([effort_option("reasoning", &["low", "high"])]);
+    let mut available = listed(&["grok-build-0.1", "grok-4.7"]);
+    available["currentModelId"] = json!("grok-4.7");
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from("acme", Some(&options), Some(&available), now));
+    let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
+    assert_eq!(efforts["grok-4.7"], ["low", "high"]);
+    assert!(!efforts.contains_key("grok-build-0.1"));
 }

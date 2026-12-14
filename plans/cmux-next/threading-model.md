@@ -56,6 +56,9 @@ How it is enforced:
   main. Lexical isolation cannot follow synchronous `nonisolated` helpers back to their main-actor
   callers: move actual path searches and signature checks onto `BackgroundWork`'s `.files` lane,
   as `HarnessIconBook` does. An `@concurrent` task alone still blocks the cooperative pool.
+- **The count (the debt left to pay down).** `scripts/cmux-next/guardrails.py --sites main-blocking` judges the
+  whole tree (base debt included) and prints every main-blocking site and their count: 70 at 61b432d048a
+  (feat-cmux-next). Any rule id works.
 
 ## Threads and queues
 

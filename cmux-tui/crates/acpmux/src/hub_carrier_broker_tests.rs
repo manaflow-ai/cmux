@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn broker_streams_classify_before_the_circuit_opens() {
+    use crate::hub_carrier::{CircuitLane, CircuitService};
+    let broker = CircuitService::LaneGhBroker;
+    let lane = |first: &[u8]| CircuitLane::of(broker).for_stream(broker, first);
+    assert_eq!(lane(b""), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"ping\",\"check_push\":false}\n"), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"call\",\"tool\":\"now_keys\"}\n"), CircuitLane::Cheap);
+    assert_eq!(lane(b"{\"op\":\"fleet_git_pipe\"}\nPACK"), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"call","tool":"fetch"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"call","tool":"push"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"unknown"}"#), CircuitLane::Bulk);
+    assert_eq!(lane(br#"{"op":"cal"#), CircuitLane::Bulk);
+    assert!(!CircuitLane::Bulk.can_borrow_cheap(broker));
+    assert!(CircuitLane::Bulk.can_borrow_cheap(CircuitService::TransferSource));
+    assert_eq!(
+        CircuitLane::Cheap.for_stream(CircuitService::Acpmux, b"opaque"),
+        CircuitLane::Cheap
+    );
+}
+
+#[test]
+fn broker_streams_ping_can_open_during_a_stalled_git_dial() {
+    use crate::hub_carrier::{CircuitLane, CircuitService, mux::KeptCircuits};
+    let circuits = KeptCircuits::default();
+    let broker = CircuitService::LaneGhBroker;
+    let slot =
+        |early: &[u8]| circuits.slot("peer", CircuitLane::of(broker).for_stream(broker, early));
+    let git = slot(br#"{"op":"fleet_git_pipe"}"#);
+    let _opening = git.try_lock().expect("the git dial owns its circuit");
+    assert!(slot(br#"{"op":"call","tool":"fetch"}"#).try_lock().is_err());
+    assert!(slot(br#"{"op":"ping"}"#).try_lock().is_ok());
+    assert!(slot(b"").try_lock().is_ok());
+}
+
 fn book() -> Vec<(String, String)> {
     vec![
         ("a".repeat(44), "gcp-agent-lane-10".to_owned()),
@@ -27,6 +62,18 @@ fn an_unlisted_twice_listed_or_odd_name_is_refused() {
         let refused = admit(Some("/srv/broker.sock"), &book(), &from).unwrap_err();
         assert_eq!(refused.reason, "service.unknown_machine", "{from}");
     }
+}
+
+#[test]
+fn a_refusal_says_which_key_and_whether_it_is_unlisted_or_listed_twice() {
+    let unlisted = admit(Some("/srv/broker.sock"), &book(), &"z".repeat(44)).unwrap_err();
+    assert!(unlisted.message.contains("zzzzzzzzzzzz..."), "{unlisted}");
+    assert!(unlisted.message.contains("in none of the book's 4 rows"), "{unlisted}");
+    let twice = admit(Some("/srv/broker.sock"), &book(), &"b".repeat(44)).unwrap_err();
+    assert!(twice.message.contains("listed as twice, twice-again"), "{twice}");
+    assert!(
+        twice.message.starts_with("the hub's address book does not name the dialing machine once")
+    );
 }
 
 #[test]

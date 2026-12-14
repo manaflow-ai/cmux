@@ -73,6 +73,16 @@ class SkipUnchangedApp(unittest.TestCase):
             text,
         )
 
+    def test_digest_step_passes_the_variable_and_run_kind(self) -> None:
+        # A base merge once dropped these and left the switch a no-op.
+        text = WORKFLOW.read_text()
+        for line in (
+            "SKIP_UNCHANGED_APP: ${{ vars.NIGHTLY_SKIP_UNCHANGED_APP }}",
+            "FORCE: ${{ steps.decide.outputs.force }}",
+            "EVENT_NAME: ${{ github.event_name }}",
+        ):
+            self.assertIn(line, text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Point the verify steps at the restored signed app",
+  "plumbing": true
+}
