@@ -1061,6 +1061,12 @@ class PlanTest(unittest.TestCase):
     def test_a_second_run_reuses_the_kept_copy(self):
         self.assert_run_app_case(swift=False, kept=True)
 
+    def test_a_second_run_replaces_the_previous_owner(self):
+        self.assert_run_app_case(swift=False, kept=True, owner_pid_env="4321", expected_owner_pid=4321)
+
+    def test_a_second_run_clears_an_invalid_owner(self):
+        self.assert_run_app_case(swift=False, kept=True, owner_pid_env="2147483648")
+
     def test_a_second_run_from_another_app_clones_afresh(self):
         self.assert_run_app_case(swift=False, kept=True, kept_from="/Applications/cmux OLD.app")
 
@@ -1170,7 +1176,8 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(launched, [])
         self.assertIn("no published daemon", text)
 
-    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False):
+    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False,
+                            owner_pid_env="", expected_owner_pid=None):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1195,7 +1202,7 @@ class PlanTest(unittest.TestCase):
 
             def state(self):
                 return {"try_from": kept_from or str(app), "try_app": hv.app_info(app), "try_label": "cmux try-test",
-                        "try_layers": layers}
+                        "try_layers": layers, "owner_pid": 9876}
 
             def run(self, *args, **kwargs):
                 calls.append(args)
@@ -1232,6 +1239,7 @@ class PlanTest(unittest.TestCase):
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
                 unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
                 unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.dict(os.environ, {"CMUX_SIDE_TRY_OWNER_PID": owner_pid_env}), \
                 unittest.mock.patch.object(hv.sys, "platform", "darwin"):
             code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
                                   "--repo", str(self.fx.repo), "--side", "try-test")
@@ -1250,6 +1258,7 @@ class PlanTest(unittest.TestCase):
             self.assertNotIn("remove", [c[0] for c in calls])
             self.assertEqual(calls[0][0], "remember")
             self.assertEqual(calls[0][1]["try_layers"], layers)
+            self.assertEqual(calls[0][1]["owner_pid"], expected_owner_pid)
             self.assertEqual(apply_web.call_count, 0 if nothing else 1)
         elif kept:
             self.assertFalse(result["copy_reused"])
