@@ -49,6 +49,21 @@ run 1 0 "$zero$zero" -- -p cmux-remote workspace::process::tests::macos_pty_
 # A selection that only reaches ignored tests runs nothing either.
 run 1 0 "$ignored_only" -- -p cmux-tui-core --lib slow -- --exact
 
+# Windows Computer Use needs native execution, even though its live tests
+# require a separate isolated interactive desktop. Guard the selected tests.
+windows_cu_step=$(awk '
+  /^  test-windows:$/ { win = 1; next }
+  win && /^  [a-zA-Z0-9_-]+:$/ { exit }
+  win && /^      - name: Windows Computer Use native unit tests$/ { step = 1; next }
+  step && /^      - name:/ { exit }
+  step { print }
+' "$ROOT/.github/workflows/cmux-tui.yml")
+[[ -n "$windows_cu_step" ]] || fail "native Windows Computer Use step is missing"
+grep -Fxq -- "          ../scripts/ci/cargo-test-selected.sh -p cmux-computer-use --lib --locked --target x86_64-pc-windows-gnu platform::windows:: -- --test-threads=1" \
+  <<< "$windows_cu_step" || fail "full Windows backend native selection is missing"
+! grep -Eq -- '--(include-)?ignored|continue-on-error|^[[:space:]]+if:' <<< "$windows_cu_step" \
+  || fail "native Windows selection must exclude interactive tests and fail on errors"
+
 # A selection that runs tests passes, and the libtest output stays visible.
 run 0 0 "$zero$three" -- -p cmux-tui-platform --lib platform::tests::
 grep -q 'test result: ok. 3 passed' < <(printf '%s\n' "$OUT") || fail "libtest output was hidden:

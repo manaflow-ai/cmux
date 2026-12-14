@@ -93,6 +93,7 @@
           "crates": [
             "cmux-tui/crates/cmux-tui-core", "cmux-tui/crates/cmux-tui", "cmux-tui/crates/acpmux",
             "cmux-tui/crates/cmux-host", "cmux-tui/crates/cmux-browser-host",
+            "cmux-tui/crates/cmux-computer-use",
             "cmux-tui/crates/cmux-tui-platform", "cmux-tui/bindings/rust", "cmux-tui/bindings/rust-daemon-client"
           ],
           "inputs": [
