@@ -2075,8 +2075,8 @@ jobs:
         if: *shared-if-2
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: &nightly-cache-toolchain-manifest ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: &nightly-cache-environment-manifest ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
           WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
           COLD_CACHE: ${{ needs.decide.outputs.cold_cache }}
@@ -2143,8 +2143,8 @@ jobs:
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
@@ -2495,8 +2495,8 @@ jobs:
         if: *same-if-3
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           BUILD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.daemon_build }}
           TRACK: *same-decide-track-4
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
@@ -7290,8 +7290,8 @@ jobs:
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
@@ -8144,8 +8144,8 @@ jobs:
         if: steps.nightly-product.outputs.hit != 'true'
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: *nightly-cache-toolchain-manifest
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: *nightly-cache-environment-manifest
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
       - *x32
