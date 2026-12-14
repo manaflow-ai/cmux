@@ -70,6 +70,8 @@ type Field = {
 };
 
 const HISTORY = 32;
+/** A posting list this close to the current scan costs more to set up than it saves. */
+const CANDIDATE_MAX_FRACTION = 0.75;
 
 // Tier scores. A weaker tier never outranks a stronger one in the same field.
 const EXACT = 1000;
@@ -560,7 +562,8 @@ export class SearchIndex<T> {
         if (!rarest || candidates.length < rarest.length) rarest = candidates;
       }
     }
-    if (rarest && (!from || rarest.length < from.length)) {
+    const scan = from?.length ?? this.items.length;
+    if (rarest && rarest.length < scan * CANDIDATE_MAX_FRACTION) {
       if (!from) from = rarest;
       else {
         // Both lists are in item order. Intersecting the smaller posting list avoids rescoring
