@@ -304,7 +304,7 @@ fn run(global: &GlobalArgs, output: OutputMode, command: Command) -> Result<i32,
             let mut cloud = AppCloud { runner: SelfRunner::new(global), first_chat: false };
             let mut events = Vec::new();
             let outcome = apply::undo(&source_id, &mut ledger, &mut cloud, &mut |e| {
-                say(output, e, &mut events, None)
+                say(output, e, &mut events, None);
             });
             save_ledger(&ledger)?;
             finish(output, &events, outcome.failed, None)

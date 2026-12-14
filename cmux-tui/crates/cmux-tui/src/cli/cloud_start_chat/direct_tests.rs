@@ -98,7 +98,7 @@ fn verb(cloud: &mut FakeCloud, words: &[&str]) -> (Result<Value, Value>, Vec<Vec
     let mut inner = Fake::new(vec![]);
     let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
     let ran = DirectRunner { inner: &mut inner, cloud }.cmux(&args);
-    (super::super::step_result(&ran), inner.ran)
+    (step_result(&ran), inner.ran)
 }
 
 fn out(stdout: &str) -> Result<Value, Value> {

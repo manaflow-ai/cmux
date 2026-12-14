@@ -40,7 +40,7 @@ impl ReconnectRouteAttempt<(usize, usize)> for CountingDials {
         self.standby_hints
             .lock()
             .unwrap()
-            .push(request.routing.get(cmux_remote::provider::ROUTING_STANDBY).is_some());
+            .push(request.routing.contains_key(cmux_remote::provider::ROUTING_STANDBY));
         let serial = {
             let mut dials = self.dials.lock().unwrap();
             dials.push(index);
