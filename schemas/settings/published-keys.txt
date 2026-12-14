@@ -547,6 +547,7 @@ experiments.browserProfileCard
 experiments.chatInstantUnderLoad
 experiments.chatWidgets
 experiments.chat_render_pipeline
+experiments.chiefDock
 experiments.cloudDiskBar
 experiments.cloudToggle
 experiments.compactionThresholdInsight
