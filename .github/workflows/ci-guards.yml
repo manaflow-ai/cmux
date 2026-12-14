@@ -826,6 +826,7 @@ jobs:
           python3 tests/test_nightly_job_budget_covers_overlay.py
           python3 tests/test_nightly_helpers_joined_before_stray_fence.py
           python3 tests/test_nightly_overlay_step_finds_its_script.py
+          python3 tests/test_nightly_split_builder_lease.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2503,6 +2504,7 @@ jobs:
           python3 tests/test_ci_tui_linux_pool_warm.py
           python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_venv_real_python.py
+          python3 tests/test_ci_windows_computer_use_native.py
           python3 tests/test_ci_workflow_fleet_mac_brew.py
           python3 tests/test_ci_warm_target_namespaces.py
           python3 tests/test_clippy_base_seed_due.py

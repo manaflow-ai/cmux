@@ -165,6 +165,53 @@ fn every_step_reports_its_own_outcome_and_changes() {
     assert_eq!(d.events().len(), 3);
 }
 
+/// A malformed value must never be interpreted as an instruction to clear
+/// a field, and an invalid later text step must prevent earlier mutations.
+#[test]
+fn malformed_text_arguments_refuse_before_acting() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    for args in [
+        json!({"window_id": "1", "element_id": "t"}),
+        json!({"window_id": "1", "element_id": "t", "value": null}),
+        json!({"window_id": "1", "element_id": "t", "value": 42}),
+        json!({"window_id": "1", "element_id": "t", "value": false}),
+    ] {
+        let out = e.call(&ctx(), "set_value", &args);
+        assert_eq!(out.code.as_deref(), Some("invalid_arguments"), "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+
+    for bad in [
+        json!({"action": "set_value", "element_id": "t"}),
+        json!({"action": "set_value", "element_id": "t", "value": null}),
+        json!({"action": "set_value", "target": {"role": "text_area"}, "value": 42}),
+        json!({"action": "type_text", "element_id": "t"}),
+        json!({"action": "type_text", "element_id": "t", "text": false}),
+    ] {
+        let out = batch(&e, json!([{"action": "press_key", "keys": "Return"}, bad]));
+        assert_eq!(out.body["completed"], 0, "{}", out.body);
+        assert_eq!(step(&out, 0)["status"], "not_run", "{}", out.body);
+        assert_eq!(step(&out, 1)["code"], "invalid_arguments", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+}
+
+/// Empty is a valid, explicit value: clearing a field is still supported.
+#[test]
+fn an_explicit_empty_value_can_clear_a_field() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let out = batch(&e, json!([{"action": "set_value", "element_id": "t", "value": ""}]));
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    let events = d.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(
+        matches!(events.first(), Some(Event::SetValue { element, value, .. }) if element == "t" && value.is_empty()),
+        "{events:?}"
+    );
+}
+
 #[test]
 fn require_confirmed_lets_a_confirmed_step_through() {
     let d = desktop_with(doc(false, "", "Save"));
@@ -571,6 +618,37 @@ fn wait_for_disappears_and_values() {
     );
 }
 
+/// A single visible match in an incomplete tree may have another match
+/// beyond the read limit. No following step may run on that evidence.
+#[test]
+fn a_truncated_tree_cannot_prove_a_unique_wait_target() {
+    let mut tree = doc(true, "notes.txt", "Save");
+    tree.children.extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    identify(&mut tree, 1);
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_field"}, "value_contains": "notes", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition, {"action": "press_key", "keys": "Return"}]));
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        let message = step(&out, 0)["message"].as_str().unwrap_or_default();
+        assert!(message.contains("cannot establish a unique match"), "{message}");
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+    // A later complete observation can establish the same condition.
+    *d.tree.lock().unwrap() = Some(doc(true, "notes.txt", "Save"));
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "text_field"}, "value_equals": "notes.txt", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+}
+
 /// A value read cut short says so when the wait times out: text past the cut
 /// can never match.
 #[test]
@@ -629,6 +707,83 @@ fn wait_for_an_element_id() {
 
     let out = batch(&e, json!([{"action": "wait_for", "element_id": "999"}]));
     assert_eq!(step(&out, 0)["code"], "stale_element", "{}", out.body);
+}
+
+/// An app's menu bar can change between looks. A wait on a shown menu
+/// item's id must observe the menu again rather than use its cached copy.
+#[test]
+fn a_wait_on_a_menu_item_id_uses_the_current_menu() {
+    let mut root = doc(false, "", "Save");
+    let mut save = el("ms", "menu_item", "Save");
+    save.value = "before".into();
+    let print = el("mp", "menu_item", "Print");
+    let menu = Element { children: vec![save, print], ..el("mm", "menu", "") };
+    let file = Element { children: vec![menu], ..el("mf", "menu_bar_item", "File") };
+    root.children.push(Element { children: vec![file], ..el("mb", "menu_bar", "") });
+    identify(&mut root, 1);
+    let d = desktop_with(root.clone());
+    let e = rig(d.clone());
+    let look = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    assert!(!look.is_error, "{}", look.body);
+    let shown: Element = serde_json::from_value(look.body["root"].clone()).unwrap();
+    fn save_id(element: &Element) -> Option<String> {
+        if element.role == "menu_item" && element.name == "Save" {
+            return Some(element.id.clone());
+        }
+        element.children.iter().find_map(save_id)
+    }
+    let id = save_id(&shown).expect("the menu item was shown");
+    root.children[2].children[0].children[0].children[0].value = "after".into();
+    *d.tree.lock().unwrap() = Some(root.clone());
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "element_id": id, "value_equals": "after", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+
+    // The same app menu remains but no longer offers this command.
+    root.children[2].children[0].children[0].children.remove(0);
+    *d.tree.lock().unwrap() = Some(root);
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "element_id": id, "until": "disappears", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+}
+
+/// A menu bar omitted from a fresh accessibility read cannot prove either
+/// presence or disappearance of an item carried forward from an older read.
+#[test]
+fn a_carried_menu_item_is_not_fresh_wait_evidence() {
+    let mut root = doc(false, "", "Save");
+    let menu = Element {
+        children: vec![el("ms", "menu_item", "Save")],
+        ..el("mm", "menu", "")
+    };
+    let file = Element { children: vec![menu], ..el("mf", "menu_bar_item", "File") };
+    root.children.push(Element { children: vec![file], ..el("mb", "menu_bar", "") });
+    identify(&mut root, 1);
+    let d = desktop_with(root);
+    let e = rig(d.clone());
+    let out = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    assert!(!out.is_error, "{}", out.body);
+    let shown: Element = serde_json::from_value(out.body["root"].clone()).unwrap();
+    let item = &shown.children[2].children[0].children[0].children[0];
+    assert_eq!(item.role, "menu_item");
+    let id = item.id.clone();
+    *d.tree.lock().unwrap() = Some(doc(false, "", "Save"));
+    for until in ["appears", "disappears"] {
+        let out = batch(
+            &e,
+            json!([
+                {"action": "wait_for", "element_id": id, "until": until, "timeout_ms": 0},
+                {"action": "press_key", "keys": "Return"}
+            ]),
+        );
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
 }
 
 /// Two elements match: refused as ambiguous, never one picked, and nothing
@@ -834,6 +989,56 @@ fn the_batch_state_compares_with_the_agents_last_screenshot() {
     );
     assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
     assert!(out.png_base64.is_some());
+}
+
+/// Every batch step still observes its pixels, but the agent receives at
+/// most the final image. None of the internal frames needs a PNG.
+#[test]
+fn batch_encodes_only_the_image_it_returns() {
+    for mode in ["openai", "anthropic", "adaptive"] {
+        for observe in [true, false] {
+            let mut d = FakeDesktop::standard();
+            d.scale = 1.0;
+            *d.tree.lock().unwrap() = Some(doc(false, "", "Save"));
+            *d.signals.lock().unwrap() = Some(Signals::default());
+            let d = Arc::new(d);
+            let e = rig(d.clone());
+            let first = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+            assert!(first.png_base64.is_some());
+            *d.repaint_from.lock().unwrap() = Some((2, 9));
+            let before = crate::frame::png_encodes();
+            let out = e.call(
+                &ctx(),
+                "batch",
+                &json!({
+                    "window_id": "1", "settle": mode, "observe": observe,
+                    "actions": [
+                        {"action": "press_key", "keys": "Return"},
+                        {"action": "press_key", "keys": "Return"}
+                    ]
+                }),
+            );
+            assert!(!out.is_error, "{mode}, observe={observe}: {}", out.body);
+            assert_eq!(out.body["completed"], 2, "{}", out.body);
+            assert!(
+                step(&out, 0)["changes"].as_str().unwrap().contains("its pixels changed"),
+                "{}",
+                out.body
+            );
+            assert!(
+                step(&out, 1)["changes"].as_str().unwrap().contains("its pixels stayed the same"),
+                "{}",
+                out.body
+            );
+            assert_eq!(*d.captures.lock().unwrap(), if observe { 4 } else { 3 });
+            assert_eq!(out.png_base64.is_some(), observe);
+            assert_eq!(crate::frame::png_encodes() - before, usize::from(observe));
+            // Internal captures never replace the agent's visible baseline.
+            let next = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+            assert_eq!(next.body["unchanged"], observe);
+            assert_eq!(next.png_base64.is_some(), !observe);
+        }
+    }
 }
 
 /// Another session's call context: its looks are not this session's.
