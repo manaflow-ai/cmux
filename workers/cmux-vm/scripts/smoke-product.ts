@@ -164,6 +164,15 @@ try {
   // Record any VM id before judging the status, so the cleanup below deletes a VM a failed create still made.
   const id = field(created.body, "id");
   if (typeof id === "string" && /^vm_[0-9a-z]{26}$/.test(id)) vmId = id;
+  // The step output create_unavailable: the Worker answered 503 because a provider call got no response, before any
+  // VM existed. image-roll-settle then deploys and smokes the roll again instead of rolling a booting image back.
+  // A boot image read (verifyBootImage) or a mismatched receipt is the image's own failure and is not counted.
+  const unavailable = field(created.body, "message");
+  if (created.status === 503 && field(created.body, "_tag") === "ServiceUnavailable" && vmId === null && typeof unavailable === "string"
+    && /vm-provider\.[A-Za-z]+ \(no response\)/u.test(unavailable) && !/verifyBootImage|createVmReceipt|createVmContext/u.test(unavailable)) {
+    const out = process.env["GITHUB_OUTPUT"] ?? "";
+    if (out !== "") appendFileSync(out, "create_unavailable=true\n");
+  }
   expectStatus("product create (never-pause, approved image)", created.status, 201, created.body);
   if (vmId === null) throw new Error(`create returned no VM id: ${JSON.stringify(created.body)}`);
   console.log(`    created ${vmId} in ${Date.now() - started} ms`);

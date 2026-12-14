@@ -4508,7 +4508,7 @@ fn a_pending_start_names_the_create_the_server_still_retries() {
     let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
         "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "provisioning", "error": null,
                       "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
-    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    let stage = start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
     assert_eq!(stage.reason.as_deref(), Some(retrying));
     assert!(!stage.is_final(), "a retrying create is still pending");
     assert_eq!(stage.describe(), format!("the machine is provisioning: {retrying}"));
@@ -4517,7 +4517,7 @@ fn a_pending_start_names_the_create_the_server_still_retries() {
         "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "failed",
                       "error": {"code": "c", "message": "the VM API's machine cap"},
                       "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
-    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    let stage = start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
     assert_eq!(stage.reason.as_deref(), Some("the VM API's machine cap"));
 }
 

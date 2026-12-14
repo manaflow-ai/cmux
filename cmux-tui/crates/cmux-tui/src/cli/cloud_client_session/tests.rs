@@ -294,7 +294,7 @@ fn errors_print_only_known_codes() {
 /// limit, a rate limit and a machine's state among them.
 #[test]
 fn every_platform_refusal_code_is_known() {
-    for row in cmux_cloud_machine::refusals::PLATFORM {
+    for row in refusals::PLATFORM {
         assert_eq!(known_code(Some(row.code)), row.code);
     }
 }

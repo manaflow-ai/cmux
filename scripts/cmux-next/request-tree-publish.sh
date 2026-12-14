@@ -16,6 +16,8 @@
 #   2. When no publisher of the key is active after CMUX_TUI_TREE_REQUEST_GRACE_SECONDS (default 90), one
 #      dispatch of cmux-tui-artifacts.yml on feat-cmux-next (as publish-bot-head-tree.sh does), which
 #      publishes the newest head's tree: the key, or a newer tree the fallback search then finds.
+# CMUX_TUI_TREE_REQUIRE_X86_64=1 (an RC build): skips both and dispatches cmux-tui-artifacts.yml rc_dry=intel, the
+# only run on the branch that builds the x86_64 client (see below).
 # Env: GH_TOKEN (actions: write), GH_TOKEN_SPARES (space-separated pool tokens with actions write, tried in turn when
 # a dispatch is refused), GITHUB_REPOSITORY, CMUX_TUI_PIN_SCRIPT (tests), CMUX_TUI_TREE_REQUEST_POLL_SECONDS.
 set -uo pipefail
@@ -67,6 +69,32 @@ published() { env -u CMUX_TUI_TREE_KEY bash "$pin" verify-key "$key" >/dev/null 
 active() { local p; p="$(bash "$pin" active-publisher "$key" 2>/dev/null)" || return 1; [[ -n "$p" && "$p" != unknown ]]; }
 
 if published; then echo "request-tree: tree $key is published; nothing to request"; exit 0; fi
+
+# An RC build needs the tree's universal (x86_64) client (CMUX_TUI_TREE_REQUIRE_X86_64=1, which published() above
+# already checks). feat-cmux-next's push runs and its plain dispatches build aarch64 only (CMUX_TUI_DARWIN_X86_64 in
+# cmux-tui-artifacts.yml), so neither cmux-tui-tree-request.yml (it re-runs the commit's own arm64 run) nor an active
+# arm64 publisher of the key ever gives this build its client. RC Intel dry run 49240190172 (2026-12-14, tip
+# d0396eed) waited on exactly that: every tree in its search was "arm64-only", its request dispatched a plain
+# arm64 artifacts run, and "Bundle the cmux-tui client" failed after 1500 s. Only an rc_dry=intel dispatch builds
+# x86_64 on this branch, so an RC build asks for that one, once: a queued or running RC Intel artifacts run
+# (its run-name) is taken as the publisher.
+if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+  rc_title="cmux-tui artifacts (RC Intel dry run)"
+  if live="$(gh run list --repo "$repo" --workflow cmux-tui-artifacts.yml --branch "$branch" --event workflow_dispatch \
+      --limit 20 --json status,displayTitle,databaseId \
+      --jq "[.[] | select(.displayTitle == \"$rc_title\" and .status != \"completed\") | .databaseId] | first // empty" 2>/dev/null)" \
+      && [[ -n "$live" ]]; then
+    echo "request-tree: RC Intel artifacts run $live is building a universal tree; not dispatching another"
+    exit 0
+  fi
+  echo "request-tree: tree $key has no published universal client; dispatching cmux-tui-artifacts.yml rc_dry=intel on $branch" >&2
+  if dispatch cmux-tui-artifacts.yml -f rc_dry=intel; then
+    echo "request-tree: dispatched cmux-tui-artifacts.yml rc_dry=intel on $branch for tree $key of ${commit:0:12}"
+    exit 0
+  fi
+  echo "request-tree: no token could dispatch cmux-tui-artifacts.yml rc_dry=intel on $branch (errors above)" >&2
+  exit 1
+fi
 if active; then echo "request-tree: a cmux-tui artifacts run is publishing tree $key; not dispatching"; exit 0; fi
 
 # cmux-tui-tree-request.yml refuses a commit that is not on feat-cmux-next (that run holds the R2 publish

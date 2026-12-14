@@ -124,6 +124,7 @@ impl Peer {
             login_refused: AtomicBool::new(false),
             host_key_refused: AtomicBool::new(false),
             remote_listen: StdMutex::new(None),
+            url_port_refused: AtomicBool::new(false),
             link_timed_out: AtomicBool::new(false),
             silence_ended: AtomicBool::new(false),
             admitting: AtomicBool::new(false),
@@ -470,7 +471,11 @@ impl Peer {
         String,
     > {
         let (host, url_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
-        let to = tunnel_target(url_port, *self.remote_listen.lock_or_recover());
+        let to = tunnel_target(
+            url_port,
+            *self.remote_listen.lock_or_recover(),
+            self.url_port_refused.load(Ordering::SeqCst),
+        );
         let remote_port = to.port();
         if let Some((carrier, stream, errors)) = self.channel_tunnel(to).await {
             return Ok((carrier, stream, remote_port, errors));
@@ -540,11 +545,13 @@ impl Peer {
     /// The forward to `tried` (a port on the machine) was refused: read the machine's
     /// `listener.json` again, keep it, and return it when it names another port. A daemon that
     /// found its port taken as it started serves on a free one, and only its record says which
-    /// (`listener_record.rs`). None when the URL names its own port, when the read fails, or when
-    /// the record is gone or names `tried` (the daemon is down).
+    /// (`listener_record.rs`). A URL that names its own port follows the record too once that
+    /// port is refused (peers pinned to a daemon's old port stayed down
+    /// until re-added by hand). None when the read fails, or when the record is gone or names
+    /// `tried` (the daemon is down).
     pub(super) async fn reread_listener(&self, tried: u16) -> Option<std::net::SocketAddr> {
         let (host, url_port) = self.ssh_parts()?;
-        if url_port != SSH_PEER_PORT || self.stop.load(Ordering::SeqCst) {
+        if self.stop.load(Ordering::SeqCst) {
             return None;
         }
         let mut command = self.ssh_command();
@@ -569,7 +576,11 @@ impl Peer {
         }
         let recorded = remote_listener_text(&out.stdout);
         self.note_remote_listener(recorded);
-        recorded.filter(|addr| addr.port() != tried)
+        let moved = recorded.filter(|addr| addr.port() != tried);
+        if moved.is_some() && url_port != SSH_PEER_PORT {
+            self.url_port_refused.store(true, Ordering::SeqCst);
+        }
+        moved
     }
 
     /// The dashboard token (configured, else the remote daemon's own) and
