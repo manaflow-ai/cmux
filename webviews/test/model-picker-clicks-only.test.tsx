@@ -106,7 +106,7 @@ type Call = { method: string; params: Record<string, unknown> };
 const FOLDER = "/home/dev/local-cloud-state";
 
 async function catalog(): Promise<Snapshot["catalog"]> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   return BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({
     id: harness.id,
     name: harness.name,

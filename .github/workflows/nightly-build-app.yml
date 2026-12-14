@@ -272,6 +272,7 @@ jobs:
       - name: Checkout trusted unsigned-resume controls
         if: inputs.nightly_next_unsigned_run != ''
         uses: &a-checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -475,6 +476,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || inputs.decide_track == 'nightly')
         uses: *a-checkout
+        timeout-minutes: 45
         with:
           persist-credentials: false
           ref: ${{ inputs.client_build_sha }}
@@ -511,6 +513,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && inputs.decide_track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

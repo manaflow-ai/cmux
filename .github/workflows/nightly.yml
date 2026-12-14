@@ -294,6 +294,7 @@ jobs:
       - name: Check out the preflight
         if: github.repository == 'manaflow-ai/cmux' && steps.preflight-src.outputs.ok != 'true'
         uses: &a-checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -430,6 +431,7 @@ jobs:
       - name: Check out the revision under consideration
         if: github.ref != 'refs/heads/nightly-next'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -482,6 +484,7 @@ jobs:
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -672,6 +675,7 @@ jobs:
       - &legacy-route-shared-4
         name: Checkout the promote guard from main
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -904,6 +908,7 @@ jobs:
       - name: Checkout helper ref
         if: inputs.nightly_next_unsigned_run == ''
         uses: *a-checkout
+        timeout-minutes: 45
         with: &build-ref-recursive
           persist-credentials: false
           ref: &tui-build-sha-ref ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -1127,6 +1132,7 @@ jobs:
         # Why: 2026-12-10-a-failed-checkout-gets-one-clean-retry-b-l1141.md
         continue-on-error: true
         uses: *a-checkout
+        timeout-minutes: 20
         with: &build-ref-no-submodules
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -1135,6 +1141,7 @@ jobs:
         name: Checkout build ref (once more, in a clean tree)
         if: steps.checkout-build-ref.outcome == 'failure'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -1265,6 +1272,7 @@ jobs:
       - name: Checkout the runner picker at the workflow commit
         if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
         uses: *a-checkout
+        timeout-minutes: 20
         with: &publish-tooling-scripts-ci
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1468,6 +1476,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *build-ref-no-submodules
       - &x51
         name: Set up Go for the SSH daemon assets
@@ -1521,6 +1530,7 @@ jobs:
       - *github-token-for-git
       - name: Checkout attestation controls
         uses: *a-checkout
+        timeout-minutes: 20
         with: &nightly-with-dup-6
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1624,6 +1634,7 @@ jobs:
         # Why: 2026-11-26-resolve-nightly-cmux-tui-client-checkout-build-ref.md
         continue-on-error: true
         uses: *a-checkout
+        timeout-minutes: 20
         with: &head-ref-depth-64
           persist-credentials: false
           ref: ${{ needs.decide.outputs.head_sha }}
@@ -1635,6 +1646,7 @@ jobs:
       - name: Checkout build ref into a fresh store
         if: steps.checkout.outcome == 'failure'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *head-ref-depth-64
       - &ensure-gh
         name: Install gh if this runner lacks it
@@ -1856,7 +1868,7 @@ jobs:
         with: *decide-node-version
       - name: Webview checks on the build commit
         id: checks
-        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: &advisory-webview-checks-command python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
       - &lint-report
         name: Report the lint-class webview checks
         id: lint
@@ -1896,6 +1908,7 @@ jobs:
         if: steps.nightly-source.outputs.ok != 'true'
         continue-on-error: true
         uses: *a-checkout
+        timeout-minutes: 20
         with: *build-ref-no-submodules
       - name: Clear the half-made checkout before the retry
         if: steps.shelf-checkout.outcome == 'failure'
@@ -1904,6 +1917,7 @@ jobs:
       - name: Checkout build ref (retry)
         if: steps.shelf-checkout.outcome == 'failure'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -2004,7 +2018,7 @@ jobs:
       - name: Webview checks on the tip commit
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: *advisory-webview-checks-command
       # Why: 2026-12-03-webviews-type-error.md
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
@@ -2071,6 +2085,7 @@ jobs:
         continue-on-error: true
         if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -2344,6 +2359,7 @@ jobs:
       - name: Checkout build ref
         if: steps.nightly-source.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: *tui-build-sha-ref
@@ -2358,6 +2374,7 @@ jobs:
       # Why: 2026-11-26-build-sign-notarize-nightly-1.md
       - name: Checkout trusted signing controls
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -2992,6 +3009,7 @@ jobs:
       - &checkout-publication-tooling-a
         name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -3039,7 +3057,7 @@ jobs:
         id: own-smoke
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && (env.TRACK == 'nightly-next' || env.TRACK == 'rc') && matrix.variant == 'arm64'
         timeout-minutes: 12
-        run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+        run: &nightly-smoke-gate-command bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
       - name: Hand the final DMG to the macOS matrix job
         if: &shared-if-8 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
         id: matrix-dmg-upload
@@ -3112,6 +3130,7 @@ jobs:
       - &checkout-default
         name: Checkout
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
       - *ensure-gh
@@ -3450,6 +3469,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -3516,6 +3536,7 @@ jobs:
         run: rm -f "${GITHUB_WORKSPACE:-$PWD}/.git/index.lock" 2>/dev/null || true
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 45
         with: *build-ref-recursive
       - *select-xcode
       - *select-xcode-sdk
@@ -3615,6 +3636,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -3683,6 +3705,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with: *sparse-scripts-ci
       - name: File the lint-class reds in the fix-forward issue
         continue-on-error: true
@@ -3702,6 +3725,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with: &publish-tooling-scripts
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -3775,6 +3799,7 @@ jobs:
       # Why: 2026-12-11-no-live-ref-step-the-matrix.md
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -3858,6 +3883,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with: *matrix-gate-tooling
       - name: Wait for this run's signed DMG
         continue-on-error: true
@@ -3996,7 +4022,7 @@ jobs:
     # Why: 2026-11-26-publish-nightly-5.md
     if: "always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && (needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || !vars.MACOS_MATRIX_BLOCKS)"
     # Why: 2026-11-26-publish-nightly-3.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: *need-secret-runner
     timeout-minutes: ${{ 180 }}
     env:
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
@@ -4061,6 +4087,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/publish-tooling" && mv "$GITHUB_WORKSPACE/.publish-tooling" "$RUNNER_TEMP/publish-tooling"
       - name: Checkout publish ref
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ steps.source.outputs.build_sha }}
@@ -4555,6 +4582,7 @@ jobs:
       - name: Checkout publish ref
         if: needs.published-build.outputs.publish_source_archive == 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.publish_build_sha }}
@@ -4600,6 +4628,7 @@ jobs:
         name: Checkout publication tooling at the workflow commit
         if: &same-if-70 steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *publish-tooling-scripts
       - *gh-app-token-write
       - *gh-app-install-tooling
@@ -4847,6 +4876,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *publish-tooling-scripts
       - *wait-through-github-api-rate-l-2
       - name: Find the attempt that compiled the published build
@@ -4917,6 +4947,7 @@ jobs:
       # Why: 2026-11-27-build-nightly-deltas-1.md
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           filter: blob:none
@@ -5031,9 +5062,10 @@ jobs:
       - &legacy-route-shared-3
         name: Checkout build ref
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: &published-source-ref ${{ needs.published-build.outputs.resolve_build_sha }}
           filter: blob:none
           sparse-checkout: |
             scripts
@@ -5041,6 +5073,7 @@ jobs:
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -5153,6 +5186,7 @@ jobs:
       - *legacy-route-shared-3
       - name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -5280,6 +5314,7 @@ jobs:
       - &checkout-nightly-source-admission
         if: steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -5506,7 +5541,7 @@ jobs:
       - name: Webview checks on the build commit
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
-        run: python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
+        run: *advisory-webview-checks-command
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
@@ -5641,6 +5676,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && runner.environment != 'self-hosted'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with: *build-ref-recursive
       # Why: 2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
       - name: Claim the signing slot (before the publication tooling)
@@ -5654,6 +5690,7 @@ jobs:
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with: *publish-tooling-scripts
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
@@ -6029,27 +6066,7 @@ jobs:
       - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
-        run: |
-          set -euo pipefail
-          # A resumed Release can keep the app but lose any subset of the helper processes.
-          # Leave completed verdicts (including failures) for the normal bundle gates.
-          state="$RUNNER_TEMP/nightly-helper-builds"
-          ensure_helper() {
-            local name="$1" pid_file="$state/$1.pid" status="$state/$1.status"
-            shift
-            if [[ -f "$pid_file" ]] && ! kill -0 "$(cat "$pid_file")" 2>/dev/null && [[ ! -f "$status" ]]; then
-              mv "$pid_file" "$pid_file.interrupted"
-            fi
-            [[ -f "$pid_file" || -f "$status" ]] || python3 scripts/ci/background_build.py start --state "$state" "$name" -- \
-              nice -n 10 env "$@"
-          }
-          ensure_helper optchat-chief CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="$NIGHTLY_COMPILE_ARCHS" CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1 \
-            scripts/cmux-next/build-optchat-chief.sh --output "${CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN:?}"
-          ensure_helper mobile-host CMUX_NEXT_MOBILE_HOST_ARCHS="$NIGHTLY_COMPILE_ARCHS" \
-            scripts/cmux-next/build-mobile-host.sh --output "${CMUX_NEXT_MOBILE_HOST_PENDING_BIN:?}"
-          ensure_helper screen-sharing-helper CMUX_NEXT_SCREEN_HELPER_ARCHS="$NIGHTLY_COMPILE_ARCHS" \
-            scripts/cmux-next/build-screen-sharing-helper.sh --output "${CMUX_NEXT_SCREEN_HELPER_PENDING_BIN:?}"
-          bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
+        run: bash scripts/cmux-next/start-nightly-helpers.sh && bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
       - &x37
         name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
         if: success() && steps.release-derived-data.outputs.mode != '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
@@ -6314,7 +6331,7 @@ jobs:
       - name: Launch smoke from a fresh home
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
-        run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+        run: *nightly-smoke-gate-command
       - name: Wait for the nearest deltas and the notes fetch
         if: ${{ !env.LEFT_SLOT }}
         env:
@@ -7000,6 +7017,7 @@ jobs:
       - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || needs.decide.outputs.track == 'nightly')
         uses: *a-checkout
+        timeout-minutes: 45
         with: *build-ref-recursive
 
       - *checkout-publication-tooling-a
@@ -7148,6 +7166,7 @@ jobs:
       - &next-deltas-build-ref
         name: Checkout the build ref's scripts
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ needs.nightly-next-one.outputs.build_sha }}
@@ -7158,6 +7177,7 @@ jobs:
       - &nd-tooling
         name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -7328,6 +7348,7 @@ jobs:
     steps:
       - *github-token-for-git
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -7463,11 +7484,15 @@ jobs:
       - name: Graft the overlay into the published nightly's app
         id: graft
         run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
+      - *set-up-node
+      - *nightly-step-dup-7
+      - name: Pack create-dmg for the signer
+        run: bash scripts/create-dmg-kit.sh pack
       - name: Upload the grafted variant
         uses: *a-upload
         with:
           name: live-code-variant-unsigned-${{ env.BUILD }}
-          path: ${{ runner.temp }}/live-code-variant/live-code-variant.tar.gz
+          path: ${{ runner.temp }}/live-code-variant
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
           compression-level: 0
@@ -7499,10 +7524,6 @@ jobs:
       - *checkout-default
       - *nightly-step-dup-8
       - *legacy-route-shared-5
-      - *select-xcode
-      - *select-xcode-sdk
-      - *set-up-node
-      - *nightly-step-dup-7
       - name: Download the grafted variant
         uses: *a-download
         with:
@@ -7530,7 +7551,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
-        run: ./scripts/ci/notarize-nightly-dmg.sh "$VARIANT_APP" "$LIVE_CODE_DMG_RELEASE" "$LIVE_CODE_DMG_IMMUTABLE"
+        run: bash scripts/create-dmg-kit.sh run ./scripts/ci/notarize-nightly-dmg.sh "$VARIANT_APP" "$LIVE_CODE_DMG_RELEASE" "$LIVE_CODE_DMG_IMMUTABLE"
       - name: Delete the signing keychain
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete
@@ -7720,6 +7741,7 @@ jobs:
       # Why: steps-run-scripts-outputs-ok-true-steps-mirror-s.md
       - if: *same-if-70
         uses: *a-checkout
+        timeout-minutes: 20
         with: *sparse-scripts-ci
       - *wait-through-github-api-rate-l
       # Why: 2026-11-26-published-build-2.md
@@ -7789,6 +7811,7 @@ jobs:
       - name: Checkout the CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with: *sparse-scripts-ci
       - *mint-dispatch-pools
       - *mint-dispatch-spare
@@ -7860,14 +7883,15 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           sparse: scripts
           keep-git: true
       - name: Checkout the scripts at the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           persist-credentials: false
           sparse-checkout: scripts
       - *ensure-gh
@@ -7928,12 +7952,13 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           persist-credentials: false
       # Why: 2026-11-26-sign-release-notes-1.md
       - *wait-through-github-api-rate-l
@@ -8040,13 +8065,14 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           sparse: scripts/ci
       - name: Checkout the build's CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: *published-source-ref
           persist-credentials: false
           sparse-checkout: scripts/ci
       # Why: 2026-11-26-publish-release-notes-3.md
@@ -8075,6 +8101,7 @@ jobs:
       - name: Checkout the gh token wrapper at the workflow commit
         if: steps.mirror-2.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -8152,6 +8179,7 @@ jobs:
       - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -8208,7 +8236,7 @@ jobs:
     needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, nightly-next-one-presign, early-nightly-webviews]
     if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one-presign.outputs.webview_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: 2026-12-12-retry-nightly-next.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    runs-on: *need-secret-runner
     environment: release-next
     # Why: 2026-11-28-retry-nightly-next-comments.md
     timeout-minutes: ${{ 70 }}
@@ -8245,6 +8273,7 @@ jobs:
           echo "ok=true" >> "$GITHUB_OUTPUT"
       - if: steps.mirror-scripts.outputs.ok != 'true' && steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with: *sparse-scripts-ci
       # Why: 2026-12-11-retry-dispatch-release-app.md
       - name: Mint the release App token for retry dispatches
@@ -8313,6 +8342,7 @@ jobs:
       - name: Checkout failure reporter at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
