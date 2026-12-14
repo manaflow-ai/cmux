@@ -3192,15 +3192,20 @@ class LookBeforeCopyTest(unittest.TestCase):
             def stop(self):
                 return []
 
+        current_theme = "light"
+
         def shooter(kit):
             def shoot(pid, dest):
                 Path(dest).parent.mkdir(parents=True, exist_ok=True)
-                Path(dest).write_bytes(b"png")
+                # Model the successfully applied theme, as the pixel guard expects.
+                Path(dest).write_bytes(current_theme.encode())
             return shoot
 
         def theme(sock, mode, side=None, pid=None):
+            nonlocal current_theme
             if pid == 101:
                 raise hv.LookError("settings.set appearance.theme: unavailable (after 56 tries, 60.6 s)")
+            current_theme = mode
 
         args = type("Args", (), {"kit": None, "state": None, "watch": False, "no_video": True, "source": "sha:x",
                                  "prebuilt_fleet_app": "/nonexistent/head.app", "head_app": None})()

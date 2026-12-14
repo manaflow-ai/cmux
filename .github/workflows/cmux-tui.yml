@@ -111,6 +111,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -397,6 +398,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -669,6 +671,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -982,6 +985,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1064,6 +1068,7 @@ jobs:
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1257,6 +1262,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1432,6 +1438,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1724,6 +1731,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -1976,6 +1984,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -2124,6 +2133,7 @@ jobs:
       actions: write  # its Fail fast step cancels the run (POST .../actions/runs/ID/cancel)
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
@@ -2137,6 +2147,7 @@ jobs:
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

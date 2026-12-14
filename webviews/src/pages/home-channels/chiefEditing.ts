@@ -5,7 +5,8 @@
 // (`cmux.chief.backend.*`: acpmux's list, add, doctor). A bring-your-own key goes to the host in
 // the one add call and to the Keychain from there; the page keeps no copy.
 import { isDefaultChoice } from "../../agent-session/acpmux/defaultChoice";
-import { BUNDLED_MODEL_CATALOG, type EffortValue } from "../../agent-session/acpmux/modelCatalogData";
+import { type EffortValue } from "../../agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/bundledModelCatalog";
 import { isPickerHarness } from "../../agent-session/acpmux/routerKinds";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../agent-session/shared/harnessIcons";
 import type { PageClient } from "../shared/pageClient";
