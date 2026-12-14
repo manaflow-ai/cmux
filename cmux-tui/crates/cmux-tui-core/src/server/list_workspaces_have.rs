@@ -110,7 +110,7 @@ pub(crate) fn held_reply(
 }
 
 /// Off, a `have` is answered as a cursor of another run was before it: `since_stale`.
-const ANSWERS_HAVE: bool = false;
+const ANSWERS_HAVE: bool = true;
 
 /// `list-workspaces {have, limit}` for a client that sees every workspace and reads rows with
 /// their digests (`shape`). Any other connection, and a reply past the catch-up's byte bound,

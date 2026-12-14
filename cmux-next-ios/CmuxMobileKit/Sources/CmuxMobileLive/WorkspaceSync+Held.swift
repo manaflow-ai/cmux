@@ -14,7 +14,7 @@ extension WorkspaceSync {
     nonisolated static let haveCapability = "list-workspaces-have-v1"
 
     /// Off, a place the Mac cannot answer is read as pages, as before.
-    nonisolated static let saysRowsHeld = false
+    nonisolated static let saysRowsHeld = true
 
     /// Asks `client` for what differs from the rows `projection` holds and merges it, after the Mac
     /// could not answer the place they were read at (`since_stale`). `.stale` when the Mac's daemon
