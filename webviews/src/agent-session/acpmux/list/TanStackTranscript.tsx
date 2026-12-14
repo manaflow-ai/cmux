@@ -118,6 +118,7 @@ const NOOP_QUEUE_DRAWN: QueueDrawn = () => NOOP;
 
 /// Distance from the bottom considered "at the live edge" by TanStack Virtual's end-anchoring.
 const FOLLOW_END_THRESHOLD = 64;
+const CHASE_MAX_FRAME_PX = 22;
 /// Tighter distance required to automatically re-engage following when scrolling down to the bottom.
 const REENGAGE_END_THRESHOLD = 20;
 /// Distance from the bottom before showing the Jump to latest pill.
@@ -667,8 +668,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     lastScrollTopRef.current = landed;
   }, []);
+  // True while the stream-follow chase owns the live edge: "follow" pins become the chase's bounded step.
+  const chaseActiveRef = useRef(false);
   const writeProgrammaticScrollTop = useCallback(
     (node: HTMLElement, target: number, reason: Parameters<typeof writeScrollTop>[2]) => {
+      if (reason === "follow" && chaseActiveRef.current && target > node.scrollTop) return node.scrollTop;
       writeScrollTop(node, target, reason);
       const landed = node.scrollTop;
       recordProgrammaticWrite(landed);
@@ -930,6 +934,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const [rowSizeTracker] = useState(() => new RowSizeChangeTracker());
   const itemSizeChanges = rowSizeTracker.changesOf(sessionId, rows, estimate.heights, estimateGaps, estimate.rough);
 
+  // While a turn streams the list follows by a bounded per-frame step (the legacy spring chase's
+  // contract: at most one line a frame, so Thinking trails Working closely and never lurches), not by
+  // the virtualizer's instant end-follow, which lands each block's growth in one frame.
+  const chaseOwnsFollow =
+    working && motionMode(typeof document === "undefined" ? undefined : document, scroller.current) === "full";
+
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
     // and scrollTop stay preserved; `mountedRanges` unmounts row DOM while hidden.
@@ -939,11 +949,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     getItemKey: getRowKey,
     itemKeyVersion,
     measureElement: measureRowElement,
-    followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "auto" : false,
+    followOnAppend:
+      following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer && !chaseOwnsFollow ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
     // streaming growth near the bottom never pulls the reader back down after follow is released,
     // while keeping `anchorTo: "end"` active for prepend anchoring.
-    scrollEndThreshold: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? FOLLOW_END_THRESHOLD : -1,
+    scrollEndThreshold:
+      following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer && !chaseOwnsFollow ? FOLLOW_END_THRESHOLD : -1,
     overscan: OVERSCAN,
     paddingStart,
     paddingEnd,
@@ -951,6 +963,49 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     initialRect,
     onProgrammaticWrite: noteProgrammaticWrite,
   });
+
+  const chaseWantedRef = useRef(false);
+  chaseWantedRef.current = following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer;
+  const chaseWorkingRef = useRef(working);
+  chaseWorkingRef.current = working;
+  useEffect(() => {
+    if (!chaseOwnsFollow) return;
+    let raf = 0;
+    chaseActiveRef.current = true;
+    const tick = () => {
+      const el = scroller.current;
+      if (!el) {
+        chaseActiveRef.current = false;
+        return;
+      }
+      const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+      if (!chaseWantedRef.current) {
+        if (!chaseWorkingRef.current) {
+          chaseActiveRef.current = false;
+          return;
+        }
+      } else if (gap > 0.5) {
+        const step = Math.min(gap, CHASE_MAX_FRAME_PX, Math.max(1, gap * 0.3));
+        const landed = writeProgrammaticScrollTop(el, el.scrollTop + step, "anchor");
+        virtualApi.syncOffset(landed);
+        minimapPlaced.current?.(landed);
+      } else if (!chaseWorkingRef.current) {
+        chaseActiveRef.current = false;
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      // The loop owns the edge until it has settled after the turn; a hand-off mid-chase must not strand it.
+      if (chaseWorkingRef.current === false && chaseActiveRef.current) {
+        const el = scroller.current;
+        chaseActiveRef.current = false;
+        if (el && chaseWantedRef.current) writeScrollTop(el, el.scrollHeight - el.clientHeight, "follow");
+      } else chaseActiveRef.current = false;
+    };
+  }, [chaseOwnsFollow]);
 
   const virtualItems = virtualizer.virtualItems;
   const totalSize = virtualizer.totalSize;
