@@ -1,0 +1,33 @@
+[step.cmux-next-terminal-title-policy]
+job = "linux"
+tier = "push"
+land_gate = true
+timeout = 300
+title = "Terminal title display policy tests"
+about = "Run the title sanitization and status glyph tests without a daemon build"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-next-terminal-title-policy.toml",
+  "cmux-tui/crates/cmux-terminal-title-policy/*",
+  "cmux-tui/crates/cmux-terminal-title-policy/src/*",
+  "cmux-tui/crates/cmux-tui-core/src/terminal_title.rs",
+  "cmux-tui/crates/cmux-tui-core/src/terminal_title_tests.rs",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+if [ ! -f crates/cmux-terminal-title-policy/Cargo.toml ]; then
+  if grep -q 'fn sanitize_drops_controls_and_bidi_and_caps_the_length' crates/cmux-tui-core/src/terminal_title_tests.rs &&
+     grep -q 'fn leading_status_glyphs_become_the_activity' crates/cmux-tui-core/src/terminal_title_tests.rs; then
+    echo "Legacy terminal title policy layout"
+    exit 0
+  fi
+  echo "Terminal title policy crate missing after tests moved" >&2
+  exit 1
+fi
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+cargo test --locked -p cmux-terminal-title-policy --lib 2>&1 | tee "$log"
+grep -Fq 'test tests::sanitize_drops_controls_and_bidi_and_caps_the_length ... ok' "$log"
+grep -Fq 'test tests::leading_status_glyphs_become_the_activity ... ok' "$log"
+'''
