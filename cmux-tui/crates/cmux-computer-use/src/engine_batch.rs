@@ -115,10 +115,25 @@ struct Match {
     role: Option<String>,
     label: Option<String>,
     text: Option<String>,
+    // Keep the requested spellings for diagnostics, but prepare the
+    // case-insensitive needles once for every subsequent candidate.
+    label_lower: Option<String>,
+    text_lower: Option<String>,
 }
 
 fn lower(s: &str) -> String {
     s.trim().to_lowercase()
+}
+
+/// ASCII text without uppercase characters is already normalized. Keep
+/// the original Unicode lowercasing (including contextual mappings) for
+/// every other string.
+fn contains_lower(haystack: &str, needle: &str) -> bool {
+    if haystack.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        haystack.contains(needle)
+    } else {
+        haystack.to_lowercase().contains(needle)
+    }
 }
 
 impl Match {
@@ -137,7 +152,16 @@ impl Match {
                 Some(_) => Err(format!("target {k} must be a non-empty string")),
             }
         };
-        let m = Match { role: get("role")?, label: get("label")?, text: get("text")? };
+        let role = get("role")?;
+        let label = get("label")?;
+        let text = get("text")?;
+        let m = Match {
+            role,
+            label_lower: label.as_deref().map(lower),
+            text_lower: text.as_deref().map(lower),
+            label,
+            text,
+        };
         if m.role.is_none() && m.label.is_none() && m.text.is_none() {
             return Err("target needs a role, a label or a text".into());
         }
@@ -146,10 +170,16 @@ impl Match {
 
     fn hits(&self, e: &Element) -> bool {
         self.role.as_deref().is_none_or(|r| e.role.eq_ignore_ascii_case(r))
-            && self.label.as_deref().is_none_or(|l| lower(&e.name) == lower(l))
-            && self.text.as_deref().is_none_or(|t| {
-                let t = lower(t);
-                e.name.to_lowercase().contains(&t) || e.value.to_lowercase().contains(&t)
+            && self.label_lower.as_deref().is_none_or(|l| {
+                let name = e.name.trim();
+                if name.is_ascii() && l.is_ascii() {
+                    name.eq_ignore_ascii_case(l)
+                } else {
+                    name.to_lowercase() == l
+                }
+            })
+            && self.text_lower.as_deref().is_none_or(|t| {
+                contains_lower(&e.name, t) || contains_lower(&e.value, t)
             })
     }
 
@@ -981,7 +1011,7 @@ impl Engine {
     ) -> Result<(Probe, crate::desktop::UiTree), ToolOutput> {
         let menus = matches!(&w.subject, Subject::Match(m) if m.in_menus());
         let tree = self.read_for_match(ctx, &window.id, menus)?;
-        let element: Option<Element> = match &w.subject {
+        let element: Option<std::borrow::Cow<'_, Element>> = match &w.subject {
             Subject::Id(n) => {
                 let resolved = lock(&self.observe.ids).window(&window.id).map(|r| r.resolve(*n));
                 match resolved {
@@ -992,6 +1022,7 @@ impl Engine {
                             .window(&window.id)
                             .and_then(|r| r.element(*n))
                             .cloned()
+                            .map(std::borrow::Cow::Owned)
                     }
                     Some(ids::Resolved::Gone(_)) => None,
                     _ if first => {
@@ -1011,7 +1042,7 @@ impl Engine {
                 find_all(&tree.root, m, &mut hits);
                 match hits.as_slice() {
                     [] => None,
-                    [one] => Some((*one).clone()),
+                    [one] => Some(std::borrow::Cow::Borrowed(*one)),
                     many if w.until == Until::Disappears => {
                         let line = many.first().map(|e| element_line(e)).unwrap_or_default();
                         return Ok((
@@ -1075,6 +1106,9 @@ impl Engine {
                 }
             )),
         };
+        // The probe owns its diagnostic now; end the borrow (including
+        // Cow's possible destructor) before moving the fresh tree out.
+        drop(element);
         Ok((probe, tree))
     }
 
