@@ -467,6 +467,32 @@ class ChangeMatrixCase(unittest.TestCase):
         self.assertEqual(rows["Alone"]["affected_test_targets"], [])
         self.assertEqual(rows["Alone"]["affected_swift_files"], 1)
 
+    def test_forward_build_closures_count_shared_dependencies_once(self):
+        graph = {"targets": {
+            "Tool": {"kind": "executable", "path": "Sources/Tool", "targets": []},
+            "Gen": {"kind": "plugin", "path": "Plugins/Gen", "targets": ["Tool"]},
+            "Wire": {"kind": "regular", "path": "Sources/Wire", "targets": []},
+            "FFI": {"kind": "system", "path": "Sources/FFI", "targets": []},
+            "Daemon": {"kind": "regular", "path": "Sources/Daemon", "targets": ["Wire", "Gen", "FFI"],
+                       "packages": ["external-local"]},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Wire", "Daemon"]},
+            "DaemonTests": {"kind": "test", "path": "Tests/DaemonTests", "targets": ["App", "Daemon"]},
+            "WireTests": {"kind": "test", "path": "Tests/WireTests", "targets": ["Wire"]},
+        }}
+        files = ["Sources/Tool/tool.swift", "Plugins/Gen/plugin.swift", "Sources/Wire/wire.swift",
+                 "Sources/Daemon/daemon.swift", "Sources/App/app.swift", "Tests/DaemonTests/test.swift",
+                 "Tests/WireTests/test.swift", "Sources/FFI/header.h"]
+        rows = load_graph_module().change_matrix(graph, files + files)["test_build_closures"]
+        self.assertEqual(rows["DaemonTests"]["total_tracked_swift_files"], 6)
+        self.assertEqual(rows["DaemonTests"]["production_and_tool_swift_files"], 4)
+        self.assertEqual(rows["DaemonTests"]["plugin_swift_files"], 1)
+        self.assertEqual(rows["DaemonTests"]["test_swift_files"], 1)
+        self.assertIn("FFI", rows["DaemonTests"]["local_targets"])
+        self.assertEqual(rows["DaemonTests"]["local_packages"], ["external-local"])
+        self.assertEqual(rows["WireTests"]["local_targets"], ["Wire", "WireTests"])
+        self.assertEqual(rows["WireTests"]["total_tracked_swift_files"], 2)
+        self.assertEqual(load_graph_module().change_matrix({"targets": {}}, [])["test_build_closures"], {})
+
     def test_missing_dependency_or_cycle_refuses_simulation(self):
         module = load_graph_module()
         for edges, message in [({"A": ["B"], "B": ["A"]}, "cycle"),
@@ -574,6 +600,21 @@ class PartitionReportCase(unittest.TestCase):
         self.assertEqual(row["before"]["test_targets"], ["CoreTests"])
         self.assertEqual(row["after"]["test_targets"], [])
         self.assertEqual(row["after"]["swift_files"], 3)
+
+    def test_partition_reports_test_dependency_reductions_and_new_suites(self):
+        self.plan["targets"]["Core"] = {"targets": []}
+        self.plan["targets"]["CoreTests"] = {"targets": ["Leaf"]}
+        self.plan["targets"]["LeafTests"] = {"kind": "test", "path": "Tests/LeafTests", "targets": ["Leaf"]}
+        self.plan["edits"] = [{"paths": ["Sources/Core/leaf/a.swift"]}]
+        rows = self.report()["test_build_closure_changes"]
+        self.assertEqual(set(rows), {"CoreTests", "LeafTests"})
+        self.assertEqual(rows["CoreTests"]["before"]["local_targets"], ["Core", "CoreTests"])
+        self.assertEqual(rows["CoreTests"]["before"]["total_tracked_swift_files"], 4)
+        self.assertEqual(rows["CoreTests"]["after"]["local_targets"], ["CoreTests", "Leaf"])
+        self.assertEqual(rows["CoreTests"]["after"]["total_tracked_swift_files"], 3)
+        self.assertIsNone(rows["LeafTests"]["before"])
+        self.assertEqual(rows["LeafTests"]["after"]["local_targets"], ["Leaf", "LeafTests"])
+        self.assertEqual(rows["LeafTests"]["after"]["total_tracked_swift_files"], 2)
 
     def test_overlap_is_ambiguous(self):
         self.plan["targets"]["Leaf"]["path"] = "Sources/Core/leaf"
