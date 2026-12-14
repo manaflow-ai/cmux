@@ -679,8 +679,9 @@ class Driver:
         workspace, before_owners = None, None
         if check_ownership:
             snapshot = self.rpc("snapshot.get")
-            topology = snapshot.get("topology") or {}
-            workspace = self.workspace or (topology.get("focus") or {}).get("workspace")
+            topology = snapshot.get("topology")
+            focus = topology.get("focus") if isinstance(topology, dict) else None
+            workspace = self.workspace or (focus.get("workspace") if isinstance(focus, dict) else None)
             before_owners = workspace_tab_ownership(snapshot, workspace)
         record = None
         if self.pixels and self.scale:
@@ -736,11 +737,13 @@ class Driver:
             if ownership != "matched":
                 verdict["landed"] = False
                 verdict.setdefault("note", "tab ownership " + ownership)
+            elif meta["what"] == "split":
+                verdict["created_pane"] = next(iter(after_owners.keys() - before_owners.keys()))
         verdict["panes_rest_after"] = len(self.panes())
         print("PANE-DRAG drop " + json.dumps({k: verdict.get(k) for k in (
             "gesture", "kind", "drop", "landed", "note", "error", "panes_before", "panes_after", "drop_ms", "lift_ms",
             "blank_frames", "jumps", "up_from", "samples", "pixel_measured", "ownership", "source_pane", "target_pane",
-            "winner_before_up", "panes_rest_after")})[:900], flush=True)
+            "created_pane", "winner_before_up", "panes_rest_after")})[:900], flush=True)
         for stall in verdict["stalls"][:3]:
             print(f"PANE-DRAG stall {stall['ms']} ms ({stall['kind']}): " + " < ".join(stall["frames"]), flush=True)
         return verdict
@@ -778,17 +781,17 @@ class Driver:
                 continue  # do not drag an unrelated pane after a failed split
             # Back: the new pane's only tab onto the source pane's center (a join).
             after = self.panes()
-            new = [p for p in after if p not in panes]
-            if not new or pane not in after:
+            new_pane = split.get("created_pane")
+            if new_pane not in after or new_pane in panes or pane not in after:
                 continue
-            strip_new = self.strip_of(after[new[0]], self.strips())
+            strip_new = self.strip_of(after[new_pane], self.strips())
             if not strip_new or not strip_new.get("tabs"):
                 continue
             nx, ny, nw, nh = strip_new["tabs"][0]["frame"]
             home = after[pane]
             out.append(self.measure((nx + nw / 2, ny + nh / 2), (home[0] + home[2] / 2, home[1] + home[3] / 2), [],
                                     {"gesture": "tab", "kind": kind, "what": "join",
-                                      "source_pane": new[0], "target_pane": pane}, name + "-join"))
+                                      "source_pane": new_pane, "target_pane": pane}, name + "-join"))
         return out
 
     @staticmethod
