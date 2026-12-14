@@ -101,24 +101,26 @@ export function cloudPageFolderBack(start: { cwd?: string; home?: boolean }): st
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-/// The New Tab project pick goes to the host on click (workspace.useFolder) so a Cloud send copies it
-/// (#29789): cloud.startChat copies only the pane's own folders. Attached whenever Cloud may be
-/// offered (`offerable`), not only after `sandbox.checked`: a pick made during the check was never
-/// sent and the start failed with pathOutsideRoots. Only folders Cloud would copy (cloudStartFolder);
-/// home or root asks nothing. `granted` gets the folder and its grant promise so a Cloud send right
-/// after the pick waits for it (cloudFolderGrants).
+/// The New Tab project pick goes to the host on click (workspace.useFolder) so the host records
+/// `AgentPaneModel.pickedFolder` for split/new-tab/terminal inheritance (#82720) and so a Cloud send
+/// copies it (#29789): cloud.startChat copies only the pane's own folders. Attached for local New Tab
+/// pages (`localPick`, default `offerable`) even when Cloud is not offered (e.g. `cloudRelease` off),
+/// and whenever Cloud may be offered (`offerable`), not only after `sandbox.checked`. Only real Mac
+/// project folders (`cloudStartFolder`); home or root asks nothing here. `granted` receives the grant
+/// promise only when `offerable` so a Cloud send right after the pick waits for it (cloudFolderGrants).
 export function newTabProjectPick(
   callNative: Native,
   offerable: boolean,
   granted?: (cwd: string, grant: Promise<unknown>) => void,
+  localPick = offerable,
 ): { onProjectPicked?: (cwd: string) => void } {
-  if (!offerable) return {};
+  if (!offerable && !localPick) return {};
   return {
     onProjectPicked: (cwd) => {
       // A GitHub repository is no Mac folder: nothing to grant.
       if (!("cwd" in cloudStartFolder(cwd)) || isCloneFolder(cwd)) return;
       const grant = pickFolder(callNative, cwd, () => undefined);
-      granted?.(cwd, grant);
+      if (offerable) granted?.(cwd, grant);
     },
   };
 }
