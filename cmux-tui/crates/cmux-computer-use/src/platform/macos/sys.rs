@@ -340,12 +340,18 @@ impl Cf {
         string_of(self.0)
     }
 
+    /// Whether the value is an array, including an empty array.
+    pub fn is_array(&self) -> bool {
+        // SAFETY: CFArrayGetTypeID takes no arguments.
+        self.type_id() == unsafe { CFArrayGetTypeID() }
+    }
+
     /// The items of a CFArray, retained as the iterator reaches them.
     /// The borrowed array remains live for the whole iterator.
     pub fn iter_items(&self) -> impl Iterator<Item = Cf> + '_ {
         // SAFETY: only read the count from a CFArray.
         let n = unsafe {
-            if self.type_id() == CFArrayGetTypeID() { CFArrayGetCount(self.0) } else { 0 }
+            if self.is_array() { CFArrayGetCount(self.0) } else { 0 }
         };
         (0..n).filter_map(move |i| {
             // SAFETY: self is the live array and i is within its count.
