@@ -576,11 +576,11 @@ fn assert_daemon_serves_while_relay_ticket_fails(script: &str, timeout: Duration
 
     // The credential backoff starts at 1 s and doubles: a second attempt
     // comes within about 3 s.
-    let deadline = std::time::Instant::now() + instrumented_test_timeout(Duration::from_secs(15));
+    let deadline = Instant::now() + instrumented_test_timeout(Duration::from_secs(15));
     let count = || fs::read_to_string(&attempts).map(|text| text.lines().count()).unwrap_or(0);
     while count() < 2 {
         assert!(
-            std::time::Instant::now() < deadline,
+            Instant::now() < deadline,
             "the relay registration did not retry the ticket command ({} attempts)",
             count()
         );
@@ -1684,8 +1684,8 @@ fn daemon_startup_timeout_returns_while_the_identity_path_lock_is_held() {
             .unwrap_err();
     }
     caller.join().unwrap();
-    let cleanup_deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while link_socket.exists() && std::time::Instant::now() < cleanup_deadline {
+    let cleanup_deadline = Instant::now() + Duration::from_secs(3);
+    while link_socket.exists() && Instant::now() < cleanup_deadline {
         thread::sleep(Duration::from_millis(10));
     }
 
@@ -1755,9 +1755,8 @@ fn daemon_finalizes_lifecycle_when_ready_receiver_disappears() {
 
     let runtime_path = state_dir.join("runtime.json");
     let outcome_path = state_dir.join("shutdown.json");
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while (runtime_path.exists() || !outcome_path.exists()) && std::time::Instant::now() < deadline
-    {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while (runtime_path.exists() || !outcome_path.exists()) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
 
@@ -2388,17 +2387,14 @@ fn client_shutdown_cancels_reconnect_ssh_bootstrap_and_kills_child() {
 
     cut_tx.send(()).unwrap();
     proxy.join().unwrap();
-    let deadline = std::time::Instant::now() + instrumented_test_timeout(Duration::from_secs(3));
+    let deadline = Instant::now() + instrumented_test_timeout(Duration::from_secs(3));
     let pid = loop {
         if let Ok(value) = fs::read_to_string(&pid_file)
             && let Ok(pid) = value.parse::<libc::pid_t>()
         {
             break pid;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "client did not enter reconnect SSH bootstrap"
-        );
+        assert!(Instant::now() < deadline, "client did not enter reconnect SSH bootstrap");
         thread::sleep(Duration::from_millis(10));
     };
 
@@ -2425,8 +2421,8 @@ fn client_shutdown_cancels_reconnect_ssh_bootstrap_and_kills_child() {
         };
     assert!(completed_promptly, "client shutdown waited for the reconnect SSH bootstrap timeout");
 
-    let deadline = std::time::Instant::now() + instrumented_test_timeout(Duration::from_secs(2));
-    while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < deadline {
+    let deadline = Instant::now() + instrumented_test_timeout(Duration::from_secs(2));
+    while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "cancelled SSH child is still alive");
@@ -2921,11 +2917,12 @@ async fn reconnect_bootstraps_an_ssh_candidate_not_attempted_initially() {
     let log = directory.path().join("ssh.log");
     let probe = cmux_remote::ssh_bootstrap::RemoteProbe {
         app: "cmux-tui".into(),
-        version: crate::distribution::DISTRIBUTION_VERSION.into(),
-        distribution_version: Some(crate::distribution::DISTRIBUTION_VERSION.into()),
-        npm_bootstrap_version: crate::distribution::NPM_BOOTSTRAP_VERSION.map(str::to_owned),
+        version: crate::distribution::distribution_version().into(),
+        distribution_version: Some(crate::distribution::distribution_version().into()),
+        npm_bootstrap_version: crate::distribution::npm_bootstrap_version().map(str::to_owned),
         build_identity: Some(crate::build_identity::identity().into()),
         remote_protocol: cmux_remote_protocol::REMOTE_PROTOCOL_VERSION,
+        remote_protocol_min: None,
         os: "test".into(),
         arch: "test".into(),
         capabilities: Vec::new(),

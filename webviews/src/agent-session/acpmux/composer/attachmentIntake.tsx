@@ -9,6 +9,14 @@ import { Dialog } from "../../../ui/Dialog";
 import { inlineCopyParent, thumbnail, type ComposerAttachment } from "../attachments";
 
 import { ImageViewerContext } from "../conversation/imageViewerContext";
+import {
+  decodeImage,
+  keepSentImage,
+  loadSentImage,
+  markDrawn,
+  rememberImageSize,
+  sentImageEntry,
+} from "../conversation/imageEntries";
 import { readLinkedImage } from "../chips/host";
 import { linkedImagePath } from "../conversation/userBubbleModel";
 import { Close, FileDoc, ImageIcon, PlayTriangle, Spinner } from "../conversation/icons";
@@ -19,6 +27,7 @@ import { keptThumb, localImagePreview } from "./imagePool";
 import { localDraftShape, useDraftRatio } from "./draftMediaShape";
 import type { Thumb } from "./imageWork";
 import { useStripReorder } from "./stripReorder";
+import { copiesAsImage, copyAttachmentImage, dragAttachmentImage, isCopyKey } from "./attachmentImageCopy";
 
 import { SourceBadge } from "./SourceBadge";
 import { useSourceLabel, withSourceLabel } from "./sourceBadgeModel";
@@ -60,8 +69,12 @@ export function AttachmentStrip({
   onReorder,
   originalFailures,
   selected = false,
+  trailing,
 }: {
   attachments: readonly ComposerAttachment[];
+  /// Chips after the attachments that are not attachments (the draft's annotations chip:
+  /// annotations/AnnotationChip.tsx); the strip shows for them alone too.
+  trailing?: React.ReactNode;
   /// The prompt's whole draft is selected (Select All): the chips are in it, and show so.
   selected?: boolean;
   /// Why a staged image's original failed to upload, by chip id (useAttachmentIntake): it is saved
@@ -106,22 +119,49 @@ export function AttachmentStrip({
   });
   const reorderTo = useRef(onReorder);
   reorderTo.current = onReorder;
+  // A picture dragged out of the strip goes to the host, which drags its file to another app
+  // (attachmentImageCopy.ts); any other chip stays the strip's to reorder.
+  const [dragOut] = useState(() => (id: string) => {
+    const { attachments: chips, t: translate } = live.current;
+    const chip = chips.find((attachment) => attachment.id === id);
+    if (!chip || !copiesAsImage(chip)) return false;
+    void dragAttachmentImage(chip, imageLabel(translate, { name: chip.name })).catch(() => {});
+    return true;
+  });
   const reorder = useStripReorder(
     attachments.map((attachment) => attachment.id),
     onReorder ? move : undefined,
+    dragOut,
   );
   const hint = useId();
   const reorderRef = reorder.ref;
+  // Cmd-C on a focused picture chip (any of its buttons) copies it, as its menu's Copy does.
+  const [stripNode, setStripNode] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!stripNode) return;
+    const key = (event: KeyboardEvent) => {
+      if (!isCopyKey(event) || !(event.target instanceof Element)) return;
+      const slot = event.target.closest<HTMLElement>(".acpmux-attachment-slot");
+      const chip = live.current.attachments[Number(slot?.dataset.attachmentIndex ?? -1)];
+      if (!chip || !copiesAsImage(chip)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void copyAttachmentImage(chip, imageLabel(live.current.t, { name: chip.name })).catch(() => {});
+    };
+    stripNode.addEventListener("keydown", key);
+    return () => stripNode.removeEventListener("keydown", key);
+  }, [stripNode]);
   const stripRef = useCallback(
     (node: HTMLElement | null) => {
       edges(node);
       reorderRef(node);
+      setStripNode(node);
     },
     [edges, reorderRef],
   );
   // The drop overlay says what a drag does (composer/DropOverlay.tsx); a note here would grow the
   // composer mid-drag.
-  if (attachments.length === 0 && pending.length === 0 && !error) return null;
+  if (attachments.length === 0 && pending.length === 0 && !error && !trailing) return null;
   return (
     <fieldset
       ref={stripRef}
@@ -156,6 +196,7 @@ export function AttachmentStrip({
       {pending.map((chip) => (
         <PendingChip key={chip.id} chip={chip} {...(onCancel ? { onCancel } : {})} />
       ))}
+      {trailing}
       {error && <output className="acpmux-attachment-note">{error}</output>}
       {onReorder && attachments.length > 1 && (
         <span id={hint} className="visually-hidden acpmux-attachment-voiceover-only">
@@ -438,13 +479,47 @@ function AttachmentChipPreview({
       ? linkedImagePath({ path: attachment.path, mimeType: attachment.mimeType })
       : undefined;
   const fresh = attachment[localImagePreview];
-  const [linkedPreview, setLinkedPreview] = useState<{ path: string; src?: string; thumb?: Thumb }>();
+  const cachedLinkedPreview = (forPath: string): { path: string; src?: string; thumb?: Thumb } | undefined => {
+    const entry = sentImageEntry(`file:${forPath}`);
+    if (!entry) return undefined;
+    return {
+      path: forPath,
+      src: entry.src,
+      ...(entry.thumbnail && entry.size ? { thumb: { url: entry.src, ...entry.size } } : {}),
+    };
+  };
+  const [linkedPreview, setLinkedPreview] = useState<{ path: string; src?: string; thumb?: Thumb } | undefined>(() =>
+    path ? cachedLinkedPreview(path) : undefined,
+  );
   useEffect(() => {
     if (!path) return;
+    const id = `file:${path}`;
+    if (!fresh) {
+      const existing = cachedLinkedPreview(path);
+      if (existing) {
+        // Hold the cached entry in component state so LRU eviction in imageEntries cannot blank a mounted chip.
+        setLinkedPreview((current) => (current?.path === path && current.src === existing.src ? current : existing));
+        return;
+      }
+    }
     let showing = true;
     const preview = fresh
-      ? fresh().then((thumb) => ({ path, src: thumb?.url, thumb }))
-      : readLinkedImage(path).then((src) => ({ path, src }));
+      ? fresh().then((made) => {
+          // Prime the sent-image cache even if the composer unmounts on Enter before the worker settles.
+          if (made) {
+            keepSentImage(id, {
+              src: made.url,
+              size: { width: made.width, height: made.height },
+              thumbnail: true,
+            });
+          }
+          return { path, src: made?.url, thumb: made };
+        })
+      : loadSentImage(id, () => readLinkedImage(path)).then((entry) => ({
+          path,
+          src: entry?.src,
+          ...(entry?.thumbnail && entry.size ? { thumb: { url: entry.src, ...entry.size } } : {}),
+        }));
     void preview.then((result) => {
       if (showing) setLinkedPreview(result);
     });
@@ -452,13 +527,18 @@ function AttachmentChipPreview({
       showing = false;
     };
   }, [path, fresh]);
-  const drawn = path && linkedPreview?.path === path ? linkedPreview : undefined;
+  const drawn = path && linkedPreview?.path === path ? linkedPreview : path ? cachedLinkedPreview(path) : undefined;
   const pathPreview = drawn?.src;
   const displayedThumb = drawn?.thumb ?? thumb;
   const embeddedImage = attachment.kind === "image" && Boolean(attachment.data);
   const isImage = embeddedImage || Boolean(pathPreview);
   const image = isImage && !broken;
   const source = image ? (pathPreview ?? `data:${attachment.mimeType};base64,${attachment.data}`) : undefined;
+  useEffect(() => {
+    if (!embeddedImage || !source) return;
+    // Decode the full data URL off-thread while staged so the sent bubble paints synchronously on frame 1.
+    void decodeImage(source);
+  }, [embeddedImage, source]);
   // A pasted image's name is WebKit's "image.png": show what it is instead (imageLabel.ts).
   const pasted = attachment.kind === "pasted";
   const name = isImage
@@ -496,7 +576,14 @@ function AttachmentChipPreview({
       {removeButton}
     </>
   );
-  // Its right-click menu: Open (or what a click does) where a click opens it, and Remove (cx-2lm4).
+  // A picture's Copy (Leo, 2026-11-27: "i need to be able to copy images that i pasted"): its whole
+  // image onto the pasteboard through the host (attachmentImageCopy.ts), the menu's first row.
+  const copy =
+    copiesAsImage(attachment) && !broken
+      ? () => void copyAttachmentImage(attachment, imageLabel(t, { name: attachment.name })).catch(() => {})
+      : undefined;
+  // Its right-click menu: Copy for a picture, Open (or what a click does) where a click opens it,
+  // and Remove (cx-2lm4).
   const menu = (
     open: (() => void) | undefined,
     chip: React.ReactNode,
@@ -506,12 +593,13 @@ function AttachmentChipPreview({
     <ContextMenu
       className="acpmux-attachment-menu"
       items={[
+        ...(copy ? [{ id: "copy", label: t("composer.menu.copy"), shortcut: "⌘C", onSelect: copy }] : []),
         ...(open ? [{ id: "open", label: openLabel, onSelect: open }] : []),
         ...(keep ? [{ id: "keep", label: t(ATTACHMENT_LABELS.keepPasted), onSelect: keep }] : []),
         {
           id: "remove",
           label: t(ATTACHMENT_LABELS.removeAttachment, { name }),
-          separatorBefore: Boolean(open || keep),
+          separatorBefore: Boolean(copy || open || keep),
           onSelect: () => onRemove(attachment.id),
         },
       ]}
@@ -522,8 +610,8 @@ function AttachmentChipPreview({
   const open =
     openImage && (source || (fresh && path))
       ? () => {
-          // A fresh thumbnail is cropped. The viewer asks for the full image only on an explicit open.
-          if (fresh && path) {
+          // A fresh or cached worker thumbnail is cropped. The viewer asks for the full image only on an explicit open.
+          if (path && (fresh || drawn?.thumb)) {
             void readLinkedImage(path).then((full) => {
               const expanded = full ?? source;
               if (expanded) openImage(expanded, name, path);
@@ -533,13 +621,22 @@ function AttachmentChipPreview({
       : undefined;
   const ratio = useDraftRatio(attachment[localDraftShape]);
   if (ratio === 0) return null;
-  const localShape = ratio ? { width: `clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px)` } : undefined;
+  // The strip's width for the draft's shape; a thumbnail in the text sets --acpmux-thumb-width to its
+  // own (markdownField.css), and its picture keeps the shape so it is its size before it decodes.
+  const localShape = ratio
+    ? { width: `var(--acpmux-thumb-width, clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px))` }
+    : undefined;
+  const localGlyphShape = ratio ? { ...localShape, "--acpmux-thumb-ratio": String(ratio) } : undefined;
+  const localImageShape = ratio ? { ...localGlyphShape, aspectRatio: String(ratio) } : undefined;
   if (path && !pathPreview && (!drawn || fresh)) {
     return menu(
       open,
       <div
         className="acpmux-attachment acpmux-attachment-image"
-        style={localShape}
+        // The glyph tile has no picture to take its size from: in the text it is the box its picture
+        // lands in (markdownField.css `[data-glyph]`), from the draft's shape.
+        data-glyph=""
+        style={localGlyphShape}
         /* tooltip-allow: the image tile shows its glyph while its preview loads */ title={withSourceLabel(name, from)}
       >
         {open ? (
@@ -565,7 +662,9 @@ function AttachmentChipPreview({
         // A drag moves the chip along the strip (stripReorder.ts), never the picture out as a file.
         draggable={false}
         // Its thumbnail's shape before it decodes, so the chip is its final width from its first frame.
-        style={localShape ?? imageShape(displayedThumb)}
+        // An image with no thumbnail (a kept draft's, a linked file's own bytes) takes its shape
+        // from the picture once it loads.
+        style={localImageShape ?? imageShape(displayedThumb ?? size)}
         src={displayedThumb?.url ?? source}
         // A kept thumbnail that no longer draws (its blob URL gone) falls back to the image's own
         // bytes at once; only those failing too is a broken image.
@@ -573,8 +672,19 @@ function AttachmentChipPreview({
         onLoad={(event) => {
           const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
           // An image that decodes to no pixels draws nothing: it failed too.
-          if (!width || !height) setBroken(true);
-          else if (!displayedThumb) setSize({ width, height });
+          if (!width || !height) {
+            setBroken(true);
+            return;
+          }
+          const natural = displayedThumb
+            ? { width: displayedThumb.width, height: displayedThumb.height }
+            : { width, height };
+          markDrawn(displayedThumb?.url ?? source, natural);
+          // Mark the sent data URL drawn too: the user already saw this image in the composer, so the
+          // sent bubble should not fade it in again from opacity 0 on transition from New Tab.
+          if (embeddedImage && source) markDrawn(source, natural);
+          if (path) rememberImageSize({ id: `file:${path}` }, natural);
+          if (!displayedThumb) setSize({ width, height });
         }}
       />
     );

@@ -141,6 +141,13 @@ def checked_binaries(release, target, binaries_dir):
     return found
 
 
+def render_postinst(version):
+    """The postinst (POSTINST) with the package version (package_version: shell-safe) that the drain
+    marks pending (`--version`)."""
+    with open(POSTINST) as f:
+        return f.read().replace("@VERSION@", version)
+
+
 def write_nfpm_config(release, target, binaries_dir, out):
     """The nfpm config of the `cmux` package of `target`: every binary `release` (a Linux release payload)
     names for it, each checked against its copy in `binaries_dir`, plus the disabled cmux-host unit."""
@@ -152,6 +159,9 @@ def write_nfpm_config(release, target, binaries_dir, out):
     with open(unit, "w") as f:
         f.write(UNIT)
     contents.append({"src": unit, "dst": UNIT_PATH, "type": "config", "file_info": {"mode": 0o644}})
+    postinst = os.path.join(os.path.dirname(os.path.abspath(out)), "postinst.sh")
+    with open(postinst, "w") as f:
+        f.write(render_postinst(package_version(release["version"])))
     config = {
         "name": "cmux", "arch": deb_arch, "platform": "linux", "version": package_version(release["version"]),
         "version_schema": "none", "maintainer": "Manaflow <support@cmux.com>", "homepage": "https://cmux.com",
@@ -165,7 +175,7 @@ def write_nfpm_config(release, target, binaries_dir, out):
         # `systemctl enable --now cmux-host` (or the Cloud bake) turns the daemon on. An upgrade's
         # postinst starts the drain (`cmux host package-upgraded`): restart once idle, else
         # "update pending"; never a kill under a live turn.
-        "scripts": {"postinstall": POSTINST},
+        "scripts": {"postinstall": postinst},
     }
     # JSON is YAML, so nfpm reads this file as is.
     with open(out, "w") as f:

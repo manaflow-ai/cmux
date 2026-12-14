@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! What a peer's refresh costs every other peer: the rows walked and built while the rows writer
 //! lock is held (`remote_table::under_writer`), for a peer with 2,000 live chats, the count a
 //! goal's attached chats reach.
@@ -61,7 +62,9 @@ fn a_peers_refresh_costs_the_rows_writer_lock_no_walk_of_its_rows() {
         NAME,
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId": "s7", "status": "closed", "updatedAt": 50_000}),
+            session: std::sync::Arc::new(
+                json!({"sessionId": "s7", "status": "closed", "updatedAt": 50_000}),
+            ),
             kind: "status".into(),
             seq: 1,
         },

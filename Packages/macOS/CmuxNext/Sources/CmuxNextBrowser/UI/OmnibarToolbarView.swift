@@ -28,17 +28,25 @@ public final class OmnibarToolbarView: ArrowCursorView {
     private let back: ChromeIconButton?
     private let forward: ChromeIconButton?
     private let reload: ChromeIconButton?
-    private var hasButtons: Bool { back != nil }
+    var hasButtons: Bool { back != nil }
+    /// The row's place in its pane's tab row (`OmnibarToolbarView+TabRow.swift`).
+    var tabRow = TabRow()
+    /// The row heads its surface (false: `browser.toolbarPosition` puts it under the page). Only a row at the top takes
+    /// its pane's tab row (``OmnibarPlacement/compact``).
+    public var sitsAtTop = true {
+        didSet { if sitsAtTop != oldValue { tabRow.onChange?() } }
+    }
 
     public static let backIdentifier = "omnibar.toolbar.back"
     public static let forwardIdentifier = "omnibar.toolbar.forward"
     public static let reloadIdentifier = "omnibar.toolbar.reload"
 
-    /// The pane shows its tab strip right above this row (``ToolbarEdgeHosting/meetsTabStrip``, through its host).
+    /// The pane shows its tab strip right above this row (``ToolbarEdgeHosting/meetsTabStrip``, through its host): the open
+    /// card reaches up to its tabs (`OmnibarStyle.cardTopOutset`), so the bar measures its reach again.
     public var meetsTabStrip = false {
-        didSet { if meetsTabStrip != oldValue { density.reapply() } }
+        didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
-    /// Whether the row is a pane's toolbar row, under its tab strip, with the pane chrome's gaps (``OmnibarStyle/barTop(scale:withButtons:underStrip:)``).
+    /// Whether the row is a pane's toolbar row, under its tab strip, with the pane chrome's gaps (``OmnibarStyle/barTop(scale:withButtons:)``).
     /// A window's own location row (the popup window's) is not: its bar is centered in the row its host sizes.
     private let paneRow: Bool
 
@@ -71,12 +79,16 @@ public final class OmnibarToolbarView: ArrowCursorView {
         // it the same way, as the browser toolbar does.
         addSubview(addressBar)
         let withButtons = navigation
+        let atEnd = density.bind(addressBar.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.toolbarInset }
+        tabRow.atEnd = atEnd
+        tabRow.edge = addressBar.trailingAnchor.constraint(equalTo: leadingAnchor)
         NSLayoutConstraint.activate([
-            density.bind(addressBar.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.toolbarInset },
+            atEnd,
             density.bind(addressBar.topAnchor.constraint(equalTo: topAnchor)) { [weak self, paneRow] in
+                if let top = self?.tabRow.places?.barTop { return top } // in the tab row: centered on the tabs
                 let scale = OmnibarStyle.scale(of: self)
                 guard paneRow else { return (OmnibarStyle.rowContentHeight(scale: scale, withButtons: withButtons) - OmnibarStyle.barHeight(scale: scale)) / 2 }
-                return OmnibarStyle.barTop(scale: scale, withButtons: withButtons, underStrip: self?.meetsTabStrip ?? false)
+                return OmnibarStyle.barTop(scale: scale, withButtons: withButtons)
             },
             density.bind(addressBar.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in OmnibarStyle.barHeight(scale: OmnibarStyle.scale(of: self)) },
         ])
@@ -101,7 +113,7 @@ public final class OmnibarToolbarView: ArrowCursorView {
         navigationGroup.spacing = OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: self))
         density.update { [weak self] in navigationGroup.spacing = OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: self)) }
         NSLayoutConstraint.activate([
-            density.bind(navigationGroup.leadingAnchor.constraint(equalTo: leadingAnchor)) { OmnibarStyle.toolbarInset },
+            density.bind(navigationGroup.leadingAnchor.constraint(equalTo: leadingAnchor)) { [weak self] in self?.tabRow.places?.offer.leading ?? OmnibarStyle.toolbarInset },
             navigationGroup.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
             density.bind(addressBar.leadingAnchor.constraint(equalTo: navigationGroup.trailingAnchor)) { OmnibarStyle.barMargin },
         ])
@@ -120,7 +132,7 @@ public final class OmnibarToolbarView: ArrowCursorView {
     @objc private func reloadPage() { onReload?() }
 
     /// Re-applies the metrics when the density changes (`DensityBinding`).
-    private let density = DensityBinding()
+    let density = DensityBinding()
     /// The height `intrinsicContentSize` last reported.
     private var shownHeight: CGFloat?
 
@@ -129,9 +141,10 @@ public final class OmnibarToolbarView: ArrowCursorView {
 
     /// The browser toolbar row's height on this window's pixel grid (else the main screen's).
     public var preferredHeight: CGFloat {
+        if let row = tabRow.places { return row.offer.height } // in the tab row: the row's height
         let scale = OmnibarStyle.scale(of: self)
         guard paneRow else { return OmnibarStyle.rowContentHeight(scale: scale, withButtons: hasButtons) }
-        return OmnibarStyle.toolbarHeight(scale: scale, withButtons: hasButtons, underStrip: meetsTabStrip)
+        return OmnibarStyle.toolbarHeight(scale: scale, withButtons: hasButtons)
     }
 
     /// The row's height (`preferredHeight`); a density or `browser.omnibar.*` size change

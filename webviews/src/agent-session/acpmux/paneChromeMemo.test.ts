@@ -17,6 +17,13 @@ import { LivePresenceStack, LiveTypingLine } from "./multiplayer/LivePresence";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { AutoSizeDock } from "./place/PlaceMounts";
 import { HatQuestions } from "./question/HatQuestions";
+import { ThreadTitle } from "./header/ThreadTitle";
+import { DeleteChatDialog } from "./header/DeleteChatDialog";
+import { ComputerUsePreviewCard } from "./computerUse/ComputerUsePreviewCard";
+import { PaneNotices } from "./PaneNotices";
+import { HarnessHealthNotice } from "./HarnessHealthNotice";
+import { MoveDock } from "./place/PlaceMounts";
+import { ShareNudge } from "./share/ShareNudge";
 
 const chrome = {
   AutoResumeNotice,
@@ -33,6 +40,14 @@ const chrome = {
   NativeTranscript,
   AutoSizeDock,
   HatQuestions,
+  // Handed only stable callbacks (pane/paneHeld.ts): before, 151 renders each per 149 tokens.
+  ThreadTitle,
+  DeleteChatDialog,
+  ComputerUsePreviewCard,
+  PaneNotices,
+  HarnessHealthNotice,
+  MoveDock,
+  ShareNudge,
 };
 
 test("a streamed token draws none of the pane chrome that takes no token-changing prop", () => {

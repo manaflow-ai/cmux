@@ -6,7 +6,7 @@
 // card lists the findings with their fixes and runs the doctor verbs through the host's bundled CLI
 // on the person's click only. Remove, Restore and Recover ask first, inline, and say what is kept.
 // With nothing left that is not dismissed the card draws nothing, and so does the one-line notice
-// (DoctorNotice): the end state is the start state. Opened at this card by
+// (DoctorNotice.tsx): the end state is the start state. Opened at this card by
 // `#/settings/personalization?focus=card.customizeDoctor` (`.recover`: with Recover's question open).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -337,6 +337,3 @@ function DoctorConfirm({
     </div>
   );
 }
-
-// The banner slot lives in ./DoctorNotice so the page's startup script carries no card (lazyCards.test.ts).
-export { DoctorNotice, DoctorNoticeSlot } from "./DoctorNotice";

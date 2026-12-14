@@ -54,7 +54,7 @@ trap 'rm -rf "$work"' EXIT
 /usr/bin/file -b "$work/$asset" | grep -q 'Mach-O' || { echo "error: the artifact is not a Mach-O" >&2; exit 1; }
 # `lipo -archs`, else what file(1) names: Linux lane VMs have no lipo (2026-11-29).
 archs="$(lipo -archs "$work/$asset" 2>/dev/null || /usr/bin/file -b "$work/$asset" | grep -oE 'arm64|x86_64' | sort -u)"
-tr ' ' '\n' <<<"$archs" | grep -qx arm64 || { echo "error: the artifact has no arm64 slice" >&2; exit 1; }
+tr ' ' '\n' < <(printf '%s\n' "$archs") | grep -qx arm64 || { echo "error: the artifact has no arm64 slice" >&2; exit 1; }
 sha="$(shasum -a 256 "$work/$asset" | awk '{print $1}')"
 key="remote-browser-host/$sha/$asset"
 

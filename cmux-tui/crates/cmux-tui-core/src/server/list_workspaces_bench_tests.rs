@@ -16,6 +16,7 @@
 use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: &Value) -> String {
     run_as(mux, mux.local_test_client(0), request)

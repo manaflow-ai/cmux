@@ -23,7 +23,9 @@ USAGE
 
 # A build host may run Cargo on a miss: CI, a fleet build (CMUX_FLEET_BUILD_TAG)
 # or an nx-remote job on a build host (NX_JOB_ID). A developer Mac never does.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 cached_only=0
 print_path=0
 output=""
@@ -101,7 +103,7 @@ binary_archs() {
   if out="$(lipo -archs "$1" 2>/dev/null)" && [[ -n "$out" ]]; then printf '%s\n' "$out"; return 0; fi
   out="$(file -b "$1" 2>/dev/null || true)"
   [[ "$out" == *Mach-O* ]] || return 0
-  printf '%s\n' "$(grep -oE 'arm64|x86_64' <<<"$out" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+  printf '%s\n' "$(grep -oE 'arm64|x86_64' < <(printf '%s\n' "$out") | sort -u | tr '\n' ' ' | sed 's/ $//')"
 }
 
 # An nx-remote --app-from-fleet job (NX_APP set, for example
@@ -255,6 +257,17 @@ if [[ -n "$shipping_features" && -z "${LIBTAILSCALE_A:-}" ]]; then
 fi
 
 command -v cargo >/dev/null 2>&1 || { echo "error: cargo is required to build acpmux" >&2; exit 1; }
+
+# CARGO_PROFILE_RELEASE_CODEGEN_UNITS does not reach acpmux: cmux-tui/Cargo.toml holds it at one unit
+# with a [profile.release.package.acpmux] entry, and cargo reads no environment variable for a package
+# entry (cmuxterm-hq docs/handbook/release-build-is-one-thread.md). A `--config` argument does. Without
+# it every fast build that set the variable (tools/devbuild, the pool's dev builds, the app compiles'
+# miss builds) still compiled the 1M-line acpmux crate as one unit on one thread. The variable is in
+# profile_spec above, so the cache entry and target dir already name it.
+acpmux_units_config=()
+if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
+  acpmux_units_config=(--config "profile.release.package.acpmux.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
+fi
 command -v rustup >/dev/null 2>&1 || { echo "error: rustup is required to provision acpmux targets" >&2; exit 1; }
 
 # HQ marks managed workers explicitly. Public CI and developer invocations keep
@@ -283,6 +296,30 @@ echo "==> ensuring Rust targets ${rust_targets[*]} for the cmux-tui toolchain"
 source "$repo_root/scripts/lib/rust-targets.sh"
 (cd "$source_root/cmux-tui" && ensure_rust_targets "${rust_targets[@]}")
 
+# acpmux links cmux-tui-core, whose ghostty-vt-sys build script compiles libghostty-vt from the
+# ghostty-next submodule with ghostty-next's Zig (0.17, not a Mac's default 0.16). A job that
+# reaches this Cargo build without them, the NEXT DEV app compile among them (it checks out no
+# submodules and installs only the app's Zig), otherwise panics in that build script ("missing
+# build.zig"): NEXT DEV daily runs 46326627258 and 46325925345 (2026-11-30), on a fallback
+# cmux-tui tree whose acpmux is another commit's and so is built here (#68808). Nightly installs
+# both itself first.
+if [[ -z "${CMUX_GHOSTTY_SRC:-}" && ! -f "$source_root/ghostty-next/build.zig" ]]; then
+  echo "==> initializing the ghostty-next submodule (libghostty-vt for acpmux)"
+  (cd "$source_root" && bash scripts/ci/init-submodule.sh ghostty-next)
+fi
+if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then
+  export ZIG="$CMUX_VT_ZIG"
+elif [[ -z "${ZIG:-}" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  vt_zig_env="$(mktemp)"
+  (cd "$source_root" && GITHUB_ENV="$vt_zig_env" GITHUB_PATH="" GHOSTTY_ZIG_SOURCE=ghostty-next \
+    ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh) >&2
+  ZIG="$(sed -n 's/^CMUX_VT_ZIG=//p' "$vt_zig_env" | tail -1)"
+  rm -f "$vt_zig_env"
+  [[ -x "$ZIG" ]] || { echo "error: no ghostty-next Zig for libghostty-vt" >&2; exit 1; }
+  export ZIG
+fi
+[[ -n "${ZIG:-}" ]] && echo "==> libghostty-vt zig: $ZIG ($("$ZIG" version 2>/dev/null || echo unknown))"
+
 # A persistent target dir in the tree's own (ignored) cmux-tui/target: the
 # next commit of a warm tree or fleet slot compiles incrementally instead of
 # all 200+ crates (cx-t3e5). Cargo locks it against concurrent builds.
@@ -299,7 +336,7 @@ for arch in $archs; do
   echo "==> building acpmux ($source_mode $source_commit, $target)"
   (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
     --locked --release --package acpmux --target "$target" \
-    $shipping_features)
+    ${acpmux_units_config[@]+"${acpmux_units_config[@]}"} $shipping_features)
   slice="$target_dir/$target/release/acpmux"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   built_slices+=("$slice")

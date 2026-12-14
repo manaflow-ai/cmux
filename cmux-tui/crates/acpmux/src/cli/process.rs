@@ -26,8 +26,8 @@ use cmux_json::JsonGet as _;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 use cmux_json::JsonSet as _;
 
@@ -43,7 +43,7 @@ pub async fn run_args(args: ProcessArgs, json_out: bool) -> Result<()> {
     match args.cmd {
         Some(cmd) => run(cmd, json_out).await,
         #[cfg(unix)]
-        None => crate::cli::process_census::ps(json_out).await,
+        None => crate::process_census::ps(json_out).await,
         #[cfg(not(unix))]
         None => Err(anyhow!("acpmux ps: the process census is not supported on this platform")),
     }
@@ -175,13 +175,13 @@ pub async fn run(cmd: ProcessCmd, json_out: bool) -> Result<()> {
     #[cfg(unix)]
     match &cmd {
         ProcessCmd::Owner { pids } => {
-            return crate::cli::process_owner::owner(pids, json_out).await;
+            return crate::process_owner::owner(pids, json_out).await;
         }
         ProcessCmd::LeftBehind => {
-            return crate::cli::process_owner::list_left_behind(json_out).await;
+            return crate::process_owner::list_left_behind(json_out).await;
         }
         ProcessCmd::Kill { pid: Some(pid), .. } => {
-            return crate::cli::process_owner::kill_pid(*pid, json_out).await;
+            return crate::process_owner::kill_pid(*pid, json_out).await;
         }
         _ => {}
     }
@@ -951,6 +951,12 @@ working meanwhile."
         " Read its output with {}",
         crate::bg_hook::read_call(route.as_ref(), id)
     ));
+    // Every agent's shell has the CLI, whatever tools its chat lists; TaskStop knows only
+    // Claude Code's own tasks (`bg_hook::task_stop_answer`).
+    text.push_str(&format!(
+        " or `acpmux bg output {id}`. To stop it, run `acpmux bg stop {id}` (TaskStop does not \
+know it); `acpmux bg list` lists the tasks you started."
+    ));
     if start.slow.is_some() {
         text.push_str(&format!(
             " To run such a command in the foreground instead, add `{}` to it.",
@@ -1073,6 +1079,6 @@ impl Drop for Keys {
     fn drop(&mut self) {}
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "process_tests.rs"]
 mod tests;

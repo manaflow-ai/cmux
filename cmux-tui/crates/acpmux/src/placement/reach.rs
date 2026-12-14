@@ -297,6 +297,6 @@ pub fn passed_over_line(row: &Value) -> Option<String> {
     Some(format!("{:<16} machine pick passes it over: {why}", ""))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "reach_tests.rs"]
 mod tests;

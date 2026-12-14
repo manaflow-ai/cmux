@@ -193,7 +193,7 @@ export function devServerTokenFrom(
 ): string | undefined {
   const fromEnv = env.CMUX_WEB_DEV_TOKEN?.trim();
   if (fromEnv) return fromEnv;
-  const config = env.CMUX_NEXT_CONFIG_FILE ?? path.join(os.homedir(), ".config", "cmux", "cmux-next.json");
+  const config = env.CMUX_NEXT_CONFIG_FILE ?? path.join(os.homedir(), ".config", "cmux-next", "cmux-next.json");
   const raw = read(path.join(path.dirname(config), "web-dev.json"));
   if (!raw) return undefined;
   try {
@@ -374,6 +374,10 @@ const devEntries = [
   ...galleryOptimizeDeps.entries,
 ];
 
+/// Imports the first scan cannot follow, served as they are: vite.config.ts's `cmux:pierre-filetypes`
+/// alias (a node_modules file with a query, which `include` refuses; the file imports nothing).
+export const devExcludes = ["cmux:pierre-filetypes"];
+
 /// The index page, dev React and the dependency cache.
 function devServerShell(): Plugin {
   return {
@@ -391,7 +395,9 @@ function devServerShell(): Plugin {
         cacheDir: viteCacheDir ?? `node_modules/${dependencyCacheName(config.server?.port ?? DEV_SERVER_PORT)}`,
         // Every surface's entry, so the first scan finds all dependencies instead of triggering an
         // optimizer reload.
-        optimizeDeps: { entries: devEntries, exclude: galleryOptimizeDeps.exclude },
+        // Without `devExcludes` the first page to import the editor's Pierre map re-optimized mid-load
+        // and Vite reloaded every open page, chats included, onto a server still cold.
+        optimizeDeps: { entries: devEntries, exclude: [...galleryOptimizeDeps.exclude, ...devExcludes] },
         // A path this server lacks is a 404, never the index page: the app asks for a page's bundled file
         // names (`assets/x-hash.js`) and uses its own copy only on a miss, so an HTML 200 ran as a script
         // and blanked the page. Only servers rooted at webviews/; single-page apps (guest page, Chief web)

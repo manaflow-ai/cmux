@@ -159,7 +159,7 @@ impl SurfaceEncoder for VideoToolbox {
         if status != 0 || pixel_buffer.is_null() {
             return Err(format!("CVPixelBufferCreateWithIOSurface failed: {status}").into());
         }
-        self.idr_cause = (resized && !force_idr).then_some("resize");
+        self.idr_cause = (resized && !force_idr).then_some(self.rebuild_cause());
         let source = match scaled_to {
             None => Ok(pixel_buffer),
             Some((w, h)) => self.scale(pixel_buffer, w, h),
@@ -220,7 +220,7 @@ impl VideoToolbox {
         let (width, height) =
             self.picture.ok_or("encode_i420_scaled needs set_picture_size first")?;
         let resized = self.ensure_session(width, height)?;
-        self.apply_color(super::ColorTag::Srgb);
+        self.apply_color(ColorTag::Srgb);
         self.fill(pic)?;
         let start = std::time::Instant::now();
         let scaled = self.scale(self.pixel_buffer, width, height)?;

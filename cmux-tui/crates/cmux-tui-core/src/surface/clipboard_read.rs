@@ -46,7 +46,7 @@ impl Surface {
             };
             match (mux.upgrade(), signal) {
                 (Some(mux), signal) => {
-                    (crate::server_hooks::server_hooks().clipboard_read)(&mux, signal)
+                    (crate::server_hooks::server_hooks().clipboard_read)(&mux, signal);
                 }
                 (None, HostSignal::Request(read)) => {
                     let _ = (read.complete)(None);

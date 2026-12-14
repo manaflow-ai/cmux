@@ -1129,10 +1129,10 @@ pub(crate) fn verify(entries: &[Value]) -> Value {
     json!({"ok": true, "entries": entries.len()})
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "audit_log_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "audit_log_bench.rs"]
 mod audit_log_bench;

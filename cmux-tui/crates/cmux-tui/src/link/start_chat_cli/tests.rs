@@ -15,6 +15,9 @@ use super::{
     remote_name, setup_state, too_broad, valid_environment, valid_key, valid_repo, valid_workspace,
 };
 
+#[path = "cloud_options_tests.rs"]
+mod cloud_options;
+
 const ME: &str = "user-leo";
 const TEAMMATE: &str = "user-austin";
 /// The account a send began in, as the App spells it: the user and the team.
@@ -330,9 +333,9 @@ fn a_free_machine_of_mine_is_not_reused_for_a_new_workspace() {
 
 #[test]
 fn a_new_machine_for_chats_gets_a_free_name() {
-    assert_eq!(pick::new_machine_name(["fs-lane-1"]), "cloud-chats");
-    assert_eq!(pick::new_machine_name(["Cloud-Chats", "cloud-chats-2"]), "cloud-chats-3");
-    assert_eq!(pick::new_machine_name([" cloud-chats "]), "cloud-chats-2");
+    assert_eq!(pick::new_machine_name(["fs-lane-1"], None), "cloud-chats");
+    assert_eq!(pick::new_machine_name(["Cloud-Chats", "cloud-chats-2"], None), "cloud-chats-3");
+    assert_eq!(pick::new_machine_name([" cloud-chats "], None), "cloud-chats-2");
 }
 
 /// #28845: the first try took vm-a; then vm-a dropped its link and the list's
@@ -1743,10 +1746,7 @@ fn plan_makes_a_personal_repository_sends_machine_through_the_platform() {
     assert_eq!(answer["repo"], json!("me/paint"));
     assert_eq!(
         asked.borrow().as_slice(),
-        [(
-            json!({"clientKey": Keys::of(&key).create, "repo": "me/paint", "environment": ENV}),
-            "token-1".to_string()
-        )]
+        [(json!({"clientKey": Keys::of(&key).create, "environment": ENV}), "token-1".to_string())]
     );
     // Pinned: the retry, before the App's list shows the machine, stays on it and asks the platform nothing.
     let retry =
@@ -2560,7 +2560,11 @@ fn claude_plans_keep_the_explicit_machine_and_environment() {
     request["machine"] = json!("vm_a");
     assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
     request["machine"] = Value::Null;
-    assert_eq!(plan(&path, &request.to_string())["machine"], "vm_d", "the send's retry keeps its pin");
+    assert_eq!(
+        plan(&path, &request.to_string())["machine"],
+        "vm_d",
+        "the send's retry keeps its pin"
+    );
     request["environment"] = json!("env_fedcba9876543210fedcba98");
     assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
     request["key"] = json!(key());
@@ -2604,7 +2608,11 @@ fn a_cloud_route_keeps_the_default_plan_even_if_a_machine_has_a_claude_login() {
     request["key"] = json!(key());
     request["claude_machine_login"] = json!(true);
     let own = plan(&path, &request.to_string());
-    assert_eq!(own["machine"], Value::Null, "a Claude login on a machine never makes it reused: {own}");
+    assert_eq!(
+        own["machine"],
+        Value::Null,
+        "a Claude login on a machine never makes it reused: {own}"
+    );
 }
 
 #[test]

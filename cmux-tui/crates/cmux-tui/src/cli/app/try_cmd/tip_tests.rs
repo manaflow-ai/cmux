@@ -12,6 +12,7 @@ struct FakeHost {
     commits: RefCell<HashMap<String, String>>,
     calls: RefCell<Vec<String>>,
     swap_relaunches: bool,
+    reset_fails: bool,
 }
 
 impl Host for FakeHost {
@@ -35,6 +36,10 @@ impl Host for FakeHost {
     }
     fn running(&self, name: &str) -> bool {
         !self.stopped.borrow().iter().any(|stopped| stopped == name)
+    }
+    fn reset(&self, name: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push(format!("reset {name}"));
+        if self.reset_fails { Err("workspace list: no answer".into()) } else { Ok(()) }
     }
     fn newest(&self) -> Result<(u64, String, u64), String> {
         Ok(self.newest.borrow().clone())
@@ -235,4 +240,78 @@ fn p95_is_nearest_rank() {
     assert_eq!(p95(&values), Some(19));
     let values: Vec<u64> = (1..=100).collect();
     assert_eq!(p95(&values), Some(95));
+}
+
+fn leased_then_dropped(host: &FakeHost) -> (tempfile::TempDir, Store) {
+    let (dir, store) = store();
+    keep_once(&store, host, 1).unwrap();
+    keep_once(&store, host, 1).unwrap();
+    lease(&store, host, None).unwrap();
+    *host.newest.borrow_mut() = (200, "bbb".into(), 260);
+    drop_slot(&store, None).unwrap();
+    host.calls.borrow_mut().clear();
+    (dir, store)
+}
+
+#[test]
+fn a_dropped_copy_is_reset_in_place_without_a_relaunch() {
+    let host = host_at(100, "aaa");
+    let (_dir, store) = leased_then_dropped(&host);
+    keep_once(&store, &host, 1).unwrap();
+    assert_eq!(*host.calls.borrow(), ["reset tip-1", "swap tip-1"]);
+    let pool = store.read().unwrap();
+    let copy = &pool.slots[0];
+    assert_eq!(copy.state, State::Idle);
+    assert_eq!(copy.launches, 1);
+    assert_eq!(copy.publication, Some(200));
+    assert_eq!(copy.commit.as_deref(), Some("bbb"));
+    let launches = store.tail("launches.jsonl");
+    let last = launches.last().unwrap();
+    assert_eq!(last["kind"], "reset");
+    assert_eq!(last["relaunched"], false);
+    // Clean and current: the next pass does nothing.
+    host.calls.borrow_mut().clear();
+    keep_once(&store, &host, 1).unwrap();
+    assert!(host.calls.borrow().is_empty());
+}
+
+#[test]
+fn a_reset_that_fails_falls_back_to_a_relaunch() {
+    let mut host = host_at(100, "aaa");
+    host.reset_fails = true;
+    let (_dir, store) = leased_then_dropped(&host);
+    keep_once(&store, &host, 1).unwrap();
+    assert_eq!(*host.calls.borrow(), ["reset tip-1", "launch tip-1"]);
+    let pool = store.read().unwrap();
+    assert_eq!(pool.slots[0].launches, 2);
+    assert_eq!(store.tail("launches.jsonl").last().unwrap()["kind"], "launch");
+}
+
+#[test]
+fn a_swap_that_relaunched_after_a_reset_counts_as_a_launch() {
+    let mut host = host_at(100, "aaa");
+    host.swap_relaunches = true;
+    let (_dir, store) = leased_then_dropped(&host);
+    keep_once(&store, &host, 1).unwrap();
+    assert_eq!(*host.calls.borrow(), ["reset tip-1", "swap tip-1", "launch tip-1"]);
+}
+
+#[test]
+fn a_dropped_copy_that_stopped_is_relaunched() {
+    let host = host_at(100, "aaa");
+    let (_dir, store) = leased_then_dropped(&host);
+    host.stopped.borrow_mut().push("tip-1".into());
+    keep_once(&store, &host, 1).unwrap();
+    assert_eq!(*host.calls.borrow(), ["launch tip-1"]);
+}
+
+#[test]
+fn workspace_ids_are_read_from_any_reply_shape() {
+    let reply = serde_json::json!({ "value": { "workspaces": [
+        { "id": "ws_a", "name": "Home", "screens": [{ "id": "sc_1" }] },
+        { "id": "ws_b", "tabs": [{ "id": "tab_1", "workspace": { "id": "ws_b" } }] },
+    ]}});
+    let mut ids = Vec::new();
+    workspace_ids(&reply, &mut ids);
+    assert_eq!(ids, ["ws_a", "ws_b"]);
 }

@@ -83,7 +83,7 @@ fn another_home_opens_only_a_session_it_keeps() {
         json!({"chiefHost": "cloud", "appHost": "mac", "besideTab": "t1", "canOpenRight": true});
     // Never beside: openRight is this home's only.
     assert_eq!(plan(base.clone()), json!({"steps": [], "then": "unhandled"}));
-    let mut keeps = base.clone();
+    let mut keeps = base;
     keeps["canCheckKept"] = json!(true);
     assert_eq!(plan(keeps.clone()), json!({"steps": [], "then": "checkKept"}));
     keeps["opening"] = json!(true);

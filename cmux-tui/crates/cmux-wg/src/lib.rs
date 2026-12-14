@@ -61,6 +61,7 @@ mod udp;
 mod ultra;
 mod ultra_auto;
 mod ultra_hello;
+mod ultra_loss;
 mod ultra_period;
 mod ultra_rs;
 mod underlay;
@@ -79,13 +80,17 @@ pub use mesh_paths::{MeshPathView, PeerCandidate};
 pub use mesh_route::PeerRoute;
 pub use multipath::{Multipath, MultipathControl, PathEvent, PathStats, silence_window};
 pub use net::{Datagram, DatagramDrops, WgDatagramSocket, WgError, WgListener, WgNet};
-pub use pacing::Priority;
+pub use pacing::{
+    ABSOLUTE_RANKS, GUARD_SHARE_ENV, GUARD_SHARE_PERCENT, Priority, STRICT_RANKS, UNRANKED,
+};
 pub use probe_schedule::{PathWatch, ProbeConfig, WatchStep};
 pub use single_path::MIN_SEND_BUFFER;
 pub use stream::WgStream;
-pub use tcp_stack::{STREAM_WINDOW_ENV, SYN_DATA_ENV};
+pub use tcp_stack::{LINK_PORTS, STREAM_WINDOW_ENV, SYN_DATA_ENV, is_link_port};
 pub use timers::TimerSchedule;
-pub use ultra::{UltraMode, UltraStats, is_parity as is_ultra_parity};
+pub use ultra::{
+    RepairState, RepairWatch, RepairWhy, UltraMode, UltraStats, is_parity as is_ultra_parity,
+};
 pub use ultra_auto::UltraChoice;
 pub use underlay::{
     DatagramSocket, DueProbes, Origin, RECEIVE_BUFFER, ReceiveBatch, Received, SendBatch,

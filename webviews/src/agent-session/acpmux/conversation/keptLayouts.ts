@@ -24,8 +24,10 @@ export type KeptHeight = {
   open?: string;
 };
 
+import { turnRenderCache } from "./turnRenderCache";
+
 /// A row as the store reads it: its id, version and text say whether it is the same row.
-export type KeptRow = { id: string; version: number; text?: string };
+export type KeptRow = { id: string; kind?: string; version: number; text?: string; streaming?: boolean };
 
 /// A row's estimated height as the transcript holds it (model.ts `RowHeights` values).
 /// `open`: the row's state signature it was estimated in (rowOpenState.ts), kept with it.
@@ -100,15 +102,23 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
   }
 
   /// Gives each of `rows` with no estimate in `into` yet the height `sessionId`'s kept layout holds for it
-  /// (same id, version, text length and scale), so the estimate keeps it instead of measuring it. Stops
-  /// after SEED_PASSES passes and SEED_MS. Returns `into`.
-  seed<M extends WeakMap<R, RowHeight>>(sessionId: string | undefined, rows: readonly R[], into: M, scale: number): M {
+  /// (same id, version, text length and scale), or its disk-cached height by content hash (`turnRenderCache`)
+  /// when `disk` is provided, so cold opens and scrolled-in older turns avoid re-measuring. Stops session
+  /// seeding after SEED_PASSES passes and SEED_MS. Returns `into`.
+  seed<M extends WeakMap<R, RowHeight>>(
+    sessionId: string | undefined,
+    rows: readonly R[],
+    into: M,
+    scale: number,
+    disk?: { width: number; lookKey: string },
+  ): M {
     const seeding = sessionId === undefined ? undefined : this.seeding.get(sessionId);
-    if (sessionId === undefined || !seeding) return into;
+    if (sessionId === undefined && !disk) return into;
+    if (!seeding && !disk) return into;
     for (const row of rows) {
       if (into.has(row)) continue;
-      const kept = keptHeightFor(seeding.heights, row, scale);
-      if (kept)
+      const kept = seeding ? keptHeightFor(seeding.heights, row, scale) : undefined;
+      if (kept) {
         into.set(row, {
           width: kept.width,
           height: kept.height,
@@ -116,10 +126,18 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
           ...(kept.scale !== undefined ? { scale: kept.scale } : {}),
           ...(kept.open !== undefined ? { open: kept.open } : {}),
         });
+        continue;
+      }
+      if (disk && disk.width > 0) {
+        const cached = turnRenderCache.getRowHeight(row, disk.width, scale, disk.lookKey);
+        if (cached) into.set(row, cached);
+      }
     }
-    seeding.passes += 1;
-    seeding.since ??= this.now();
-    if (seeding.passes >= SEED_PASSES && this.now() - seeding.since >= SEED_MS) this.seeding.delete(sessionId);
+    if (seeding && sessionId !== undefined) {
+      seeding.passes += 1;
+      seeding.since ??= this.now();
+      if (seeding.passes >= SEED_PASSES && this.now() - seeding.since >= SEED_MS) this.seeding.delete(sessionId);
+    }
     return into;
   }
 

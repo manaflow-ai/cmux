@@ -14,8 +14,8 @@
 //!   [`FOLD_MS`] wakes it; the rest of that burst go to its inbox as FYIs. One host's dead letters,
 //!   2026-11-26..29: 130 bounces with a sender, 88 of them within 10 minutes of a waking bounce
 //!   to the same session about the same target (one benchmark chat took 84 wake turns in 6
-//!   minutes, 81 with no tool call); folded, 42 wake. Leo, 2026-11-28: "us not getting fucking
-//!   swamped by our own fucking wake-ups, our own tool calls".
+//!   minutes, 81 with no tool call); folded, 42 wake. Leo, 2026-11-28: "us not getting
+//!   swamped by our own wake-ups, our own tool calls".
 //!
 //! The outbox reports every change into `failed` (`OutboxState::change`) on a channel this
 //! module drains ([`Hub::start_bounces`]), so every path that fails a delivery bounces it.
@@ -99,7 +99,7 @@ fn other_blocks(d: &Delivery) -> Option<Value> {
             b
         })
         .collect();
-    (!blocks.is_empty()).then(|| Value::Array(blocks))
+    (!blocks.is_empty()).then_some(Value::Array(blocks))
 }
 
 /// The dead letter's line for `d`: the whole message, never a cut of it.
@@ -267,6 +267,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "dead_letters_tests.rs"]
 mod tests;

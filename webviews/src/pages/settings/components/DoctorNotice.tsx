@@ -1,5 +1,7 @@
-// The doctor's one-line notice and the banner slot SettingsApp draws on every section: kept out of
-// CustomizeDoctorCard so the page's startup script carries no card module (lazyCards.test.ts).
+// The Customization Problems one-line notice (design/customize-doctor.md): the banner SettingsApp
+// draws across the Settings column and the count and line in the card's header. Its own module, not
+// CustomizeDoctorCard's, so the page's startup script (SettingsApp) does not carry the card, which is
+// a chunk read with its section (components/cardModules.tsx; lazyCards.test.ts).
 import { useQuery } from "@tanstack/react-query";
 import { Notice, type NoticeAction } from "../../../ui/Notice";
 import { useSettingsRouter, useStore } from "../context";

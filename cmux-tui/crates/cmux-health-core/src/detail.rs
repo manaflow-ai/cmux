@@ -170,6 +170,12 @@ pub fn repairing(kind: Kind, why: Cause, action: RepairAction, attempt: u32, max
     format!("{} {} (attempt {attempt} of {max}){}.", cause(why), doing(action), kept(kind))
 }
 
+/// A visible page whose probe went unanswered while its process lives: "Not answering for 14 s.
+/// Busy; reloads it after 60 s with no progress."
+pub fn busy(why: Cause, hung_ms: u64) -> String {
+    format!("{} Busy; reloads it after {} with no progress.", cause(why), duration(hung_ms))
+}
+
 /// A part whose repairs ran out.
 pub fn failed(kind: Kind, why: Cause, max: u32) -> String {
     format!(

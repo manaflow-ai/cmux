@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 
 use super::super::super::OutputMode;
 use super::{
-    Apps, Checkout, Failure, Request, card_text, fetch_from, gallery, inert, install_as,
-    install_link, order, parse, preview, reload, remove, set_on, stepped, swap, undo_redo, update,
-    variant,
+    Apps, Checkout, Failure, Request, bounded_output, card_text, fetch_from, gallery, git, inert,
+    install_as, install_link, order, parse, preview, reload, remove, set_on, stepped, swap,
+    undo_redo, update, variant,
 };
 
 /// Installs `text` under its own id, as `cmux setup install TEXT` does.
@@ -146,7 +146,8 @@ impl Apps for World {
     fn info(&self, reference: &str) -> Option<Value> {
         Some(json!({
             "app": "manaflow-ai/cmux-extension-sample",
-            "install": {"installed": self.installed.borrow().iter().any(|r| r == reference)},
+            "commit": "2".repeat(40),
+            "install": {"installed": self.installed.borrow().iter().any(|r| r.split('@').next() == Some(reference))},
             "scopes": ["sidebar.section", {"scope": "network"}],
         }))
     }
@@ -237,6 +238,31 @@ fn without_a_yes_nothing_changes_and_the_card_comes_back() {
     assert!(!root.path().join("home/config/themes/sample-dusk.json").exists());
 }
 
+/// The setup card names the extension's commit; the install installs that
+/// commit, even though it asks the App Store by the floating reference.
+#[test]
+fn the_extension_installs_at_the_commit_the_card_showed() {
+    let root = tempfile::tempdir().unwrap();
+    let world = world(root.path());
+    let customize = Customize::open(Roots::under(&root.path().join("home")));
+    let answer = install(
+        &customize,
+        &world,
+        OutputMode::Json,
+        "github.com/manaflow-ai/cmux-setup-sample",
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        *world.installed.borrow(),
+        vec![format!("github.com/manaflow-ai/cmux-extension-sample@{}", "2".repeat(40))]
+    );
+    assert_eq!(
+        answer["installed"]["extensions"][0]["reference"],
+        json!("github.com/manaflow-ai/cmux-extension-sample")
+    );
+}
+
 #[test]
 fn install_update_and_remove_round_trip() {
     let root = tempfile::tempdir().unwrap();
@@ -248,7 +274,16 @@ fn install_update_and_remove_round_trip() {
     let answer = install(&customize, &world, OutputMode::Json, reference, true).unwrap();
     assert_eq!(answer["installed"]["commit"], json!("1".repeat(40)));
     assert_eq!(answer["installed"]["extensions"][0]["installed_by_setup"], json!(true));
-    assert_eq!(*world.installed.borrow(), ["github.com/manaflow-ai/cmux-extension-sample"]);
+    // The install used the extension commit the card showed, not the moving ref.
+    assert_eq!(
+        *world.installed.borrow(),
+        vec![format!("github.com/manaflow-ai/cmux-extension-sample@{}", "2".repeat(40))]
+    );
+    // The receipt keeps the floating reference so `setup update` tracks the ref.
+    assert_eq!(
+        answer["installed"]["extensions"][0]["reference"],
+        json!("github.com/manaflow-ai/cmux-extension-sample")
+    );
     assert!(home.join("config/themes/sample-dusk.json").exists());
 
     // The same commit again changes nothing.
@@ -852,6 +887,45 @@ fn a_setup_in_a_folder_of_a_big_repo_fetches_only_that_folder() {
     )
     .unwrap();
     assert!(whole.dir.join("app/big.bin").is_file());
+}
+
+/// The keychain dialog on a fleet Mac (walk 46308249129, cmux10s) sat over the looks flow while
+/// its install never wrote `appearance.themeFile`: a git that waits must end, and say why.
+#[cfg(unix)]
+#[test]
+fn a_command_past_its_bound_ends_and_says_so() {
+    let started = std::time::Instant::now();
+    let mut command = cmux_process::Command::new("sh");
+    // The child it starts (as git starts git-remote-https) holds the pipes too.
+    command.args(["-c", "sleep 30 & sleep 30"]);
+    let answer = bounded_output(&mut command, std::time::Duration::from_millis(300));
+    assert_eq!(answer, Err("did not finish within 0 s".to_owned()));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+
+    let mut quick = cmux_process::Command::new("sh");
+    quick.args(["-c", "echo out; echo err >&2"]);
+    assert_eq!(bounded_output(&mut quick, std::time::Duration::from_secs(10)), Ok("out".into()));
+    let mut failing = cmux_process::Command::new("sh");
+    failing.args(["-c", "echo out; echo why >&2; exit 3"]);
+    assert_eq!(bounded_output(&mut failing, std::time::Duration::from_secs(10)), Err("why".into()));
+}
+
+/// A setup's git reads none of the person's git config: no credential helper (a keychain), no
+/// URL rewrite, nothing handed down in the environment.
+#[test]
+fn a_setup_fetch_reads_no_git_config_of_the_computer() {
+    let root = tempfile::tempdir().unwrap();
+    sh_git(root.path(), &["init", "-q"]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let listed = git(root.path(), &[], &["config", "--list", "--show-scope"], deadline).unwrap();
+    let outside: Vec<&str> = listed
+        .lines()
+        .filter(|line| !line.starts_with("local\t") && !line.starts_with("command\t"))
+        .collect();
+    assert!(outside.is_empty(), "config from outside the setup: {outside:?}");
+    let helpers: Vec<&str> =
+        listed.lines().filter(|line| line.contains("credential.helper=")).collect();
+    assert_eq!(helpers, ["command\tcredential.helper="], "{listed}");
 }
 
 /// A world whose looks are folders on this computer: a fetch is a bug.

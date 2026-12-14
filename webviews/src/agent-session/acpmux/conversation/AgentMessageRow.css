@@ -42,12 +42,10 @@
   flex: none;
 }
 /* A delivery word the call gives in lower case ("queued") reads as the status column's word does
-   ("Queued"). */
+   ("Queued"): SentMessageLine.tsx upper-cases it (tagWord.ts), not `::first-letter`, which splits
+   the word's text in two and paints a selection sliver over its first letter. */
 .cv-row-status {
   display: inline-block;
-}
-.cv-row-status::first-letter {
-  text-transform: uppercase;
 }
 .cv-agentmsg.is-failed .cv-agentmsg__icon {
   color: var(--agent-status-failure);
@@ -253,7 +251,7 @@ button.cv-agentmsg__name:focus-visible {
 }
 
 /* Opened, the line names its other chat whole: the panel under it never names it (Leo,
-   ask-486cb2cec3: "why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT
+   ask-486cb2cec3: "why did you guys ellipsis everything with no way to expand what
    WAS SAID TO SEE"). */
 .cv-agentmsg[data-open] .cv-agentmsg__name {
   flex: 0 1 auto;

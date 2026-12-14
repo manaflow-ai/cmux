@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextPages
 
 /// The agent pane on the shared page host (react-pages.md, agent pane move P2): the bundled page at
@@ -25,15 +26,16 @@ extension AgentPaneView {
             // (chatSnapshot/live.ts), so the next launch draws what it showed last.
             else { _ = self.pageEvents?.publish(.chatSnapshotWrite) }
         }
-        page.onQuestionKeyChannelInvalidated = { [weak self] in
+        page.onQuestionKeyChannelChanged = { [weak self] in
             guard let self else { return }
             self.model.transport.gestures.recordQuestionReturn(false)
-            // Keep the owner cache stable for this event. The channel has
-            // already dropped its listener; the normal refresh path sees the
-            // missing targets and reinstalls it. Defer that refresh so the
-            // invalidation is observable synchronously and a Return that
-            // follows it still gets a fresh binding.
-            // task-owner: one deferred refresh for this invalidation; a released view is ignored.
+            // Keep the owner cache stable for this event. An invalidated
+            // channel has already dropped its listener, and a channel that
+            // just became ready has none yet; the normal refresh path sees the
+            // missing targets and installs them. Defer that refresh so the
+            // change is observable synchronously and a Return that follows
+            // it still gets a fresh binding.
+            // task-owner: one deferred refresh for this change; a released view is ignored.
             Task { @MainActor [weak self] in self?.refreshQuestionKeyBinding() }
         }
         page.onOpenExternal = { [weak self, weak page] url in
@@ -44,7 +46,9 @@ extension AgentPaneView {
         page.onNavigate = { [weak self] navigation in
             guard let self else { return .cancel }
             switch AgentPaneNavigation.decision(for: navigation.url, source: self.source,
-                                                userClicked: navigation.userClicked, mainFrame: navigation.mainFrame) {
+                                                userClicked: navigation.userClicked, mainFrame: navigation.mainFrame,
+                                                sourceFrameURL: navigation.sourceFrameURL,
+                                                targetFrameURL: navigation.targetFrameURL) {
             case .allow: return .allow
             case .openOutside: return .openExternal
             case .cancel: return .cancel
@@ -102,5 +106,15 @@ extension AgentPaneView {
         model.transport.beforePageWork?()
         if let page { return try await page.callPageScript(body, arguments: arguments, timeout: timeout) }
         return try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
+    }
+}
+
+/// Exposes the hosted Chromium page's commit surface so structural splits and closes
+/// (`ScreenContentView+SnapFrame`) notify the composer/agent page ahead of the commit,
+/// matching `BrowserChromeView`.
+extension AgentPaneView: PaneCommitSurfaceHosting {
+    public var commitSurfaces: [any PaneCommitSurface] {
+        guard let page, page.superview != nil, !page.isHidden else { return [] }
+        return page.commitSurfaces
     }
 }

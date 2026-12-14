@@ -16,27 +16,53 @@ pub(crate) struct Line {
 }
 
 /// Lines split at LF, CRLF and CR. A final newline does not add an empty line.
+///
+/// Each line's scalars are allocated once at their final size: a line's byte length bounds its
+/// scalar count, so `Vec::with_capacity` replaces the 4, 8, 16, ... regrowth a line pushed into
+/// an empty `Vec` paid (about five reallocations and copies for an 80-column line).
 pub(crate) fn split_lines(text: &str) -> Vec<Line> {
-    let mut out = Vec::new();
-    let mut cur = Vec::new();
-    let mut it = text.chars().peekable();
-    let mut open = false;
-    while let Some(c) = it.next() {
-        if c == '\n' || c == '\r' {
-            out.push(Line { s: std::mem::take(&mut cur) });
-            open = false;
-            if c == '\r' && it.peek() == Some(&'\n') {
-                it.next();
-            }
-            continue;
-        }
-        cur.push(c);
-        open = true;
-    }
-    if open {
-        out.push(Line { s: cur });
+    let lf = text.bytes().filter(|&b| b == b'\n').count();
+    let mut out = Vec::with_capacity(lf.saturating_add(1));
+    let mut rest = text;
+    while let Some((line, tail)) = next_line(rest) {
+        out.push(line_of(line));
+        rest = tail;
     }
     out
+}
+
+/// A borrowed line and the remaining text, using the parser's line endings.
+fn next_line(text: &str) -> Option<(&str, &str)> {
+    if text.is_empty() {
+        return None;
+    }
+    let Some(pos) = text.bytes().position(|b| b == b'\n' || b == b'\r') else {
+        return Some((text, ""));
+    };
+    let (line, tail) = text.split_at_checked(pos)?;
+    let rest = tail
+        .strip_prefix("\r\n")
+        .or_else(|| tail.strip_prefix('\n'))
+        .or_else(|| tail.strip_prefix('\r'))
+        .unwrap_or_default();
+    Some((line, rest))
+}
+
+/// Skip complete source lines without allocating their Unicode scalars.
+pub(crate) fn line_suffix(mut text: &str, from: usize) -> &str {
+    for _ in 0..from {
+        let Some((_, rest)) = next_line(text) else {
+            return "";
+        };
+        text = rest;
+    }
+    text
+}
+
+fn line_of(s: &str) -> Line {
+    let mut v = Vec::with_capacity(s.len());
+    v.extend(s.chars());
+    Line { s: v }
 }
 
 impl Line {
@@ -434,7 +460,9 @@ fn parse_in(
 }
 
 fn join_lines(lines: &[Line]) -> String {
-    let mut s = String::new();
+    let len: usize =
+        lines.iter().map(|l| l.s.iter().map(|c| c.len_utf8()).sum::<usize>() + 1).sum();
+    let mut s = String::with_capacity(len);
     for (n, l) in lines.iter().enumerate() {
         if n > 0 {
             s.push('\n');
@@ -450,6 +478,19 @@ pub(crate) fn paragraph_is_rich(t: &Text, source: &str) -> bool {
     if t.spans.iter().any(|s| s.style != style::LINK) {
         return true;
     }
+    // Most paragraphs retain their exact text. Avoid building two squeezed strings.
+    if t.string == source {
+        return false;
+    }
+    // Removing ASCII whitespace from UTF-8 bytes preserves scalar boundaries.
+    let keep = |b: &u8| !matches!(*b, b' ' | b'\t' | b'\n');
+    if t.string.bytes().filter(keep).eq(source.bytes().filter(keep)) {
+        return false;
+    }
+    if t.string.is_ascii() && source.is_ascii() {
+        return true;
+    }
+    // Keep canonical equivalence for the remaining Unicode comparisons.
     let squeeze =
         |s: &str| s.chars().filter(|&c| c != ' ' && c != '\t' && c != '\n').collect::<String>();
     !chars::canon_eq(&squeeze(&t.string), &squeeze(source))
@@ -874,4 +915,28 @@ fn definitions(text: &str, refs: &mut Refs) -> String {
         r = if k >= end { end } else { k.saturating_add(1) };
     }
     join(r, end)
+}
+
+#[cfg(test)]
+mod plain_paragraph_tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_and_canonical_equivalence_keep_paragraphs_plain() {
+        for (display, source, rich) in [
+            ("hello world", "hello world", false),
+            ("a b", "a\t\nb", false),
+            ("é", "e\u{301}", false),
+            ("e\u{301}", "é", false),
+            ("K", "\u{212a}", false),
+            ("a\u{a0}b", "a b", true),
+            ("😀", "😀\t", false),
+            ("abc", "abd", true),
+            ("a\rb", "ab", true),
+            ("", " \t\n", false),
+        ] {
+            let text = Text { string: display.to_owned(), spans: Vec::new() };
+            assert_eq!(paragraph_is_rich(&text, source), rich, "{display:?} / {source:?}");
+        }
+    }
 }

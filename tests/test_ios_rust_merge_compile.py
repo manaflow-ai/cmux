@@ -51,7 +51,13 @@ class Wiring(unittest.TestCase):
         # compile-rust and compile-swift run on pull_request only; this one must run when a merger dispatches.
         condition = jobs()["compile-ios-rust"]["if"]
         self.assertNotIn("github.event_name == 'pull_request' &&", condition.split("||")[0])
-        self.assertEqual(condition, jobs()["fast-gates"]["if"])
+        receipt = (" && (needs.resolve.outputs.receipt_valid != 'true' "
+                   "|| needs.resolve.outputs.receipt_audit == 'true')")
+        self.assertEqual(condition, jobs()["fast-gates"]["if"].replace(receipt, "", 1))
+
+    def test_a_lane_receipt_does_not_skip_it(self):
+        # The lane receipt covers fast gates only; skipping this compile under it let #69204 break the base.
+        self.assertNotIn("receipt_valid", jobs()["compile-ios-rust"]["if"])
 
     def test_its_failure_fails_the_fast_gates_status(self):
         post = jobs()["post"]
@@ -64,8 +70,10 @@ class Wiring(unittest.TestCase):
 class Reach(unittest.TestCase):
     def test_reach_covers_the_culprits_paths_and_not_unrelated_ones(self):
         paths = reach_mod.reach(ROOT)
-        culprits = ["cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs",       # #65536 Hint
-                    "cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
+        # #65536's culprit (cmux-cloud-handlers/src/wake_hint.rs, Hint) left the list when #73277 put the iPhone app
+        # back to 2026-11-22: cmux-mobile-link-ffi no longer depends on cmux-cloud-handlers, so the iPhone Rust compile
+        # does not reach it.
+        culprits = ["cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
                     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml",   # #56625, #60612
                     "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs",  # #54075
                     "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml",

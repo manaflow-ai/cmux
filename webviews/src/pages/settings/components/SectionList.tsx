@@ -1,90 +1,71 @@
-import {
-  useSyncExternalStore,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { type AnyRouter, createLink } from "@tanstack/react-router";
-import { useSettingsState } from "../context";
-import { categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
+import { useDevBuild, useSettingsSelector } from "../context";
+import { categories, categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
 import { settingsFileName } from "../format";
 import { Icon } from "../icons";
 import type { SettingsState } from "../store";
 import { managedOf } from "../store";
 import { t, text } from "../strings";
-import { harnessesNeedAttention } from "../harnesses";
 import { isExperimentalCategory, useBetaChips } from "../betaChips";
 import { BetaChip } from "./BetaChip";
 import { followScrollEdges } from "../../../ui/scrollEdges";
 import { followStripWheel, revealInStrip } from "./sectionStrip";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
-function badge(state: SettingsState, category: string): "warning" | "lock" | "update" | null {
-  const keys = categoryRows(category).map((row) => row.key);
-  if (keys.some((key) => state.diagnostics.has(key))) return "warning";
-  if (keys.some((key) => managedOf(state, key) !== null)) return "lock";
-  if (category === "agents" && harnessesNeedAttention(state.harnesses)) return "update";
-  return null;
+type Mark = "warning" | "lock";
+
+/** Each category's row keys, read once: the schema does not change while the page is open. */
+let categoryKeys: ReadonlyArray<readonly [string, readonly string[]]> | null = null;
+
+/** The badges the sidebar shows, by category: a problem (warning) before a managed key (lock).
+ * They read only the diagnostics, the rows and the managed keys, so the last answer stands while
+ * those stay the same: a store change elsewhere (a host list, Models, Accounts) scans nothing and
+ * gives the same object, and the sidebar does not render. */
+let lastMarks: {
+  diagnostics: SettingsState["diagnostics"];
+  rows: SettingsState["rows"];
+  managed: SettingsState["managed"];
+  marks: ReadonlyMap<string, Mark>;
+} | null = null;
+
+function sidebarMarks(state: SettingsState): ReadonlyMap<string, Mark> {
+  const { diagnostics, rows, managed } = state;
+  if (lastMarks && lastMarks.diagnostics === diagnostics && lastMarks.rows === rows && lastMarks.managed === managed)
+    return lastMarks.marks;
+  categoryKeys ??= categories.map((category) => [category.id, categoryRows(category.id).map((row) => row.key)]);
+  const marks = new Map<string, Mark>();
+  for (const [id, keys] of categoryKeys) {
+    if (keys.some((key) => diagnostics.has(key))) marks.set(id, "warning");
+    else if (keys.some((key) => managedOf(state, key) !== null)) marks.set(id, "lock");
+  }
+  lastMarks = { diagnostics, rows, managed, marks };
+  return marks;
 }
 
-/** In the app the host draws SF Symbols (`symbol-bold/<name>`, MenuSymbolImages); the gallery and tests
- * have no such route and keep the page's own drawings. */
-const hostSymbols = () => globalThis.location?.protocol === "cmux-page:";
+function sameMarks(a: ReadonlyMap<string, Mark>, b: ReadonlyMap<string, Mark>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, mark] of a) if (b.get(id) !== mark) return false;
+  return true;
+}
 
-/** The host's bold drawing of a symbol (`symbol-bold/<name>`, MenuSymbolImages; Lucas 2026-11-11). */
-const symbolHref = (name: string) => `symbol-bold/${encodeURIComponent(encodeURIComponent(name))}`;
+const hostFileName = (state: SettingsState) => settingsFileName(state.host);
 
-/** Symbols whose page drawing reads better than the SF Symbol (Lucas 2026-11-11: he picked these
- * four from feat-cmux-next's sidebar); every other category keeps the host's bold symbol. */
-const PAGE_DRAWN: ReadonlySet<string> = new Set(["terminal", "bell", "keyboard", "contextualmenu.and.cursorarrow"]);
-
-/** The host-drawn icons loaded so far, kept so the browser keeps them decoded for the rows' masks. */
-const loadedSymbols: HTMLImageElement[] = [];
-/** True once ``preloadCategorySymbols`` loaded the icons: only then do the rows mask with them. */
-let symbolsLoaded = false;
-const symbolListeners = new Set<() => void>();
-const watchSymbols = (listener: () => void) => {
-  symbolListeners.add(listener);
-  return () => symbolListeners.delete(listener);
+/** Category-specific icon overrides so every sidebar entry has a distinct, crisp vector glyph. */
+const CATEGORY_ICON_OVERRIDES: Readonly<Record<string, string>> = {
+  developer: "key",
 };
 
-/**
- * Loads and decodes the host's drawing of each symbol the sidebar masks, so the page's first frame has
- * every icon (Lawrence 2026-11-15: "sometimes logos in settings doesnt load fast"). A mask's image is
- * fetched only when its row first paints: the sidebar showed with empty icon slots, then each icon popped
- * in. Worse, a parked spare drew its sidebar before its claim, when the host had no drawing to give: those
- * requests failed, WebKit kept the failures, and most rows of a page claimed from the pool never got an
- * icon. So the rows mask only with what this loaded, after the claim (mount.tsx), and the page's paint
- * report waits for it; a symbol the host cannot draw settles too.
- */
-export function preloadCategorySymbols(symbols: Iterable<string>): Promise<void> {
-  if (!hostSymbols()) return Promise.resolve();
-  const names = [...new Set(symbols)].filter((symbol) => !PAGE_DRAWN.has(symbol));
-  return Promise.all(
-    names.map((symbol) => {
-      const image = new Image();
-      loadedSymbols.push(image);
-      image.src = symbolHref(symbol);
-      return image.decode().catch(() => undefined);
-    }),
-  ).then(() => {
-    symbolsLoaded = true;
-    for (const listener of symbolListeners) listener();
-  });
+/** Preload hook kept for mount.tsx compatibility; sidebar icons now render inline vector SVGs
+ * directly with zero async image pop-in. */
+export function preloadCategorySymbols(_symbols: Iterable<string>): Promise<void> {
+  return Promise.resolve();
 }
 
-/** A category's icon: the real SF Symbol it names, the one the window sidebar and menus draw, bold,
- * as a template PNG masking a `currentColor` box, so it inks like the row's text (Lucas 2026-11-11:
- * the page's hand-drawn icons looked cheap beside Aside's and Codex's). */
-function CategoryIcon({ symbol }: { symbol: string }) {
-  const loaded = useSyncExternalStore(watchSymbols, () => symbolsLoaded);
-  if (!hostSymbols() || PAGE_DRAWN.has(symbol)) return <Icon name={symbol} />;
-  // Its slot keeps its size until the icon is loaded (no layout shift), empty rather than a filled box.
-  const style = loaded ? { maskImage: `url("${symbolHref(symbol)}")` } : { visibility: "hidden" as const };
-  return <span className="section-symbol" data-symbol={symbol} style={style} />;
+/** A category's icon: unified 16×16 1.4px vector stroke glyph (Codex / Aside / Linear craft),
+ * rendered inline in currentColor so every build and theme shows crisp icons on frame one. */
+function CategoryIcon({ categoryId, symbol }: { categoryId: string; symbol: string }) {
+  return <Icon name={CATEGORY_ICON_OVERRIDES[categoryId] ?? symbol} />;
 }
 
 const BADGE_TEXT = {
@@ -112,8 +93,24 @@ const SectionLink = createLink(function SectionAnchor({
  * so it never marks a section the page is not showing. The last section, More, starts closed (one
  * settings area, David Beyer 2026-11-20: Settings felt overwhelming), so the top level stays short;
  * it opens on a click, and while one of its categories is shown. */
-export function SectionList({ current, onSelect }: { current: string | null; onSelect: (section: string) => void }) {
-  const state = useSettingsState();
+export const SectionList = memo(function SectionList({
+  current,
+  onSelect,
+  hidden = false,
+}: {
+  current: string | null;
+  onSelect: (section: string) => void;
+  /** Hidden while a search shows its results in its place (SettingsApp): it stays mounted, so the
+   * key that ends the search draws no list (searchKeepsList.test). */
+  hidden?: boolean;
+}) {
+  // The sidebar reads three parts of the page's state, each on its own, so it renders only when one
+  // of them changes, not on every store change.
+  const devBuild = useDevBuild();
+  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
+  useReleaseFlag("cloudRelease");
+  const fileName = useSettingsSelector(hostFileName);
+  const marks = useSettingsSelector(sidebarMarks, sameMarks);
   const betaChips = useBetaChips();
   // A narrow pane's strip (sectionStrip.ts): its edges fade where categories are past them, a wheel
   // scrolls it sideways, and the shown category scrolls into view.
@@ -134,52 +131,39 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
       stopEdges?.();
     };
   }, []);
+  // Also as the list shows again after a search: a result may have opened another category while
+  // the list was hidden, where the strip has no size to scroll in.
   useEffect(() => {
+    if (hidden) return;
     const node = strip.current;
     const link = node?.querySelector<HTMLElement>(".section-link[aria-current]");
     if (node && link) revealInStrip(node, link);
-  }, [current]);
+  }, [current, hidden]);
   const link = (category: Category) => {
-    const mark = badge(state, category.id);
+    const mark = marks.get(category.id) ?? null;
     return (
-      <SectionLink<AnyRouter, string, string>
+      <SectionEntry
         key={category.id}
-        to="/settings/$section"
-        params={{ section: category.id }}
-        activeOptions={{ exact: true }}
-        activeProps={{}}
-        className="section-link"
-        draggable={false}
-        data-section-link={category.id}
+        category={category}
         currentPage={category.id === current}
-        onClick={() => onSelect(category.id)}
-      >
-        <span className="section-icon" data-category={category.id}>
-          <CategoryIcon symbol={category.symbol} />
-        </span>
-        <span className="section-name">{text(category.title)}</span>
-        {betaChips && isExperimentalCategory(category.id) && <BetaChip />}
-        {mark && (
-          <span className={`badge badge-${mark}`} data-badge={mark}>
-            <Icon name={mark} />
-            <span className="visually-hidden">
-              {mark === "warning" ? t("settingsPage.problems", settingsFileName(state.host)) : t(BADGE_TEXT[mark])}
-            </span>
-          </span>
-        )}
-      </SectionLink>
+        beta={betaChips && isExperimentalCategory(category.id)}
+        mark={mark}
+        markLabel={mark === "warning" ? t("settingsPage.problems", fileName) : mark ? t(BADGE_TEXT[mark]) : ""}
+        onSelect={onSelect}
+      />
     );
   };
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
   // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
-    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")}>
-      {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
+    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
+      {shownSidebarSections(devBuild).map(({ section, categories }) =>
         section.collapsed ? (
           <CollapsedSection
             key={section.id}
             section={section}
             holdsCurrent={categories.some((category) => category.id === current)}
+            listHidden={hidden}
           >
             {categories.map(link)}
           </CollapsedSection>
@@ -203,7 +187,52 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
       )}
     </nav>
   );
-}
+});
+
+/** One category's link. A memo: a search's first key (and the key that ends it) unmarks the shown
+ * category, which drew all ~30 router links again for the one whose mark changed (each builds its
+ * location: Chromium profile, 2026-12-03). */
+const SectionEntry = memo(function SectionEntry({
+  category,
+  currentPage,
+  beta,
+  mark,
+  markLabel,
+  onSelect,
+}: {
+  category: Category;
+  currentPage: boolean;
+  beta: boolean;
+  mark: "warning" | "lock" | null;
+  markLabel: string;
+  onSelect: (section: string) => void;
+}) {
+  return (
+    <SectionLink<AnyRouter, string, string>
+      to="/settings/$section"
+      params={{ section: category.id }}
+      activeOptions={{ exact: true }}
+      activeProps={{}}
+      className="section-link"
+      draggable={false}
+      data-section-link={category.id}
+      currentPage={currentPage}
+      onClick={() => onSelect(category.id)}
+    >
+      <span className="section-icon" data-category={category.id}>
+        <CategoryIcon categoryId={category.id} symbol={category.symbol} />
+      </span>
+      <span className="section-name">{text(category.title)}</span>
+      {beta && <BetaChip />}
+      {mark && (
+        <span className={`badge badge-${mark}`} data-badge={mark}>
+          <Icon name={mark} />
+          <span className="visually-hidden">{markLabel}</span>
+        </span>
+      )}
+    </SectionLink>
+  );
+});
 
 /**
  * A section drawn closed (More): its header is a button with the count of its categories and a
@@ -214,15 +243,24 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
 function CollapsedSection({
   section,
   holdsCurrent,
+  listHidden,
   children,
 }: {
   section: SidebarSection;
   holdsCurrent: boolean;
+  /** The list is hidden while a search shows; as it shows again the section opens as it would on a
+   * fresh list: open only while it holds the shown category. */
+  listHidden: boolean;
   children: ReactNode;
 }) {
   const id = useId();
   const [open, setOpen] = useState(holdsCurrent);
   const [held, setHeld] = useState(holdsCurrent);
+  const [wasHidden, setWasHidden] = useState(listHidden);
+  if (wasHidden !== listHidden) {
+    setWasHidden(listHidden);
+    if (!listHidden && open !== holdsCurrent) setOpen(holdsCurrent);
+  }
   if (held !== holdsCurrent) {
     setHeld(holdsCurrent);
     if (holdsCurrent && !open) setOpen(true);

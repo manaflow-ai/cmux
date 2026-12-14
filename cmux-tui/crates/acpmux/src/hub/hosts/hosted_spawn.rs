@@ -50,10 +50,27 @@ impl Hub {
         self.record_preview_format(session, crate::agent::pinned_preview_format(&cmd));
         let std_cmd = cmd.as_std();
         let hosts = crate::agent_host::hosts_dir();
-        let env = if meta.remote_origin {
+        let mut env = if meta.remote_origin {
             crate::agent::command_env_cleared(&cmd)
         } else {
             crate::agent::command_env(&cmd)
+        };
+        let codex_broker_cache = if codex_bridge {
+            use crate::codex_app_server::broker_cache;
+
+            let relay = broker_cache::session_relay(
+                meta.remote_origin,
+                meta.vm_boundary,
+                &session.id,
+                std::path::Path::new(&meta.cwd),
+            );
+            env.retain(|(key, _)| key != broker_cache::SESSION_RELAY_ENV);
+            if let Some(path) = &relay {
+                env.push((broker_cache::SESSION_RELAY_ENV.into(), path.clone()));
+            }
+            relay.or_else(|| broker_cache::local_root(meta.remote_origin))
+        } else {
+            None
         };
         // The class it runs at once its start is over, from the harness's own env: its profile's
         // value as resolved (`cpu_class.rs`). It starts at normal class.
@@ -70,6 +87,7 @@ impl Hub {
             cwd: meta.cwd.clone(),
             codex_bridge,
             codex_prompt_suggestions: codex_bridge && self.codex_suggests(session),
+            codex_broker_cache,
             translator,
             socket: crate::agent_host::socket_path(&hosts, &session.id),
             hosts_dir: hosts,
@@ -118,7 +136,7 @@ impl Hub {
         let first = match self.start_hosted(session, meta, &launcher, &spec, tap.clone()).await {
             Ok(child) => {
                 if let Some(dir) = scratch {
-                    dir.keep();
+                    let _ = dir.keep();
                 }
                 return Ok(launched(child));
             }
@@ -159,7 +177,7 @@ impl Hub {
         match self.start_hosted(session, meta, &launcher, &spec, tap).await {
             Ok(child) => {
                 if let Some(dir) = scratch {
-                    dir.keep();
+                    let _ = dir.keep();
                 }
                 Ok(launched(child))
             }
@@ -188,10 +206,12 @@ impl Hub {
         // A start runs only once the session's old host is gone (`ensure_child`), so a host this
         // build could not speak to no longer counts: cleared before the new host's record is
         // live, so no off push in between ends the new one for it (#26337).
-        session.floor.unjudged_host.store(false, Ordering::SeqCst);
+        session.floor.new_host_here();
         let record = crate::agent_host::program_wait::spawn(launcher, spec)
             .await
             .map_err(|error| HostStartFailed { error, started: None })?;
+        // Its record is written: the rows' view of the hosts reads it (`host_view.rs`).
+        self.hosts_changed(None);
         // Not at a background class another process set (`cpu_class.rs`, item 1). Its host reaps
         // it: a harness that already ended leaves the pid to a process of this user at most.
         if let Some(pid) = record.harness_pid {
@@ -208,7 +228,7 @@ impl Hub {
         if meta.remote_origin {
             started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
         }
-        self.append(session, "mux", "host_started", started);
+        self.append_host_started(session, started);
         // Its first adoption resumes from a checkpoint, not the whole log (`checkpoint.rs`).
         self.prime_adoption_checkpoint(session, &record.incarnation);
         // A new host: its log is read back again under MDM's off, no end is pending for it, and

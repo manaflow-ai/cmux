@@ -309,6 +309,35 @@ pub fn program_name(cmd: &str) -> Option<String> {
     plain.then(|| base.to_owned())
 }
 
+/// Copilot advertises `copilot login` via _meta.terminal-auth. Replace
+/// --acp rather than appending login to a running ACP server's arguments.
+pub(crate) fn copilot_login_argv(id: &str, argv: &[String]) -> Option<Vec<String>> {
+    if !matches!(id, "copilot" | "github-copilot-cli") {
+        return None;
+    }
+    let (program, args) = argv.split_first()?;
+    let mut login = vec![program.clone()];
+    match (program_name(program)?.as_str(), args) {
+        ("copilot", []) => {}
+        ("copilot", [mode]) if mode == "--acp" => {}
+        ("npx", [yes, package, mode])
+            if yes == "-y"
+                && mode == "--acp"
+                && package.starts_with("@github/copilot@")
+                && NPX_PACKAGE.is_match(package) =>
+        {
+            login.extend([yes.clone(), package.clone()]);
+        }
+        _ => return None,
+    }
+    login.push("login".into());
+    Some(login)
+}
+
+pub(crate) fn copilot_login(id: &str, argv: &[String]) -> Option<String> {
+    copilot_login_argv(id, argv).map(|_| format!("cmux harness login {id}"))
+}
+
 /// The programs an installed agent is, when it is not the registry id
 /// itself: checked against each agent's own package or archive. A registry
 /// entry cannot point acpmux at another program on PATH. An archive named
@@ -349,7 +378,19 @@ fn pinned_programs(id: &str) -> &'static [&'static str] {
         ],
         // Google's Antigravity ACP server (t3code's Antigravity driver runs
         // the same program); sign in with `cmux harness login antigravity`.
-        "antigravity-acp" => &["agy_acp_server.par"],
+        // The registry archive uses `antigravity` while older installs use
+        // `agy_acp_server.par`, so both names are pinned to this agent.
+        "antigravity-acp" => &["antigravity", "agy_acp_server.par"],
+        // GitLab ships one binary per platform. Keep the complete set
+        // explicit so an archive cannot make an arbitrary PATH program count.
+        "gitlab-duo" => &[
+            "duo-darwin-arm64",
+            "duo-darwin-x64-baseline",
+            "duo-linux-arm64",
+            "duo-linux-x64",
+            "duo-windows-arm64.exe",
+            "duo-windows-x64-baseline.exe",
+        ],
         _ => &[],
     }
 }
@@ -416,6 +457,7 @@ pub const RESERVED_IDS: &[&str] = &[
     "cursor",
     "hermes",
     "openclaw",
+    "kiro",
     "aider",
 ];
 
@@ -682,6 +724,6 @@ pub async fn refresh(home: &Path) -> Result<bool, String> {
     save(home, &body)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "registry_tests.rs"]
 mod tests;

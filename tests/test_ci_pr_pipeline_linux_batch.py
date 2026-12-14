@@ -85,7 +85,8 @@ class PrPipelineLinuxBatch(unittest.TestCase):
 
     def test_shards_split_the_job_whole_and_disjoint(self) -> None:
         t = ci_steps.load()
-        names = {n for n, s in t.steps.items() if s.job == "linux"}
+        # A step its own workflow runs (Step.workflow) is in no shard: ci/run never runs it.
+        names = {n for n, s in t.steps.items() if s.job == "linux" and not s.workflow}
         owner = ci_steps.shard_of(t, "linux", 6)
         self.assertEqual(set(owner), names)
         self.assertEqual(set(owner.values()), set(range(1, 7)))
@@ -111,6 +112,16 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         ci_steps.run_job(t, "linux", None, out=out, shard=(2, 2), only=["zz"])
         self.assertIn("Shard 2/2: 2 routed step(s)", out.getvalue())
 
+    def test_a_legs_shard_does_not_reach_its_steps(self) -> None:
+        # Batch 46332777249: a step's own test of `ci/run` read the leg's CI_RUN_SHARD and split its fixture job.
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"CI_RUN_SHARD": "1/6"}), \
+                mock.patch.object(ci_steps, "run_job", return_value=0) as run:
+            ci_steps.main(["run", "--job", "linux", "--only", "zz"])
+            self.assertNotIn("CI_RUN_SHARD", os.environ)
+        self.assertEqual(run.call_args.kwargs["shard"], (1, 6))
+
     def test_the_post_merge_batch_calls_it(self) -> None:
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
         self.assertEqual(suite["workflow"], BATCH.name)
@@ -119,6 +130,15 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertEqual(jobs["pr-pipeline-linux"]["uses"], f"./.github/workflows/{BATCH.name}")
         self.assertEqual(jobs["pr-pipeline-linux"]["permissions"], job_of(PIPELINE)["permissions"])
         self.assertIn("pr-pipeline-linux", jobs["judge"]["needs"])
+
+    def test_the_batch_lays_the_ci_stable_overlay_on_every_event(self) -> None:
+        # The post-merge batch is a workflow_call, never a pull_request: a lay gated on the pull request event left
+        # the base run testing the checkout's own scripts/ci and tests/, which pull requests never see (RFD 0284).
+        for path in (PIPELINE, BATCH):
+            lays = [s for s in job_of(path)["steps"] if s.get("uses") == "./.github/actions/ci-infra-lay"]
+            self.assertEqual([s["with"]["path"] for s in lays], ["scripts/ci", "tests"], path.name)
+            for step in lays:
+                self.assertNotIn("if", step, f"{path.name}: {step['name']}")
 
     def test_pr_scope_routes_by_named_inputs_only(self) -> None:
         t = table({
@@ -136,6 +156,18 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertEqual(ci_steps.route(t, ["ci/steps.toml"]), {"linux": ["named", "dir", "one-dir", "kept"]})
         # An unknown diff still routes every step.
         self.assertEqual(ci_steps.route(t, None, pr_scope=True), {"linux": ["named", "dir", "one-dir", "kept"]})
+
+    def test_the_unix_only_scan_runs_on_a_pull_request_that_changes_a_windows_checked_crate(self) -> None:
+        # unix-only-on-windows exists to name a unix-only use on the pull request, because the Windows cargo
+        # check runs only after merge. Its inputs are whole-crate globs (`cmux-tui/crates/acpmux/**`), which
+        # --pr-scope used to leave to the post-merge batch, so #82116 landed `std::os::unix` in an acpmux test
+        # and the Windows check went red on feat-cmux-next (job 151167768835).
+        t = ci_steps.load()
+        for path in ("cmux-tui/crates/acpmux/src/store/write_if_changed.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/lib.rs", "cmux-tui/crates/cmux-host/src/main.rs"):
+            with self.subTest(path=path):
+                routed = ci_steps.route(t, [path], pr_scope=True, tier="pr")
+                self.assertIn("unix-only-on-windows", routed.get("linux", []))
 
     def test_pr_scope_does_not_change_a_steps_result_key(self) -> None:
         a = table({"s": {"inputs": ["web/**"]}})

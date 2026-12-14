@@ -48,6 +48,11 @@
 //! session has a live child, and ends with the hub (its weak reference) or
 //! for good once shutdown starts (`stop_idle_reaper`).
 
+/// How long a session's harness may sit unused (no turn, nothing queued, no
+/// question waiting, no activity) before it hibernates: it exits and the
+/// session resumes on its next prompt (this file).
+pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
 use super::*;
 use cmux_json::JsonSet as _;
 use futures::StreamExt as _;
@@ -271,7 +276,7 @@ impl Hub {
             // A Claude chat with turns but none stored would wake as a fresh conversation with
             // its transcript restored into the prompt (`claude_resume_refusal`): kept awake when
             // its agent did work there; one that only got agent errors loses nothing (cmux#48917).
-            && !session.meta().keeps_unstored_awake()
+            && !session.read_meta(|m| m.keeps_unstored_awake())
     }
 
     /// A Claude chat kept awake as unstored (`SessionMeta::keeps_unstored_awake`) whose
@@ -420,8 +425,13 @@ impl Hub {
                 hub.settle_stalled_turns(stalled);
             }
             hub.stop_idle_children().await;
-            hub.evict_idle_chats();
-            hub.evict_over_cap();
+            // Eviction waits on each chat's store flush barrier (`meta_barrier`) and packs rows
+            // synchronously: run off the async runtime workers so `idle-reaper` never stalls RPCs.
+            let _ = tokio::task::spawn_blocking(move || {
+                hub.evict_idle_chats();
+                hub.evict_over_cap();
+            })
+            .await;
         }
     }
 
@@ -647,8 +657,9 @@ impl Hub {
         session.meta.lock().unwrap_or_else(|e| e.into_inner()).hibernated_ms =
             crate::store::now_ms().max(1);
         self.save_meta(session);
-        // Its sent login outlives a daemon that ends while it sleeps (`kept_credential.rs`).
-        self.keep_hibernated_credential(session);
+        // Its sent login outlives a daemon that ends while it sleeps (`kept_credential.rs`); kept
+        // again here so its kernel timeout counts from the sleep.
+        self.keep_held_credential(session);
         // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
         crate::mcp_gateway::hibernated(&session.id);
         true
@@ -662,9 +673,10 @@ impl Hub {
         let was = std::mem::take(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()).hibernated_ms,
         );
+        // Its kept credential stays while the chat holds it (`keep_held_credential`): a woken
+        // agent that crashes, or a daemon that ends before the wake's start, still has it.
         if was != 0 {
             self.save_meta(session);
-            crate::kept_credential::forget(&session.id);
         }
     }
 
@@ -948,7 +960,7 @@ fn on_loopback(listen: &str) -> bool {
         || listen.strip_prefix("localhost:").is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "idle_tests.rs"]
 mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.

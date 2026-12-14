@@ -9,9 +9,14 @@
   installation's hourly limit refuses it (Cloud chat proof runs 46236449453, 46245954782 on 2026-11-29).
 - The Rust action restores before it installs; the seed workflow seeds every pin.
 """
+import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import yaml
 
@@ -66,7 +71,153 @@ if not (0 <= rust.find("toolchain-r2.sh") < rust.find("Ensure rustup is availabl
     errors.append("setup-cmux-tui-rust does not restore the toolchain before it ensures rustup and installs")
 if "toolchain-r2.sh seed all" not in (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text():
     errors.append("nothing seeds the toolchains")
-if errors:
-    print("\n".join(errors), file=sys.stderr)
-    sys.exit(1)
-print(f"{sum(restored.values())} restore steps wired")
+
+# The Unix package legs must use exactly the seeded target-aware bundle, not one
+# compiler archive per target. Test the actual restore shell with an offline
+# transport shim (including old overlays, native requests and unseeded targets).
+restore_step = next(
+    step for step in yaml.safe_load(rust)["runs"]["steps"]
+    if step["name"] == "Restore the pinned Rust toolchain from the CI cache bucket"
+)
+seed_job = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text())["jobs"]["toolchains"]
+seed_step = next(step for step in seed_job["steps"] if step.get("name") == "Save the complete Unix cross-target Rust bundle")
+bundle = restore_step["env"]["UNIX_RUST_BUNDLE_TARGETS"]
+assert seed_step["env"]["TOOLCHAIN_R2_RUST_TARGETS"] == bundle
+assert set(bundle.split()) == {
+    "wasm32-unknown-unknown", "aarch64-apple-darwin", "x86_64-apple-darwin",
+    "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
+}
+assert restore_step["env"]["REQUESTED_RUST_TARGETS"] == "${{ inputs.targets }}"
+assert "next-cache-writer" in seed_job["environment"]
+assert "refs/heads/feat-cmux-next" in seed_job["if"]
+assert seed_job["permissions"] == {"contents": "read"}
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    action_path = root / ".github/actions/setup-cmux-tui-rust"
+    action_path.mkdir(parents=True)
+    helper = root / "scripts/ci/toolchain-r2.sh"
+    helper.parent.mkdir(parents=True)
+    helper.write_text(
+        '#!/bin/bash\n'
+        'printf "%s|%s\\n" "$1" "${TOOLCHAIN_R2_RUST_TARGETS:-}" >> "$CALL_LOG"\n'
+        'if [[ "$1" == key ]]; then\n'
+        '  [[ "$OLD_OVERLAY" != true ]] || exit 2\n'
+        '  echo Linux-X64/toolchain-rust-targets-test-v2\n'
+        'fi\n'
+    )
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    uname = bin_dir / "uname"
+    uname.write_text('#!/bin/sh\necho "$MOCK_OS"\n')
+    uname.chmod(0o755)
+    log = root / "calls"
+    native = ["restore|"]
+    targeted = [f"key|{bundle}", f"restore|{bundle}", "restore|"]
+    for request, os_name, old, expected in (
+        ("", "Linux", False, native),
+        ("wasm32-unknown-unknown x86_64-apple-darwin", "Linux", False, targeted),
+        ("aarch64-apple-darwin wasm32-unknown-unknown", "Linux", False, targeted),
+        ("wasm32-unknown-unknown x86_64-unknown-linux-musl", "Linux", False, targeted),
+        ("aarch64-unknown-linux-musl wasm32-unknown-unknown", "Linux", False, targeted),
+        ("x86_64-apple-darwin", "Darwin", False, native),
+        ("aarch64-apple-ios", "Linux", False, native),
+        ("wasm32-unknown-unknown x86_64-apple-darwin", "Linux", True, [f"key|{bundle}", "restore|"]),
+    ):
+        log.write_text("")
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", restore_step["run"]],
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                 "GITHUB_ACTION_PATH": str(action_path), "CALL_LOG": str(log),
+                 "MOCK_OS": os_name, "OLD_OVERLAY": str(old).lower(),
+                 "REQUESTED_RUST_TARGETS": request, "UNIX_RUST_BUNDLE_TARGETS": bundle},
+            text=True, capture_output=True, check=True,
+        )
+        assert log.read_text().splitlines() == expected, (request, os_name, old, result.stdout, log.read_text())
+
+# Run the action's installer against the Intel parity job's split-volume layout without mounting a volume.
+WASM = "wasm32-unknown-unknown"
+INTEL = "x86_64-apple-darwin"
+install_step = next(
+    step for step in yaml.safe_load(rust)["runs"]["steps"] if step["name"] == "Install pinned Rust toolchain"
+)
+installer = install_step["run"].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+
+
+def check_extra_targets(split_volume, warm):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        shared = root / "shared"
+        rustlib = shared / "toolchains" / "1.95.0-aarch64-apple-darwin" / "lib" / "rustlib"
+        rustlib.mkdir(parents=True)
+        (shared / "tmp").mkdir()
+        private = root / "rustup-home"
+        tool = root / "rust-tool"
+        tool.touch()
+        pin = root / "rust-toolchain.toml"
+        pin.write_text('[toolchain]\nchannel = "1.95.0"\nprofile = "minimal"\ncomponents = []\n')
+        targets = {shared: {INTEL, WASM} if warm else {INTEL}, private: set()}
+        installs = []
+
+        def rustup(args, **kwargs):
+            home = Path(os.environ["RUSTUP_HOME"])
+            if args == [str(tool), "--version"] or args[1] == "run":
+                output = "1.95.0"
+            elif args[1] == "which":
+                output = str(tool)
+            elif args[1] == "target":
+                output = "\n".join(targets[home])
+            elif args[1] == "toolchain" and args[2] == "install":
+                installs.append(home)
+                assert home == private or not split_volume, args
+                targets[home].update(value for flag, value in zip(args, args[1:]) if flag == "--target")
+                output = ""
+            else:
+                assert args[1] in ("component", "default"), args
+                output = "1.95.0"
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        stat = Path.stat
+
+        def volume(path, **kwargs):
+            result = stat(path, **kwargs)
+            if split_volume and path == rustlib:
+                return SimpleNamespace(st_mode=result.st_mode, st_dev=result.st_dev + 1)
+            return result
+
+        env = {
+            "RUSTUP_HOME": str(shared),
+            "RUNNER_TEMP": str(root),
+            "TOOLCHAIN_FILE": str(pin),
+            "CMUX_RUST_TARGETS": f"{WASM} {INTEL}",
+            "GITHUB_PATH": str(root / "github-path"),
+            "GITHUB_ENV": str(root / "github-env"),
+        }
+        with patch.dict(os.environ, env), patch.object(subprocess, "run", rustup), patch.object(Path, "stat", volume):
+            exec(compile(installer, "setup-cmux-tui-rust/action.yml", "exec"), {})
+        expected = private if split_volume and not warm else shared
+        assert installs == ([] if warm else [expected]), installs
+        assert targets[expected] == {INTEL, WASM}, targets
+        assert (f"RUSTUP_HOME={private}\n" in (root / "github-env").read_text()) == (expected == private)
+
+
+for split, installed in ((True, False), (False, False), (True, True)):
+    check_extra_targets(split, installed)
+
+package = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text())
+steps = package["jobs"]["build"]["steps"]
+pane_index = next(
+    index for index, step in enumerate(steps) if step.get("name") == "Build the production pane into the daemon package"
+)
+if not any(
+    step.get("uses") == "./.github/actions/setup-cmux-tui-rust"
+    and step.get("with", {}).get("targets") == f"{WASM} " + "${{ matrix.target }}"
+    and step.get("if") == steps[pane_index].get("if")
+    for step in steps[:pane_index]
+):
+    errors.append("the package job must install Wasm and its matrix target before building the pane")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print(f"{sum(restored.values())} restore steps wired")

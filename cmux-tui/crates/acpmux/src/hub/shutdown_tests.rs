@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A restart hands a running turn to the next daemon (`shutdown.rs`): the old daemon writes no end
 //! of its own for it, whether the shutdown took the turn or its end was already under way, so the
 //! next daemon finds the turn cut and continues it (`restart_resume.rs`).
@@ -10,7 +11,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// A hub on the stand-in agent, its store in `dir`.
 fn hub_in(dir: &std::path::Path) -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;
@@ -21,7 +22,7 @@ fn hub_in(dir: &std::path::Path) -> Arc<Hub> {
 /// A hub on the stand-in agent with `env`, whose agent messages wait in the queue (no inbox).
 fn queue_hub_in(dir: &std::path::Path, env: Value) -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let harness = json!({"argv": ["python3", fake], "env": env});
     let cfg = json!({"harnesses": {"fake": harness}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();

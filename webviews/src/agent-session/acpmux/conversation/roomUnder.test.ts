@@ -99,7 +99,7 @@ describe("roomUnder", () => {
 
   test("trayHold: a hat line that comes and goes on its own moves no row after it first came (issue 66758)", () => {
     // The hat (one 30 px line) is in the stack and the room took it: the stack is 230, its room 250.
-    const withHat = { dockTray: 30, dockSpace: 230, dockRoom: 250 };
+    const withHat = { dockTray: 30, dockSpace: 230, dockRoom: 250, running: true };
     const shown = roomUnder(
       pass({ ...withHat, lineLast: true, bases: { tray: 30, trayToggled: false, card: 100, cardRest: 0, notice: 0 } }),
     );
@@ -111,6 +111,7 @@ describe("roomUnder", () => {
         dockSpace: 200,
         dockRoom: 220,
         lineLast: true,
+        running: true,
         bases: { ...shown.next.bases, trayToggled: false, cardRest: 0 },
       }),
     );
@@ -131,6 +132,7 @@ describe("roomUnder", () => {
         dockRoom: 220,
         rowsGrew: 12,
         rowsHeight: 1012,
+        running: true,
         bases: { ...went.next.bases, trayToggled: false, cardRest: 0 },
       }),
     );
@@ -140,6 +142,11 @@ describe("roomUnder", () => {
     const leftBases = { ...shown.next.bases, trayToggled: false, cardRest: 0 };
     expect(roomUnder(pass({ dockTray: 0, following: false, bases: leftBases })).trayHold).toBe(0);
     expect(roomUnder(pass({ dockTray: 0, sessionSwitched: true, bases: leftBases })).trayHold).toBe(0);
+    // The turn ended: the tray's lines go with its end fold, and the rows take that room at once
+    // rather than hold it a frame and let it go (chat-flow-shift-budget background, "turn ends").
+    expect(
+      roomUnder(pass({ dockTray: 0, dockSpace: 200, dockRoom: 220, running: false, bases: leftBases })).trayHold,
+    ).toBe(0);
   });
 
   test("trayHold: never over the running turn's live line past half its rest gap", () => {
@@ -195,6 +202,29 @@ describe("roomUnder", () => {
     expect(rowsMoved({ openedAtLatest: true, sessionSwitched: false, rowsGrew: 0.5 })).toBe(false);
     expect(rowsMoved({ openedAtLatest: false, sessionSwitched: false, rowsGrew: 10 })).toBe(false);
     expect(rowsMoved({ openedAtLatest: true, sessionSwitched: true, rowsGrew: 10 })).toBe(false);
+    expect(rowsMoved({ openedAtLatest: true, sessionSwitched: false, rowsGrew: 10, folding: true })).toBe(false);
+  });
+
+  test("folding: a disclosure toggle never releases trayHold, cardHold or noticeHold mid-toggle", () => {
+    const heldState = pass({
+      dockTray: 120,
+      dockCard: 130,
+      dockNotice: 0,
+      bases: { tray: 40, trayToggled: true, card: 100, cardRest: 0, notice: 25 },
+    });
+    const whileFolding = roomUnder({ ...heldState, rowsGrew: 60, folding: true });
+    expect(whileFolding.released).toBe(false);
+    expect(whileFolding.trayHold).toBe(80);
+    expect(whileFolding.cardHold).toBe(30);
+    expect(whileFolding.noticeHold).toBe(-25);
+    expect(whileFolding.next.trayTaken).toBe(false);
+    // Once the fold ends, ordinary row growth releases the holds as before.
+    const afterFold = roomUnder({ ...heldState, rowsGrew: 60, folding: false });
+    expect(afterFold.released).toBe(true);
+    expect(afterFold.trayHold).toBe(0);
+    expect(afterFold.cardHold).toBe(0);
+    expect(afterFold.noticeHold).toBe(0);
+    expect(afterFold.next.trayTaken).toBe(true);
   });
 
   test("lifted: a composer that grows while lifting draws the rows up instead of taking room", () => {

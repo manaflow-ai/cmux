@@ -29,6 +29,7 @@ import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
 import type { ListCommand } from "./keyStyle";
 import { useListKeys } from "./useListKeys";
+import { listboxOffsets, listboxSegments, sameDrawn } from "./listboxMath";
 import "./popupSurface.css";
 
 export interface ListboxProps<T> {
@@ -39,6 +40,8 @@ export interface ListboxProps<T> {
   /** A row's content; `selected` is that row's own highlight, so a renderer that reads it, not the
    *  list's active index, stays the same function as the highlight moves and no other row draws again. */
   renderItem(item: T, index: number, selected: boolean): ReactNode;
+  /** Optional non-interactive heading rendered above an item, outside its option row (e.g. a section title). */
+  renderGroupHeader?(item: T, index: number): ReactNode;
   itemAttributes?(item: T, index: number): Record<string, string | undefined>;
   getItemId?(item: T, index: number): string;
   label: string;
@@ -73,14 +76,13 @@ export interface ListboxProps<T> {
 const TYPEAHEAD_RESET_MS = 700;
 /** Up to this many rows all mount (a menu's worth); past it the list windows itself. */
 export const LISTBOX_WINDOW_AFTER = 50;
-/** A row's height before any is measured. */
-const ESTIMATED_ROW_PX = 28;
 
 export function Listbox<T>({
   items,
   getKey,
   textValue,
   renderItem,
+  renderGroupHeader,
   itemAttributes,
   getItemId,
   label,
@@ -123,14 +125,29 @@ export function Listbox<T>({
     [autoFocus, externalListRef, listEdges],
   );
   const typed = useRef({ text: "", at: 0 });
+  const fromHover = useRef(false);
   const id = useId();
   const current = items.length > 0 ? Math.min(currentHighlight, items.length - 1) : -1;
   const activeId = current >= 0 ? (getItemId?.(items[current], current) ?? `${id}-${current}`) : undefined;
   useEffect(() => {
+    if (fromHover.current) {
+      fromHover.current = false;
+      return;
+    }
     if (!activeId) return;
     const element = document.getElementById(activeId);
-    element?.scrollIntoView?.({ block: "nearest" });
-  }, [activeId]);
+    if (!element) return;
+    const prev = element.previousElementSibling;
+    if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header")) {
+      const box = scroller.current;
+      if (current === 0 && box && box.scrollHeight > box.clientHeight) {
+        box.scrollTop = 0;
+      } else {
+        prev.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+    element.scrollIntoView?.({ block: "nearest" });
+  }, [activeId, current]);
 
   const last = items.length - 1;
   // `app.keyStyle` (Vim j/k/gg/G/l, Emacs Ctrl-N/P/A/E/F): the same moves as the arrows, Home,
@@ -180,7 +197,7 @@ export function Listbox<T>({
   // added to it) reads the heights again: one observer for the list, each row observed once.
   const [resized, setResized] = useState(0);
   const rowObserver = useRef<{ observer: ResizeObserver; rows: Set<Element> } | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ownWindow || typeof ResizeObserver === "undefined") return;
     const watch = { observer: new ResizeObserver(() => setResized((count) => count + 1)), rows: new Set<Element>() };
     rowObserver.current = watch;
@@ -204,11 +221,17 @@ export function Listbox<T>({
           watch.observer.unobserve(row);
           watch.rows.delete(row);
         }
-      for (const row of rows)
+      for (const row of rows) {
         if (!watch.rows.has(row)) {
           watch.observer.observe(row);
           watch.rows.add(row);
         }
+        const prev = row.previousElementSibling;
+        if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") && !watch.rows.has(prev)) {
+          watch.observer.observe(prev);
+          watch.rows.add(prev);
+        }
+      }
     }
     let next: Map<string, number> | undefined;
     let measured = 0;
@@ -217,7 +240,10 @@ export function Listbox<T>({
     for (const row of rows) {
       const index = Number(row.getAttribute("aria-posinset")) - 1;
       const item = items[index];
-      const px = row.offsetHeight;
+      const prev = row.previousElementSibling;
+      const headerPx =
+        prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") ? prev.offsetHeight : 0;
+      const px = row.offsetHeight + headerPx;
       if (item === undefined || px <= 0) continue;
       const key = getKey(item);
       mounted.set(key, px);
@@ -230,7 +256,7 @@ export function Listbox<T>({
     }
     if (changed >= 2 && changed === measured && heights.size > mounted.size) next = mounted;
     if (next) setHeights(next);
-  }, [ownWindow, items, getKey, heights, view, current, resized]);
+  }, [ownWindow, items, getKey, renderGroupHeader, heights, view, current, resized]);
   const offsets = useMemo(
     () => (ownWindow ? listboxOffsets(items, getKey, heights) : undefined),
     [ownWindow, items, getKey, heights],
@@ -251,7 +277,10 @@ export function Listbox<T>({
     latest.current = { current, items, onOpen, setCurrentHighlight };
   });
   const hoverRow = useCallback((index: number) => {
-    if (index !== latest.current.current) latest.current.setCurrentHighlight(index);
+    if (index !== latest.current.current) {
+      fromHover.current = true;
+      latest.current.setCurrentHighlight(index);
+    }
   }, []);
   const openRow = useCallback((index: number) => {
     const item = latest.current.items[index];
@@ -311,15 +340,17 @@ export function Listbox<T>({
         onScroll?.(event);
       }}
     >
-      {/* One flat keyed array: a row that moves between segments keeps its element. Rows and spacers
-          key apart ("row:", "spacer:"), so a caller's key that reads like a spacer's is still its row's. */}
+      {/* One flat keyed array: a row that moves between segments keeps its element. Rows, headers and
+          spacers key apart ("row:", "header:", "spacer:"), so a caller's key never collides. */}
       {segments.flatMap((segment, place) => [
         segment.before > 0 && <div key={`spacer:${place}`} aria-hidden="true" style={{ height: segment.before }} />,
-        ...items.slice(segment.start, segment.end).map((item, offset) => {
+        ...items.slice(segment.start, segment.end).flatMap((item, offset) => {
           const index = segment.start + offset;
-          return (
+          const itemKey = getKey(item);
+          const header = renderGroupHeader?.(item, index);
+          const row = (
             <ListboxRow
-              key={`row:${getKey(item)}`}
+              key={`row:${itemKey}`}
               item={item}
               index={index}
               id={getItemId?.(item, index) ?? `${id}-${index}`}
@@ -334,6 +365,21 @@ export function Listbox<T>({
               onOpen={openRow}
             />
           );
+          if (header == null || typeof header === "boolean" || header === "") return [row];
+          return [
+            <div
+              key={`header:${itemKey}`}
+              data-listbox-header=""
+              aria-hidden="true"
+              onMouseDown={(event) => {
+                // Keep focus in a controlling input when the pointer lands on a non-interactive heading.
+                if (event.button === 0 && !event.ctrlKey) event.preventDefault();
+              }}
+            >
+              {header}
+            </div>,
+            row,
+          ];
         }),
       ])}
       {after > 0 && <div aria-hidden="true" style={{ height: after }} />}
@@ -460,83 +506,4 @@ function sameAttributes(
   if (!a || !b) return false;
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
-}
-
-/** Past this depth of nested elements, drawn output counts as changed. */
-const SAME_DRAWN_DEPTH = 12;
-
-/** Whether two drawn outputs (React nodes) draw the same: equal primitives, or elements of the same
- * kind, type and key whose props are each `Object.is`-equal or, for elements and arrays, the same
- * drawn output again. A function compares by identity, so an inline handler counts as a change. */
-export function sameDrawn(a: unknown, b: unknown, depth = 0): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (depth >= SAME_DRAWN_DEPTH) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((value, index) => sameDrawn(value, b[index], depth + 1));
-  }
-  const x = a as { $$typeof?: unknown; type?: unknown; key?: unknown; props?: Record<string, unknown> };
-  const y = b as typeof x;
-  if (typeof x.$$typeof !== "symbol" || x.$$typeof !== y.$$typeof) return false;
-  if (x.type !== y.type || x.key !== y.key || !x.props || !y.props) return false;
-  const keys = Object.keys(x.props);
-  if (keys.length !== Object.keys(y.props).length) return false;
-  return keys.every((key) => Object.hasOwn(y.props!, key) && sameDrawn(x.props![key], y.props![key], depth + 1));
-}
-
-/** Each row's top in a self-windowed list, and the list's height as the last entry: a row's measured
- * height by its key, else the measured rows' mean (ESTIMATED_ROW_PX before any is measured). */
-export function listboxOffsets<T>(
-  items: readonly T[],
-  getKey: (item: T) => string,
-  heights: ReadonlyMap<string, number>,
-): Float64Array {
-  let sum = 0;
-  for (const px of heights.values()) sum += px;
-  const estimate = heights.size > 0 ? sum / heights.size : ESTIMATED_ROW_PX;
-  const offsets = new Float64Array(items.length + 1);
-  for (let index = 0; index < items.length; index++)
-    offsets[index + 1] = offsets[index] + (heights.get(getKey(items[index])) ?? estimate);
-  return offsets;
-}
-
-/** The row whose box holds `px` (the last row past the end), by binary search over the offsets. */
-function rowAt(offsets: Float64Array, px: number): number {
-  const count = offsets.length - 1;
-  let low = 0;
-  let high = count;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (offsets[middle + 1] <= px) low = middle + 1;
-    else high = middle;
-  }
-  return Math.min(low, Math.max(0, count - 1));
-}
-
-/** The row ranges a self-windowed list mounts, each with the spacer height before it: the rows in
- * view with one viewport of overscan each side, and the highlighted row when it is outside them (so
- * aria-activedescendant names a mounted row), in list order. `offsets` is listboxOffsets' (each row's
- * top, then the total). Before the viewport is measured (no layout yet) a viewport is taken as 400 px. */
-export function listboxSegments(
-  offsets: Float64Array,
-  highlighted: number,
-  scrollTop: number,
-  viewportPx: number,
-): { start: number; end: number; before: number }[] {
-  const count = offsets.length - 1;
-  if (count <= 0) return [{ start: 0, end: 0, before: 0 }];
-  const height = viewportPx > 0 ? viewportPx : 400;
-  const start = rowAt(offsets, Math.max(0, scrollTop - height));
-  const end = Math.min(count, rowAt(offsets, scrollTop + 2 * height) + 1);
-  if (highlighted < 0 || (highlighted >= start && highlighted < end)) return [{ start, end, before: offsets[start] }];
-  if (highlighted < start)
-    return [
-      { start: highlighted, end: highlighted + 1, before: offsets[highlighted] },
-      { start, end, before: offsets[start] - offsets[highlighted + 1] },
-    ];
-  return [
-    { start, end, before: offsets[start] },
-    { start: highlighted, end: highlighted + 1, before: offsets[highlighted] - offsets[end] },
-  ];
 }

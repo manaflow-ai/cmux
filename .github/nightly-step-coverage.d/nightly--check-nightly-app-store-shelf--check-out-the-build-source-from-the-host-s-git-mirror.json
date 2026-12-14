@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-app-store-shelf",
+  "step": "Check out the build source from the host's git mirror",
+  "plumbing": true
+}

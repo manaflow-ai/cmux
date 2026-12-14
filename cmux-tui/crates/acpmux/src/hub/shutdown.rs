@@ -46,7 +46,7 @@ impl Hub {
     /// (`restart_resume.rs`). The shutdown ends or detaches agents only after `started` is set, so
     /// an end it caused reads this true. One read true may also have come on its own just before:
     /// that turn was cut too, and the next daemon continues it as this one would have.
-    pub(super) fn hands_off(&self, session: &Session) -> bool {
+    pub(crate) fn hands_off(&self, session: &Session) -> bool {
         let plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plan.started && (!plan.end_agents || plan.keep.contains(&session.id))
     }
@@ -151,7 +151,7 @@ impl Hub {
     /// under (`start_retry.rs` `fail_unless_shutdown_settles`): that end is wholly before the
     /// shutdown began, or sees it. Returns the plan's `end_agents` and `keep`.
     fn start_shutdown(&self) -> (bool, std::collections::HashSet<String>) {
-        let _ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let _ends = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         let mut plan = self.shutdown_plan.lock().unwrap();
         plan.started = true;
         (plan.end_agents, plan.keep.clone())
@@ -337,8 +337,6 @@ impl Hub {
         ends_by: tokio::time::Instant,
     ) -> usize {
         const LOCK: std::time::Duration = std::time::Duration::from_millis(200);
-        // The longest a detach under way takes to end its agent (`Session::detaching`).
-        const DETACH: std::time::Duration = crate::agent::KILL_GRACE.saturating_add(LOCK);
         // A pass that already started finishes first (bounded by its kills).
         drop(self.idle_pass.lock().await);
         // A start that waits to be tried again ends its wait (`start_retry.rs`).
@@ -364,7 +362,10 @@ impl Hub {
         // first, each stop yields, and the pass ends at its own budget, which each scan also
         // checks line by line; a chat left over, or whose scan was cut short, keeps only a
         // retry its journal held that the startup had not restored yet.
-        if !preserve_auto_resume {
+        // An update's handover (the app's version handoff included, `supervision::shutdown_cause`)
+        // keeps them for the next daemon as a restart does: settled here, a rate-limited chat's
+        // wait was gone for good (2026-12-02 07:47Z: 15 chats stranded for 21 h).
+        if !preserve_auto_resume && !crate::daemon::supervision::handing_over() {
             let budget = tokio::time::Instant::now() + RETRY_STOP_BUDGET;
             // A cold-archived chat holds no retry (`cold_archive.rs` archives none with a mark),
             // and a read of its log would bring it back.
@@ -400,10 +401,13 @@ impl Hub {
             let reached = match tokio::time::timeout(LOCK, s.child.lock()).await {
                 Ok(slot) => Some(slot),
                 // A detach that decided before the shutdown began is ending this agent
-                // (`detach_child`): the agent is not kept. Wait for that end, which takes at most
-                // the agent's kill grace (router review of #28503).
+                // (`detach_child`): the agent is not kept. Wait for that end (router review of
+                // #28503). The detach's own kill bounds it; a guess at its length (kill grace plus
+                // 200 ms) ran out on a loaded machine before the kill's reap, and the shutdown
+                // went on with the agent alive. So the wait ends with the detach, or at the
+                // shutdown's own deadline.
                 Err(_) if s.detaching.load(Ordering::SeqCst) => {
-                    tokio::time::timeout(DETACH, s.child.lock()).await.ok()
+                    tokio::time::timeout_at(ends_by, s.child.lock()).await.ok()
                 }
                 Err(_) => None,
             };
@@ -446,7 +450,7 @@ impl Hub {
                 // next daemon that reads the log after it finds no cut turn. The shutdown's lock
                 // first, as `finish_turn` takes them.
                 let mut settled =
-                    self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+                    self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
                 let turn = s.turn.lock().unwrap_or_else(|e| e.into_inner()).take();
                 settled.extend(turn.map(|t| t.turn_id));
             }
@@ -497,7 +501,7 @@ impl Hub {
                 break;
             }
         }
-        let mut settled = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settled = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         for s in sessions {
             let ending = s.ending.lock().unwrap_or_else(|e| e.into_inner()).take();
             let Some(turn) = ending else { continue };
@@ -513,7 +517,7 @@ impl Hub {
     /// its prompt future writes nothing more.
     fn settle_cancelled(&self, s: &Arc<Session>) {
         // The shutdown's lock first, as `finish_turn` takes them.
-        let mut settled = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settled = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         let Some(turn) = s.turn.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         settled.insert(turn.turn_id.clone());
         drop(settled);
@@ -522,7 +526,8 @@ impl Hub {
 
     /// The cancelled end Quit Everything gives a turn in progress (`settle_cancelled`).
     fn write_cancelled(&self, s: &Arc<Session>, turn: &TurnInfo) {
-        let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        let mut result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "stopCause": super::stop_cause::StopCause::Quit.as_str(), "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        Self::stamp_turn_harness(s, &mut result);
         self.end_trigger_background(s, &turn.turn_id);
         // Trigger results stay in the journal without moving the human-facing last turn.
         self.record_last_turn(s, &result);

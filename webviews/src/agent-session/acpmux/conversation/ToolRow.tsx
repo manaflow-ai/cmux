@@ -1,6 +1,5 @@
 import { ToolVisualRow } from "./ToolVisualPreview";
 import { useToolRowCount } from "./toolRowCount";
-import { WrittenArtifactButtons } from "./writtenArtifacts";
 // One tool call drawn on its own row: its glyph, its title, and, when it has any, its
 // output (under its input's labeled fields, ToolDetail.tsx), Shell block, diff, or the card of what a
 // read or file search found (FileResultCard.tsx) below once opened.
@@ -23,6 +22,7 @@ import { EditDiff } from "./EditDiff";
 import { ShellBlock } from "./ShellBlock";
 import { RunningTime } from "./RunningTime";
 import { BackgroundMark } from "./BackgroundMark";
+import { tagWord } from "./tagWord";
 import { PreviewChip } from "./PreviewChip";
 import { RunElsewhereBelow, RunElsewhereChip } from "./RunElsewhere";
 import { inBackground } from "./runElsewhereModel";
@@ -82,6 +82,8 @@ export const ToolRow = memo(function ToolRow({
     },
   );
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
+  const { headerRef } = fold;
   const detailsId = useId();
   const tool = item.tool!;
   const hasDiff = Boolean(tool.diffs?.length);
@@ -90,14 +92,16 @@ export const ToolRow = memo(function ToolRow({
   const cwd = useContext(SessionCwdContext);
   const foreground = tool.status === "pending" || tool.status === "in_progress";
   const running = foreground || tool.background?.state === "running";
-  let shownCommand: string | undefined;
+  // The command line the label drew, kept by the label's callback (a `let` it reassigned kept the
+  // React Compiler off the whole row).
+  const shown: { command?: string } = {};
   const label = toolLabel(
     tool,
     item.text,
     // A live command is its own shimmered line, so it needs no "Running" word (Leo, 2026-11-23:
     // "running" doesn't need text). Finished commands keep the reader's localized "Ran" lead.
     (command) => {
-      shownCommand = command;
+      shown.command = command;
       return running ? command : t("tools.ranCommand", { command });
     },
     cwd,
@@ -124,6 +128,7 @@ export const ToolRow = memo(function ToolRow({
   // Find counts a shell's whole line: a shortened line is skipped.
   // A label that names what the command did draws no command at all (commandActions.ts), even when
   // its words hold it ("Checked git status"), as on a command row (CommandRow.tsx).
+  const shownCommand = shown.command;
   const drawsCommand = shell && shownCommand === tool.command?.trim();
   // A shell prints what it printed. Any other call's result is shown without the JSON envelope a
   // harness wrapped it in and the context a host injects into it (toolResult.ts). Memoize the
@@ -218,7 +223,7 @@ export const ToolRow = memo(function ToolRow({
       {failure && (
         <span className="cv-tool__failed" data-find-skip>
           {" "}
-          {failureWord(t, failure, step)}
+          {tagWord(failureWord(t, failure, step))}
         </span>
       )}
       {background ? (
@@ -290,7 +295,7 @@ export const ToolRow = memo(function ToolRow({
             aria-controls={
               open && (shell || files.length > 0 || body || fields || images.length > 0) ? detailsId : undefined
             }
-            ref={fold.headerRef}
+            ref={headerRef}
             onClick={fold.toggle}
           >
             {content}
@@ -302,7 +307,6 @@ export const ToolRow = memo(function ToolRow({
           </div>
         )}
       </ToolVisualRow>
-      <WrittenArtifactButtons tools={[tool]} />
       <WebSources sources={sources} fetched={fetched} />
       {recovery && <RepoRecoveryCard recovery={recovery} />}
       <ToolFailureCause failure={failure} />

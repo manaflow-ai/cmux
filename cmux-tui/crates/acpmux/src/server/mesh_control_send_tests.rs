@@ -169,6 +169,23 @@ fn the_apps_new_chat_on_a_hub_only_machine_starts_through_the_hub() {
     assert!(crate::server::trust_gate::gated(Origin::Peer, &forwarded));
 }
 
+/// While a named start through the hub runs, a send to its name (bare or `HOST/NAME`) is kept
+/// for it, not refused as no session; once it answers, it is not.
+#[test]
+fn a_running_start_keeps_sends_to_its_name() {
+    let name = format!("starting-{}", uuid::Uuid::now_v7());
+    assert!(!starting::pending(&name));
+    let start = starting::Start::new("lane-b", &name);
+    let again = starting::Start::new("lane-b", &name);
+    assert!(starting::pending(&name));
+    assert!(starting::pending(&format!("lane-b/{name}")));
+    assert!(!starting::pending(&format!("lane-c/{name}")));
+    drop(start);
+    assert!(starting::pending(&name), "the second start still runs");
+    drop(again);
+    assert!(!starting::pending(&name));
+}
+
 fn named() -> Asked {
     Asked { host: "cmux23".into(), auto: false }
 }
@@ -270,7 +287,7 @@ fn an_auto_pick_the_hub_does_not_list_is_retryable_and_names_another_machine() {
     assert!(crate::placement::reach::refused_start(&refusal).is_some());
     // The CLI's automatic start moves on to the next candidate for it.
     let as_cli = anyhow::Error::from(crate::client::DaemonError(refusal));
-    assert!(crate::cli::place::try_next(true, Some(picked), 1, &as_cli));
-    assert!(!crate::cli::place::try_next(false, Some(picked), 1, &as_cli), "named stays");
-    assert!(crate::cli::place::next_line(picked, &as_cli).contains("lists no machine"));
+    assert!(crate::place::try_next(true, Some(picked), 1, &as_cli));
+    assert!(!crate::place::try_next(false, Some(picked), 1, &as_cli), "named stays");
+    assert!(crate::place::next_line(picked, &as_cli).contains("lists no machine"));
 }

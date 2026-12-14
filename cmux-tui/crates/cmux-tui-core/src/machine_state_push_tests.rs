@@ -26,10 +26,23 @@ enum Conn {
 
 #[derive(Debug)]
 enum Seen {
-    Open { conn: u64, path: String, auth: Option<String>, team: Option<String> },
-    Refused { status: u16 },
-    Text { conn: u64, text: String },
-    Closed { conn: u64 },
+    Open {
+        conn: u64,
+        path: String,
+        auth: Option<String>,
+        team: Option<String>,
+    },
+    Refused {
+        status: u16,
+    },
+    Text {
+        #[allow(dead_code, reason = "matched on, never compared")]
+        conn: u64,
+        text: String,
+    },
+    Closed {
+        conn: u64,
+    },
 }
 
 struct Server {
@@ -80,6 +93,8 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
         _ => None,
     };
     let mut opened = None;
+    // tungstenite's handshake callback fixes this signature, its large Err included.
+    #[allow(clippy::result_large_err)]
     let callback = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
         if let Some((status, location)) = refuse {
             let mut reply = tungstenite::http::Response::builder().status(status);
@@ -112,7 +127,7 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
         Conn::Refuse(..) => return,
     };
     for frame in frames {
-        if socket.send(tungstenite::Message::text(frame)).is_err() {
+        if socket.send(Message::text(frame)).is_err() {
             break;
         }
     }
@@ -120,7 +135,7 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
         let _ = socket.close(None);
     }
     while let Ok(message) = socket.read() {
-        if let tungstenite::Message::Text(text) = message {
+        if let Message::Text(text) = message {
             let _ = tx.send(Seen::Text { conn, text: text.as_str().to_owned() });
         }
     }
@@ -188,7 +203,7 @@ impl Fixture {
     }
 
     fn watch(&self, ids: &[&str]) {
-        let machines = ids.iter().map(|id| Machine::new(*id, Status::Running)).collect();
+        let machines = ids.iter().map(|id| Machine::new(id, Status::Running)).collect();
         let request =
             Watch { machines, platform: self.server.url.clone(), team: Some("team-a".into()) };
         self.push.watch(CLIENT, self.sink.clone(), self.host.clone(), request).unwrap();
@@ -238,7 +253,7 @@ fn a_frame_goes_to_the_app_server_then_shows_and_goes_live() {
     assert_eq!(forwarded[0]["t"], "state");
 }
 
-/// Leo, 2026-11-29: "damn weren't we migrating more shit off the main thread we'd better keep hill climbing that". A
+/// Leo, 2026-11-29: "weren't we migrating more stuff off the main thread we'd better keep hill climbing that". A
 /// frame whose record equals the last one shown is forwarded to the Cloud server but not sent to the app again (the
 /// app decodes and applies each record on its main thread); a changed record still is.
 #[test]

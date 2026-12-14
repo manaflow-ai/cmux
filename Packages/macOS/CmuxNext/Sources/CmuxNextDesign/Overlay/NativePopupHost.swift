@@ -35,6 +35,9 @@ public final class NativePopupHost {
     public private(set) var anchor: CGRect = .zero
     /// Fading out after a hide: gone for the owner and for tests.
     public private(set) var isClosing = false
+    /// A one-shot popup (``GlassMenu``: made for one opening) closes its panel for good when it
+    /// hides: ``hide()`` only orders a panel out, and it would stay in the app's window list.
+    public var closesPanelWhenHidden = false
     /// Bumped by every show and hide: a close whose fade ends after a new show keeps the panel.
     private var generation = 0
     private var observers: [NSObjectProtocol] = []
@@ -50,6 +53,8 @@ public final class NativePopupHost {
     private var pressMonitor: Any?
     /// The menus opened from inside the popup that are tracking now (their top menus).
     private var childMenus: Set<ObjectIdentifier> = []
+    /// Routes pointer motion over the shadow band so controls beneath it stay natively clickable.
+    private let shadowBandRouter = PopupShadowBandMouseRouter()
     /// Where the host observes the app's and windows' notices (tests inject their own).
     private let center: NotificationCenter
 
@@ -72,13 +77,14 @@ public final class NativePopupHost {
         // A menu or window opened from inside the popup took the keys: the popup stays, and takes
         // them back when the menu closes.
         if hasOpenChild { return }
+        let effective = press.flatMap { $0.retargetedPastPopupShadowBand() ?? $0 }
         // A press on the control that toggles the popup makes its window key first; the control
         // closes the popup itself, so that key loss is not a dismiss.
-        if let press, press.window !== keyed, keepsOpen(press) { return }
+        if let effective, effective.window !== keyed, keepsOpen(effective) { return }
         // A press inside the popup lost it the keys before a menu it opened began tracking (AppKit
         // may resign the panel first). Once the press is handled (the menu's tracking, which
         // starts inside it, is noted synchronously) the popup closes unless a child took them.
-        if let press, contains(press.window) {
+        if let effective, containsCardClick(effective) {
             let showing = generation
             // task-owner: one deferred dismiss check after the press, on the main actor; it checks the generation itself
             Task { @MainActor [weak self] in
@@ -106,6 +112,12 @@ public final class NativePopupHost {
         if !childMenus.isEmpty { return true }
         guard let key = NSApp.keyWindow, key !== panel else { return false }
         return contains(key)
+    }
+
+    /// `event` landed inside this panel's card or inside a child window parented under it.
+    private func containsCardClick(_ event: NSEvent) -> Bool {
+        guard let window = event.window, contains(window) else { return false }
+        return window.containsPopupCardClick(event)
     }
 
     /// `window` is the panel or a window parented under it.
@@ -184,20 +196,27 @@ public final class NativePopupHost {
         let opening = !panel.isVisible || isClosing
         isClosing = false
         self.anchor = anchor
-        panel.setFrame(PopupStyle.standard.windowFrame(forCard: frame), display: true)
-        if panel.parent !== window {
-            panel.parent?.removeChildWindow(panel)
-            window.addChildWindow(panel, ordered: .above)
-        }
-        panel.level = window.level
-        // Opens like every native popup (no flash); a popup already open stays put.
+        panel.ignoresMouseEvents = false
         if opening, !panel.isVisible { panel.alphaValue = 0 }
+        let reparenting = panel.parent !== window
+        if reparenting { panel.parent?.removeChildWindow(panel) }
+        let activeLookChanged = panel.prepareInheritedActiveLook(for: window)
+        panel.setFrame(PopupStyle.standard.windowFrame(forCard: frame), display: false)
+        if reparenting { window.addChildWindow(panel, ordered: .above) }
+        panel.level = window.level
+        panel.contentView?.layoutSubtreeIfNeeded()
+        if !(makeKey && panel.canBecomeKey), opening || activeLookChanged {
+            panel.refreshInheritedActiveLook()
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+        panel.displayIfNeeded()
         if makeKey { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
         if opening {
             let pivot = panel.popupPivot(toward: anchor)
             panel.openPopup(pivot: pivot)
         }
         watch(dismissalWindow ?? window)
+        shadowBandRouter.start(panel: panel, ownerWindow: dismissalWindow ?? window)
         if opening, followsOpeningPress { followHeldPress(buttons: NSEvent.pressedMouseButtons) }
         return (frame, side)
     }
@@ -230,7 +249,7 @@ public final class NativePopupHost {
         stopFollowingPress()
         // A release on a submenu's panel (a child window, following the same press) is the
         // submenu's: the popup stays for it.
-        let onChild = panel.childWindows?.contains { $0.isVisible && $0.frame.contains(point) } ?? false
+        let onChild = panel.childWindows?.contains { $0.isVisible && $0.popupCardFrame.contains(point) } ?? false
         if press.released(at: point, time: time) == .closes, !onChild { dismiss() }
     }
 
@@ -243,11 +262,16 @@ public final class NativePopupHost {
     /// Closes the popup (fading toward its anchor) without calling ``onDismiss``.
     public func hide() {
         unwatch()
-        guard panel.isVisible, !isClosing else { return }
+        guard panel.isVisible, !isClosing else {
+            if closesPanelWhenHidden, !isClosing { closePanelNow() }
+            return
+        }
         generation += 1
         isClosing = true
+        panel.ignoresMouseEvents = true
         let closing = generation
         let panel = panel
+        let closesPanel = closesPanelWhenHidden
         // A closing popup gives the keys back at once: typing during the fade goes to the window.
         if panel.isKeyWindow {
             panel.makeFirstResponder(nil)
@@ -261,6 +285,7 @@ public final class NativePopupHost {
             panel.orderOut(nil)
             panel.resetPopupScale()
             self?.isClosing = false
+            if closesPanel { panel.close() }
         }
     }
 
@@ -268,6 +293,10 @@ public final class NativePopupHost {
     /// the panel out, so it would stay in the app's window list. A later ``show`` opens it again.
     public func closePanel() {
         hide()
+        closePanelNow()
+    }
+
+    private func closePanelNow() {
         panel.parent?.removeChildWindow(panel)
         panel.close()
     }
@@ -304,7 +333,10 @@ public final class NativePopupHost {
         }
         self.menus = menus
         let clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            guard let self, !self.contains(event.window), !self.hasOpenChild, !self.keepsOpen(event) else { return event }
+            guard let self else { return event }
+            if self.shadowBandRouter.takeCardClickFromBelow(event) { return nil }
+            let effective = event.retargetedPastPopupShadowBand() ?? event
+            guard !self.containsCardClick(effective), !self.hasOpenChild, !self.keepsOpen(effective) else { return event }
             self.dismiss()
             return event
         }
@@ -322,6 +354,7 @@ public final class NativePopupHost {
     }
 
     private func unwatch() {
+        shadowBandRouter.stop()
         stopFollowingPress()
         observers.forEach(center.removeObserver)
         observers = []
@@ -335,7 +368,7 @@ public final class NativePopupHost {
 /// A popup panel that takes the keyboard (a text field, a picker): a ``NativePopupHost`` closes it
 /// when it loses the keys, or, shown without them (the app was not active), when another window
 /// of the app takes them (``ActiveAppKeyPanel``).
-open class NativePopupPanel: ActiveAppKeyPanel {
+open class NativePopupPanel: ActiveAppKeyPanel, FullScreenFollowingChild {
     /// Set by the host: the panel lost the keys (false), or, shown without them, another window of
     /// the app took them (true).
     var onLostKeys: ((_ elsewhere: Bool) -> Void)?

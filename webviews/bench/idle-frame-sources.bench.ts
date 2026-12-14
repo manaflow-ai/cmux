@@ -113,7 +113,7 @@ try {
   const cdp = await cpuSession(page, true);
   const tracing = await browser.newBrowserCDPSession();
   await page.goto(`http://127.0.0.1:${statics.port}/`);
-  await page.waitForSelector(".acpmux-chief-dock-mascot img");
+  await page.waitForSelector(".acpmux-chief-dock-rail");
   // fixed-wait: the dock's greeting and the page's first load are not rest.
   await page.waitForTimeout(SETTLE_MS);
   await settledAt(page);

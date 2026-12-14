@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import Foundation
 
 /// A subagent transcript's footer: what the subagent is doing or how it ended, or, while it runs
@@ -22,5 +23,15 @@ struct SubagentFooter: Equatable, Sendable {
         state = agent.state
         action = agent.action
         self.offline = offline
+    }
+
+    /// The footer as the transcript draws it: "Mac offline" waits out the chat's
+    /// ``QuietStatusGate`` (the shared 10 s connectionQuiet bound), so a blip on a phone
+    /// network keeps the subagent's own line, as the chat's status line does.
+    @MainActor
+    init(_ agent: AgentSubagent, offline: Bool, quietStatus: QuietStatusGate) {
+        // Read the main-actor gate here, not inside `&&`'s nonisolated autoclosure.
+        let shown = quietStatus.isShown
+        self.init(agent, offline: offline && shown)
     }
 }

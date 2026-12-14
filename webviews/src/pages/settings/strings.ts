@@ -68,6 +68,11 @@ export function locale(): string {
   return currentLocale;
 }
 
+/** The strings table `t` reads now: a new object after each locale change or catalog install. */
+export function stringsTable(): object {
+  return current;
+}
+
 /** A page string by key; `%@` placeholders take `args` in order. */
 export function t(key: string, ...args: Array<string | number>): string {
   let text = current[key] ?? catalogNow().en?.[key] ?? key;

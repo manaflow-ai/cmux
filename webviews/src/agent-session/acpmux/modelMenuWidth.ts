@@ -79,9 +79,11 @@ function measuredName(list: HTMLElement | null | undefined): HTMLElement | null 
 
 /// The room a models column takes around a row's name, in px: the column's and the row's padding, and every mark
 /// that stands in the row's flow (a check at least its 14 px box, so an empty check keeps the chosen row's room)
-/// with the gaps before them. Read from the row, not from the name's width, since a look may keep the name at its
-/// own width (the inline check).
-function roomAround(name: HTMLElement, listWidth: number): number {
+/// with the gaps before them. Row notes (`.acpmux-cols-tag`) fill whatever width the name leaves (`flex: 1 1 0`)
+/// and truncate with an ellipsis, so they are never counted as fixed chrome when every row on the open tab is
+/// tagged (otherwise opening on the cmux tab adds the tag's stretched width to the menu). Read from the row, not
+/// from the name's width, since a look may keep the name at its own width (the inline check).
+export function roomAround(name: HTMLElement, listWidth: number): number {
   const row = name.closest<HTMLElement>(".acpmux-cols-row") ?? name;
   const view = row.ownerDocument.defaultView;
   const style = view?.getComputedStyle(row);
@@ -91,6 +93,7 @@ function roomAround(name: HTMLElement, listWidth: number): number {
   let marks = 0;
   for (const child of row.children) {
     if (child === name || child.contains(name)) continue;
+    if (child.classList.contains("acpmux-cols-tag")) continue;
     const childStyle = view.getComputedStyle(child);
     if (childStyle.position === "absolute" || childStyle.display === "none") continue;
     const width = child.getBoundingClientRect().width;

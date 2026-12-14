@@ -22,15 +22,25 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()(
   HttpApiSchema.annotations({ status: 403 }),
 ) {}
 
+/** Machine-readable reasons a 404 can carry; most carry none. */
+export const NotFoundCode = Schema.Literal("import.upstream_vm_not_found").annotations({
+  description: "import.upstream_vm_not_found: the provider account this service uses has no such VM (a classic VM in a different provider account shows up this way).",
+});
+
 export class NotFound extends Schema.TaggedError<NotFound>()(
   "NotFound",
-  { message: Schema.String, ...CreationRecovery },
+  { message: Schema.String, code: Schema.optional(NotFoundCode), ...CreationRecovery },
   HttpApiSchema.annotations({ status: 404 }),
 ) {}
 
 export class ServiceUnavailable extends Schema.TaggedError<ServiceUnavailable>()(
   "ServiceUnavailable",
-  { message: Schema.String, ...CreationRecovery },
+  {
+    message: Schema.String,
+    ...CreationRecovery,
+    retryAfterMs: Schema.optional(Schema.NonNegativeInt).annotations({ description: "Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried." }),
+    queueAhead: Schema.optional(Schema.NonNegativeInt).annotations({ description: "With retryAfterMs: how many creates are ahead of this one in that queue." }),
+  },
   HttpApiSchema.annotations({ status: 503 }),
 ) {}
 

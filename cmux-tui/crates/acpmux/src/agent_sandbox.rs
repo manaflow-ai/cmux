@@ -158,6 +158,6 @@ pub fn codex_args(
     launch
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "agent_sandbox_tests.rs"]
 mod tests;

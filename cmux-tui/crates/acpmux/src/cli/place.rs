@@ -83,6 +83,26 @@ pub fn here_is_interactive() -> bool {
     )
 }
 
+/// The agent a placement is for (`resolve`): `new`'s `-m` spec and `--preset`.
+#[derive(Clone, Copy, Default)]
+pub struct Agent<'a> {
+    pub model: Option<&'a str>,
+    pub preset: Option<&'a str>,
+}
+
+impl Agent<'_> {
+    /// `params` with `model` and `preset` as given, which the daemon reads the harness from
+    /// (`server/place.rs` `placed_harness`).
+    fn add_to(self, params: &mut Value) {
+        if let Some(m) = self.model.filter(|m| !m.is_empty()) {
+            params.set("model", json!(m));
+        }
+        if let Some(p) = self.preset.filter(|p| !p.is_empty()) {
+            params.set("preset", json!(p));
+        }
+    }
+}
+
 /// The host `new --host auto` creates on: the one already running a session
 /// of that name, else the daemon's pick. `None` is this machine. A running
 /// session is used only with `--reuse`, as for `new -n`; without it this
@@ -94,8 +114,9 @@ pub fn here_is_interactive() -> bool {
 /// only warn, unless the registry holds this machine. An explicit Auto choice also falls back
 /// here so admission can wait for a provider-created machine.
 /// `skip`: the machines whose remote chain refused this start already (`try_next`), which the
-/// pick leaves out for the rest of it. `harness` (`--model`'s harness; the daemon's default when
-/// `None`): the pick leaves out the hosts that cannot sign it in (`placement::signed_in`).
+/// pick leaves out for the rest of it. `agent`: the `-m` spec (`HARNESS/MODEL`) and `--preset`
+/// of the lane being placed, so the pick leaves out the machines whose sign-in for its harness
+/// is broken (`placement::sign_in`); with neither, the daemon's default harness.
 pub async fn resolve(
     client: &Client,
     work: &str,
@@ -104,8 +125,8 @@ pub async fn resolve(
     off_interactive: bool,
     here_if_none: bool,
     skip: &[String],
-    harness: Option<&str>,
     auto_requested: bool,
+    agent: Agent<'_>,
 ) -> Result<Option<String>> {
     if let Some(name) = name {
         let list = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
@@ -129,9 +150,7 @@ pub async fn resolve(
     if !skip.is_empty() {
         params.set("skip", json!(skip));
     }
-    if let Some(harness) = harness {
-        params.set("harness", json!(harness));
-    }
+    agent.add_to(&mut params);
     let v = client.request("_acpmux/place", params).await?;
     let (Some(pick), Some(placed)) =
         (v.get("pick").and_then(Value::as_str), crate::placement::placed(&v))
@@ -146,6 +165,40 @@ pub async fn resolve(
     };
     eprintln!("{placed}");
     Ok((v.get("local").and_then(Value::as_bool) != Some(true)).then(|| pick.to_owned()))
+}
+
+/// A command-line `new --machine HOST` (`Target::Host`) on a machine reserved for someone
+/// (`placement::reserved`: acpmux's reservations file, `placement/reservation_ledger.rs`)
+/// stops before anything starts there, naming the holder and the host the pick would use
+/// instead (`reserved_refusal`). `reserved_ok` (`--reserved-ok`): the holder said yes, so it
+/// starts. Before, a named host skipped every reservation (2026-12-13).
+pub async fn refuse_reserved(client: &Client, host: &str, reserved_ok: bool) -> Result<()> {
+    if reserved_ok || host.eq_ignore_ascii_case("local") {
+        return Ok(());
+    }
+    let registry = crate::placement::load_registry();
+    let Some(why) = crate::placement::reserved(registry.as_ref(), host) else {
+        return Ok(());
+    };
+    let next = client
+        .request("_acpmux/place", json!({"work": "agent", "skip": [host]}))
+        .await
+        .ok()
+        .and_then(|v| v.get("pick").and_then(Value::as_str).map(str::to_owned));
+    bail!("{}", reserved_refusal(host, &why, next.as_deref()))
+}
+
+/// What `new --machine HOST` on a reserved HOST fails with (`refuse_reserved`): who holds it,
+/// until when, and the next host.
+pub fn reserved_refusal(host: &str, why: &str, next: Option<&str>) -> String {
+    let next = match next {
+        Some(next) => format!("the next host is {next} (`acpmux new --machine {next}`)"),
+        None => "no other host has room now (`acpmux machine pick` says why)".to_owned(),
+    };
+    format!(
+        "not started: {host} is {why}, so new work is not started there; {next}. \
+         Pass --reserved-ok only once the holder has said yes"
+    )
 }
 
 /// The most machines one automatic `new` starts on before it gives up: the pick, then the next
@@ -283,6 +336,6 @@ pub fn lines(v: &Value) -> Vec<String> {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "place_tests.rs"]
 mod tests;

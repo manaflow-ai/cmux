@@ -191,8 +191,8 @@ pub fn wanted(
 fn filling(cwd: &Path) -> bool {
     #[cfg(unix)]
     {
-        use cmux_git::sync_barrier::{Probe, probe};
-        matches!(probe(cwd), Ok(Probe::HeadReady | Probe::Syncing))
+        use cmux_git::sync_barrier::{BarrierState, observe};
+        matches!(observe(cwd), Ok(BarrierState::HeadReady | BarrierState::Syncing))
     }
     #[cfg(not(unix))]
     {
@@ -247,6 +247,6 @@ fn resolve(program: &str, cwd: &Path, env: &[(String, Option<String>)]) -> Optio
     crate::config::which_in(&path, program).map(PathBuf::from)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "codex_repo_gate_tests.rs"]
 mod tests;

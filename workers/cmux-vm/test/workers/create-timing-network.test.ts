@@ -358,17 +358,20 @@ describe("the vm_create and vm_start lines", () => {
     try {
       const lines = await linesOf("vm_create", async () => {
         await create(key, {}, "unanswered");
-        await create(key, {}, "deadline", { "x-cmux-create-deadline": String(Date.now() + 120_000) });
+        await create(key, {}, "deadline", { "x-cmux-create-deadline": String(Date.now() + 180_000) });
       });
       // The VM exists upstream (the fake makes it at once), so each cut create's exact-slug read adopts it.
       const polls = lines.map((line) => Number(record(line["send"])["polls"]));
       expect(lines.map((line) => line["createCut"])).toEqual([true, true]);
       expect(lines.map((line) => record(line["send"])["lastPollStatus"])).toEqual([202, 202]);
-      // 150 s of 10 s polls, and 120 s - 30 s = 90 s of them: never the old 45 s (4 polls).
-      expect(polls[0]).toBeGreaterThanOrEqual(13);
-      expect(polls[0]).toBeLessThanOrEqual(15);
-      expect(polls[1]).toBeGreaterThanOrEqual(8);
-      expect(polls[1]).toBeLessThanOrEqual(9);
+      // The answer wait's 10 s polls (225 s: 21 to 23), and 180 s less the margin (75 s) = 105 s of them: never the slot's 45 s (4 or 5 polls).
+      // The deadline is 180 s so that the margin leaves more than that 45 s floor; at 120 s the two are equal.
+      const deadlinePolls = (180_000 - CREATE_DEADLINE_MARGIN_MS) / 10_000;
+      expect(deadlinePolls).toBeGreaterThan(PROVIDER_CREATE_BUDGET_MS / 10_000 + 2);
+      expect(polls[0]).toBeGreaterThanOrEqual(Math.floor(PROVIDER_CREATE_ANSWER_WAIT_MS / 10_000) - 1);
+      expect(polls[0]).toBeLessThanOrEqual(Math.ceil(PROVIDER_CREATE_ANSWER_WAIT_MS / 10_000));
+      expect(polls[1]).toBeGreaterThanOrEqual(Math.floor(deadlinePolls) - 1);
+      expect(polls[1]).toBeLessThanOrEqual(Math.ceil(deadlinePolls));
     } finally {
       vi.restoreAllMocks();
     }
@@ -381,6 +384,8 @@ describe("the vm_create and vm_start lines", () => {
     expect(createAnswerBy(at, at + 120_000)).toBe(at + 120_000 - CREATE_DEADLINE_MARGIN_MS);
     expect(createAnswerBy(at, at + 10_000)).toBe(at + PROVIDER_CREATE_BUDGET_MS);
     expect(createAnswerBy(at, Number.NaN)).toBe(at + PROVIDER_CREATE_ANSWER_WAIT_MS);
+    // Production 2026-12-01: one accepted create existed only 198 s after its send; a caller's 300 s create polls past it.
+    expect(createAnswerBy(at, at + 300_000) - at).toBeGreaterThan(198_000);
   });
 
   it("logs nothing for a create refused before it reached the provider", async () => {
@@ -429,7 +434,11 @@ describe("the vm_create and vm_start lines", () => {
     });
     expect(lines).toHaveLength(1);
     expect(Number(lines[0]!["admitMs"])).toBeGreaterThanOrEqual(35);
-    expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["startMs"]));
+    // The slot is asked for beside the ownership read (withStartSlot), before startMs's clock starts, so the wait sits
+    // inside totalMs, not startMs: run 48234338008 logged admitMs 42 with startMs 41.
+    expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["totalMs"]));
+    // The queue the slot came from: in flight, queued ahead, and the queue's own wait.
+    expect(lines[0]).toMatchObject({ admitInFlight: 1, admitQueued: 0, admitQueueMs: 40 });
   });
 
   it("names no slot wait where the environment has no provider queue", async () => {
@@ -440,6 +449,7 @@ describe("the vm_create and vm_start lines", () => {
     });
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toHaveProperty("admitMs");
+    expect(lines[0]).not.toHaveProperty("admitQueued");
   });
 
   it("logs a start the provider refused, and nothing for a VM the caller does not own", async () => {

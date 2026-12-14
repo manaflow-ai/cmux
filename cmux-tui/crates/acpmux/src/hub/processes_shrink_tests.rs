@@ -139,7 +139,7 @@ fn a_shrunk_table_keeps_no_room_for_the_rows_it_dropped() {
 /// A chat whose log holds `shells` background shells, each started then ended, with a harness
 /// exit between some: the records `fold_processes` folds.
 async fn logged_chat(shells: usize) -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -229,4 +229,20 @@ async fn a_fold_shrunk_as_it_reads_is_the_whole_fold_shrunk() {
     assert_eq!(shrunk.rows, whole.rows);
     assert_eq!(shrunk.dropped.count, whole.dropped.count);
     hub.shutdown_all().await;
+}
+
+/// A table shrunk after each row, as the live one is, never grows its rows' Vec past
+/// `SHRINK_AT` slots plus its running rows: one push past it doubled the Vec to `2 * SHRINK_AT`
+/// just before the shrink cut it back, the 1 GB chat's 1.87 MB peak.
+#[test]
+fn shrinking_after_each_row_never_doubles_past_shrink_at() {
+    let mut table = ProcessTable { loaded: true, ..ProcessTable::default() };
+    let mut most = 0;
+    for index in 0..(5 * SHRINK_AT) {
+        table.upsert(row(index, Some(index as u64)));
+        table.shrink(false);
+        most = most.max(table.processes.capacity());
+    }
+    assert!(!table.dropped.is_empty(), "it shrank");
+    assert!(most <= SHRINK_AT, "{most} slots");
 }

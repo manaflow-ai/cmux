@@ -183,21 +183,28 @@ pub fn settle(home: &Path, to: &str, rows: &[Row]) -> Option<Value> {
     let body = serde_json::to_vec_pretty(&record).unwrap_or_default();
     match crate::home_fs::write_durable(path_in(home), body) {
         Ok(()) => {
-            let _ = std::fs::remove_file(&pending_path);
+            let _ = crate::home_fs::remove_file(&pending_path);
         }
         Err(e) => tracing::warn!("recording the turns the restart kept: {e}"),
     }
     let lost = last.get("turnsLost").and_then(Value::as_u64).unwrap_or(0);
     let handed = last.get("turnsHandedOver").and_then(Value::as_u64).unwrap_or(0);
     let names = last.get("lost").map(Value::to_string).unwrap_or_default();
+    // Past the named sessions nothing was checked: "kept every turn" is said only of a restart
+    // whose every turn was checked (tools reading this line count such a restart as cutting none).
+    let unchecked = last.get("turnsUnchecked").and_then(Value::as_u64).unwrap_or(0);
     if lost > 0 {
         tracing::warn!("the restart before this start cut {lost} turn(s): {names}");
+    } else if unchecked > 0 {
+        tracing::warn!(
+            "the restart before this start kept the {handed} turn(s) it checked; {unchecked} more were not checked"
+        );
     } else {
         tracing::info!("the restart before this start kept every turn ({handed} handed over)");
     }
     Some(last)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_turns_tests.rs"]
 mod update_turns_tests;

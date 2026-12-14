@@ -9,7 +9,6 @@ fn chip(workspace: Option<&str>) -> WallChip {
         session: "s-1".into(),
         workspace: workspace.map(str::to_owned),
         profile: "personal".into(),
-        ..Default::default()
     }
 }
 

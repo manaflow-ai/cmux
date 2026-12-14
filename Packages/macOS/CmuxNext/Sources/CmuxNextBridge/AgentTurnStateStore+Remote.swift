@@ -36,7 +36,8 @@ extension AgentTurnStateStore {
     nonisolated static let remoteIndicators: Set<String> = ["input", "working", "failed", "lost", "done"]
 
     /// The summary fields a remote chat's names are read from; any other is dropped.
-    static let remoteFields = ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"]
+    static let remoteFields = ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName",
+                               "cwd", "gitBranch"]
     /// The most characters a field is read at, before parsing, and a kept name at.
     nonisolated static let remoteFieldLimit = 4096, remoteNameLimit = 200
     /// The most former names kept (acpmux keeps a few; the newest are the ones a workspace name matches).
@@ -180,6 +181,10 @@ extension AgentTurnStateStore {
         if record.title != title { record.title = title }
         if record.generatedTitle != generatedTitle { record.generatedTitle = generatedTitle }
         if record.sessionName != sessionName { record.sessionName = sessionName }
+        // Where it runs, as plain text like its names: its row's Folder and Git branch elements.
+        let folder = Self.plainName(summary["cwd"] as? String), branch = Self.plainName(summary["gitBranch"] as? String)
+        if record.remoteFolder != folder { record.remoteFolder = folder }
+        if record.remoteBranch != branch { record.remoteBranch = branch }
         if record.identity != identity {
             record.identity = identity
             record.iconArt = nil
@@ -204,6 +209,8 @@ extension AgentTurnStateStore {
             record?.generatedTitle = nil
             record?.sessionName = nil
             record?.identity = nil
+            record?.remoteFolder = nil
+            record?.remoteBranch = nil
             record?.state = nil
             record?.remoteWires = []
         }
@@ -212,14 +219,14 @@ extension AgentTurnStateStore {
     /// Whether the names `ref` reads are another machine's (``noteRemote(_:host:machine:)``), not this Mac's own chat's.
     /// Those never pick a name the person's own act keeps (Name from Activity) nor keep a name they gave a workspace.
     public func namesAreRemote(_ ref: AgentSessionRef) -> Bool {
-        guard let session = ref.session, ref.host != localHost, !mirroredHosts.contains(ref.host) else { return false }
+        guard let session = ref.session, !feeds(ref.host) else { return false }
         return remoteSessions[Self.remoteKey(host: ref.host, session: session)] != nil
     }
 
     /// The noted names of the chat `ref` shows when it runs on another machine; nil for this Mac's chats and
     /// before its page noted any, after observing that chat's own signal so the reader reads again once noted.
     func remote(_ ref: AgentSessionRef) -> Session? {
-        guard let session = ref.session, ref.host != localHost, !mirroredHosts.contains(ref.host) else { return nil }
+        guard let session = ref.session, !feeds(ref.host) else { return nil }
         let key = Self.remoteKey(host: ref.host, session: session)
         if let record = remoteSessions[key] { return record }
         let signal = awaited[key] ?? {

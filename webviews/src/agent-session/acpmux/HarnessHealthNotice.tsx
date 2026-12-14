@@ -1,11 +1,19 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { loginTerminal } from "./loginTerminal";
+import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CloudSignIn } from "./conversation/CloudSignIn";
 import { ErrorDetails } from "./conversation/ErrorDetails";
 import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { useT } from "./i18n";
 import { useNoticeTurn } from "./noticeSlotModel";
-import { type HarnessHealth, needsLogin, skip, type UpdateOffer, skipped } from "./harnessHealthNoticeModel";
+import {
+  type HarnessHealth,
+  needsLogin,
+  skip,
+  type UpdateOffer,
+  skipped,
+  updatedVersion,
+} from "./harnessHealthNoticeModel";
 
 type Open = (params: { kind: "terminal"; text: string; cwd?: string; run: true }) => void;
 /// The host's calls (`callNative`): `harness.update {id}` -> `{ok, version?, error?}` (it waits for
@@ -36,7 +44,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message.trim
 /// `localAgentLogin`), Log In is the sign-in card instead: the page beside the chat and the code in
 /// the card, no terminal tab (logins done right; Leo, 2026-11-22: "this is simply logins, done
 /// righr."). Without it the login runs in the terminal tab as before.
-export function HarnessHealthNotice({
+function HarnessHealthNoticeView({
   health,
   harness,
   name,
@@ -132,7 +140,6 @@ export function HarnessHealthNotice({
   if (!(kind || state) || !key || key === dismissed) return null;
   const run = (text: string) => open({ kind: "terminal", text, ...(cwd ? { cwd } : {}), run: true });
   const id = health.id;
-  const latest = health.latest ?? "";
   // The updater's own words are Details; none is no Details, never a stand-in sentence there.
   const failed = (error: string) => setProgress({ key, phase: "failed", error });
   // `reply`: an update the model menus' Update all already asked of the host, for this agent.
@@ -141,11 +148,12 @@ export function HarnessHealthNotice({
     (reply ?? native("harness.update", { id })).then(
       (value) => {
         const reply = record(value);
-        if (reply.ok === true)
+        const version = updatedVersion(reply, offerVersion);
+        if (version)
           setProgress({
             key,
             phase: "updated",
-            version: typeof reply.version === "string" && reply.version ? reply.version : latest,
+            version,
           });
         else failed(typeof reply.error === "string" ? reply.error.trim() : "");
       },
@@ -177,7 +185,7 @@ export function HarnessHealthNotice({
   actions.current = {
     start: startUpdate,
     skip: () => {
-      skip(id, latest);
+      skip(id, offerLatest);
       setDismissed(key);
     },
   };
@@ -198,7 +206,7 @@ export function HarnessHealthNotice({
     buttons = signIn ? (
       <CloudSignIn signIn={signIn} rowId={undefined} prompt={undefined} />
     ) : (
-      <button type="button" data-notice-action="login" onClick={() => run(signedOut!)}>
+      <button type="button" data-notice-action="login" onClick={() => open(loginTerminal(signedOut!, cwd))}>
         {t("auth.fix.signInTo", { name })}
       </button>
     );
@@ -267,3 +275,7 @@ export function HarnessHealthNotice({
     </output>
   );
 }
+
+/// Drawn again only when its props change: the pane renders on every streamed token and hands it
+/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
+export const HarnessHealthNotice = memo(HarnessHealthNoticeView);

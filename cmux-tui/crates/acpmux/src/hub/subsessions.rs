@@ -589,6 +589,8 @@ impl Hub {
                 // Set by the server only where the caller may force (`server/requests.rs`).
                 can_force: req.force_admit,
                 person: false,
+                // A Chief's child is no Chief session: the saturated hold applies to it.
+                chief: false,
                 who: &who,
                 local: req.local,
                 peers: req.local,
@@ -851,11 +853,10 @@ impl Hub {
             provenance.set("fromShortName", json!(link.short_name));
         }
         let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
-        // An agent a remote device drove (its turn, or its last one, is a Web
-        // turn) prompts under the remote floor, and so does a prompt to a
-        // session whose last turn was one: a family prompt never runs, or
-        // lets the receiver run, below the floor (`remote_floor.rs`).
-        let web = Self::web_turn(from) || Self::web_turn(to);
+        // An agent a remote device drove (its turn, or its last one, is a Web turn) prompts under
+        // the remote floor, and so does a prompt to a session whose last turn was one: a family
+        // prompt never runs, or lets the receiver run, below the floor (`Hub::family_control`).
+        let (control, device) = self.family_control(from, to);
         // A family message waits behind a review box's review, never stops it (`inbox.rs`).
         let stop = self.interrupt_once_queued(to, interrupt && !super::inbox::review_box(to));
         let on_accepted: Option<Box<dyn FnOnce(Value) + Send>> = Some(Box::new(move |v| {
@@ -866,7 +867,8 @@ impl Hub {
             let _ = tx.send(v);
         }));
         let opts = PromptOptions {
-            control: if web { Control::Web } else { Control::Local },
+            control,
+            full_access_device: device,
             prompt_id: Some(prompt_id.unwrap_or_else(|| format!("sub-{}", uuid::Uuid::now_v7()))),
             on_accepted: match &saved {
                 Some(saved) => saved.watch(on_accepted),
@@ -1330,6 +1332,6 @@ fn text_block(text: &str) -> Vec<Value> {
     vec![json!({"type": "text", "text": text})]
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "subsessions_reply_tests.rs"]
 mod reply_tests;

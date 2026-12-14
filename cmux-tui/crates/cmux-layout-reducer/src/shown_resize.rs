@@ -43,20 +43,43 @@ pub struct Bounds {
     pub upper: f64,
 }
 
-/// The pixel width of a strip column of share `fraction` (`ColumnStripGeometry.pixelWidth`).
+/// The pixel width of a strip column of share `fraction` (`ColumnStripGeometry.pixelWidth`), on a strip with the same
+/// gap at its ends as between its columns.
 #[must_use]
 pub fn pixel_width(fraction: f64, viewport_width: f64, gap: f64) -> f64 {
-    swift_max(1.0, (viewport_width - gap) * fraction - gap)
+    share_width(fraction, viewport_width - gap, gap)
 }
 
-/// The share whose column is `width` points wide, kept in [`WIDTH_RANGE`] (`ColumnStripGeometry.fraction`).
+/// The share whose column is `width` points wide, kept in [`WIDTH_RANGE`] (`ColumnStripGeometry.fraction`), on a strip
+/// with the same gap at its ends as between its columns.
 #[must_use]
 pub fn fraction(width: f64, viewport_width: f64, gap: f64) -> f64 {
-    let denominator = viewport_width - gap;
-    if denominator <= 0.0 {
+    share_of(width, viewport_width - gap, gap)
+}
+
+/// What one whole share of a strip stands for, in points (`ColumnStripGeometry.pixelWidth`): the strip and one gap,
+/// less the gap at each of its two ends. With `gap` at the ends too it is `viewport_width - gap`, to the bit, as
+/// [`pixel_width`] and [`fraction`] count it; under the Shell style the ends have none (`LayoutStyle.stripOuterGap`)
+/// and it is `viewport_width + gap`.
+#[must_use]
+pub fn share_unit(viewport_width: f64, gap: f64, outer_gap: f64) -> f64 {
+    viewport_width - gap + 2.0 * (gap - outer_gap)
+}
+
+/// The pixel width of a column of `share` on a strip whose whole share stands for `unit` points ([`share_unit`]).
+#[must_use]
+pub fn share_width(share: f64, unit: f64, gap: f64) -> f64 {
+    swift_max(1.0, unit * share - gap)
+}
+
+/// The share whose column is `width` points wide on such a strip, kept in [`WIDTH_RANGE`]; [`DEFAULT_WIDTH`] on a
+/// strip with no room for a share.
+#[must_use]
+pub fn share_of(width: f64, unit: f64, gap: f64) -> f64 {
+    if unit <= 0.0 {
         return DEFAULT_WIDTH;
     }
-    let value = (width + gap) / denominator;
+    let value = (width + gap) / unit;
     swift_min(swift_max(value, WIDTH_RANGE.0), WIDTH_RANGE.1)
 }
 
@@ -155,7 +178,11 @@ where
 pub struct TradeInput {
     pub is_columns: bool,
     pub strip_width: f64,
+    /// The gap between two columns.
     pub gap: f64,
+    /// The gap at each end of the strip (`LayoutStyle.stripOuterGap`): `gap` again, or none under the Shell style,
+    /// where the window's own frame is the strip's margin.
+    pub outer_gap: f64,
     /// Device pixels per point.
     pub scale: f64,
     /// The press, a share of the strip; right is positive.
@@ -194,7 +221,9 @@ pub struct TradeCandidates {
 #[must_use]
 pub fn trade(input: &TradeInput) -> Option<TradeCandidates> {
     let (strip, gap, scale, delta) = (input.strip_width, input.gap, input.scale, input.delta);
-    let unit = strip - gap;
+    // The unit the strip places a share by (`ColumnStripGeometry.frames`). A trade worked out with another one offers
+    // widths that place the divider off its step, and the app's check of them refuses the press.
+    let unit = share_unit(strip, gap, input.outer_gap);
     // `delta != 0` is true for NaN, as in Swift.
     let moves = delta.is_nan() || delta < 0.0 || delta > 0.0;
     let has_unit = unit > 0.0;
@@ -202,8 +231,8 @@ pub fn trade(input: &TradeInput) -> Option<TradeCandidates> {
         return None;
     }
     let pixel = if scale > 0.0 { scale } else { 1.0 };
-    let widest = swift_max(1.0, strip - gap * 2.0);
-    let ideal = |share: f64| pixel_width(share, strip, gap);
+    let widest = swift_max(1.0, strip - input.outer_gap * 2.0);
+    let ideal = |share: f64| share_width(share, unit, gap);
     let floor = |minimum: f64| {
         swift_max(
             ceil_to_pixel(swift_min(minimum, widest), scale),
@@ -232,7 +261,7 @@ pub fn trade(input: &TradeInput) -> Option<TradeCandidates> {
         (input.left_width + move_points, input.right_width - move_points);
     let (left_ideal, right_ideal) = (ideal(input.left_fraction), ideal(input.right_fraction));
     let shift = (left_shown - left_ideal + right_ideal - right_shown) / 2.0;
-    let kept = |width: f64| f64::from(fraction(width, strip, gap) as f32);
+    let kept = |width: f64| f64::from(share_of(width, unit, gap) as f32);
     Some(TradeCandidates {
         move_points,
         first: (kept(left_ideal + shift), kept(right_ideal - shift)),

@@ -10,6 +10,9 @@ const REPLY = [
   "- Relay deploy (cmux#54): live on the canary ring.",
   "- Quota guard: cmux#37758; notes in acme/notes#1234.",
   "- Upstream fix: acme/widgets#9.",
+  // A repository named before the number is that repository's, never the folder's (Leo 2026-12-05:
+  // "wrong repo attribution"); a name no repository here has stays text.
+  "- Workspace: acme/dev-notes #19225 linked; dev-notes #19226 stays text here.",
   "",
   "Still text: `cmux#1` in code, C#, F#7, color #123456 and issue #1 of 3.",
 ].join("\n");

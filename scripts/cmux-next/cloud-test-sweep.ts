@@ -3,6 +3,7 @@
  * The staging agent test account's leftover sweep: delete its machines that have sat paused or idle for a day.
  *
  *   bun scripts/cmux-next/cloud-test-sweep.ts --backend staging [--min-age-hours 24] [--dry-run] [--out DIR]
+ *   bun scripts/cmux-next/cloud-test-sweep.ts --backend prod --production-probe-account [--min-age-hours 6] ...
  *
  * Every Cloud check that signs in as the staging agent test account (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD:
  * cloud-harness-matrix.yml, cloud-claude-matrix.yml, the count probe, start benches, hand runs with --keep) shares its
@@ -17,7 +18,8 @@
  * created_at, a running machine with recent or unknown activity, and a deleting or deleted row are kept. It sweeps
  * the account's personal scope and every team user.teams.list returns; on a shared team, only machines whose `creator` is
  * the test account itself (another member's machine is never touched, and a shared team is skipped when the account's
- * own user id is unknown). Production is refused.
+ * own user id is unknown). Production is refused, except the production probe account with --production-probe-account
+ * (productionAllowed).
  *
  * It also takes the journey-owned leftovers younger than the window, by the journey's own sweep rule
  * (staleJourneyMachines: a name only a run that deletes its machine gives, past that run's bound, in any state), with
@@ -43,6 +45,8 @@ export const MAX_DELETES = 400;
 /** Statuses that hold the cap without running: deleted at age alone. */
 export const IDLE_STATUSES = new Set(["paused", "stopped", "failed", "error", "suspended", "hibernated"]);
 export const RUNNING_STATUSES = new Set(["running", "starting", "provisioning", "creating", "resuming"]);
+/** A Cloud v2 chat machine's workspace prefix (cmux-cloud-v2 WORKSPACE_PREFIX "cv2-" and its machine id m_*). */
+export const V2_CHAT_WORKSPACE = "cv2-m_";
 
 export interface SweepPick { id: string; name: string; status: string; created: string; last_active: string | null; why: string }
 
@@ -68,6 +72,10 @@ export function stalePicks(rows: any[], nowMs: number, minAgeMs: number, creator
     let why: string | null = null;
     if (IDLE_STATUSES.has(status)) why = `${status}, created ${Math.floor((nowMs - r.created_at) / 3_600_000)} h ago`;
     else if (RUNNING_STATUSES.has(status) && last !== null && nowMs - last > minAgeMs) why = `${status} with no activity for ${Math.floor((nowMs - last) / 3_600_000)} h`;
+    // A Cloud v2 chat machine (workspace cv2-m_*) on this tests-only account: no check's chat lives past the window, and
+    // whatever keeps waking a left one (2026-12-14: 13 of the probe account's 20, woken every few minutes) holds its
+    // last_active fresh, so the idle rule above never takes it. Age alone decides, as for a paused row.
+    else if (RUNNING_STATUSES.has(status) && String(r.workspace ?? "").startsWith(V2_CHAT_WORKSPACE)) why = `Cloud v2 chat machine ${status}, created ${Math.floor((nowMs - r.created_at) / 3_600_000)} h ago`;
     if (!why) continue;
     out.push({ id, name: String(r.name ?? ""), status, created: iso(r.created_at)!, last_active: iso(last), why });
   }
@@ -234,13 +242,31 @@ export async function deleteMachine(send: () => Promise<Answer>, recheck: () => 
   if (status === null || status === "deleting" || status === "deleted") return { ok: true, error: null };
   return { ok: false, error: `${error} (still ${status || "?"})` };
 }
+/** No sweep takes a machine younger than this: a running check never loses its machine. */
+export const MIN_AGE_FLOOR_HOURS = 6;
+/** The flag that lets the sweep act on production: only on the production probe account, the one the hourly journey signs in as. */
+export const PRODUCTION_FLAG = "--production-probe-account";
+
+/**
+ * Production is refused unless the run says --production-probe-account and runs in GitHub Actions in the
+ * cmux-next-cloud-journey environment (CMUX_SWEEP_ENVIRONMENT, set by cloud-prod-test-sweep.yml), whose
+ * CMUX_DOGFOOD_STACK_* pair is the production probe account the hourly journey signs in as. That account belongs to
+ * tests only, so the staging rule holds there too; a run on a laptop or with another pair never sweeps production.
+ * 2026-12-01 01:3xZ: journey-production failed its capacity preflight (quota_headroom used 6/5, 19 live machines on the
+ * probe account), and nothing swept production.
+ */
+export function productionAllowed(argv: string[], env: Record<string, string | undefined>): void {
+  if (!argv.includes(PRODUCTION_FLAG)) throw new Error(`production is out of scope without ${PRODUCTION_FLAG} (the production probe account only)`);
+  if (env.GITHUB_ACTIONS !== "true" || env.CMUX_SWEEP_ENVIRONMENT !== "cmux-next-cloud-journey") throw new Error(`${PRODUCTION_FLAG}: only in GitHub Actions in the cmux-next-cloud-journey environment (the production probe account)`);
+}
 const argValue = (flag: string, argv: string[]) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const backend = resolveBackend(argValue("--backend", argv) ?? "staging", argValue("--api", argv), argValue("--stack", argv));
-  if (backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api)) throw new Error("production is out of scope: this sweeps the staging agent test account only");
+  const production = backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api);
+  if (production) productionAllowed(argv, process.env);
   const hours = Number(argValue("--min-age-hours", argv) ?? DEFAULT_MIN_AGE_HOURS);
-  if (!Number.isFinite(hours) || hours < 6) throw new Error(`--min-age-hours ${hours}: at least 6, so a running check never loses its machine`);
+  if (!Number.isFinite(hours) || hours < MIN_AGE_FLOOR_HOURS) throw new Error(`--min-age-hours ${hours}: at least ${MIN_AGE_FLOOR_HOURS}, so a running check never loses its machine`);
   const dryRun = argv.includes("--dry-run");
   const outDir = argValue("--out", argv) ? path.resolve(argValue("--out", argv)!) : null;
   if (outDir) mkdirSync(outDir, { recursive: true });

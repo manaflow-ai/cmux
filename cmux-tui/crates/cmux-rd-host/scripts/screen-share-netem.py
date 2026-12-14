@@ -5,7 +5,7 @@ viewer, in two network namespaces joined by a veth whose ends carry `tc netem`.
   sudo screen-share-netem.py BIN --rtt MS --loss PCT [--attempts N] [--samples S]
                              [--blip-at S --blip-s S]
                              [--drop-seconds S --drop-seconds S]
-                             [--workload marker|motion]
+                             [--workload marker|motion] [--size WxH]
                              [--out FILE.jsonl]
   sudo screen-share-netem.py BIN --probe --out FILE.jsonl
 
@@ -50,6 +50,17 @@ SWITCH_IP = "10.77.0.3"
 SWITCH = "switch"
 # How long the switch row keeps the bench running past the move: room for a reconnect and its samples.
 SWITCH_WINDOW_S = 10
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def sh(cmd, check=True):
@@ -113,7 +124,7 @@ def setup(args):
     if not shutil.which("Xvfb"):
         sys.exit("screen-share-netem: Xvfb is not installed; the host has no display to capture")
     xvfb = subprocess.Popen(["ip", "netns", "exec", HOST_NS, "Xvfb", disp, "-screen", "0",
-                             "1920x1080x24", "-nolisten", "tcp"],
+                             f"{args.size}x24", "-nolisten", "tcp"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     # The display is up when its socket is; a fixed sleep lost that race on a loaded runner
     # (testapp: "Connection refused").
@@ -201,7 +212,7 @@ def readline(lines, deadline):
         left = deadline - time.time()
         if left <= 0:
             return None
-        r, _, _ = select.select([lines], [], [], left)
+        r, _, _ = (_readable([lines], left), [], [])
         if r:
             lines.fill()
 
@@ -422,7 +433,7 @@ def attempt(args, n, drop_s=None):
                 drop_restored = True
             r = [s for s in streams if s.ready()]
             if not r:
-                r, _, _ = select.select(list(streams), [], [], 0.05)
+                r, _, _ = (_readable(list(streams), 0.05), [], [])
                 for s in r:
                     s.fill()
             for s in r:
@@ -554,6 +565,8 @@ def main():
     ap.add_argument("--samples", type=int, default=20)
     ap.add_argument("--workload", default="marker")
     ap.add_argument("--display", default=":173")
+    ap.add_argument("--size", default="1920x1080", help="the host display, WxH: a smaller one keeps "
+                    "the encode off the critical path when the run measures the transport")
     ap.add_argument("--blip-at", type=float, default=None)
     ap.add_argument("--blip-s", type=float, default=2)
     ap.add_argument(

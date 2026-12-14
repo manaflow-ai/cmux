@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. A background task whose command handed its work to something
-//! that tells the chat itself (`glaeda-gh land` queues a land, and the land queue's notice says
+//! that tells the chat itself (`cmux-gh land` queues a land, and the land queue's notice says
 //! when it merged or stopped) has no news in its end. Its exit-0 end into an idle chat starts no
 //! turn: the command says so with a last output line that starts with [`HANDED_OFF`], and the end
 //! counts as sent (`bg_output` still reads it). A failed end, and one into a running turn, go as
@@ -47,6 +47,6 @@ pub(super) fn drops_end(dir: &Path, id: &str, ok: bool, idle: bool, mark: &Path)
     drops
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "bg_handoff_tests.rs"]
 mod tests;
