@@ -39,7 +39,7 @@ async fn until(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!(
-        "never happened: {what}: {:?}; turn_errors={:?}; turn_results={:?}; summary={}",
+        "never happened: {what}: {:?}; turn_errors={:?}; turn_results={:?}; summary={}; trace={}",
         kinds(hub, id),
         records(hub, id, "turn_error"),
         records(hub, id, "turn_result"),
