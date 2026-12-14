@@ -80,7 +80,7 @@ function appendSnapshotLoadCue(doc: Document): void {
   track.setAttribute("stroke-width", "1.25");
   const arc = doc.createElementNS("http://www.w3.org/2000/svg", "path");
   arc.setAttribute("class", "cv-spinner__arc");
-  arc.setAttribute("d", "M8 2.25A5.75 5.75 1 1 1 2.25 8");
+  arc.setAttribute("d", "M8 2.25A5.75 5.75 0 1 1 2.25 8");
   arc.setAttribute("stroke", "currentColor");
   arc.setAttribute("stroke-width", "1.25");
   arc.setAttribute("stroke-linecap", "round");
