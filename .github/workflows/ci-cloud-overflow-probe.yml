@@ -255,29 +255,6 @@ jobs:
             MACOS_RUNNER_TESTS=${{ vars.MACOS_RUNNER_TESTS }}
         run: bash scripts/ci/python-with-yaml.sh scripts/ci/cloud_overflow_switch.py
 
-      # The queue-aware spill (cmux#31884): a size that keeps starting jobs is never dead, so
-      # on 2026-11-02 the linux pool stayed on 4 vCPU with 428 jobs queued beside 535 running
-      # while 16 vCPU had room. The reviewed feat-cmux-next entry point at this pinned commit
-      # runs main's unchanged runner_pools.py policy, then spills linux off a backed-up member.
-      # Only its files are checked out (the spill, its reconcile, and expected_wait.py with its deadline_http.py
-      # client, which judge each capped pool by expected wait); main's policy and clients stay this checkout's.
-      - name: Check out the reviewed linux pool spill
-        id: spill-tooling
-        if: always() && steps.switch.outcome != 'skipped' && steps.app-spend.outputs.low != 'true'
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: f95bc766b1fc840ab8817e4d9bb61348a2084b07 # feat-cmux-next with cmux#49248 (admission from online runner counts), #48949 (wait-based admission, cmuxterm-hq#16113 step 3), #45861 and #45878
-          path: .runner-pool-tooling
-          sparse-checkout: |
-            scripts/ci/linux_pool_spill.py
-            scripts/ci/runner_pool_reconcile.py
-            scripts/ci/expected_wait.py
-            scripts/ci/deadline_http.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
       # Admission reads the online runners (expected_wait.py, cmux#49248: pr_runner_pool.GitHub.runners()), which needs
       # repository administration read. A token of its own, read-only and scoped to this repository, so nothing else in
       # the job carries it; a failed mint leaves the writer on its CI_OWNED_POOL_SLOTS fallback.
@@ -343,16 +320,7 @@ jobs:
           CI_OWNED_POOL_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
           # Online runners per label and family (cmux#49248); unset or refused: CI_OWNED_POOL_SLOTS above.
           RUNNER_ADMISSION_RUNNERS_TOKEN: ${{ steps.runners-token.outputs.token }}
-          SPILL_TOOLING: ${{ steps.spill-tooling.outcome == 'success' && '.runner-pool-tooling/scripts/ci/linux_pool_spill.py' || '' }}
-        run: |
-          if [ -n "$SPILL_TOOLING" ] && [ -f "$SPILL_TOOLING" ]; then
-            python3 "$SPILL_TOOLING" --policy-root "$GITHUB_WORKSPACE" && exit 0
-            echo "::warning title=Runner pools::the linux pool spill failed; main's runner_pools.py runs alone"
-            python3 scripts/ci/runner_pools.py
-          else
-            echo "::warning title=Runner pools::no linux pool spill checkout; main's runner_pools.py runs alone"
-            python3 scripts/ci/runner_pools.py
-          fi
+        run: python3 scripts/ci/runner_pools.py
 
       # A job already queued on a label the step above marked dead keeps that label: the pools
       # moved, the job did not, and it waits until someone cancels it (2026-11-18: 4, 8 and 16
@@ -366,7 +334,7 @@ jobs:
       # which with the switch's probe and health waits keeps the job under its 25 minutes.
       # Only after the pools step succeeded: it writes RUNNER_POOLS before LINUX_RUNNER, and a
       # half-done pass could leave a variable the re-run reads on the dead label.
-      # A label a move left with no dead mark (linux_pool_spill.py's spill and return, or a hand
+      # A label a move left with no dead mark (a hand
       # edit of RUNNER_POOLS) strands its queued jobs the same way (2026-11-19: cmux#45502 run
       # 44476854382 queued on 16 vCPU from 07:04Z), so any label no pool and no raw runner variable
       # names counts too, after MOVED_MINUTES (cloud_overflow_switch.stranded_labels).
@@ -432,7 +400,6 @@ jobs:
           RUNNER_ADMISSION_CONTROLLER: ${{ vars.RUNNER_ADMISSION_CONTROLLER }}
           CI_OWNED_POOL_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
           RUNNER_ADMISSION_RUNNERS_TOKEN: ${{ steps.runners-token.outputs.token }}
-          SPILL_TOOLING: ${{ steps.spill-tooling.outcome == 'success' && '.runner-pool-tooling/scripts/ci/linux_pool_spill.py' || '' }}
         run: python3 scripts/ci/runner_pools.py --fast-watch
 
       # This job's spend: the pool again and the difference from the reading above (an upper bound, since every

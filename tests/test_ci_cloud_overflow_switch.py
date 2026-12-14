@@ -1675,8 +1675,6 @@ class ReadTokenTests(unittest.TestCase):
         for other in steps:
             if other is not pools and other is not watch:
                 self.assertNotIn("runners-token", json.dumps(other.get("env", {})), other.get("name"))
-        [spill] = [s for s in steps if s.get("id") == "spill-tooling"]
-        self.assertIn("f95bc766b1fc840ab8817e4d9bb61348a2084b07", spill["with"]["ref"])
 
 
 class SpentPoolWatchTests(unittest.TestCase):

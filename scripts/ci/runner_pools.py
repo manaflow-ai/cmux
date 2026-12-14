@@ -1539,16 +1539,11 @@ def fast_watch_deadline(start: dt.datetime) -> dt.datetime:
 
 
 def run_full_pass(env: Mapping[str, str], pools_raw: str | None) -> int:
-    """One full pass as the watch's pools step runs it: the spill entry point when checked out, else this policy
-    alone, planning from the live RUNNER_POOLS (the job-start value predates this job's own writes)."""
+    """One full pass as the watch's pools step runs it: this policy alone, planning from the live RUNNER_POOLS (the
+    job-start value predates this job's own writes). No pinned spill runs beside it (cmux#75635 deleted the pickers;
+    RFD 0106)."""
     import subprocess  # noqa: PLC0415 - only the fast watch starts passes
     child = {**env, VARIABLE: pools_raw or env.get(VARIABLE) or ""}
-    spill = (env.get("SPILL_TOOLING") or "").strip()
-    if spill and Path(spill).is_file():
-        code = subprocess.run([sys.executable, spill, "--policy-root", str(ROOT)], env=child, check=False).returncode
-        if code == 0:
-            return 0
-        print("::warning title=Runner pools::the linux pool spill failed; main's runner_pools.py runs alone")
     return subprocess.run([sys.executable, str(Path(__file__).resolve())], env=child, check=False).returncode
 
 
