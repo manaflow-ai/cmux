@@ -228,7 +228,7 @@ fn a_failed_upload_is_sent_again_by_the_next_turn() {
     else {
         panic!("retry not sent");
     };
-    assert_eq!((seq, since), (1, fixture.base.clone()));
+    assert_eq!((seq, since), (1, fixture.base));
 }
 
 #[test]

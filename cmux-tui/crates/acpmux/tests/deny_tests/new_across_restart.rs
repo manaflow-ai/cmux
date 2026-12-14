@@ -161,7 +161,7 @@ async fn run_cli(dir: &Path, args: &[&str]) -> Output {
     cmd.args(args)
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(crate::daemon_env::chat_folder(&dir));
+        .current_dir(crate::daemon_env::chat_folder(dir));
     tokio::time::timeout(
         std::time::Duration::from_secs(60),
         tokio::process::Command::from(cmd).output(),
