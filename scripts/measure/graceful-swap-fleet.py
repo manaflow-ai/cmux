@@ -187,7 +187,7 @@ class Scenario:
     def tool_homes(real_home: str, environ) -> dict:
         """The Mac's Rust toolchain and build caches for the dev server's codegen under the fresh HOME. A fresh HOME has
         no ~/.rustup, so the first rustc call in `bun run dev` (gen-github-refs-wasm.mjs, when the wasm module is not
-        current) had rustup auto-install the pinned toolchain into it: 84 s with no error line on cmux20 (2026-12-14),
+        current) had rustup auto-install the pinned toolchain into it: 84 s with no error line on a bench Mac (2026-12-14),
         past web-overlay.sh's 60 s wait, so the perf cron's hot-swap part stopped at "the dev server did not start".
         The host's install is used as it is, and RUSTUP_AUTO_INSTALL=0 turns a missing toolchain into a named error."""
         def kept(name, default):
