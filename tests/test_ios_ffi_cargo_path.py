@@ -6,6 +6,7 @@ first directory holding a cargo proxy on PATH, and names what is missing when th
 """
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -29,6 +30,11 @@ class CargoPathTests(unittest.TestCase):
         self.home.mkdir()
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
+        # Only the tools the block calls, so a host's own /usr/bin/cargo (a Linux pool VM has one) stays out of sight.
+        self.tools = self.tmp / "tools"
+        self.tools.mkdir()
+        for name in ("dirname", "readlink"):
+            os.symlink(shutil.which(name), self.tools / name)
 
     def exe(self, path, body="exit 0"):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -38,9 +44,9 @@ class CargoPathTests(unittest.TestCase):
 
     def found(self, extra_env=None):
         script = "set -euo pipefail\n" + block() + 'command -v cargo\n'
-        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home)}
+        env = {"PATH": f"{self.bin}:{self.tools}", "HOME": str(self.home)}
         env.update(extra_env or {})
-        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        return subprocess.run([shutil.which("bash"), "-c", script], env=env, capture_output=True, text=True)
 
     def test_cargo_already_on_path_is_kept(self):
         cargo = self.exe(self.bin / "cargo")
