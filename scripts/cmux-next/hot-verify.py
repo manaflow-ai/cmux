@@ -1476,8 +1476,13 @@ class Shooter:
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Every capture must produce a new file, including a retry into an existing output path.
+        path.unlink(missing_ok=True)
         if self.kit_steps is not None:
-            return self.kit_steps.window_shot([pid], path)
+            method = self.kit_steps.window_shot([pid], path)
+            if not path.is_file() or path.stat().st_size == 0:
+                raise LookError("the kit's window shot wrote no image")
+            return method
         wid = window_id(pid)
         if wid is None:
             raise LookError("the copy has no on-screen window")
@@ -3195,6 +3200,10 @@ def theme_pair(stage: str, out: Path, sock: str, pid: int, repaint, shoot, recei
     theme_frames_differ. A read-back the copy could not make goes in receipt["theme_readback_skipped"]. With
     TOLERATE a theme-not-applied refusal removes both shots, goes in receipt["errors"] and returns False, so the
     stage has no pair to post and the look goes on (the after stage: its steps still run); otherwise it raises."""
+    # Invalidate the previous pair before any theme command can fail. A fresh light shot may survive
+    # a later failure, but it must never form a pair with a dark shot from an earlier run.
+    for mode in ("light", "dark"):
+        (out / stage / f"{mode}.png").unlink(missing_ok=True)
     try:
         for index, mode in enumerate(("light", "dark")):
             for note in set_theme(sock, mode, side, pid) or ():
