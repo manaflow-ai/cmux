@@ -106,6 +106,7 @@ class SidList {
   private dirtyAll = true;
   private dirtySlots = new Set<string>();
   private dirtyQuestions = new Set<string>();
+  private dirtyOrigins = false;
   private ready = false;
   private off: string | undefined;
   private error: string | undefined;
@@ -233,7 +234,10 @@ class SidList {
         return;
       }
       case "origin":
-        this.origins.set(change.origin, { origin: change.origin, state: change.state });
+        if (this.origins.get(change.origin)?.state !== change.state) {
+          this.origins.set(change.origin, { origin: change.origin, state: change.state });
+          this.dirtyOrigins = true;
+        }
         this.changed = true;
         return;
       case "on":
@@ -366,54 +370,63 @@ class SidList {
   }
 
   private build(): SessionListSnapshot {
-    const slots = this.dirtyAll ? new Map<string, readonly SessionListRow[]>() : new Map(this.snapshot.slots);
-    const slotComplete = this.dirtyAll ? new Map<string, boolean>() : new Map(this.snapshot.slotComplete);
-    const slotNames = this.dirtyAll ? [...this.slots.keys()] : [...this.dirtySlots];
-    for (const name of slotNames) {
-      const keys = this.slots.get(name);
-      if (!keys) {
-        slots.delete(name);
-        slotComplete.delete(name);
-        continue;
+    // Readers can keep their derived values when a publication changes only another collection.
+    const rebuildSlots = this.dirtyAll || this.dirtySlots.size > 0;
+    const slots = rebuildSlots ? new Map(this.dirtyAll ? undefined : this.snapshot.slots) : undefined;
+    const slotComplete = rebuildSlots ? new Map(this.dirtyAll ? undefined : this.snapshot.slotComplete) : undefined;
+    if (slots && slotComplete) {
+      const slotNames = this.dirtyAll ? this.slots.keys() : this.dirtySlots;
+      for (const name of slotNames) {
+        const keys = this.slots.get(name);
+        if (!keys) {
+          slots.delete(name);
+          slotComplete.delete(name);
+          continue;
+        }
+        const values = [...keys.keys()]
+          .flatMap((key) => {
+            const row = this.rows.get(key);
+            return row ? [row] : [];
+          })
+          .sort((a, b) => compareOrder(sessionListOrder(a), sessionListOrder(b)));
+        slots.set(name, Object.freeze(values) as readonly SessionListRow[]);
+        slotComplete.set(name, this.slotComplete.get(name) ?? false);
       }
-      const values = [...keys.keys()]
-        .flatMap((key) => {
-          const row = this.rows.get(key);
-          return row ? [row] : [];
-        })
-        .sort((a, b) => compareOrder(sessionListOrder(a), sessionListOrder(b)));
-      slots.set(name, Object.freeze(values) as readonly SessionListRow[]);
-      slotComplete.set(name, this.slotComplete.get(name) ?? false);
     }
-    const questions = this.dirtyAll ? new Map<string, SessionListQuestion>() : new Map(this.snapshot.questions);
-    const questionIds = this.dirtyAll ? [...this.questions.keys()] : [...this.dirtyQuestions];
-    for (const id of questionIds) {
-      const question = this.questions.get(id);
-      if (!question) {
-        questions.delete(id);
-        continue;
+    const rebuildQuestions = this.dirtyAll || this.dirtyQuestions.size > 0;
+    const questions = rebuildQuestions ? new Map(this.dirtyAll ? undefined : this.snapshot.questions) : undefined;
+    if (questions) {
+      const questionIds = this.dirtyAll ? this.questions.keys() : this.dirtyQuestions;
+      for (const id of questionIds) {
+        const question = this.questions.get(id);
+        if (!question) {
+          questions.delete(id);
+          continue;
+        }
+        questions.set(id, {
+          ...question,
+          rows: Object.freeze(
+            [...(this.questionRows.get(id) ?? [])]
+              .flatMap((key) => {
+                const row = this.rows.get(key);
+                return row ? [row] : [];
+              })
+              .sort((a, b) => compareOrder(sessionListOrder(a), sessionListOrder(b))),
+          ),
+        });
       }
-      questions.set(id, {
-        ...question,
-        rows: Object.freeze(
-          [...(this.questionRows.get(id) ?? [])]
-            .flatMap((key) => {
-              const row = this.rows.get(key);
-              return row ? [row] : [];
-            })
-            .sort((a, b) => compareOrder(sessionListOrder(a), sessionListOrder(b))),
-        ),
-      });
     }
+    const origins = this.dirtyAll || this.dirtyOrigins ? new Map(this.origins) : this.snapshot.origins;
     this.dirtyAll = false;
     this.dirtySlots.clear();
     this.dirtyQuestions.clear();
+    this.dirtyOrigins = false;
     return {
       sid: this.sid,
-      slots,
-      slotComplete,
-      questions,
-      origins: new Map(this.origins),
+      slots: slots ?? this.snapshot.slots,
+      slotComplete: slotComplete ?? this.snapshot.slotComplete,
+      questions: questions ?? this.snapshot.questions,
+      origins,
       ready: this.ready,
       ...(this.off ? { off: this.off } : {}),
       ...(this.error ? { error: this.error } : {}),
