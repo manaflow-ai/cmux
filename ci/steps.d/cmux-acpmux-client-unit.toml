@@ -1,0 +1,38 @@
+# Verify the standalone agent client in both supported feature configurations.
+[step.cmux-acpmux-client-unit]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 300
+title = "ACPMUX client: default and Tokio tests"
+about = "run both client configurations independently of the daemon, with explicit nonempty test receipts"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-acpmux-client-unit.toml",
+  "cmux-tui/crates/acpmux-client/**",
+  "cmux-tui/crates/acpmux-list-types/**",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+export CARGO_TERM_COLOR=never
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+run_client() {
+  local mode="$1"
+  shift
+  echo "acpmux-client: $mode"
+  cargo test --locked -p acpmux-client "$@" 2>&1 | tee "$log"
+  if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"; then
+    echo "::error::acpmux-client $mode did not execute a nonempty passing test suite"
+    exit 1
+  fi
+}
+run_client default
+run_client tokio --features tokio
+'''

@@ -731,6 +731,27 @@ class NightlyGateTest(unittest.TestCase):
         self.assertIn("new_red_only.sh", run)
         self.assertIn("scripts/ci/new_red_only.sh", t.steps["persisted-formats"].inputs)
 
+    def test_acpmux_client_unit_gate_routes_both_feature_configurations(self) -> None:
+        table = ci_steps.load()
+        name = "cmux-acpmux-client-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn('cargo test --locked -p acpmux-client "$@"', step.run)
+        self.assertIn("run_client default", step.run)
+        self.assertIn("run_client tokio --features tokio", step.run)
+        for path in ("cmux-tui/crates/acpmux-client/Cargo.toml",
+                     "cmux-tui/crates/acpmux-client/src/chat/tests.rs",
+                     "cmux-tui/crates/acpmux-client/tests/ffi.rs",
+                     "cmux-tui/crates/acpmux-list-types/src/residency.rs",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     ".cargo/config.toml", "ci/steps.d/cmux-acpmux-client-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
     def test_view_rows_unit_gate_routes_its_crate_and_build_inputs(self) -> None:
         table = ci_steps.load()
         name = "cmux-view-rows-unit"
