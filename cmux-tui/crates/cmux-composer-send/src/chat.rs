@@ -276,6 +276,9 @@ pub enum CancelStep {
     /// It may be on the Mac: send `_acpmux/queue_remove` for this `promptId` and report with
     /// [`PromptOutbox::remove_answered`]. It is never sent again.
     RemoveOnMac { id: String },
+    /// It is in the Mac's server mailbox: stop following it locally. The mailbox item may still
+    /// be applied, so the caller settles it as possibly sent; it is never a Mac queue item.
+    CancelMailbox { id: String },
 }
 
 /// What an edit did.
@@ -304,6 +307,9 @@ enum State {
     /// when it is back, with this id. The link never writes it, nor any prompt behind it, until
     /// the mailbox settles it ([`PromptOutbox::mailbox_settled`]).
     InMailbox,
+    /// The person cancelled a mailbox item. Its tracker is kept until the caller settles the
+    /// local cancellation so a late mailbox result cannot be mistaken for a normal send.
+    CancellingMailbox,
 }
 
 #[derive(Debug, Clone)]
@@ -352,8 +358,7 @@ impl Entry {
     }
 
     fn may_be_on_mac(&self) -> bool {
-        self.written_once
-            || matches!(self.state, State::Writing | State::Written | State::InMailbox)
+        self.written_once || matches!(self.state, State::Writing | State::Written)
     }
 
     fn done(self, outcome: PromptOutcome) -> PromptDone {
@@ -475,6 +480,7 @@ impl PromptOutbox {
                     follow = true;
                     continue;
                 }
+                State::CancellingMailbox => continue,
                 State::Writing => break,
                 State::Queued => {}
             }
@@ -508,6 +514,15 @@ impl PromptOutbox {
     /// (the Mac may have it: acpmux runs a `promptId` once), waiting from `now`, never posted to
     /// the mailbox again. `None` when it is not here or was not in the mailbox.
     pub fn mailbox_settled(&mut self, id: &str, applied: bool, now: Instant) -> Option<PromptDone> {
+        if self
+            .entries
+            .iter()
+            .any(|entry| entry.id == id && entry.state == State::CancellingMailbox)
+        {
+            let index = self.entries.iter().position(|e| e.id == id)?;
+            let entry = self.entries.remove(index)?;
+            return Some(entry.done(PromptOutcome::MaybeSent));
+        }
         let entry = self.entry_mut(id)?;
         if applied {
             return self.answered(id);
@@ -904,12 +919,25 @@ impl PromptOutbox {
     pub fn cancel(&mut self, id: &str) -> Option<CancelStep> {
         let index = self.entries.iter().position(|e| e.id == id)?;
         let entry = self.entries.get_mut(index)?;
+        if entry.state == State::InMailbox {
+            entry.state = State::CancellingMailbox;
+            return Some(CancelStep::CancelMailbox { id: entry.id.clone() });
+        }
         if entry.may_be_on_mac() {
             entry.state = State::Cancelling;
             return Some(CancelStep::RemoveOnMac { id: entry.id.clone() });
         }
         let entry = self.entries.remove(index)?;
         Some(CancelStep::Returned(entry.done(PromptOutcome::Cancelled)))
+    }
+
+    /// The mailbox tracker was cancelled locally. The server item may still arrive at the Mac,
+    /// so this is necessarily an uncertain outcome rather than a confirmed cancellation.
+    pub fn mailbox_cancelled(&mut self, id: &str) -> Option<PromptDone> {
+        let index =
+            self.entries.iter().position(|e| e.id == id && e.state == State::CancellingMailbox)?;
+        let entry = self.entries.remove(index)?;
+        Some(entry.done(PromptOutcome::MaybeSent))
     }
 
     /// The Mac's answer to `_acpmux/queue_remove` for a cancelled prompt: `removed` it from its

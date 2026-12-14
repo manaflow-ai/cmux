@@ -1322,19 +1322,25 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // until the Mac's record came back over the link.
             show(text: text, attachments: attachments, promptID: promptID, steer: steer)
 #if canImport(CmuxMobileLinkFFI)
-            if attachments.isEmpty {
-                sendAtTap(text: text, attachments: [], steer: steer, promptID: promptID, resend: resend, hub: hub)
-                return
-            }
+            let sentAt = now()
 #endif
             // Messages reach the Mac in the order they were sent: each waits for the one before
             // it to be written (or held) before its own goes (an upload can take a while).
+#if !canImport(CmuxMobileLinkFFI)
             let sentAt = now()
+#endif
             let previous = promptChain
             preparingPromptIDs.insert(promptID)
             promptChain = Task { [weak self] in
                 await previous?.value
                 guard let self else { return }
+#if canImport(CmuxMobileLinkFFI)
+                if attachments.isEmpty {
+                    self.sendAtTap(text: text, attachments: [], steer: steer, promptID: promptID, resend: resend,
+                                   at: sentAt, hub: hub)
+                    return
+                }
+#endif
                 let blocks: [JSONValue]
                 do {
                     blocks = try await self.promptBlocks(text: text, attachments: attachments, hub: hub)
@@ -1499,6 +1505,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private let promptOutbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: UInt64.random(in: 0...UInt64.max))
     /// The wake for the outbox's next hold or retry.
     private var promptWake: Task<Void, Never>?
+    /// One retained task per prompt write/reply, so link loss can cancel and classify it.
+    private var promptTasks: [String: Task<Void, Never>] = [:]
+    /// Invalidates prompt writes and replies from a dropped link before a new one can mutate state.
+    private var promptGeneration = 0
     /// Prompts the link lost or could not take (a blip), oldest first: they go again once the
     /// link is back, in order, while younger than ``heldPromptWindow``; older, they come back to
     /// the composer with what happened.
@@ -1581,8 +1591,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         preparingPromptIDs.remove(prompt.promptID)
         let nowMs = ChatPromptClock.milliseconds(now())
         guard stoppedPromptIDs.remove(prompt.promptID) == nil else { return }
-        guard promptOutbox.push(promptId: prompt.promptID, text: prompt.text, uploadIds: [], resend: prompt.resend,
-                                tappedMs: ChatPromptClock.milliseconds(prompt.at), nowMs: nowMs) else { return }
+        if !promptOutbox.push(promptId: prompt.promptID, text: prompt.text, uploadIds: [], resend: prompt.resend,
+                              tappedMs: ChatPromptClock.milliseconds(prompt.at), nowMs: nowMs) {
+            if promptPayloads[prompt.promptID] != nil {
+                pumpPrompts()
+            } else {
+                giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
+                         reason: AgentStartCopy.offline(summary.macName))
+            }
+            return
+        }
         promptPayloads[prompt.promptID] = prompt
         keepPayload(prompt)
         pumpPrompts()
@@ -1591,14 +1609,22 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// The outbox has a text prompt at once. Attachments use the ordered preparation path above;
     /// once their blocks are ready, ``sendPrompt(_:)`` hands them to the same outbox.
     private func sendAtTap(text: String, attachments: [AgentAttachment], steer: Bool, promptID: String,
-                           resend: Bool, hub: AcpmuxHub) {
+                           resend: Bool, at: ContinuousClock.Instant, hub: AcpmuxHub) {
         guard attachments.isEmpty else { return }
-        let sentAt = now()
+        preparingPromptIDs.remove(promptID)
+        guard stoppedPromptIDs.remove(promptID) == nil else { return }
         let prompt = HeldPrompt(text: text, attachments: [], promptID: promptID, steer: steer, resend: resend,
-                                blocks: Self.promptBlocks(text: text, attachments: []), at: sentAt)
-        guard promptOutbox.push(promptId: promptID, text: text, uploadIds: [], resend: resend,
-                              tappedMs: ChatPromptClock.milliseconds(sentAt), nowMs: ChatPromptClock.milliseconds(now()))
-        else { return }
+                                blocks: Self.promptBlocks(text: text, attachments: []), at: at)
+        if !promptOutbox.push(promptId: promptID, text: text, uploadIds: [], resend: resend,
+                              tappedMs: ChatPromptClock.milliseconds(at), nowMs: ChatPromptClock.milliseconds(now())) {
+            if promptPayloads[promptID] != nil {
+                pumpPrompts()
+            } else {
+                giveBack(text: text, attachments: attachments, promptID: promptID,
+                         reason: AgentStartCopy.offline(summary.macName))
+            }
+            return
+        }
         promptPayloads[promptID] = prompt
         keepPayload(prompt)
         pumpPrompts()
@@ -1663,7 +1689,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         if let request = promptOutbox.nextRequest(nowMs: nowMs) {
             if var prompt = promptPayloads[request.promptId] {
                 prompt.resend = request.resend
-                Task { [weak self] in await self?.writePrompt(prompt, hub: hub) }
+                if promptTasks[request.promptId] == nil {
+                    let generation = promptGeneration
+                    let task = Task { [weak self] in
+                        await self?.writePrompt(prompt, hub: hub, generation: generation)
+                    }
+                    promptTasks[request.promptId] = task
+                }
             } else {
                 promptOutbox.writeFailed(promptId: request.promptId, nowMs: nowMs)
                 promptsGaveUp(promptOutbox.giveUpFrom(promptId: request.promptId))
@@ -1700,26 +1732,35 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 let applied = await mailbox.holdSend(send)
                 guard let self else { return }
                 self.mailboxPosts[id] = nil
-                if self.promptOutbox.mailboxSettled(promptId: id, applied: applied,
-                                                    nowMs: ChatPromptClock.milliseconds(self.now()))
-                    .map({ done in self.finishPrompt(done, reason: applied ? "" : "The Mac did not accept this send. Send again.") }) != nil {
-                    self.promptPayloads[id] = nil
+                if let done = self.promptOutbox.mailboxSettled(promptId: id, applied: applied,
+                                                              nowMs: ChatPromptClock.milliseconds(self.now())) {
+                    self.finishPrompt(done, reason: applied ? "" : "The Mac did not accept this send. Send again.")
                 }
                 self.pumpPrompts()
             }
         }
     }
 
-    private func writePrompt(_ prompt: HeldPrompt, hub: AcpmuxHub) async {
-        defer { pumpPrompts() }
+    private func writePrompt(_ prompt: HeldPrompt, hub: AcpmuxHub, generation: Int) async {
+        defer {
+            guard promptGeneration == generation else { return }
+            promptTasks[prompt.promptID] = nil
+            pumpPrompts()
+        }
         do {
             let (connection, id) = try await hub.submit("session/prompt", Self.promptParams(prompt, session: sessionID))
+            guard promptGeneration == generation else { return }
             promptOutbox.wrote(promptId: prompt.promptID)
             promptOutbox.progressed(nowMs: ChatPromptClock.milliseconds(now()))
             noteUnrecorded(prompt.promptID)
-            Task { [weak self] in await self?.awaitPromptReply(prompt, connection: connection, id: id) }
+            await awaitPromptReply(prompt, connection: connection, id: id, generation: generation)
         } catch {
-            promptOutbox.writeFailed(promptId: prompt.promptID, nowMs: ChatPromptClock.milliseconds(now()))
+            guard promptGeneration == generation else { return }
+            if Task.isCancelled {
+                promptOutbox.lost(promptId: prompt.promptID, nowMs: ChatPromptClock.milliseconds(now()))
+            } else {
+                promptOutbox.writeFailed(promptId: prompt.promptID, nowMs: ChatPromptClock.milliseconds(now()))
+            }
         }
     }
 
@@ -1732,6 +1773,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         switch step {
         case .returned(let done):
             finishPrompt(done, reason: AgentStartCopy.offline(summary.macName))
+        case .cancelMailbox(let id):
+            mailboxPosts[id]?.cancel()
+            mailboxPosts[id] = nil
+            if let done = promptOutbox.mailboxCancelled(promptId: id) {
+                finishPrompt(done, reason: "Couldn't confirm delivery to \(summary.macName). It may have been sent; check the chat before sending again.")
+            }
         case .removeOnMac(let id):
             Task { @MainActor [weak self, weak hub] in
                 guard let self, let hub else { return }
@@ -1807,16 +1854,19 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     /// A written prompt's answer (its turn's end); a link that drops first is retried by Rust.
-    private func awaitPromptReply(_ prompt: HeldPrompt, connection: AcpmuxConnection, id: Int) async {
+    private func awaitPromptReply(_ prompt: HeldPrompt, connection: AcpmuxConnection, id: Int, generation: Int) async {
         do {
             _ = try await connection.reply(to: id)
+            guard promptGeneration == generation else { return }
             if let done = promptOutbox.answered(promptId: prompt.promptID) {
                 finishPrompt(done, reason: "The Mac did not accept this send. Send again.")
             }
         } catch let error as AcpmuxConnection.RPCError {
+            guard promptGeneration == generation else { return }
             if AcpmuxHub.isChannelFailure(error) {
                 promptOutbox.lost(promptId: prompt.promptID, nowMs: ChatPromptClock.milliseconds(now()))
                 await hub?.recoverRefused(connection, error)
+                guard promptGeneration == generation else { return }
             } else if let refusal = promptOutbox.refusal(promptId: prompt.promptID, origin: nil,
                                                         code: nil, reason: error.reason,
                                                         nowMs: ChatPromptClock.milliseconds(now())) {
@@ -1828,8 +1878,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 }
             }
         } catch {
+            guard promptGeneration == generation else { return }
             promptOutbox.lost(promptId: prompt.promptID, nowMs: ChatPromptClock.milliseconds(now()))
         }
+        guard promptGeneration == generation else { return }
         pumpPrompts()
     }
 #else
@@ -2795,9 +2847,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attaching = false
         refillPending = false
 #if canImport(CmuxMobileLinkFFI)
+        promptGeneration += 1
+        let promptNowMs = ChatPromptClock.milliseconds(now())
+        for promptID in promptTasks.keys {
+            promptOutbox.lost(promptId: promptID, nowMs: promptNowMs)
+        }
+        for task in promptTasks.values { task.cancel() }
+        promptTasks.removeAll()
         promptWake?.cancel()
         promptWake = nil
-        promptOutbox.setLink(up: false, nowMs: ChatPromptClock.milliseconds(now()))
+        promptOutbox.setLink(up: false, nowMs: promptNowMs)
         pumpPrompts()
 #endif
         held = []
@@ -2896,6 +2955,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         earlierTask?.cancel()
         earlierRetryTask?.cancel()
         pagesAhead?.forget()
+#if canImport(CmuxMobileLinkFFI)
+        for task in promptTasks.values { task.cancel() }
+        for task in mailboxPosts.values { task.cancel() }
+#endif
     }
 
     /// How long a failed attach waits before the next try: 250 ms, doubling, at most 15 s.

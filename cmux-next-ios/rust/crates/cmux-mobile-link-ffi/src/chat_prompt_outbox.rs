@@ -90,6 +90,8 @@ pub enum ChatCancelStep {
     Returned { done: ChatPromptDone },
     /// It may be on the Mac: call `_acpmux/queue_remove` for it, then `remove_answered`.
     RemoveOnMac { prompt_id: String },
+    /// It is in the Mac's server mailbox: stop following it locally; never call queue removal.
+    CancelMailbox { prompt_id: String },
 }
 
 /// What an edit did.
@@ -381,6 +383,7 @@ fn cancel_step(step: CancelStep) -> ChatCancelStep {
     match step {
         CancelStep::Returned(d) => ChatCancelStep::Returned { done: done(d) },
         CancelStep::RemoveOnMac { id } => ChatCancelStep::RemoveOnMac { prompt_id: id },
+        CancelStep::CancelMailbox { id } => ChatCancelStep::CancelMailbox { prompt_id: id },
     }
 }
 
@@ -631,6 +634,12 @@ impl ChatPromptOutbox {
     /// The Mac's answer to `_acpmux/queue_remove`: `removed` from its queue, or not.
     pub fn remove_answered(&self, prompt_id: String, removed: bool) -> Option<ChatPromptDone> {
         self.changing().outbox.remove_answered(&prompt_id, removed).map(done)
+    }
+
+    /// The mailbox tracker was cancelled locally. The mailbox item may still be applied, so the
+    /// returned outcome is `MaybeSent`; this never sends a Mac queue removal.
+    pub fn mailbox_cancelled(&self, prompt_id: String) -> Option<ChatPromptDone> {
+        self.changing().outbox.mailbox_cancelled(&prompt_id).map(done)
     }
 
     /// Cancel without a failed mark left behind.
