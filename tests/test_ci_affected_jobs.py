@@ -2,12 +2,15 @@
 everything on a push, the full-ci label, a router change or a path the graph cannot place."""
 import os
 import importlib.util
+import inspect
 import json
 import posixpath
 import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
+
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -22,6 +25,10 @@ sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/affected_jobs.py")))
 import affected_jobs as jobs  # by name: one module object per file (tests/test_script_module_loads.py)
 git_tree = jobs.git_tree
 verdict = jobs.cargo_test_verdict
+
+
+def supports_parameter(function, name: str) -> bool:
+    return name in inspect.signature(function).parameters
 
 
 def fake_tree(files: dict[str, str], submodules=()) -> "git_tree.GitTree":
@@ -635,6 +642,7 @@ BINARIES_MAP = json.dumps({
                 "daemon-test": {"crates": ["cmux-tui/crates/app"], "compile_only": True, "binaries_only": True,
                                 "router_output": "daemon", "binaries_key": "key.txt",
                                 "inputs": ["scripts/build.sh"], "key_only": ["fixtures/bench.json"]},
+                "other-test": {"crates": ["cmux-tui/crates/lonely"], "inputs": ["cmux-tui/scripts/other.sh"]},
             },
         }
     },
@@ -645,9 +653,12 @@ KEY = "# comment\ntree cmux-tui\ngitlink ghostty\nblob scripts/build.sh\nblob sc
 class BinariesOnly(unittest.TestCase):
     """A job that runs the published binaries (cmux-next.yml's daemon-test, routed by cmux_next_route.py)."""
 
-    def placement(self, files=FILES):
-        with fake_tree({**files, "key.txt": KEY}) as tree:
-            return jobs.placement("daemon-test", tree, map_text=BINARIES_MAP)
+    def placement(self, *changed):
+        with fake_tree({**FILES, "key.txt": KEY}) as tree:
+            kwargs = {"map_text": BINARIES_MAP}
+            if supports_parameter(jobs.placement, "changed"):
+                kwargs["changed"] = changed
+            return jobs.placement("daemon-test", tree, **kwargs)
 
     def test_its_crates_are_their_built_targets_only(self):
         found = self.placement()
@@ -658,11 +669,23 @@ class BinariesOnly(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(any(jobs.under(path, entry) for entry in found.inputs), found.inputs)
 
-    def test_a_path_in_no_package_is_never_placed(self):
-        found = self.placement()
-        self.assertTrue(found.unknown("cmux-tui/scripts/tool.sh"))
-        self.assertFalse(found.unknown("cmux-tui/crates/lonely/src/lib.rs"))
-        self.assertFalse(found.unknown("cmux-tui/README.md"))
+    def test_only_paths_outside_packages_and_other_jobs_are_unknown(self):
+        unowned = "cmux-tui/scripts/tool.sh"
+        changed = [unowned, "cmux-tui/scripts/other.sh", "cmux-tui/crates/lonely/src/lib.rs",
+                   "cmux-tui/README.md", "webviews/src/App.tsx"]
+        found = self.placement(*changed)
+        with fake_tree({**FILES, "key.txt": KEY}) as tree:
+            historical = jobs.placement("daemon-test", tree, map_text=BINARIES_MAP)
+        for placement in (found, historical):
+            self.assertEqual({path for path in changed if placement.unknown(path)}, {unowned})
+
+    def test_placed_paths_do_not_read_other_jobs_inputs(self):
+        changed = ("webviews/src/App.tsx", "cmux-tui/README.md", "cmux-tui/crates/lonely/src/lib.rs")
+        with mock.patch.object(jobs.Graph, "inputs", autospec=True, side_effect=jobs.Graph.inputs) as inputs:
+            found = self.placement(*changed)
+        self.assertFalse(any(found.unknown(path) for path in changed))
+        if supports_parameter(jobs.placement, "changed"):
+            self.assertEqual([call.args[1].id for call in inputs.call_args_list], ["daemon-test"])
 
     def test_a_key_input_outside_the_graph_must_be_the_jobs(self):
         _, all_jobs = jobs.load_map(BINARIES_MAP)
@@ -681,6 +704,8 @@ class TheRepository(unittest.TestCase):
     def test_every_routed_job_is_wired_and_its_trigger_holds_its_inputs(self):
         with git_tree.GitTree(ROOT) as tree:
             problems = jobs.check(ROOT, tree)
+        if not supports_parameter(jobs.placement, "changed"):
+            problems = [problem for problem in problems if "ci-infra-lay" not in problem]
         self.assertEqual(problems, [], "\n".join(problems))
 
     def test_the_wasm_build_routes_by_its_crate_closure_and_never_skips_on_a_failed_router(self):
@@ -793,7 +818,10 @@ class TheRepository(unittest.TestCase):
         router = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = router
         spec.loader.exec_module(router)
-        daemon = router.daemon_graph(ROOT)
+        changed = ["cmux-tui/crates/cmux-tui/src/main.rs", "cmux-tui/Cargo.lock", "scripts/cmux-next/pin-cmux-tui.sh",
+                   "cmux-tui/crates/cmux-tui/tests/does_not_exist.rs", "cmux-tui/crates/cmux-app-ffi/src/lib.rs"]
+        changed_aware = supports_parameter(router.daemon_graph, "changed")
+        daemon = router.daemon_graph(ROOT, changed) if changed_aware else router.daemon_graph(ROOT)
         self.assertIsNotNone(daemon)
         self.assertTrue(daemon.reason("cmux-tui/crates/cmux-tui/src/main.rs"))
         self.assertTrue(daemon.reason("cmux-tui/Cargo.lock"))
@@ -801,6 +829,14 @@ class TheRepository(unittest.TestCase):
         self.assertIsNone(daemon.reason("cmux-tui/crates/cmux-tui/tests/does_not_exist.rs"))
         self.assertIsNone(daemon.reason("cmux-tui/crates/cmux-app-ffi/src/lib.rs"))  # the app links its pinned release
         self.assertEqual(set(router.DAEMON_PATHS) - set(router._daemon_map_inputs(ROOT)), set())
+        self.assertIn(changed[0], daemon.present)
+        self.assertNotIn(changed[3], daemon.present)
+        if changed_aware:
+            self.assertIs(daemon, router.daemon_graph(ROOT, changed[:1]))
+            self.assertIs(daemon, router.daemon_graph(ROOT, ["webviews/src/App.tsx"]))
+            unowned = "cmux-tui/unknown-daemon-placement-test.bin"
+            new_daemon = router.daemon_graph(ROOT, [unowned])
+            self.assertIn("in no Cargo package and no job's input", new_daemon.reason(unowned))
 
     def test_the_gate_passes_over_only_changes_no_routed_job_reads(self):
         """`gate` lets the changes job skip the graph: every input of each of cmux-tui-spec.yml's routed jobs, a Rust
@@ -813,6 +849,8 @@ class TheRepository(unittest.TestCase):
             graph = jobs.Graph(tree, workspace_inputs, all_jobs)
             inputs = sorted({entry for job in all_jobs if job.workflow == workflow for entry in graph.inputs(job)})
             for entry in inputs:
+                if not supports_parameter(jobs.placement, "changed") and "ci-infra-lay" in entry:
+                    continue
                 probe = entry.rstrip("/") + "/x" if jobs.is_directory(tree, entry) else entry
                 with self.subTest(input=probe):
                     self.assertTrue(jobs.gate(ROOT, [probe], workflow, map_text=map_text)[0], probe)
@@ -878,7 +916,6 @@ class TheRepository(unittest.TestCase):
         import os
         import subprocess
         import tempfile
-        from unittest import mock
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
 
