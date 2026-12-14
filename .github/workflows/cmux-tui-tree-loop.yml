@@ -80,6 +80,7 @@ jobs:
             scripts/ci
             scripts/cmux-next
             cmux-tui
+            .github/actions/ci-infra-lay
           keep-git: true
           persist-credentials: false
       - name: Drop a partial mirror checkout before falling back

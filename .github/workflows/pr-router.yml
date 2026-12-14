@@ -187,6 +187,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/cargo_affected.py
             scripts/ci/cmux_next_route.py
+            scripts/ci/cmux_next_rust_inputs.py
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
             scripts/ci/test_execution_registry.py
@@ -208,6 +209,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/cargo_affected.py
             scripts/ci/cmux_next_route.py
+            scripts/ci/cmux_next_rust_inputs.py
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
             scripts/ci/test_execution_registry.py
@@ -1306,6 +1308,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/cargo_affected.py
             scripts/ci/cmux_next_route.py
+            scripts/ci/cmux_next_rust_inputs.py
             scripts/ci/gh_expressions.py
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
@@ -1355,6 +1358,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PIPELINE: ${{ needs.pipeline.result }}
           FAST_GATES: ${{ needs.fast-gates.result }}
+          IOS_FAST_ENABLED: ${{ format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}
           RUN: ${{ needs.pipeline.outputs.ios_fast_run }}
           VERDICT: ${{ needs.pipeline.outputs.ios_fast_verdict }}
           SUMMARY: ${{ needs.pipeline.outputs.ios_fast_summary }}
@@ -1376,6 +1380,8 @@ jobs:
               --jq '[.jobs[] | select(.conclusion == "failure" and (.name | startswith("cmux-next fast gates / ")) and (.name | test("fail-fast") | not)) | .name | ltrimstr("cmux-next fast gates / ")] | first // empty' 2>/dev/null || true)
             gate="${gate:-unnamed}"; gate="${gate:0:60}"
             state=error; desc="No verdict: fast gate '$gate' failed, so the iOS build did not start; rerun it"
+          elif [ "$PIPELINE" = skipped ] && [ "$IOS_FAST_ENABLED" = false ]; then
+            state=success; RUN=false; desc="iOS fast verdict is off (CI_IOS_FAST_VERDICT=0)"
           elif [ "$PIPELINE" = skipped ]; then
             state=error; desc="No verdict: the pr pipeline did not start on this head (fast gates red, or skipped); rerun it"
           elif [ "$RUN" = false ]; then

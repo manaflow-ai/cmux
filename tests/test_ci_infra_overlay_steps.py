@@ -185,6 +185,35 @@ def fetch_findings(text: str) -> list[str]:
     return [f"{REUSABLE} fetches a ref other than ci-stable or vars.CI_INFRA_PIN (a pull request could pick it)"]
 
 
+LAY_ACTION = ".github/actions/ci-infra-lay"
+
+
+def mirror_lay_findings(name: str, text: str) -> list[str]:
+    """A job that lays ci-stable with ./.github/actions/ci-infra-lay needs that action in its checkout. The fallback
+    actions/checkout lists it in sparse-checkout; the host-mirror checkout before it must list it too, or every run the
+    mirror serves fails at the lay step with "Can't find 'action.yml'" (cmux-tui-tree-loop.yml after #82191)."""
+    doc = yaml.safe_load(text) or {}
+    bad = []
+    for job_name, job in (doc.get("jobs") or {}).items():
+        steps = [s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]
+        if not any(str(s.get("uses", "")) == "./" + LAY_ACTION for s in steps):
+            continue
+        fallback = {str((s.get("with") or {}).get("path", ".")).strip("/") or "."
+                    for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")
+                    and LAY_ACTION in str((s.get("with") or {}).get("sparse-checkout", ""))}
+        for s in steps:
+            w = s.get("with") or {}
+            if s.get("uses") != "./.github/actions/mirror-checkout" or not w.get("sparse"):
+                continue
+            path = str(w.get("path", ".")).strip("/") or "."
+            listed = [line.strip().strip("/") for line in str(w["sparse"]).splitlines()]
+            # Only a checkout at the workspace root can hold ./.github/actions/ci-infra-lay for a uses: line.
+            if path == "." and path in fallback and not any(e in (LAY_ACTION, ".github/actions", ".github") for e in listed):
+                bad.append(f"{name} job {job_name}: the mirror checkout at {path} leaves out {LAY_ACTION}, "
+                           "which its fallback checkout lists")
+    return bad
+
+
 class OverlaySteps(unittest.TestCase):
     def test_every_job_reading_scripts_ci_lays_ci_stable_first(self) -> None:
         producer = WORKFLOWS / REUSABLE
@@ -306,6 +335,39 @@ jobs:
         real_read = wf.replace("# no scripts/ci", "cat scripts/ci")
         self.assertEqual(len(findings("w.yml", real_read, {"scripts/ci"})), 1)
 
+
+    def test_a_mirror_checkout_brings_the_lay_action_its_fallback_brings(self) -> None:
+        bad = [f for p in sorted(WORKFLOWS.glob("*.y*ml")) for f in mirror_lay_findings(p.name, p.read_text())]
+        for finding in bad:
+            with self.subTest(finding=finding):
+                self.fail(f"{GUARD} add {LAY_ACTION} to the mirror checkout's sparse list: {finding}")
+
+    def test_the_mirror_lay_guard_sees_a_missing_path(self) -> None:
+        wf = """on: push
+jobs:
+  pass:
+    runs-on: x
+    steps:
+      - uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: |
+            scripts/ci
+      - uses: actions/checkout@abc
+        with:
+          sparse-checkout: |
+            scripts/ci
+            .github/actions/ci-infra-lay
+      - uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+"""
+        self.assertEqual(len(mirror_lay_findings("w.yml", wf)), 1)
+        fixed = wf.replace("          sparse: |\n            scripts/ci\n",
+                           "          sparse: |\n            scripts/ci\n            .github/actions/ci-infra-lay\n")
+        self.assertEqual(mirror_lay_findings("w.yml", fixed), [])
+        elsewhere = wf.replace("      - uses: actions/checkout@abc\n        with:\n",
+                               "      - uses: actions/checkout@abc\n        with:\n          path: other\n")
+        self.assertEqual(mirror_lay_findings("w.yml", elsewhere), [])
 
 if __name__ == "__main__":
     unittest.main()

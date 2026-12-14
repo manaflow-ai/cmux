@@ -396,6 +396,8 @@ export type PromptDelivery = {
 export type QueuedPrompt = {
   id: string;
   prompt: string;
+  /// Only the queue listing's one-line preview has arrived for this prompt.
+  previewOnly?: true;
   next?: boolean;
   sending?: boolean;
   images?: QueuedPromptImage[];
@@ -1720,6 +1722,12 @@ export type AcpmuxSnapshot = {
     unavailable?: string;
     /** `unavailable` is only a failed model probe (timeout, rate limit): the harness may run. */
     probeFailed?: boolean;
+    /** `unavailable` is a confirmed chat-start refusal (sign-in, auth: `probeErrorConfirmed`): no
+     * stored catalog turns it into checking; only acpmux's answer clears it. */
+    refusalConfirmed?: true;
+    /** acpmux is retrying a failed model probe (`probeChecking`, hub/probe_retry.rs): unknown, never
+     * unavailable. The picker says Checking… */
+    checking?: true;
     /** `_acpmux/harnesses` named no default harness (default_harness.rs): New Tab starts on no agent until
      * one is picked. */
     noDefault?: true;

@@ -1,3 +1,4 @@
+import { isEffortOption } from "./heldOptions";
 import { HOOK_RUN, hookRunOf } from "./conversation/hookRun";
 import type { InspectorHistory } from "./InspectorTiming";
 import type { BrowserWorkspaces } from "./browser/workspaces";
@@ -393,6 +394,7 @@ import {
 } from "./direct/toolItems";
 import { permissionFromMessage } from "./direct/permissions";
 import { SealedPages, type SealedPageAsk } from "./direct/sealedPages";
+import { ownQueue } from "./conversation/queuedMessages";
 import {
   queuedEntry,
   withSystem,
@@ -3327,7 +3329,7 @@ export class AcpmuxDirectClient {
     this.queueAuthors.clear();
     this.queueEdited.clear();
     // Held text was the old chat's.
-    this.heldTextReads.clear();
+    this.queueTextReads.clear();
     this.forkedAtSeq = undefined;
     this.runChanges = [];
     this.runChangeRows.clear();
@@ -7401,8 +7403,8 @@ export class AcpmuxDirectClient {
       this.queueAuthors,
       this.queueEdited,
     );
-    // A held prompt older than the page shows its list preview: read its record.
-    this.fetchHeldText();
+    // A queued prompt older than the page shows its list preview: read its record.
+    this.fetchQueueText();
     // acpmux holds nothing older: no more history. A settled page laid on drawn rows left older
     // records to history reads. A forward page's `hasMore` is about records past it.
     const appendSkippedOlder = Boolean(append && page.some((event) => event.seq < (this.firstSeq ?? 0)));
@@ -7768,7 +7770,7 @@ export class AcpmuxDirectClient {
       if (session.queue) {
         if (watch) watch.latestSummary = { session, seq: typeof params?.seq === "number" ? params.seq : undefined };
         this.queue = mergeQueue(this.queue, session.queue, this.queueAuthors, this.queueEdited);
-        this.fetchHeldText();
+        this.fetchQueueText();
       }
       // The machine of a chat shown from the Mac's copy is back: read it now (an attach of a recreated
       // session replaces the copy). A row naming another session while down leaves no old copy on screen.
@@ -9707,22 +9709,12 @@ export class AcpmuxDirectClient {
           next === undefined
             ? entry
             : keepStopHold(
-                withSystem(
-                  queuedEntry(
-                    entry.id,
-                    entry.prompt,
-                    entry.id === next,
-                    false,
-                    entry.images,
-                    entry.message,
-                    entry.author,
-                    entry.inlineParts,
-                    entry.retry,
-                    entry,
-                    entry.inbox,
-                  ),
-                  entry.system,
-                ),
+                {
+                  ...entry,
+                  next: entry.id === next ? true : undefined,
+                  sending: undefined,
+                  heldByStop: undefined,
+                },
                 // Sent now, it is no longer held (hub/queue.rs `put_next`).
                 entry.id === next ? undefined : entry,
               ),
@@ -12450,7 +12442,7 @@ export class AcpmuxDirectClient {
           model: text(summary.model),
           // From Claude Code's last init line.
           ...(start ? { sessionStart: start } : {}),
-          effort: effort?.currentValue,
+          effort: effort?.currentValue ?? (!summary.configOptions ? text(summary.effort) : undefined),
           pendingEffort: text(summary.pendingEffort),
           // `audio` iff takesAudio.
           promptCapabilities: summary.agentCapabilities?.promptCapabilities && {
@@ -12614,9 +12606,7 @@ export class AcpmuxDirectClient {
     this.observeWorking(working);
     // Not working: no Stop pending, event or not.
     if (!working && this.replayThrough === undefined) this.stoppingEnded();
-    const effort = (summary?.configOptions ?? []).find(
-      (option: any) => option.category === "thought_level" || option.id === "reasoning_effort",
-    );
+    const effort = (summary?.configOptions ?? []).find((option: any) => !!option && isEffortOption(option));
     this.placeScrolledSince();
     this.placeSince();
     // Store chats: rows/chatSource.ts.
@@ -14373,30 +14363,47 @@ export class AcpmuxDirectClient {
   }
   /// Owner's Approve/Decline (`_acpmux/queue_approve`/`queue_decline`) of a waiting guest prompt
   /// (conversation/QueuedMessageCard.tsx); rejects on refusal.
-  /// Held prompts shown `updating` (no record at the current revision) get one `_acpmux/queue_get`
-  /// each, never older than the pane's. Without `queueGet` the card stays Updating, never approvable.
-  /// Reads key on `generation:promptId:listedRevision` (cleared with the session) and stay after
-  /// settling: a failure retries only on a newer listed revision. Reads for a left selection drop;
-  /// a live record wins.
-  private heldTextReads = new Set<string>();
-  private fetchHeldText(): void {
+  /// Recover the full prompt when its record predates the attached transcript page. A live record
+  /// wins. For guest approvals, the read must also carry the current revision.
+  private queueTextReads = new Set<string>();
+  private fetchQueueText(): void {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
     if (!sessionId || !this.queueGet) return;
-    const key = (entry: QueuedPrompt) => `${generation}\u0000${entry.id}\u0000${entry.listedRevision ?? -1}`;
-    const wanted = this.queue.filter(
-      (entry) => entry.awaitingOwner && entry.updating && !this.heldTextReads.has(key(entry)),
-    );
+    const wanted = [
+      ...this.queue.filter((entry) => entry.awaitingOwner && entry.updating),
+      ...ownQueue(this.queue).filter((entry) => entry.previewOnly),
+    ];
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
-      this.heldTextReads.add(key(entry));
+      const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
+      if (this.queueTextReads.has(key)) continue;
+      this.queueTextReads.add(key);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
         .then((record: Record<string, any> | undefined) => {
           if (!current() || !record) return;
-          this.installHeldRecord(entry.id, record);
+          if (entry.awaitingOwner) this.installHeldRecord(entry.id, record);
+          else this.installQueueText(entry, record);
         })
         .catch(() => undefined);
     }
+  }
+  private installQueueText(listed: QueuedPrompt, record: Record<string, any>): void {
+    if (typeof record.text !== "string" || record.awaitingOwner === true || record.promptId !== listed.id) return;
+    const index = this.queue.findIndex(
+      (entry) => entry.id === listed.id && entry.previewOnly && entry.prompt === listed.prompt && !entry.awaitingOwner,
+    );
+    if (index < 0) return;
+    const { previewOnly: _previewOnly, ...entry } = this.queue[index]!;
+    const inlineParts = recordedPromptParts(record, entry.inlineParts);
+    const queue = this.queue.slice();
+    queue[index] = {
+      ...entry,
+      prompt: record.text,
+      ...(inlineParts ? { inlineParts } : {}),
+    };
+    this.queue = queue;
+    this.emit();
   }
   /// Installs a `queue_get` record (text, images, parts, revision) unless the pane's is as new.
   private installHeldRecord(promptId: string, msg: Record<string, any>): void {
@@ -15028,13 +15035,49 @@ export class AcpmuxDirectClient {
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
   /// next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
+  /// When a non-steering harness's `steer` or `interrupt` will stop the running turn, enters the
+  /// same optimistic stopping state as Stop immediately so the UI responds before the cancel RPC
+  /// finishes (rolling back if acpmux refuses or the call fails).
   async editQueued(promptId: string, edit: QueueEdit): Promise<{ ok: boolean }> {
-    if (!this.actingSessionId) return { ok: false };
-    return this.request("_acpmux/queue_edit", {
-      sessionId: this.actingSessionId,
-      promptId,
-      ...edit,
-    });
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return { ok: false };
+    const optimisticStop =
+      sessionId === this.selectedSessionId &&
+      this.turnOpen &&
+      !this.stopAffectsRunningTurn() &&
+      this.stoppingAfterSeq === undefined &&
+      (edit.op === "interrupt" || (edit.op === "steer" && this.summary?.steering === false));
+    const stopSeq = optimisticStop ? this.lastSeq : undefined;
+    if (optimisticStop) {
+      this.interrupting = promptId;
+      this.stoppingAfterSeq = stopSeq;
+      this.emit();
+    }
+    const rollbackStop = () => {
+      if (!optimisticStop || this.selectedSessionId !== sessionId) return;
+      let changed = false;
+      if (this.stoppingAfterSeq === stopSeq) {
+        this.stoppingAfterSeq = undefined;
+        changed = true;
+      }
+      if (this.interrupting === promptId) {
+        this.interrupting = undefined;
+        changed = true;
+      }
+      if (changed) this.emit();
+    };
+    try {
+      const result = await this.request("_acpmux/queue_edit", {
+        sessionId,
+        promptId,
+        ...edit,
+      });
+      if ((result as { ok?: boolean } | null)?.ok !== true) rollbackStop();
+      return result as { ok: boolean };
+    } catch (error) {
+      rollbackStop();
+      throw error;
+    }
   }
   /// Answers a permission: `optionId` picks an option (absent cancels), `answers` carries a
   /// question's harness-shaped answers (question/model.ts `reply`). An option pick or answer first
@@ -15990,6 +16033,10 @@ export class AcpmuxDirectClient {
     const wanted = sessionIds.filter((sessionId) => {
       if (!sessionId || sessionId === this.selectedSessionId || this.readingAhead.has(sessionId)) return false;
       if (this.listedCold(sessionId)) return false;
+      // A chat this page opened keeps its own tail, which `rememberReadAhead` never replaces. One read
+      // ahead before it was opened still had `readAheadAt`, so each transcript move re-read its whole
+      // newest page (up to 256 KiB, `readAheadOn` has no read-ahead tail to add to) and dropped it.
+      if (keptTail(sessionId) && !readAheadTail(sessionId)) return false;
       const nothingAt = this.readAheadNothing.get(sessionId);
       if (nothingAt !== undefined && nothingAt === transcriptSeq(this.sessions.find((s) => s.sessionId === sessionId)))
         return false;

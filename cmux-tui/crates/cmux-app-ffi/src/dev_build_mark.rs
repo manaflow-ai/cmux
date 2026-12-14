@@ -107,13 +107,12 @@ fn branch_label(raw: &str) -> Option<String> {
         }
     }
     let number = original.split('/').rev().find(|part| part.parse::<u64>().is_ok());
-    if let Some(number) = number {
-        if original.starts_with("refs/pull/")
+    if let Some(number) = number
+        && (original.starts_with("refs/pull/")
             || original.starts_with("pull/")
-            || original.starts_with("pr/")
-        {
-            return Some(format!("PR #{number}"));
-        }
+            || original.starts_with("pr/"))
+    {
+        return Some(format!("PR #{number}"));
     }
     if name.is_empty() || name == "HEAD" { None } else { Some(name) }
 }
