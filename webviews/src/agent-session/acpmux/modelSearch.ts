@@ -128,9 +128,10 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       fast: row.model.fast,
       own: this.own(row.entry),
     }));
+    const previousCatalog = lastCatalog;
     const reusable =
-      lastCatalog !== undefined && lastCatalog.owner === owner && sameCatalog(lastCatalog.rows, snapshots);
-    this.cachedResults = reusable ? lastCatalog.results : new Map();
+      previousCatalog !== undefined && previousCatalog.owner === owner && sameCatalog(previousCatalog.rows, snapshots);
+    this.cachedResults = reusable ? previousCatalog.results : new Map();
     lastCatalog = { owner, rows: snapshots, results: this.cachedResults };
     const config = MODEL_SEARCH as unknown as SearchConfig<SearchRow<M, E>>;
     this.text = SearchIndex.build(rows, config, lastText as SearchIndex<SearchRow<M, E>> | undefined);
