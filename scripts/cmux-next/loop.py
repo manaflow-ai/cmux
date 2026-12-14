@@ -2159,10 +2159,32 @@ def patch_name(line: str) -> str:
     return Path(m.group(1)).stem if m else Path(line.split()[1]).stem
 
 
+def read_live_log_since(log_path: Path, before_stat: os.stat_result | None) -> str:
+    """Read UTF-8 text appended to live-code.log since before_stat using binary byte offsets.
+    Handles multi-byte UTF-8 prefixes, partial writes, truncation, and log rotation."""
+    try:
+        with log_path.open("rb") as fh:
+            cur = os.fstat(fh.fileno())
+            if before_stat is not None:
+                same_file = (cur.st_dev == before_stat.st_dev and cur.st_ino == before_stat.st_ino)
+                offset = before_stat.st_size if (same_file and cur.st_size >= before_stat.st_size) else 0
+            else:
+                offset = 0
+            if offset:
+                fh.seek(offset)
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.decode("utf-8", errors="replace")
+
+
 def swift_patch(p, state, files: list[str]) -> dict:
     live = side_live_dir(p, state)
     log_path = live / "live-code.log"
-    before = log_path.stat().st_size if log_path.is_file() else 0
+    try:
+        before_stat = log_path.stat()
+    except OSError:
+        before_stat = None
     res = run(["python3", str(p["checkout"] / "scripts/live-code/patch.py"), "--log", str(p["build"] / "xcodebuild.log"),
                "--live", str(live), "--jobs", str(state.get("cores") or 6),
                *[str(p["checkout"] / f) for f in files]], check=False, timeout=600, cwd=p["checkout"])
@@ -2172,7 +2194,7 @@ def swift_patch(p, state, files: list[str]) -> dict:
     name = patch_name(line)
     end = time.monotonic() + 30
     while time.monotonic() < end:
-        text = log_path.read_text(errors="replace")[before:] if log_path.is_file() else ""
+        text = read_live_log_since(log_path, before_stat)
         for l in text.splitlines():
             if name in l and "applied" in l:
                 return {"ok": True, "patch": name, "detail": line}
@@ -2898,20 +2920,24 @@ class DiskAdmissionRefused(Exception):
 
 
 def require_disk_room(p, state, phases: dict, *, owner: str) -> dict:
-    """Trim the current slot while its Busy lock is held, then refuse a build that would start below the floor."""
+    """Trim the current slot while its Busy lock is held, then refuse a build that would start below its floor.
+    keep-warm already warns under DISK_FLOOR_GB and builds down to DISK_STOP_GB (monitored by its stop watchdog), so
+    admitting keep-warm above DISK_STOP_GB prevents lean 228 GiB minis at 30-39.9 GiB free from staying unhealthy."""
     t = time.monotonic()
     report: list = []
     trim_slot(p, report)
     trim_shared([p], report)
     free = free_gb()
+    refuse_below = DISK_STOP_GB if owner == KEEP_WARM_OWNER else DISK_FLOOR_GB
     result = {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB,
               "trimmed": report}
     phases["disk"] = round(time.monotonic() - t, 2)
     state["disk"] = result
     if result["low"]:
         disk_alarm(free, report)
+    if free < refuse_below:
         raise DiskAdmissionRefused(f"disk admission refused for {owner}: {free:.1f} GiB free, "
-                                   f"under the {DISK_FLOOR_GB:g} GiB floor after trimming")
+                                   f"under the {refuse_below:g} GiB floor after trimming")
     return result
 
 
