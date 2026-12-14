@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextAppCore
 @testable import CmuxNextDaemon
 import CmuxNextFocus
 import Foundation
@@ -280,5 +281,54 @@ struct NewTerminalStartInheritanceTests {
         #expect(split == nil, "a split of a folderless New Tab page named \(split ?? "nil"), not the source page's (none)")
         // A terminal's split page keeps the terminal's folder.
         #expect(NewTabPageMachine(services, selected: terminalTab).cwd == project)
+    }
+}
+
+struct NewTerminalFolderPolicyTests {
+    @Test func liveViewFolderWinsOverPageFolder() {
+        let folder = NewTerminalFolderPolicy.resolvedAgentTabFolder(
+            pickedAgentHome: false,
+            viewFolder: "/Users/dev/Projects/cmuxterm-hq",
+            pageCwd: "/Users/dev/Projects/cmux"
+        )
+        #expect(folder == "/Users/dev/Projects/cmuxterm-hq")
+    }
+
+    @Test func fallsBackToPageFolderWhenLiveViewHasNoFolderYet() {
+        let folder = NewTerminalFolderPolicy.resolvedAgentTabFolder(
+            pickedAgentHome: false,
+            viewFolder: nil,
+            pageCwd: "/Users/dev/Projects/cmuxterm-hq"
+        )
+        #expect(folder == "/Users/dev/Projects/cmuxterm-hq")
+    }
+
+    @Test func explicitAgentHomePickStopsFallbackToPageFolder() {
+        let folder = NewTerminalFolderPolicy.resolvedAgentTabFolder(
+            pickedAgentHome: true,
+            viewFolder: nil,
+            pageCwd: "/Users/dev/Projects/cmuxterm-hq"
+        )
+        #expect(folder == nil)
+    }
+
+    @Test func homeAndAgentHomePageFoldersAreDropped() {
+        let agentHome = AgentHome(base: "/Users/dev/Library/Application Support/cmux-next/agent-home")
+        #expect(
+            NewTerminalFolderPolicy.resolvedAgentTabFolder(
+                pickedAgentHome: false,
+                viewFolder: nil,
+                pageCwd: NSHomeDirectory(),
+                agentHomes: agentHome
+            ) == nil
+        )
+        #expect(
+            NewTerminalFolderPolicy.resolvedAgentTabFolder(
+                pickedAgentHome: false,
+                viewFolder: nil,
+                pageCwd: "/Users/dev/Library/Application Support/cmux-next/agent-home/ws-1",
+                agentHomes: agentHome
+            ) == nil
+        )
     }
 }
