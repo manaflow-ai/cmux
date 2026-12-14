@@ -93,9 +93,12 @@ await requireBrowserLane("composer-crown-head-align.test.ts", async () => {
         .filter((r) => r.width > 0 && r.left > half);
       const mic = right.at(-1)!;
       const stop = right.length > 1 ? right.at(-2)! : undefined;
-      const gap = parseFloat(
-        getComputedStyle(document.querySelector(".acpmux-running-tray")!).getPropertyValue("--acpmux-tray-gap"),
-      );
+      // The action gap as laid out (a custom property reads back unresolved, `var(...)`): a probe that wide.
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:absolute;visibility:hidden;width:var(--acpmux-tray-gap);height:0";
+      document.querySelector(".acpmux-running-tray")!.append(probe);
+      const gap = probe.getBoundingClientRect().width;
+      probe.remove();
       const micCx = mic.left + mic.width / 2;
       return {
         height: bar.getBoundingClientRect().height,
