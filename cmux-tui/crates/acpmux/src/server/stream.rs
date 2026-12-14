@@ -238,7 +238,7 @@ fn pipe_request(line: &str) -> Option<(Value, Value)> {
     let Message::Request { id, method, params } = Message::parse(line).ok()? else {
         return None;
     };
-    let circuit = method == crate::rpc::method::MUX_REMOTE_CIRCUIT;
+    let circuit = method == crate::remote_circuit::METHOD;
     if method != crate::rpc::method::MUX_REMOTE_PIPE && !circuit {
         return None;
     }

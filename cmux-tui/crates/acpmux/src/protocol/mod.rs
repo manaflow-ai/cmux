@@ -222,7 +222,7 @@ pub fn registry() -> Vec<MethodDecl> {
         // First-request pipe to another machine's cmux-tui remote daemon (cmux_tui_service.rs).
         untyped(method::MUX_REMOTE_PIPE, Request),
         // The pipe host's redial of a pipe it holds: a pipe this daemon does not hold.
-        untyped(method::MUX_REMOTE_CIRCUIT, Request),
+        untyped(crate::remote_circuit::METHOD, Request),
         // Embedded tailnet controls (also report not_built in unsupported builds).
         untyped(method::MUX_TAILNET_JOIN, Request),
         untyped(method::MUX_TAILNET_LOGIN, Request),

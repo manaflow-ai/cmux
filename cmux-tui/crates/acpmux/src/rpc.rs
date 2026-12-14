@@ -475,10 +475,6 @@ pub mod method {
     /// The unix socket's first line that turns the connection into a pipe to a machine's cmux-tui
     /// remote daemon over the hub carrier (`cmux_tui_service.rs`); the reply is the last line.
     pub const MUX_REMOTE_PIPE: &str = "_acpmux/remote.pipe";
-    /// A `remote.pipe` this daemon does not hold: a plain stream to the far machine's held-pipe
-    /// service, which the pipe host asks for after a break of a pipe it holds itself
-    /// (`hub_carrier_pipe_host.rs`, dial side). Same params and reply; the reply is the last line.
-    pub const MUX_REMOTE_CIRCUIT: &str = "_acpmux/remote.circuit";
     pub const MUX_SESSIONS: &str = "_acpmux/sessions";
     /// Every listed chat's `usageStats` by its list id, and nothing else, kept by list position
     /// (`hub/usage_answer.rs`): Session Info's Usage.

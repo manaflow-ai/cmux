@@ -577,7 +577,7 @@ pub async fn circuit(dial: &Dial) -> Result<BufReader<UnixStream>, String> {
     let request = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
-        "method": crate::rpc::method::MUX_REMOTE_CIRCUIT,
+        "method": crate::remote_circuit::METHOD,
         "params": dial.params,
     });
     let mut line = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
