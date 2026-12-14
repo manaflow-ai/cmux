@@ -266,6 +266,18 @@ def main(out_dir: str | None = None) -> int:
         hit = next(r for r in rs if r["case"] == case)
         expect(not hit["ok"], f"tool tier fault {fault}: {case} fails ({hit['detail'][:80]})")
 
+    # A pre-registration must reject a changed schedule before opening any trial.
+    registered = _prereg(out)
+    rejected_out = os.path.join(out, "agent-wrong-seed")
+    try:
+        runner.run(["fake"], "scripted", "none", trials=2, out_dir=rejected_out,
+                   split="all", seed=2, prereg=registered, fake=True)
+    except SystemExit as e:
+        expect("does not match the pre-registration" in str(e) and not os.path.exists(rejected_out),
+               "changed seed refused before creating a run")
+    else:
+        expect(False, "changed seed refused before creating a run")
+
     # Agent tier plumbing with the scripted agent: every scripted task passes its checks.
     results = runner.run(["fake"], "scripted", "none", trials=2, out_dir=os.path.join(out, "agent"),
                          split="all", prereg=_prereg(out), fake=True)
