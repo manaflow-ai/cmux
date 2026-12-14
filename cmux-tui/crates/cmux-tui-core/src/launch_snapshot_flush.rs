@@ -68,6 +68,20 @@ impl LaunchSnapshotFlush {
         state.answered >= ticket && state.current
     }
 
+    /// Waits, with no deadline, for the writer to answer every request made
+    /// so far (a test's `flush-launch-snapshot` whose reply came after its
+    /// bound, or a connection close's request): true once the file holds
+    /// the snapshot as of the newest one.
+    #[cfg(test)]
+    pub(crate) fn answered_so_far(&self) -> bool {
+        let mut state = self.state.lock().recover_poison();
+        let ticket = state.requested;
+        while state.answered < ticket && !state.stopped {
+            state = self.answered.wait(state).recover_poison();
+        }
+        state.answered >= ticket && state.current
+    }
+
     /// Asks for an immediate write and wakes the writer; its ticket, or None
     /// once the writer stopped.
     fn request(&self) -> Option<u64> {
