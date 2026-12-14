@@ -87,6 +87,9 @@ test("a closed cmux-render fence draws as a render card named by its page's titl
   const frame = host.querySelector("iframe")!;
   expect(frame.getAttribute("src")).toBe("cmux-agent://render/artifact");
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  act(() => button("Replay")!.click());
+  expect(frame.isConnected).toBe(false);
+  expect(card!.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
   // The prose around the fence still draws.
   expect(host.textContent).toContain("Run it to turn the model.");
 });
@@ -140,6 +143,7 @@ test("a closed render fence keeps its card and inert source without a native end
     expect(card?.textContent).toContain(PAGE);
     expect(card?.querySelector("iframe, script")).toBeNull();
     expect(card?.querySelector<HTMLButtonElement>(".acpmux-render-card-run")?.disabled).toBe(true);
+    expect(button("Replay")).toBeUndefined();
     expect(host.textContent).toContain("Run it to turn the model.");
   } finally {
     dom.reconfigure({ url: original });

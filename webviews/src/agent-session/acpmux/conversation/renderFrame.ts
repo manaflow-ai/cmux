@@ -73,7 +73,9 @@ function isFrameVisibleInViewport(element: HTMLIFrameElement): boolean {
 function parseRenderAction(data: Record<string, unknown>): RenderActionPayload | undefined {
   if (data.action === "run-command" && typeof data.command === "string" && data.command.trim().length > 0) {
     const cwd = typeof data.cwd === "string" && data.cwd.length > 0 ? data.cwd : undefined;
-    return cwd ? { action: "run-command", command: data.command, cwd } : { action: "run-command", command: data.command };
+    return cwd
+      ? { action: "run-command", command: data.command, cwd }
+      : { action: "run-command", command: data.command };
   }
   if (data.action === "open-url" && typeof data.url === "string" && data.url.trim().length > 0) {
     return { action: "open-url", url: data.url };
@@ -97,7 +99,7 @@ function createActionToken(): string {
 /// and the message carries this mount's private capability `actionToken`.
 export function useRenderFrame(
   html: string,
-  options?: { onAction?: (payload: RenderActionPayload) => Promise<void> },
+  options?: { onAction?: (payload: RenderActionPayload) => Promise<void>; frameKey?: number },
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
@@ -106,6 +108,7 @@ export function useRenderFrame(
   const actionsEnabled = Boolean(options?.onAction);
   const actionPending = useRef(false);
 
+  // A replay needs a fresh one-shot handshake and token even when the HTML is unchanged.
   useEffect(() => {
     let sent = false;
     const actionToken = actionsEnabled ? createActionToken() : undefined;
@@ -153,6 +156,6 @@ export function useRenderFrame(
     };
     addEventListener("message", onMessage);
     return () => removeEventListener("message", onMessage);
-  }, [html, actionsEnabled]);
+  }, [html, actionsEnabled, options?.frameKey]);
   return { frame, height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT, reported: reportedHeight !== undefined };
 }
