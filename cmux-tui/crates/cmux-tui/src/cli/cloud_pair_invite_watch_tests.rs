@@ -54,6 +54,8 @@ async fn each_pushed_frame_comes_out_then_the_close_code() {
     let server = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let mut seen = String::new();
+        // tungstenite's handshake Callback fixes this Result type, so its Err cannot be boxed here.
+        #[allow(clippy::result_large_err)]
         let callback = |request: &Request, mut response: Response| {
             seen = request
                 .headers()
@@ -83,7 +85,7 @@ async fn each_pushed_frame_comes_out_then_the_close_code() {
     let mut lines = Vec::new();
     let last =
         watch(&input(&format!("http://{address}"), "ABCDE12345", "s3cret"), &mut |line: &Value| {
-            lines.push(line.clone())
+            lines.push(line.clone());
         })
         .await;
     assert_eq!(

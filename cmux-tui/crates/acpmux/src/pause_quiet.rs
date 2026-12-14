@@ -66,6 +66,14 @@ pub(crate) fn register(pool: Weak<dyn Quiets>) {
 /// The machine is about to pause: every quiet loop drops its open call, and every registered pool
 /// closes its connections. How many pools closed. An enter while quiet starts its bound again.
 pub(crate) fn enter() -> usize {
+    // The quiet is the whole process's: a test that entered it beside others made their kept
+    // circuits skip reopens and their pre-mint wait for a resume (seven hub carrier tests failed
+    // only in the full parallel run). Such a test runs in a process of its own ([`tests::isolated`]).
+    #[cfg(test)]
+    assert!(
+        std::env::var_os(ISOLATED).is_some(),
+        "pause_quiet::enter quiets the whole test process: run the test in a process of its own (pause_quiet::tests::isolated)"
+    );
     let state = state();
     *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
     let was = state.quiet.send_replace(true);
@@ -88,9 +96,20 @@ pub(crate) fn enter() -> usize {
     pools.len()
 }
 
+/// The one test a child process runs ([`tests::isolated`]): its full name.
+#[cfg(test)]
+const ISOLATED: &str = "ACPMUX_PAUSE_QUIET_TEST";
+
 /// Whether the machine is pausing (between [`enter`] and its resume).
 pub(crate) fn quiet() -> bool {
     *state().quiet.borrow()
+}
+
+#[cfg(all(test, feature = "hub-carrier"))]
+pub(crate) fn end_for_test() {
+    let state = state();
+    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    state.quiet.send_replace(false);
 }
 
 /// Waits until [`enter`].
@@ -151,8 +170,42 @@ fn watch_resume() {
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Runs `body` in a process of its own, the test binary filtered to that one test, on a
+    /// current-thread runtime: [`enter`] quiets the whole process, and every other test's kept
+    /// circuits, reopens and pre-mint would see the machine pausing. `module` is the caller's
+    /// `module_path!()`, `name` its test function.
+    pub(crate) fn isolated<F: std::future::Future<Output = ()>>(
+        module: &str,
+        name: &str,
+        body: impl FnOnce() -> F,
+    ) {
+        let module = module.split_once("::").map_or("", |(_, rest)| rest);
+        let full = format!("{module}::{name}");
+        if std::env::var(ISOLATED).ok().as_deref() == Some(full.as_str()) {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(body());
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([full.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+            .env(ISOLATED, &full)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success()
+                && stdout.contains("running 1 test")
+                && stdout.contains("1 passed"),
+            "{full}: {stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 
     const S: fn(u64) -> Duration = Duration::from_secs;
 
@@ -177,8 +230,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn enter_closes_every_pool_and_wakes_every_waiter() {
+    #[test]
+    fn enter_closes_every_pool_and_wakes_every_waiter() {
+        isolated(module_path!(), "enter_closes_every_pool_and_wakes_every_waiter", entered_body);
+    }
+
+    async fn entered_body() {
         let pool = std::sync::Arc::new(Pool(Default::default()));
         register(std::sync::Arc::downgrade(&pool) as Weak<dyn Quiets>);
         let waiter = tokio::spawn(entered());

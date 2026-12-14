@@ -6,6 +6,7 @@ credentials.json with the rest of its state, so every try started signed out. --
 own credentials.json files and puts them back only into the same bundle id; never another build's session.
 """
 
+import os
 import importlib.util
 import subprocess
 import sys
@@ -13,9 +14,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("remake", HERE / "test_side_instance_remake_clears_old_identity.py")
-remake = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(remake)
+sys.path.insert(0, os.path.dirname(str(HERE / "test_side_instance_remake_clears_old_identity.py")))
+import test_side_instance_remake_clears_old_identity as remake  # by name: one module object per file (tests/test_script_module_loads.py)
 
 
 class SideInstanceKeepsSignInTests(remake.SideInstanceRemakeTests):

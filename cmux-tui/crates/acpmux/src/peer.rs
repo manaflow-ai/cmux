@@ -215,7 +215,7 @@ pub enum PeerNotice {
         gone: Vec<String>,
     },
     SessionChanged {
-        session: Value,
+        session: Arc<Value>,
         kind: String,
         seq: u64,
     },
@@ -558,6 +558,9 @@ pub struct Peer {
     /// read: an `ssh://` peer without its own port forwards there (`tunnel_target`). None: no
     /// record, or none read yet; the tunnel forwards to [`SSH_PEER_PORT`].
     remote_listen: StdMutex<Option<SocketAddr>>,
+    /// A forward to the port the URL names was refused and the machine's record named another:
+    /// the tunnel forwards to the record from then on (`tunnel_target`).
+    url_port_refused: AtomicBool,
     /// The last connect attempt ran past a `LinkTimings` deadline: every path's dial past
     /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
     /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
@@ -1239,11 +1242,19 @@ pub fn remote_listener_text(bytes: &[u8]) -> Option<SocketAddr> {
     (addr.ip().is_loopback() && addr.port() != 0).then_some(addr)
 }
 
-/// Where an `ssh://` peer's tunnel forwards to: the URL's own port when it names one, else the
-/// address the machine's daemon recorded when the peer read it, else [`SSH_PEER_PORT`].
-pub fn tunnel_target(url_port: u16, recorded: Option<SocketAddr>) -> SocketAddr {
+/// Where an `ssh://` peer's tunnel forwards to: the URL's own port when it names one and that
+/// port was not refused, else the address the machine's daemon recorded when the peer read it,
+/// else the URL's port ([`SSH_PEER_PORT`] when it names none). `url_port_refused`: a forward to
+/// the URL's own port found nothing listening and the record named another port
+/// (`Peer::reread_listener`), so a port pinned by hand (`ssh://box:49254`) follows the daemon
+/// when it starts on another one.
+pub fn tunnel_target(
+    url_port: u16,
+    recorded: Option<SocketAddr>,
+    url_port_refused: bool,
+) -> SocketAddr {
     match recorded {
-        Some(recorded) if url_port == SSH_PEER_PORT => recorded,
+        Some(recorded) if url_port == SSH_PEER_PORT || url_port_refused => recorded,
         _ => SocketAddr::from(([127, 0, 0, 1], url_port)),
     }
 }

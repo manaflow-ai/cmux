@@ -716,6 +716,7 @@ fn device(id: &str, name: &str, kind: Kind, os: Option<&str>, via: Via) -> Devic
 fn all_selects_routed_macs_and_skips_phones_cloud_pool_and_unrouted_devices() {
     let peer = |n: &str| Via::Peer { name: n.into() };
     let listing = Listing {
+        cloud_hub_device_ids: vec![],
         network: NetworkStatus { kind: NetworkKind::Tailscale, up: true, this: None, detail: None },
         devices: vec![
             device(
@@ -954,7 +955,7 @@ fn every_answer_to_allow_agents_is_a_line_and_none_is_a_fail() {
 fn seeded_feed_read_sends_no_credential() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
-    assert_eq!(super::verbs::http_get(FEED).unwrap(), b"{}");
+    assert_eq!(http_get(FEED).unwrap(), b"{}");
     let sent: Vec<_> = cmux_egress::capture::requests_to("files-next.cmux.com")
         .into_iter()
         .filter(|r| r.target == "/nightly-next/appcast-arm64.xml")

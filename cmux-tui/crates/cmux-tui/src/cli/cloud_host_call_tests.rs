@@ -21,8 +21,8 @@ fn only_an_agent_with_no_terminal_and_no_app_carries_calls() {
     let in_terminal = env(&[("CMUX_AGENT_SESSION", "acp_1"), ("CMUX_TUI_TERMINAL_ID", "term_1")]);
     assert_eq!(carried_session(&in_terminal, false), None);
     // A person's shell, or an empty session.
-    assert_eq!(carried_session(&env(&[]), false), None);
-    assert_eq!(carried_session(&env(&[("CMUX_AGENT_SESSION", "")]), false), None);
+    assert_eq!(carried_session(env(&[]), false), None);
+    assert_eq!(carried_session(env(&[("CMUX_AGENT_SESSION", "")]), false), None);
 }
 
 #[test]
