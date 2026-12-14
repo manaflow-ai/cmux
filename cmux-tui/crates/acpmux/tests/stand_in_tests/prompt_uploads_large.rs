@@ -87,7 +87,6 @@ impl Client {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_two_gigabyte_file_of_any_type_reaches_a_busy_chat_by_path() {
-    let home = crate::daemon_env::process_home();
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE], "family": "codex"}},
         "defaultHarness": "fake",
