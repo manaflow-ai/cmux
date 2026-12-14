@@ -28,13 +28,17 @@ import {
   setChatLoadPhase,
 } from "./shared";
 import { copyPrompt, drawSkeleton } from "./skeleton";
+import { PANE_MARK, paneRing } from "../paneMarkGeometry";
+import { setLoopPhase } from "../../../ui/spinnerClock";
 import { agentThemeColors } from "../../shared/themeVariables";
 import type { AgentSessionTheme } from "../../shared/types";
 
 /// The copy shows its final frame: what was running when it was written ends at once, as the
 /// motion-off rule ends it (WebTheme `data-cmux-motion="off"`), so nothing in it enters again.
+/// Only the newly drawn load cue turns. Spinners in the saved history stay frozen.
 const STILL =
-  "*,*::before,*::after{transition:none!important;animation-duration:0s!important;" +
+  ":not(:where([data-chat-load-cue] > .acpmux-pane-spinner)),*::before,*::after{" +
+  "transition:none!important;animation-duration:0s!important;" +
   "animation-delay:0s!important;animation-iteration-count:1!important}";
 /// The stand-ins are blocks the size of the viewport. `<html>` and `<body>` already paint their own
 /// backgrounds under the copy, so the stand-ins paint none (a translucent one would paint twice).
@@ -121,6 +125,40 @@ function setAttributes(element: Element, attributes: SnapshotAttributes): void {
       // A name the markup allowed but setAttribute does not: left out.
     }
   }
+}
+
+/// PaneSpinner, before React loads. Use the pane's ring and clock, including its static and
+/// reduced-motion looks. paneMark.test.tsx checks this SVG against the component.
+export function drawChatLoadCue(root: ParentNode): void {
+  const cue = appendChatLoadCue(root);
+  if (!cue) return;
+  const { side, thickness } = PANE_MARK;
+  const { radius, dash } = paneRing();
+  const middle = String(side / 2);
+  const svg = (tag: string) => cue.ownerDocument.createElementNS("http://www.w3.org/2000/svg", tag);
+  const spinner = svg("svg");
+  setAttributes(spinner, {
+    class: "cv-spinner acpmux-pane-spinner",
+    width: String(side),
+    height: String(side),
+    viewBox: `0 0 ${side} ${side}`,
+    fill: "none",
+    "aria-hidden": "true",
+    "data-spinner-look": "pane",
+  });
+  const arc = svg("circle");
+  setAttributes(arc, {
+    cx: middle,
+    cy: middle,
+    r: String(radius),
+    stroke: "currentColor",
+    "stroke-width": String(thickness),
+    "stroke-dasharray": dash,
+    transform: `rotate(-90 ${middle} ${middle})`,
+  });
+  spinner.append(arc);
+  cue.append(spinner);
+  setLoopPhase(cue, "--cmux-spinner-period");
 }
 
 /// Script, frames and handlers out of the parsed copy: it draws, it never runs anything.
@@ -274,7 +312,7 @@ export function paintSnapshot(
     host.style.removeProperty("opacity");
     live.style.opacity = "0";
     restoreScroll(body);
-    appendChatLoadCue(shadow);
+    if (!chromeOnly) drawChatLoadCue(shadow);
     // The copy's prompt takes clicks and typing now (skeleton.ts); it never sends.
     const prompt = copyPrompt(body);
     if (prompt) drawSkeleton(doc, body, prompt);
