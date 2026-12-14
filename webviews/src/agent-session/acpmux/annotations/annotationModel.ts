@@ -217,25 +217,28 @@ export function flushAnnotationDrafts() {
   if (!dirty.size) return;
   try {
     const store = storage();
-    const record = parseRecord(store?.getItem(STORAGE_KEY));
+    if (!store) return;
+    const record = parseRecord(store.getItem(STORAGE_KEY));
     for (const session of dirty) {
       const annotations = drafts.get(session)?.annotations ?? [];
       if (annotations.length) record.set(session, [...annotations]);
       else record.delete(session);
     }
-    dirty.clear();
-    if (!record.size) store?.removeItem(STORAGE_KEY);
-    else
+    if (!record.size) {
+      store.removeItem(STORAGE_KEY);
+      dirty.clear();
+    } else
       try {
-        store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
+        store.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
       } catch {
         // Full with crops or files: the words survive a reload, the crops and files only live for this page.
         const words = [...record].map(([session, list]) => [
           session,
           list.map(({ image: _, attachments: __, ...item }) => item),
         ]);
-        store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
+        store.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
       }
+    if (record.size) dirty.clear();
   } catch {
     // Storage full or off: the draft still lives for this page.
   }

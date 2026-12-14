@@ -517,3 +517,36 @@ test("files survive a reload; storage too full for them keeps the words", () => 
   if (had) Object.defineProperty(globalThis, "localStorage", had);
   else delete (globalThis as { localStorage?: Storage }).localStorage;
 });
+
+test("a failed storage flush is retried without another draft mutation", () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const items = new Map<string, string>();
+  let failures = 2;
+  const store = {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      if (failures > 0) {
+        failures--;
+        throw new Error("Storage unavailable");
+      }
+      items.set(name, value);
+    },
+    removeItem: (name: string) => void items.delete(name),
+  } as Storage;
+  Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true });
+  const key = "cmux.acpmux.responseAnnotationDrafts.v1";
+  resetAnnotationStore();
+  try {
+    addAnnotation("chat-retry", "retry me", source);
+    flushAnnotationDrafts();
+    expect(items.has(key)).toBe(false);
+
+    flushAnnotationDrafts();
+    const saved = JSON.parse(items.get(key) ?? "{}") as Record<string, ResponseAnnotation[]>;
+    expect(saved["chat-retry"]?.[0]?.text).toBe("retry me");
+  } finally {
+    resetAnnotationStore();
+    if (had) Object.defineProperty(globalThis, "localStorage", had);
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
+  }
+});
