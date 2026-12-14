@@ -4,6 +4,7 @@ renderer, gpu, acpmux, terminals) for every app, the report prints that table, a
 WebKit XPC processes were counted.
 Run: python3 -I scripts/perf-bench/tests/test_rivals_groups.py"""
 import contextlib, io, json, os, sys, tempfile, unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -149,7 +150,46 @@ class ByProcess(unittest.TestCase):
         text = "\n".join(rivals.growth_by_process_lines([sample], ["cmux"]))
         self.assertIn("Idle growth by process: cmux NEXT", text)
         self.assertIn("| renderer | +1.000 | +57.143 | 1 | 0 |", text)
-        self.assertIn("| 2 | renderer | renderer | 200.0 | 200.0 | +200.0 |", text)
+        self.assertIn("| 2 | renderer | renderer | – | 200.0 | 200.0 | +200.0 |", text)
+
+
+class RendererPages(unittest.TestCase):
+    def test_release_report_joins_shared_clients_without_private_data(self):
+        report = {
+            "helpers": [{"pid": 932, "client": 7, "extension": False},
+                        {"pid": 933, "client": 8, "extension": False},
+                        {"pid": 934, "extension": True}, {"pid": 935, "client": 9, "extension": False}],
+            "pages": [{"url": "cmux-page://cmux.agent/private?secret", "title": "private", "hidden": True,
+                       "renderer_clients": [7, 8], "owner": {"kind": "agent", "tab": "private"}},
+                      {"url": "https://private.example/path", "renderer_clients": [7, 7]},
+                      {"url": "cmux-page://cmux.private/path", "renderer_clients": [7]}]}
+        self.assertEqual(rivals.renderer_pages(report), {
+            932: "agent [agent tab] (hidden) + browser-tab + internal", 933: "agent [agent tab] (hidden)",
+            934: "(extension)", 935: "(no page)"})
+
+    @patch("session_real.app_rpc")
+    def test_late_birth_is_labeled_once_and_growth_is_unchanged(self, rpc):
+        series = {1: {"kind": "main", "points": [(90, 50), (163, 50), (300, 50)]},
+                  2: {"kind": "renderer", "points": [(163, 178), (300, 90)]}}
+        rivals.label_renderers("sock", series, [1])
+        rpc.assert_not_called()
+        rpc.return_value = {"helpers": [{"pid": 2, "extension": True}], "pages": []}
+        for _ in range(2):
+            rivals.label_renderers("sock", series, [1, 2])
+        rpc.assert_called_once_with("sock", "renderers.list", {"interval_ms": 0}, timeout=4)
+        row = rivals.growth_by_process(series, 90)[0]
+        self.assertEqual((row["page"], row["born_s"], row["added_mb"]), ("(extension)", 163, 90))
+
+    @patch("session_real.app_rpc")
+    def test_retry_unattached_and_unavailable_together_then_stop(self, rpc):
+        series = {pid: {"kind": "renderer"} for pid in (1, 2, 3)}
+        helpers = [{"pid": pid, "client": pid, "extension": False} for pid in (1, 2)]
+        rpc.side_effect = [RuntimeError("private"), {"helpers": helpers, "pages": []},
+                           {"helpers": helpers, "pages": [{"url": "about:blank", "renderer_clients": [1]}]}]
+        for _ in range(5):
+            rivals.label_renderers("sock", series, [1, 2, 3])
+        self.assertEqual(rpc.call_count, 3)
+        self.assertEqual([entry["page"] for entry in series.values()], ["blank", "(no page)", "(unavailable)"])
 
 
 if __name__ == "__main__":
