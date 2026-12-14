@@ -196,11 +196,15 @@ mod tests {
 
     #[test]
     fn settings_read_nested_or_flat() {
-        let nested = json!({"agentPane": {"dictationEngine": "groq", "dictationEngineURL": "https://x.dev/v1",
+        let nested = json!({"agentPane": {"dictationEngine": "groq", "dictationEngineURL": "https://example.test/v1",
             "dictationEngineModel": "m"}});
         assert_eq!(
             settings_from(&nested),
-            Settings { engine: "groq".into(), url: "https://x.dev/v1".into(), model: "m".into() }
+            Settings {
+                engine: "groq".into(),
+                url: "https://example.test/v1".into(),
+                model: "m".into()
+            }
         );
         let flat = json!({"agentPane.dictationEngine": "whisperCpp"});
         assert_eq!(settings_from(&flat).engine, "whisperCpp");
