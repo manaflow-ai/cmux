@@ -27,6 +27,7 @@ type Result<M, E> = { rows: readonly SearchRow<M, E>[]; ranked: readonly SearchR
 
 type CachedResult = { rows: Uint32Array; ranked: Uint32Array };
 type RowSnapshot = {
+  entry: number;
   id: string;
   name: string;
   harness: string;
@@ -92,17 +93,21 @@ export class ModelSearchIndex<M extends QueryModel, E> {
   ) {
     this.own = options.own ?? (() => false);
     const rows: SearchRow<M, E>[] = [];
-    for (const entry of entries) {
+    const entryAtByRow: number[] = [];
+    for (let entryAt = 0; entryAt < entries.length; entryAt += 1) {
+      const entry = entries[entryAt]!;
       const harness = harnessName(entry);
       const modes = options.modes?.(entry) ?? NO_MODES;
       for (const model of models(entry)) {
         const words = options.words?.(model) ?? NO_MODES;
         rows.push({ model, entry, harness, at: rows.length, words: words.join(" "), modes });
+        entryAtByRow.push(entryAt);
       }
     }
     this.rows = rows;
     const owner = options.own as ((entry: unknown) => boolean) | undefined;
-    const snapshots = rows.map((row) => ({
+    const snapshots = rows.map((row, rowAt) => ({
+      entry: entryAtByRow[rowAt]!,
       id: row.model.id,
       name: row.model.name,
       harness: row.harness,
@@ -236,6 +241,7 @@ function sameCatalog(a: readonly RowSnapshot[], b: readonly RowSnapshot[]): bool
     const left = a[index]!;
     const right = b[index]!;
     if (
+      left.entry !== right.entry ||
       left.id !== right.id ||
       left.name !== right.name ||
       left.harness !== right.harness ||

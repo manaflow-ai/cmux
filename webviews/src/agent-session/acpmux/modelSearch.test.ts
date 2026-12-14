@@ -233,3 +233,26 @@ test("the index lists each harness's bigger versions first, harnesses in catalog
     "Claude Code: Fable 5.1",
   ]);
 });
+
+test("cached results do not cross entry boundaries", () => {
+  const models = [
+    { id: "fable-5", name: "Fable 5" },
+    { id: "fable-5-2", name: "Fable 5.2" },
+  ];
+  const first = new ModelSearchIndex(
+    [{ name: "OpenCode", models }],
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(first.find(parseQuery("fable", efforts)).map((row) => row.model.id)).toEqual(["fable-5-2", "fable-5"]);
+
+  const split = new ModelSearchIndex(
+    [
+      { name: "OpenCode", models: [models[0]!] },
+      { name: "OpenCode", models: [models[1]!] },
+    ],
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(split.find(parseQuery("fable", efforts)).map((row) => row.model.id)).toEqual(["fable-5", "fable-5-2"]);
+});
