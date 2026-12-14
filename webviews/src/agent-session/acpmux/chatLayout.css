@@ -4,13 +4,16 @@
    (model.ts measures those), so switching a look under an open chat never re-measures a row. */
 
 /* Message box shape: a pill (a minimal chat assistant app's composer) or square and docked (a
-   dense code-first app's). Only the corner changes; the box keeps its size. */
+   dense code-first app's). Only the corner changes; the box keeps its size. The annotation comment box
+   (annotations/annotations.css) takes the same shape as the composer. */
 :root[data-chat-composer="pill"] .acpmux-composer-box,
-:root[data-chat-composer="pill"] .acpmux-asks-stack {
+:root[data-chat-composer="pill"] .acpmux-asks-stack,
+:root[data-chat-composer="pill"] .cv-annotation-editor {
   --acpmux-composer-radius: 26px;
 }
 :root[data-chat-composer="square"] .acpmux-composer-box,
-:root[data-chat-composer="square"] .acpmux-asks-stack {
+:root[data-chat-composer="square"] .acpmux-asks-stack,
+:root[data-chat-composer="square"] .cv-annotation-editor {
   --acpmux-composer-radius: 4px;
 }
 

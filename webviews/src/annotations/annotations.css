@@ -157,8 +157,9 @@
   overflow: hidden;
   gap: 0;
   padding: 0;
-  /* The composer's corner (Leo, 2026-12-13: "the text box theme needs to be the same as the composer's text
-     box theme"); the reference's 22 px where no composer sets one. */
+  /* The composer's shape (Leo, 2026-12-13: "the text box theme needs to be the same as the composer's text
+     box theme"): the pill or square message box (chatLayout.css names this editor), else the 22 px pill,
+     the Codex look's composer corner at Default density. */
   border-radius: var(--acpmux-composer-radius, var(--cv-annotation-editor-radius));
   transform-origin: 0 0;
   transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
