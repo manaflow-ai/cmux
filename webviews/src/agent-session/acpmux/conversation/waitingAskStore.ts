@@ -145,6 +145,7 @@ export function claimedReply(prompt: string): string | undefined {
 export type AnswerState = { sending?: string; sent?: string; failed?: boolean; typed?: string };
 const answerStates = new Map<string, AnswerState>();
 const listeners = new Set<() => void>();
+const keyedListeners = new Map<string, Set<() => void>>();
 const IDLE: AnswerState = {};
 
 export const answerState = (key: string): AnswerState => answerStates.get(key) ?? IDLE;
@@ -162,8 +163,14 @@ export const answeredAsks = (): ReadonlySet<string> => answered;
 export function setAnswerState(key: string, state: AnswerState): void {
   if (!state.sending && !state.sent && !state.failed) answerStates.delete(key);
   else answerStates.set(key, state);
-  const keys = [...answerStates].filter(([, kept]) => givenAnswer(kept) !== undefined).map(([kept]) => kept);
-  if (keys.length !== answered.size || keys.some((kept) => !answered.has(kept))) answered = new Set(keys);
+  // Only this key can change membership. Keep the existing snapshot and avoid walking
+  // retained answers when a send settles or a failed answer's draft changes.
+  if (answered.has(key) !== (givenAnswer(answerState(key)) !== undefined)) {
+    const keys = [...answerStates].filter(([, kept]) => givenAnswer(kept) !== undefined).map(([kept]) => kept);
+    answered = new Set(keys);
+  }
+  const keyed = keyedListeners.get(key);
+  if (keyed) for (const listener of keyed) listener();
   for (const listener of listeners) listener();
 }
 
@@ -174,9 +181,19 @@ export function withAnswered(dismissed: ReadonlySet<string>, given: ReadonlySet<
   return new Set([...dismissed, ...given]);
 }
 
-export function subscribeAnswers(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+/// With a key, only that answer's changes wake the listener; without one, every update does.
+export function subscribeAnswers(listener: () => void, key?: string): () => void {
+  if (key === undefined) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+  const keyed = keyedListeners.get(key) ?? new Set<() => void>();
+  keyedListeners.set(key, keyed);
+  keyed.add(listener);
+  return () => {
+    keyed.delete(listener);
+    if (keyed.size === 0 && keyedListeners.get(key) === keyed) keyedListeners.delete(key);
+  };
 }
 
 /// The asks stack above the composer: whether it shows, and whether it holds the keys the composer

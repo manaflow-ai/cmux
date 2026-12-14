@@ -104,6 +104,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             scripts/ci
             # The next step runs this local action again; this checkout replaces the copy brought above.
             .github/actions/mirror-checkout/action.yml
@@ -130,6 +131,7 @@ jobs:
           path: built
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             cmux-next-ios/project.yml
             /.gitmodules
             scripts/ci/deadline_http.py
@@ -455,6 +457,7 @@ jobs:
     steps:
       - name: Checkout the builder branch (trusted signing script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1

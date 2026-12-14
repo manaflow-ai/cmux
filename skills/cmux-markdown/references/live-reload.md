@@ -1,6 +1,32 @@
 # Live Reload Behavior
 
-This describes the Markdown panel of the classic app. cmux-next opens Markdown in its own page (`cmux open <path>`); this behavior is not verified there.
+## cmux NEXT
+
+The Markdown page subscribes to file changes. With no unsaved edits, a
+changed file replaces the displayed text in place. Notifications carrying
+the saved hash are ignored, and changes for a file the page has already
+left are ignored. A disk change during a save is held until the save settles.
+
+If the editor has unsaved text, a different disk version raises a conflict
+banner and cancels pending autosave. **Reload** discards the local edits and
+uses the disk text; **Keep Mine** explicitly saves the local version. A deleted
+file raises the conflict banner without the Reload choice. Remote file
+unavailability is a separate notice and leaves the displayed text intact.
+
+Ordinary Cmd-R reloads the current file in place after saving pending edits;
+a conflict, failed save or failed read can prevent it. Prefer leaving the tab
+open while working, and inspect any conflict before writing again.
+
+The implementation is in
+[`webviews/src/pages/markdown/store.ts`](../../../webviews/src/pages/markdown/store.ts)
+and its [host contract](../../../webviews/src/pages/markdown/host.ts). The
+[file page watcher interface](../../../Packages/macOS/CmuxNext/Sources/CmuxNextFiles/FilePageWatching.swift)
+covers local and remote files. These are the implementation's current
+semantics; the Classic timing details below do not apply to NEXT.
+
+## Classic cmux
+
+The rest of this page describes the Classic Markdown panel.
 
 The panel watches the file with a kernel-level watcher (`DispatchSource` with `O_EVTONLY`) for write, extend, delete, and rename events, and re-renders on change.
 

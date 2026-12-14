@@ -106,7 +106,7 @@ test("a probe failure is shown as checking while a catalog refresh is in flight"
   });
   const client = { harnesses: async () => pending };
   const queryClient = createPaneQueryClient();
-  queryClient.setQueryData(harnessCatalogKey(1), stale, { updatedAt: 0 });
+  queryClient.setQueryData(harnessCatalogKey(1, "/project"), stale, { updatedAt: 0 });
   const cache = new HarnessCatalogCache(() => undefined);
   function Pane() {
     const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
@@ -124,7 +124,8 @@ test("a probe failure is shown as checking while a catalog refresh is in flight"
 
   await act(async () => {
     finish([{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }]);
-    await pending;
+    await queryClient.refetchQueries({ queryKey: harnessCatalogKey(1, "/project") }, { cancelRefetch: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(host.textContent).toBe("ready");
 });
@@ -137,7 +138,7 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
   const { usePickerCatalog, resetModelCatalogForTests } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   resetModelCatalogForTests();
 
@@ -278,4 +279,108 @@ test("an agent with no models yet says so and points at Refresh models, not No m
   const text = dom.window.document.body.textContent ?? "";
   expect(text).toContain("No models yet. Refresh to ask the agent again.");
   expect(text).not.toContain("No matching models");
+});
+
+test("opening the picker re-reads a fresh incomplete Grok catalog without forcing a global probe", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, useHarnessCatalog, useRefreshOnPickerOpen } =
+    await import("../src/agent-session/acpmux/catalog");
+  const queryClient = createPaneQueryClient();
+  const row = { id: "grok", name: "Grok", models: [{ id: "default" }] };
+  queryClient.setQueryData(harnessCatalogKey(2), [row]);
+  let reads = 0;
+  const client = {
+    harnesses: async () => {
+      reads++;
+      return [{ ...row, models: [{ id: "grok-4.7" }] }];
+    },
+  };
+  function Pane() {
+    const rows = useHarnessCatalog({ id: 2, client }, []);
+    useRefreshOnPickerOpen(true);
+    return <span>{rows[0]?.models[0]?.id}</span>;
+  }
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    ),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(host.textContent).toBe("grok-4.7");
+  expect(reads).toBe(1);
+});
+
+// Kiro and OpenRouter sat on "Checking…" with only Refresh (2026-12-13): a catalog read or a
+// Refresh models that never answers must end, so the picker shows the harness's own state and
+// Refresh can be pressed again.
+test("a catalog read that never answers stops reading Checking after its bound", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, HarnessCatalogCache, useHarnessCatalog } =
+    await import("../src/agent-session/acpmux/catalog");
+  const stale: HarnessCatalog = [
+    { id: "kiro", name: "Kiro", models: [], unavailable: "Authentication required", probeFailed: true },
+  ];
+  const client = { harnesses: () => new Promise<HarnessCatalog>(() => undefined) };
+  const queryClient = createPaneQueryClient();
+  queryClient.setQueryData(harnessCatalogKey(1, "/project"), stale, { updatedAt: 0 });
+  const cache = new HarnessCatalogCache(() => undefined);
+  function Pane() {
+    const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project", 20);
+    return <span>{catalog[0]?.checking ? "checking" : (catalog[0]?.unavailable ?? "ready")}</span>;
+  }
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.textContent).toBe("checking");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(host.textContent).toBe("Authentication required");
+});
+
+test("Refresh models that never answers ends as failed and can be pressed again", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  let asked = 0;
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <ModelPicker
+        catalog={[{ id: "openrouter", name: "OpenRouter", models: [] }]}
+        harness="openrouter"
+        label="OpenRouter"
+        efforts={[]}
+        recents={[]}
+        onLand={() => undefined}
+        onEffort={() => undefined}
+        catalogRefresh={{
+          status: "idle",
+          boundMs: 20,
+          refresh: () => {
+            asked++;
+            return new Promise(() => undefined);
+          },
+        }}
+      />,
+    );
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  const refresh = () => dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh models"]')!;
+  await act(async () => refresh().click());
+  expect(refresh().disabled).toBe(true);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(refresh().disabled).toBe(false);
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
+  await act(async () => refresh().click());
+  expect(asked).toBe(2);
 });

@@ -1,3 +1,4 @@
+import { isDefaultChoice } from "./defaultChoice";
 import { catalogModel, harnessRefusal, normalizeCatalog } from "./harnessCatalog";
 import type { AcpmuxSnapshot } from "./model";
 
@@ -57,12 +58,19 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
         probeFailed: true,
         ...(confirmed.has(harness.id) ? { refusalConfirmed: true as const } : {}),
       };
-    return checking.has(harness.id) ? { ...harness, checking: true } : harness;
+    if (checking.has(harness.id)) return { ...harness, checking: true };
+    if (harness.checking && byHarness.get(harness.id)?.some((model) => !isDefaultChoice(model))) {
+      const { checking: _checking, ...ready } = harness;
+      return ready;
+    }
+    return harness;
   };
   const merged = catalog.map((harness) =>
     withReason({
       ...harness,
-      models: harness.models.length > 0 ? harness.models : (byHarness.get(harness.id) ?? []),
+      models: harness.models.some((model) => !isDefaultChoice(model))
+        ? harness.models
+        : (byHarness.get(harness.id)?.length ? byHarness.get(harness.id)! : harness.models),
       ...(topModels.has(harness.id) ? { topModels: topModels.get(harness.id) } : {}),
     }),
   );

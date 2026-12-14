@@ -344,6 +344,7 @@ pub fn discover_harnesses_from(
         ("claude", "claude"),
         ("gemini", "gemini"),
         ("opencode", "opencode"),
+        ("github-copilot-cli", "copilot"),
         ("opencode-v2", "opencode2"),
         ("deepseek", "dsh"),
         // pi (earendil-works/pi) speaks ACP through the pi-acp adapter,
@@ -407,6 +408,7 @@ pub fn discover_harnesses_from(
             let (kind, argv) = match bin {
                 "claude" => (HarnessKind::ClaudeStdio, vec![path]),
                 "sr" => (HarnessKind::ClaudeStdio, vec![path, "claude".into(), "proxy".into()]),
+                "copilot" => (HarnessKind::Acp, vec![path, "--acp".into()]),
                 "omp" => (HarnessKind::Acp, vec![path, "acp".into()]),
                 "prime-agent" => (HarnessKind::Acp, vec![path, "--mode".into(), "acp".into()]),
                 "grok" => (HarnessKind::Acp, vec![path, "agent".into(), "stdio".into()]),

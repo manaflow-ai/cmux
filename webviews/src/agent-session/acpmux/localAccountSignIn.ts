@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 // The model picker's Add account on this Mac (cmux#68911: "doing this sign in process doesn't
 // work"): a new Claude or ChatGPT account signs in in place through the daemon's own sign-in
 // (`_acpmux/account/sign_in {family, name}`, server/account_sign_in.rs), the one Settings > Accounts
@@ -138,15 +139,19 @@ const terminalLogins = new Map([
   ["pi", "pi-acp --terminal-login"],
   ["opencode", "opencode auth login"],
   ["opencode-v2", "opencode2 auth login"],
-  // These two are OpenCode provider profiles, distinct from the Copilot CLI.
+  // This profile is distinct from the native Copilot CLI.
   ["github-copilot", "opencode auth login --provider github-copilot"],
-  ["openrouter", "opencode auth login --provider openrouter"],
+  // The OpenRouter runner requires the local connection key even when using OpenCode.
+  ["openrouter", "cmux openrouter login"],
   ["cursor", "cursor-agent login"],
   ["kiro", "kiro-cli login"],
   ["openclaw", "openclaw onboard"],
   ["hermes", "hermes model"],
   ["omp", "omp login"],
   ["muse", "muse login"],
+  ["muse-code", "muse login"],
+  ["deepseek", "dsh web"],
+  ["prime", "prime-agent"],
 ]);
 
 /// Spend the click on tab.open immediately. Only the host accepting the tab
@@ -161,7 +166,7 @@ export async function openAccountLogin(
   const text = loginFor(rows, catalog, family);
   if (!text) return "none";
   try {
-    await native("tab.open", { kind: "terminal", text, ...(cwd ? { cwd } : {}), run: true });
+    await native("tab.open", loginTerminal(text, cwd));
     return "opened";
   } catch {
     return "refused";

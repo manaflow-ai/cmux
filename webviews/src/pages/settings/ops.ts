@@ -1003,6 +1003,8 @@ export type ModelConnection = {
   canServeCloud?: boolean;
   cloudFamilies?: string[];
   launchHarness?: string | null;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
   /** True for a saved key checkable against its provider's standard endpoint. */
   canCheckAccess?: boolean;
   /** Unix seconds for a Claude token captured on this Mac. */
@@ -1228,6 +1230,8 @@ export type AgentHarnessRow = {
   unavailable?: string;
   probeError?: string;
   sourcePath?: string;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
 };
 
 export type AgentDoctorStep = {
