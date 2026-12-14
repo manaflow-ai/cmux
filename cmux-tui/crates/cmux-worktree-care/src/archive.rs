@@ -50,13 +50,18 @@ pub fn trim_guarded(
 ) -> Result<u64, String> {
     let before = available(&worktree.path);
     let processes = uses()?;
+    let deadline = std::time::Instant::now() + crate::inventory::DATA_WALK;
     for entry in &facts.build_output {
         let path = worktree.path.join(entry.trim_end_matches('/'));
         if !path.starts_with(&worktree.path) || procs::inside(&processes, &path).is_some() {
             continue;
         }
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if entry.ends_with('/') != meta.is_dir() {
+            return Err(format!("output changed type: {}", path.display()));
+        }
         preserve(&path)?;
+        crate::repository_boundary::check(&worktree.path, &path, deadline)?;
         let removed = if meta.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
