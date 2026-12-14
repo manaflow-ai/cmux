@@ -8,7 +8,7 @@ import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { documentName, type Artifact } from "./artifactPreview";
 import { isCmuxExec, readAnswer } from "./cmuxExec";
 import { mcpCall } from "./mcpCalls";
-import { PrefixFlatCache, type PrefixFlat } from "./prefixFlatMap";
+import { PrefixFlatCache } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -168,7 +168,12 @@ function buildRenderCall(
     typeof input?.title === "string" && input.title.trim()
       ? input.title.trim()
       : path.split(/[\\/]/).pop() || undefined;
-  const outputId = typeof output?.id === "string" && output.id ? output.id : undefined;
+  const outputId =
+    typeof output?.id === "string" && output.id
+      ? output.id
+      : typeof input?.renderId === "string" && input.renderId
+        ? input.renderId
+        : undefined;
   return update
     ? { html: "", path, title, id: update, update: true }
     : { html: "", path, title, id: outputId ?? renderId(path) };
@@ -201,18 +206,34 @@ export type RenderPage = { first: string; id: string; calls: RenderCall[] };
 export function renderPages(rows: readonly AcpmuxRow[]): Map<string, RenderPage> {
   // Read on every snapshot: only the rows after the last kept one are read again
   // (prefixFlatMap.ts), so a snapshot costs the rows it changed.
-  const read = renderCallReads.read(rows);
-  const kept = lastPages.get(read);
+  const found = renderCallReads.read(rows).items;
+  const kept = lastPages.get(found);
   if (kept) return kept;
-  const found = read.items;
-  // A snapshot whose render calls are the last one's (a streaming delta, most snapshots) keeps its
-  // pages, so the cards and the panel do not draw again.
-  if (
-    last &&
-    last.found.length === found.length &&
-    last.found.every(([id, call], index) => id === found[index]![0] && call === found[index]![1])
-  )
-    return last.pages;
+  // A kept prefix with no changed render calls retains the items array, even when another chat
+  // rendered in between. When an activity row itself changes, its render calls can still be the
+  // same; check a few recent lists without keeping their transcript or HTML alive.
+  const live: WeakRef<readonly [string, RenderCall][]>[] = [];
+  let same: Map<string, RenderPage> | undefined;
+  for (const ref of recentPages) {
+    const previous = ref.deref();
+    if (!previous) continue;
+    const pages = lastPages.get(previous);
+    if (!pages) continue;
+    live.push(ref);
+    if (
+      !same &&
+      previous.length === found.length &&
+      previous.every(([id, call], index) => id === found[index]![0] && call === found[index]![1])
+    )
+      same = pages;
+  }
+  const pages = same ?? buildRenderPages(found);
+  lastPages.set(found, pages);
+  recentPages = [new WeakRef(found), ...live].slice(0, 4);
+  return pages;
+}
+
+function buildRenderPages(found: readonly [string, RenderCall][]): Map<string, RenderPage> {
   const pages = new Map<string, RenderPage>();
   const latest = new Map<string, RenderPage>();
   for (const [id, call] of found) {
@@ -229,14 +250,12 @@ export function renderPages(rows: readonly AcpmuxRow[]): Map<string, RenderPage>
     pages.set(id, page);
     latest.set(page.id, page);
   }
-  last = { found, pages };
-  lastPages.set(read, pages);
   return pages;
 }
 const renderCallReads = new PrefixFlatCache<AcpmuxRow, [string, RenderCall]>(rowRenderCalls);
-let last: { found: readonly [string, RenderCall][]; pages: Map<string, RenderPage> } | undefined;
-/// The pages of each kept pass (a pass the cache dropped goes with its entry).
-const lastPages = new WeakMap<PrefixFlat<AcpmuxRow, [string, RenderCall]>, Map<string, RenderPage>>();
+/// The pages of each kept item list; a closed chat leaves no strongly held list or result here.
+const lastPages = new WeakMap<readonly [string, RenderCall][], Map<string, RenderPage>>();
+let recentPages: WeakRef<readonly [string, RenderCall][]>[] = [];
 
 /// One row's render calls with an id, by tool-call id.
 function rowRenderCalls(row: AcpmuxRow): [string, RenderCall][] {

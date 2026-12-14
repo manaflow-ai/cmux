@@ -3388,19 +3388,33 @@ def trim_stale_deps(deps: Path, report: list) -> None:
 PROFILE_CACHES = ("deps", "incremental", "build", ".fingerprint", "examples")
 
 
-def entry_bytes(path: Path) -> int:
-    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry."""
+def inode_blocks(st: os.stat_result, seen: set | None) -> int:
+    """st's allocated bytes, or 0 when another hard link to the same inode was already counted in SEEN."""
+    if seen is not None and st.st_nlink > 1:
+        key = (st.st_dev, st.st_ino)
+        if key in seen:
+            return 0
+        seen.add(key)
+    return st.st_blocks * 512
+
+
+def entry_bytes(path: Path, seen: set | None = None) -> int:
+    """Allocated bytes of one file or tree (st_blocks, as du counts), without a du process per entry. With SEEN, a
+    file with more than one hard link counts once across every call that shares SEEN, as du counts it: rustc links
+    an object of incremental/ into deps/ and the fleet's dedupe links identical files, so a try/ that du put at 13.2
+    GiB summed to 46.5 GiB per link (a slot Mac, 2026-12-14: 485029 linked files in deps/), every keep-warm pass
+    logged \"34.8 GiB after the trim, over 12 GiB\" and dropped 11.7 GiB of units the next build compiled again."""
     try:
         st = path.lstat()
     except OSError:
         return 0
     if not path.is_dir() or path.is_symlink():
-        return st.st_blocks * 512
+        return inode_blocks(st, seen)
     total = 0
     for root, dirs, files in os.walk(path):
         for name in files + dirs:
             try:
-                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+                total += inode_blocks(os.lstat(os.path.join(root, name)), seen)
             except OSError:
                 pass
     return total
@@ -3500,9 +3514,10 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
             except OSError:
                 continue
             entries.append((mtime, Path(e.path)))
-    sized = [(m, path, entry_bytes(path)) for m, path in entries]
+    seen: set = set()  # one inode counts once: a hard link in deps/ and incremental/ is one file's blocks, not two
+    sized = [(m, path, entry_bytes(path, seen)) for m, path in entries]
     total = sum(b for _, _, b in sized) + sum(
-        f.stat().st_blocks * 512 for f in prof.iterdir() if f.is_file() and not f.is_symlink())
+        inode_blocks(f.lstat(), seen) for f in prof.iterdir() if f.is_file() and not f.is_symlink())
     if total <= cap:
         return freed_objects
     goal = cap * 0.8

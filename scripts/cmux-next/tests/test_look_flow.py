@@ -263,6 +263,14 @@ class PressAndVideo(unittest.TestCase):
             with unittest.mock.patch.object(lf, "load_flows", side_effect=lf.FlowError("x.json: bad")):
                 self.assertIsNone(hv.planned_flow(COMPOSER))
 
+    def test_the_plan_names_the_flow_steps_so_the_client_routes_typing_to_the_console(self):
+        # cmux#82919 (2026-12-14): chat-picture-rail types into the composer; the client saw only the flow's name,
+        # queued it on an off-console session, and the look stopped at its input preflight, 1 of 36 steps.
+        steps = hv.planned_flow_steps("chat-picture-rail")
+        self.assertTrue(any("type" in s or "key" in s for s in steps))
+        self.assertEqual(hv.planned_flow_steps(None), [])
+        self.assertEqual(hv.planned_flow_steps("no-such-flow"), [])
+
     def test_a_flow_with_click_problems_the_change_picks_fails_the_plan_naming_them(self):
         # cmux#81349 (2026-12-13): annotation-scroll.json clicked with no look step reading the click back; the plan
         # read flow:null with no reason and the PR merged without its flow. The plan fails and names the step.
