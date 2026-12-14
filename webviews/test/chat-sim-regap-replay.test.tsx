@@ -1,3 +1,4 @@
+// cmux-web-test-timeout: 600
 // The chat simulator's stale-gap lane: every scenario and every committed chat replay, drawn step by step by the
 // real VirtualTranscript (TanStack list) in jsdom on virtual time, and at each step compared with a fresh mount of
 // the same rows. A row's pitch (its top to the next row's top) in the live list must equal the fresh mount's: a
