@@ -224,6 +224,34 @@ struct ClassicUpgradeSimulationTests {
         await sim.shutdown()
     }
 
+    /// Pins inside a group list first; both partitions retain classic's order,
+    /// even when loose rows separate the group's members in the saved file.
+    @Test func groupedPinsKeepTheirSavedOrderBeforeUnpinnedMembers() async throws {
+        typealias Workspace = ClassicUpgradeProfile.Workspace
+        let profile = ClassicUpgradeProfile(name: "groupedPins", windows: [ClassicUpgradeProfile.Window(
+            workspaces: [
+                Workspace(title: "member first", group: "G-WORK"),
+                Workspace(title: "loose first"),
+                Workspace(title: "pin first", group: "G-WORK", pinned: true),
+                Workspace(title: "member second", group: "G-WORK"),
+                Workspace(title: "loose second"),
+                Workspace(title: "pin second", group: "G-WORK", pinned: true),
+            ], groups: [ClassicUpgradeProfile.Group(id: "G-WORK", name: "Work")])])
+        let mac = try ClassicUpgradeSimulator.Mac()
+        try mac.save(profile)
+        let before = try mac.classicDigest()
+        let sim = try ClassicUpgradeSimulator(mac: mac)
+        let launch = await sim.launch()
+        #expect(launch.failure == nil, "\(String(describing: launch.failure))")
+        await sim.settle()
+        try await sim.verify(profile, classicBefore: before)
+        let made = sim.made()
+        let containers = sim.windows().flatMap { $0 }.map { $0.compactMap { made[$0]?.name } }
+        #expect(containers.contains(["pin first", "pin second", "member first", "member second"]))
+        #expect(containers.contains(["loose first", "loose second"]))
+        await sim.shutdown()
+    }
+
     /// An SSH workspace whose host is off (a laptop away from its network):
     /// the local workspaces come over at once, not after its 20 s connect limit.
     @Test func anOffSSHHostDoesNotHoldBackLocalWorkspaces() async throws {

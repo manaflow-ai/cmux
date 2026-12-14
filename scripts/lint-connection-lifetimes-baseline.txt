@@ -17,7 +17,7 @@ R1 | cmux-tui/crates/acpmux/src/github_status.rs | 01718568ebb2 | let mut stream
 R1 | cmux-tui/crates/acpmux/src/github_status.rs | b0afbd998ccf | let http = reqwest::Client::builder()
 R1 | cmux-tui/crates/acpmux/src/harness_install.rs | 2e427703e6cf | let client = reqwest::Client::builder().https_only(true).build()?;
 R1 | cmux-tui/crates/acpmux/src/hub_carrier_incoming.rs | 4e53c36ff980 | let Ok(local) = tokio::net::TcpStream::connect(self.websocket).await else {
-R1 | cmux-tui/crates/acpmux/src/linux_sandbox/keeper.rs | e7aa997bf6b8 | match UnixStream::connect(path) {
+R1 | cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/keeper.rs | e7aa997bf6b8 | match UnixStream::connect(path) {
 R1 | cmux-tui/crates/acpmux/src/local_stream.rs | f11c3d208a2f | tokio::net::UnixStream::connect(path).await
 R1 | cmux-tui/crates/acpmux/src/machine_wake.rs | 83833bd75619 | let client = reqwest::Client::new();
 R1 | cmux-tui/crates/acpmux/src/mesh_http.rs | b0afbd998ccf | let http = reqwest::Client::builder()
@@ -118,7 +118,7 @@ R2 | cmux-tui/crates/acpmux/src/deps/archive.rs | 4b54d4232e55 | Command::new("z
 R2 | cmux-tui/crates/acpmux/src/deps/warm.rs | f7a18811c202 | let mut cmd = std::process::Command::new(exe);
 R2 | cmux-tui/crates/acpmux/src/desktop_link.rs | 1409e614a14b | let mut command = std::process::Command::new(cli);
 R2 | cmux-tui/crates/acpmux/src/harness_health/probe.rs | 2d638282abbf | let mut cmd = Command::new(program);
-R2 | cmux-tui/crates/acpmux/src/linux_sandbox/bwrap.rs | b677e973a2d5 | let mut child = Command::new(bwrap)
+R2 | cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap.rs | b677e973a2d5 | let mut child = Command::new(bwrap)
 R2 | cmux-tui/crates/acpmux/src/tailnet.rs | a60f155a21a2 | let mut child = Command::new(&self.bin)
 R2 | cmux-tui/crates/acpmux-tui/src/actions.rs | 614d074c61ea | let _ = std::process::Command::new(if cfg!(target_os = "macos") {
 R2 | cmux-tui/crates/acpmux-tui/src/links.rs | 084e6558d267 | let _ = std::process::Command::new(opener).arg(target).spawn();

@@ -27,6 +27,7 @@ import { type ReactNode, useRef } from "react";
 
 import { formatDuration } from "../chips/replyMediaModel";
 import { PlayTriangle } from "../conversation/icons";
+import { markDrawn } from "../conversation/imageEntries";
 import { useT } from "../i18n";
 import { PASTE_LOADING_CLASS, usePasteLoadingLook } from "./pasteLoadingLook";
 import { useVideoPosterLoading, type VideoInfo } from "./videoAttachments";
@@ -80,7 +81,13 @@ export function VideoAttachmentTile({
         aria-label={length ? t("composer.playVideo", { name, length }) : t("media.play")}
         onClick={onPlay}
       >
-        {video && <img alt="" src={video.poster} />}
+        {video && (
+          <img
+            alt=""
+            src={video.poster}
+            onLoad={() => markDrawn(video.poster, { width: video.width, height: video.height })}
+          />
+        )}
         {unplayable ? (
           <output className="acpmux-attachment-video-unplayable" data-video-glyph="">
             {t("media.cantPlayHere")}

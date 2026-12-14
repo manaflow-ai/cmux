@@ -57,6 +57,27 @@ import Testing
         #expect(kept.map(\.id) == [50120, 50122, 0, 50162])
     }
 
+    /// A browser tab's page menu leaves out Create QR Code and Inspect, and cmux supplies its own Print row.
+    /// Popups and sign-in windows show Chromium's rows alone, including Chromium's Print.
+    @Test func aTabsPageMenuLeavesOutQRCodeInspectAndEnginePrint() {
+        let leftOut = BrowserContextMenuItem.leftOutChromiumRows
+        #expect(leftOut == [51034, 50162, 35003])
+        let page = Self.rows([33000, 33001, 33002, 0, 35004, 35003, 35011, 51034, 50161, 0, 35002, 50162])
+        #expect(BrowserContextMenuItem.leavingOut(leftOut, from: page).map(\.id) == [33000, 33001, 33002, 0, 35004, 35011, 50161, 0, 35002])
+        #expect(BrowserContextMenuItem.leavingOut(leftOut, from: Self.rows([50150, 0, 50162])).map(\.id) == [50150])
+        #expect(BrowserContextMenuItem.leavingOut(leftOut, from: Self.rows([50162])).isEmpty)
+        #expect(BrowserContextMenuItem.withoutHitItems(page, for: BrowserContextMenuTarget(pageURL: Self.link)).map(\.id) == page.map(\.id))
+    }
+
+    /// The builder drops the same rows from the menu items it makes, and none by default.
+    @Test @MainActor func theBuilderLeavesOutTheNamedRows() {
+        let request = BrowserContextMenuRequest(items: Self.rows([35002, 0, 51034, 50162, 35003]), target: BrowserContextMenuTarget(pageURL: Self.link),
+                                                location: .zero, completion: nil)
+        let builder = BrowserContextMenuBuilder()
+        #expect(builder.items(for: request).map(\.title) == ["35002", "", "51034", "50162", "35003"])
+        #expect(builder.items(for: request, leavingOut: BrowserContextMenuItem.leftOutChromiumRows).map(\.title) == ["35002"])
+    }
+
     /// Copy Link Text stays Chromium's when cmux could not read the text.
     @Test func linkWithoutTextKeepsChromiumsCopyLinkText() {
         let kept = BrowserContextMenuItem.withoutHitItems(Self.rows([50100, 50104, 50107]), for: BrowserContextMenuTarget(linkURL: Self.link))

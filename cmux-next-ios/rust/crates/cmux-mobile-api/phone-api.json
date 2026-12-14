@@ -4893,6 +4893,18 @@
             ],
             "description": "The cursor of the last reply the client applied. When the daemon still holds every change past it, the result is delta: true with only the changed workspace entries (changed, keyed by id) and the ids that went away (removed); otherwise the whole tree. Both carry the epoch and seq to send next. Takes precedence over known, limit and after.",
             "x-capability": "workspace-list-delta-v1"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/types/daemon.ListWorkspacesSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired.",
+            "x-capability": "list-workspaces-snapshot-v1"
           }
         },
         "type": "object"
@@ -11509,14 +11521,6 @@
       "name": "link/tabs",
       "params": true,
       "service": "tabs"
-    },
-    {
-      "capability": "try-pr-v1",
-      "description": "Try a pull request's build.",
-      "kind": "request",
-      "name": "link/try-pr",
-      "params": true,
-      "service": "try-pr"
     },
     {
       "description": "A file from the phone to the Mac.",
@@ -18531,6 +18535,7 @@
       ],
       "type": "object"
     },
+    "daemon.ListWorkspacesSnapshot": true,
     "daemon.LivePane": {
       "additionalProperties": false,
       "properties": {
@@ -23333,6 +23338,11 @@
           "type": "array",
           "x-capability": "workspace-list-delta-v1"
         },
+        "page_tree_revision": {
+          "description": "With snapshot: the tree_revision the daemon had when it copied the tree for the snapshot; every page of one snapshot carries the same one.",
+          "type": "string",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
         "pane_revision": {
           "format": "uint64",
           "minimum": 0,
@@ -23359,11 +23369,31 @@
           "type": "integer",
           "x-capability": "workspace-list-delta-v1"
         },
+        "since_stale": {
+          "description": "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision.",
+          "type": "boolean",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
+        "snapshot": {
+          "description": "With snapshot on a limit page: the id of the snapshot the page was cut from; send it with after on the next page.",
+          "type": "string",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
+        "snapshot_expired": {
+          "description": "True when a page named a snapshot the connection does not hold (expired, replaced or done): workspaces is empty; read again from the first page.",
+          "type": "boolean",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
         "terminal_revision": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer",
           "x-since": 9
+        },
+        "too_large": {
+          "description": "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages.",
+          "type": "boolean",
+          "x-capability": "list-workspaces-snapshot-v1"
         },
         "total": {
           "description": "With limit: the number of workspaces in the session.",

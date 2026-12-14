@@ -35,7 +35,7 @@ pub(super) fn quote(s: &str) -> String {
 pub(super) fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
     let mut cmd = if let Some(ssh) = ssh.filter(|s| !s.is_empty()) {
         let mut cmd = Command::new("ssh");
-        cmd.args(crate::cli::hosts::ssh_argv(ssh, script)?);
+        cmd.args(crate::hosts::ssh_argv(ssh, script)?);
         cmd
     } else {
         let mut cmd = Command::new("sh");
@@ -197,16 +197,28 @@ fn parse_manifest(bytes: &[u8]) -> Result<Vec<String>> {
     Ok(roots)
 }
 
+/// Why the secret-file rule excludes `relative` under `top`, if it does. cmux-git's rule is
+/// unix-only; on Windows every path is refused, so lane data never moves unchecked.
+#[cfg(unix)]
+fn secret_reason(top: &Path, relative: &[u8]) -> Option<&'static str> {
+    cmux_git::secrets::reason(top, relative)
+}
+
+#[cfg(not(unix))]
+fn secret_reason(_top: &Path, _relative: &[u8]) -> Option<&'static str> {
+    Some("the secret-file rule is unix-only, so Windows moves no lane data")
+}
+
 fn check_path(top: &Path, relative: &[u8]) -> Result<()> {
     for part in relative.split(|b| *b == b'/') {
         if [b".git".as_slice(), b".ssh", b".aws", b".gnupg", b".docker"].contains(&part) {
             bail!("lane-data contains repository metadata or a credential directory");
         }
-        if let Some(why) = cmux_git::secrets::reason(top, part) {
+        if let Some(why) = secret_reason(top, part) {
             bail!("lane-data contains a path excluded by the secret-file rule: {why}");
         }
     }
-    if let Some(why) = cmux_git::secrets::reason(top, relative) {
+    if let Some(why) = secret_reason(top, relative) {
         bail!("lane-data contains a path excluded by the secret-file rule: {why}");
     }
     Ok(())
@@ -917,6 +929,7 @@ impl Data {
         let source_top = plain_top(source_top)?;
         let target_top = plain_top(target_top)?;
         if manifest(source_ssh, source_top).await?.as_deref() != Some(self.manifest.as_slice()) {
+            // retry-prompt-ok: a lane move copies data between hosts; re-running it is the operator's choice
             bail!("lane-data registration changed before the freeze; retry the move");
         }
         validate(source_ssh, source_top, &self.roots).await?;

@@ -14,6 +14,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/bin" "$tmp/cg/ci.slice/r2.service"
 printf '#!/bin/sh\necho "${FAKE_NPROC:-96}"\n' > "$tmp/bin/getconf"; chmod +x "$tmp/bin/getconf"
+printf '#!/bin/sh\necho "${FAKE_AFFINITY:-${FAKE_NPROC:-96}}"\n' > "$tmp/bin/nproc"; chmod +x "$tmp/bin/nproc"
 echo "0::/ci.slice/r2.service" > "$tmp/proc-cgroup"
 echo max > "$tmp/cg/memory.max" 2>/dev/null || true
 echo $((112 * 1073741824)) > "$tmp/cg/ci.slice/memory.max"
@@ -46,6 +47,15 @@ CARGO_GROUPS_PROC_CGROUP="$tmp/none" out=$(run)
 grep -q 'CARGO_BUILD_JOBS=96 for group 1' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: no /proc cgroup changed"; exit 1; }
 # (Both words above are assignments, so the override stayed in the shell: put the real path back.)
 CARGO_GROUPS_PROC_CGROUP="$tmp/proc-cgroup"
+
+# 3b. SLOT_AFFINITY: a slot pinned to 16 of a 96-thread host's CPUs, memory to spare (cmux job
+# 148557810599: 96 + 9 x 20 tokens on 16 CPUs) sizes by its 16.
+out=$(FAKE_AFFINITY=16 run)
+grep -q 'may run on 16 of 96 online cores' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: no affinity line"; exit 1; }
+grep -q 'CARGO_BUILD_JOBS=16 for group 1, 8 each for the others' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: affinity not used"; exit 1; }
+# An nproc that fails or says more keeps getconf's count.
+out=$(CARGO_GROUPS_NPROC=false run)
+grep -q 'CARGO_BUILD_JOBS=96 for group 1, 48 each for the others' < <(printf '%s\n' "$out") || { echo "$out"; echo "FAIL: failed nproc changed the count"; exit 1; }
 
 # 4. A caller's CARGO_BUILD_JOBS still wins.
 echo $((24 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"

@@ -114,39 +114,8 @@ private final class SplashOpeningTerminalContentView: NSView {
         ctx.addLine(to: CGPoint(x: plusCenterX + plusArm, y: plusCenterY))
         ctx.strokePath()
 
-        // Prompt `~ %` + cursor `▌`: WebKit `<canvas>` draws with CoreGraphics `shouldSmoothFonts = true`
-        // and `ui-monospace` (`SF Mono Regular`) centered per character cell at `promptY = barH + 20`.
-        let fontSize = round(max(10.5, min(11.5, h / 32.0)) * 2.0) / 2.0
-        let promptFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        let measuredCharW = ("M" as NSString).size(withAttributes: [.font: promptFont]).width
-        let charW = measuredCharW > 4 ? measuredCharW : fontSize * 0.602
-        let padLeft: CGFloat = 24
-        let promptY: CGFloat = barH + 20
-        let promptColor = NSColor(srgbRed: 176.0 / 255.0, green: 180.0 / 255.0, blue: 188.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
-
-        ctx.saveGState()
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(ProcessFontSmoothing.chrome.smoothsStems)
-        ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
-        let promptChars: [(Int, String)] = [(0, "~"), (2, "%")]
-        for (idx, ch) in promptChars {
-            let attr = NSAttributedString(string: ch, attributes: [.font: promptFont, .foregroundColor: promptColor])
-            let sz = attr.size()
-            let cx = padLeft + CGFloat(idx) * charW + charW * 0.5
-            // Match HTML5 Canvas `textBaseline = "middle"` using exact font typographic bounds.
-            let lineTopY = promptY - (promptFont.ascender - promptFont.descender) * 0.5
-            attr.draw(at: NSPoint(x: cx - sz.width * 0.5, y: lineTopY))
-        }
-        ctx.restoreGState()
-
-        // Steady `0.88` block cursor matching `SplashBezelBounceStage.tsx` at `t = 0`.
-        let curH = round(fontSize * 1.18)
-        let curW = round(charW)
-        let curX = floor(padLeft + 4 * charW + 0.5)
-        let curY = floor(promptY - curH * 0.5 + 0.5)
-        ctx.setFillColor(NSColor(srgbRed: 216.0 / 255.0, green: 222.0 / 255.0, blue: 234.0 / 255.0, alpha: 0.88).cgColor) // colour-allow: approved immersive onboarding studio palette
-        ctx.fill(CGRect(x: curX, y: curY, width: curW, height: curH))
+        // Keep the terminal canvas clean while `WKWebView` boots (no frozen static prompt/cursor).
+        // The live `~ % ▌` prompt wakes up seamlessly on frame 0 once `SplashBezelBounceStage` takes over.
 
         // Inner 0.5px rim matching `.imm-bb-window-rim` (`inset 0 0 0 0.5px rgba(255,255,255,0.11)`).
         let rimRect = bounds.insetBy(dx: 0.25, dy: 0.25)
@@ -258,14 +227,20 @@ enum SplashStageGeometry {
             width: screenFrame.width,
             height: max(480, screenFrame.height - topMargin - bottomMargin)
         )
-        let topHeight: CGFloat = min(132, max(108, usable.height * 0.14))
-        let bottomHeight: CGFloat = min(116, max(98, usable.height * 0.13))
-        let verticalGap: CGFloat = 10
-        let appMaxWidth = min(1280, min(usable.width - 48, max(960, usable.width * 0.86)))
-        let appMaxHeight = max(440, usable.height - topHeight - bottomHeight - verticalGap * 2)
+        let topHeight: CGFloat = round(min(144, max(108, usable.height * 0.125)))
+        let bottomHeight: CGFloat = round(min(126, max(98, usable.height * 0.11)))
+        let verticalGap: CGFloat = 12
+        let rawAppH = max(440, usable.height - topHeight - bottomHeight - verticalGap * 2)
+        let sideMargin = max(24, min(140, round(usable.width * 0.06)))
+        let maxScreenW = max(920, usable.width - sideMargin * 2)
+        let maxAspectW = round(rawAppH * 2.02)
+        let appMaxWidth = round(min(2480, min(maxScreenW, max(min(maxScreenW, 1280), maxAspectW))))
+        let appMaxHeight = round(min(rawAppH, max(440, appMaxWidth / 1.48)))
+        let middleMinY = usable.minY + bottomHeight + verticalGap
+        let appY = round(middleMinY + (rawAppH - appMaxHeight) * 0.5)
         let appRect = NSRect(
-            x: usable.minX + (usable.width - appMaxWidth) / 2,
-            y: usable.minY + bottomHeight + verticalGap,
+            x: round(usable.minX + (usable.width - appMaxWidth) * 0.5),
+            y: appY,
             width: appMaxWidth,
             height: appMaxHeight
         )
@@ -286,13 +261,15 @@ enum SplashStageGeometry {
         let safeTop = max(14, notchTop)
         let safeBottom: CGFloat = 18
         let sUsableH = max(480, screenFrame.height - safeTop - safeBottom)
-        let maxW = min(920, max(760, appRect.width * 0.72))
-        let maxH = min(492, max(380, sUsableH - 284))
+        let headerReserve: CGFloat = 178
+        let footerReserve: CGFloat = 112
+        let maxW = min(1680, max(760, appRect.width * 0.72))
+        let maxH = min(920, max(380, min(appRect.height * 0.74, sUsableH - headerReserve - footerReserve)))
         let sw = round(min(maxW, maxH * aspect))
         let sh = round(sw / aspect)
-        let minTopCSS = safeTop + 178
-        let maxTopCSS = max(minTopCSS, screenFrame.height - safeBottom - sh - 110)
-        let idealTopCSS = round(screenFrame.height * 0.54 - sh / 2 + 12)
+        let minTopCSS = safeTop + headerReserve
+        let maxTopCSS = max(minTopCSS, screenFrame.height - safeBottom - sh - footerReserve)
+        let idealTopCSS = round(minTopCSS + (maxTopCSS - minTopCSS) * 0.50)
         let winTopCSS = round(max(minTopCSS, min(maxTopCSS, idealTopCSS)))
         let winLeftCSS = round((screenFrame.width - sw) * 0.5)
         let splashAppKit = NSRect(
@@ -303,8 +280,8 @@ enum SplashStageGeometry {
         )
         let splashCSS = CGRect(x: winLeftCSS, y: winTopCSS, width: sw, height: sh)
 
-        let introW = round(min(584, max(500, sw * 0.66)))
-        let introH = round(min(358, max(326, sh * 0.76)))
+        let introW = round(min(780, max(500, sw * 0.64)))
+        let introH = round(min(478, max(326, min(sh * 0.74, introW * 0.613))))
         let introLeftCSS = round(winLeftCSS + (sw - introW) * 0.5)
         let introTopCSS = round(winTopCSS + (sh - introH) * 0.5)
         let termRect = NSRect(
@@ -342,7 +319,7 @@ public final class ImmersiveLaunchCurtain {
     public private(set) var savedPresentationOptions: NSApplication.PresentationOptions?
     private var window: NSWindow?
     private var shownAt: CFTimeInterval = 0
-    public let fadeDuration: Double = 0.24
+    public let fadeDuration: Double = 0.18
 
     public init() {}
 
@@ -410,9 +387,9 @@ public final class ImmersiveLaunchCurtain {
         container.layer?.add(fade, forKey: "curtainEaseOutFadeIn")
 
         if savedPresentationOptions == nil {
-            savedPresentationOptions = NSApp.presentationOptions
+            savedPresentationOptions = StagePresentation.personal(from: NSApp.presentationOptions)
         }
-        NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+        NSApp.presentationOptions = StagePresentation.stage
         curtain.displayIfNeeded()
         curtain.orderFrontRegardless()
         FocusRoute(.person, "immersive launch curtain").activateApp()
@@ -481,16 +458,7 @@ final class ImmersiveBackdropContainerView: NSView {
         auroraView.layer?.contentsGravity = .resize
         auroraView.layer?.opacity = Float(auroraOpacityValue)
         addSubview(auroraView)
-        if deferAuroraRender {
-            // Defer aurora rasterization until after `overlayWindow` (`WKWebView`) starts booting
-            // so zero MainActor CPU is spent on hidden Tour aurora pixels during cold Splash launch.
-            Task { [weak self] in
-                await OnboardingClock.pause(milliseconds: 450)
-                guard let self, self.deferAuroraRender else { return }
-                self.deferAuroraRender = false
-                self.renderStaticAuroraIfNeeded()
-            }
-        } else {
+        if !deferAuroraRender {
             renderStaticAuroraIfNeeded()
         }
     }
@@ -565,6 +533,19 @@ final class ImmersiveBackdropContainerView: NSView {
         }
     }
 
+    func updateStageGeometry(winRectCSS: CGRect, terminalRectAppKit: NSRect) {
+        studioView.updateWinRectCSS(winRectCSS)
+        if openingTerminalView.frame != terminalRectAppKit {
+            openingTerminalView.frame = terminalRectAppKit
+        }
+    }
+
+    func warmStaticAuroraIfNeeded() {
+        guard deferAuroraRender else { return }
+        deferAuroraRender = false
+        renderStaticAuroraIfNeeded()
+    }
+
     func setAuroraOpacity(_ value: CGFloat) {
         let clamped = max(0, min(1, value))
         if clamped > 0.01 && deferAuroraRender {
@@ -584,7 +565,7 @@ final class ImmersiveBackdropContainerView: NSView {
 private final class SplashStudioBackdropNSView: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
-    private let winRectCSS: CGRect
+    private var winRectCSS: CGRect
 
     init(frame: NSRect, winRectCSS: CGRect) {
         self.winRectCSS = winRectCSS
@@ -592,6 +573,12 @@ private final class SplashStudioBackdropNSView: NSView {
         wantsLayer = true
         let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         layer?.backgroundColor = studioDark.cgColor
+    }
+
+    func updateWinRectCSS(_ next: CGRect) {
+        guard winRectCSS != next else { return }
+        winRectCSS = next
+        needsDisplay = true
     }
 
     @available(*, unavailable)
@@ -799,7 +786,14 @@ private nonisolated enum TourAuroraRenderer {
             locations: [0.0, 1.0]
         ) {
             let center = CGPoint(x: w * 0.5, y: h * 0.48)
-            ctx.drawRadialGradient(vigGrad, startCenter: center, startRadius: 340, endCenter: center, endRadius: 1120, options: [.drawsAfterEndLocation])
+            ctx.drawRadialGradient(
+                vigGrad,
+                startCenter: center,
+                startRadius: min(w, h) * 0.36,
+                endCenter: center,
+                endRadius: hypot(w, h) * 0.66,
+                options: [.drawsAfterEndLocation]
+            )
         }
 
         return ctx.makeImage()

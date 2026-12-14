@@ -8,7 +8,7 @@
 use anyhow::Result;
 use serde_json::{Map, Value, json};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::rpc::method;
 
 /// The session an agent's shell runs in.

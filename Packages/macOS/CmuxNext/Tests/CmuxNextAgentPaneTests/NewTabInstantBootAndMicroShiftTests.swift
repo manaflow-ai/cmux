@@ -145,53 +145,6 @@ struct NewTabInstantBootAndMicroShiftTests {
         #expect(!script.contains("__cmuxInitNT"))
     }
 
-    @Test func prefetchCancelRestoresFullParkingSize() throws {
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(
-            model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
-            source: .bundled(file),
-            pageHost: false,
-            testRoot: true
-        ))
-        defer { view.close() }
-
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
-        window.contentView = content
-
-        let parking = PageOffscreenParking()
-        content.addSubview(parking)
-        let full = CGSize(width: 1000, height: 800)
-        let split = CGSize(width: 500, height: 800)
-        parking.fit(to: full)
-        parking.addSubview(view)
-
-        let prefetch = AgentPaneNewTabPrefetch()
-        let covers = AgentPaneSpareCovers()
-        let frames = AgentPaneNewTabFrame()
-        let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
-
-        prefetch.start(
-            view: view,
-            parking: parking,
-            covers: covers,
-            frames: frames,
-            appearance: appearance,
-            generation: frames.generation,
-            full: full,
-            plan: [split, full],
-            valid: { true },
-            finished: {}
-        )
-        #expect(parking.bounds.size == split, "setup: prefetch resized parking to split size")
-
-        prefetch.cancel()
-        #expect(!prefetch.active)
-        #expect(parking.bounds.size == full, "cancel() must restore parking to full size, not leave it at split size")
-    }
-
     @Test func spareReturnsDropAllRemovesAndClearsWaitingViews() throws {
         let file = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(
@@ -218,6 +171,40 @@ struct NewTabInstantBootAndMicroShiftTests {
         returns.dropAll(in: parking)
         #expect(!returns.holds(view))
         #expect(view.superview == nil)
+    }
+
+    /// Leo: "on loading agent chats, the center new tab page composer is there for a while until the transcript
+    /// properly loads". A New Tab page whose boot painted and that then became a chat must not let that boot
+    /// frame end the chat's loading cover: the cover waits for the chat's own paint.
+    @Test func bootPaintStopsCountingOnceThePageBecomesAChat() async {
+        let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        var earlyReveals = 0
+        model.whenBootOrPainted { earlyReveals += 1 }
+        _ = await model.respond(to: AgentPaneRequest(body: [
+            "method": "pane.painted",
+            "params": ["newTabDrawn": true, "boot": true],
+        ]))
+        #expect(model.hasBootPainted)
+        #expect(earlyReveals == 1)
+
+        model.adoptSession("chat-1")
+        #expect(!model.hasBootPainted, "a chat's page has no New Tab boot frame to reveal")
+        var chatReveals = 0
+        model.whenBootOrPainted { chatReveals += 1 }
+        #expect(chatReveals == 0, "the chat's loading cover waits for the chat's own paint")
+
+        _ = await model.respond(to: AgentPaneRequest(body: ["method": "pane.painted", "params": [:] as [String: Any]]))
+        #expect(model.hasPainted)
+        #expect(chatReveals == 1)
+
+        // A loading cover can register before adoption. Resetting the New Tab boot state must keep that waiter
+        // until the adopted chat paints, or the cover can remain indefinitely.
+        let pendingModel = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        var pendingReveals = 0
+        pendingModel.whenBootOrPainted { pendingReveals += 1 }
+        pendingModel.adoptSession("chat-2")
+        _ = await pendingModel.respond(to: AgentPaneRequest(body: ["method": "pane.painted", "params": [:] as [String: Any]]))
+        #expect(pendingReveals == 1)
     }
 
     @Test func strayBootPaintOnChatOrParkedSpareNeverMarksPaintedOrBootPainted() async {

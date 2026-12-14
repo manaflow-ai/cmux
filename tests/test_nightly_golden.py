@@ -10,10 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("nightly_golden", ROOT / "scripts/ci/nightly_golden.py")
-golden = importlib.util.module_from_spec(spec)
-sys.modules["nightly_golden"] = golden
-spec.loader.exec_module(golden)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_golden as golden  # noqa: E402
 
 SWIFT_ERROR = (
     "2026-12-04T03:33:30.1039050Z /Users/cmux/Library/Caches/cmux-nightly-next/one-job/host/src/Packages/macOS/"
@@ -209,14 +207,24 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(self.pushes, [])
 
+    def test_push_ref_fetches_without_a_depth_into_a_full_clone(self):
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=False), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        fetch = run.call_args_list[0].args[0]
+        self.assertEqual(fetch, ["git", "fetch", "--no-recurse-submodules", "--no-tags", "https://github.com/o/r.git", self.A])
+
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=True), \
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
         fetch, push = [c.args[0] for c in run.call_args_list]
         # the shallow checkout learns the ref's commit first, so the push sends the difference, not the tree
-        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
+        self.assertEqual(fetch, ["git", "fetch", "--no-recurse-submodules", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
         cmd, kw = push, run.call_args.kwargs
         self.assertEqual(cmd[:2], ["git", "push"])
         self.assertIn(f"--force-with-lease=refs/golden/compile:{self.A}", cmd)
@@ -282,6 +290,16 @@ class GhCallTest(unittest.TestCase):
         run.assert_called_once()
         nap.assert_not_called()
 
+
+    def test_a_wait_past_the_jobs_deadline_gives_up_naming_the_reset(self):
+        # JOB_END_EPOCH (scripts/ci/job_deadline.py): a wait the runner would kill mid-sleep fails now instead.
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
+                mock.patch.object(golden, "rate_reset_in", return_value=600), \
+                mock.patch.dict(golden.os.environ, {"JOB_END_EPOCH": str(int(golden.time.time()) + 120)}), \
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=1200))
+        run.assert_called_once()
+        nap.assert_not_called()
 
 class GhRunTransientTest(unittest.TestCase):
     """Every gh api call (reads, writes, the rate-limit probe) retries GitHub's transient 5xx and timeouts, bounded."""
@@ -416,10 +434,17 @@ class WorkflowWiringTest(unittest.TestCase):
         compile_job = workflow["jobs"]["compile"]
         verdict = workflow["jobs"]["verdict"]
         self.assertEqual(verdict["needs"], "compile")
-        self.assertNotIn("needs", compile_job)
+        # The compile job waits only on the ci-stable scripts/ci overlay (RFD 0284), never on another verdict.
+        self.assertEqual(compile_job.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
         self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
-        self.assertEqual(compile_job["permissions"], {"contents": "read", "statuses": "write"})
+        # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
+        self.assertEqual(compile_job["permissions"], {"actions": "write", "contents": "read", "statuses": "write"})
+        actions_uses = [step.get("name") for step in compile_job["steps"] if "gh workflow run" in step.get("run", "")]
+        self.assertEqual(actions_uses, ["Wake main's nightly-next tick for the golden commit"])
+        wake = next(step for step in compile_job["steps"] if step.get("name") == actions_uses[0])
+        self.assertIn("--ref main -f ready_sha=\"$BUILD_SHA\"", wake["run"])
+        self.assertTrue(wake.get("continue-on-error"))
         for step in compile_job["steps"]:
             self.assertNotIn("nightly_golden.py record", step.get("run", ""))
             self.assertNotIn("create-github-app-token", step.get("uses", ""))

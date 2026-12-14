@@ -46,6 +46,29 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// [`HostState::kept_turn`]: the brain's kept turn (`brain::turns::KeptTurn`) on disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptTurnState {
+    /// The acpmux session id; the same as [`HostState::kept_session`].
+    pub session: String,
+    /// The last event seq the kept turn folded.
+    pub after: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_total: Option<u64>,
+    /// The session's shape (`keep_sig`).
+    pub sig: u64,
+    /// The frozen view's parts at the kept turn's end: (level, index, built).
+    #[serde(default)]
+    pub view_identity: Vec<(u32, u64, bool)>,
+    /// The log length the session has read.
+    pub seen_end: u64,
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     /// The Chief conversation (from conversation-create).
@@ -63,9 +86,15 @@ pub struct HostState {
     #[serde(default)]
     pub turn: Option<PendingTurn>,
     /// The turn session kept for the next turn (`Settings::keep_turn_session`):
-    /// a host that restarts ends it (it knows nothing of its history).
+    /// a host that restarts with no [`HostState::kept_turn`] for it ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_session: Option<String>,
+    /// What the kept session has read and its shape, so a host that restarts (an app
+    /// update's handoff, every half hour or so on NIGHTLY) prompts the same session
+    /// again instead of starting a new one: a `session/new` per update cost a whole
+    /// uncached view and, on a saturated host, the Chief's reply (Leo, 2026-12-09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_turn: Option<KeptTurnState>,
     /// E22: what the last turn answered (message ids): a spawn made after
     /// that turn's end still belongs to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -433,6 +462,22 @@ pub struct WorkspaceSlot {
     pub cwd: std::path::PathBuf,
 }
 
+/// A subagent's first prompt, kept until its session shows it, so a send
+/// acpmux never took goes again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    /// The prompt's blocks: the view and the task, as first sent.
+    pub blocks: Vec<Value>,
+    /// The prompt id of its latest send.
+    pub prompt_id: String,
+    /// When it was last sent (ms since the epoch, the brain's clock).
+    #[serde(default)]
+    pub sent_ms: u64,
+    /// How many times it was sent.
+    #[serde(default)]
+    pub sends: u32,
+}
+
 /// One subagent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubRecord {
@@ -514,8 +559,9 @@ pub struct SubRecord {
     /// 0 again after a run that ends with a real report.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub resume_attempts: u32,
-    /// Landing follow-ups the host sent it (sub_watch `unlanded`, a676):
-    /// a report that says its work is not landed gets one before the Chief
+    /// Landing and proof follow-ups the host sent it (sub_watch `unlanded`,
+    /// a676; `unproven`): a report that says its work is not landed, or says
+    /// it is done without its range and proof, gets one before the Chief
     /// hears of it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub land_followups: u32,
@@ -595,6 +641,13 @@ pub struct SubRecord {
     /// yet: tells wait in the inbox so they never arrive before the task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_task: bool,
+    /// Its first prompt (view and task) until its session shows it
+    /// (`Brain::confirm_brief`): sending it is not delivering it (12-13: a
+    /// prompt sent while acpmux was swamped never reached the session, its
+    /// lost answer was dropped, and the idle check settled two subagents that
+    /// never had their task).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<Brief>,
     /// Idle with its goal still going on (Codex runs its next turns itself,
     /// goal.rs): the tick reads it again until it reports.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

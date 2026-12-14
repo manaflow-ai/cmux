@@ -39,7 +39,8 @@ public struct ResourceSample: Sendable, Equatable {
     public var availMB: Double?
     public var thermal: ThermalLevel
     public var lowPower: Bool
-    /// Free disk space for important usage, in MiB; nil when not read (App Store builds, see OBSERVABILITY.md).
+    /// Free disk space for important usage, in MiB; nil when not read (App Store builds, see OBSERVABILITY.md)
+    /// and until the first reading ends.
     public var diskFreeMB: Double?
     /// `MemoryPressure.warnings`: memory warnings handled since launch.
     public var memoryWarnings: Int

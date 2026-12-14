@@ -26,7 +26,15 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Browser: the person asked for a new tab (Option-Return or a modified row click, as in Chrome's
     /// omnibox), so the address opens where links go and the page stays. Without it a browser pick is a
     /// navigation: it takes the page's tab (``navigatesInPlace``).
+    /// Terminal: a setup command explicitly requested alongside its source.
     public var beside: Bool
+
+    public var splitsForSetup: Bool { kind == .terminal && keep && run && beside && cloudTerminal == nil }
+
+    static func opensBeside(_ kind: AgentPaneTabKind, params: [String: Any]?) -> Bool {
+        guard params?["beside"] as? Bool == true else { return false }
+        return kind == .browser || (kind == .terminal && params?["keep"] as? Bool == true && params?["run"] as? Bool == true)
+    }
     /// Typed in the page's own field (its Terminal or Browser pick), not one of its setup actions (Sign In, Install, Log
     /// In): only these follow a Cloud chat the page was opened from to its machine (cmux#57249).
     public var picked: Bool
