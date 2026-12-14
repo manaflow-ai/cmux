@@ -267,6 +267,37 @@ struct DockSidebarConfigTests {
         #expect(logged.isEmpty)
     }
 
+    /// cmux#83826: Cmd-Opt-B opened a right dock holding an example.org page because classic's saved session
+    /// (`windows[*].dock`) had one; the default is the empty Dock page (New Chat, New Terminal). Classic's session
+    /// Dock comes in once, through Classic import, never as the seed of every new right dock.
+    @Test @MainActor func aClassicSessionDockNeverSeedsTheRightDock() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "dock-83826-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = BuildStatePaths(
+            build: BuildIdentity(bundleID: "com.cmuxterm.app.debug.dock83826", bundledTag: "dock83826"),
+            userHome: root.appending(path: "home", directoryHint: .isDirectory),
+            applicationSupport: root.appending(path: "support", directoryHint: .isDirectory),
+            caches: root.appending(path: "caches", directoryHint: .isDirectory)
+        )
+        let sessions = paths.classicSessionsDirectory()
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try Data("""
+        {"version":1,"windows":[{"windowId":"w1","dock":{
+          "layout":{"type":"pane","pane":{"panelIds":["p1"]}},
+          "panels":[{"id":"p1","type":"browser","title":"Example Domain","browser":{"urlString":"https://example.org/"}}]
+        }}]}
+        """.utf8).write(to: sessions.appending(path: "session-com.cmuxterm.app.json"))
+        let work = BackgroundWork()
+        try #require(await ClassicDockSnapshot.hasSavedSession(in: sessions, work: work), "the classic session is not where the seed looks")
+
+        var logged: [String] = []
+        let plan = await DockSidebarSeed.plan(paths: paths, home: "/Users/me", browsers: true, work: work, log: { logged.append($0) })
+        #expect(plan.opensEmptyPage, "a classic session Dock seeded the right dock: \(plan)")
+        #expect(plan.panes.isEmpty && !plan.needsFill && !plan.broken)
+        #expect(DockSidebarSeed.firstTerminal(plan) == nil)
+        #expect(logged.isEmpty)
+    }
+
     /// The line a seeded terminal's shell runs: the control's command from the environment, then the person's
     /// login shell (here `echo`, which prints the `-l` it gets).
     @Test func theStartupLineRunsTheCommandThenALoginShell() throws {
