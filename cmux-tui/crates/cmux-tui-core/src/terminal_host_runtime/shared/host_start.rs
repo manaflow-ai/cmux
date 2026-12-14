@@ -362,14 +362,10 @@ pub(crate) fn publish_pty_output(host: &HostShared, bytes: &[u8]) -> bool {
 // perf-hot: 1us terminal-host-output (every PTY read)
 fn publish_pty_frame(host: &HostShared, bytes: &[u8]) -> bool {
     let count = bytes.len();
-    // The daemon's mirror sets the drain's pace (it parses slower than a
-    // flood drains): wait for room in its queue before taking any lock, so a
-    // resize or a new client never waits behind the mirror.
+    // A successor fence can land before this lock: wait without the lock so
+    // these bytes go to the next owner too.
     host.smart.successor_hold.wait();
-    host.smart.wait_for_owner_room(crate::terminal_host_protocol::HEADER_LEN.saturating_add(count));
     let mut _source_order = host.source_order_lock.lock().recover_poison();
-    // A successor fence can land between the wait above and this lock: wait
-    // again without the lock so these bytes go to the next owner too.
     while host.smart.successor_hold.is_held() {
         drop(_source_order);
         host.smart.successor_hold.wait();

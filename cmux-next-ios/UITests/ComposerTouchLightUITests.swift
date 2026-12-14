@@ -143,7 +143,9 @@ final class ComposerTouchLightUITests: XCTestCase {
         // Chief's empty field shows its placeholder ("Message Chief") from the text view's leading edge;
         // New Message's shows none. The field itself ends the send button's width and 10 pt past the
         // text view (`ComposerBarGeometry.sendSize`).
-        try press(app, surface: surface, look: look, glass: glass, darkBacking: appearance == .dark,
+        // The conversation's field draws its own surface only for a draft taller than two lines
+        // (`ConversationComposerBacking.steadyGlassHeight`); this one-line field is the system's glass.
+        try press(app, surface: surface, look: look, glass: glass, darkBacking: appearance == .dark && glass.height > 64,
                   placeholderStart: newMessage ? nil : frame.minX, fieldTrailing: frame.maxX + 38 + 10)
     }
 
@@ -171,8 +173,8 @@ final class ComposerTouchLightUITests: XCTestCase {
         var trailingEdge: Double = 0
     }
 
-    /// `darkBacking`: the field sits on a dark backing (a dark Mac theme, or the conversation in dark
-    /// mode), where on iOS 26 it draws its own surface (`ComposerFieldLook.current`).
+    /// `darkBacking`: the field draws its own surface on iOS 26 (`ComposerFieldLook.current`): the
+    /// terminal's over a dark Mac theme, the conversation's in dark mode with a draft taller than two lines.
     @MainActor
     private func press(_ app: XCUIApplication, surface: String, look: String, glass: CGRect, darkBacking: Bool,
                        placeholderStart: CGFloat? = nil, fieldTrailing: CGFloat? = nil) throws {

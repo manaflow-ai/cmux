@@ -3,8 +3,10 @@ import CmuxMobileLinkFFI
 #endif
 import CmuxTelemetryUplink
 import Foundation
+#if canImport(Network)
 import Network
 import os
+#endif
 
 /// What the device's network did, reduced to what matters to a live link.
 public enum NetworkPathEvent: Equatable, Sendable {
@@ -44,6 +46,7 @@ public struct NetworkPathFilter: Sendable {
     }
 }
 
+#if canImport(Network)
 /// Watches the device's network with `NWPathMonitor`.
 public final class NetworkPathMonitor: @unchecked Sendable {
     public let events: AsyncStream<NetworkPathEvent>
@@ -86,7 +89,6 @@ public final class NetworkPathMonitor: @unchecked Sendable {
     /// carries it (a `utun`/`ipsec`/`ppp` interface first in line, or the path's "other" type), and the
     /// system's expensive and constrained flags. No interface name, address or gateway.
     static func timeline(_ path: NWPath, last: inout String) {
-        guard SessionTimeline.shared.isOn else { return }
         let satisfied = path.status == .satisfied
         let network: TimelineWord = !satisfied ? "none"
             : path.usesInterfaceType(.wifi) ? "wifi"
@@ -96,6 +98,9 @@ public final class NetworkPathMonitor: @unchecked Sendable {
             ["utun", "ipsec", "ppp", "tap", "tun"].contains { face.name.hasPrefix($0) }
         } ?? false
         let vpn = satisfied && (tunnel || path.usesInterfaceType(.other))
+        // Kept for the link's bandwidth windows, which name the network they travelled on.
+        LinkNetworkWords.shared.set(network: network, vpn: vpn, expensive: path.isExpensive, constrained: path.isConstrained)
+        guard SessionTimeline.shared.isOn else { return }
         let word = "\(network.value) \(vpn) \(path.isExpensive) \(path.isConstrained) \(path.availableInterfaces.count)"
         guard word != last else { return }
         let first = last.isEmpty
@@ -124,6 +129,24 @@ public final class NetworkPathMonitor: @unchecked Sendable {
         }
     }
 
+    private static let log = Logger(subsystem: "dev.cmux.mobile", category: "connectivity")
+}
+
+private final class FilterBox: @unchecked Sendable {
+    var filter = NetworkPathFilter()
+    var lastIgnored: String?
+    /// What the session timeline last said of the path (``NetworkPathMonitor/timeline(_:last:)``).
+    var timelineWord = ""
+}
+#endif
+
+#if !canImport(Network)
+/// Where `Network` is absent (the Linux build) there is no path monitor, only the
+/// signature it reduces a path to, so its tests run there too.
+enum NetworkPathMonitor {}
+#endif
+
+extension NetworkPathMonitor {
     /// One available interface, reduced to what the signature needs.
     struct PathInterface: Equatable, Sendable {
         var name: String
@@ -144,13 +167,4 @@ public final class NetworkPathMonitor: @unchecked Sendable {
         let throughTunnel = interfaces.first.map { !$0.carriesTheRoute } ?? false
         return "\(carriers) via \(gateways.joined(separator: ","))" + (throughTunnel ? " vpn" : "")
     }
-
-    private static let log = Logger(subsystem: "dev.cmux.mobile", category: "connectivity")
-}
-
-private final class FilterBox: @unchecked Sendable {
-    var filter = NetworkPathFilter()
-    var lastIgnored: String?
-    /// What the session timeline last said of the path (``NetworkPathMonitor/timeline(_:last:)``).
-    var timelineWord = ""
 }
