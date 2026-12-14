@@ -214,7 +214,7 @@ final class WindowManager {
             finishRestoreIfNeeded(); WindowActivation.finishRelaunchToFront(window: nil, ordersWindowsIn: false, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
             services.notifications.feedDriver?.run() // feed handoff waited for incognito classification (#31210)
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
-            if let arrival = UpdateHandoffArrival.current { // an update hand-off's new copy says it is ready
+            if let arrival = UpdateHandoffArrival.current { arrival.readPanes(of: services) // an update hand-off's new copy: ready, then `shown` once every pane drew
                 let phase = switch restorePhase { case .restoring: "restoring"; case .waitingLaunch: "waiting_launch"; case .restored: "restored"; case .gaveUp: "gave_up" }
                 let windows = controllers.count, reveal = services.launchReveal
                 // A Home still drawing its first page holds the ready (at most its reveal deadline): the old copy's

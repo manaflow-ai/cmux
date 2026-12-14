@@ -5,7 +5,7 @@ import Foundation
 
 /// The make-before-break update relaunch's rules in Rust (RFD 0082 path 1; cmux-tui/crates/cmux-update-handoff-core,
 /// `cmux_update_handoff.h`, src/ops.rs): whether a relaunch tries the hand-off, when the new copy is ready, and each
-/// copy's state machine. Swift reads the clock, posts the notes and moves the windows (``UpdateBesideHandoff``,
+/// copy's state machine, and when the new copy's windows take the old ones' place (every visible pane drew). Swift reads the clock, posts the notes and moves the windows (``UpdateBesideHandoff``,
 /// ``UpdateHandoffArrival``). Until the pinned app FFI release carries the header, the mirror below answers, and
 /// `tests` hold it to the Rust crate's cases.
 nonisolated enum UpdateHandoffRules {
@@ -13,8 +13,11 @@ nonisolated enum UpdateHandoffRules {
     static let argument = "--cmux-handoff-from"
     /// The old copy falls back to the plain relaunch when the new one is not ready within this.
     static let readyDeadline: Duration = .milliseconds(10_000)
-    /// The old copy leaves once the new one says its windows are on screen, or after this.
-    static let shownDeadline: Duration = .milliseconds(500)
+    /// The old copy leaves once the new one says its windows are on screen, or after this: past ``drawnCap``, so the
+    /// old windows never leave while the new ones still wait for a pane's first frame.
+    static let shownDeadline: Duration = .milliseconds(5_500)
+    /// The new copy says `shown` once every visible pane drew a frame (``drawn(_:elapsed:)``), or after this.
+    static let drawnCap: Duration = .milliseconds(5_000)
     /// The new copy exits when the old one says nothing for this long.
     static let newGiveUp: Duration = .milliseconds(15_000)
 
@@ -36,6 +39,43 @@ nonisolated enum UpdateHandoffRules {
     enum NewState: String { case restoring, readySent = "ready_sent", shown, owner, gone }
     enum NewEvent: String { case ready, leaving, abort, oldExited = "old_exited", tick }
     enum NewAction: Equatable { case wait, postReady, show, claim, showAndClaim, exit(String) }
+
+    /// One visible pane of the new copy's shown windows: drawn once it shows a still of its last frame or its live content.
+    struct PaneFact: Equatable {
+        var name: String
+        var still = false
+        var painted = false
+    }
+
+    enum Drawn: Equatable {
+        case wait, show
+        /// ``drawnCap`` passed with these panes still empty.
+        case showOnTimeout([String])
+    }
+
+    /// Whether the new copy says `shown` now (`new.drawn`): once every visible pane drew, live or a still, at most
+    /// ``drawnCap`` after its windows came up see-through.
+    static func drawn(_ panes: [PaneFact], elapsed: Duration) -> Drawn {
+        #if canImport(CCmuxUpdateHandoffFFI)
+        let request: [String: Any] = ["panes": panes.map { ["name": $0.name, "still": $0.still, "painted": $0.painted] },
+                                      "elapsed_ms": milliseconds(elapsed)]
+        // An app FFI release older than the op answers nothing: the mirror decides.
+        guard let reply = call("new.drawn", request) as? [String: Any] else { return mirrorDrawn(panes, elapsed: elapsed) }
+        switch reply["verdict"] as? String {
+        case "wait": return .wait
+        case "show": return .show
+        default: return .showOnTimeout(reply["pending"] as? [String] ?? [])
+        }
+        #else
+        return mirrorDrawn(panes, elapsed: elapsed)
+        #endif
+    }
+
+    private static func mirrorDrawn(_ panes: [PaneFact], elapsed: Duration) -> Drawn {
+        let pending = panes.filter { !$0.still && !$0.painted }.map(\.name)
+        if pending.isEmpty { return .show }
+        return milliseconds(elapsed) >= milliseconds(drawnCap) ? .showOnTimeout(pending) : .wait
+    }
 
     /// Whether this relaunch opens the installed build beside this copy first (`handoff.plan`).
     static func plan(_ input: PlanInput) -> Plan {

@@ -100,3 +100,46 @@ fn the_new_copy_exits_on_abort_or_silence_and_shows_when_the_old_one_ends() {
     assert_eq!(new_next(NewState::Shown, NewEvent::Tick, u64::MAX).1, NewAction::Wait);
     const { assert!(NEW_GIVE_UP_MS > READY_DEADLINE_MS) };
 }
+
+fn pane(name: &str, still: bool, painted: bool) -> PaneFact {
+    PaneFact { name: name.into(), still, painted }
+}
+
+#[test]
+fn the_new_copy_shows_once_every_visible_pane_drew_live_or_a_still() {
+    // A browser pane whose Chromium waits for the old copy's exit counts once its still is up.
+    let panes = [pane("browser p1", true, false), pane("terminal p2", false, true)];
+    assert_eq!(drawn(&panes, 0), Drawn::Show);
+    // Home before its first page: the old windows stay in front.
+    let panes = [pane("terminal p1", false, true), pane("home", false, false)];
+    assert_eq!(drawn(&panes, 16), Drawn::Wait);
+    assert_eq!(drawn(&panes, DRAWN_CAP_MS - 1), Drawn::Wait);
+    // A window with no pane to wait for shows at once.
+    assert_eq!(drawn(&[], 0), Drawn::Show);
+}
+
+#[test]
+fn the_new_copy_shows_on_timeout_naming_the_panes_that_drew_nothing() {
+    let panes = [
+        pane("browser p1", false, false),
+        pane("agent p2", false, true),
+        pane("home", false, false),
+    ];
+    assert_eq!(
+        drawn(&panes, DRAWN_CAP_MS),
+        Drawn::ShowOnTimeout { pending: vec!["browser p1".into(), "home".into()] }
+    );
+}
+
+#[test]
+fn the_old_copy_waits_for_shown_past_the_new_copys_cap() {
+    assert!(SHOWN_DEADLINE_MS > DRAWN_CAP_MS);
+    assert_eq!(
+        old_next(OldState::WaitingShown, OldEvent::Tick, DRAWN_CAP_MS),
+        (OldState::WaitingShown, OldAction::Wait)
+    );
+    assert_eq!(
+        old_next(OldState::WaitingShown, OldEvent::Tick, SHOWN_DEADLINE_MS),
+        (OldState::Quitting, OldAction::HideAndQuit)
+    );
+}

@@ -1,5 +1,7 @@
 import AppKit
+public import CoreGraphics
 import CmuxNextDesign
+import CmuxNextWakeups
 public import Darwin
 import Foundation
 
@@ -8,7 +10,7 @@ import Foundation
 /// single-instance claim, the Chromium profile and the control socket, so this copy starts with none of them
 /// (``SingleInstanceGuard/Decision/arrive(from:)``): it connects to the daemon, restores its windows with the app hidden
 /// and not activating (``holdAtLaunch()``), and says `ready` once ``UpdateHandoffRules/ready(daemonLoaded:restore:windows:)``
-/// holds. On `leaving` it shows its windows and comes to front (``show``); once the old copy exited it takes the claim,
+/// holds. On `leaving` it shows its windows and comes to front, and says `shown` once every visible pane drew (``show``); once the old copy exited it takes the claim,
 /// the control socket and Chromium (``untilOldExited()``). On `abort`, or silence past ``UpdateHandoffRules/newGiveUp``,
 /// it exits at once, writing nothing: the old copy relaunches plainly.
 @MainActor
@@ -25,6 +27,36 @@ public final class UpdateHandoffArrival {
     private var oldExited = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var giveUp: DispatchWorkItem?
+    /// The visible panes of the restored windows, read while they come up see-through (set by the App: the pane kinds
+    /// live there). Nil: nothing to wait for.
+    public var paneFacts: (() -> [DrawnPane])?
+    /// The windows made see-through for the wait, and the alpha each goes back to.
+    private var seeThrough: [ObjectIdentifier: (NSWindow, CGFloat)] = [:]
+    private var revealed = false
+    private var unhiddenAt: ContinuousClock.Instant?
+    /// How see-through the restored windows are while their panes draw: nearly invisible over the old copy's windows, yet
+    /// on screen to the window server so they draw (a window draws only while `occlusionState` has `.visible`).
+    private static let seeThroughAlpha: CGFloat = 0.02
+    /// Reads the panes on each display frame while they draw (``waitForPanes(since:)``).
+    private var paneFrames: FrameClient?
+    /// Ends the wait at ``UpdateHandoffRules/drawnCap`` even with no frame to read the panes on.
+    private let drawnCapTimer = DemandTimer(owner: "update-handoff.drawn-cap")
+
+    /// One visible pane, for the wait in ``show()``: drawn once it shows a still of its last frame or its live content.
+    public struct DrawnPane: Equatable, Sendable {
+        /// How the timeout log names it (`browser <pane>`, `home`).
+        public var name: String
+        /// It draws the old copy's still of its last frame over its content.
+        public var still: Bool
+        /// Its live content drew a frame.
+        public var painted: Bool
+        public init(name: String, still: Bool = false, painted: Bool = false) {
+            self.name = name
+            self.still = still
+            self.painted = painted
+        }
+    }
+
     /// Takes the single-instance claim once the old copy exited (set by `main`: ``SingleInstanceGuard/claimAfterHandoff()``).
     public var claim: (() -> Void)?
 
@@ -102,19 +134,94 @@ public final class UpdateHandoffArrival {
         }
     }
 
-    /// Unhides the windows, restored behind the old copy's, and brings the app to front; `shown` goes out two frames later,
-    /// once they drew.
+    /// Unhides the windows see-through over the old copy's and brings the app to front. Their panes draw (a window
+    /// draws only while it is on screen: `WindowDrawPolicy`), and once every visible pane drew a frame, live or the
+    /// old copy's saved still (``UpdateHandoffRules/drawn(_:elapsed:)``, at most ``UpdateHandoffRules/drawnCap``),
+    /// they turn opaque and `shown` goes out: the old windows leave only after the new ones drew (RFD 0082, make
+    /// before break means the frame, not only the window).
     private func show() {
         giveUp?.cancel()
         let app = NSApp as NSApplication
         (app as? any ActivationRefusing)?.refusesActivation = false
         app.setActivationPolicy(.regular)
+        // The old copy's windows stay on screen under these until every pane drew; once it exited nothing is under them.
+        let behind = !oldExited && state == .shown
+        if behind {
+            for window in app.windows where window.alphaValue > Self.seeThroughAlpha {
+                seeThrough[ObjectIdentifier(window)] = (window, window.alphaValue)
+                window.alphaValue = Self.seeThroughAlpha
+            }
+        }
         app.unhide(nil)
         // The old copy is still frontmost: a cooperative activate() would leave it there.
         if activates { app.activate(ignoringOtherApps: true) }
         app.windows.filter(\.isVisible).forEach { $0.displayIfNeeded() }
-        Self.log("shown after \(UpdateHandoffRules.milliseconds(ContinuousClock.now - started)) ms")
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(34)) { [notes] in notes.post(.shown) }
+        let unhidden = ContinuousClock.now
+        unhiddenAt = unhidden
+        Self.log("unhidden after \(UpdateHandoffRules.milliseconds(unhidden - started)) ms\(behind ? "; waiting for every pane's first frame" : "")")
+        guard behind else { return reveal(.show, since: unhidden) }
+        waitForPanes(since: unhidden)
+    }
+
+    /// Panes whose launch still was checked against the pane's size (once each).
+    private var checkedStills: Set<String> = []
+    /// Browser pages whose still was asked for (once each; `BrowserHandoffStill.draws`).
+    public var askedStills: Set<String> = []
+
+    /// Whether `pane` shows its launch still (`sizes`: the pane area's and the still's point sizes, nil when none). A
+    /// still of another size than its pane would jump at the swap (cmux#57419): logged once a pane, `still size mismatch`.
+    public func launchStill(_ pane: String, sizes: [CGSize]?, scale: CGFloat) -> Bool {
+        guard let sizes else { return false }
+        guard sizes.count == 2, checkedStills.insert(pane).inserted else { return true }
+        let (area, still) = (sizes[0], sizes[1]), s = Int(scale)
+        if abs(area.width - still.width) > 2 || abs(area.height - still.height) > 2 {
+            Self.log("still size mismatch \(pane) still=\(Int(still.width))x\(Int(still.height))@\(s) pane=\(Int(area.width))x\(Int(area.height))@\(s)")
+        }
+        return true
+    }
+
+    /// Reads ``paneFacts`` on each display frame until ``UpdateHandoffRules/drawn(_:elapsed:)`` shows, and once more at
+    /// its cap: a pane's first frame (its page's, or a still of it) is a frame of its window, so no frame, no change.
+    private func waitForPanes(since unhidden: ContinuousClock.Instant) {
+        let client = FrameClient(owner: "update-handoff.panes", isAnimation: false, on: .app) { [weak self] _ in
+            self?.readPanes(since: unhidden) ?? false
+        }
+        paneFrames = client
+        client.activate()
+        drawnCapTimer.schedule(after: UpdateHandoffRules.drawnCap, reason: "update hand-off pane wait cap") { @MainActor [weak self] in
+            _ = self?.readPanes(since: unhidden)
+        }
+    }
+
+    /// One read of the panes; false once the wait ended.
+    private func readPanes(since unhidden: ContinuousClock.Instant) -> Bool {
+        guard !revealed else { return false }
+        let facts = (paneFacts?() ?? []).map { UpdateHandoffRules.PaneFact(name: $0.name, still: $0.still, painted: $0.painted) }
+        let verdict = UpdateHandoffRules.drawn(facts, elapsed: ContinuousClock.now - unhidden)
+        if verdict == .wait { return true }
+        reveal(verdict, since: unhidden)
+        return false
+    }
+
+    /// The windows turn opaque, draw, and `shown` tells the old copy to leave.
+    private func reveal(_ verdict: UpdateHandoffRules.Drawn, since unhidden: ContinuousClock.Instant) {
+        guard !revealed else { return }
+        revealed = true
+        for (window, alpha) in seeThrough.values { window.alphaValue = alpha }
+        seeThrough = [:]
+        let app = NSApp as NSApplication
+        app.windows.filter(\.isVisible).forEach { $0.displayIfNeeded() }
+        paneFrames?.deactivate()
+        paneFrames = nil
+        drawnCapTimer.cancel()
+        let ms = UpdateHandoffRules.milliseconds(ContinuousClock.now - unhidden)
+        if case let .showOnTimeout(pending) = verdict {
+            Self.log("shown on timeout (\(pending.joined(separator: ", "))) after \(ms) ms")
+        } else {
+            Self.log("shown after \(UpdateHandoffRules.milliseconds(ContinuousClock.now - started)) ms (every pane drew \(ms) ms after unhide)")
+        }
+        // The old copy leaves on `shown`: it goes once this pass committed the opaque frame, never before it.
+        AfterFrameCommit().run { [notes] in notes.post(.shown) }
     }
 
     /// The old copy exited: take the claim, then let what waited on it (Chromium, the control socket) start.
@@ -123,6 +230,8 @@ public final class UpdateHandoffArrival {
         guard !oldExited else { return }
         oldExited = true
         notes.stop()
+        // The old windows are gone: nothing is left to keep in front while a pane still draws.
+        if let unhiddenAt, !revealed { reveal(.showOnTimeout(["old_exited"]), since: unhiddenAt) }
         claim?()
         Self.log("the old copy exited after \(UpdateHandoffRules.milliseconds(ContinuousClock.now - started)) ms; this copy owns the app")
         let waiting = waiters
@@ -130,7 +239,7 @@ public final class UpdateHandoffArrival {
         waiting.forEach { $0.resume() }
     }
 
-    private static func log(_ line: String) {
+    public static func log(_ line: String) {
         FileHandle.standardError.write(Data("update hand-off: \(line)\n".utf8))
     }
 }

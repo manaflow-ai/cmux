@@ -52,6 +52,27 @@ import Testing
         #expect(Rules.newNext(.shown, .tick, elapsed: .seconds(60)) == (.shown, .wait), "a shown copy never gives up")
     }
 
+    @Test func theNewCopyShowsOnceEveryVisiblePaneDrewLiveOrAStill() {
+        let home = Rules.PaneFact(name: "home"), browser = Rules.PaneFact(name: "browser")
+        #expect(Rules.drawn([], elapsed: .zero) == .show, "no pane: nothing to wait for")
+        #expect(Rules.drawn([home, browser], elapsed: .milliseconds(100)) == .wait)
+        #expect(Rules.drawn([.init(name: "home", painted: true), browser], elapsed: .milliseconds(100)) == .wait)
+        #expect(Rules.drawn([.init(name: "home", painted: true), .init(name: "browser", still: true)], elapsed: .milliseconds(100)) == .show,
+                "a browser pane drew once the old copy's still of its page is up")
+    }
+
+    @Test func theNewCopyShowsOnTimeoutNamingThePanesThatDrewNothing() {
+        let panes = [Rules.PaneFact(name: "home"), .init(name: "terminal", painted: true), .init(name: "browser")]
+        #expect(Rules.drawn(panes, elapsed: Rules.drawnCap - .milliseconds(1)) == .wait)
+        #expect(Rules.drawn(panes, elapsed: Rules.drawnCap) == .showOnTimeout(["home", "browser"]))
+    }
+
+    @Test func theOldCopyWaitsForShownPastTheNewCopysCap() {
+        #expect(Rules.shownDeadline > Rules.drawnCap, "the old copy outwaits the new copy's own cap, so it never quits on an unshown copy")
+        #expect(Rules.oldNext(.waitingShown, .tick, elapsed: Rules.drawnCap) == (.waitingShown, .wait))
+        #expect(Rules.oldNext(.waitingShown, .tick, elapsed: Rules.shownDeadline) == (.quitting, .hideAndQuit))
+    }
+
     @Test func onlyAHandoffLaunchNamesAnOldCopy() {
         #expect(UpdateHandoffArrival.oldPID(arguments: ["cmux", "--cmux-handoff-from", "4242"]) == 4242)
         #expect(UpdateHandoffArrival.oldPID(arguments: ["cmux"]) == nil)

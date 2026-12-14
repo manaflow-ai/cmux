@@ -53,13 +53,25 @@ fn c_abi_a_hand_off_from_plan_to_claim() {
     assert_eq!(
         call("handoff.deadlines", &json!({})),
         Ok(
-            json!({"ready_ms": 10000, "shown_ms": 500, "new_give_up_ms": 15000, "argument": "--cmux-handoff-from"})
+            json!({"ready_ms": 10000, "shown_ms": 5500, "drawn_cap_ms": 5000, "new_give_up_ms": 15000, "argument": "--cmux-handoff-from"})
         )
     );
     assert_eq!(
         call("new.next", &json!({"state": "restoring", "event": "ready", "elapsed_ms": 900})),
         Ok(json!({"state": "ready_sent", "action": "post_ready"}))
     );
+    assert_eq!(
+        call(
+            "new.drawn",
+            &json!({"panes": [{"name": "browser p1", "still": true}, {"name": "home", "painted": false}], "elapsed_ms": 40})
+        ),
+        Ok(json!({"verdict": "wait"}))
+    );
+    assert_eq!(
+        call("new.drawn", &json!({"panes": [{"name": "home"}], "elapsed_ms": 5000})),
+        Ok(json!({"verdict": "show_on_timeout", "pending": ["home"]}))
+    );
+    assert_eq!(call("new.drawn", &json!({})), Ok(json!({"verdict": "show"})));
     assert_eq!(
         call("old.next", &json!({"state": "waiting_ready", "event": "ready"})),
         Ok(json!({"state": "waiting_shown", "action": "post_leaving"}))

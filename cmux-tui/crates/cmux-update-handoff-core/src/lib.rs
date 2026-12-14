@@ -19,6 +19,8 @@
 //! - [`plan`]: whether a relaunch tries the hand-off at all.
 //! - [`ready`]: when the new copy is ready (its readiness rule).
 //! - [`old_next`] and [`new_next`]: each copy's state machine.
+//! - [`drawn`]: when the new copy's shown windows say `shown` (every visible
+//!   pane drew a frame, live or the old copy's saved still, or [`DRAWN_CAP_MS`]).
 //!
 //! [`ops::call`] is the one JSON entry point.
 
@@ -34,9 +36,15 @@ pub const ARGUMENT: &str = "--cmux-handoff-from";
 /// the plain quit and relaunch. A warm launch restores in about 1-2 s; a cold first exec
 /// of a new build pays about 2 s more in syspolicyd (the staged pre-warm pays most of it).
 pub const READY_DEADLINE_MS: u64 = 10_000;
+/// How long the new copy, once it shows, waits for every visible pane's first frame
+/// ([`drawn`]) before it says `shown` anyway and logs which panes had not drawn.
+pub const DRAWN_CAP_MS: u64 = 5_000;
 /// How long the old copy waits, after it said it is leaving, for the new copy's shown
-/// note before it leaves anyway (the new copy shows on the leaving note on its own).
-pub const SHOWN_DEADLINE_MS: u64 = 500;
+/// note before it leaves anyway. Past [`DRAWN_CAP_MS`] (plus the note's way), so the
+/// old windows never leave while the new copy still waits for a pane's first frame:
+/// at 500 ms they left before the new panes drew, and the person saw empty panes.
+pub const SHOWN_DEADLINE_MS: u64 = 5_500;
+const _: () = assert!(SHOWN_DEADLINE_MS > DRAWN_CAP_MS);
 /// How long the new copy waits for anything from the old copy, once ready, before it
 /// gives up and exits (the old copy fell back and its abort note was lost).
 pub const NEW_GIVE_UP_MS: u64 = READY_DEADLINE_MS + 5_000;
@@ -272,5 +280,52 @@ pub fn new_next(state: NewState, event: NewEvent, elapsed_ms: u64) -> (NewState,
         // The old copy's quit was refused and its windows came back: this copy leaves.
         (Shown, NewEvent::Abort) => exit("quit_refused"),
         (state, _) => (state, Wait),
+    }
+}
+
+/// One visible pane of the new copy's shown windows, as the app reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct PaneFact {
+    /// How the timeout log names it (`browser pane-3`, `home`).
+    pub name: String,
+    /// It draws a still of its last frame (the old copy's saved picture) over its content.
+    #[serde(default)]
+    pub still: bool,
+    /// Its live content drew a frame (a terminal's grid, a chat's page, Home's first page,
+    /// a Chromium page's first paint).
+    #[serde(default)]
+    pub painted: bool,
+}
+
+impl PaneFact {
+    /// It shows something other than an empty pane.
+    pub fn drew(&self) -> bool {
+        self.still || self.painted
+    }
+}
+
+/// Whether the new copy says `shown` now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "verdict", rename_all = "snake_case")]
+pub enum Drawn {
+    /// A visible pane has drawn nothing yet: the old windows stay in front.
+    Wait,
+    /// Every visible pane drew: the new windows take the old ones' place.
+    Show,
+    /// [`DRAWN_CAP_MS`] passed with these panes still empty: show anyway, and log them.
+    ShowOnTimeout { pending: Vec<String> },
+}
+
+/// The new copy's windows swap in once every visible pane drew a frame, live or a still
+/// (make before break means the frame, not only the window: RFD 0082), at most
+/// [`DRAWN_CAP_MS`] after they were shown (see-through) on the leaving note.
+pub fn drawn(panes: &[PaneFact], elapsed_ms: u64) -> Drawn {
+    let pending: Vec<String> = panes.iter().filter(|p| !p.drew()).map(|p| p.name.clone()).collect();
+    if pending.is_empty() {
+        Drawn::Show
+    } else if elapsed_ms >= DRAWN_CAP_MS {
+        Drawn::ShowOnTimeout { pending }
+    } else {
+        Drawn::Wait
     }
 }

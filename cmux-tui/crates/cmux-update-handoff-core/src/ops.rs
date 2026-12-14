@@ -4,7 +4,9 @@
 //! - `handoff.plan` [`crate::PlanInput`] -> `{beside, reason}`.
 //! - `handoff.ready` `{daemon_loaded, restore, windows}` -> `{ready, reason}`;
 //!   `restore` is `restoring`, `waiting_launch`, `restored` or `gave_up`.
-//! - `handoff.deadlines` `{}` -> `{ready_ms, shown_ms, new_give_up_ms, argument}`.
+//! - `handoff.deadlines` `{}` -> `{ready_ms, shown_ms, drawn_cap_ms, new_give_up_ms, argument}`.
+//! - `new.drawn` `{panes: [{name, still, painted}], elapsed_ms}` -> `{verdict, pending?}`;
+//!   verdicts `wait`, `show`, `show_on_timeout`.
 //! - `old.next` `{state, event, elapsed_ms}` -> `{state, action, reason?}`;
 //!   states `waiting_ready`, `waiting_shown`, `quitting`, `fell_back`; events
 //!   `ready`, `shown`, `new_exited`, `tick`; actions `wait`, `post_leaving`,
@@ -15,8 +17,9 @@
 //!   `post_ready`, `show`, `claim`, `show_and_claim`, `exit`.
 
 use crate::{
-    ARGUMENT, NEW_GIVE_UP_MS, NewEvent, NewState, OldEvent, OldState, PlanInput, READY_DEADLINE_MS,
-    ReadyInput, SHOWN_DEADLINE_MS, new_next, old_next, plan, ready,
+    ARGUMENT, DRAWN_CAP_MS, NEW_GIVE_UP_MS, NewEvent, NewState, OldEvent, OldState, PaneFact,
+    PlanInput, READY_DEADLINE_MS, ReadyInput, SHOWN_DEADLINE_MS, drawn, new_next, old_next, plan,
+    ready,
 };
 use serde::Deserialize;
 use serde::Serialize;
@@ -44,6 +47,14 @@ struct Step<S, E> {
     elapsed_ms: u64,
 }
 
+#[derive(Deserialize)]
+struct DrawnRequest {
+    #[serde(default)]
+    panes: Vec<PaneFact>,
+    #[serde(default)]
+    elapsed_ms: u64,
+}
+
 /// `{state, action, reason?}`: the action's tag and fields beside the next state.
 fn step_reply<S: Serialize, A: Serialize>(state: S, action: A) -> Result<Value, OpError> {
     let mut reply = serde_json::to_value(action).map_err(|_| OpError::Invalid)?;
@@ -66,6 +77,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "handoff.deadlines" => Ok(json!({
             "ready_ms": READY_DEADLINE_MS,
             "shown_ms": SHOWN_DEADLINE_MS,
+            "drawn_cap_ms": DRAWN_CAP_MS,
             "new_give_up_ms": NEW_GIVE_UP_MS,
             "argument": ARGUMENT,
         })),
@@ -78,6 +90,10 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             let r: Step<NewState, NewEvent> = de(request)?;
             let (state, action) = new_next(r.state, r.event, r.elapsed_ms);
             step_reply(state, action)
+        }
+        "new.drawn" => {
+            let r: DrawnRequest = de(request)?;
+            serde_json::to_value(drawn(&r.panes, r.elapsed_ms)).map_err(|_| OpError::Invalid)
         }
         _ => Err(OpError::Unknown),
     }
