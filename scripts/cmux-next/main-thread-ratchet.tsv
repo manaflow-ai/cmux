@@ -13,7 +13,6 @@ quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry.swift
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ShortcutChord.swift	45	shortcutOverrides.removeValue(forKey: id)
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ShortcutChord.swift	46	alternateShortcuts.removeValue(forKey: id)
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityModel.swift	204	if on { watching.insert(session) } else { watching.remove(session) }
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/RemoteMachinesSidebar.swift	233	olderShown.remove(peer)
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/DaemonUpdateBoard.swift	41	if event.state != .updating, event.state != .retrying { clicked.remove(event.id) }
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/DaemonUpdateBoard.swift	44	targets[event.id] = nil
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentUpdates/AgentCLIUpdateActions+Recovery.swift	143	settled.insert(key); pendingSince[key] = nil

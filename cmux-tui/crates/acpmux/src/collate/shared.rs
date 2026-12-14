@@ -49,6 +49,22 @@ pub(super) fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
     FileLock::take_within(file, Kind::Exclusive, wait, Duration::from_millis(20)).ok()
 }
 
+/// The longest gather, in milliseconds: [`GATHER_ENV`], else 100.
+pub fn gather_ms() -> u64 {
+    env_u64(GATHER_ENV, DEFAULT_GATHER_MS)
+}
+
+/// How long a gathering run waits for one more caller before it begins.
+const GATHER_QUIET: Duration = Duration::from_millis(20);
+
+fn asks_path(lock_path: &Path) -> PathBuf {
+    lock_path.with_extension("asks")
+}
+
+fn asks_len(lock_path: &Path) -> u64 {
+    std::fs::metadata(asks_path(lock_path)).map(|m| m.len()).unwrap_or(0)
+}
+
 /// A row in the ledger (best effort).
 pub fn record(dir: &Path, row: Value) {
     let path = dir.join("ledger.jsonl");
@@ -189,6 +205,14 @@ pub fn single_read(
 ) -> (Kept, Outcome) {
     let asked = now_ms();
     let started = Instant::now();
+    if let Ok(mut f) = crate::home_fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(asks_path(lock_path))
+    {
+        let _ = f.write_all(b".");
+    }
     let held = lock(lock_path, LOCK_WAIT);
     let wait_ms = started.elapsed().as_millis() as u64;
     if held.is_some()
@@ -205,6 +229,30 @@ pub fn single_read(
             json!({"kind": kind, "outcome": outcome.as_str(), "waitMs": wait_ms, "exit": kept.exit}),
         );
         return (kept, outcome);
+    }
+    // Callers that ask within the gather window of this one's ask share its run: they come in
+    // while it waits here, so its run begins after they asked. Without it, agents asking a few
+    // milliseconds apart (a poll that fires for all of them) made two runs in turn, the second
+    // waiting for the whole first one. A caller that already waited for the lock has passed it.
+    // It waits only while they keep coming: each caller leaves a byte in `<lock>.asks` before it
+    // waits for the lock, and the run begins once none came for [`GATHER_QUIET`] (a lone
+    // caller's cost), or at the window's end.
+    if held.is_some() {
+        let until = asked.saturating_add(gather_ms());
+        let mut seen = asks_len(lock_path);
+        while now_ms() < until {
+            let left = until.saturating_sub(now_ms());
+            std::thread::sleep(GATHER_QUIET.min(Duration::from_millis(left)));
+            let n = asks_len(lock_path);
+            if n == seen {
+                break;
+            }
+            seen = n;
+        }
+        if seen > 4096 {
+            let asks = crate::home_fs::OpenOptions::new().write(true).open(asks_path(lock_path));
+            let _ = asks.and_then(|f| f.set_len(0));
+        }
     }
     let start_ms = now_ms();
     let (exit, out, err) = run();

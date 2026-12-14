@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Leave the build slot to a newer nightly-next push",
+  "plumbing": true
+}

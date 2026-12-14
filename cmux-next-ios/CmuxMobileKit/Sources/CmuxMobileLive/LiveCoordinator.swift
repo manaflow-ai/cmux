@@ -13,6 +13,7 @@ import Observation
 import OSLog
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "live")
+private let presenceLog = Logger(subsystem: "dev.cmux.mobile", category: "presence")
 
 /// Wires the signed-in app to real data, from sign-in on (setup included):
 /// registers this phone in the active team (the personal space
@@ -224,6 +225,8 @@ public final class LiveCoordinator {
     /// `clock`'s now, for the instants kept beside its sleeps (link idle times, link down since).
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
+    /// A link started a dial (``PresenceListener/dialing()``).
+    func linkDialStarted() { presence?.dialing() }
     @ObservationIgnored private(set) var isBackgrounded = false
     /// When the scene last went to the background, on ``instants`` (the production clock is
     /// `ContinuousClock`, which counts the time iOS kept the process suspended).
@@ -647,13 +650,13 @@ public final class LiveCoordinator {
     func networkPathChanged(_ event: NetworkPathEvent) {
         switch event {
         case .lost:
-            log.info("network lost")
+            log.notice("network lost")
             incidents.network(nil)
             ConnectTimeline.shared.mark("network_lost")
             // The offline banner and the Workspaces page's offline wording (CMUX-49).
             if !store.isOffline { store.isOffline = true }
         case .changed(let path):
-            log.info("network changed: \(path, privacy: .public)")
+            log.notice("network changed: \(path, privacy: .public)")
             incidents.network(Self.networkKind(path))
             if store.isOffline { store.isOffline = false }
             presence?.kick()
@@ -927,8 +930,12 @@ public final class LiveCoordinator {
         guard store.activeTeamID == teamID else { return }
         switch update {
         case .connected(let connected):
+            if presenceConnected != connected { presenceLog.info("presence socket connected=\(connected, privacy: .public)") }
             presenceConnected = connected
         case .snapshot(let macs):
+            let online = macs.filter(\.online).count
+            let quiet = macs.filter { $0.awake == false }.count
+            presenceLog.info("presence list macs=\(macs.count, privacy: .public) online=\(online, privacy: .public) quiet=\(quiet, privacy: .public)")
             applyMacs(macs, teamID: teamID, askedAt: removedMacs.mark)
         case .mac(let mac) where mac.removed == true:
             forgetMac(mac.deviceId)
@@ -957,12 +964,20 @@ public final class LiveCoordinator {
             // The linked Mac's signaling socket is up (again): its host may
             // have restarted under the live link. Probe it now instead of at
             // the next heartbeat (termfix-r13 D2b), or dial now if waiting.
+            // A frame that says the Mac went quiet probes a live link and dials
+            // nothing (``LinkMachine/presenceEvent(online:awake:)``).
             // Only when retarget() did not just dial (a Mac back from offline):
             // a second dial at once would abandon the first, whose offer the
             // host may already be answering (r13 review).
-            if reading.isOnline, let session, session.link.target?.macID == mac.deviceId, session.link.dialGeneration == generationBefore {
-                session.link.send(.macSignaled)
-            }
+            let linked = session.map { $0.link.target?.macID == mac.deviceId } ?? false
+            let dialed = session.map { $0.link.dialGeneration != generationBefore } ?? false
+            let event = linked && !dialed ? LinkMachine.presenceEvent(online: reading.isOnline, awake: mac.awake) : nil
+            // One row per frame: a dial that starts with no cause in the log is read against these.
+            let awake = mac.awake.map { $0 ? "true" : "false" } ?? "unknown"
+            let reason = reading.offlineReason?.rawValue ?? "none"
+            let sent = event?.logName ?? "none"
+            presenceLog.info("presence frame linked=\(linked, privacy: .public) online=\(reading.isOnline, privacy: .public) awake=\(awake, privacy: .public) ping_age_ms=\(mac.lastPingAgeMs ?? -1, privacy: .public) reason=\(reason, privacy: .public) retarget_dialed=\(dialed, privacy: .public) event=\(sent, privacy: .public)")
+            if let session, let event { session.link.send(event) }
         }
     }
 
@@ -1027,7 +1042,10 @@ public final class LiveCoordinator {
         // The remembered Mac (one this phone picked) is the team's picked Mac: it takes the focus.
         // Every build is listed on its own (``MacRoster``).
         store.setPickedMac(remembered, teamID: team.id)
-        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID)
+        // A Mac this phone is linked to is there, whatever presence says for a moment.
+        let linked = Set(sessions.filter { $0.value.link.phase.isConnected }.keys)
+        let next = LinkMachine.target(in: listedMacs(store.activeTeam ?? team), remembered: remembered, current: focusedMacID,
+                                      linked: linked)
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
         setFocus(next?.id)
@@ -1064,6 +1082,21 @@ public final class LiveCoordinator {
         chiefFollowsFocus()
         ChiefComputer.shared.macChanged()
         phaseChanged(focused)
+    }
+
+    /// The focused Mac's link changed: when it is no longer up and presence calls the Mac offline,
+    /// the focus is chosen again (``LinkMachine/focusFollowsPresenceAgain(_:linkConnected:)``).
+    func refocusIfFocusedLinkLost(_ session: MacSession) {
+        guard session.macID == focusedMacID, let team = store.activeTeam, registeredTeamID == team.id else { return }
+        let macs = listedMacs(team)
+        guard LinkMachine.focusFollowsPresenceAgain(macs.first { $0.id == session.macID },
+                                                    linkConnected: session.link.phase.isConnected,
+                                                    standby: session.link.holdsStandby) else { return }
+        // Only for another Mac that is there: with none, the focus stays where it is (its status
+        // says offline, and a dial of the last known Mac keeps its target).
+        guard macs.contains(where: { $0.id != session.macID && ($0.isOnline || sessions[$0.id]?.link.phase.isConnected == true) }) else { return }
+        log.info("the focused Mac's link is gone and presence says offline: choosing the focus again")
+        retarget()
     }
 
     /// Opens a link to every Mac the policy keeps and closes the others.
@@ -1223,11 +1256,31 @@ public final class LiveCoordinator {
             let asked = removedMacs.mark
             let macs = try await api.myMacs()
             guard !Task.isCancelled else { return }
+            discoveryFailing = false
             applyDiscovered(macs, askedAt: asked)
         } catch {
             guard !Task.isCancelled else { return }
             log.error("Mac discovery failed: \(String(describing: error), privacy: .public)")
+            dialLastKnownMac()
         }
+    }
+
+    /// Discovery has failed since it last answered (reset by its next answer).
+    @ObservationIgnored private var discoveryFailing = false
+
+    /// The service could not list the account's Macs (2026-12-09: `/v1/me/macs` answered 502
+    /// `membership_unavailable` 48 times in 95 minutes of one phone's log). The Macs this phone
+    /// already knows stay as they are, and the focused one is dialed once even if the last thing
+    /// heard about it was "offline": that word may be as stale as the list, the link does not
+    /// need the list, and the Mac itself decides whether this phone may connect. Once per run of
+    /// failures: a dial that fails while presence says offline goes back to offline, no loop.
+    private func dialLastKnownMac() {
+        guard !discoveryFailing else { return }
+        discoveryFailing = true
+        guard let focusedMacID, canLink(macID: focusedMacID), let session = sessions[focusedMacID],
+              session.link.phase == .macOffline else { return }
+        log.info("discovery failed: dialing the last known Mac anyway")
+        session.link.send(.open)
     }
 
     /// The account's Macs everywhere (`/me/macs`, or the bootstrap's copy): shows each in its

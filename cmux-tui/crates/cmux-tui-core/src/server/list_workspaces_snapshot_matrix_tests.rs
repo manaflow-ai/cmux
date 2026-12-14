@@ -539,7 +539,8 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
     );
 }
 
-/// A rig, not a check: serves a Mac of `CMUX_LIST_MATRIX_WORKSPACES` workspaces (default 3,000)
+/// A rig, not a check: serves a Mac of `CMUX_LIST_MATRIX_WORKSPACES` workspaces (default 3,000,
+/// each name padded to `CMUX_LIST_BENCH_NAME_BYTES`)
 /// on the daemon's real socket at `CMUX_LIST_BENCH_SOCKET`, until the file `CMUX_LIST_BENCH_STOP`
 /// exists. The iPhone link bench reads its list over a shaped link
 /// (cmux-next-ios `link_list_bench --daemon-sock`).
@@ -553,6 +554,17 @@ fn list_bench_serves_a_mac_on_a_socket() {
         .and_then(|count| count.parse().ok())
         .unwrap_or(3000);
     let mac = mac("list-bench", count);
+    // Rows as heavy on the wire as a Mac whose workspaces hold tabs: the rig's are empty, so each
+    // name is padded to `CMUX_LIST_BENCH_NAME_BYTES`.
+    let pad = std::env::var("CMUX_LIST_BENCH_NAME_BYTES")
+        .ok()
+        .and_then(|bytes| bytes.parse::<usize>().ok())
+        .unwrap_or(0);
+    if pad > 0 {
+        for (index, id) in ids_now(&mac.mux).into_iter().enumerate() {
+            mac.mux.rename_workspace(id, format!("w{index}-{}", "n".repeat(pad)));
+        }
+    }
     let path = serve(Arc::clone(&mac.mux), Some(socket.into())).unwrap();
     println!("LIST-BENCH serving {count} workspaces at {}", path.display());
     while !std::path::Path::new(&stop).exists() {

@@ -2,8 +2,9 @@
 # A chat's own AutoCloud switch (the place chip in its composer, cmux#63536) driven by pointer on a published
 # cmux NEXT NIGHTLY, on a fleet Mac with a console session. The NIGHTLY DMG is copied into a side instance (its
 # own bundle id, data, daemon and config folder; the Mac's own apps are untouched), signed in with the step's
-# own agent session (cloud-mvp-nightly-readback.py prepare), with cloud.autoCloud on and experiments.cloudToggle
-# off in the copy's own settings: the AutoCloud-only path. scripts/measure/autocloud-toggle-look.py then starts
+# own agent session (cloud-mvp-nightly-readback.py prepare), with Settings > Machines' AutoCloud enrollment and the
+# placement gate on, and experiments.cloudToggle off in the copy's own settings: the AutoCloud-only path. The
+# scripts/measure/autocloud-toggle-look.py driver then starts
 # two throwaway chats, flips the first one's chip to Auto and back, moves it by CLI and reads the chip, relaunches
 # the copy and reads it again, and checks the second chat and the copy's log and windows for errors.
 #   cmux-ci run --class exclusive --display --pin-strict --sign-in agent \
@@ -79,9 +80,11 @@ path = sys.argv[1]
 data = json.load(open(path))
 data.pop("experiments.cloudToggle", None)
 data.setdefault("experiments", {})["cloudToggle"] = False  # prepare writes dotted keys nested (set_dotted)
+data.setdefault("cloud", {})["autoCloudEnroll"] = True
 data.setdefault("cloud", {})["autoCloud"] = True
 json.dump(data, open(path, "w"), indent=2)
-print("ATL settings file", {"cloud.autoCloud": data["cloud"]["autoCloud"],
+print("ATL settings file", {"cloud.autoCloudEnroll": data["cloud"]["autoCloudEnroll"],
+                            "cloud.autoCloud": data["cloud"]["autoCloud"],
                             "experiments.cloudToggle": data["experiments"]["cloudToggle"]})
 PY
 

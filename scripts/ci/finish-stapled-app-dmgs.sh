@@ -134,6 +134,7 @@ for handoff in "${handoffs[@]}"; do
   rmdir "$MOUNT_DIR" 2>/dev/null || true
   MOUNT_DIR=""
   /bin/mv -f "$dmg" "$release"
-  cp "$release" "$immutable"
+  # Independent copy-on-write files on APFS, ordinary copies on other volumes.
+  cp -c "$release" "$immutable" 2>/dev/null || cp "$release" "$immutable"
   echo "Finished the DMG around the stapled app: $release"
 done
