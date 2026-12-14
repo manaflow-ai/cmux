@@ -319,6 +319,21 @@ def disk_limits_gib(manifests: tuple[Path, ...] = FLEET_MANIFESTS) -> tuple[floa
     return limits[0], limits[1]
 
 
+def job_growth_bytes(manifests: tuple[Path, ...] = FLEET_MANIFESTS) -> int:
+    """What glaeda already reserved for this job when it admitted it (disk.job_growth_gib)."""
+    return int(disk_limits_gib(manifests)[1] * 1024**3)
+
+
+def root_admission_reserve_bytes(estimate: int) -> int:
+    """The free space a new shared root of ESTIMATE bytes must leave besides itself. The root is this job's own
+    build, which glaeda already admitted against its floor plus one job's growth, and the per-workspace fallback
+    writes the same bytes: so the part of the root within that growth needs no room twice. The lease asked
+    floor + growth + a whole root (76 GiB free at a measured 26 GiB root, 30 + 20 + 26), refused on minis
+    resting under it, and sent the job to a cold per-workspace build of the same size (seed_fits' argument).
+    SHARED_ROOT_DOUBLE_RESERVE (2026-12-13)."""
+    return max(0, disk_reserve_bytes() - job_growth_bytes() - min(estimate, job_growth_bytes()))
+
+
 def free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -643,10 +658,45 @@ def real_directory(source: Path, relative: str, made: set[str], listings: dict[s
         made.add(walked)
 
 
+# APFS clonefile(2), CLONE_NOFOLLOW: a mirrored file shares the checkout's blocks instead of copying them, so a
+# shared root's source costs no new disk (Leo, 2026-12-13: "apfs clones should help. these need to be on everywhere").
+CLONE_NOFOLLOW = 0x0001
+
+
+def clone_into(origin: Path, target: Path, mode: int) -> bool:
+    """Replace TARGET with an APFS clone of ORIGIN (mode MODE, its time now, as a copy's), or False where the
+    volume or OS has no clonefile (another filesystem, Linux): the caller copies. The clone is made inside a
+    directory this call creates (mkdtemp), so no path the checkout may name takes it."""
+    try:
+        import ctypes
+        clonefile = ctypes.CDLL(None, use_errno=True).clonefile
+    except (OSError, AttributeError):
+        return False
+    staging = tempfile.mkdtemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
+    staged = os.path.join(staging, "f")
+    try:
+        if clonefile(os.fsencode(origin), os.fsencode(staged), CLONE_NOFOLLOW) != 0:
+            return False
+        if not stat.S_ISREG(os.lstat(staged).st_mode):
+            return False  # ORIGIN changed to something else under the walk: the copy reads it again
+        os.chmod(staged, mode)
+        os.utime(staged)  # written now, so newer than any build, as copy_into's is
+        os.replace(staged, target)
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+        with contextlib.suppress(OSError):
+            os.rmdir(staging)
+
+
 def copy_into(origin: Path, target: Path, mode: int) -> None:
-    """Replace TARGET with a copy of ORIGIN (mode MODE). The copy is staged in a file this call creates
+    """Replace TARGET with a copy of ORIGIN (mode MODE): an APFS clone where the volume has them (clone_into),
+    else a copy staged in a file this call creates
     exclusively (O_EXCL never opens an existing path, a link included) and written and chmodded through
     its descriptor, so no path the checkout may name takes the write; a failed copy leaves no staged file."""
+    if clone_into(origin, target, mode):
+        return
     fd, staged = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as out, open(origin, "rb") as source:
@@ -840,7 +890,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
                 estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in (tree_stats(entry) for entry in known))])
                 prune(scratch, sizes=sizes, room=estimate)
             pending = sum(1 for entry in entries(scratch) if entry != target and unbuilt_and_held(entry))
-            if free_bytes(scratch) - disk_reserve_bytes() - pending * estimate < estimate:
+            if free_bytes(scratch) - root_admission_reserve_bytes(estimate) - pending * estimate < estimate:
                 break
             fd = take(target)
             if fd is None:

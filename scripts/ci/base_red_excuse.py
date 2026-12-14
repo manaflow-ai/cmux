@@ -1866,6 +1866,8 @@ HOME_REPO = "manaflow-ai/cmux"
 # refused on every HQ PR as "no failing test or error line to match" (2026-11-04: hq#7038, hq#7039).
 OTHER_REPO_ROLLUPS = {
     "manaflow-ai/cmuxterm-hq": {"run": (("skills-tests.yml", "tests"),), "routed": ()},
+    # ci.yml's lints only reports its legs 'lints K of 4' (lints-shard): see MATRIX_INFIX_NAME (cmux-infra#7607).
+    "manaflow-ai/cmux-infra": {"run": (("ci.yml", "lints"),), "routed": ()},
 }
 # The repo whose base runs are another repo's base verdict of record (2026-11-21). A repo whose base pushes run no job
 # has no verdict of its own to compare a red with: teamleaderleo/glaeda's ci.yml gates every job of its Verify
@@ -2284,6 +2286,16 @@ COMPILE_STEPS = frozenset({"Release compile", "Reuse that pass"})
 
 # A matrix job named '<name> (${{ matrix.<key> }})' (ci-web.yml's Web tests): its jobs are '<name> (<value>)'.
 MATRIX_NAME = re.compile(r"([^$]*[^$ ]) \(\$\{\{ *matrix\.(\w+) *\}\}\)")
+# A matrix job whose name holds its one key between fixed words, '<name> ${{ matrix.<key> }} <rest>' (cmux-infra
+# ci.yml's lints-shard, 'lints ${{ matrix.shard }} of 4'): its jobs are '<name> <value> <rest>', over fixed values only.
+# 2026-12-14 03:41Z cmux-infra#7607 at ea4b1eaf (run 49204540386): leg 'lints 1 of 4' failed
+# test_reach_loopback_banner.py, a red main's leg 1 never had (main run 49206108121 at 112a9bab1e was red on leg 4 for
+# test_review_bar.py and test_machines_path_class.py). cmux-infra named no rollups, so the 'lints' job that only reports
+# the legs (`needs.lints-shard.result`) was judged as itself and excused by main's 'lints' red, which read the same
+# ("a lints leg ended failure") for other legs' other reds; only land-judge's every-name rule refused the land. The
+# 'lints' job is now a run rollup (OTHER_REPO_ROLLUPS), judged by its red legs, each against main's same leg, and this
+# name shape is how its legs are matched. Detector: tests/test_ci_base_red_sharded_rollup.py.
+MATRIX_INFIX_NAME = re.compile(r"([^$]*[^$ ]) \$\{\{ *matrix\.(\w+) *\}\}( [^$]*[^$ ])")
 
 
 def _check_matcher(job_id: str, job: dict, where: str) -> dict:
@@ -2318,6 +2330,21 @@ def _check_matcher(job_id: str, job: dict, where: str) -> dict:
                 or not all(isinstance(v, (str, int)) and not isinstance(v, bool) and str(v) for v in values)):
             raise Refused(f"{where}: job {job_id}'s name {name!r} is not one matrix key over fixed values")
         return {"exact": [f"{one.group(1)} ({v})" for v in values], "prefixes": []}
+    if "${{" in name and (infix := MATRIX_INFIX_NAME.fullmatch(name)):
+        # 'lints ${{ matrix.shard }} of 4': one name per fixed value of that one matrix key, never a computed one (a
+        # prefix 'lints ' would match every other 'lints ...' job too).
+        matrix = (job.get("strategy") or {}).get("matrix")
+        key = infix.group(2)
+        values = None
+        if isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], list):
+            values = matrix[key]
+        elif (isinstance(matrix, dict) and set(matrix) == {"include"} and isinstance(matrix["include"], list)
+              and all(isinstance(row, dict) and key in row for row in matrix["include"])):
+            values = [row[key] for row in matrix["include"]]
+        if (not values or "uses" in job
+                or not all(isinstance(v, (str, int)) and not isinstance(v, bool) and str(v) for v in values)):
+            raise Refused(f"{where}: job {job_id}'s name {name!r} is not one matrix key over fixed values")
+        return {"exact": [f"{infix.group(1)} {v}{infix.group(3)}" for v in values], "prefixes": []}
     if "${{" in name:
         static, sep, expr = name.partition(" / ${{")
         if not sep or "${{" in static or not expr.endswith("}}") or "${{" in expr or "uses" in job:
