@@ -62,3 +62,15 @@ fn nonpositive_or_nan_elapsed_time_has_zero_progress() {
         assert_eq!(spring_progress_monotone(time, spring), 0.);
     }
 }
+
+#[test]
+fn infinite_elapsed_time_is_the_stable_limit() {
+    // The previous scan could not complete for this input. Exercise only
+    // the bounded implementation; do not run the old scan on infinity.
+    for damping in [0.3, 1., 1.5] {
+        assert_eq!(
+            spring_progress_monotone(f64::INFINITY, SpringParameters::new(0.2, damping)),
+            1.,
+        );
+    }
+}
