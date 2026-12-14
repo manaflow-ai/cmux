@@ -2159,6 +2159,16 @@ else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
 [[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
+# Explicit module builds make every Debug edit re-plan and re-scan the module graph; on the
+# same Mac and DerivedData, turning them off cut a one-file edit's rebuild p50 from 278 s
+# to 212 s (scripts/measure/dev-loop/debug_link.sh, arm noexplicitall). Release keeps them.
+# CMUX_RELOAD_EXPLICIT_MODULES=1 keeps them on for one Debug build.
+reload_disables_explicit_modules() {
+  [[ "$1" == Debug && "${CMUX_RELOAD_EXPLICIT_MODULES:-0}" != 1 ]]
+}
+if reload_disables_explicit_modules "$BUILD_CONFIGURATION"; then
+  XCODEBUILD_ARGS+=(SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO)
+fi
 if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # A dev build runs the app; nothing imports its Swift module (only cmuxTests,
   # which reload never builds) and no Objective-C includes its generated header.
