@@ -30,6 +30,29 @@ impl SessionState {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::SessionState;
+
+    #[test]
+    fn interactive_requires_nonservice_default_desktop() {
+        for (session_id, desktop, expected) in [
+            (1, Some("Default"), true),
+            (2, Some("DEFAULT"), true),
+            (0, Some("Default"), false),
+            (0, None, false),
+            (1, None, false),
+            (1, Some(""), false),
+            (1, Some("Winlogon"), false),
+            (1, Some("Other"), false),
+            (1, Some("Default "), false),
+        ] {
+            let state = SessionState { session_id, desktop: desktop.map(str::to_owned) };
+            assert_eq!(state.interactive(), expected, "session {session_id}, desktop {desktop:?}");
+        }
+    }
+}
+
 pub fn current() -> SessionState {
     let mut session_id = 0u32;
     // SAFETY: an out pointer to a local.

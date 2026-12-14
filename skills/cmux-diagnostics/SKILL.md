@@ -21,8 +21,8 @@ Add `--include-context` only when the app identity and the caller terminal recor
 
 ## What to check
 
-1. **CLI and sockets**: `command -v cmux`, `cmux app ping` (the app), `cmux workspace list` (the cmux-tui daemon; `cmux` has no `session` scope), `cmux app capabilities`. Exit code 3 is a transport failure. Inside a cmux terminal, `CMUX_TUI_TERMINAL_ID`, `CMUX_TUI_SOCKET` and `CMUX_SOCKET_PATH` are set.
-2. **Settings**: with the app running, `cmux settings get` reads its current values; `cmux settings validate` checks the NEXT file. See [cmux-settings](../cmux-settings/SKILL.md) for the platform-specific path and overrides. Classic's separate settings file is imported only with consent.
+1. **CLI and sockets**: `command -v cmux`, `cmux app ping` (the app), `cmux session list` and `cmux workspace list` (the cmux-tui daemon), `cmux app capabilities`. Exit code 3 is a transport failure. Inside a cmux terminal, `CMUX_TUI_TERMINAL_ID`, `CMUX_TUI_SOCKET` and `CMUX_SOCKET_PATH` are set.
+2. **Settings**: with the app running, `cmux settings get` reads its current values. The bundled report summarizes the NEXT settings and keybindings files, and uses `cmux settings validate FILE` for an existing NEXT settings file, with only the success or failure printed. It reports a missing file without invoking the default-path resolver, which can migrate old NEXT settings on macOS. See [cmux-settings](../cmux-settings/SKILL.md) for the platform-specific path and overrides. Classic's separate settings file is imported only with consent.
 3. **Agent hooks**: `cmux agent hook status` lists each provider as installed, partial or absent. Install with `cmux agent hook install codex` (or another provider; bare `install` covers every provider found on PATH) only after the user agrees. Providers load hooks at start, so restart the agent inside a cmux terminal afterwards.
 4. **Notification path**: `cmux notify --title "cmux diagnostic test"`, only when the user is ready for a visible test notification.
 
