@@ -140,6 +140,14 @@ pub(super) fn wanted_reached(
     }
 }
 
+/// A planned scrollbar position and its read-back tolerance.
+#[derive(Clone, Copy)]
+pub(super) struct ScrollDestination {
+    pub(super) value: f64,
+    /// Normalized scrollbar distance corresponding to one layout point.
+    pub(super) tolerance: f64,
+}
+
 /// One scroll bar of a scrolled view: its value before and the way it must
 /// move (+1 toward the end: down or right; -1 toward the start).
 pub(super) struct Bar {
@@ -158,7 +166,7 @@ pub(super) enum Check {
     Text { el: Ax, before: String, text: String, at: Option<CFRange> },
     /// The scrolled view's bars moved the way the scroll asked (to `wanted`
     /// when the route planned it).
-    Scroll { bars: Vec<Bar>, wanted: Option<Vec<f64>> },
+    Scroll { bars: Vec<Bar>, wanted: Option<Vec<ScrollDestination>> },
     /// All of `el`'s `chars` characters selected; `before` was its range.
     SelectAll { el: Ax, before: CFRange, chars: usize },
     /// All of the list `el`'s rows selected; before, `selected` of `rows`.
@@ -531,6 +539,30 @@ fn typed_value(before: &str, text: &str, at: Option<CFRange>) -> String {
     String::from_utf16_lossy(&out)
 }
 
+/// Verify every requested axis, including axes clamped at a boundary.
+fn planned_scroll_holds(
+    positions: impl IntoIterator<Item = (f64, ScrollDestination, Option<f64>)>,
+) -> Option<bool> {
+    let mut saw_axis = false;
+    let mut reached = true;
+    for (before, destination, after) in positions {
+        let after = after?;
+        if !before.is_finite()
+            || !after.is_finite()
+            || !destination.value.is_finite()
+            || !destination.tolerance.is_finite()
+            || destination.tolerance < 0.0
+        {
+            return None;
+        }
+        saw_axis = true;
+        let delta = destination.value - before;
+        reached &= (after - destination.value).abs() <= destination.tolerance
+            && (delta.abs() < 1e-9 || moved_toward(before, after, delta.signum()));
+    }
+    saw_axis.then_some(reached)
+}
+
 /// Whether a scroll bar moved the way it was asked to: by more than
 /// rounding, with the sign of `sign`.
 pub(super) fn moved_toward(before: f64, after: f64, sign: f64) -> bool {
@@ -637,11 +669,15 @@ impl Check {
 
     /// Scroll bars a route moves itself: their values before (read by the
     /// route, strictly) and the values it sets.
-    pub(super) fn scroll_planned(plan: Vec<(Ax, Known<f64>, f64, f64)>) -> Check {
-        let wanted = plan.iter().map(|(_, _, w, _)| *w).collect();
+    pub(super) fn scroll_planned(plan: Vec<(Ax, Known<f64>, ScrollDestination)>) -> Check {
+        let wanted = plan.iter().map(|(_, _, w)| *w).collect();
         let bars = plan
             .into_iter()
-            .map(|(el, before, _, sign)| Bar { el, before: before.0, sign })
+            .map(|(el, before, w)| Bar {
+                el,
+                before: before.0,
+                sign: (w.value - before.0).signum(),
+            })
             .collect();
         Check::Scroll { bars, wanted: Some(wanted) }
     }
@@ -801,7 +837,7 @@ impl Check {
             Check::Scroll { bars, wanted } => {
                 let b: Vec<String> = bars.iter().map(|b| format!("{:.4}", b.before)).collect();
                 let w: Vec<String> = match wanted {
-                    Some(w) => w.iter().map(|v| format!("{v:.4}")).collect(),
+                    Some(w) => w.iter().map(|v| format!("{:.4}", v.value)).collect(),
                     None => {
                         bars.iter().map(|b| format!("{:.4} moved {:+}", b.before, b.sign)).collect()
                     }
@@ -897,7 +933,15 @@ impl Check {
                     None => typed_shows(before, &after, text),
                 })
             }
-            Check::Scroll { bars, .. } => {
+            Check::Scroll { bars, wanted: Some(wanted) } => {
+                if bars.len() != wanted.len() {
+                    return None;
+                }
+                planned_scroll_holds(bars.iter().zip(wanted).map(|(bar, destination)| {
+                    (bar.before, *destination, bar.el.try_number("AXValue").ok().flatten())
+                }))
+            }
+            Check::Scroll { bars, wanted: None } => {
                 let mut read = false;
                 for bar in bars {
                     let Some(after) = bar.el.try_number("AXValue").ok()? else { continue };

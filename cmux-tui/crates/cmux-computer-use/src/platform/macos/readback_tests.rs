@@ -102,6 +102,23 @@ fn a_scroll_confirms_only_moving_the_way_asked() {
     assert!(!moved_toward(0.0, 0.0, -1.0));
 }
 
+#[test]
+fn planned_scroll_requires_every_destination() {
+    let dest = |value| ScrollDestination { value, tolerance: 0.001 };
+    let vertical = (0.2, dest(0.6), Some(0.6));
+    let horizontal = (0.4, dest(0.8), Some(0.8));
+    assert_eq!(planned_scroll_holds([vertical, horizontal]), Some(true));
+    assert_eq!(planned_scroll_holds([vertical, (0.4, dest(0.8), Some(0.5))]), Some(false));
+    assert_eq!(planned_scroll_holds([vertical, (0.4, dest(0.8), Some(0.2))]), Some(false));
+    assert_eq!(planned_scroll_holds([vertical, (0.4, dest(0.8), None)]), None);
+    assert_eq!(planned_scroll_holds([(1.0, dest(1.0), Some(1.0)), horizontal]), Some(true));
+    assert_eq!(planned_scroll_holds([(0.2, dest(0.6), Some(0.6005))]), Some(true));
+    assert_eq!(planned_scroll_holds([(0.2, dest(0.6), Some(0.602))]), Some(false));
+    assert_eq!(planned_scroll_holds([(0.4, dest(0.4005), Some(0.4))]), Some(false));
+    assert_eq!(planned_scroll_holds([(0.2, dest(0.6), Some(f64::NAN))]), None);
+    assert_eq!(planned_scroll_holds([]), None);
+}
+
 /// Review of e75f474 (8): typing shows at the caret, with the value
 /// grown by the text; the same text elsewhere does not count.
 #[test]
