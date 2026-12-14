@@ -44,4 +44,23 @@ struct CEFLocaleDownloadedTests {
                                        preferredLanguages: ["fr-US"])
         #expect(locale.locale == "en-US")
     }
+
+    @Test func externalLocalesDirOutsideBundleIsFilteredOutForSeatbeltHelpers() throws {
+        let dirs = try layout(downloaded: ["zh_CN.lproj": true])
+        defer { try? FileManager.default.removeItem(at: dirs.root) }
+        let bundle = dirs.root.appending(path: "cmux NIGHTLY.app", directoryHint: .isDirectory)
+        let sibling = dirs.root.appending(path: "cmux NIGHTLY.app-other/ChromiumLocales", directoryHint: .isDirectory)
+        let inBundle = bundle.appending(path: "Contents/Resources/ChromiumLocales", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: inBundle, withIntermediateDirectories: true)
+
+        #expect(CEFRuntime.sandboxReadableLocalesDirectory(dirs.downloaded, inside: bundle) == nil)
+        #expect(CEFRuntime.sandboxReadableLocalesDirectory(sibling, inside: bundle) == nil)
+        #expect(CEFRuntime.sandboxReadableLocalesDirectory(inBundle, inside: bundle) == inBundle)
+
+        let filtered = CEFRuntime.sandboxReadableLocalesDirectory(dirs.downloaded, inside: bundle)
+        let locale = CEFLocale.current(frameworkDirectory: dirs.framework, downloadedDirectory: filtered,
+                                       preferredLanguages: ["zh-Hans-CN", "en-US"])
+        #expect(locale.locale == "en-US")
+        #expect(locale.acceptLanguages.hasPrefix("zh-CN,zh"))
+    }
 }
