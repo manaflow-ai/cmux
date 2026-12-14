@@ -774,7 +774,7 @@ mod tests {
         state.ended("codex", ProbeKind::Acp);
         // The last retry runs, fails, and exhausts: Checking until that run ends.
         state.fire_pending("codex", ProbeKind::Acp);
-        state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0;
+        assert!(state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0);
         assert!(
             matches!(
                 state.failed("codex", ProbeKind::Acp, "timed out"),
@@ -817,12 +817,16 @@ mod tests {
         state.failed("codex", ProbeKind::Acp, "timed out");
         state.fire_pending("codex", ProbeKind::Acp);
         let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
-        state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0;
+        assert!(
+            !state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0
+        );
         retry(&mut state);
         state.ended("codex", ProbeKind::Acp);
         let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
         assert!(state.fire("codex", ProbeKind::Acp, token));
-        state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0;
+        assert!(
+            !state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0
+        );
         assert_eq!(
             state.failed("codex", ProbeKind::Acp, "timed out"),
             AfterFailure::Stands { changed: false }
