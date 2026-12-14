@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49311696410",
+  "recorded_at": "2026-12-14T14:50:23Z",
+  "reason": "cmux-tui 6c2d53df837f changes the image's cmux-tui (pinned 2077447d009e)",
+  "dry_run": false,
+  "cmux_tui": "6c2d53df837f8bf470b666541ab404bb822fc87a",
+  "fixes": [
+    {
+      "sha": "6c2d53df837f8bf470b666541ab404bb822fc87a",
+      "mergedAt": "2026-12-14T14:20:37Z",
+      "subject": "test(computer-use): cover redacted image processing and preview isolation (#83311)"
+    },
+    {
+      "sha": "82ec9c6e3c480dc595e238d441328fc1c4ed7dbf",
+      "mergedAt": "2026-12-14T14:16:30Z",
+      "subject": "Keep failed attempts visible in network impairment summaries (#83320)"
+    },
+    {
+      "sha": "cad59cee79d872ee456f7bec4873c431119e8c1d",
+      "mergedAt": "2026-12-14T14:16:00Z",
+      "subject": "visible-only ratchet: drop draw_question_card, it walks nothing now (spec base red) (#83331)"
+    },
+    {
+      "sha": "c7a7d69b4efb960c3309ae9c0a6cc375960b7fa3",
+      "mergedAt": "2026-12-14T14:03:56Z",
+      "subject": "Computer Use: borrow native-size screenshot pixels and benchmark processing stages (#83285)"
+    },
+    {
+      "sha": "4a5eb9fbed743abd2d89849f37ec3ab18cc655e2",
+      "mergedAt": "2026-12-14T14:03:41Z",
+      "subject": "Computer Use: skip JPEG encoding entirely for unchanged previews (#83282)"
+    },
+    {
+      "sha": "3a9f9a171370d98605eb0158a1b7c230caf87954",
+      "mergedAt": "2026-12-14T14:02:14Z",
+      "subject": "acpmux defaults/preset: say that env.KEY is written only from the cmux app (#82459)"
+    },
+    {
+      "sha": "74ff823e53a8942d24fe6d2ff2254ef686e145cc",
+      "mergedAt": "2026-12-14T13:49:15Z",
+      "subject": "Exercise the Pi CLI behind its ACP adapter in the Bun health fixture (#83221)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T14:50:23Z",
+    "snapshot_id": "sh-d044ed68353b472e93224060c898380f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49311696410): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0323d664f35abb410f815290bcea4422184bf3bd",
+    "image": "cloud-native-auto-6c2d53df-49311696410-1",
+    "revision": "ci-49311696410-1",
+    "at": "2026-12-14T14:50:23Z"
+  },
+  "rolled_back": false
+}
