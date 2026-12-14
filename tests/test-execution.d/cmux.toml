@@ -6,6 +6,10 @@ path = "tests/test_cmux_binaries_prune.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_browser_repl_guide.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_browser_skill.py"
 lane = "linux-guard"
 
