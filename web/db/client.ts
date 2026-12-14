@@ -110,17 +110,24 @@ function watchPostgresJsQuery(
   let sent = false;
   let abortPending = false;
   let requests = 0;
+  // The pending resend; cleared when the query settles.
+  let resendTimer: ReturnType<typeof setTimeout> | undefined;
   // `query.cancel()` clears postgres.js's canceller after its first call.
   const canceller = typeof query.canceller === "function" ? query.canceller : undefined;
   const cleanup = () => {
     if (settled) return;
     settled = true;
+    if (resendTimer !== undefined) clearTimeout(resendTimer);
+    resendTimer = undefined;
     signal.removeEventListener("abort", abort);
   };
   const resend = () => {
     if (settled) return;
     const pauseMs = Math.min(POSTGRES_CANCEL_RESEND_MAX_MS, 10 * 2 ** requests);
-    setTimeout(cancel, pauseMs);
+    resendTimer = setTimeout(() => {
+      resendTimer = undefined;
+      cancel();
+    }, pauseMs);
   };
   const cancel = () => {
     if (settled) return;
