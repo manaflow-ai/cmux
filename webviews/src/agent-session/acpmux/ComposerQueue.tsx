@@ -77,8 +77,10 @@ import {
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import { UserBubble } from "./conversation/UserBubble";
 import { ROW_ICON } from "./conversation/messageActionsModel";
-import { PendingActionsRow, useSentNow } from "./conversation/PendingSteer";
+import { PendingActionsRow } from "./conversation/PendingSteer";
+import { useSentNow } from "./conversation/pendingSteerModel";
 import { TurnActionsContext } from "./conversation/turnActions";
+import { Button } from "../../ui/Button";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { isEditableTarget } from "../../ui/keyStyle";
@@ -1435,30 +1437,32 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           mine ? (
             <>
               {cancelEdit && (
-                <button
-                  type="button"
-                  className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
-                  data-action="cancel-edit"
-                  disabled={busy}
-                  aria-label={t("message.edit")}
-                  title={t("message.edit")}
-                  onClick={() => void cancelEdit(entry)}
-                >
-                  <Icon name="action.edit" size={ROW_ICON} />
-                </button>
+                <Tooltip label={t("message.edit")}>
+                  <Button
+                    bare
+                    className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
+                    data-action="cancel-edit"
+                    disabled={busy}
+                    aria-label={t("message.edit")}
+                    onClick={() => void cancelEdit(entry)}
+                  >
+                    <Icon name="action.edit" size={ROW_ICON} />
+                  </Button>
+                </Tooltip>
               )}
               {remove && (
-                <button
-                  type="button"
-                  className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
-                  data-action="delete"
-                  disabled={busy}
-                  aria-label={t("composer.queueDelete")}
-                  title={t("composer.queueDelete")}
-                  onClick={() => remove(entry)}
-                >
-                  <Icon name="action.delete" size={ROW_ICON} />
-                </button>
+                <Tooltip label={t("composer.queueDelete")}>
+                  <Button
+                    bare
+                    className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
+                    data-action="delete"
+                    disabled={busy}
+                    aria-label={t("composer.queueDelete")}
+                    onClick={() => remove(entry)}
+                  >
+                    <Icon name="action.delete" size={ROW_ICON} />
+                  </Button>
+                </Tooltip>
               )}
             </>
           ) : undefined
@@ -1467,8 +1471,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           offersSend ? (
             // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
             <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
-              <button
-                type="button"
+              <Button
+                bare
                 className="cv-user__send-now cv-user__stop-send"
                 data-action="steer"
                 data-interrupt={willStopTurn || undefined}
@@ -1482,7 +1486,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 {willStopTurn && <Icon name="composer.steer" size={14} />}
                 <span>{sendNowLabel}</span>
                 {willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
-              </button>
+              </Button>
             </Tooltip>
           ) : undefined
         }
