@@ -133,6 +133,14 @@ pub(crate) fn hint(
     }
 }
 
+/// RED PROOF ONLY: the behaviour before the fix (any answer but 200 is a failure).
+pub(crate) fn home_from_lookup(status: u16, body: &str) -> Option<Option<&'static str>> {
+    match status {
+        200 => Some(region(body.trim())),
+        _ => None,
+    }
+}
+
 /// [`hint`] for the edge `request` reached; `None` off Cloudflare (no `cf`).
 pub(crate) fn hint_of(request: &worker::Request) -> Option<&'static str> {
     let cf = request.cf()?;
