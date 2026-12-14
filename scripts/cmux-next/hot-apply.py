@@ -161,7 +161,7 @@ COMMIT's tree), so a host with no app can plan or dry-run.
 metadata, the cmux build and its companions, and the web bundles, each under the state folder by
 content (a key, a commit or a sha256), each checked when it is fetched. A later `apply SHA` then reads
 them from there, checks each against the sha256 it was fetched with, and only swaps. Run it once CI
-has published SHA (`glaeda-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
+has published SHA (`cmux-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
 that merges can run it right away. A part the app already runs is skipped: a `bin/cmux` (and its
 companions) that already hash to SHA's build, and an overlay whose commit has SHA's web key. The
 receipt names it under `unchanged`. A build file the cache lacks but the app's bin/ already has (same

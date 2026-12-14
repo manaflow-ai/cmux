@@ -226,7 +226,7 @@ fn tail_first_bench_moves_a_55_mb_chat_between_two_real_daemons() {
             ("CMUX_CODEROUTER_URL", "http://127.0.0.1:9".to_owned()),
         ],
     );
-    let bench = Bench { root: root.clone(), mac, vm, mb };
+    let bench = Bench { root, mac, vm, mb };
     let rows = vec![
         bench.run("whole", false, false),
         bench.run("tail_first", true, false),

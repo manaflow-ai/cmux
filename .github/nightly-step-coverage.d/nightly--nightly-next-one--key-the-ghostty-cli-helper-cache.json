@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Key the Ghostty CLI helper cache",
+  "plumbing": true,
+  "note": "hashes the helper cache manifest inputs into the actions/cache key; no product check. tests/test_nightly_ghostty_helper_cache.py holds the key to the script's manifest"
+}

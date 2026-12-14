@@ -53,3 +53,66 @@ async fn a_hub_move_names_the_recorded_env_its_target_lacks_in_its_answer() {
     assert!(hub_ask(&json!({}), &manifest).is_none());
     assert!(hub.env_lacking_for_move(&json!({}), &manifest).await.is_empty());
 }
+
+#[tokio::test]
+async fn preflight_auth_check_refuses_signed_out_or_expired_and_allows_signed_in() {
+    use crate::harness_health::{Auth, HarnessHealth, channel::Channel};
+    let dir = tempfile::tempdir().unwrap();
+    let hub = hub(dir.path());
+    let manifest = json!({
+        "schema": crate::transfer_preflight::TRANSFER_SCHEMA,
+        "sessionId": "s-auth-1",
+        "session": {"harness": "claude"},
+        "files": [],
+    });
+    let row = |id: &str, auth: Auth, login: Option<&str>| HarnessHealth {
+        id: id.into(),
+        program: id.into(),
+        path: Some("/usr/bin/true".into()),
+        channel: Channel::Native,
+        package: None,
+        version: Some("1.0.0".into()),
+        latest: None,
+        latest_checked_at: None,
+        outdated: false,
+        new_codex_models: None,
+        auth,
+        auth_detail: None,
+        login: login.map(str::to_owned),
+        update: None,
+        problem: None,
+        checked_at: 1,
+        auto_update: false,
+        last_auto_update: None,
+        codex_bundle: None,
+    };
+
+    // Unprobed health does not block.
+    let unprobed = hub.transfer_preflight(&json!({"manifest": manifest})).await.unwrap();
+    assert_eq!(unprobed["takes"], true);
+    assert!(unprobed.get("auth").is_none());
+
+    // Signed out fails closed with `transfer.auth` and login hint (never cloning tokens).
+    hub.health.set_rows_for_test(vec![row("claude", Auth::SignedOut, Some("claude login"))]);
+    let err = hub.transfer_preflight(&json!({"manifest": manifest})).await.unwrap_err();
+    assert!(err.message.starts_with("transfer.auth:"), "{}", err.message);
+    assert!(err.message.contains("claude login"), "{}", err.message);
+    assert!(err.message.contains("never copies OAuth tokens"), "{}", err.message);
+
+    // Expired also fails closed.
+    hub.health.set_rows_for_test(vec![row("claude", Auth::Expired, Some("claude login"))]);
+    let err = hub.transfer_preflight(&json!({"manifest": manifest})).await.unwrap_err();
+    assert!(err.message.starts_with("transfer.auth:"), "{}", err.message);
+    assert!(err.message.contains("expired"), "{}", err.message);
+
+    // Unknown does not block.
+    hub.health.set_rows_for_test(vec![row("claude", Auth::Unknown, None)]);
+    let unknown = hub.transfer_preflight(&json!({"manifest": manifest})).await.unwrap();
+    assert_eq!(unknown["takes"], true);
+
+    // Signed in passes and reports `"auth": "signedIn"`.
+    hub.health.set_rows_for_test(vec![row("claude", Auth::SignedIn, None)]);
+    let signed = hub.transfer_preflight(&json!({"manifest": manifest})).await.unwrap();
+    assert_eq!(signed["takes"], true);
+    assert_eq!(signed["auth"], "signedIn");
+}

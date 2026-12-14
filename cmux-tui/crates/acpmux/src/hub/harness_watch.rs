@@ -257,7 +257,7 @@ impl Hub {
     ) {
         let hub = self.clone();
         let session = session.clone();
-        let _ = self.scope.spawn_until_cancelled("account-auth-note", async move {
+        self.scope.spawn_until_cancelled("account-auth-note", async move {
             let harness = session.read_meta(|m| m.harness.clone());
             let Some(family) = hub.config.read().await.family(&harness) else { return };
             let builtin = match family.as_str() {

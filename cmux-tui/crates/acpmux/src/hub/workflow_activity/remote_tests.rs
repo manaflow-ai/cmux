@@ -193,11 +193,15 @@ async fn remote_workflow_agent_journals_guarded_dispatch_and_reuses_the_reply() 
 async fn remote_workflow_terminal_cancel_reaches_pending_child_and_preserves_sibling() {
     use crate::server::peer_auth::{PeerAuth, token_path};
     use crate::server::{WsAuth, bind_ws, serve_ws_with};
+    // The test's own folder, never the shared temp dir: a remote drops a
+    // webRoots entry that holds its home, and a runner may keep HOME there.
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().to_path_buf();
     let config = || {
         let mut config: crate::config::Config = serde_json::from_value(json!({
             "defaultHarness":"fake", "harnesses":{"fake":{"argv":["python3",
                 crate::manifest_path("/tests/fake_agent.py")] }},
-            "webRoots":[std::env::temp_dir()], "webAskingModes":{"fake":["normal","strict"]}
+            "webRoots":[&root_path], "webAskingModes":{"fake":["normal","strict"]}
         }))
         .unwrap();
         config.store.mode = crate::config::StoreMode::Memory;
@@ -208,7 +212,7 @@ async fn remote_workflow_terminal_cancel_reaches_pending_child_and_preserves_sib
         crate::store::open(&local_config.store, std::path::Path::new("/nonexistent")).unwrap();
     let owner: SessionMeta = serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,
         "id":"cancel-remote-owner","name":"Cancel remote owner","harness":"fake",
-        "cwd":std::env::temp_dir(),"status":"closed","createdAt":1,"updatedAt":2}))
+        "cwd":&root_path,"status":"closed","createdAt":1,"updatedAt":2}))
     .unwrap();
     store.save(&owner).unwrap();
     let hub = Hub::new(local_config, store);
@@ -249,7 +253,7 @@ async fn remote_workflow_terminal_cancel_reaches_pending_child_and_preserves_sib
             source_hash: String::new(),
             args: json!([]),
             allowed_tools: None,
-            cwd: std::env::temp_dir(),
+            cwd: root_path.clone(),
             generation: 1,
             state: crate::workflow_runs::State::Running,
             activities: Default::default(),

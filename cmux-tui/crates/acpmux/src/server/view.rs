@@ -354,7 +354,10 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
         // every chunk left out (direct.ts `lagCursor` reads from the older of the two).
         // Other chats' rows left out while every chat here was hidden (`Conn::sync_list_hidden_locked`)
         // are in the same notice, as `watch: true`: the page reads the list and its asks again.
-        let rows = conn.sync_list_hidden_locked(hub, &subs);
+        // A hide syncs after its own look change below: that change stamps this chat's row, and
+        // a list cursor noted before it read as one row missed at the next show, so a pane shown
+        // again with nothing missed was told to read the whole list (`watch: true`).
+        let rows = if visible { conn.sync_list_hidden_locked(hub, &subs) } else { 0 };
         if (visible && stream > 0) || rows > 0 {
             let mut notice = json!({"dropped": stream + rows, "reason": "hidden",
                 "sessionIds": if stream > 0 { json!([s.id]) } else { json!([]) }});
@@ -368,6 +371,10 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
         }
         // Under the lock, so a detach racing this one counts the same look.
         back = hub.look_changed(&s, before, after_look, seen_through);
+        if !visible {
+            let rows = conn.sync_list_hidden_locked(hub, &subs);
+            conn.send_hidden_list_catchup(rows);
+        }
     }
     let mut done = match back {
         Some(back) => json!({"lastReturn": back}),

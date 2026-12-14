@@ -1,0 +1,15 @@
+{
+  "id": "team-drawer-swipe-asks-each-class-once",
+  "title": "The Teams drawer's swipe finds content that shares the swipe by asking each responder class once: the drawer and Chief's reply swipe still take turns by where the touch began",
+  "source": [
+    "aziz:conversation-late-frames"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/TeamDrawerSwipeTests"
+  ],
+  "ui": [],
+  "swift": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/SidebarContainer.swift"
+  ]
+}

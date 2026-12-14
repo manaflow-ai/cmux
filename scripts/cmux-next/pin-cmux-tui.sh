@@ -459,7 +459,7 @@ print(max(1, wait))
 ' "$1" "$2" "$(date +%s)"
 }
 
-# github_get <url>: one GitHub REST GET (with GH_TOKEN when set), the body on
+# github_get <url>: one GitHub REST GET, the body on
 # stdout. Exit 0 read; 1 any other failure, as a plain `curl -f` read; 4 still
 # refused for the rate limit because its reset is past rate_limit_deadline.
 # RATE_LIMIT_MOVES_TO_A_SPARE: a rate-limited read goes out again at once on the
@@ -467,10 +467,17 @@ print(max(1, wait))
 # waits. Nightly 46095639816 read the runs on github.token alone; the installation's
 # hour was spent ("API rate limit exceeded for installation", 02:35Z), so every
 # check for 25 min answered unknown while the tree's run was building.
+# The Nightly read pool takes precedence for these GETs. The workflow token is
+# tried last, including when an App token expires during the job.
 github_get() {
-  local url="$1" headers body rc status wait auth=() spares=() spare_at=0
-  [[ -n "${GH_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer $GH_TOKEN")
-  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
+  local url="$1" headers body rc status wait refusal auth=() spares=() spare_at=0
+  local primary="${GH_TOKEN:-}" spare_tokens="${GH_TOKEN_SPARES:-}"
+  if [[ -n "${CMUX_TUI_TREE_READ_TOKEN:-}" ]]; then
+    primary="$CMUX_TUI_TREE_READ_TOKEN"
+    spare_tokens="${CMUX_TUI_TREE_READ_SPARES:-} ${GH_TOKEN:-}"
+  fi
+  [[ -n "$primary" ]] && auth=(-H "Authorization: Bearer $primary")
+  read -r -a spares < <(printf '%s\n' "$spare_tokens") || true
   headers="$(mktemp "${TMPDIR:-/tmp}/cmux-tui-api.XXXXXX")" || return 1
   while :; do
     : > "$headers"
@@ -483,17 +490,27 @@ github_get() {
     if (( rc == 0 )) && [[ -z "$status" || "$status" == 2?? ]]; then
       rm -f "$headers"; printf '%s\n' "$body"; return 0
     fi
-    if (( rc != 0 )) || ! wait="$(rate_limit_wait "$status" "$headers" < <(printf '%s\n' "$body"))"; then
+    if (( rc != 0 )); then
       rm -f "$headers"; return 1
     fi
-    while (( spare_at < ${#spares[@]} )) && [[ -z "${spares[$spare_at]}" || "${spares[$spare_at]}" == "${GH_TOKEN:-}" ]]; do
+    refusal="rate limit"
+    if ! wait="$(rate_limit_wait "$status" "$headers" < <(printf '%s\n' "$body"))"; then
+      if [[ -z "${CMUX_TUI_TREE_READ_TOKEN:-}" || ( "$status" != 401 && "$status" != 403 ) ]]; then
+        rm -f "$headers"; return 1
+      fi
+      refusal="read credential refused"
+    fi
+    while (( spare_at < ${#spares[@]} )) && [[ -z "${spares[$spare_at]}" || "${spares[$spare_at]}" == "$primary" ]]; do
       spare_at=$(( spare_at + 1 ))
     done
     if (( spare_at < ${#spares[@]} )); then
-      echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}; reading again on spare token $(( spare_at + 1 )) of ${#spares[@]}" >&2
+      echo "note: GitHub API $refusal (HTTP $status) on ${url%%\?*}; reading again on spare token $(( spare_at + 1 )) of ${#spares[@]}" >&2
       auth=(-H "Authorization: Bearer ${spares[$spare_at]}")
       spare_at=$(( spare_at + 1 ))
       continue
+    fi
+    if [[ -z "$wait" ]]; then
+      rm -f "$headers"; return 1
     fi
     if (( $(date +%s) + wait > rate_limit_deadline )) || ! job_deadline_fits "$wait" "GitHub read ${url%%\?*}"; then
       echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}: it resets in ${wait}s, past this check's rate-limit wait (CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=$rate_limit_budget)" >&2
@@ -625,9 +642,13 @@ def job_log(job):
     """The job's log through gh, or None (no gh, no token, a log GitHub does not serve)."""
     import subprocess
     repo = os.environ.get("GITHUB_REPOSITORY") or "manaflow-ai/cmux"
+    env = os.environ.copy()
+    if env.get("CMUX_TUI_TREE_READ_TOKEN"):
+        env["GH_TOKEN_SPARES"] = " ".join((env.get("CMUX_TUI_TREE_READ_SPARES", ""), env.get("GH_TOKEN", "")))
+        env["GH_TOKEN"] = env["CMUX_TUI_TREE_READ_TOKEN"]
     try:
         done = subprocess.run(["gh", "api", f"repos/{repo}/actions/jobs/{job.get('id')}/logs"],
-                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, env=env)
     except Exception:
         return None
     return done.stdout if done.returncode == 0 else None
