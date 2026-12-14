@@ -40,6 +40,8 @@ export function adaptChat(snapshot: ChatRowsSnapshot, context: ChatRowsContext):
   return new ChatAdapter(context).adapt(snapshot);
 }
 
+type RowProjection = Pick<AdaptedChat, "rows" | "tailTurnId">;
+
 /// One chat's snapshots adapted in turn. A row is adapted again only when its row changed (the
 /// store keeps an unchanged row's object) or, for a turn's end, its group row did; every other row
 /// keeps its view rows' objects, so the view's turn shaping (`turnViewFrom`) keeps the turns before
@@ -50,12 +52,8 @@ export class ChatAdapter {
   /// as each row is adapted, so a chat chosen before its list row is known learns it later: then
   /// every made row goes, and a decided ask's mode is named by that harness.
   #harness: string | undefined;
-  #projected?: {
-    held: ChatRowsSnapshot["rows"];
-    apart: ChatRowsSnapshot["apart"];
-    rows: AcpmuxRow[];
-    tailTurnId: string | undefined;
-  };
+  // Kept chat adapters outlive their full windows. Weak keys avoid retaining discarded rows.
+  #projected = new WeakMap<ChatRowsSnapshot["rows"], WeakMap<ChatRowsSnapshot["apart"], RowProjection>>();
 
   constructor(readonly context: ChatRowsContext) {}
 
@@ -64,7 +62,7 @@ export class ChatAdapter {
     if (harness !== this.#harness) {
       this.#harness = harness;
       this.#made = new WeakMap();
-      this.#projected = undefined;
+      this.#projected = new WeakMap();
     }
     const { rows, tailTurnId } = this.project(snapshot);
     return {
@@ -79,11 +77,12 @@ export class ChatAdapter {
     };
   }
 
-  private project(snapshot: ChatRowsSnapshot): Pick<AdaptedChat, "rows" | "tailTurnId"> {
+  private project(snapshot: ChatRowsSnapshot): RowProjection {
     // Queue and paging-only publications retain both source arrays. The group lookup and
     // projection are unchanged too, so skip the historical rows and keep their array identity.
-    const previous = this.#projected;
-    if (previous?.held === snapshot.rows && previous.apart === snapshot.apart) return previous;
+    let byApart = this.#projected.get(snapshot.rows);
+    const previous = byApart?.get(snapshot.apart);
+    if (previous) return previous;
     const held = new Map<number, ChatRow>();
     for (const entry of snapshot.rows) if (entry.row) held.set(entry.id, entry.row);
     for (const entry of snapshot.apart) if (entry.row) held.set(entry.id, entry.row);
@@ -103,8 +102,12 @@ export class ChatAdapter {
         if (made.rows.length) tailTurnId = row.turn === undefined ? undefined : String(row.turn);
         rows.push(...made.rows);
       }
-    const projected = { held: snapshot.rows, apart: snapshot.apart, rows, tailTurnId };
-    this.#projected = projected;
+    const projected = { rows, tailTurnId };
+    if (!byApart) {
+      byApart = new WeakMap();
+      this.#projected.set(snapshot.rows, byApart);
+    }
+    byApart.set(snapshot.apart, projected);
     return projected;
   }
 }
