@@ -46,6 +46,8 @@ parser.add_argument("--real", action="store_true", help="a real key or phone and
 parser.add_argument("--real-seconds", type=int, default=120, help="--real: how long each step waits for the person")
 parser.add_argument("--hybrid-only", action="store_true", help="--real: only the phone step")
 parser.add_argument("--hybrid", action="store_true", help="--real: after the key, register and sign in with a phone (QR + Bluetooth)")
+parser.add_argument("--platform", action="store_true", help="use the Mac platform authenticator on webauthn.io (no virtual authenticator)")
+parser.add_argument("--platform-seconds", type=int, default=90, help="--platform: how long each real ceremony may wait")
 parser.add_argument("--discoverable", default="", choices=["", "discouraged", "preferred", "required"],
                     help="webauthn.io Discoverable Credential; `discouraged` needs only a touch on a key with no PIN")
 opts = parser.parse_args()
@@ -273,6 +275,32 @@ def ceremony(tab, transport):
         devtools("WebAuthn.disable")  # drops every virtual authenticator, one whose id was lost too
 
 
+def platform_ceremony(tab):
+    """Register and authenticate with Apple's platform passkey provider.
+
+    This deliberately leaves DevTools WebAuthn disabled. The page's platform
+    attachment therefore reaches Chromium's native platform authenticator and
+    exercises the CEF shim's cached macOS availability decision.
+    """
+    if not load_site(tab):
+        return "FAIL", f"{opts.site} did not load: {js(tab, 'location.href')}"
+    devtools("Network.clearBrowserCookies")
+    probe = js(tab, "JSON.stringify({secure: isSecureContext, uvpa: PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable ? 'present' : 'missing'})")
+    username = f"cmux-platform-{uuid.uuid4().hex[:8]}"
+    if fill(tab, username, "platform") != "platform":
+        selected = js(tab, "document.getElementById('attachment').value")
+        return "FAIL", f"platform attachment not selected: {selected}"
+    click(tab, "register-button")
+    registered = wait(lambda: alert_kind(tab), opts.platform_seconds, 1)
+    if registered != "success":
+        return "FAIL", f"platform register: {registered or 'no result'} {alert_text(tab)!r}; probe {probe}"
+    click(tab, "login-button")
+    wait(lambda: on_profile(tab) or alert_kind(tab) == "error", opts.platform_seconds, 1)
+    if not on_profile(tab):
+        return "FAIL", f"platform sign in: {alert_text(tab)!r}; probe {probe}"
+    return "PASS", f"{username}: platform authenticator registered and signed in (/profile); probe {probe}"
+
+
 def dialogs(tab):
     """Chromium's dialog in the pane: recorded and captured, a person judges the picture."""
     row("dialog: none (baseline)", "NOTE", shot("dialog-baseline"))
@@ -375,6 +403,9 @@ def main():
         if opts.typing:
             status, detail = typing(tab)
             row("typing (trusted key events)", status, detail)
+        if opts.platform:
+            status, detail = platform_ceremony(tab)
+            row("webauthn.io platform", status, detail)
         if opts.real and not opts.hybrid_only:
             status, detail = real_key(tab, f"cmux-key-{uuid.uuid4().hex[:8]}", opts.discoverable, (
                 "Passkey test. Touch the security key now. If a PIN box appears, press Cancel.",
