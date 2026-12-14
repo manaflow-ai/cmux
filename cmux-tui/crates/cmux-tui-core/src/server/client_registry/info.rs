@@ -143,6 +143,8 @@ impl ClientRegistry {
                     || capability == super::super::TREE_SELECTION_DELTAS_CAPABILITY
                     // The sidebar document's changed rows on `subscribe` (server/sidebar_doc_follow.rs).
                     || capability == super::super::cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY
+                    // The personal rows' change set on `personal-changed` (server/personal_follow.rs).
+                    || capability == super::super::cmd_subscribe::PERSONAL_DELTAS_CAPABILITY
                     || capability == super::super::FRONTEND_BROWSER_TABS_CAPABILITY
                     || (capability == super::super::conversation_runs::CONVERSATION_RUNS_CAPABILITY
                         || capability

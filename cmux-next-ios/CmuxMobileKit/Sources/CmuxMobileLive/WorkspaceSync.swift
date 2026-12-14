@@ -408,6 +408,8 @@ public final class WorkspaceSync {
     @ObservationIgnored private var reads = ArrangementReads()
     /// Document events merged into the document held on this sync (tests).
     @ObservationIgnored private(set) var documentEventsMerged = 0
+    /// `personal-changed` change sets merged into the `list-personal` reply held (tests, diagnostics).
+    @ObservationIgnored private(set) var personalEventsMerged = 0
     /// When an event last arrived per surface (agent state or title): the
     /// only activity time the daemon gives.
     @ObservationIgnored private(set) var activity: [Int: Date] = [:]
@@ -1114,6 +1116,8 @@ public final class WorkspaceSync {
         // Told apart by its revision, not its place: rows at or below the document held change
         // nothing, and rows dropped would leave it behind the Mac's until the next change.
         case .sidebarDocument: return false
+        // As the document's rows: told apart by its revision (`PersonalRowsFollow`).
+        case .personalRows: return false
         default: return sequence <= snapshotSequence
         }
     }
@@ -1206,6 +1210,10 @@ public final class WorkspaceSync {
                             arrangementStale = true
                         case .sidebarDocument(let line):
                             try await mergeDocument(line, from: client, into: projection)
+                            guard self.client === client, !Task.isCancelled else { return }
+                            continue
+                        case .personalRows(let line):
+                            try await mergePersonal(line, from: client, into: projection)
                             guard self.client === client, !Task.isCancelled else { return }
                             continue
                         case .resubscribe:
@@ -1802,6 +1810,54 @@ public final class WorkspaceSync {
         }
     }
 
+    /// The person's order changed on the Mac and the event says how (`personal-changed` with a
+    /// change set): merged into the `list-personal` reply held (Rust), and the list rearranged, as
+    /// after a whole read. An event that does not follow the reply held, or carries no change set
+    /// (a group, profile or pin change), throws: the list is asked again and the reply read whole,
+    /// as every `personal-changed` was before.
+    private func mergePersonal(_ line: Data, from client: DaemonClient, into projection: WorkspaceProjection) async throws {
+        guard let follower = reads.personalFollower, let held = arrangement else {
+            // No reply followed on this line (yet): as the coarse event.
+            arrangementStale = true
+            throw DaemonReplyError(message: "no list-personal reply is followed on this line")
+        }
+        let takesKnown: Bool = daemonCapabilities?.contains(ArrangementReads.personalKnownCapability) == true
+        let merged = await Task.detached { () -> (step: PersonalRowsFollow.Step, arrangement: SidebarArrangement?, known: ArrangementReads.PersonalKnown?) in
+            let step = follower.apply(line)
+            guard case .applied(let reply) = step else { return (step, nil, nil) }
+            return (step, ArrangementReads.arrangement(held, personal: reply), takesKnown ? ArrangementReads.PersonalKnown(reply: reply) : nil)
+        }.value
+        guard self.client === client, !Task.isCancelled else { return }
+        switch merged.step {
+        case .held:
+            return
+        case .applied(let reply):
+            if let next = merged.arrangement {
+                reads.personal = reply
+                reads.personalKnown = merged.known
+                personalEventsMerged += 1
+                arrangement = next
+                // As a list answered `unchanged` with a new arrangement (`refresh`).
+                let tree = await projection.rearrange(next)
+                guard self.client === client, !Task.isCancelled else { return }
+                if let tree {
+                    dropPendingPublication()
+                    self.tree = tree
+                    onTree?(tree)
+                }
+                return
+            }
+            // Merged, but not a reply this build draws from: read it again.
+            fallthrough
+        case .reread:
+            // The follower may be ahead of or behind the reply held: the whole read makes a new one.
+            reads.personalFollower = nil
+            reads.personalKnown = nil
+            arrangementStale = true
+            throw DaemonReplyError(message: "personal-changed does not follow the list-personal reply held")
+        }
+    }
+
     /// Reads the Mac's personal order and pinned tiles when a change may have
     /// moved them. A Mac without either keeps the daemon's order and pin flags.
     private func loadArrangementIfStale(_ client: DaemonClient) async {
@@ -1825,6 +1881,11 @@ public final class WorkspaceSync {
         }
         let personalKept: Bool = heldKnown != nil && personalReply.map { Self.isUnchanged($0.data) } == true
         let personal: Data? = personalKept ? heldPersonal : personalReply?.data
+        // The reply's follower: the one held while the Mac says the reply held is its own, a new
+        // one for a reply read whole.
+        let followsPersonal: Bool = daemonCapabilities?.contains(ArrangementReads.personalDeltasCapability) == true
+            && ArrangementReads.capabilities().contains(ArrangementReads.personalDeltasCapability)
+        let heldPersonalFollower: PersonalRowsFollow? = personalKept ? reads.personalFollower : nil
         // The document: the one its follower holds, unless it must be read (no follower, a lost
         // subscription, the phone's own change, rows that did not follow).
         let follows: Bool = daemonCapabilities?.contains(ArrangementReads.documentDeltasCapability) == true
@@ -1846,19 +1907,23 @@ public final class WorkspaceSync {
             }
         }
         let whole: (personal: Data?, layout: Data?, document: Data?) = (personal, layout, document)
-        let made = await Task.detached { () -> (arrangement: SidebarArrangement, known: ArrangementReads.PersonalKnown?, follower: SidebarDocumentFollower?) in
+        let made = await Task.detached { () -> (arrangement: SidebarArrangement, known: ArrangementReads.PersonalKnown?, follower: SidebarDocumentFollower?,
+                                                personalFollower: PersonalRowsFollow?) in
             let arrangement = Self.arrangement(personal: whole.personal, layout: whole.layout, document: whole.document)
             // What the new personal reply says of itself, and a follower of the new document.
             let known = personalKept ? heldKnown : (takesKnown ? whole.personal.flatMap { ArrangementReads.PersonalKnown(reply: $0) } : nil)
             let follower = readsDocument
                 ? (follows && arrangement.documentRows != nil ? whole.document.flatMap { SidebarDocumentFollower(reply: $0) } : nil)
                 : heldFollower
-            return (arrangement, known, follower)
+            let personalFollower = followsPersonal && arrangement.rows != nil
+                ? heldPersonalFollower ?? whole.personal.flatMap { PersonalRowsFollow(reply: $0) } : nil
+            return (arrangement, known, follower, personalFollower)
         }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
         reads.personal = personal
         reads.personalKnown = made.known
+        reads.personalFollower = made.personalFollower
         reads.document = made.follower == nil ? nil : document
         reads.follower = made.follower
         reads.documentStale = false

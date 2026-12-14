@@ -487,6 +487,7 @@ pub(super) fn advertised_capabilities(
         AGENT_PRESENCE_REPLAY_CAPABILITY,
         TREE_SELECTION_DELTAS_CAPABILITY,
         cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY,
+        cmd_subscribe::PERSONAL_DELTAS_CAPABILITY,
         personal::LIST_PERSONAL_KNOWN_CAPABILITY,
         conversations::CONVERSATION_THREADS_CAPABILITY,
         conversations::CONVERSATION_THREAD_READ_CAPABILITY,

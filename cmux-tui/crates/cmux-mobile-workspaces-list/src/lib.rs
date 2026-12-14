@@ -18,12 +18,15 @@
 //! - [`value`]: a row's value and its disk form.
 //! - [`doc_follow`]: one Mac's sidebar document kept current by its changed rows, for the list
 //!   the app draws in Swift today.
+//! - [`personal_follow`]: one Mac's `list-personal` reply kept current by the change sets on
+//!   `personal-changed`.
 
 pub mod diff;
 pub mod disk;
 pub mod doc_follow;
 pub mod frames;
 pub mod order;
+pub mod personal_follow;
 pub mod plan;
 pub mod store;
 pub mod value;

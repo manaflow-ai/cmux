@@ -49289,6 +49289,50 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "avatar", true, "{\"value\":true}")
 	})
+	t.Run("PersonalChangedEvent.PreviousRevision", func(t *testing.T) {
+		var missing PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.PreviousRevision != nil {
+			t.Fatal("PreviousRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "previous_revision", false, "")
+		var nullValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"previous_revision\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field previous_revision accepted null")
+		}
+		var presentValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"previous_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.PreviousRevision == nil {
+			t.Fatal("PreviousRevision lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "previous_revision", true, "1")
+	})
+	t.Run("PersonalChangedEvent.Workspaces", func(t *testing.T) {
+		var missing PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Workspaces != nil {
+			t.Fatal("Workspaces did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "workspaces", false, "")
+		var nullValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"workspaces\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field workspaces accepted null")
+		}
+		var presentValue PersonalChangedEvent
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1,\"workspaces\":{\"value\":true}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Workspaces == nil {
+			t.Fatal("Workspaces lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "workspaces", true, "{\"value\":true}")
+	})
 	t.Run("ProgramStatusChangedEvent.ProgramStatus", func(t *testing.T) {
 		var missing ProgramStatusChangedEvent
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &missing); err == nil {
@@ -71895,10 +71939,10 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2029
+	generatedFieldShapeCount               = 2031
 	generatedOptionalNullableFieldCount    = 1406
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 442
+	generatedOptionalNonnullableFieldCount = 444
 	generatedRequiredFieldCount            = 1688
 	generatedRequiredNonnullableFieldCount = 1507
 	generatedConstrainedFieldCount         = 149

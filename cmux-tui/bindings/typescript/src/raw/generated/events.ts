@@ -486,6 +486,8 @@ export type ParticipantAvatarChangedEvent = { event: "participant-avatar-changed
 /** Protocol v12; emission: emitted; streams: subscribe. */
 export type PersonalChangedEvent = { event: "personal-changed" } & {
   "personal_revision": bigint;
+  "previous_revision"?: bigint;
+  "workspaces"?: T.JsonValue;
 };
 
 /** Protocol v12; emission: emitted; streams: control. */
