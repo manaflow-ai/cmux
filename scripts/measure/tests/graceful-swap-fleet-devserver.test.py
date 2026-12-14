@@ -54,5 +54,31 @@ class StartFailure(unittest.TestCase):
         self.assertIn("no dev-server.log at /x", alone("start_failure")("no dev-server.log at /x"))
 
 
+class ToolHomes(unittest.TestCase):
+    """The fresh HOME keeps the Mac's Rust toolchain: under it, rustup auto-installed the pinned toolchain (84 s, no
+    error line) and the dev server missed web-overlay.sh's 60 s wait (perf cron hot-swap step e46a7fc1, 2026-12-13)."""
+
+    def tool_homes(self):
+        names = [n.name for n in ast.walk(ast.parse(SOURCE)) if isinstance(n, ast.FunctionDef)]
+        self.assertIn("tool_homes", names, "env() gives the dev server no toolchain homes outside the fresh HOME")
+        return alone("tool_homes")
+
+    def test_the_real_homes_not_the_fresh_one(self):
+        homes = self.tool_homes()("/Users/cmux", {})
+        self.assertEqual(homes["RUSTUP_HOME"], "/Users/cmux/.rustup")
+        self.assertEqual(homes["CARGO_HOME"], "/Users/cmux/.cargo")
+        self.assertEqual(homes["CMUX_WASM_RUSTUP_HOME"], "/Users/cmux/.cache/cmux/rustup-wasm")
+        self.assertEqual(homes["CMUX_GITHUB_REFS_WASM_CACHE"], "/Users/cmux/.cache/cmux/github-refs-wasm")
+        self.assertEqual(homes["RUSTUP_AUTO_INSTALL"], "0")
+
+    def test_a_set_home_wins(self):
+        homes = self.tool_homes()("/Users/cmux", {"RUSTUP_HOME": "/Volumes/tools/rustup"})
+        self.assertEqual(homes["RUSTUP_HOME"], "/Volumes/tools/rustup")
+
+    def test_env_passes_them_under_the_fresh_home(self):
+        env = next(n for n in ast.walk(ast.parse(SOURCE)) if isinstance(n, ast.FunctionDef) and n.name == "env")
+        self.assertIn("tool_homes(", ast.get_source_segment(SOURCE, env))
+
+
 if __name__ == "__main__":
     unittest.main()
