@@ -273,11 +273,8 @@ fn parse_in(
                         q = q.dropping(1);
                     }
                     // Through nested quote markers: lazy lines continue the deepest paragraph.
-                    let mut deep = q.dropping(q.indent());
-                    while deep.first() == Some('>') {
-                        deep = deep.drop_first();
-                        deep = deep.dropping(deep.indent());
-                    }
+                    let prefix = q.s.iter().take_while(|&&c| matches!(c, ' ' | '\t' | '>')).count();
+                    let deep = Line::new(q.tail(prefix).to_vec());
                     last_paragraph = !deep.is_blank() && !starts_block(&deep) && q.indent() < 4;
                     inner.push(q);
                     i = i.saturating_add(1);
