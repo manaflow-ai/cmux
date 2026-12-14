@@ -160,6 +160,44 @@ fn encode_with(
     Some((hash, encoder(w, h, &rgba)?))
 }
 
+// Poll a snapshot of the requested window set.
+fn poll_windows(
+    _shared: &Shared,
+    hub: &PreviewHub,
+    frames: &dyn FrameSource,
+    windows: &[String],
+    long_side: u32,
+    generation: u64,
+    last: &mut HashMap<String, u64>,
+) {
+    for window in windows {
+        // A done card's later frames are the person's, never shown: only its close counts.
+        if !hub.running(window) {
+            last.remove(window);
+            if !frames.window_open(window) {
+                hub.window_closed_for_generation(window, generation);
+            }
+            continue;
+        }
+        match frames.preview_capture(window) {
+            Capture::Frame(frame) => {
+                let Some((hash, jpeg)) =
+                    encode_if_changed(&frame, long_side, last.get(window).copied())
+                else {
+                    continue;
+                };
+                last.insert(window.clone(), hash);
+                hub.frame_for_generation(window, generation, &jpeg);
+            }
+            Capture::Closed => {
+                last.remove(window);
+                hub.window_closed_for_generation(window, generation);
+            }
+            Capture::Skip => {}
+        }
+    }
+}
+
 fn run(shared: &Shared) {
     let mut last: HashMap<String, u64> = HashMap::new();
     let mut last_generation = None;
@@ -186,32 +224,7 @@ fn run(shared: &Shared) {
             last.clear();
             last_generation = Some(generation);
         }
-        for window in &windows {
-            // A done card's later frames are the person's, never shown: only its close counts.
-            if !hub.running(window) {
-                last.remove(window);
-                if !frames.window_open(window) {
-                    hub.window_closed_for_generation(window, generation);
-                }
-                continue;
-            }
-            match frames.preview_capture(window) {
-                Capture::Frame(frame) => {
-                    let Some((hash, jpeg)) =
-                        encode_if_changed(&frame, long_side, last.get(window).copied())
-                    else {
-                        continue;
-                    };
-                    last.insert(window.clone(), hash);
-                    hub.frame_for_generation(window, generation, &jpeg);
-                }
-                Capture::Closed => {
-                    last.remove(window);
-                    hub.window_closed_for_generation(window, generation);
-                }
-                Capture::Skip => {}
-            }
-        }
+        poll_windows(shared, &hub, frames.as_ref(), &windows, long_side, generation, &mut last);
         last.retain(|window, _| windows.contains(window));
         drop((hub, frames));
         let period = Duration::from_millis(1000 / u64::from(fps.clamp(1, POLL_FPS)));
