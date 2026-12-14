@@ -64,7 +64,8 @@ class Base:
             "w": self.root.winfo_width(), "h": self.root.winfo_height(),
         }
         self.state["widgets"] = self.frames()
-        self.state["has_focus"] = self.root.focus_get() is not None
+        focused = self.root.focus_get()
+        self.state["has_focus"] = focused is not None and focused.winfo_toplevel() is self.root
         write_state(self.args.state, self.state)
 
     def run(self):
@@ -190,7 +191,10 @@ class Person(Base):
         self.text.bind("<Key>", self.on_key)
         for event in ("<ButtonPress>", "<ButtonRelease>", "<MouseWheel>"):
             self.text.bind(event, self.on_pointer, add="+")
-        self.root.bind("<FocusOut>", self.on_focus_out, add="+")
+        # Tkinter's Event omits the X/Tk focus detail; ask Tcl for it so a
+        # transition from the root to its own child is not an external loss.
+        callback = self.root.register(self.on_focus_out)
+        self.root.tk.call("bind", str(self.root), "<FocusOut>", f"+{callback} %W %d")
         # Write has_focus as soon as it changes, so the harness can wait for the person to hold focus.
         self.root.bind("<FocusIn>", lambda *_: self.root.after(50, self.save), add="+")
         self.pos = 0
@@ -209,17 +213,29 @@ class Person(Base):
             self.state["pointer_events_received"] += 1
             self.save()
 
-    def on_focus_out(self, *_):
-        # FocusOut also fires for focus moving inside the window; count only a real loss.
-        self.root.after(50, self._check_focus)
+    def on_focus_out(self, widget, detail):
+        # Count the top-level event, not a later focus sample: an agent can
+        # steal and restore focus before even one 50 ms timer has elapsed.
+        if widget != str(self.root) or detail == "NotifyInferior":
+            return
+        if os.path.exists(self.args.state + ".armed"):
+            self.state["focus_lost"] += 1
+            self.save()
+        else:
+            self.root.after(50, self._check_focus)
 
     def _check_focus(self):
-        if self.root.focus_get() is None:
-            if os.path.exists(self.args.state + ".armed"):
-                self.state["focus_lost"] += 1
-            else:  # still in setup (a cold app's window can appear late): the person takes focus back
-                self.root.after(100, self._take_focus)
+        # Setup recovery must never take control after the trial is armed.
+        focused = self.root.focus_get()
+        if not os.path.exists(self.args.state + ".armed") and (
+            focused is None or focused.winfo_toplevel() is not self.root
+        ):
+            self.root.after(100, self._recover_setup_focus)
         self.save()
+
+    def _recover_setup_focus(self):
+        if not os.path.exists(self.args.state + ".armed"):
+            self._take_focus()
 
     def _take_focus(self):
         self.root.focus_force()
