@@ -15405,7 +15405,36 @@ export class AcpmuxDirectClient {
     const meta = (params._meta as Record<string, unknown> | undefined) ?? {};
     const traced = trace ? { ...params, _meta: { ...meta, traceparent: traceparentOf(trace.traceId) } } : params;
     try {
-      const result = await this.request("session/new", traced);
+      // A fresh local chat inherits its family's default when the request reaches
+      // acpmux. A choice still saving in this pane must finish before that request.
+      const target = meta.acpmux as { harness?: string; peer?: string; adopt?: unknown } | undefined;
+      const scope = target?.harness && !target.peer && !target.adopt ? `f:${target.harness}` : undefined;
+      const socket = this.socket;
+      const previous = this.selectedSessionId;
+      // A deferred local harness switch owns its start across the one leave at
+      // first Send. A replacement start, another selection or reconnect cancels it.
+      const leftForStart = () =>
+        !fenced &&
+        previous !== undefined &&
+        this.selectedSessionId === undefined &&
+        this.pendingPeerTrust === undefined &&
+        this.selectionGeneration === generation + 1;
+      const canStart = () =>
+        !this.closed &&
+        socket === this.socket &&
+        trustCancellation === this.trustCancellation &&
+        ((generation === this.selectionGeneration && current()) || leftForStart());
+      const result =
+        scope && accountPickOrder.hasPending(scope)
+          ? await accountPickOrder.afterPending(
+              scope,
+              () => {
+                if (!canStart()) throw startCancelled();
+                return this.request("session/new", traced, undefined, canStart);
+              },
+              () => new Error(translate("picker.accountSwitchFailed")),
+            )
+          : await this.request("session/new", traced);
       actionTrace.step(trace, "request_to_session", LOCAL_ROUND_TRIP_FLOOR_US);
       actionTrace.stepAtPaint(trace, "request_to_paint", FRAME_FLOOR_US);
       // A canceled start owns neither the next Trust question nor one-shot startup defaults. A start
@@ -16950,7 +16979,10 @@ export class AcpmuxDirectClient {
     try {
       const boundary = throughSeq === "live" ? { sessionId, live: true } : { sessionId, throughSeq };
       const params = { ...boundary, ...this.forkRequestId(), ...(cancelToken ? { cancelToken } : {}) };
-      const result = await this.requestFork(params, () => !this.forkCancelled && (stay || generation === this.selectionGeneration));
+      const result = await this.requestFork(
+        params,
+        () => !this.forkCancelled && (stay || generation === this.selectionGeneration),
+      );
       if (this.forkCancelled) {
         if (result?.sessionId) this.takeBackFork(String(result.sessionId));
         return undefined;
@@ -17030,7 +17062,10 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     try {
       const boundary = throughSeq === "live" ? { sessionId, live: true } : { sessionId, throughSeq };
-      const result = await this.requestFork({ ...boundary, ...this.forkRequestId() }, () => generation === this.selectionGeneration);
+      const result = await this.requestFork(
+        { ...boundary, ...this.forkRequestId() },
+        () => generation === this.selectionGeneration,
+      );
       if (!result?.sessionId) return undefined;
       if (generation !== this.selectionGeneration) {
         this.takeBackFork(String(result.sessionId));
@@ -17065,14 +17100,18 @@ export class AcpmuxDirectClient {
     this.forkCancelToken = cancelToken;
     this.emit();
     try {
-      const result = await this.requestFork({
-        sessionId,
-        live: true,
-        harness: target.harness,
-        ...(target.model ? { model: target.model } : {}),
-        ...this.forkRequestId(),
-        cancelToken,
-      }, () => !this.forkCancelled && generation === this.selectionGeneration, target.accountFamily);
+      const result = await this.requestFork(
+        {
+          sessionId,
+          live: true,
+          harness: target.harness,
+          ...(target.model ? { model: target.model } : {}),
+          ...this.forkRequestId(),
+          cancelToken,
+        },
+        () => !this.forkCancelled && generation === this.selectionGeneration,
+        target.accountFamily,
+      );
       if (this.forkCancelled) {
         if (result?.sessionId) this.takeBackFork(String(result.sessionId));
         // l10n-allow: composer's promise only; never shown.

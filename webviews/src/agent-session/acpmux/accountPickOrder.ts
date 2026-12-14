@@ -1,5 +1,5 @@
 /// Serialize account mutations that touch the same chat or family default.
-type AccountPick = { revision: number; result: Promise<boolean>; pending: boolean };
+type AccountPick = { revision: number; result: Promise<boolean>; pending: boolean; failedScope?: string };
 
 export class AccountPickOrder {
   private next = 0;
@@ -9,15 +9,23 @@ export class AccountPickOrder {
     return this.latest.get(scope)?.revision ?? 0;
   }
 
+  hasPending(scope: string): boolean {
+    return this.latest.get(scope)?.pending === true;
+  }
+
   settled(scope: string): Promise<void> | undefined {
     const pick = this.latest.get(scope);
-    if (pick?.pending) return pick.result.then(() => undefined, () => undefined);
+    if (pick?.pending)
+      return pick.result.then(
+        () => undefined,
+        () => undefined,
+      );
     return undefined;
   }
 
   enqueue(
     scope: string,
-    run: () => Promise<boolean>,
+    run: (defaultFailed: () => void) => Promise<boolean>,
     sharedScope?: string,
   ): { revision: number; result: Promise<boolean> } {
     // A chat pick also writes its family's default. Reserve both resources at intent time,
@@ -26,10 +34,23 @@ export class AccountPickOrder {
     const previous = new Set(
       scopes.map((key) => this.latest.get(key)).filter((pick): pick is AccountPick => pick?.pending === true),
     );
+    // A chat move can succeed while its dependent default write fails. Its fork
+    // may proceed, but a waiting start that needs that default must stop.
+    const choose = (): Promise<boolean> =>
+      run(() => {
+        if (sharedScope) pick.failedScope = sharedScope;
+      });
     const result = previous.size
-      ? Promise.all([...previous].map((pick) => pick.result.then(() => undefined, () => undefined))).then(run)
-      : Promise.resolve().then(run);
-    const pick = { revision: ++this.next, result, pending: true };
+      ? Promise.all(
+          [...previous].map((pick) =>
+            pick.result.then(
+              () => undefined,
+              () => undefined,
+            ),
+          ),
+        ).then(choose)
+      : Promise.resolve().then(choose);
+    const pick: AccountPick = { revision: ++this.next, result, pending: true };
     for (const key of scopes) this.latest.set(key, pick);
     const settle = () => {
       pick.pending = false;
@@ -67,7 +88,7 @@ export class AccountPickOrder {
         }
       }
       if (changed) continue;
-      if (accepted.some((ok) => !ok)) throw refused();
+      if (accepted.some((ok) => !ok) || [...waiting].some(([key, pick]) => pick.failedScope === key)) throw refused();
       return run();
     }
   }

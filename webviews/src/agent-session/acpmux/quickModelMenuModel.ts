@@ -542,14 +542,17 @@ export async function applySessionAccountPick(
   sessionId: string,
   routeId: string | null,
   targetFamily: string | undefined,
+  defaultFailed?: () => void,
 ): Promise<boolean> {
   try {
     await accounts.set(sessionId, routeId);
-    if (targetFamily && accounts.setDefault) {
-      await accounts.setDefault(targetFamily, routeId).catch(() => undefined);
+    if (targetFamily) {
+      if (accounts.setDefault) await accounts.setDefault(targetFamily, routeId).catch(() => defaultFailed?.());
+      else defaultFailed?.();
     }
     return true;
   } catch (error) {
+    defaultFailed?.();
     console.warn("account menu: switching the chat's account failed", error);
     // The chat may run on it already: an account just signed in becomes its family's default
     // (acpmux account_sign_in.rs), so a chat with no route of its own is on it. Not a failure then.
@@ -604,7 +607,11 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
         if (!live) return;
         if (accountPickOrder.revision(scopeKey) !== revision) continue;
         try {
-          const next = sessionId ? await accounts.list(sessionId) : family ? await accounts.listFamily?.(family) : undefined;
+          const next = sessionId
+            ? await accounts.list(sessionId)
+            : family
+              ? await accounts.listFamily?.(family)
+              : undefined;
           if (!live) return;
           if (accountPickOrder.revision(scopeKey) !== revision) continue;
           if (next) setList(next);
@@ -660,7 +667,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
       const pending = accountPickOrder.enqueue(
         forScope,
-        () => applySessionAccountPick(accounts, sessionId, routeId, targetFamily),
+        (failed) => applySessionAccountPick(accounts, sessionId, routeId, targetFamily, failed),
         targetFamily ? `f:${targetFamily}` : undefined,
       );
       return finish(await pending.result, pending.revision);
