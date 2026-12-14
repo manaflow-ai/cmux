@@ -34,6 +34,18 @@ _NO_FREEZES.close()
 os.environ["GH_MERGE_GREEN_FREEZE_ISSUES"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_FREEZE_EVENTS"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_TEST"] = "1"
+# gh-merge-green merges only through `cmux-gh land OWNER/REPO#N --sha HEAD` (GH_MERGE_GREEN_LANDER; on a host, the
+# cmux-gh on PATH). No helper run reaches the real land: this stand-in makes the land's merge as each fixture's fake gh
+# answers it, marked GH_MERGE_VIA_LAND=1 so a fixture can tell it from a direct `gh pr merge`.
+_LANDER_DIR = tempfile.mkdtemp(prefix="gh-merge-green-lander-")
+_LANDER = os.path.join(_LANDER_DIR, "cmux-gh-land")
+with open(_LANDER, "w", encoding="utf-8") as _handle:
+    _handle.write("#!/bin/sh\n"
+                  "[ \"$1\" = land ] || exit 1\n"
+                  "ref=$2; [ \"$3\" = --sha ] || exit 2\n"
+                  "GH_MERGE_VIA_LAND=1 exec gh pr merge \"${ref##*#}\" --repo \"${ref%#*}\" --match-head-commit \"$4\" --squash\n")
+os.chmod(_LANDER, 0o755)
+os.environ["GH_MERGE_GREEN_LANDER"] = _LANDER
 HEAD = "a" * 40
 # Under GH_MERGE_GREEN_TEST the review receipt check reads GH_MERGE_GREEN_REVIEWS, never the
 # pull request. Every run gets an independent review's SHIP receipt on HEAD unless a test
@@ -538,7 +550,7 @@ class InstalledHelperRegression(unittest.TestCase):
             "if [ \"$1 $2\" = 'pr view' ]; then touch \"$MERGE_MARKER.viewed\"; "
             "printf '%s\\n' '{\"headRefOid\":\"" + HEAD + "\",\"baseRefName\":\"" + base + "\",\"state\":\"OPEN\",\"isCrossRepository\":" + json.dumps(is_cross_repository) + ",\"labels\":" + json.dumps([{"name": label} for label in labels]) + "".join("," + json.dumps(k) + ":" + json.dumps(v) for k, v in (pr_fields or {}).items()).replace("'", "'\\''") + "}'; exit 0; fi\n"
             "if [ \"$1 $2\" = 'pr comment' ]; then printf '%s\\n' comment >> \"$EVENT_LOG\"; exit 0; fi\n"
-            "if [ \"$1 $2\" = 'pr merge' ]; then printf '%s\\n' \"$*\" >> \"$MERGE_ARGS_LOG\"; printf '%s\\n' merge >> \"$EVENT_LOG\"; touch \"$MERGE_MARKER\"; exit 0; fi\n"
+            "if [ \"$1 $2\" = 'pr merge' ]; then printf '%s via=%s\\n' \"$*\" \"${GH_MERGE_VIA_LAND:+land}\" >> \"$MERGE_ARGS_LOG\"; printf '%s\\n' merge >> \"$EVENT_LOG\"; touch \"$MERGE_MARKER\"; exit 0; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q '/check-runs'; then "
             + ("if [ -e \"$MERGE_MARKER.waited\" ]; then "
                "printf '%s\\n' " + later_payload + "; exit 0; fi; " if checks_after is not None else "")
@@ -768,6 +780,19 @@ class InstalledHelperRegression(unittest.TestCase):
             merge_args = (Path(directory) / "merge-args").read_text()
             self.assertIn("pr merge 42 ", merge_args + " ")
             self.assertIn("manaflow-ai/cmux", merge_args)
+
+    def test_the_merge_goes_only_through_cmux_gh_land_pinned(self):
+        """Every merge goes through `cmux-gh land OWNER/REPO#N --sha HEAD` (land_judge plus the controller row check),
+        never GitHub's merge itself: no `gh pr merge` of its own, no REST merge PUT."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            merges = (Path(directory) / "merge-args").read_text().splitlines()
+            self.assertEqual(len(merges), 1, merges)
+            self.assertTrue(merges[0].endswith(" via=land"), f"gh-merge-green merged directly, not through cmux-gh land: {merges[0]}")
+            self.assertIn(f"--match-head-commit {HEAD}", merges[0])
 
     def test_a_repo_alone_still_refuses_without_merging(self):
         with tempfile.TemporaryDirectory() as directory:
