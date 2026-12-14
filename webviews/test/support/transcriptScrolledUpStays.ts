@@ -157,7 +157,7 @@ export async function scrolledUpStays({ file, engine, cases, configFile }: Scrol
       await page.waitForTimeout(1_150);
       await frames(page);
       const start = await view(page);
-      expect(start.following, `${name}: parked ${distance}px up`).toBe(false);
+      expect(start.following, `${name}: parked ${distance}px up ${JSON.stringify(start)} ${JSON.stringify((await page.evaluate(() => (window as unknown as { __followSnapshot: () => unknown }).__followSnapshot())))}`).toBe(false);
       return { page, box };
     }
 
