@@ -992,11 +992,24 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useEffect(() => {
     if (!chaseOwnsFollow) return;
     let raf = 0;
+    let lastClient = scroller.current?.clientHeight ?? 0;
+    let settleFrames = 0;
     chaseActiveRef.current = true;
     const tick = () => {
       const el = scroller.current;
       if (!el) {
         chaseActiveRef.current = false;
+        return;
+      }
+      // The viewport changed height (a queued steer card grew the dock): the dock already moved the rows
+      // for it, so the chase holds three frames instead of stacking its step on that move.
+      if (el.clientHeight !== lastClient) {
+        lastClient = el.clientHeight;
+        settleFrames = 3;
+      }
+      if (settleFrames > 0) {
+        settleFrames--;
+        raf = requestAnimationFrame(tick);
         return;
       }
       const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
