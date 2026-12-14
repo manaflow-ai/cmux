@@ -675,8 +675,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const chaseWantedRef = useRef(false);
   const writeProgrammaticScrollTop = useCallback(
     (node: HTMLElement, target: number, reason: Parameters<typeof writeScrollTop>[2]) => {
-      if (reason === "follow" && chaseActiveRef.current && chaseWantedRef.current && target > node.scrollTop)
-        return node.scrollTop;
+      if (reason === "follow" && chaseActiveRef.current && target > node.scrollTop) {
+        if (chaseWantedRef.current) return node.scrollTop;
+        // The chase is not stepping (a send's room just ended, a viewport hold): the pin still moves at most
+        // a chase step a frame, not the reply's whole growth at once (the steer segment moved 28 px).
+        target = Math.min(target, node.scrollTop + CHASE_MAX_FRAME_PX);
+      }
       writeScrollTop(node, target, reason);
       const landed = node.scrollTop;
       recordProgrammaticWrite(landed);
