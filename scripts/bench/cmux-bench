@@ -551,6 +551,8 @@ def _prepare_webviews_base(base: Path, dirs: list[str]) -> str:
                       str(base), "--inputs"], base)
     if specs is None:
         return f"webviews base inputs: {why}"
+    if not specs.strip():
+        return "webviews base inputs: empty build input manifest"
     paths, why = run(["git", "ls-files", "-z", "--cached", "--", *specs.splitlines()], base)
     if paths is None:
         return f"webviews base input paths: {why}"
@@ -560,7 +562,7 @@ def _prepare_webviews_base(base: Path, dirs: list[str]) -> str:
     extra = sorted(parent for parent in parents if parent != "." and
                    not any(parent == d or parent.startswith(d + "/") for d in dirs))
     if extra:
-        _, why = run(["git", "sparse-checkout", "add", "--cone", "--stdin"], base,
+        _, why = run(["git", "sparse-checkout", "add", "--stdin"], base,
                      input="\n".join(extra) + "\n")
         if why:
             return f"webviews base sparse inputs: {why}"
