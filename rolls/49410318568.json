@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49410318568",
+  "recorded_at": "2026-12-14T22:44:45Z",
+  "reason": "image inputs changed in ae5431bf3b8dd43ccdba35883ffa0f28ac0015f4..d33aee3eb143c1651994bc3d2974f94187b7b2e3; cmux-tui stays b4d3f91e00ae (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "b4d3f91e00ae6a7a8576e6c471c4b488700f6235",
+  "fixes": [
+    {
+      "sha": "d33aee3eb143c1651994bc3d2974f94187b7b2e3",
+      "mergedAt": "2026-12-14T22:35:37Z",
+      "subject": "image roll: settle smokes again on the provider's 503 instead of rolling a booting image back (#83708)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T22:44:45Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49410318568#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
