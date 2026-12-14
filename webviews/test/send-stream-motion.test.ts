@@ -153,6 +153,9 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
       // Never more than two lines behind, except for at most 10 frames (83 ms at 120 Hz) after a
       // block lands.
       expect(report.overBound.maxFrames).toBeLessThanOrEqual(OVER_BOUND_FRAMES);
+      // Thinking stays put under the reply: its gap never jumps between two frames.
+      expect(report.liveGapJumpPx).toBeLessThanOrEqual(16);
+      expect(report.liveGapMaxPx).toBeLessThanOrEqual(16);
       expect(report.restsAtEnd).toBe(true);
       expect(report.restFramesAfterStream).toBeLessThanOrEqual(REST_FRAMES);
       // A steer's reply ends 10 px lower than a send's, the same with every arm and motion off.
