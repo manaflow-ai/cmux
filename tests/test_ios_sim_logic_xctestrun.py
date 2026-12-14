@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/ci/ios_sim_logic_xctestrun.py drops the xctest-agent host so agent-sim runs package logic tests."""
+"""The simulator rewrite helper drops the xctest-agent host so package logic tests run."""
 
 from __future__ import annotations
 

@@ -17,7 +17,7 @@ import Testing
 
     static func catalog(_ name: String) throws -> Catalog {
         // .../cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileResourcesTests/<this file>
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appendingPathComponent("contract/telemetry/\(name).json"))
         return try JSONDecoder().decode(Catalog.self, from: data)

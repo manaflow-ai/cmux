@@ -18,7 +18,7 @@ import Testing
 
     /// The catalog's keys, read from the contract file, so a mapped key the catalog lacks fails here before the service refuses it.
     private func catalogKeys() throws -> Set<String> {
-        var url = URL(fileURLWithPath: #filePath)
+        var url = URL(fileURLWithPath: CheckoutPath.of(#filePath))
         while url.pathComponents.count > 1, !FileManager.default.fileExists(atPath: url.appending(path: "contract/telemetry/link_event.json").path) {
             url.deleteLastPathComponent()
         }

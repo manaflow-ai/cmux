@@ -12,3 +12,5 @@ schemas/notice-timing/notice-timing.json
 cmux-tui/spec/full-access-modes.json
 design/icons/source
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif
+cmux-next-ios/contract/telemetry/connection_window.json
+cmux-next-ios/contract/telemetry/link_event.json
