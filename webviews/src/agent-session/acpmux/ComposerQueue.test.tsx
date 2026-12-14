@@ -1744,7 +1744,7 @@ test("in-transcript queued prompts render as normal UserBubbles with inline atta
   expect(edits).toEqual([["q-ann", { op: "steer" }]]);
 });
 
-test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText includes annotation count", async () => {
+test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText includes the chip's label", async () => {
   const { withAnnotations } = await import("./annotations/annotationModel");
   const annOnly = withAnnotations("", [
     {
@@ -1754,7 +1754,7 @@ test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and 
       source: { messageId: "m-1", startOffset: 0, endOffset: 11 },
     },
   ]);
-  expect(shownText({ id: "q-1", prompt: annOnly }, t)).toBe("annotation.count.one");
+  expect(shownText({ id: "q-1", prompt: annOnly }, t)).toBe("annotation.label");
   const container = await render(
     async () => true,
     async () => true,
