@@ -97,7 +97,7 @@ fn refusal_caption(code: &str) -> Option<&'static str> {
 }
 
 /// The tools a `batch` may run (and `wait_for`, which only a batch has).
-const BATCHABLE: &[&str] =
+pub(crate) const BATCHABLE: &[&str] =
     &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
 
 pub struct EngineParts {
@@ -1968,9 +1968,10 @@ impl Engine {
                 }
             }
         }
-        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).map(|(_, d)| *d);
-        let encoded = frame::process(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
-            .map_err(|e| ToolOutput::error("failed", e))?;
+        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).copied();
+        let encoded =
+            frame::process_observation(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
+                .map_err(|e| ToolOutput::error("failed", e))?;
         lock(&self.seen)
             .insert((ctx.session.clone(), key.clone()), (encoded.geometry, encoded.digest));
         if key.starts_with("d:") {

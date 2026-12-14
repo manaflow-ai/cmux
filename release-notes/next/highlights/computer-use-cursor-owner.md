@@ -1,4 +1,4 @@
-title: Computer Use cursors disappear when their agent stops
+title: Computer Use cursors stay with their target window
 category: fixed
 
-The Mac's visible agent pointer disappears when its owner stops, even if other agents are still working. It returns when an agent points at a control again.
+The visible agent pointer hides when its owner stops or the window moves away from it, even while other agents continue working.
