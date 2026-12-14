@@ -18,6 +18,8 @@ if [[ "$CMUX_NEXT_RUNNER" == glaeda-* || "$runner_temp_mount" == /Volumes/glaeda
     echo "kept DerivedData over 12 GiB; building cold"
     rm -rf -- "$derived_data"
   fi
+  # One kept DerivedData per runner grew the cache one ~13 GiB copy per glaeda runner on a host: bound it per host.
+  scripts/ci/prune-cmux-scheme-derived-data.sh "$(dirname "$derived_data")" "$derived_data" || true
 else
   derived_data="$RUNNER_TEMP/cmux-scheme-compile"
 fi
