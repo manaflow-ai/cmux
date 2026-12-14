@@ -16,8 +16,11 @@ import math
 import re
 import struct
 
+from .routing_metrics import route_summary
+
 ACTING = {"click", "type_text", "press_key", "hotkey", "scroll", "drag", "set_value",
-          "perform_action", "invoke_menu", "move_cursor", "launch_app", "set_window_frame", "batch"}
+          "perform_action", "invoke_menu", "move_cursor", "move_pointer", "launch_app", "set_window_frame",
+          "dismiss_alert", "batch"}
 NO_EFFECT_RE = re.compile(r"(\bno[ _]effect\b|\bNo change\b)", re.I)
 
 
@@ -72,7 +75,7 @@ def describe_images(blocks: list) -> list[dict]:
         data = data or b.get("data") or ""
         w, h = image_size(data) if data else (None, None)
         out.append({"w": w, "h": h, "b64_bytes": len(data),
-                    "media": src.get("media_type") if isinstance(src, dict) else b.get("mimeType"),
+                    "media": (src.get("media_type") if isinstance(src, dict) else None) or b.get("mimeType"),
                     "est_tokens": est_image_tokens(w, h)})
     return out
 
@@ -126,6 +129,7 @@ def trial_summary(calls: list[dict], turn_usage: list[dict]) -> dict:
     names = [base_name(c.get("name", "")) for c in calls]
     relooks = sum(1 for a, b in zip(names, names[1:]) if a in ACTING and b in looks)
     return {
+        **route_summary(calls),
         "tool_time_s": round(sum(lat), 2), "think_time_s": round(sum(think), 2),
         "images": len(imgs), "image_b64_bytes": sum(i["b64_bytes"] for i in imgs),
         "image_est_tokens": img_tokens,
@@ -139,6 +143,17 @@ def trial_summary(calls: list[dict], turn_usage: list[dict]) -> dict:
         "cache_read_tokens": sum(u.get("cache_read_input_tokens") or 0 for u in turn_usage),
         "tools": dict(sorted({n: names.count(n) for n in set(names)}.items())),
     }
+
+
+def no_effect(name: str, body: str, fields: dict) -> bool:
+    """Prefer explicit outcomes to prose; unchanged is compatible with uncertain
+    and confirmed actions. Use the older text heuristic only without an outcome."""
+    if base_name(name) not in ACTING:
+        return False
+    outcome = fields.get("outcome")
+    if isinstance(outcome, str) and outcome:
+        return "no_effect" in outcome.split(",")
+    return bool(NO_EFFECT_RE.search(body))
 
 
 def result_fields(body: str) -> dict:

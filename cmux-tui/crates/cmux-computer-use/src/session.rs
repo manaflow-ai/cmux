@@ -35,6 +35,16 @@ struct SessionFile {
     calls: VecDeque<CallRecord>,
 }
 
+impl SessionFile {
+    /// Keep retry results only within the existing retry window.
+    fn prune_calls(&mut self, at: u64) -> bool {
+        let cutoff = at.saturating_sub(CALL_MEMORY.as_secs());
+        let before = self.calls.len();
+        self.calls.retain(|call| call.at >= cutoff);
+        self.calls.len() != before
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct CallRecord {
     id: String,
@@ -129,12 +139,15 @@ impl Sessions {
 
     fn session<'a>(&self, state: &'a mut State, key: &str) -> &'a mut Session {
         state.sessions.entry(key.to_string()).or_insert_with(|| {
-            let file = self
+            let mut file: SessionFile = self
                 .dir
                 .as_ref()
                 .and_then(|d| std::fs::read(d.join("sessions").join(file_name(key))).ok())
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
+            if file.prune_calls(now()) {
+                self.persist(key, &file);
+            }
             Session { file }
         })
     }
@@ -154,10 +167,9 @@ impl Sessions {
     pub fn grant(&self, key: &str, app_id: &str) {
         let mut state = self.lock();
         let session = self.session(&mut state, key);
-        session.file.grants.insert(app_id.to_ascii_lowercase(), now());
-        // The grant and call journal share one file. Keep the state lock
-        // through the write so a stale grant snapshot cannot replace a
-        // newer action receipt or a revocation.
+        let at = now();
+        session.file.grants.insert(app_id.to_ascii_lowercase(), at);
+        session.file.prune_calls(at);
         self.persist(key, &session.file);
     }
 
@@ -176,14 +188,15 @@ impl Sessions {
             Some(k) => vec![k.to_string()],
             None => state.sessions.keys().cloned().collect(),
         };
+        let at = now();
         for k in &keys {
             let session = self.session(&mut state, k);
             session.file.grants.clear();
+            session.file.prune_calls(at);
             self.persist(k, &session.file);
         }
-        // Keep the state lock through the disk sweep as well: an unloaded
-        // session must not be loaded and written while its old file is
-        // being revoked. Its action receipts must survive revocation.
+        // Sessions this worker has not loaded: their grants go too (their call
+        // records stay, so a retried call still never acts twice).
         if key.is_none()
             && let Some(dir) = &self.dir
             && let Ok(entries) = std::fs::read_dir(dir.join("sessions"))
@@ -198,11 +211,14 @@ impl Sessions {
                 let Ok(bytes) = std::fs::read(e.path()) else { continue };
                 let Ok(mut file) = serde_json::from_slice::<SessionFile>(&bytes) else { continue };
                 file.grants.clear();
+                file.prune_calls(at);
                 if let Ok(bytes) = serde_json::to_vec(&file) {
                     write_private(&e.path(), &bytes);
                 }
             }
         }
+        // Serialize the on-disk revocation with other session writes.
+        drop(state);
     }
 
     /// What an earlier attempt of `call_id` left: a result, an interrupted
@@ -210,8 +226,9 @@ impl Sessions {
     pub fn prior(&self, key: &str, call_id: &str) -> Prior {
         let mut state = self.lock();
         let session = self.session(&mut state, key);
-        let cutoff = now().saturating_sub(CALL_MEMORY.as_secs());
-        session.file.calls.retain(|c| c.at >= cutoff);
+        if session.file.prune_calls(now()) {
+            self.persist(key, &session.file);
+        }
         match session.file.calls.iter().find(|c| c.id == call_id) {
             None => Prior::New,
             Some(CallRecord { result: Some(result), .. }) => Prior::Finished(result.clone()),
@@ -225,7 +242,7 @@ impl Sessions {
     }
 
     /// Records the result. If persistence fails, the earlier start still
-    /// prevents replay after a restart.
+    /// prevents replay after a restart within the existing retention window.
     pub fn remember(&self, key: &str, call_id: &str, result: String) {
         let _ = self.record(key, call_id, Some(result));
     }
@@ -234,8 +251,10 @@ impl Sessions {
         let mut state = self.lock();
         let session = self.session(&mut state, key);
         let mut file = session.file.clone();
+        let at = now();
+        file.prune_calls(at);
         file.calls.retain(|c| c.id != call_id);
-        file.calls.push_back(CallRecord { id: call_id.to_string(), at: now(), result });
+        file.calls.push_back(CallRecord { id: call_id.to_string(), at, result });
         while file.calls.len() > CALL_MEMORY_MAX {
             file.calls.pop_front();
         }
