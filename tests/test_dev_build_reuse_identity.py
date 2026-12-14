@@ -133,8 +133,19 @@ class ReuseIdentityTests(unittest.TestCase):
     def test_old_manifest_key_is_not_reused(self):
         self.init_repo()
         current = R.compute_checkout_dedup_key(self.repo)
-        legacy = f"{current['tree_sha'][:16]}:clean:debug"
-        self.assertNotEqual(legacy, current["dedup_key"])
+        legacy = dict(current, dedup_key=f"{current['tree_sha'][:16]}:clean:debug")
+        with patch.object(R, "read_manifest", return_value=legacy), \
+                patch.object(R, "_bundle_has_executable", return_value=True):
+            match = R.find_reusable_build(self.repo, candidates=[self.repo / "old.app"],
+                                          verify_codesign=False)
+        self.assertFalse(match.reusable)
+
+    def test_oversized_untracked_input_disables_reuse(self):
+        self.init_repo()
+        with (self.repo / "large").open("wb") as stream:
+            stream.truncate(8 * 1024 * 1024 + 1)
+        self.assertEqual(M.build_manifest(self.repo)["dedup_key"], "")
+        self.assertEqual(R.compute_checkout_dedup_key(self.repo)["dedup_key"], "")
 
 
 if __name__ == "__main__":
