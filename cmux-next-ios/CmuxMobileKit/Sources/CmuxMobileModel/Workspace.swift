@@ -228,6 +228,12 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
     /// The person named the tab (Rename Tab…, the Mac's `name`): Clear Tab Name brings back
     /// the title the program or page gives it. Optional so older saved copies still decode.
     public var hasCustomName: Bool?
+    /// A terminal tab: the Mac's own id of its terminal (`terminal_resource_id`, else
+    /// `terminal_id`). The tab's `id` is its surface's number, and a Mac daemon that restarted
+    /// numbers its surfaces again, so the same terminal comes back under another tab id: this
+    /// says it is the same one (`WorkspaceTabsSource.followMovedTerminals`). Nil when the Mac's
+    /// tree carries none (mock data, an older Mac). Optional so older saved copies still decode.
+    public var terminalID: String?
 
     /// A tab's public ids on its Mac, as the Mac's Copy Link writes them.
     public struct LinkIDs: Hashable, Sendable, Codable {

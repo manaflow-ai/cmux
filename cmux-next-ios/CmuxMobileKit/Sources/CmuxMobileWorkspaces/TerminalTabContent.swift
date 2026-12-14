@@ -116,6 +116,11 @@ public protocol TerminalTabContent: AnyObject {
     /// on screen does not change), and it attaches to the Mac's terminal. What was typed while
     /// it waited goes to that terminal.
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace)
+    /// The Mac's terminal shown under tab `oldID` is now `tab` (`WorkspaceTab.terminalID`: the Mac's
+    /// daemon restarted and numbered its surfaces again). The same host, page, key row, composer
+    /// and draft are `tab`'s from now on, as they are: nothing is built and nothing attaches again
+    /// (the terminal's session follows its terminal by id itself).
+    func sameTerminal(from oldID: String, to tab: WorkspaceTab, in workspace: Workspace)
     /// What was typed in the tab's composer and not sent (nil: nothing): the close notice offers
     /// to copy it once the Mac closed the tab.
     func unsentText(for tabID: String) -> String?
@@ -148,6 +153,7 @@ extension TerminalTabContent {
     public func attachAhead(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func letGoAttachAhead() {}
     public func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace) {}
+    public func sameTerminal(from oldID: String, to tab: WorkspaceTab, in workspace: Workspace) {}
 }
 
 /// A page menu row a terminal tab adds.
