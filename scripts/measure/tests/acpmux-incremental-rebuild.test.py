@@ -103,6 +103,27 @@ class BenchmarkPreflight(unittest.TestCase):
         self.assert_refused("ambiguous moved file")
         self.assert_selected(MOVED, "acpmux-base", f"base={MOVED}")
 
+    def test_only_measures_named_area(self):
+        self.put(MOVED)
+        # Remove the default probe files to prove the other areas are not validated or built.
+        for file in ("hub/mod.rs", "server/mod.rs", "daemon.rs", "cli/mod.rs"):
+            (self.root / "cmux-tui/crates/acpmux/src" / file).unlink()
+        self.commit()
+        result = self.run_benchmark(f"base={MOVED}", "only=1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = next(line for line in result.stdout.splitlines() if line.startswith("ACPMUX-REBUILD "))
+        report = json.loads(row.split(" ", 1)[1])
+        self.assertEqual(list(report["areas"]), ["base"])
+        self.assertEqual(report["areas"]["base"]["test_pkg"], "acpmux-base")
+
+    def test_only_requires_named_area(self):
+        self.commit()
+        self.assert_refused("only=1 requires at least one named area", "only=1")
+
+    def test_only_rejects_invalid_value(self):
+        self.commit()
+        self.assert_refused("only must be 0 or 1", "only=invalid")
+
     def test_missing_file_refuses(self):
         self.commit()
         self.assert_refused("no file")

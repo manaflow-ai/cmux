@@ -29,7 +29,7 @@ pub const ZSTD: &str = "zstd";
 
 /// How the bytes of one `fs.write` are encoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Encoding {
+pub enum Encoding {
     /// The bytes as they are (every client before `fs-write-deflate-v1`).
     Identity,
     /// Raw deflate that decodes to exactly `decoded_size` bytes.
@@ -40,13 +40,13 @@ pub(crate) enum Encoding {
 
 /// The compressor behind a compressed [`Encoding`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Codec {
+pub enum Codec {
     Deflate,
     Zstd,
 }
 
 impl Encoding {
-    pub(crate) fn parse(
+    pub fn parse(
         encoding: Option<&str>,
         decoded_size: Option<u64>,
     ) -> Result<Self, FsError> {
@@ -62,7 +62,7 @@ impl Encoding {
     }
 
     /// The codec and decoded size, when the bytes are compressed.
-    pub(crate) fn compressed(self) -> Option<(Codec, u64)> {
+    pub fn compressed(self) -> Option<(Codec, u64)> {
         match self {
             Self::Identity => None,
             Self::Deflate { decoded_size } => Some((Codec::Deflate, decoded_size)),
@@ -71,7 +71,7 @@ impl Encoding {
     }
 
     /// The size the file has once written: `decoded_size`, or `wire` itself.
-    pub(crate) fn decoded_size(self, wire: u64) -> u64 {
+    pub fn decoded_size(self, wire: u64) -> u64 {
         self.compressed().map_or(wire, |(_, size)| size)
     }
 }
@@ -82,7 +82,7 @@ fn invalid(message: &str) -> FsError {
 
 /// Where decoded bytes go: memory (a line write) or the temporary file of
 /// a write stream.
-pub(crate) trait Sink {
+pub trait Sink {
     fn put(&mut self, bytes: &[u8]) -> Result<(), FsError>;
 }
 
@@ -138,13 +138,13 @@ enum Inner<'a, S: Sink> {
 
 /// Decodes deflate or zstd written to it into a [`Sink`], never past
 /// `decoded_size`. [`Inflater::finish`] checks that exactly that many came.
-pub(crate) struct Inflater<'a, S: Sink> {
+pub struct Inflater<'a, S: Sink> {
     decoder: Inner<'a, S>,
     codec: Codec,
 }
 
 impl<'a, S: Sink> Inflater<'a, S> {
-    pub(crate) fn new(sink: &'a mut S, codec: Codec, decoded_size: u64) -> Result<Self, FsError> {
+    pub fn new(sink: &'a mut S, codec: Codec, decoded_size: u64) -> Result<Self, FsError> {
         let bounded = Bounded { sink, left: decoded_size, refused: None };
         let decoder = match codec {
             Codec::Deflate => Inner::Deflate(flate2::write::DeflateDecoder::new(bounded)),
@@ -163,7 +163,7 @@ impl<'a, S: Sink> Inflater<'a, S> {
     }
 
     /// Decodes the next wire bytes.
-    pub(crate) fn push(&mut self, wire: &[u8]) -> Result<(), FsError> {
+    pub fn push(&mut self, wire: &[u8]) -> Result<(), FsError> {
         let result = match &mut self.decoder {
             Inner::Deflate(decoder) => decoder.write_all(wire),
             Inner::Zstd(decoder) => decoder.write_all(wire),
@@ -173,7 +173,7 @@ impl<'a, S: Sink> Inflater<'a, S> {
 
     /// Ends the stream: refused unless the stream ended and decoded to
     /// exactly `decoded_size` bytes.
-    pub(crate) fn finish(mut self) -> Result<(), FsError> {
+    pub fn finish(mut self) -> Result<(), FsError> {
         let result = match &mut self.decoder {
             Inner::Deflate(decoder) => decoder.try_finish(),
             Inner::Zstd(decoder) => decoder.flush(),
@@ -205,7 +205,7 @@ impl<'a, S: Sink> Inflater<'a, S> {
 
 /// Decodes the compressed `wire` of a line write into memory: exactly
 /// `decoded_size` bytes, at most `limit` (the single-write limit).
-pub(crate) fn decode(
+pub fn decode(
     wire: &[u8],
     codec: Codec,
     decoded_size: u64,
@@ -224,7 +224,7 @@ pub(crate) fn decode(
 
 /// [`decode`] of deflate.
 #[cfg(test)]
-pub(crate) fn inflate(wire: &[u8], decoded_size: u64, limit: usize) -> Result<Vec<u8>, FsError> {
+pub fn inflate(wire: &[u8], decoded_size: u64, limit: usize) -> Result<Vec<u8>, FsError> {
     decode(wire, Codec::Deflate, decoded_size, limit)
 }
 
