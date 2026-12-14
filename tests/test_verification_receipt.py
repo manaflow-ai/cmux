@@ -357,5 +357,73 @@ class PreflightComparisonTests(unittest.TestCase):
             self.assertEqual(json.loads(passed.stdout)["metrics"]["total_seconds"]["speedup"], 2.)
 
 
+    def test_profile_ranks_accumulated_wall_time_and_separates_outcomes(self):
+        passed = self.sample(12.)
+        passed["evidence"]["timings"]["stage_seconds"] = dict(zip(
+            self.comparator.STAGES, [1., 1., 1., 6., 2., 1.]))
+        failed = self.sample(18., commit="f", status="failed")
+        failed["recipe"]["argv"].extend(["--jobs", "2"])
+        failed["evidence"]["timings"]["stage_seconds"] = dict(zip(
+            self.comparator.STAGES, [1., 10., 1., 4., 1., 1.]))
+        result = self.comparator.profile([passed, failed])
+        self.assertEqual(result["authority"], "evidence_only")
+        all_runs = result["all"]
+        self.assertEqual(all_runs["samples"], 2)
+        self.assertEqual(all_runs["accumulated_run_seconds"], 30.)
+        self.assertEqual(all_runs["accounted_stage_seconds"], 30.)
+        top = all_runs["stages"][0]
+        self.assertEqual(top["stage"], "selection")
+        self.assertEqual(top["accumulated_seconds"], 11.)
+        self.assertEqual(top["median_seconds"], 5.5)
+        self.assertEqual(top["share_of_accounted_wall_time"], 11. / 30.)
+        self.assertEqual(top["illustrative_savings_if_halved_seconds"], 5.5)
+        self.assertEqual(result["by_outcome"]["passed"]["stages"][0]["stage"], "checks")
+        self.assertEqual(result["by_outcome"]["failed"]["stages"][0]["stage"], "selection")
+        self.assertEqual(all_runs["feedback"]["first_actionable_report_seconds"],
+                         {"observed_samples": 1, "median_seconds": 9.})
+        self.assertEqual(result["by_outcome"]["passed"]["feedback"]["first_actionable_report_seconds"],
+                         {"observed_samples": 0, "median_seconds": None})
+
+    def test_profile_zero_time_and_rounding_have_honest_shares(self):
+        result = self.comparator.profile([self.sample(0.)])["all"]
+        self.assertEqual([row["stage"] for row in result["stages"]], list(self.comparator.STAGES))
+        self.assertTrue(all(row["share_of_accounted_wall_time"] is None for row in result["stages"]))
+        rounded = self.sample(0.000001)
+        rounded["evidence"]["timings"]["stage_seconds"] = dict.fromkeys(self.comparator.STAGES, 0.)
+        result = self.comparator.profile([rounded])["all"]
+        self.assertEqual(result["accumulated_run_seconds"], 0.000001)
+        self.assertEqual(result["accounted_stage_seconds"], 0.)
+        self.assertTrue(all(row["share_of_accounted_wall_time"] is None for row in result["stages"]))
+
+    def test_profile_rejects_invalid_receipts_without_silent_exclusion(self):
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            self.comparator.profile([])
+        good = self.sample()
+        for change in (lambda r: r["evidence"].pop("timings"),
+                       lambda r: r["source"]["after"].update(clean=False),
+                       lambda r: r["outcome"].update(status="unknown")):
+            bad = copy.deepcopy(good)
+            change(bad)
+            with self.assertRaisesRegex(ValueError, "profile receipt 2"):
+                self.comparator.profile([good, bad])
+
+    def test_profile_cli_and_duplicate_path_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.json", Path(tmp) / "b.json"
+            a.write_text(json.dumps(self.sample()))
+            b.write_text(json.dumps(self.sample(6., commit="f")))
+            cmd = ["python3", str(self.script), "--profile", str(a), str(b)]
+            passed = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertEqual(json.loads(passed.stdout)["all"]["samples"], 2)
+            for args, message in ((cmd + [str(a)], "duplicate profile receipt path"),
+                                  (cmd + ["--across-revisions"], "cannot be combined"),
+                                  (cmd + ["--candidate", str(b)], "cannot be combined"),
+                                  (["python3", str(self.script), "--baseline", str(a)], "requires --candidate")):
+                failed = subprocess.run(args, capture_output=True, text=True)
+                self.assertEqual(failed.returncode, 2, failed.stderr)
+                self.assertIn(message, failed.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
