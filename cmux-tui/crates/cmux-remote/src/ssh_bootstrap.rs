@@ -868,39 +868,49 @@ enum UploadChunk {
 
 type UploadChunks = mpsc::Receiver<std::io::Result<UploadChunk>>;
 
-/// Compresses `source` on a blocking thread into bounded chunks. Dropping the
-/// receiver stops the compressor at its next chunk.
+/// Compresses source in bounded chunks on the blocking pool. Wait for output
+/// capacity asynchronously so slow uploads cannot occupy blocking workers.
 fn compress_upload(source: &Path) -> UploadChunks {
     let (sender, receiver) = mpsc::channel(4);
     let source = source.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    tokio::spawn(async move {
         use std::io::Read;
 
-        let file = match std::fs::File::open(&source) {
-            Ok(file) => file,
-            Err(error) => {
-                let _ = sender.blocking_send(Err(error));
+        let mut encoder = match tokio::task::spawn_blocking(move || {
+            std::fs::File::open(source).map(|file| {
+                GzEncoder::new(std::io::BufReader::new(file), Compression::default())
+            })
+        })
+        .await
+        {
+            Ok(Ok(encoder)) => encoder,
+            Ok(Err(error)) => {
+                let _ = sender.send(Err(error)).await;
                 return;
             }
+            Err(_) => return,
         };
-        let mut encoder = GzEncoder::new(std::io::BufReader::new(file), Compression::default());
-        loop {
-            if sender.is_closed() {
+        while let Ok(permit) = sender.reserve().await {
+            // Reserve before computing: each upload keeps at most four
+            // queued or in-progress output chunks.
+            let Ok((next_encoder, result, chunk)) = tokio::task::spawn_blocking(move || {
+                let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
+                let result = (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk);
+                (encoder, result, chunk)
+            })
+            .await
+            else {
                 return;
-            }
-            let mut chunk = Vec::with_capacity(UPLOAD_CHUNK_BYTES);
-            match (&mut encoder).take(UPLOAD_CHUNK_BYTES as u64).read_to_end(&mut chunk) {
+            };
+            encoder = next_encoder;
+            match result {
                 Ok(0) => {
-                    let _ = sender.blocking_send(Ok(UploadChunk::Finished));
+                    permit.send(Ok(UploadChunk::Finished));
                     return;
                 }
-                Ok(_) => {
-                    if sender.blocking_send(Ok(UploadChunk::Bytes(chunk))).is_err() {
-                        return;
-                    }
-                }
+                Ok(_) => permit.send(Ok(UploadChunk::Bytes(chunk))),
                 Err(error) => {
-                    let _ = sender.blocking_send(Err(error));
+                    permit.send(Err(error));
                     return;
                 }
             }
