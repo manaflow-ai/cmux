@@ -6158,7 +6158,14 @@ jobs:
         env: *r2-next-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/dsyms-keep-on-r2.sh
 
-      - *wipe-owned-credentials
+      # This job unpacks scripts/ci under .publish-tooling (its run's scripts,
+      # the host mirror or the tooling checkout), never at the workspace root,
+      # so the shared wipe step's root path is missing here (exit 127).
+      - name: Wipe this job's credentials and files from the owned Mac
+        id: wipe-credentials
+        if: always()
+        shell: bash
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
 
   # Why: docs/ci/nightly-workflow-notes.md#note-28
   sentry-dsyms-nightly:
