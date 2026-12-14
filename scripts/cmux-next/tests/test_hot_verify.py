@@ -3159,6 +3159,38 @@ class LookKitErrorTest(unittest.TestCase):
         self.assertIn("RuntimeError: window 7; CuaDriver: daemon is not running", written["errors"])
 
 
+class FlowCleanupTest(unittest.TestCase):
+    def run_flow(self, cleanup_results):
+        steps = [{"name": "interaction"}]
+        cleanup = [{"name": "close child"}, {"name": "read back"}]
+        main_results = [{"name": "interaction", "ok": True}]
+        kit = unittest.mock.Mock()
+        kit.validate.return_value = cleanup
+        info = {"errors": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ctx = {"out": root / "out", "scratch": root, "kit": kit, "pid": 123,
+                   "no_video": True, "sock": "/unused", "app": root / "copy.app",
+                   "env": {}, "prepared": None}
+            with unittest.mock.patch.object(hv, "run_kit_steps",
+                                            side_effect=[main_results, cleanup_results]):
+                self.assertEqual(hv.flow_pass("before", {"cleanup": cleanup}, steps, info, ctx), main_results)
+        return [error for error in info["errors"] if "cleanup" in error]
+
+    def test_cleanup_failure_is_reported(self):
+        errors = self.run_flow([{"name": "close child", "ok": False, "answer": "child still running"},
+                                {"name": "read back", "ok": True}])
+        self.assertEqual(errors, ["flow before cleanup step 0 (close child): child still running"])
+
+    def test_incomplete_cleanup_is_reported(self):
+        errors = self.run_flow([{"name": "close child", "ok": True}])
+        self.assertEqual(errors, ["flow before cleanup: 1 of 2 steps ran"])
+
+    def test_successful_cleanup_has_no_error(self):
+        self.assertEqual(self.run_flow([{"name": "close child", "ok": True},
+                                        {"name": "read back", "ok": True}]), [])
+
+
 class LookBeforeCopyTest(unittest.TestCase):
     def test_a_nightly_copy_that_cannot_be_driven_does_not_end_a_built_look(self):
         """cmux#78225's look (2026-12-10): NIGHTLY's copy never connected its settings writer, so the before
