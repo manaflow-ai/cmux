@@ -894,14 +894,121 @@ def test_a_dry_run_request_is_not_recovered() -> None:
     assert out["decision"]["sha"] == SHA, out["decision"]
 
 
+PROMOTE_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _expressions():
+    """scripts/ci/lint_base_cancel.py's GitHub expression evaluator, loaded by path (`python3 -I` adds no folder)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lint_base_cancel_expressions", ROOT / "scripts/ci/lint_base_cancel.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def request_title_pattern():
+    """The REQUEST_TITLE regex guard.evictedPromotions() reads titles with, from the guard itself."""
+    import re
+
+    match = re.search(r"^const REQUEST_TITLE = /(.+)/;$", GUARD.read_text(encoding="utf-8"), re.M)
+    assert match, "promote-nightly-next.mjs has no REQUEST_TITLE"
+    return re.compile(match.group(1))
+
+
+def dispatch_inputs(**set_inputs) -> dict:
+    """nightly.yml's workflow_dispatch inputs at their defaults, with set_inputs over them."""
+    import yaml
+
+    document = yaml.safe_load(WORKFLOW)
+    declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
+    inputs = {name: spec.get("default", False if spec.get("type") == "boolean" else "")
+              for name, spec in declared.items()}
+    inputs = {name: "" if value is None else value for name, value in inputs.items()}
+    return {**inputs, **set_inputs}
+
+
+def render_title(run_name: str, event_name: str, inputs: dict, schedule: str = "") -> str:
+    context = {"github": {"event_name": event_name, "ref": "refs/heads/main", "repository_owner": "manaflow-ai",
+                          "event": {"schedule": schedule}},
+               "inputs": inputs}
+    return _expressions().interpolate(run_name, context)
+
+
+def promotion_title_failures(run_name: str) -> list[str]:
+    """What keeps guard.evictedPromotions() from reading a promotion's commit out of its title, read by rendering the
+    run-name for each dispatch, not by its clause order: a promotion dispatch (alone or debounced) must render
+    REQUEST_TITLE with its commit, and no other dispatch, schedule or push may."""
+    import yaml
+
+    pattern = request_title_pattern()
+    failures = []
+    for extra in ({}, {"promote_nightly_next_debounce": True}):
+        title = render_title(run_name, "workflow_dispatch", dispatch_inputs(promote_nightly_next_sha=PROMOTE_SHA, **extra))
+        match = pattern.fullmatch(title)
+        if not match or match.group(1) != PROMOTE_SHA:
+            failures.append(f"a promotion dispatch {extra or ''} is titled {title!r}")
+    document = yaml.safe_load(WORKFLOW)
+    declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
+    others = []
+    for name, spec in declared.items():
+        if name == "promote_nightly_next_sha":
+            continue
+        values = ([True] if spec.get("type") == "boolean" else
+                  [option for option in spec.get("options") or [] if option != spec.get("default")]
+                  if spec.get("type") == "choice" else ["intel" if name == "rc_dry" else "12345"])
+        others += [("workflow_dispatch", {name: value}) for value in values]
+    others += [("workflow_dispatch", {}), ("push", {}), ("schedule", {})]
+    for event, set_inputs in others:
+        title = render_title(run_name, event, dispatch_inputs(**set_inputs) if event == "workflow_dispatch" else {},
+                             schedule="0 7 * * *" if event == "schedule" else "")
+        if pattern.fullmatch(title):
+            failures.append(f"{event} {set_inputs or ''} is titled as a promotion: {title!r}")
+    schedule = render_title(run_name, "schedule", {}, schedule="0 7 * * *")
+    if "0 7 * * *" not in schedule:
+        failures.append(f"a scheduled run is titled {schedule!r}, without its schedule")
+    return failures
+
+
+def run_name_with(first_clause: str) -> str:
+    """nightly.yml's run-name with first_clause put ahead of its first clause."""
+    import yaml
+
+    run_name = yaml.safe_load(WORKFLOW)["run-name"]
+    assert run_name.startswith("${{ "), run_name
+    return "${{ " + first_clause + " || " + run_name[len("${{ "):]
+
+
+def test_the_request_title_rule_reads_the_run_name_not_its_text() -> None:
+    import yaml
+
+    assert promotion_title_failures(yaml.safe_load(WORKFLOW)["run-name"]) == []
+    # A clause a promotion dispatch never sets may come first (#80173 put rc_dry=intel there): no test edit.
+    assert promotion_title_failures(run_name_with("inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'")) == []
+    assert promotion_title_failures(run_name_with("inputs.nightly_next_loop_retry && format('Retry ({0})', "
+                                                  "inputs.nightly_next_loop_retry)")) == []
+
+
+def test_a_title_that_hides_the_promotion_fails() -> None:
+    # A clause a promotion dispatch also meets, ahead of the promotion clause.
+    assert promotion_title_failures(run_name_with("github.event_name == 'workflow_dispatch' && 'Manual nightly'")) != []
+    # A promotion title the guard cannot parse.
+    import yaml
+
+    run_name = yaml.safe_load(WORKFLOW)["run-name"].replace("'Promote nightly-next to {0}'", "'Promote {0}'")
+    assert promotion_title_failures(run_name) != []
+    # Another dispatch titled as a promotion: the guard would evict a promotion that never ran.
+    assert promotion_title_failures(run_name_with(
+        "inputs.nightly_next_loop_retry && format('Promote nightly-next to {0}', '" + PROMOTE_SHA + "')")) != []
+
+
 def test_the_request_title_names_its_commit() -> None:
     import yaml
 
     data = yaml.safe_load(WORKFLOW)
     # guard.evictedPromotions() parses this title (REQUEST_TITLE).
     run_name = data["run-name"]
-    assert run_name.startswith("${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)")
-    assert "github.event_name == 'schedule'" in run_name
+    assert promotion_title_failures(run_name) == [], promotion_title_failures(run_name)
     assert data["jobs"]["promote-nightly-next"]["permissions"]["checks"] == "read"
 
 
