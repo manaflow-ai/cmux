@@ -3150,6 +3150,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_pair_selfheal.py
 
+      - name: Validate an iOS live checkout that fails stops pair-up and the receipt names the built commit
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_checkout_stops.py
+
       - name: Validate iOS live phones are iPhone 17 Pros on the newest runtime and pair tap/tree reach them
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_pair_device.py
