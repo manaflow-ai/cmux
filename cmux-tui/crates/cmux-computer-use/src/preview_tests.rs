@@ -214,3 +214,104 @@ fn sync_window_updates_moved_window_rect_without_restarting_stream() {
     assert_eq!(pointer["x"], 0.25);
     assert_eq!(pointer["y"], 0.5);
 }
+
+#[test]
+fn disabling_capture_clears_preview_history_for_current_and_new_watchers() {
+    let (hub, streams, lines) = hub();
+    hub.activate("s1", "Fixture");
+    hub.note_window("s1", "Fixture", "42", RECT, "Fixture");
+    let before = streams.0.lock().unwrap().last().unwrap().1;
+    hub.frame_for_generation("42", before, b"synthetic-old");
+    assert!(hub.card("s1").is_some());
+
+    hub.set_enabled(false);
+    assert!(hub.card("s1").is_none());
+    assert!(last(&lines)["card"].is_null());
+    assert!(hub.streaming().is_empty());
+
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let sink = got.clone();
+    let watcher = hub.watch(Arc::new(move |line: &Value| {
+        sink.lock().unwrap().push(line.clone());
+        true
+    }));
+    assert!(got.lock().unwrap().is_empty());
+
+    hub.set_enabled(true);
+    hub.note_window("s1", "Fixture", "42", RECT, "Fixture");
+    let after = streams.0.lock().unwrap().last().unwrap().1;
+    assert_ne!(before, after);
+    assert!(hub.card("s1").is_none());
+    assert!(got.lock().unwrap().is_empty());
+
+    hub.frame_for_generation("42", after, b"synthetic-current");
+    assert!(hub.card("s1").is_some());
+    assert_eq!(got.lock().unwrap().len(), 1);
+    hub.unwatch(watcher);
+}
+
+#[test]
+fn simultaneous_preview_sessions_keep_distinct_window_frames() {
+    let (hub, _, _) = hub();
+    hub.activate("s1", "Fixture");
+    hub.note_window("s1", "Fixture", "42", RECT, "Fixture");
+    hub.activate("s2", "Fixture");
+    hub.note_window("s2", "Fixture", "43", RECT, "Fixture");
+
+    hub.frame("42", b"synthetic-first");
+    let first = hub.card("s1").unwrap()["frame"].clone();
+    assert!(hub.card("s2").is_none());
+
+    hub.frame("43", b"synthetic-second");
+    let second = hub.card("s2").unwrap()["frame"].clone();
+    assert_ne!(first, second);
+    assert_eq!(hub.card("s1").unwrap()["frame"], first);
+
+    hub.deactivate("s1");
+    hub.frame("43", b"synthetic-next");
+    assert_eq!(hub.card("s1").unwrap()["frame"], first);
+    assert_ne!(hub.card("s2").unwrap()["frame"], second);
+}
+
+#[test]
+fn frame_and_cursor_events_do_not_rebuild_the_stream_set() {
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let (hub, streams, lines) = hub();
+        for index in 0..count {
+            let session = format!("s{index}");
+            let window = format!("w{index}");
+            hub.activate(&session, "Codex");
+            hub.note_window(&session, "Codex", &window, RECT, "Fixture");
+        }
+        let before = hub.state.lock().unwrap().stream_reconciliations;
+        let stream_calls = streams.0.lock().unwrap().len();
+        let generation = hub.state.lock().unwrap().streaming_generation;
+        for index in 0..count {
+            let session = format!("s{index}");
+            let window = format!("w{index}");
+            hub.frame_for_generation(&window, generation, b"first");
+            hub.cursor(&CursorEvent::Click {
+                session: session.clone(),
+                label: "Codex".into(),
+                at: Point { x: 200.0, y: 150.0 },
+                button: "left".into(),
+                count: 1,
+            });
+            hub.frame_for_generation(&window, generation, b"second");
+            let card = hub.card(&session).unwrap();
+            assert_eq!(card["pointer"]["x"], 0.25);
+            assert_eq!(card["pointer"]["y"], 0.25);
+            assert_eq!(card["pointer"]["click"], 1);
+            assert_eq!(card["frame"], "data:image/jpeg;base64,c2Vjb25k");
+        }
+        assert_eq!(lines.lock().unwrap().len(), 3 * count);
+        assert_eq!(streams.0.lock().unwrap().len(), stream_calls);
+        assert_eq!(hub.state.lock().unwrap().stream_reconciliations, before);
+
+        // Membership and generation changes still go through reconciliation.
+        hub.set_enabled(false);
+        assert!(hub.streaming().is_empty());
+        assert!(hub.state.lock().unwrap().stream_reconciliations > before);
+        assert!(hub.card("s0").is_none());
+    }
+}

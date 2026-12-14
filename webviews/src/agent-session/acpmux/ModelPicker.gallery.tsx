@@ -4,7 +4,7 @@ import type { ChatAccounts } from "./chatAccounts";
 import type { ModelPickerProps } from "./modelPickerLayout";
 import type { UsedLook } from "./quickModelMenuModel";
 import type { Play, PlayContext } from "../../gallery/play";
-import { BUNDLED_MODEL_CATALOG } from "./modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "./bundledModelCatalog";
 import { topModelsFor } from "./topModels";
 import { setModelMenuWidth } from "./modelMenuWidth";
 import { mergeModelCatalog } from "./modelCatalog";

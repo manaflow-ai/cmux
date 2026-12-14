@@ -1002,8 +1002,7 @@ class Wiring(unittest.TestCase):
         probe = (ROOT / ".github/workflows/main-compile-probe.yml").read_text()
         self.assertEqual(set(re.findall(r"seed_derived_data\.py (\w+)", probe)), {"adopt"})
         self.assertNotIn("cache-save", probe)
-        # Its only secret is the read-only CI_INFRA_READ_TOKEN that the ci-infra-overlay job passes on (RFD 0284,
-        # #78543; tests/test_ci_infra_overlay_steps.py keeps it in that job alone); no seed-writing secret.
+        # At most the read-only CI_INFRA_READ_TOKEN (RFD 0284); no seed-writing secret.
         self.assertEqual(workflow_jobs.secret_names(workflow_jobs.document(probe)) - {"CI_INFRA_READ_TOKEN"}, set())
         self.assertEqual(workflow_jobs.secret_names(adopt), set())
 

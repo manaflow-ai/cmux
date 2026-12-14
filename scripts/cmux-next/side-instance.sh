@@ -262,8 +262,14 @@ cli_env() {
 # same gap and fixed it in its own rig only (cmux_next_pair_e2e.py RigKeychain); here every side copy's launch gets
 # one. Only in a fleet step (CMUX_CI_STEP_KEY) whose HOME is not the account's, and only when that HOME has no
 # default keychain: a person's keychains, and a step HOME that has one, are never touched. The keychain is
-# HOME/Library/Keychains/login.keychain-db, unlocked with no lock timeout, its random password only in argv; it goes
-# with the step HOME. SIDE_INSTANCE_STEP_KEYCHAIN=0 turns it off; SIDE_INSTANCE_SECURITY stands in for tests.
+# HOME/Library/Keychains/cmux-step.keychain-db, unlocked with no lock timeout, its random password only in argv; it
+# goes with the step HOME. Never name it login.keychain-db: there `security create-keychain -p PW` succeeds and the
+# next `unlock-keychain -p PW` of it answers 51 ("passphrase ... not correct"), while any other name unlocks with the
+# same password. Every launch then said "the step's keychain could not be unlocked", the copy ran with a locked
+# default keychain, and Chromium's start (cef_initialize, on the main thread) waited forever in AuthenticationServices'
+# isDeviceConfiguredForPasskeys call (a sample of the hung copy): the control socket never answered and the extension
+# rows (background_events, status, menus, newtab, sidebar_list) failed as "timed out, unreachable" for whichever
+# NIGHTLY the step ran. SIDE_INSTANCE_STEP_KEYCHAIN=0 turns it off; SIDE_INSTANCE_SECURITY stands in for tests.
 step_keychain() {
   [[ "${SIDE_INSTANCE_STEP_KEYCHAIN:-1}" != 0 && -n "${CMUX_CI_STEP_KEY:-}" ]] || return 0
   local sec="${SIDE_INSTANCE_SECURITY:-/usr/bin/security}" account home kc pw out
@@ -275,7 +281,7 @@ step_keychain() {
   out="$("$sec" default-keychain -d user 2>/dev/null | tr -d '"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" || out=""
   [[ -n "$out" && -f "$out" ]] && return 0
   mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains" && chmod 700 "$HOME/Library/Preferences" "$HOME/Library/Keychains"
-  kc="$HOME/Library/Keychains/login.keychain-db"
+  kc="$HOME/Library/Keychains/cmux-step.keychain-db"
   pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
   [[ -f "$kc" ]] || "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
     || { echo "side-instance: $name: the step's keychain could not be made; Keychain writes of the copy will fail" >&2; return 0; }
