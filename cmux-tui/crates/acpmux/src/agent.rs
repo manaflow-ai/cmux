@@ -31,6 +31,7 @@ mod host_state;
 pub(crate) mod leader_exit;
 mod process_end;
 mod requests;
+#[cfg(unix)]
 pub(crate) mod session_tmp;
 mod writes;
 #[cfg(unix)]
