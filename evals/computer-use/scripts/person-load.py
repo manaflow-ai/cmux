@@ -15,16 +15,35 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures"))
 
 
-def burn(ready, start, stop):
+def burn(ready, start, stop, receipts, index):
     ready.set()
     if not start.wait(30):
         return
     # Bounded chunks keep cleanup responsive even at high worker counts.
     value = 1
+    chunks = 0
+    cpu_start = time.process_time_ns()
     deadline = time.monotonic() + 90
     while not stop.is_set() and time.monotonic() < deadline:
         for _ in range(4096):
             value = (value * 1664525 + 1013904223) & 0xFFFFFFFF
+        chunks += 1
+    # Each worker owns two slots. Read only after its process exits.
+    receipts[2 * index] = chunks
+    receipts[2 * index + 1] = time.process_time_ns() - cpu_start
+
+
+def summarize_receipts(receipts, exitcodes, elapsed_ns):
+    rows = [
+        {"chunks": receipts[2 * i], "cpu_ns": receipts[2 * i + 1], "exitcode": code}
+        for i, code in enumerate(exitcodes)
+    ]
+    complete = [r for r in rows if r["exitcode"] == 0 and r["chunks"] > 0 and r["cpu_ns"] > 0]
+    cpu_ns = sum(r["cpu_ns"] for r in complete)
+    return {"worker_receipts": rows, "workers_with_work": len(complete),
+            "worker_cpu_seconds": round(cpu_ns / 1_000_000_000, 6),
+            "worker_cpu_equivalents": round(cpu_ns / elapsed_ns, 3) if elapsed_ns > 0 else None,
+            "work_receipts_ok": len(complete) == len(rows)}
 
 
 def trial(workers, duration_ms, interval_ms):
@@ -32,14 +51,15 @@ def trial(workers, duration_ms, interval_ms):
 
     ctx = mp.get_context("spawn")
     start, stop = ctx.Event(), ctx.Event()
+    receipts = ctx.Array("Q", workers * 2, lock=False)
     processes, readiness = [], []
     person = None
     with tempfile.TemporaryDirectory() as directory:
         state = Path(directory) / "person.json"
         try:
-            for _ in range(workers):
+            for index in range(workers):
                 ready = ctx.Event()
-                proc = ctx.Process(target=burn, args=(ready, start, stop), daemon=True)
+                proc = ctx.Process(target=burn, args=(ready, start, stop, receipts, index), daemon=True)
                 proc.start()
                 processes.append(proc)
                 readiness.append(ready)
@@ -70,10 +90,18 @@ def trial(workers, duration_ms, interval_ms):
             cadence = result["typing_cadence"]
             trailing_ms = ((end - cadence["last_tick_ns"]) / 1_000_000
                            if cadence["last_tick_ns"] is not None else None)
+            deadline = time.monotonic() + 5
+            for proc in processes:
+                proc.join(timeout=max(0, deadline - time.monotonic()))
+            # Do not read any slot still owned by a live process.
+            if any(proc.exitcode is None for proc in processes):
+                raise RuntimeError("CPU worker did not finish after stop")
+            work = summarize_receipts(receipts, [proc.exitcode for proc in processes], end - t0)
             ok = (cadence["samples"] >= 2 and result["typing_intact"]
                   and not result["typing_corrupted"] and result["has_focus"]
                   and result["focus_lost"] == 0 and not result["keys_received"]
-                  and result["pointer_events_received"] == 0 and live_workers == workers)
+                  and result["pointer_events_received"] == 0 and live_workers == workers
+                  and work["work_receipts_ok"])
             return {"ok": bool(ok), "workers": workers, "live_workers_at_finish": live_workers,
                     "elapsed_ms": round((end - t0) / 1_000_000, 3),
                     "typing_samples": cadence["samples"], "typed_characters": len(result["typed"]),
@@ -83,7 +111,7 @@ def trial(workers, duration_ms, interval_ms):
                     "typing_intact": result["typing_intact"] and not result["typing_corrupted"],
                     "focus_lost": result["focus_lost"], "has_focus": result["has_focus"],
                     "keys_leaked": len(result["keys_received"]),
-                    "pointer_events_leaked": result["pointer_events_received"]}
+                    "pointer_events_leaked": result["pointer_events_received"], **work}
         finally:
             stop.set()
             start.set()
