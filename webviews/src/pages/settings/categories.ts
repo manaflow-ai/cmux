@@ -6,6 +6,7 @@
 import { rowsByKey, schema, type LocalizedText, type SchemaRow } from "./schema";
 import { PHASE1_LAYOUT } from "./phase1Overhaul";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
+import { releasedCardNow } from "./releaseCards";
 
 /** The non-schema parts this page knows how to draw (Swift `SettingsPageLayout.Card`). */
 export const CATEGORY_CARDS = [
@@ -154,8 +155,9 @@ export function shownSidebarSections(
 
 /** Categories hidden from the Settings UI (Phase 1 overhaul, Lucas 2026-11-30). */
 const HIDDEN_CATEGORIES: ReadonlySet<string> = new Set(["customize", "mcpServers"]);
-/** cmux Cloud's categories (Cloud, and Projects: its Environments), hidden while it is off by release flag. */
-const CLOUD_CATEGORIES: ReadonlySet<string> = new Set(["cloud", "projects"]);
+/** cmux Cloud's categories (Cloud, and Projects: its Environments), and Keys (cmux issue
+ *  https://github.com/manaflow-ai/cmux/issues/83832; releaseCards.ts), hidden while cmux Cloud's release flag is off. */
+const CLOUD_CATEGORIES: ReadonlySet<string> = new Set(["cloud", "projects", "keys"]);
 
 /** Whether category `id` is hidden now: always for HIDDEN_CATEGORIES, cmux Cloud's while its release flag is off
  *  (unless `anyRelease`: what the page shows with every release flag on, for caches built once). */
@@ -206,7 +208,7 @@ export function routeCard(
 ): CategoryCard | null {
   // `card.<card>:<N>` is the same card opened again (settingsLinks.ts resolveFocus).
   const named = focus?.startsWith("card.") ? focus.slice("card.".length).split(":")[0] : section;
-  if (!named || named === category || !isCard(named)) return null;
+  if (!named || named === category || !isCard(named) || !releasedCardNow(named)) return null;
   const { lead, trail } = categoryById(category);
   return lead.includes(named) || trail.includes(named) ? named : null;
 }

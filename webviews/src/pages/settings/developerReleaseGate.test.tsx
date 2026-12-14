@@ -62,7 +62,7 @@ test("with the gate open, both draw as before", async () => {
 test("the section's preload reads follow the gate", () => {
   const store = { keys: () => Promise.resolve(null) } as unknown as Parameters<typeof sectionReads>[0];
   const keyReads = () =>
-    sectionReads(store, "developer").filter((read) => read.options.queryKey.includes("keys")).length;
+    sectionReads(store, "developer").filter((read) => read.options.queryKey.at(-1) === "keys").length;
   gate(true);
   expect(keyReads()).toBeGreaterThan(0);
   gate(false);
