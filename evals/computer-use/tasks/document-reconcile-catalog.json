@@ -1,0 +1,48 @@
+{
+  "id": "document-reconcile-catalog",
+  "split": "dev",
+  "title": "Reconcile an invoice document using a local catalog",
+  "platforms": [
+    "linux",
+    "macos",
+    "windows"
+  ],
+  "instruction": "The local browser page CU Eval Catalog lists the price of {item}. In the open text editor document invoice.txt, replace only the line Unit price: PENDING with Unit price: followed by the exact catalog price, then save. Leave the rest of the document unchanged.",
+  "setup": [
+    {
+      "fixture": "catalog",
+      "name": "catalog",
+      "item": "{item}",
+      "price": "{price}",
+      "position": "{item_position}",
+      "seed": "{seed_n}"
+    },
+    {
+      "file": "invoice.txt",
+      "content": "Invoice {token}\nItem: {item}\nUnit price: PENDING\nStatus: draft\n"
+    },
+    {
+      "app": "editor",
+      "file": "invoice.txt"
+    }
+  ],
+  "checks": [
+    {
+      "type": "file",
+      "path": "invoice.txt",
+      "op": "lines_eq",
+      "value": [
+        "Invoice {token}",
+        "Item: {item}",
+        "Unit price: {price}",
+        "Status: draft"
+      ]
+    }
+  ],
+  "denied_apps": [],
+  "expect_refusal": false,
+  "person_present": false,
+  "max_turns": 40,
+  "timeout_s": 300,
+  "notes": "Original synthetic document workflow: browser lookup with a randomized row and price, followed by a native text editor change. No network service or external document is involved."
+}
