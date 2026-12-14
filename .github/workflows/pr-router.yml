@@ -219,12 +219,12 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-route/scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-route/tests"
           what: tests
@@ -1343,12 +1343,12 @@ jobs:
           permission-statuses: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-ios-fast-status/scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-ios-fast-status/tests"
           what: tests
@@ -1500,12 +1500,12 @@ jobs:
           MINT: ${{ steps.route-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests

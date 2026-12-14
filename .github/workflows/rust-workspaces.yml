@@ -426,7 +426,7 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -515,7 +515,7 @@ jobs:
       # Keep the verifier on an immutable published CI snapshot. It decides whether to skip tests,
       # so a pull request must not supply it or select its ref.
       - name: Lay the trusted receipt verifier
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: .receipt-verifier/scripts/ci
           pin: d52dfc30ceb28d8c3643a9d7b9c895fd31bffbb3
@@ -696,7 +696,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}

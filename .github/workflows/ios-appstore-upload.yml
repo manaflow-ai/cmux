@@ -296,7 +296,7 @@ jobs:
         run: ./ios/scripts/fetch-testflight-notes-history.sh "$LAST_UPLOAD_SHA"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -463,7 +463,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0'"
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -480,7 +480,7 @@ jobs:
             xcode-compilation-ios-appstore-${{ runner.os }}-${{ runner.arch }}-${{ steps.ios-compilation-cache-key.outputs.toolchain }}-
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -798,7 +798,7 @@ jobs:
           path: source-archive
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}

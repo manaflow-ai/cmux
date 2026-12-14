@@ -98,7 +98,7 @@ jobs:
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci in the fleet client checkout (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: .fleet-client/scripts/ci
       - name: Fetch the fleet client

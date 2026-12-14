@@ -169,7 +169,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -208,7 +208,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.plan.outputs.web == 'true' && steps.plan.outputs.base_key != '' && (vars.CMUX_SIZE_BUDGET_BASE_FROM_R2 || '1') != '0'"
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -285,7 +285,7 @@ jobs:
             /.gitmodules
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -320,7 +320,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -363,7 +363,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -385,7 +385,7 @@ jobs:
           node-version-file: .build/node-pin/.node-version
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -426,7 +426,7 @@ jobs:
           fetch-depth: 2
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -461,7 +461,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.web_bundle_key != ''"
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -484,7 +484,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.web-bundle-run.outputs.hit != 'true'"
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -520,7 +520,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.web-bundle-run.outputs.hit != 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'"
         timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: "scripts/ci"
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -722,7 +722,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
         if: ${{ needs.plan.outputs.tool == 'true' }}
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
