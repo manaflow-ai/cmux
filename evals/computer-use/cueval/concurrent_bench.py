@@ -146,26 +146,38 @@ def main(argv=None):
     config = mcp_config(arm, {})["mcpServers"][arm["mcp"]["server_name"]]
     run = uuid.uuid4().hex
     failed = False
+    cleanup_failed = False
     for n in counts:
         result = {"revision": args.revision, "platform": platform.platform(), "sessions": n,
                   "workload": "owned_fixture_full_tree", "rounds": args.rounds}
-        try:
-            with ExitStack() as cleanup:
-                bindings = []
-                for i, fixture in enumerate(windows[:n]):
-                    env = {**config["env"], "ACPMUX_COMPUTER_USE_SESSION": f"cu-scale-{run}-{n}-{i}"}
-                    client = McpClient([config["command"], *config["args"]], env=env)
-                    cleanup.callback(client.close)
-                    client.initialize()
-                    window = resolve(client, prefix, app_id, fixture["title"])
-                    bindings.append((client, window, fixture["marker"]))
-                rows = measure(bindings, prefix, markers, args.rounds, args.timeout)
-                summary = summarize(rows)
-                result.update(summary=summary, observations=rows)
-                failed |= any(phase["failed"] for phase in summary.values())
-        except Exception as exc:
-            result.update(setup_error=type(exc).__name__)
-            failed = True
+        if cleanup_failed:
+            # A previous cell could have left clients running. Keep the matrix
+            # complete without starting another potentially contaminated cell.
+            result["setup_error"] = "PreviousCleanupError"
+        else:
+            try:
+                with ExitStack() as cleanup:
+                    try:
+                        bindings = []
+                        for i, fixture in enumerate(windows[:n]):
+                            env = {**config["env"], "ACPMUX_COMPUTER_USE_SESSION": f"cu-scale-{run}-{n}-{i}"}
+                            client = McpClient([config["command"], *config["args"]], env=env)
+                            cleanup.callback(client.close)
+                            client.initialize()
+                            window = resolve(client, prefix, app_id, fixture["title"])
+                            bindings.append((client, window, fixture["marker"]))
+                        rows = measure(bindings, prefix, markers, args.rounds, args.timeout)
+                        summary = summarize(rows)
+                        result.update(summary=summary, observations=rows)
+                        failed |= any(phase["failed"] for phase in summary.values())
+                    except Exception as exc:
+                        result["setup_error"] = type(exc).__name__
+            except Exception as exc:
+                # ExitStack still runs every registered close callback. Preserve
+                # any completed observations and any earlier setup failure.
+                result["cleanup_error"] = type(exc).__name__
+                cleanup_failed = True
+        failed |= "setup_error" in result or "cleanup_error" in result
         print(json.dumps(result), flush=True)
     return int(failed)
 
