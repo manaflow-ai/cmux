@@ -6656,6 +6656,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
         id: final-dmg-matrix-upload
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &w-fdmg
           name: macos-matrix-dmg-${{ github.run_attempt }}
@@ -6666,6 +6667,7 @@ jobs:
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
         if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-fdmg
       - name: Finish verifying the final DMG
@@ -7094,6 +7096,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &w-pre
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
@@ -7105,6 +7108,7 @@ jobs:
       - name: Upload the prebuilt app (retry)
         if: "!cancelled() && steps.up_app.outcome == 'failure' && (!env.LEFT_SLOT)"
         id: up_app_retry
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-pre
       - name: Record arm64 product for RC reuse
