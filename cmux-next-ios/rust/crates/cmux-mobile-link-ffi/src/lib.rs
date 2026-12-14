@@ -15,15 +15,15 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod browser;
+mod catch_up;
 mod chat_split;
 mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
-mod repair_notes;
-mod catch_up;
 mod relay_cache_route;
 mod relay_cold_open;
+mod repair_notes;
 mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
