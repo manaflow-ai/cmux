@@ -275,6 +275,7 @@ mod mesh_rows;
 mod message_events;
 mod message_key;
 mod meta_effort;
+mod meta_fast;
 mod meta_save;
 mod model_alias;
 pub(crate) mod model_availability;

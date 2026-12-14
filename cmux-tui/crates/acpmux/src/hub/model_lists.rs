@@ -271,6 +271,11 @@ impl ModelLists {
         // "it seemed to cache a previous version of the agy harness and didnt show reasoning
         // levels").
         if let Some(old) = old {
+            // A report that named no Speed switch (a resumed chat's answer without
+            // `availableModels`) keeps the marks the last full one gave (`meta_fast.rs`).
+            if list.fast.is_empty() {
+                list.fast = old.fast.clone();
+            }
             if !replace_efforts {
                 list.efforts = merge_efforts(&old.efforts, list.efforts, old.binary == list.binary);
             } else if old.binary == list.binary {
@@ -288,8 +293,9 @@ impl ModelLists {
                 }
             }
         }
-        let changed =
-            old.is_none_or(|old| old.models != list.models || old.efforts != list.efforts);
+        let changed = old.is_none_or(|old| {
+            old.models != list.models || old.efforts != list.efforts || old.fast != list.fast
+        });
         let upgraded = list.from_model_option && !kept_model_option;
         let tags = tags(harness, list.binary.clone());
         cache.insert_at(key, Listed::Acp(list), tags, written);

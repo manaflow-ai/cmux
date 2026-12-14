@@ -173,10 +173,12 @@ impl Hub {
         for (model, levels) in super::meta_effort::catalog_efforts(models) {
             efforts.entry(model).or_insert(levels);
         }
+        // Grok lists each model's Speed switch on the model itself (`meta_fast.rs`).
+        let fast = super::meta_fast::catalog_fast(models);
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
-            AcpModelList { models: list, efforts, from_model_option, ..Default::default() },
+            AcpModelList { models: list, efforts, fast, from_model_option, ..Default::default() },
             fingerprint,
             reported,
             available.is_some(),
