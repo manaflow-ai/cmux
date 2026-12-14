@@ -611,11 +611,15 @@ test("another chat's words-only mark survives this pane's save; a record past th
   else delete (globalThis as { localStorage?: Storage }).localStorage;
 });
 
-function fakeStorage(limit = Infinity) {
+function fakeStorage(limit = Infinity, failures = 0) {
   const items = new Map<string, string>();
   const store = {
     getItem: (name: string) => items.get(name) ?? null,
     setItem: (name: string, value: string) => {
+      if (failures > 0) {
+        failures--;
+        throw new Error("Storage unavailable");
+      }
       if (value.length > limit) throw new Error("QuotaExceededError");
       items.set(name, value);
     },
@@ -695,6 +699,24 @@ test("a words-only write that storage also refuses leaves the draft in memory, n
     addAnnotationAttachments("chat", id, [png("q1", "Q".repeat(100))]);
     expect(() => flushAnnotationDrafts()).not.toThrow();
     expect(annotationDraft("chat").annotations[0]?.attachments?.length).toBe(1);
+  } finally {
+    resetAnnotationStore();
+    fake.restore();
+  }
+});
+
+test("a failed storage flush is retried without another draft mutation", () => {
+  const fake = fakeStorage(Infinity, 2);
+  resetAnnotationStore();
+  try {
+    addAnnotation("chat", "retry me", source);
+    flushAnnotationDrafts();
+    expect(fake.items.has(KEY)).toBe(false);
+
+    flushAnnotationDrafts();
+    expect(JSON.parse(fake.items.get(KEY) ?? "{}") as Stored).toEqual({
+      chat: [expect.objectContaining({ text: "retry me" })],
+    });
   } finally {
     resetAnnotationStore();
     fake.restore();
