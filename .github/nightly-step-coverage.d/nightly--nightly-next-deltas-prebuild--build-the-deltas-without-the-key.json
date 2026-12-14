@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas-prebuild",
+  "step": "Build the deltas without the key",
+  "nightly_only": "BinaryDelta from the nearest earlier DMGs without the Sparkle key, on the nightly-only pool; the signer job only signs them (RFD 0217; tests/test_nightly_next_one_job.py)"
+}
