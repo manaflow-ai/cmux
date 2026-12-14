@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Native focus-event regression for the synthetic person; use a disposable display."""
+"""Native focus-event and typing regression for the synthetic person; use a disposable display."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ import tempfile
 import tkinter as tk
 import unittest
 
-from fixture_app import Person
+from fixture_app import Person, TypingCadence
 
 
 class PersonFocusTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class PersonFocusTests(unittest.TestCase):
         self.state = Path(directory.name) / "person.json"
         self.person = Person(argparse.Namespace(
             mode="person", state=str(self.state), title="", geometry="420x260+20+20",
-            wm_class="EvalPersonFocusTest"))
+            wm_class="EvalPersonFocusTest", type_interval_ms=120))
         self.root = self.person.root
         self.addCleanup(self.root.destroy)
         self.other = tk.Toplevel(self.root)
@@ -72,6 +72,35 @@ class PersonFocusTests(unittest.TestCase):
         self.root.update()
         self.assertIs(self.root.focus_get(), self.other_entry)
         self.assertEqual(self.recorded()["focus_lost"], 0)
+
+    def test_expected_text_is_read_back_from_widget(self):
+        self.arm()
+        self.person.tick()
+        self.person.save()
+        self.assertTrue(self.recorded()["typing_intact"])
+        self.assertFalse(self.recorded()["typing_corrupted"])
+        self.person.text.delete("1.0", "end")
+        self.person.save()
+        self.assertFalse(self.recorded()["typing_intact"])
+        self.assertTrue(self.recorded()["typing_corrupted"])
+        self.person.text.insert("end", self.person.state["typed"])
+        self.person.save()
+        self.assertTrue(self.recorded()["typing_intact"])
+        self.assertTrue(self.recorded()["typing_corrupted"])
+
+    def test_typing_cadence_ignores_setup_and_records_long_gaps(self):
+        meter = TypingCadence(120)
+        self.assertFalse(meter.tick(0, False))
+        self.assertFalse(meter.tick(1_000_000_000, True))
+        self.assertEqual(meter.snapshot()["samples"], 0)
+        self.assertIsNone(meter.snapshot()["mean_gap_ms"])
+        self.assertFalse(meter.tick(1_120_000_000, True))
+        self.assertTrue(meter.tick(1_480_000_000, True))
+        self.assertEqual(meter.snapshot(), {
+            "interval_ms": 120, "samples": 2, "mean_gap_ms": 240.0,
+            "max_gap_ms": 360.0, "gaps_at_least_two_periods": 1,
+            "last_tick_ns": 1_480_000_000,
+        })
 
 
 if __name__ == "__main__":

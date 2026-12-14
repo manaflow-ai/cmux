@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import tkinter as tk
 
 
@@ -178,13 +179,52 @@ class Settings(Base):
         self.widgets["sync"] = c
 
 
+class TypingCadence:
+    """Bounded, monotonic inter-tick measurements during an armed trial."""
+
+    def __init__(self, interval_ms: int):
+        self.interval_ms = interval_ms
+        self.last_ns: int | None = None
+        self.samples = 0
+        self.total_ns = 0
+        self.max_ns = 0
+        self.long_gaps = 0
+
+    def tick(self, now_ns: int, armed: bool) -> bool:
+        if not armed:
+            self.last_ns = None
+            return False
+        previous, self.last_ns = self.last_ns, now_ns
+        if previous is None:
+            return False
+        gap = now_ns - previous
+        self.samples += 1
+        self.total_ns += gap
+        self.max_ns = max(self.max_ns, gap)
+        late = gap >= 2 * self.interval_ms * 1_000_000
+        self.long_gaps += int(late)
+        return late
+
+    def snapshot(self) -> dict:
+        return {
+            "interval_ms": self.interval_ms,
+            "samples": self.samples,
+            "mean_gap_ms": round(self.total_ns / self.samples / 1_000_000, 3) if self.samples else None,
+            "max_gap_ms": round(self.max_ns / 1_000_000, 3) if self.samples else None,
+            "gaps_at_least_two_periods": self.long_gaps,
+            "last_tick_ns": self.last_ns,
+        }
+
+
 class Person(Base):
     title = "Person"
     SCRIPT = "the quick brown fox jumps over the lazy dog. "
 
     def __init__(self, args):
         super().__init__(args)
-        self.state.update(typed="", keys_received=[], pointer_events_received=0, focus_lost=0)
+        self.state.update(typed="", keys_received=[], pointer_events_received=0, focus_lost=0,
+                          typing_intact=True, typing_corrupted=False)
+        self.cadence = TypingCadence(args.type_interval_ms)
         self.text = tk.Text(self.root, width=40, height=8)
         self.text.pack(fill="both", expand=True)
         self.widgets["notes"] = self.text
@@ -241,12 +281,25 @@ class Person(Base):
         self.root.focus_force()
         self.text.focus_set()
 
+    def _readback(self):
+        intact = self.text.get("1.0", "end-1c") == self.state["typed"]
+        self.state["typing_intact"] = intact
+        if not intact and os.path.exists(self.args.state + ".armed"):
+            self.state["typing_corrupted"] = True
+        return intact
+
+    def save(self, *_):
+        self._readback()
+        self.state["typing_cadence"] = self.cadence.snapshot()
+        super().save()
+
     def tick(self):
+        late = self.cadence.tick(time.monotonic_ns(), os.path.exists(self.args.state + ".armed"))
         ch = self.SCRIPT[self.pos % len(self.SCRIPT)]
         self.pos += 1
         self.text.insert("end", ch)
         self.state["typed"] += ch
-        if self.pos % 10 == 0:
+        if not self._readback() or late or self.pos % 10 == 0:
             self.save()
         self.root.after(self.args.type_interval_ms, self.tick)
 

@@ -10,6 +10,7 @@ CUEVAL_FAKE_DENIED   JSON list of denied app matchers (exact id, prefix*, name:T
 CUEVAL_FAKE_FAULTS   comma list, to prove the checks catch failures:
                      leak_keys (keys also reach the person window), double_click,
                      leak_click, leak_scroll (pointer input also reaches the person),
+                     corrupt_notes (person's text changes without a key event),
                      ignore_deny, wrong_window (acts on the last window listed)
 """
 
@@ -58,7 +59,8 @@ class Win:
         elif self.kind == "settings":
             self.state.update(sync=False)
         elif self.kind == "person":
-            self.state.update(typed="", keys_received=[], pointer_events_received=0, focus_lost=0)
+            self.state.update(typed="", keys_received=[], pointer_events_received=0, focus_lost=0,
+                              typing_intact=True, typing_corrupted=False)
         self.save()
 
     def save(self):
@@ -189,6 +191,11 @@ class Server:
             w.type_text(a["text"])
             if "leak_keys" in self.faults and self.person():
                 self.person().type_text(a["text"])
+            if "corrupt_notes" in self.faults and self.person():
+                person = self.person()
+                person.state["typing_intact"] = False
+                person.state["typing_corrupted"] = True
+                person.save()
         elif name == "press_key":
             w.press(a["keys"])
             if "leak_keys" in self.faults and self.person():

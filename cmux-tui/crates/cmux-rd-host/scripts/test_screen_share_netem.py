@@ -31,6 +31,22 @@ class ScreenShareNetemCliTests(unittest.TestCase):
     def _error(self, msg):
         raise ValueError(msg)
 
+    def test_input_latencies_keep_only_viewer_clock_durations(self):
+        report = {"g2g_ms": {"n": 2}, "sample_times": [
+            {"sent_ns": 10000000000000001, "decoded_ns": 10000000010000001, "capture_us": 0},
+            {"sent_ns": 3, "decoded_ns": 3},
+        ]}
+        self.assertEqual(netem.input_latencies_ms(report), [10.0, 0.0])
+
+    def test_input_latencies_require_complete_valid_samples(self):
+        for report in ({"g2g_ms": {"n": 1}},
+                       {"g2g_ms": {"n": 2}, "sample_times": [{"sent_ns": 1, "decoded_ns": 2}]},
+                       {"g2g_ms": {"n": 1}, "sample_times": [{"sent_ns": 2, "decoded_ns": 1}]},
+                       {"g2g_ms": {"n": 1}, "sample_times": [{"sent_ns": 1}]},
+                       {"g2g_ms": {"n": 1}, "sample_times": [None]}):
+            with self.subTest(report=report):
+                self.assertIsNone(netem.input_latencies_ms(report))
+
     def test_probe_runs_a_baseline_three_drops_and_a_switch_at_50ms_and_1pct(self):
         args = self._args(probe=True, rtt=0.0)
         rows = netem.plan(args, self._error)
@@ -366,6 +382,34 @@ class ScreenShareNetemSummaryTests(unittest.TestCase):
             ["baseline (RTT unknown, loss 0%)", "0/1", "0/1"],
             ["baseline", "0/1", "0/1"],
         ])
+
+
+    def test_summary_pools_individual_shown_samples(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "g2g_ms": {"n": 99, "p50": 10, "p95": 10},
+             "g2g_samples_ms": [10] * 99, "lost": 2},
+            {"row": "baseline", "g2g_ms": {"n": 1, "p50": 1000, "p95": 1000},
+             "g2g_samples_ms": [1000]},
+            {"row": "baseline", "ok": False},
+        ])
+        self.assertEqual(rows[0][4], "100/102")
+        self.assertEqual(rows[0][7], "10/10")
+
+    def test_summary_marks_legacy_or_incomplete_samples(self):
+        complete = {"row": "baseline", "g2g_ms": {"n": 2, "p50": 10, "p95": 20},
+                    "g2g_samples_ms": [10, 20]}
+        legacy = {"row": "baseline", "g2g_ms": {"n": 3, "p50": 50, "p95": 60}}
+        for extra in ({}, {"g2g_samples_ms": [50]}, {"g2g_samples_ms": [50, -1, 60]}):
+            with self.subTest(extra=extra):
+                rows = self.summary_rows([complete, {**legacy, **extra}])
+                self.assertEqual(rows[0][7], "30/60 (attempt aggregates)")
+
+    def test_summary_pooled_percentiles_match_viewer_rounding(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "g2g_ms": {"n": 2, "p50": 20, "p95": 20},
+             "g2g_samples_ms": [0, 20]},
+        ])
+        self.assertEqual(rows[0][7], "20/20")
 
 
 if __name__ == "__main__":

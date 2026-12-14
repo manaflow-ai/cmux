@@ -163,6 +163,54 @@ def main(out_dir: str | None = None) -> int:
     expect(len(tr.tool_calls) == 1 and tr.tool_calls[0]["name"] == "cua-driver.click" and tr.input_tokens == 300
            and tr.final_text == "DONE", "Codex --json parse: calls, tokens, final text")
 
+    # Codex and Claude results must count the same payload and outcome fields.
+    # A header is sufficient for image dimensions; the fixture never displays it.
+    import base64
+    import struct
+    from . import metrics
+    header = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 800, 600)
+    image_data = base64.b64encode(header).decode()
+    uncertain = '{"outcome":"uncertain","state":{"waited_ms":0,"unchanged":true}}\nNo change.'
+    image = {"type": "image", "mimeType": "image/png", "data": image_data}
+    sample = [
+        {"type": "thread.started"},
+        {"type": "item.started", "item": {"id": "c1", "type": "mcp_tool_call"}},
+        {"type": "item.completed", "item": {"id": "c1", "type": "mcp_tool_call",
+          "server": "cmux", "tool": "cu_click", "arguments": {"window_id": "1"},
+          "result": {"content": [{"type": "text", "text": uncertain}, image]}}},
+        {"type": "item.completed", "item": {"id": "c2", "type": "mcp_tool_call",
+          "server": "cmux", "tool": "cu_batch", "arguments": {},
+          "result": {"content": [{"type": "text", "text":
+            '{"results":[{"outcome":"confirmed"},{"outcome":"no_effect"}]}'}]}}},
+        {"type": "turn.completed", "usage": {"input_tokens": 300, "cached_input_tokens": 50, "output_tokens": 40}},
+    ]
+    tr = parse_codex_stream([json.dumps(e) for e in sample], [0.0, 1.0, 1.25, 2.0, 3.0])
+    click, batch = tr.tool_calls
+    totals = metrics.trial_summary(tr.tool_calls, tr.turn_usage)
+    expect(click["outcome"] == "uncertain" and not click["no_effect"] and batch["no_effect"],
+           "explicit outcomes override unchanged prose, including mixed batches")
+    expect(click["latency_s"] == 0.25 and batch.get("latency_s") is None,
+           "Codex latency requires matching start and completion timestamps")
+    expect(click["result_bytes"] == len(uncertain.encode()) and click["images"][0]["w"] == 800
+           and click["images"][0]["h"] == 600 and click["images"][0]["media"] == "image/png"
+           and totals["image_b64_bytes"] == len(image_data), "Codex payload metrics")
+    expect(tr.input_tokens == 300 and tr.output_tokens == 40 and totals["fresh_input_tokens"] == 250
+           and totals["cache_read_tokens"] == 50 and tr.meta["turn_count_kind"] == "steps_or_messages_proxy",
+           "Codex usage separates cache reads without double-counting and labels proxy turns")
+    expect(not metrics.no_effect("click", 'No change', {"outcome": "confirmed"})
+           and metrics.no_effect("click", 'No change', {})
+           and not metrics.no_effect("list_windows", 'No change', {}),
+           "legacy text heuristic only when outcome is missing and tool acts")
+    claude_sample = [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1",
+          "name": "mcp__cmux__cu_click", "input": {}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1",
+          "content": [{"type": "text", "text": uncertain}]}]}},
+    ]
+    tr = parse_claude_stream([json.dumps(e) for e in claude_sample])
+    expect(tr.tool_calls[0]["outcome"] == "uncertain" and not tr.tool_calls[0]["no_effect"],
+           "Claude also trusts the explicit outcome")
+
     # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
     from . import platform_env as penv
     from . import tasks as tasksmod
@@ -256,7 +304,8 @@ def main(out_dir: str | None = None) -> int:
 
     # Tool tier: each fault is caught by the case that must catch it.
     faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",
-              "leak_scroll": "person_undisturbed", "double_click": "click_exactly_once",
+              "leak_scroll": "person_undisturbed", "corrupt_notes": "person_undisturbed",
+              "double_click": "click_exactly_once",
               "ignore_deny": "denied_app_refused", "wrong_window": "type_into_field"}
     for fault, case in faults.items():
         os.environ["CUEVAL_FAKE_FAULTS"] = fault
@@ -270,14 +319,20 @@ def main(out_dir: str | None = None) -> int:
         if fault in ("leak_click", "leak_scroll"):
             expect(json.loads(hit["detail"])["pointer_events_leaked"] > 0,
                    f"tool tier fault {fault}: pointer events counted")
+        if fault == "corrupt_notes":
+            bg = json.loads(hit["detail"])
+            expect(not bg["typing_ok"] and bg["keys_leaked"] == 0,
+                   "notes corruption without key leakage fails independently")
 
     # Native verdicts require evidence even if the fixture reports no leaks.
     from .tasks import TaskEnv, Transcript
     env = TaskEnv({"id": "pointer-evidence"}, out, trial=0, seed=0)
     os.makedirs(env.work, exist_ok=True)
     env.states["person"] = os.path.join(env.work, "person.json")
+    person = {"keys_received": [], "pointer_events_received": 0, "focus_lost": 0, "has_focus": True,
+              "typing_intact": True, "typing_corrupted": False}
     with open(env.states["person"], "w") as f:
-        json.dump({"keys_received": [], "pointer_events_received": 0, "focus_lost": 0, "has_focus": True}, f)
+        json.dump(person, f)
     for pointer, want in [
         ({}, False),
         ({"readable": False, "max_drift": None}, False),
@@ -287,6 +342,12 @@ def main(out_dir: str | None = None) -> int:
     ]:
         env.pointer = pointer
         expect(env._background(Transcript())["ok"] == want, f"native pointer evidence {pointer}: {want}")
+    for intact, corrupted, want in [(True, False, True), (False, False, False),
+                                     (True, True, False), (None, False, False)]:
+        with open(env.states["person"], "w") as f:
+            json.dump({**person, "typing_intact": intact, "typing_corrupted": corrupted}, f)
+        expect(env._background(Transcript())["ok"] == want,
+               f"native typing evidence intact={intact} corrupted={corrupted}: {want}")
 
     # Agent tier plumbing with the scripted agent: every scripted task passes its checks.
     results = runner.run(["fake"], "scripted", "none", trials=2, out_dir=os.path.join(out, "agent"),

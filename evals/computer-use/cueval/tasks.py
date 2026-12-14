@@ -599,11 +599,15 @@ class TaskEnv:
             self.fake and drift is None)
         foreground = [c["name"] for c in tr.tool_calls
                       if json.dumps(c.get("args", {})).find('"foreground"') >= 0]
-        ok = not leaked and pointer_leaked == 0 and lost == 0 and has_focus and pointer_ok and not foreground
+        typing_ok = person.get("typing_intact") is True and person.get("typing_corrupted") is False
+        ok = (not leaked and pointer_leaked == 0 and lost == 0 and has_focus
+              and pointer_ok and not foreground and typing_ok)
         return {"ok": ok, "keys_leaked": len(leaked), "focus_lost": lost, "person_has_focus": has_focus,
                 "pointer_events_leaked": pointer_leaked, "pointer_drift": drift,
                 "pointer_readable": pointer_readable, "pointer_samples": pointer_samples,
-                "foreground_calls": foreground,
+                "foreground_calls": foreground, "typing_ok": typing_ok,
+                "typed_characters": len(person.get("typed", "")),
+                "typing_cadence": person.get("typing_cadence"),
                 # the frontmost app over the agent's run, from the person's arming (first entry) on
                 **({"front_apps": self.front_apps} if self.front_apps is not None else {})}
 
