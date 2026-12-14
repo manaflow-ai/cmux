@@ -82,10 +82,28 @@ struct TabHoverCardLines: Equatable {
     /// `text` on one line (its runs of whitespace and line breaks as single spaces) and cut to `maxLatest`
     /// characters, nil when nothing is left. A long prompt is a few lines on the card, never a page of text.
     static func oneLine(_ text: String) -> String? {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return nil }
-        let line = words.joined(separator: " ")
-        return line.count <= maxLatest ? line : String(line.prefix(maxLatest - 1)) + "…"
+        var line = ""
+        var pendingSpace = false
+        var count = 0
+        for character in text {
+            if character.isWhitespace {
+                pendingSpace = !line.isEmpty
+                continue
+            }
+            if pendingSpace {
+                line.append(" ")
+                count += 1
+                pendingSpace = false
+            }
+            line.append(character)
+            count += 1
+            if count > maxLatest {
+                // Joining words can join grapheme clusters too. Check the actual result before cutting.
+                count = line.count
+                if count > maxLatest { return String(line.prefix(maxLatest - 1)) + "…" }
+            }
+        }
+        return line.isEmpty ? nil : line
     }
 
     /// The most of a chat's latest words the card keeps (two lines at the card's widest hold far fewer).
