@@ -5,7 +5,8 @@
 // lists a fixed fallback menu; once acpmux has Claude Code's own list (`topModels`), that list is
 // the menu in both places.
 import { expect, test } from "bun:test";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/bundledModelCatalog";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 
 // Claude Code's `list_models`, as acpmux cached it on this Mac.

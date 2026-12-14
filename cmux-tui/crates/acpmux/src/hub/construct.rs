@@ -132,6 +132,8 @@ impl Hub {
             #[cfg(test)]
             closed_summary_builds: AtomicU64::new(0),
             #[cfg(test)]
+            cloud_vm_for_test: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             closed_summary_parses: AtomicU64::new(0),
             #[cfg(test)]
             live_row_renders: AtomicU64::new(0),
@@ -213,7 +215,7 @@ impl Hub {
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
-            probed_binaries: StdMutex::new(HashMap::new()),
+            probe_stamps: Default::default(),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,

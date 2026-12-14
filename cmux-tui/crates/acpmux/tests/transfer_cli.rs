@@ -437,6 +437,8 @@ mod session_move_history;
 mod session_move_live;
 #[path = "transfer_cli/session_move_manifest_e2e.rs"]
 mod session_move_manifest_e2e;
+#[path = "transfer_cli/session_move_own_login.rs"]
+mod session_move_own_login;
 #[path = "transfer_cli/session_move_reachable.rs"]
 mod session_move_reachable;
 #[path = "transfer_cli/session_move_return_send.rs"]

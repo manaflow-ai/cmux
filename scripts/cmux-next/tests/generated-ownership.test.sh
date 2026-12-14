@@ -177,6 +177,7 @@ rows=(
   "5|cmux-tui/Cargo.lock|1|0|none"                                # a lock: apply refuses lockfiles by design
   "5b|cmux-tui/crates/acpmux/spec/acpmux-protocol.json|1|0|none"
   "5b|cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json|1|0|none"
+  "5b'|cmux-tui/spec/wire/acpmux.json|1|0|none"                  # the wire manifests (RFD 0048), beside the IR
   "5b1|cmux-tui/spec/fixtures/cli-action-requests.json|1|0|none"   # the CLI request fixture: a test writer, not a generator; apply refuses it, the base autofix lands it
   "5b2|cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json|0|0|none" # phone API contract: lands through the push's phoneapi area; the land does not remake it
   "5b2|cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json|0|0|none"
@@ -202,6 +203,8 @@ remade_src="$(sed -n '/^  remade() {/,/^  }$/p' "$scripts/base-autofix-land.sh")
 [[ -n "$output_areas_src" ]] || gap "cannot read output_areas() from base-autofix-push.sh"
 [[ -n "$remade_src" ]] || gap "cannot read remade() from base-autofix-land.sh"
 snapshot="$(sed -n 's/^snapshot=//p' "$scripts/base-autofix-push.sh")"
+# output_areas() reads it too (the awaiting-repin markers' folder); unset, `set -u` ended the test before its checks.
+repin_markers="$(sed -n 's/^repin_markers=//p' "$scripts/base-autofix-push.sh")"
 eval "$output_areas_src"
 eval "$remade_src"
 actions_current=1 settings_current=1
