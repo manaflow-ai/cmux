@@ -176,12 +176,17 @@ import Testing
         let line = WorkLine<Int>()
         let listed = DeadlineFlag()
         listed.ready = true
+        // The earlier work hides the target only after the line has first read it. Main-actor tasks start in the
+        // order they were made, so the earlier one ran first and hid it before the line looked: the wait then never
+        // reached its hidden-at-its-turn loop and targetsHiddenAtTheirTurn stayed 0 (red at feat-cmux-next 21fdf690).
+        let asked = DeadlineFlag()
         let earlier = Task { @MainActor in
+            while !asked.ready { await Task.yield() }
             listed.ready = false
             return 0
         }
         let lineTask = Task { @MainActor in
-            await line.waitForTarget(after: earlier, listed: { listed.ready }, mayReturn: { true },
+            await line.waitForTarget(after: earlier, listed: { asked.ready = true; return listed.ready }, mayReturn: { true },
                                      limit: .seconds(600), owner: "test.workline.cancelled")
         }
         await Self.untilObserved { line.targetsHiddenAtTheirTurn > 0 }
