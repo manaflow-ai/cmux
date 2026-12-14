@@ -3,6 +3,7 @@ import type { Translate } from "./i18n";
 import { withoutSkillDollars, type SkillCatalog } from "./slashCommands";
 import { answerPreview } from "./conversation/nextStepAsk";
 import { parseAnnotatedPrompt, withoutAnnotationsBlock } from "./annotations/annotationModel";
+import { annotationChipLabel } from "./annotations/annotationChipLayout";
 import { withoutAttachedFileNotes } from "./attachments";
 
 export type QueuedEntry = AcpmuxSnapshot["queue"][number];
@@ -21,8 +22,8 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
       ? `${withoutSkillDollars(answered.answer, skills)}\n${answered.question}`
       : withoutSkillDollars(prompt, skills);
     if (!annotated?.annotations.length) return words;
-    const count = annotated.annotations.length;
-    const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
+    // The composer chip's own words ("Annotation 3", "Annotations 2–4"): cmux#81446 retired the count keys.
+    const label = annotationChipLabel(t, annotated.annotations);
     return words.trim() ? `${label}\n${words}` : label;
   }
   return [`${t("composer.queuedSubagentRetry")} ${retry.name ?? retry.agentId ?? ""}`.trim(), retry.error]
