@@ -86,7 +86,7 @@ fn kiro_v3_global_hooks_install_preserve_foreign_and_enforce_ownership() {
                     "timeout": 5,
                     "enabled": true,
                 },
-                user_hook.clone(),
+                user_hook,
             ]
         }))
         .unwrap(),

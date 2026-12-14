@@ -136,7 +136,7 @@ fn a_fresh_probe_after_exhaustion_reads_checking_with_the_full_budget() {
     let mut state = ProbeState::default();
     while !matches!(fail(&mut state), AfterFailure::Stands { .. }) {}
     assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
-    assert!(state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh), "announced");
+    assert!(state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0, "announced");
     assert_eq!(state.view("codex"), (None, false, true), "Checking until its result");
     assert_eq!(state.attempts("codex", ProbeKind::Acp), 0);
     let token = match state.failed("codex", ProbeKind::Acp, "timed out") {
@@ -145,7 +145,7 @@ fn a_fresh_probe_after_exhaustion_reads_checking_with_the_full_budget() {
     };
     assert!(!state.ended("codex", ProbeKind::Acp), "its retry keeps it Checking");
     assert!(state.fire("codex", ProbeKind::Acp, token));
-    assert!(!state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)));
+    assert!(!state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0);
     assert_eq!(state.attempts("codex", ProbeKind::Acp), 1, "its own retry keeps the episode");
     assert!(matches!(
         state.failed("codex", ProbeKind::Acp, "timed out"),
@@ -154,7 +154,7 @@ fn a_fresh_probe_after_exhaustion_reads_checking_with_the_full_budget() {
     state.ended("codex", ProbeKind::Acp);
     // The last retry runs, fails, and exhausts: Checking until that run ends.
     state.fire_pending("codex", ProbeKind::Acp);
-    state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh);
+    assert!(state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0);
     assert!(
         matches!(
             state.failed("codex", ProbeKind::Acp, "timed out"),
@@ -165,7 +165,7 @@ fn a_fresh_probe_after_exhaustion_reads_checking_with_the_full_budget() {
     assert!(!state.ended("codex", ProbeKind::Acp));
     // A confirmed refusal stays Unavailable through a fresh probe.
     state.refused("codex", "Authentication required");
-    assert!(!state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh));
+    assert!(!state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0);
     assert_eq!(state.view("codex"), (Some("Authentication required".into()), true, false));
 }
 
@@ -194,12 +194,12 @@ fn an_exhausting_run_reads_checking_until_it_ends() {
     state.failed("codex", ProbeKind::Acp, "timed out");
     state.fire_pending("codex", ProbeKind::Acp);
     let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
-    state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token));
+    assert!(!state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0);
     retry(&mut state);
     state.ended("codex", ProbeKind::Acp);
     let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
     assert!(state.fire("codex", ProbeKind::Acp, token));
-    state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token));
+    assert!(!state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)).0);
     assert_eq!(
         state.failed("codex", ProbeKind::Acp, "timed out"),
         AfterFailure::Stands { changed: false }
@@ -254,7 +254,7 @@ fn a_probe_refused_for_a_sign_in_stands_at_once_and_never_reads_checking() {
         state.ended(harness, ProbeKind::Acp);
         assert!(state.reprobe_soon().contains_key(harness), "{harness}: a read probes it again");
         // A picker open's re-probe runs: the sign-in still shows meanwhile.
-        state.started(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
+        state.started_with_generation(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
         assert_eq!(state.view(harness), (Some(reason.into()), true, false), "{harness}");
         // It answers once the person signed in.
         assert!(state.answered(harness, Some(ProbeKind::Acp)));

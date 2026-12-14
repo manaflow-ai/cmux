@@ -138,7 +138,7 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
   const { usePickerCatalog, resetModelCatalogForTests } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   resetModelCatalogForTests();
 
@@ -290,18 +290,28 @@ test("opening the picker re-reads a fresh incomplete Grok catalog without forcin
   const row = { id: "grok", name: "Grok", models: [{ id: "default" }] };
   queryClient.setQueryData(harnessCatalogKey(2), [row]);
   let reads = 0;
-  const client = { harnesses: async () => {
-    reads++;
-    return [{ ...row, models: [{ id: "grok-4.7" }] }];
-  } };
+  const client = {
+    harnesses: async () => {
+      reads++;
+      return [{ ...row, models: [{ id: "grok-4.7" }] }];
+    },
+  };
   function Pane() {
     const rows = useHarnessCatalog({ id: 2, client }, []);
     useRefreshOnPickerOpen(true);
     return <span>{rows[0]?.models[0]?.id}</span>;
   }
   root = createRoot(host);
-  await act(async () => root!.render(<QueryClientProvider client={queryClient}><Pane /></QueryClientProvider>));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    ),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
   expect(host.textContent).toBe("grok-4.7");
   expect(reads).toBe(1);
 });

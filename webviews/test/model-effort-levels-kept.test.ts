@@ -4,7 +4,8 @@
 // offers `none`, `thinking` and the agent's `default`). The picker kept only a fixed list, so Pi's `off`
 // could never be picked and MiniMax M3 was left with one level and no reasoning toggle at all.
 import { expect, test } from "bun:test";
-import { buildPickerCatalog, BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/modelCatalogData";
+import { buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/bundledModelCatalog";
 import { reasoningChoices } from "../src/agent-session/acpmux/composerPickerModel";
 import { permissionModes } from "../src/agent-session/acpmux/permissionModes";
 

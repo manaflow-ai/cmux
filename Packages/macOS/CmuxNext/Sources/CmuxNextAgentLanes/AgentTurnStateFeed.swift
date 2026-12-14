@@ -322,7 +322,7 @@ public final class AgentTurnStateFeed {
         turns.replaceStartedBy(page.startedBy, source: source, keeping: keeping, only: only)
         storeWhole = true
         if let only {
-            for id in only where lanes.lanes[id] != page.lanes[id] { lanes.set(id, page.lanes[id]) }
+            for id in only { lanes.setIfChanged(id, page.lanes[id]) }
             return
         }
         // A session's lane is one per id, whichever row pushed it last: a push of this Mac's
@@ -412,7 +412,7 @@ public final class AgentTurnStateFeed {
             // A purge that leaves the record blank drops it.
             if let peerRow, peerRow.row == nil { turns.removePeerRow(peerRow.name, session: session) }
             turns.setStartedBy(startedBy, session: session, source: source)
-            if lanes.lanes[session] != lane { lanes.set(session, lane) }
+            lanes.setIfChanged(session, lane)
             if deleted { turns.sessionEnded(session) } // the chat is gone: its record goes too
             if deleted, !isMirror { Self.purged?(session) }
             if let peer, !isMirror { peerSessionChanged?(peer.name, peer.stale) }

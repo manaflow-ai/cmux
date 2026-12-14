@@ -16,9 +16,8 @@ import { importWithDom } from "./support/importWithDom";
 
 const { HarnessesScreen } = await importWithDom(() => import("../src/agent-session/acpmux/harnesses/HarnessesScreen"));
 const { INSTALL_COMMANDS } = await importWithDom(() => import("../src/agent-session/acpmux/harnesses/harnessRows"));
-const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await importWithDom(
-  () => import("../src/agent-session/acpmux/modelCatalogData"),
-);
+const { buildPickerCatalog } = await importWithDom(() => import("../src/agent-session/acpmux/modelCatalogData"));
+const { BUNDLED_MODEL_CATALOG } = await importWithDom(() => import("../src/agent-session/acpmux/bundledModelCatalog"));
 const { NewTabScreen } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/NewTabScreen"));
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
