@@ -6,7 +6,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { choicesNaming, forgetInsideTurn, resetTranscriptDisclosure, useRowDisclosure } from "./transcriptDisclosureModel";
+import {
+  choicesNaming,
+  forgetInsideTurn,
+  resetTranscriptDisclosure,
+  useRowDisclosure,
+} from "./transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const STORAGE_KEY = "cmux.acpmux.transcriptDisclosure";
@@ -148,4 +153,24 @@ test("evicting a stored view also invalidates its chat's naming index", async ()
   expect(choicesNaming("new-39", ["new-39/c"])).toBe("row:new-39/c=1");
   await act(async () => resetTranscriptDisclosure("new-39"));
   expect(choicesNaming("new-39", ["new-39/c"])).toBe("");
+});
+
+test("cached naming indexes are bounded even when chats have no choices", async () => {
+  await mount({ kept: ["c"] });
+  await act(async () => setters.get("kept/c")!(true));
+  expect(choicesNaming("kept", ["kept/c"])).toBe("row:kept/c=1");
+  for (let i = 0; i < 40; i += 1) expect(choicesNaming(`empty-${i}`, ["c"])).toBe("");
+  let builds = 0;
+  const set = Map.prototype.set;
+  Map.prototype.set = function (this: Map<unknown, unknown>, key: unknown, value: unknown) {
+    if (key === "kept/c" && value === "row:kept/c=1") builds += 1;
+    return set.call(this, key, value);
+  };
+  try {
+    expect(choicesNaming("kept", ["kept/c"])).toBe("row:kept/c=1");
+    expect(choicesNaming("kept", ["kept/c"])).toBe("row:kept/c=1");
+    expect(builds).toBe(1);
+  } finally {
+    Map.prototype.set = set;
+  }
 });
