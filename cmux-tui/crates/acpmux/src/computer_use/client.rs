@@ -557,6 +557,7 @@ pub struct Caller<D: Daemon> {
     /// authenticated peer (`server/computer_use_relay.rs`); never from a
     /// request. None: the worker treats the call as local.
     origin: Option<Value>,
+    scope: Option<wire::TargetScope>,
     budget: Duration,
     sleep: fn(Duration),
     endpoint: Mutex<Option<Endpoint>>,
@@ -591,6 +592,7 @@ impl<D: Daemon> Caller<D> {
             session,
             label: Mutex::new(label),
             origin: None,
+            scope: None,
             budget: RETRY_BUDGET,
             sleep: std::thread::sleep,
             endpoint: Mutex::new(None),
@@ -704,6 +706,11 @@ impl<D: Daemon> Caller<D> {
         self
     }
 
+    pub fn with_scope(mut self, scope: Option<wire::TargetScope>) -> Self {
+        self.scope = scope;
+        self
+    }
+
     /// What the person sees as the caller (the agent's MCP `clientInfo`).
     pub fn set_label(&self, label: &str) {
         let label: String = label.chars().filter(|c| !c.is_control()).take(80).collect();
@@ -742,6 +749,18 @@ impl<D: Daemon> Caller<D> {
             .and_then(|a| a.remove("machine"))
             .and_then(|m| m.as_str().map(str::trim).map(str::to_owned))
             .filter(|m| !m.is_empty());
+        let scope = match arguments.as_object_mut().and_then(|a| a.remove("scope")) {
+            None => None,
+            Some(scope) => match serde_json::from_value::<wire::TargetScope>(scope) {
+                Ok(scope) => Some(scope),
+                Err(_) => {
+                    return Outcome::Failed {
+                        code: "invalid_arguments".into(),
+                        message: "scope must contain app_id and window_id".into(),
+                    };
+                }
+            },
+        };
         if self.origin.is_some() && (machine.is_some() || name == "list_machines") {
             // A call another machine sent runs here, never one hop further.
             return Outcome::Failed {
@@ -753,7 +772,7 @@ impl<D: Daemon> Caller<D> {
             return self.list_machines();
         }
         if let Some(machine) = machine {
-            return self.remote(&machine, name, &arguments, call_id);
+            return self.remote(&machine, name, &arguments, call_id, scope);
         }
         let request = CallRequest {
             id: self.id(),
@@ -764,6 +783,7 @@ impl<D: Daemon> Caller<D> {
             label: self.label(),
             call_id: Some(call_id.to_owned()),
             tag: self.cursor_tag(),
+            scope: self.scope.clone(),
         };
         let mut request = serde_json::to_value(&request).unwrap_or(Value::Null);
         if let (Some(origin), Some(map)) = (&self.origin, request.as_object_mut()) {
@@ -827,7 +847,15 @@ impl<D: Daemon> Caller<D> {
     }
 
     fn send(&self, request: &Value) -> Result<Value, Outcome> {
-        let deadline = Instant::now() + self.budget;
+        self.send_with_clock(request, Instant::now)
+    }
+
+    fn send_with_clock(
+        &self,
+        request: &Value,
+        clock: impl Fn() -> Instant,
+    ) -> Result<Value, Outcome> {
+        let deadline = clock() + self.budget;
         let mut backoff = FIRST_BACKOFF;
         let mut last = String::new();
         // `status` reports a daemon that is not running at once; a call gives it a short grace.
@@ -840,27 +868,32 @@ impl<D: Daemon> Caller<D> {
             let endpoint = match cached {
                 Some(endpoint) => Some(endpoint),
                 None => match self.daemon.endpoint() {
-                    Ok(data) => match EndpointState::parse(&data) {
-                        EndpointState::Ready(endpoint) => {
-                            if let Ok(mut slot) = self.endpoint.lock() {
-                                *slot = Some(endpoint.clone());
+                    Ok(data) => {
+                        // The daemon answered. Any later socket absence begins a
+                        // new grace period, even while its worker is starting.
+                        missing_since = None;
+                        match EndpointState::parse(&data) {
+                            EndpointState::Ready(endpoint) => {
+                                if let Ok(mut slot) = self.endpoint.lock() {
+                                    *slot = Some(endpoint.clone());
+                                }
+                                Some(endpoint)
                             }
-                            Some(endpoint)
+                            EndpointState::Off(reason) => return Err(Outcome::Off(reason)),
+                            EndpointState::Starting(reason) => {
+                                last = if reason.is_empty() {
+                                    "the worker is starting".into()
+                                } else {
+                                    reason
+                                };
+                                None
+                            }
+                            EndpointState::Unavailable(reason) => {
+                                last = reason;
+                                None
+                            }
                         }
-                        EndpointState::Off(reason) => return Err(Outcome::Off(reason)),
-                        EndpointState::Starting(reason) => {
-                            last = if reason.is_empty() {
-                                "the worker is starting".into()
-                            } else {
-                                reason
-                            };
-                            None
-                        }
-                        EndpointState::Unavailable(reason) => {
-                            last = reason;
-                            None
-                        }
-                    },
+                    }
                     Err(DaemonError::Refused { code, message }) => {
                         // A daemon without the command never gets it by waiting. An older
                         // daemon an update left running was already swapped for the
@@ -875,8 +908,9 @@ impl<D: Daemon> Caller<D> {
                     Err(e) => {
                         last = e.to_string();
                         if let Some(why) = self.daemon.not_running() {
-                            let since = *missing_since.get_or_insert_with(Instant::now);
-                            if since.elapsed() >= grace {
+                            let now = clock();
+                            let since = *missing_since.get_or_insert(now);
+                            if now.saturating_duration_since(since) >= grace {
                                 return Err(Outcome::Failed {
                                     code: DAEMON_NOT_RUNNING.into(),
                                     message: why,
@@ -904,7 +938,7 @@ impl<D: Daemon> Caller<D> {
                     }
                 }
             }
-            let now = Instant::now();
+            let now = clock();
             if now >= deadline {
                 return Err(Outcome::Failed {
                     code: "computer_use_unavailable".into(),
@@ -951,7 +985,14 @@ impl<D: Daemon> Caller<D> {
     /// One call on `machine`: the local daemon forwards it over the
     /// person's authenticated machine link; the remote daemon sets the
     /// origin from that link. A lost link retries the same call id.
-    fn remote(&self, machine: &str, name: &str, arguments: &Value, call_id: &str) -> Outcome {
+    fn remote(
+        &self,
+        machine: &str,
+        name: &str,
+        arguments: &Value,
+        call_id: &str,
+        scope: Option<wire::TargetScope>,
+    ) -> Outcome {
         let deadline = Instant::now() + self.budget;
         let mut backoff = FIRST_BACKOFF;
         let params = json!({
@@ -962,6 +1003,7 @@ impl<D: Daemon> Caller<D> {
             "label": self.label(),
             "call_id": call_id,
             "tag": self.cursor_tag(),
+            "scope": scope,
         });
         loop {
             match self.daemon.remote_call(params.clone()) {

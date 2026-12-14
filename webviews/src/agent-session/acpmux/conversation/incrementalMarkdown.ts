@@ -54,6 +54,7 @@ export class IncrementalMarkdown {
   /// so a caller can keep what it drew from it (Markdown's closed blocks).
   private closed: readonly KeyedBlock[] = [];
   private closedEnd = 0;
+  private closedPrefix = "";
   private tail: KeyedBlock[] = [];
   /// Counts the times the closed blocks were dropped or replaced by another text's: within one
   /// generation the closed text only grows, so a scan of it (replyScan.ts) only adds to what it read.
@@ -114,6 +115,7 @@ export class IncrementalMarkdown {
         this.generation += 1;
         this.closed = known.closed;
         this.closedEnd = known.closedEnd;
+        this.closedPrefix = known.closedEnd > 0 ? source.slice(0, known.closedEnd) : "";
         this.tail = known.tail;
         this.closedFences = known.closedFences;
         this.fenceOpen = known.fenceOpen;
@@ -121,7 +123,7 @@ export class IncrementalMarkdown {
       }
     }
     this.streaming = streaming;
-    if (messageAt !== this.messageAt || !source.startsWith(this.source.slice(0, this.closedEnd))) this.reset();
+    if (messageAt !== this.messageAt || (this.closedEnd > 0 && !source.startsWith(this.closedPrefix))) this.reset();
     this.messageAt = messageAt;
     this.source = source;
     this.lastParsedLength = 0;
@@ -131,6 +133,7 @@ export class IncrementalMarkdown {
       this.closed = [...this.closed, ...this.parse(closing, this.closed.length)];
       this.closedFences += fenceLines(closing);
       this.closedEnd = boundary;
+      this.closedPrefix = source.slice(0, boundary);
     }
     const rest = source.slice(this.closedEnd);
     // A boundary starts a line with a non-space character, so no fence line spans it and the
@@ -164,6 +167,7 @@ export class IncrementalMarkdown {
     this.messageAt = undefined;
     this.closed = [];
     this.closedEnd = 0;
+    this.closedPrefix = "";
     this.tail = [];
     this.closedFences = 0;
   }
@@ -173,7 +177,8 @@ export class IncrementalMarkdown {
     return parseMarkdown(text, { messageAt: this.messageAt }).map((block, index) => {
       const key = String(first + index);
       // A tail block that closes now keeps the object it had, so it does not render again.
-      const open = this.tail.find((entry) => entry.key === key);
+      const atIndex = this.tail[index];
+      const open = atIndex?.key === key ? atIndex : this.tail.find((entry) => entry.key === key);
       return open && sameBlock(open.block, block) ? open : { key, block };
     });
   }
@@ -216,7 +221,74 @@ export function fenceLines(text: string): number {
   return text.match(FENCE_LINES)?.length ?? 0;
 }
 
-/// Whether two parsed blocks draw the same (blocks are plain data).
+function sameBlocks(a: readonly MdBlock[], b: readonly MdBlock[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!sameBlock(a[i]!, b[i]!)) return false;
+  }
+  return true;
+}
+
+function sameStringArray(a: readonly (string | null)[], b: readonly (string | null)[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/// Whether two parsed blocks draw the same without JSON serialization allocations.
 function sameBlock(a: MdBlock, b: MdBlock): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+  if (a === b) return true;
+  if (a.type !== b.type) return false;
+  switch (a.type) {
+    case "heading":
+      return b.type === "heading" && a.level === b.level && a.text === b.text;
+    case "paragraph":
+      return b.type === "paragraph" && a.text === b.text;
+    case "hr":
+      return true;
+    case "blockquote":
+      return b.type === "blockquote" && sameBlocks(a.children, b.children);
+    case "list": {
+      if (b.type !== "list" || a.ordered !== b.ordered || a.start !== b.start || a.items.length !== b.items.length) {
+        return false;
+      }
+      for (let i = 0; i < a.items.length; i += 1) {
+        const ai = a.items[i]!;
+        const bi = b.items[i]!;
+        if (
+          ai.text !== bi.text ||
+          ai.task !== bi.task ||
+          ai.checked !== bi.checked ||
+          !sameBlocks(ai.children, bi.children)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case "table": {
+      if (
+        b.type !== "table" ||
+        a.rows.length !== b.rows.length ||
+        !sameStringArray(a.align, b.align) ||
+        !sameStringArray(a.header, b.header)
+      ) {
+        return false;
+      }
+      for (let i = 0; i < a.rows.length; i += 1) {
+        if (!sameStringArray(a.rows[i]!, b.rows[i]!)) return false;
+      }
+      return true;
+    }
+    case "code":
+      return b.type === "code" && a.lang === b.lang && a.open === b.open && a.code === b.code;
+    case "math":
+      return b.type === "math" && a.tex === b.tex;
+    case "footnote":
+      return b.type === "footnote" && a.id === b.id && a.text === b.text;
+  }
 }

@@ -17,6 +17,12 @@ struct AgentPageMediaResourceTests {
         return (folder, file, data)
     }
 
+    /// Blocks the calling thread (the main actor, in these tests) until `done` signals: a
+    /// synchronous wait an async test body may not make itself.
+    private nonisolated static func blockingWait(_ done: DispatchSemaphore, seconds: Double) -> Bool {
+        done.wait(timeout: .now() + seconds) == .success
+    }
+
     private static func handler(root: URL) -> PageSchemeHandler {
         let handler = PageSchemeHandler(page: .agent, root: root, dynamicSource: AgentPageMediaResource.shared, devServer: nil)
         handler.liveOverride = { WebDevOverride() }
@@ -93,5 +99,72 @@ struct AgentPageMediaResourceTests {
         let unknownURL = try #require(URL(string: "cmux-page://cmux.agent/__media/ffffffffffffffffffffffffffffffff.mov"))
         let unknown = try #require(PageSchemeHandler.dynamicRequest(for: unknownURL, page: .agent))
         #expect(await PageSchemeHandler.rangedResponse(to: unknown, range: "bytes=0-", source: AgentPageMediaResource.shared).status == 404)
+    }
+
+    /// A video's ranges are read and answered off the main actor (each range used to wait on
+    /// main-thread turns, and a busy main thread held a local video's first frame for seconds):
+    /// the read finishes while the main thread is blocked, in ranges, never the whole file.
+    @Test func aGrantedVideoIsReadOffTheMainActorInRanges() async throws {
+        let (folder, file, data) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(file), on: AgentPaneMediaGrants.pageOrigin)))
+        let request = try #require(PageSchemeHandler.dynamicRequest(for: url, page: .agent))
+        let read = try #require(PageSchemeHandler.detachedResponse(to: request, range: "bytes=10-19", source: AgentPageResources(session: { nil }, allowed: { false })))
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var answer: PageChromiumResponse?
+        Task.detached { answer = await read(); done.signal() }
+        // The main actor stays blocked here: a read that needed it never finishes.
+        #expect(Self.blockingWait(done, seconds: 10), "the range waited on the main actor")
+        #expect(answer?.status == 206)
+        #expect(answer?.body == data.subdata(in: 10 ..< 20))
+        #expect(answer?.rangeHeaders["Content-Range"] == "bytes 10-19/100")
+
+        // An open range of a big file answers one chunk, never the whole file read first.
+        let big = folder.appendingPathComponent("big.mov")
+        #expect(FileManager.default.createFile(atPath: big.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(AgentPaneSchemeHandler.mediaChunk * 3))
+        try handle.close()
+        let bigURL = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(big), on: AgentPaneMediaGrants.pageOrigin)))
+        let bigRequest = try #require(PageSchemeHandler.dynamicRequest(for: bigURL, page: .agent))
+        let open = try #require(PageSchemeHandler.detachedResponse(to: bigRequest, range: "bytes=0-", source: AgentPageResources(session: { nil }, allowed: { false })))
+        let first = await open()
+        #expect(first.status == 206)
+        #expect(first.body.count == AgentPaneSchemeHandler.mediaChunk)
+        #expect(first.rangeHeaders["Content-Range"] == "bytes 0-\(AgentPaneSchemeHandler.mediaChunk - 1)/\(AgentPaneSchemeHandler.mediaChunk * 3)")
+    }
+
+    /// A reference movie (or anything with no self-contained tracks) is refused before any URL
+    /// exists, by the same track check the pane always ran: no grant, and the snapshot is removed,
+    /// so the page gets `mediaRefused`, never a URL that 404s later.
+    @Test func aRefusedSnapshotGetsNoURLAndIsRemoved() async throws {
+        let (folder, file, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Bytes that are no movie fail the real check, as a reference movie does.
+        #expect(await AgentPaneMediaGrants.shared.grant(snapshot: file, wanted: { true }) == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+
+        let (refFolder, refFile, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: refFolder) }
+        #expect(await AgentPaneMediaGrants.shared.grant(snapshot: refFile, wanted: { true }, selfContained: { _ in false }) == nil)
+        #expect(!FileManager.default.fileExists(atPath: refFolder.path))
+
+        let (okFolder, okFile, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: okFolder) }
+        let src = try #require(await AgentPaneMediaGrants.shared.grant(snapshot: okFile, wanted: { true }, selfContained: { _ in true }))
+        let url = try #require(URL(string: src))
+        #expect(AgentPaneMediaGrants.shared.file(for: url) == okFile)
+    }
+
+    /// A chat that moves while its snapshot is checked gets no grant, and the snapshot is still
+    /// removed: the removal belongs to the snapshot, not to where the chat is now.
+    @Test func aSnapshotOfAChatThatMovedIsRemoved() async throws {
+        let (folder, file, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        nonisolated(unsafe) var moved = false
+        let granted = await AgentPaneMediaGrants.shared.grant(
+            snapshot: file, wanted: { !moved }, selfContained: { _ in moved = true; return true })
+        #expect(granted == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 }

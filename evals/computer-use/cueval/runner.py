@@ -112,8 +112,9 @@ def parse_claude_stream(lines: list[str], times: list[float] | None = None) -> T
                     call["images"] = images
                     call["is_error"] = bool(block.get("is_error"))
                     call["not_offered"] = "No such tool available" in body
-                    call["no_effect"] = bool(metrics.NO_EFFECT_RE.search(body))
-                    call.update(metrics.result_fields(body))
+                    fields = metrics.result_fields(body)
+                    call.update(fields)
+                    call["no_effect"] = metrics.no_effect(call["name"], body, fields)
                     if t is not None and call.get("t_use") is not None:
                         call["latency_s"] = round(t - call["t_use"], 3)
                     if t is not None:
@@ -170,32 +171,61 @@ def _claude_done(line: str) -> bool:
 def parse_codex_stream(lines: list[str], times: list[float] | None = None) -> Transcript:
     tr = Transcript()
     tr.input_tokens = tr.output_tokens = 0
-    for line in lines:
+    starts: dict[str, float] = {}
+    # Codex exec exposes a task-level turn, not individual model inference
+    # turns. Keep the historical steps/messages proxy, but mark its provenance.
+    tr.meta["turn_count_kind"] = "steps_or_messages_proxy"
+    tr.meta["turn_usage_kind"] = "codex_turn_completed_aggregate"
+    for i, line in enumerate(lines):
+        t = times[i] if times and i < len(times) else None
         try:
             ev = json.loads(line)
         except ValueError:
             continue
         kind = ev.get("type")
         item = ev.get("item") or {}
-        if kind == "item.completed" and item.get("type") == "mcp_tool_call":
+        item_id = item.get("id")
+        if kind == "item.started" and item.get("type") == "mcp_tool_call":
+            if item_id and t is not None:
+                starts[item_id] = t
+        elif kind == "item.completed" and item.get("type") == "mcp_tool_call":
             result = item.get("result") or {}
-            text = "\n".join(c.get("text", "") for c in (result.get("content") or []) if c.get("type") == "text")
-            tr.tool_calls.append({"name": f"{item.get('server', '')}.{item.get('tool', '')}",
-                                  "args": item.get("arguments") or {},
-                                  "result_text": (text or json.dumps(item.get("error") or ""))[:4000],
-                                  "is_error": bool(item.get("error")) or item.get("status") == "failed" or bool(result.get("isError"))})
+            content = result.get("content") or []
+            text = "\n".join(c.get("text", "") for c in content if c.get("type") == "text")
+            name = f"{item.get('server', '')}.{item.get('tool', '')}"
+            args = item.get("arguments") or {}
+            body = text or json.dumps(item.get("error") or "")
+            fields = metrics.result_fields(text)
+            call = {"name": name, "args": args, "result_text": body[:16000],
+                    "args_bytes": len(json.dumps(args)), "result_bytes": len(text.encode()),
+                    "images": metrics.describe_images(content),
+                    "is_error": bool(item.get("error")) or item.get("status") == "failed" or bool(result.get("isError")),
+                    "not_offered": "No such tool available" in body,
+                    "no_effect": metrics.no_effect(name, text, fields), **fields}
+            started = starts.pop(item_id, None)
+            if started is not None and t is not None:
+                call["t_use"] = started
+                call["latency_s"] = round(t - started, 3)
+            tr.tool_calls.append(call)
         elif kind == "item.completed" and item.get("type") == "agent_message":
             tr.final_text = item.get("text", "")
             tr.turns += 1
         elif kind == "turn.completed":
             usage = ev.get("usage") or {}
-            tr.input_tokens += usage.get("input_tokens", 0) or 0
-            tr.output_tokens += usage.get("output_tokens", 0) or 0
+            input_tokens = usage.get("input_tokens", 0) or 0
+            output_tokens = usage.get("output_tokens", 0) or 0
+            cached = min(input_tokens, max(0, usage.get("cached_input_tokens", 0) or 0))
+            tr.input_tokens += input_tokens
+            tr.output_tokens += output_tokens
+            tr.turn_usage.append({"input_tokens": input_tokens - cached,
+                                  "cache_read_input_tokens": cached,
+                                  "output_tokens": output_tokens})
+            if t is not None:
+                tr.meta["t_result"] = t
         elif kind in ("turn.failed", "error"):
             tr.error = json.dumps(ev.get("error") or ev)[:400]
     tr.turns = max(tr.turns, len(tr.tool_calls))
     return tr
-
 
 def run_codex(arm: dict, env_vars: dict, instruction: str, model: str, max_turns: int, timeout: float, log: str) -> Transcript:
     cfg = armsmod.mcp_config(arm, env_vars)["mcpServers"][arm["mcp"]["server_name"]]
@@ -346,7 +376,20 @@ def reparse(out_dir: str) -> str:
         if os.path.exists(log + ".times"):
             with open(log + ".times") as f:
                 times = json.load(f)
-        tr = parse_claude_stream(lines, times)
+        # Codex and Claude use distinct event types. Reparse the actual
+        # stream format, preserving the image measurements from the live run.
+        parser = parse_claude_stream
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") in ("thread.started", "item.started", "item.completed", "turn.completed", "turn.failed"):
+                parser = parse_codex_stream
+                break
+            if event.get("type") in ("system", "assistant", "user", "result"):
+                break
+        tr = parser(lines, times)
         metrics.annotate_repeats(tr.tool_calls)
         for i, c in enumerate(tr.tool_calls):
             row = call_row(run_id, arm_id, task_id, trial, i, c)

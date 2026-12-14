@@ -5,6 +5,56 @@
 use super::*;
 
 wire_errors! {
+    /// The error codes cloud.snapshot.delete declares.
+    CloudSnapshotDeleteError {
+        ApprovalDenied = "approval.denied",
+        ApprovalExpired = "approval.expired",
+        ApprovalPending = "approval.pending",
+        ApprovalTooManyPending = "approval.too_many_pending",
+        AuthForbidden = "auth.forbidden",
+        AuthSsoRequired = "auth.sso_required",
+        AuthUnauthenticated = "auth.unauthenticated",
+        ClientTooOld = "client.too_old",
+        CloudMachineBusy = "cloud.machine.busy",
+        CloudProviderUnavailable = "cloud.provider.unavailable",
+        CloudRateLimited = "cloud.rate_limited",
+        CloudSnapshotNotFound = "cloud.snapshot.not_found",
+        IdempotencyConflict = "idempotency.conflict",
+        MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
+        OwnerUnreachable = "owner.unreachable",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Snapshots of one machine, or of the team.
+    CloudSnapshotListOp {
+        name: "cloud.snapshot.list",
+        class: Read,
+        idempotency: Forbidden,
+        owner: "cloud:CloudDO",
+        risk: "read",
+        principals: [Session, Install],
+        params: CloudSnapshotListParams,
+        result: CloudSnapshotListResult,
+        error: CloudSnapshotListError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudSnapshotListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachineId>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudSnapshotListResult {
+    pub snapshots: Vec<CloudSnapshot>,
+}
+
+wire_errors! {
     /// The error codes cloud.snapshot.list declares.
     CloudSnapshotListError {
         AuthForbidden = "auth.forbidden",
@@ -12,6 +62,7 @@ wire_errors! {
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
         CloudMachineNotFound = "cloud.machine.not_found",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         SelectorNotFound = "selector.not_found",
         ValidationInvalid = "validation.invalid",
@@ -68,6 +119,7 @@ wire_errors! {
         CloudSpendCapReached = "cloud.spend_cap.reached",
         IdempotencyConflict = "idempotency.conflict",
         MutationIndeterminate = "mutation.indeterminate",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -105,6 +157,7 @@ wire_errors! {
         CloudSurgeCapacity = "cloud.surge.capacity",
         CloudSurgeUnavailable = "cloud.surge.unavailable",
         IdempotencyConflict = "idempotency.conflict",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         RevisionConflict = "revision.conflict",
         ValidationInvalid = "validation.invalid",
@@ -139,6 +192,7 @@ wire_errors! {
         AuthSsoRequired = "auth.sso_required",
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         SelectorNotFound = "selector.not_found",
         ValidationInvalid = "validation.invalid",
@@ -170,6 +224,7 @@ wire_errors! {
         AuthSsoRequired = "auth.sso_required",
         AuthUnauthenticated = "auth.unauthenticated",
         ClientTooOld = "client.too_old",
+        OwnerTimedOut = "owner.timed_out",
         OwnerUnreachable = "owner.unreachable",
         SelectorNotFound = "selector.not_found",
         ValidationInvalid = "validation.invalid",
@@ -841,66 +896,4 @@ wire_errors! {
         UnknownConversation = "unknown_conversation",
         ValidationInvalid = "validation.invalid",
     }
-}
-
-wire_op! {
-    /// Finish an import: read cursors are clamped, normal ops open, each human gets one inbox entry.
-    ConversationImportCommitOp {
-        name: "conversation.import.commit",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:ConversationDO",
-        risk: "mutate-shared",
-        principals: [Session, Install],
-        params: ConversationImportCommitParams,
-        result: HomeConversationCommit,
-        error: ConversationImportCommitError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ConversationImportCommitParams {
-    pub id: ConversationId,
-    pub last_seq: i64,
-}
-
-wire_errors! {
-    /// The error codes conversation.import.commit declares.
-    ConversationImportCommitError {
-        Archived = "archived",
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        Forbidden = "forbidden",
-        IdempotencyConflict = "idempotency.conflict",
-        ImportOutOfOrder = "import_out_of_order",
-        KindForbids = "kind_forbids",
-        NotParticipant = "not_participant",
-        OwnerUnreachable = "owner.unreachable",
-        UnknownConversation = "unknown_conversation",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Page the current members in join order (default 200, at most 1000); pass next as after for the next page. Works for every conversation; a large group's head carries only a roster.
-    ConversationMembersOp {
-        name: "conversation.members",
-        class: Read,
-        idempotency: Forbidden,
-        owner: "cloud:ConversationDO",
-        risk: "read",
-        principals: [Session, Install],
-        params: ConversationMembersParams,
-        result: ConversationMembersResult,
-        error: ConversationMembersError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ConversationMembersParams {
-    pub conversation: ConversationId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<i64>,
 }

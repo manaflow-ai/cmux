@@ -988,9 +988,7 @@ fn a_stuck_chat_deletes_its_agent_machine_and_its_work_machine_with_the_same_tit
         signed_in(),
         not_connected("chat-fresh", "vm-agent"),
         // The work machine is listed first.
-        ok(
-            json!({"account": {"signed_in": true}, "machines": [{"title": "dev"}, work.clone(), agent]}),
-        ),
+        ok(json!({"account": {"signed_in": true}, "machines": [{"title": "dev"}, work, agent]})),
         ok(json!({"deleted": true})),
         // The agent machine's delete has not taken the work machine yet.
         ok(json!({"account": {"signed_in": true}, "machines": [work]})),

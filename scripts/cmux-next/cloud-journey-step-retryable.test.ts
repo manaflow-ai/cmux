@@ -58,6 +58,19 @@ describe("a step that fails retryable:true runs once more", () => {
     expect(CJ.stepErrorRetryable(new Error('{"retryable":false}'))).toBe(false);
     expect(CJ.stepErrorRetryable(new Error("timeout"))).toBe(false);
   });
+
+  // Gateway E2E run 48977956213: the client-session mint answered HTTP 502 "cloud.provider.unavailable" (the VM
+  // provider was down for a moment), the step failed at once and the base read red on an outage it did not cause.
+  test("the provider's own outage code is retryable, and is asked once more", async () => {
+    const outage = 'client-session: HTTP 502 "cloud.provider.unavailable"';
+    expect(CJ.stepErrorRetryable(new Error(outage))).toBe(true);
+    expect(CJ.stepErrorRetryable(new Error('client-session: HTTP 502 {"code":"cloud.provider.unavailable","retryable":false}'))).toBe(false);
+    const J = new Journey({ name: "fixture" } as any, null, {});
+    let calls = 0;
+    await J.step("the person's proxy on the gateway machine (stub)", async () => { calls++; throw new Error(outage); }).catch(() => {});
+    expect(calls).toBe(2);
+    expect(J.steps[0].detail).toContain(CJ.STEP_RETRY_NOTE);
+  });
 });
 
 // The API client's own owner.unreachable retry is not stacked with a step retry: cloud-journey.test.ts's

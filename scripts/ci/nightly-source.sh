@@ -3,6 +3,12 @@
 #
 #   nightly-source.sh pack SHA OUTDIR     (resolve-nightly-cmux-tui-client, from its mirror-served checkout)
 #   unpack.sh unpack SHA DIR              (every job that checks out the build ref, before actions/checkout)
+#   nightly-source.sh prepare SHA STORE   (prewarm one trusted mirror's exact source outside the build job)
+#   nightly-source.sh use-prepared SHA STORE  (read the staged pack in place; never remove it)
+#   nightly-source.sh mirror SHA MIRROR   (the same jobs, before the download: a host git mirror that holds SHA)
+#
+# The prepared store is a trusted, caller-owned directory outside the job workspace.
+# v1 keys by exact commit; bump its layout if the source or sparse policy changes.
 #
 # Why: Leo, "are nightlies not publishin? where the priority?" and "can you help us on the nightlies :o".
 # Run 46101546346 (NIGHTLY 4610154634601) made about 8 github.com git fetches, three of them for the
@@ -22,8 +28,8 @@ set -euo pipefail
 mode="${1:-}"
 sha="${2:-}"
 dir="${3:-}"
-[[ "$mode" =~ ^(pack|unpack)$ && "$sha" =~ ^[0-9a-f]{40}$ && -n "$dir" ]] || {
-  echo "usage: $0 pack|unpack SHA DIR" >&2
+[[ "$mode" =~ ^(pack|unpack|prepare|use-prepared|mirror)$ && "$sha" =~ ^[0-9a-f]{40}$ && -n "$dir" ]] || {
+  echo "usage: $0 pack|unpack|prepare|use-prepared|mirror SHA DIR" >&2
   exit 2
 }
 
@@ -31,8 +37,8 @@ say() { echo "nightly-source: $*"; }
 
 lean_patterns() {
   # The checkout-lean table's patterns, one per line; the built-in copy when the table is absent.
-  local table="${GITHUB_WORKSPACE:-.}/.github/checkout-lean.json"
-  if [[ -f "$table" ]] && python3 -I -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["sparse_checkout"]))' "$table" 2>/dev/null; then
+  # Read from the exact commit, not the working tree left by a previous job.
+  if git show "$sha:.github/checkout-lean.json" 2>/dev/null | python3 -I -c 'import json,sys; print("\n".join(json.load(sys.stdin)["sparse_checkout"]))' 2>/dev/null; then
     return 0
   fi
   printf '%s\n' '/*' '!/cmux-next-ios/verify/'
@@ -129,15 +135,183 @@ unpack() {
   git config core.sparseCheckoutCone false
   mkdir -p .git/info
   # The checkout applies the new patterns itself: it re-marks skip-worktree on every entry it moves.
+  # Prepared packs come from a separate producer. Check their sparse profile
+  # against the selected commit before applying it, and never execute their unpack.sh.
+  if [[ "$mode" == use-prepared ]]; then
+    if ! lean_patterns | cmp -s - "$src/sparse-checkout"; then
+      say "prepared sparse policy does not match $sha"
+      unpack_undo
+      return 1
+    fi
+  fi
   cp "$src/sparse-checkout" .git/info/sparse-checkout
   git -c advice.detachedHead=false checkout -q --force --detach "$sha"
   git clean -ffdxq
   [[ "$(git rev-parse HEAD)" == "$sha" ]]
   trap - ERR INT TERM
-  rm -rf "$src"
-  say "checked out $sha from this run's pack in $((SECONDS - started)) s"
-  echo "github.com git fetches this job: 0 (build source from this run's pack)"
+  if [[ "$mode" == use-prepared ]]; then
+    say "checked out $sha from the prepared local pack in $((SECONDS - started)) s"
+    echo "github.com git fetches this job: 0 (prepared local source)"
+  else
+    rm -rf "$src"
+    say "checked out $sha from this run's pack in $((SECONDS - started)) s"
+    echo "github.com git fetches this job: 0 (build source from this run's pack)"
+  fi
   [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "ok=true" >>"$GITHUB_OUTPUT"
 }
 
-"$mode"
+prepared_root() {
+  local store workspace
+  store="$(cd "$dir" && pwd -P)" || return 1
+  workspace="$(cd "${GITHUB_WORKSPACE:-$PWD}" && pwd -P)" || return 1
+  case "$store/" in
+    "$workspace/"*) say "prepared store must be outside the workspace" >&2; return 1 ;;
+  esac
+  printf '%s/v1/%s\n' "$store" "$sha"
+}
+
+prepare() {
+  local target script
+  # Refuse a store inside the checkout before creating any artifact directory.
+  target="$(prepared_root)" || return 1
+  script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+  python3 -I - "$target" "$sha" "$script" <<'PY'
+import errno
+import fcntl
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+target = pathlib.Path(sys.argv[1])
+sha, script = sys.argv[2:]
+
+
+def complete():
+    try:
+        return ((target / "source.pack").is_file()
+                and (target / "sparse-checkout").is_file()
+                and (target / "sha").read_text().strip() == sha)
+    except (OSError, UnicodeError):
+        return False
+
+
+def say(message):
+    print(f"nightly-source: {message}", flush=True)
+
+
+if complete():
+    say(f"prepared source already present for {sha}")
+    sys.exit(0)
+
+# This is a host-local store. Keep the lock inode for the lifetime of the store;
+# unlinking a locked file would allow another producer to acquire a different inode.
+wait = float(os.environ.get("NIGHTLY_SOURCE_PREPARE_LOCK_WAIT_SECONDS", "120"))
+if not 0 <= wait <= 120:
+    sys.exit("nightly-source: prepare lock wait must be between 0 and 120 seconds")
+target.parent.mkdir(parents=True, exist_ok=True)
+lock = target.parent / f".lock-{sha}"
+fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+try:
+    deadline = time.monotonic() + wait
+    joined = False
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if not joined:
+                say(f"joining in-flight source preparation for {sha}")
+                joined = True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                sys.exit(f"nightly-source: timed out joining source preparation for {sha}")
+            time.sleep(min(0.1, remaining))
+    if complete():
+        say(f"prepared source already present for {sha} (joined={str(joined).lower()})")
+        sys.exit(0)
+    # Only stages made by this lock protocol are reclaimable here. Older
+    # producers use .source- and may still be writing there without our lock.
+    prefix = f".singleflight-source-{sha}."
+    for abandoned in target.parent.glob(prefix + "*"):
+        if abandoned.is_dir() and not abandoned.is_symlink():
+            shutil.rmtree(abandoned)
+            say(f"reclaimed abandoned source stage {abandoned.name}")
+    stage = pathlib.Path(tempfile.mkdtemp(prefix=prefix, dir=target.parent))
+    try:
+        # The child inherits the lock. If the Python parent is killed, another
+        # producer still waits until the pack subprocess exits.
+        subprocess.run(["/bin/bash", script, "pack", sha, str(stage)],
+                       check=True, stdin=subprocess.DEVNULL, pass_fds=(fd,))
+        # Preserve atomic publication and tolerate an older producer which has
+        # not yet adopted the lock. Never replace an existing complete generation.
+        try:
+            os.rename(stage, target)
+        except OSError as exc:
+            if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not complete():
+                raise
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+finally:
+    os.close(fd)
+PY
+}
+
+mirror() {
+  # The same sparse checkout as unpack, with the objects lent by the host's git mirror (DIR) through
+  # objects/info/alternates, as .github/actions/mirror-checkout does: no 350 MB artifact download and no
+  # index-pack. On the owned Linux hosts on 2026-12-05 the download took up to 300 s and the unpack 17 s
+  # to over 5 min; this took 11 to 18 s on the same hosts and commit. The objects are the same by hash, so
+  # the tree is the same. Any failure removes what it made and leaves ok unset: the download and unpack run.
+  local m="$dir" ws="${GITHUB_WORKSPACE:-$PWD}" started=$SECONDS made_git=0
+  export GIT_NO_LAZY_FETCH=1
+  mg() { git -c safe.directory="$m" --git-dir="$m" "$@"; }
+  mg cat-file -e "$sha^{commit}" 2>/dev/null || {
+    say "the host mirror lacks $sha; this run's pack serves it"
+    return 1
+  }
+  mkdir -p "$ws"
+  cd "$ws"
+  [[ -d .git ]] || made_git=1
+  mirror_undo() {
+    trap - ERR INT TERM
+    if ((made_git)); then
+      rm -rf .git
+    else
+      git config --unset core.sparseCheckout 2>/dev/null || true
+      git config --unset core.sparseCheckoutCone 2>/dev/null || true
+      rm -f .git/index.lock .git/info/sparse-checkout
+    fi
+  }
+  trap 'mirror_undo' ERR
+  trap 'say "stopped by a signal; undoing the checkout"; mirror_undo; exit 130' INT TERM
+  git init -q .
+  local url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
+  git remote get-url origin >/dev/null 2>&1 && git remote set-url origin "$url" || git remote add origin "$url"
+  rm -f .git/index.lock .git/shallow.lock
+  mkdir -p .git/objects/info .git/info
+  grep -qsx "$m/objects" .git/objects/info/alternates || echo "$m/objects" >>.git/objects/info/alternates
+  git cat-file -e "$sha^{commit}"
+  # The lean patterns of the build commit itself (the workspace has no checkout yet).
+  if ! mg show "$sha:.github/checkout-lean.json" 2>/dev/null |
+    python3 -I -c 'import json,sys; print("\n".join(json.load(sys.stdin)["sparse_checkout"]))' >.git/info/sparse-checkout 2>/dev/null; then
+    printf '%s\n' '/*' '!/cmux-next-ios/verify/' >.git/info/sparse-checkout
+  fi
+  git config core.sparseCheckout true
+  git config core.sparseCheckoutCone false
+  git -c advice.detachedHead=false checkout -q --force --detach "$sha"
+  git clean -ffdxq
+  [[ "$(git rev-parse HEAD)" == "$sha" ]]
+  trap - ERR INT TERM
+  say "checked out $sha from the host git mirror in $((SECONDS - started)) s"
+  echo "github.com git fetches this job: 0 (build source from the host git mirror)"
+  [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "ok=true" >>"$GITHUB_OUTPUT"
+}
+
+case "$mode" in
+  use-prepared) dir="$(prepared_root)" && unpack ;;
+  *) "$mode" ;;
+esac

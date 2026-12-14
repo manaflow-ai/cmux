@@ -422,6 +422,22 @@ fn machine_goes_through_the_daemon_route_and_list_machines_is_local() {
     assert_eq!(sent["session"], "s-1");
     // The machine leaves the tool's own arguments.
     assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+
+    let Outcome::Output(out) = caller.call(
+        "screenshot",
+        &json!({
+            "machine": "studio",
+            "window_id": "w",
+            "scope": {"app_id": "com.apple.Safari", "window_id": "w"}
+        }),
+        "c-scope",
+    ) else {
+        panic!()
+    };
+    assert_eq!(out.body, json!({"remote": "studio"}));
+    let sent = remote.lock().unwrap()[1].clone();
+    assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+    assert_eq!(sent["scope"], json!({"app_id": "com.apple.Safari", "window_id": "w"}));
     let Outcome::Output(list) = caller.call("list_machines", &json!({}), "c-l") else { panic!() };
     assert_eq!(list.body["machines"][0]["name"], "studio");
 }
@@ -668,6 +684,69 @@ fn a_daemon_socket_back_within_the_grace_runs_the_call() {
     let caller = caller(daemon).with_budget(Duration::from_secs(30));
     let Outcome::Output(out) = caller.call("list_windows", &json!({}), "c") else { panic!() };
     assert_eq!(out.body, json!({"ran": "list_windows"}));
+}
+
+/// Two separate periods of socket absence must not share the same grace timer.
+#[test]
+fn a_daemon_answer_resets_the_missing_socket_grace() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let unreachable = Err(DaemonError::Unreachable("fixture socket absent".into()));
+    let daemon = FakeDaemon::new(vec![
+        unreachable.clone(),
+        Ok(json!({"state": "starting"})),
+        unreachable,
+        Ok(worker.ready()),
+    ])
+    .missing(2);
+    let asks = daemon.asks.clone();
+    let mut caller = caller(daemon).detached();
+    caller.sleep = |_| {};
+    let start = Instant::now();
+    let clock = || {
+        start
+            + Duration::from_secs(match asks.load(Ordering::SeqCst) {
+                0 | 1 => 0,
+                2 => 2,
+                3 => 4,
+                _ => 5,
+            })
+    };
+    let request = json!({
+        "id": 1, "method": "tools/call", "name": "list_windows",
+        "arguments": {}, "session": "s-1", "call_id": "fixture"
+    });
+
+    // At t=4 the first absence is older than the grace, but the
+    // second absence just started. The worker answers at t=5.
+    let result = caller.send_with_clock(&request, clock).unwrap();
+    assert_eq!(result["body"], json!({"ran": "list_windows"}));
+    assert_eq!(asks.load(Ordering::SeqCst), 4);
+    assert_eq!(worker.ran.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn continuous_socket_absence_expires_at_the_grace_boundary() {
+    let daemon = FakeDaemon::new(vec![Err(DaemonError::Unreachable("fixture socket absent".into()))])
+        .missing(usize::MAX);
+    let asks = daemon.asks.clone();
+    let mut caller = caller(daemon).detached();
+    caller.sleep = |_| {};
+    let start = Instant::now();
+    let clock = || {
+        start
+            + match asks.load(Ordering::SeqCst) {
+                0 | 1 => Duration::ZERO,
+                2 => NOT_RUNNING_GRACE - Duration::from_millis(1),
+                _ => NOT_RUNNING_GRACE,
+            }
+    };
+    let request = json!({"id": 1, "method": "tools/call", "name": "list_windows"});
+    let Err(Outcome::Failed { code, .. }) = caller.send_with_clock(&request, clock) else {
+        panic!("expected daemon absence to expire")
+    };
+    assert_eq!(code, DAEMON_NOT_RUNNING);
+    assert_eq!(asks.load(Ordering::SeqCst), 3);
 }
 
 /// A socket that exists but does not answer is a restart in progress: the budget's retry and

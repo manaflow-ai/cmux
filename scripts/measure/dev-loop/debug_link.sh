@@ -28,7 +28,10 @@ backup="$out/TitleRoll.swift.orig"
 # COMPILER_INDEX_STORE_ENABLE=NO each left a one-line edit at ~280 s (no-op ~96 s): the link is not the cost. These
 # arms test the compile side: testability (internal decls in every swiftmodule, so a private edit may still change
 # what dependents import) and explicit module builds (a dependency scan on every build, the no-op's suspect).
-default_arms="base=;notestability=ENABLE_TESTABILITY=NO;noexplicit=SWIFT_ENABLE_EXPLICIT_MODULES=NO"
+# 2026-12-13: Xcode's own planning (SWBBuildService 39 s and xcodebuild 14 s of CPU a startup_loop round) is the
+# top cost now; these arms test it. An item that starts with '-' is an xcodebuild option
+# (CMUX_RELOAD_XCODEBUILD_FLAGS), any other a build setting.
+default_arms="base=;resolvedonly=-onlyUsePackageVersionsFromResolvedFile,-disableAutomaticPackageResolution,-skipPackageUpdates;noexplicit=SWIFT_ENABLE_EXPLICIT_MODULES=NO;noexplicitall=SWIFT_ENABLE_EXPLICIT_MODULES=NO,CLANG_ENABLE_EXPLICIT_MODULES=NO"
 arms="${DLC_LINK_ARMS:-$default_arms}"
 dd="$out/DerivedData"
 
@@ -46,9 +49,12 @@ rows="$out/debug_link.rows"
 : >"$rows"
 
 build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
-  local arm="$1" settings="$2" label="$3" log="$out/debug_link-$1-$3.log" t0 t1 rc
+  local arm="$1" settings="" flags="" label="$3" log="$out/debug_link-$1-$3.log" t0 t1 rc word
+  for word in $2; do
+    if [[ "$word" == -* ]]; then flags+="${flags:+ }$word"; else settings+="${settings:+ }$word"; fi
+  done
   t0=$(/usr/bin/python3 -c 'import time; print(time.time())')
-  CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" \
+  CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" CMUX_RELOAD_XCODEBUILD_FLAGS="$flags" \
     scripts/reload.sh --tag dlc-link --build-only --no-global-cli-links --derived-data "$dd" >"$log" 2>&1
   rc=$?
   t1=$(/usr/bin/python3 -c 'import time; print(time.time())')
