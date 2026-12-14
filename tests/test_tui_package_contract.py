@@ -444,6 +444,80 @@ def test_npm_builder_pins_every_remote_binary_for_ssh_bootstrap(tmp_path: Path) 
     assert result.returncode == 0, result.stderr
 
 
+def test_npm_builder_packs_release_modes_under_any_umask(tmp_path: Path) -> None:
+    """A runner with umask 027 checks out bin/cmux.js as 0750 and writes files as 0640.
+
+    The builder must still produce 0755 executables and 0644 files, because npm pack keeps
+    the modes it finds ("packed mode 751 != 755: package/bin/cmux.js" on a pool runner).
+    """
+
+    if os.name == "nt":
+        return
+
+    # A copy of cmux-tui/dist as a umask 027 checkout leaves it: the builder reads its
+    # launcher templates next to itself.
+    dist = tmp_path / "dist"
+    shutil.copytree(ROOT / "cmux-tui/dist/scripts", dist / "scripts")
+    shutil.copytree(ROOT / "cmux-tui/dist/npm", dist / "npm")
+    for path in [dist, *dist.rglob("*")]:
+        if path.is_dir():
+            path.chmod(0o750)
+        elif path.stat().st_mode & stat.S_IXUSR:
+            path.chmod(0o750)
+        else:
+            path.chmod(0o640)
+
+    binaries = tmp_path / "binaries"
+    for target in (
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-musl",
+    ):
+        write_executable(binaries / f"cmux-tui-{target}", f"cmux-tui {target}")
+        write_executable(binaries / f"cmux-tui-hook-{target}", "hook")
+        write_relay_binary_fixture(binaries / f"chatmux-relay-{target}")
+    for path in binaries.iterdir():
+        path.chmod(0o750)
+
+    packages = tmp_path / "npm-packages"
+    built = subprocess.run(
+        [
+            sys.executable,
+            str(dist / "scripts/package_npm.py"),
+            "--binaries-dir",
+            str(binaries),
+            "--version",
+            VERSION,
+            "--build-commit",
+            BUILD_COMMIT,
+            "--out",
+            str(packages),
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        preexec_fn=lambda: os.umask(0o027),
+    )
+    assert built.returncode == 0, built.stderr
+
+    executables = {"cmux.js", "cmux-relay.js", "cmux-tui", "cmux-tui-hook", "chatmux-relay"}
+    wrong = []
+    for path in sorted(packages.rglob("*")):
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if path.is_dir() or path.name in executables:
+            expected = 0o755
+        else:
+            expected = 0o644
+        if mode != expected:
+            wrong.append(f"{mode:o} != {expected:o}: {path.relative_to(packages)}")
+    assert not wrong, "\n".join(wrong)
+
+    result = run_validator("--npm-packages", str(packages), "--version", VERSION)
+    assert result.returncode == 0, result.stderr
+
+
 def test_relay_launcher_preserves_native_signal_exit_status(tmp_path: Path) -> None:
     """The npm shim must die by the same signal as the native relay."""
 
@@ -549,6 +623,7 @@ def main() -> None:
         test_npm_contract_rejects_extra_file,
         test_npm_contract_rejects_ssh_digest_that_differs_from_the_packaged_binary,
         test_npm_builder_pins_every_remote_binary_for_ssh_bootstrap,
+        test_npm_builder_packs_release_modes_under_any_umask,
         test_relay_launcher_preserves_native_signal_exit_status,
         test_pypi_contract_requires_all_six_wheels_and_metadata,
         test_pypi_contract_rejects_non_executable_hook,

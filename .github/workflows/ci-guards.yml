@@ -297,6 +297,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_failover.py
 
+      - name: Validate the hosted runner scan starts no process per workflow line
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_hosted_runner_scan_forks.py
+
       - name: Test fleet submission from a plain checkout
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_submit_fleet_test.py

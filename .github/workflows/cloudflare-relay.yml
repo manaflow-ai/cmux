@@ -28,6 +28,11 @@ on:
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cloudflare-relay.yml
+  # A new npm advisory turns `npm audit` red with no change here, and push runs
+  # only happen when the relay changes. The weekly run finds it on its own run,
+  # before an unrelated relay push inherits the red.
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
