@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49302440929",
+  "recorded_at": "2026-12-14T14:12:38Z",
+  "reason": "cmux-tui 77287eccf178 changes the image's cmux-tui (pinned 6a4020d09a29)",
+  "dry_run": false,
+  "cmux_tui": "77287eccf178ec3dc12788c44fd550e3036396c4",
+  "fixes": [
+    {
+      "sha": "77287eccf178ec3dc12788c44fd550e3036396c4",
+      "mergedAt": "2026-12-14T13:18:51+00:00",
+      "subject": "Send now moves a foreground subagent aside so the message is read at once; drop its cut-off tooltip (#82791)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T14:12:38Z",
+    "snapshot_id": "sh-a8bbd4b1e30c439b9309aa1a53a69a28",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49302440929): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a41d4464d8bbc1b47aac7cc528068bbe44049892",
+    "image": "cloud-native-auto-77287ecc-49302440929-1",
+    "revision": "ci-49302440929-1",
+    "at": "2026-12-14T14:12:38Z"
+  },
+  "rolled_back": false
+}
