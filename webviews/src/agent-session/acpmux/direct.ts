@@ -15036,13 +15036,49 @@ export class AcpmuxDirectClient {
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
   /// next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
+  /// When a non-steering harness's `steer` or `interrupt` will stop the running turn, enters the
+  /// same optimistic stopping state as Stop immediately so the UI responds before the cancel RPC
+  /// finishes (rolling back if acpmux refuses or the call fails).
   async editQueued(promptId: string, edit: QueueEdit): Promise<{ ok: boolean }> {
-    if (!this.actingSessionId) return { ok: false };
-    return this.request("_acpmux/queue_edit", {
-      sessionId: this.actingSessionId,
-      promptId,
-      ...edit,
-    });
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return { ok: false };
+    const optimisticStop =
+      sessionId === this.selectedSessionId &&
+      this.turnOpen &&
+      !this.stopAffectsRunningTurn() &&
+      this.stoppingAfterSeq === undefined &&
+      (edit.op === "interrupt" || (edit.op === "steer" && this.summary?.steering === false));
+    const stopSeq = optimisticStop ? this.lastSeq : undefined;
+    if (optimisticStop) {
+      this.interrupting = promptId;
+      this.stoppingAfterSeq = stopSeq;
+      this.emit();
+    }
+    const rollbackStop = () => {
+      if (!optimisticStop || this.selectedSessionId !== sessionId) return;
+      let changed = false;
+      if (this.stoppingAfterSeq === stopSeq) {
+        this.stoppingAfterSeq = undefined;
+        changed = true;
+      }
+      if (this.interrupting === promptId) {
+        this.interrupting = undefined;
+        changed = true;
+      }
+      if (changed) this.emit();
+    };
+    try {
+      const result = await this.request("_acpmux/queue_edit", {
+        sessionId,
+        promptId,
+        ...edit,
+      });
+      if ((result as { ok?: boolean } | null)?.ok !== true) rollbackStop();
+      return result as { ok: boolean };
+    } catch (error) {
+      rollbackStop();
+      throw error;
+    }
   }
   /// Answers a permission: `optionId` picks an option (absent cancels), `answers` carries a
   /// question's harness-shaped answers (question/model.ts `reply`). An option pick or answer first

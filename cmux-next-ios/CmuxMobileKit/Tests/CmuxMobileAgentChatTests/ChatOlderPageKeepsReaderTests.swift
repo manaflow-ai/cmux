@@ -99,7 +99,7 @@ import UIKit
 
     /// The chat's newest turns `first ..< 200`, with older ones elsewhere, the reader dragged up to
     /// the oldest turn held and resting there.
-    func chatAtTop(first: Int) async throws -> Chat {
+    func chatAtTop(first: Int, below: CGFloat) async throws -> Chat {
         let source = Pages()
         let store = AgentChatStore(source: source)
         store.nextFrame = nil
@@ -128,16 +128,12 @@ import UIKit
             settled = scroll.contentSize.height == last ? settled + 1 : 0
             last = scroll.contentSize.height
         }
-        // A finger drags up to the oldest turn held and lifts with that turn's prompt at the top of
-        // the screen, the session line just above it out of sight. (The session line is the first
-        // turn's row: it leaves for the page's first turn when a page lands, which is a change the
-        // reader at the very top sees, and another matter than their rows being moved. Unit tests
-        // run the classic list, `ChatListEngine.isSteady`, which takes that line out a reload
-        // before the page's rows go in.)
+        // A finger drags up and lifts `below` points under the top of what is held: 0 is the very
+        // top, the session line in sight; 60 has the oldest turn's prompt at the top of the screen.
         scroll.benchDecelerating = false
         scroll.benchTracking = true
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
-        let up = chat.fromTop - 60
+        let up = chat.fromTop - below
         for _ in 0 ..< 12 {
             scroll.contentOffset.y -= up / 12
             await chat.frames()
@@ -149,19 +145,20 @@ import UIKit
         return chat
     }
 
-    /// How far the reader's row may be from where it rested. Unit tests run the classic list
-    /// (`ChatListEngine.isSteady` is false under XCTest): its rows go in at estimates and take
-    /// their heights as their cells are made, so the rows just above the reader settle by a
-    /// fraction of a screen after a page lands (160 pt measured here, 2026-12-13). The defect
-    /// this guards is of another size: a page's own height short, 4,605 and 28,325 pt in these
-    /// two cases without the fix. The steady list, which the app runs, has no unit test.
-    static let near: CGFloat = 300
-
     /// The page before the oldest turn lands, and each page before that is ready when asked for:
     /// the reader stays on their rows, at every frame on the way and at rest.
-    @Test(arguments: [false, true])
-    func aReaderRestingAtTheTopStaysOnTheirRowsAsOlderPagesGoIn(linkReturns: Bool) async throws {
-        let chat = try await chatAtTop(first: 179)
+    ///
+    /// On the list the app runs (`ChatListEngine.steadyInThisTest`): the classic list, which unit
+    /// tests otherwise run, puts rows in at estimates and lets them settle after.
+    @Test(arguments: [false, true], [CGFloat(0), 60])
+    func aReaderRestingAtTheTopStaysOnTheirRowsAsOlderPagesGoIn(linkReturns: Bool, below: CGFloat) async throws {
+        try await ChatListEngine.$steadyInThisTest.withValue(true) {
+            try await staysOnTheirRows(linkReturns: linkReturns, below: below)
+        }
+    }
+
+    private func staysOnTheirRows(linkReturns: Bool, below: CGFloat) async throws {
+        let chat = try await chatAtTop(first: 179, below: below)
         defer { chat.window.isHidden = true }
         if linkReturns {
             // The link was down while the reader went up, and is back.
@@ -204,8 +201,8 @@ import UIKit
         let said = String(format: "rested y %.0f; ", Double(rested)) + before + " " + trace.joined(separator: " | ")
         try #require(chat.scroll.contentSize.height > height + 4000, "a page went in: \(height) -> \(chat.scroll.contentSize.height)")
         let y = try #require(chat.onScreen(row), "the reader's row left the list")
-        #expect(abs(y - rested) < Self.near, "the reader's row rests \(y - rested) pt from where it was (\(chat.store.turns.count) turns held, \(chat.source.asks) asks): \(said)")
-        #expect(worst < Self.near, "the reader's row was \(worst) pt from its place on the way: \(said)")
+        #expect(abs(y - rested) < 2, "the reader's row rests \(y - rested) pt from where it was (\(chat.store.turns.count) turns held, \(chat.source.asks) asks): \(said)")
+        #expect(worst < 2, "the reader's row was \(worst) pt from its place on the way: \(said)")
         #expect(!chat.controller.surface.following)
     }
 }
