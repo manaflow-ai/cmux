@@ -29,9 +29,18 @@ def primary_pressure():
             if job["name"] == "pick-nightly-next-signer":
                 return True
             if job["name"] == "nightly-next-one":
-                active += 1
-                if job["status"] != "in_progress" or active >= 2:
+                if job["status"] != "in_progress":
                     return True
+                active += 1
+            # The signer picker waits for the fallback upload. In 49252202619
+            # that left a packed primary invisible until the variant took its runner.
+            elif job["name"] == "nightly-next-build" and job["status"] == "in_progress" and any(
+                step.get("name") == "Pack the prebuilt app" and step.get("conclusion") == "success"
+                for step in job.get("steps", [])
+            ):
+                active += 1
+            if active >= 2:
+                return True
     return False
 
 
