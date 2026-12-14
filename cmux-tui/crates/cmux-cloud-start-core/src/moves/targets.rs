@@ -42,7 +42,24 @@ pub struct SshMachine {
     /// What acpmux may call it: its ssh host, short host and sidebar name ([`peer_of`]).
     #[serde(default)]
     pub names: Vec<String>,
+    /// Its daemon's `os` (`_acpmux/host_health`: `macos`, `linux`); None while unknown.
+    #[serde(default)]
+    pub os: Option<String>,
+    /// Its daemon's `agentSessions`: `false` on a server that runs CI, never agent sessions.
+    #[serde(default)]
+    pub agent_sessions: Option<bool>,
 }
+
+/// Whether a chat may move to `machine` (RFD 0292): one of the person's Macs, never a machine
+/// that says it is not one or that takes no agent sessions. Its daemon refuses the move too
+/// (`acpmux` `hub/move_refusal.rs`); this keeps it out of the menu.
+pub fn takes_moved_chats(machine: &SshMachine) -> bool {
+    let mac = |os: &str| matches!(os.to_ascii_lowercase().as_str(), "macos" | "darwin");
+    machine.agent_sessions != Some(false) && machine.os.as_deref().is_none_or(mac)
+}
+
+/// The row's mark: its daemon answers now.
+pub const LIVE: &str = "live";
 
 /// One acpmux peer as this Mac's daemon lists it (`_acpmux/peers`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -237,6 +254,10 @@ fn distinct(machines: &[SshMachine]) -> Vec<SshMachine> {
             kept.iter_mut().find(|(seen, _)| names.iter().any(|name| seen.contains(name)))
         {
             first.online |= machine.online;
+            first.os = first.os.take().or_else(|| machine.os.clone());
+            if machine.agent_sessions == Some(false) {
+                first.agent_sessions = Some(false);
+            }
             seen.extend(names);
             continue;
         }
@@ -250,6 +271,7 @@ fn ssh(chat: &Chat, source: Option<&Source<'_>>) -> Vec<Target> {
         .into_iter()
         .filter(|machine| {
             machine.online
+                && takes_moved_chats(machine)
                 && !machine.id.is_empty()
                 && machine.id != LOCAL
                 && !chat.machines.iter().any(|cloud| cloud.id == machine.id)
@@ -262,7 +284,7 @@ fn ssh(chat: &Chat, source: Option<&Source<'_>>) -> Vec<Target> {
             } else {
                 machine.title
             },
-            status: String::new(),
+            status: LIVE.to_owned(),
             kind: "ssh",
             action: action::SSH_MOVE,
         })

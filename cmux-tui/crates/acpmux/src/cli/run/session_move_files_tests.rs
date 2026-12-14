@@ -101,3 +101,47 @@ fn the_wt_mirrors_folder_stays_behind() {
     assert!(there.join("a.txt").exists());
     assert!(!there.join(".wt-mirrors").exists());
 }
+
+/// Every agent login the seed rule leaves out, the folder pack leaves out too, and names it
+/// (RFD 0292): a home folder moved to another Mac takes no Claude or Codex token with it.
+#[test]
+fn the_pack_leaves_every_agent_login_here() {
+    for entry in cmux_git::secrets::HARNESS_LOGIN_FILES.iter().chain(&[".npmrc"]) {
+        let pattern = match entry.trim_end_matches('/') {
+            ".claude/.credentials.json" => ".credentials.json",
+            other => other,
+        };
+        assert!(PACK_SCRIPT.contains(&format!("--exclude='{pattern}'")), "tar leaves {entry} out");
+        let found = if pattern.contains('/') {
+            format!("-path '*/{pattern}'")
+        } else {
+            format!("-name {pattern}")
+        };
+        assert!(PACK_SCRIPT.contains(&found), "the note names {entry}");
+    }
+}
+
+/// A home folder packed for a move: its project files go, no agent login does.
+#[test]
+fn a_moved_home_folder_takes_no_agent_login() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("home");
+    write(&src.join("notes.md"), "kept");
+    write(&src.join(".claude/settings.json"), "{}");
+    let logins: Vec<String> = cmux_git::secrets::HARNESS_LOGIN_FILES
+        .iter()
+        .map(|e| if e.ends_with('/') { format!("{e}config.json") } else { e.to_string() })
+        .chain([".npmrc".to_string()])
+        .collect();
+    for login in &logins {
+        write(&src.join(login), "secret-login-value");
+    }
+    let Packed::Files(pack) = pack_folder(None, &src).unwrap() else { panic!("not packed") };
+    let there =
+        PathBuf::from(unpack_folder("", &base.path().join("t").to_string_lossy(), &pack).unwrap());
+    assert!(there.join("notes.md").is_file());
+    assert!(there.join(".claude/settings.json").is_file(), "project settings go");
+    for login in &logins {
+        assert!(!there.join(login).exists(), "{login} stayed on the source");
+    }
+}

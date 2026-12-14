@@ -63,7 +63,34 @@ fn ssh_machine(id: &str, names: &[&str]) -> SshMachine {
         title: String::new(),
         online: true,
         names: names.iter().map(|n| (*n).into()).collect(),
+        ..SshMachine::default()
     }
+}
+
+/// Leo's Macs only (RFD 0292): a machine whose daemon says it is not a Mac, or that it takes no
+/// agent sessions (a CI server), is never a Move row, even when a second entry names it; a
+/// row says it is live.
+#[test]
+fn only_macs_that_take_agent_sessions_are_move_rows() {
+    let mac =
+        |id: &str, name: &str| SshMachine { os: Some("macos".into()), ..ssh_machine(id, &[name]) };
+    let chat = Chat {
+        offered: false,
+        started: true,
+        ssh: vec![
+            mac("peer:mac-b", "mac-b"),
+            SshMachine { os: Some("linux".into()), ..ssh_machine("ssh-ci", &["ci-1"]) },
+            SshMachine { agent_sessions: Some(false), ..mac("peer:mini", "mini") },
+            mac("peer:mac-c", "mac-c"),
+            SshMachine { agent_sessions: Some(false), ..ssh_machine("ssh:mac-c", &["mac-c"]) },
+            ssh_machine("ssh-unknown", &["box"]),
+        ],
+        ..Chat::default()
+    };
+    let targets = targets(&chat);
+    assert_eq!(ids(&targets), ["peer:mac-b", "ssh-unknown"]);
+    assert!(targets.iter().all(|t| t.status == LIVE), "{targets:?}");
+    assert!(takes_moved_chats(&SshMachine { os: Some("Darwin".into()), ..SshMachine::default() }));
 }
 
 #[test]

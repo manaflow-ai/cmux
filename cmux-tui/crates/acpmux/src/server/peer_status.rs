@@ -71,6 +71,8 @@ pub(crate) async fn host_health_with(
         "cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         "liveSessions": hub.live_session_count(),
         "uptimeSecs": crate::store::now_ms().saturating_sub(hub.started_at) / 1000,
+        // `agentSessions: false` (`hub/move_refusal.rs`): no Move menu lists this machine.
+        "agentSessions": hub.config.read().await.agent_sessions != Some(false),
     });
     // The disk acpmux's home is on, or will be: a home not made yet reads its
     // nearest folder that is.

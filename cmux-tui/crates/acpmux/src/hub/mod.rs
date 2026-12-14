@@ -508,6 +508,7 @@ pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
 mod chunk_join;
+mod move_refusal;
 mod team_information;
 mod team_sent;
 mod team_settings;
