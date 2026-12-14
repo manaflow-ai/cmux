@@ -53,7 +53,7 @@ import Testing
 
     /// A chat link (`AgentPaneNavigation`): a middle click reads as Cmd-click, while Shift-middle reads as
     /// Cmd-Shift-click and opens a foreground tab in the selected browser.
-    @Test func aMiddleClickOnAChatLinkOpensInTheBackground() {
+    @Test func aMiddleAndShiftMiddleClickOnAChatLinkUseExpectedTabs() {
         #expect(LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 2)))
         #expect(!LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 0)))
         let shiftedMiddleFlags = LinkRouter.clickFlags(.shift, button: 2)
