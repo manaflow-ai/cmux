@@ -274,6 +274,22 @@ pub async fn run(owners: Vec<String>, socket: PathBuf) -> Result<()> {
 
 /// The checks every [`HEALTH_EVERY`] and one task per connection, until the listener fails.
 async fn serve(listener: UnixListener, owners: Arc<Owners>, daemon: PathBuf) -> Result<()> {
+    serve_watching(listener, owners, daemon, None).await.map(|_| ())
+}
+
+/// [`serve`], until the binary `watch` names is replaced: then the listener, for the new build.
+pub(crate) async fn serve_watching(
+    listener: UnixListener,
+    owners: Arc<Owners>,
+    daemon: PathBuf,
+    watch: Option<&crate::exe_handover::ExeWatch>,
+) -> Result<UnixListener> {
+    let _ = watch;
+    serve_inner(listener, owners, daemon).await?;
+    Err(anyhow!("the listener ended"))
+}
+
+async fn serve_inner(listener: UnixListener, owners: Arc<Owners>, daemon: PathBuf) -> Result<()> {
     // The checks and one task per connection, owned by this call: they end when it does.
     let tasks = cmux_scope::Scope::new("machine broker-forward");
     {

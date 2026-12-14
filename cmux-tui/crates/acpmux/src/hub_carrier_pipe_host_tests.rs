@@ -164,7 +164,7 @@ fn held_pipe(
     (app, daemons, held)
 }
 
-/// ovh-1, 2026-12-14: an update replaced acpmux under a busy pipe host; the host kept the old
+/// 2026-12-14: an update replaced acpmux under a busy pipe host; the host kept the old
 /// build, kept the socket (so no host on the new build could start) and one of two streams
 /// through it ended. Now the dial after the update finds the binary replaced: the old host
 /// gives up the socket and drains, the next dial starts a host on the new build, a pipe the

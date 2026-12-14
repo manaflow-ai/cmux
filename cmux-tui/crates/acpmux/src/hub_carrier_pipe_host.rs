@@ -196,51 +196,7 @@ pub fn bind(socket: &Path) -> std::io::Result<Option<UnixListener>> {
     }
 }
 
-/// The file a host runs from, as it was when the host started: an update that replaces it
-/// (a new inode, size or mtime at the same path, or no file) is seen at the next dial.
-pub struct ExeWatch {
-    path: PathBuf,
-    seen: Option<FileId>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileId {
-    dev: u64,
-    ino: u64,
-    len: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-}
-
-fn file_id(path: &Path) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt as _;
-    let meta = std::fs::metadata(path).ok()?;
-    Some(FileId {
-        dev: meta.dev(),
-        ino: meta.ino(),
-        len: meta.len(),
-        mtime: meta.mtime(),
-        mtime_nsec: meta.mtime_nsec(),
-    })
-}
-
-impl ExeWatch {
-    /// Watch `path` from now on.
-    pub fn new(path: PathBuf) -> Self {
-        let seen = file_id(&path);
-        Self { path, seen }
-    }
-
-    /// This process's own binary (the installed path, never `/proc/self/exe`).
-    pub fn current() -> Option<Self> {
-        crate::self_command::SelfCommand::current().ok().map(|me| Self::new(me.exe))
-    }
-
-    /// Whether the file was replaced or removed since the watch began.
-    pub fn replaced(&self) -> bool {
-        self.seen.is_some_and(|seen| file_id(&self.path) != Some(seen))
-    }
-}
+pub use crate::exe_handover::ExeWatch;
 
 /// Serve held-pipe streams on `listener` into `parking` until no pipe and no stream was held
 /// for `idle`.

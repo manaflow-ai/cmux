@@ -542,6 +542,9 @@ pub mod routes;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
+/// A long-lived child hands over to the build an update installed (RFD 0224).
+#[cfg(unix)]
+pub mod exe_handover;
 pub mod run_ask;
 pub mod run_elsewhere;
 pub mod sccache_env;
