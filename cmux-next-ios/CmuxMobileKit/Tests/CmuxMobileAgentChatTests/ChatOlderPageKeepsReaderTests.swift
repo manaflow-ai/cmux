@@ -191,10 +191,44 @@ import UIKit
     /// `toast`: how tall the screen's top toast is ("Connecting to m…", Retry). One row is 36 pt;
     /// at the larger text sizes it wraps (66) and puts Retry on a row of its own (120). The line
     /// rests under it at each, and when the height changes under a reader resting at the top.
-    @Test(arguments: zip([CGFloat(0), 60, 0], [CGFloat(36), 66, 120]))
+    ///
+    /// 240: the line's room is taller than the paging spinner's block (accessibility sizes). When the
+    /// link is back the block takes the line's place, and the reader's rows still stay (a pair,
+    /// 2026-12-14: 43 pt up at accessibility-large, 186 pt at the largest size).
+    @Test(arguments: zip([CGFloat(0), 60, 0, 0], [CGFloat(36), 66, 120, 240]))
     func theEndOfWhatThisPhoneKeptSaysOlderMessagesNeedTheMac(below: CGFloat, toast: CGFloat) async throws {
         try await ChatListEngine.$steadyInThisTest.withValue(true) {
             try await staysOnTheirRows(linkReturns: true, below: below, offline: true, toast: toast)
+        }
+    }
+
+    /// The person's text size changes while the reader rests at the top with no link: the toast is
+    /// drawn at the new size at once, and the line is under it, whole, with the list still at its
+    /// top (a pair, 2026-12-14: large to extra-extra-extra-large left the line's first line under
+    /// the toast; to the largest size the list left its top). The toast's height is measured here,
+    /// not said, and the size changes as it does in the app: on the window.
+    @Test func theLineStaysUnderTheToastWhenTheTextSizeChangesAtTheTop() async throws {
+        try await ChatListEngine.$steadyInThisTest.withValue(true) {
+            let chat = try await chatAtTop(first: 179, below: 0, offline: true)
+            await chat.frames(20)
+            let rested = try #require(chat.olderNote, "nothing says older messages exist").frame
+            let sizes: [UIContentSizeCategory] = [.extraExtraExtraLarge, .accessibilityLarge, .accessibilityExtraExtraExtraLarge, .large]
+            for category in sizes {
+                chat.window.traitOverrides.preferredContentSizeCategory = category
+                await chat.frames(30)
+                let toast = ChatEdgeSpinners.toastHeight(chat.store.connectingLine, width: chat.scroll.bounds.width, category: category)
+                let note = try #require(chat.olderNote, "the line left at \(category.rawValue)")
+                let line = note.frame
+                #expect(line.minY >= 8 + toast + 4, "at \(category.rawValue) the line \(line) lies under a toast \(toast) pt tall")
+                let whole = note.sizeThatFits(CGSize(width: line.width, height: .greatestFiniteMagnitude)).height
+                #expect(line.height >= whole - 0.5, "at \(category.rawValue) the line is \(line.height) pt tall and its words take \(whole)")
+                #expect(abs(chat.scroll.contentOffset.y + chat.scroll.adjustedContentInset.top) < 0.5,
+                        "at \(category.rawValue) the reader left the top: \(chat.scroll.contentOffset.y)")
+                if let first = chat.layout.items.first, let top = chat.layout.top(of: first.id) {
+                    #expect(line.maxY <= top, "at \(category.rawValue) the line \(line) is over the first row at \(top)")
+                }
+            }
+            #expect(chat.olderNote?.frame == rested, "back at the first size the line is back where it was")
         }
     }
 
