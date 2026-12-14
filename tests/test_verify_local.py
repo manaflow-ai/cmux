@@ -603,7 +603,8 @@ class AffectedChecksTests(unittest.TestCase):
                 result = verify.run(repo, [], 5, stream=io.StringIO(),
                                     affected="HEAD", swift_changed="HEAD")
             commands = [call.args[0] for call in git.call_args_list]
-            self.assertEqual(sum(cmd[:4] == ["git", "-C", str(repo), "ls-files"]
+            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
+                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
                                  for cmd in commands), 1)
             self.assertEqual(result["outcome"]["status"], "passed")
             self.assertEqual(result["evidence"]["affected_selection"]["paths"], ["README.md"])
@@ -622,11 +623,30 @@ class AffectedChecksTests(unittest.TestCase):
                     patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
                 self.assertEqual(verify.main(), 0)
             commands = [call.args[0] for call in git.call_args_list]
-            self.assertEqual(sum(cmd[:4] == ["git", "-C", str(repo), "ls-files"]
+            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
+                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
                                  for cmd in commands), 1)
             self.assertIn("Deleted.swift", output.getvalue())
             self.assertIn("swift-syntax: Parse 1 selected Swift files", output.getvalue())
             self.assertIn(repr('New "quoted"\nfile.swift'), output.getvalue())
+
+    def test_different_bases_keep_separate_git_discovery(self):
+        with repo_fixture() as repo:
+            subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
+            (repo / "Changed.swift").write_text("let changed = 1")
+            self.commit(repo)
+            output = io.StringIO()
+            argv = ["verify-local.py", "--repo", str(repo), "--affected", "base",
+                    "--swift-changed", "HEAD", "--list"]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
+                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
+                self.assertEqual(verify.main(), 0)
+            commands = [call.args[0] for call in git.call_args_list]
+            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
+                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
+                                 for cmd in commands), 2)
+            self.assertIn("Changed.swift", output.getvalue())
+            self.assertIn("swift-syntax: Parse 0 selected Swift files", output.getvalue())
 
     def test_base_includes_committed_changes_and_dirty_source(self):
         with repo_fixture() as repo:
