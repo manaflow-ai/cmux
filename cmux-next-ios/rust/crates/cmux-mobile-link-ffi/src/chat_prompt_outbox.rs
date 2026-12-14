@@ -177,7 +177,11 @@ struct Store {
     /// An instant on the outbox's clock and the wall clock's milliseconds at it.
     anchor: (Instant, u64),
     written: String,
+    /// A malformed, unsupported, or unreadable existing file is never replaced.
+    persistence_enabled: bool,
 }
+
+const STORE_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 struct StoreFile {
@@ -215,30 +219,31 @@ impl Store {
 }
 
 impl Inner {
-    /// Writes what is held now when it changed. Best effort: a failed write keeps the prompts in
-    /// memory, where they go as before.
+    /// Writes what is held now when it changed. Failed writes keep both the old file and the
+    /// prompts in memory.
     fn persist(&mut self) {
         let Some(store) = self.store.as_mut() else { return };
+        if !store.persistence_enabled {
+            return;
+        }
         let durable = self.outbox.durable();
         store.payloads.retain(|id, _| durable.iter().any(|d| d.id == *id));
         let prompts: Vec<StoredPrompt> = durable
             .into_iter()
-            .filter_map(|d| {
-                let payload = store.payloads.get(&d.id)?.clone();
-                Some(StoredPrompt {
-                    tapped_wall_ms: store.wall_ms(d.tapped),
-                    id: d.id,
-                    text: d.text,
-                    resend: d.resend,
-                    payload,
-                })
+            .map(|d| StoredPrompt {
+                tapped_wall_ms: store.wall_ms(d.tapped),
+                id: d.id,
+                text: d.text,
+                resend: d.resend,
+                payload: store.payloads.get(&d.id).cloned().unwrap_or_default(),
             })
             .collect();
         let body = if prompts.is_empty() {
-            String::new()
+            Ok(String::new())
         } else {
-            serde_json::to_string(&StoreFile { v: 1, prompts }).unwrap_or_default()
+            serde_json::to_string(&StoreFile { v: STORE_VERSION, prompts })
         };
+        let Ok(body) = body else { return };
         if body == store.written {
             return;
         }
@@ -415,14 +420,25 @@ impl ChatPromptOutbox {
             payloads: HashMap::new(),
             anchor: (now, wall_now_ms),
             written: String::new(),
+            persistence_enabled: true,
         };
-        let file: Option<StoreFile> = std::fs::read_to_string(&store.path).ok().and_then(|body| {
-            let file = serde_json::from_str(&body).ok();
-            if file.is_some() {
-                store.written = body;
+        let file: Option<StoreFile> = match std::fs::read_to_string(&store.path) {
+            Ok(body) => match serde_json::from_str::<StoreFile>(&body) {
+                Ok(file) if file.v == STORE_VERSION => {
+                    store.written = body;
+                    Some(file)
+                }
+                _ => {
+                    store.persistence_enabled = false;
+                    None
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => {
+                store.persistence_enabled = false;
+                None
             }
-            file
-        });
+        };
         let mut restored = Vec::new();
         for p in file.map(|f| f.prompts).unwrap_or_default() {
             let tapped = store.instant(p.tapped_wall_ms);
@@ -439,7 +455,6 @@ impl ChatPromptOutbox {
             }
         }
         inner.store = Some(store);
-        inner.persist();
         restored
     }
 
@@ -516,7 +531,7 @@ impl ChatPromptOutbox {
 
     /// The next prompt to write, if one may go now.
     pub fn next_request(&self, now_ms: u64) -> Option<ChatPromptRequest> {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         let request = inner.outbox.next_request(now)?;
         Some(ChatPromptRequest {

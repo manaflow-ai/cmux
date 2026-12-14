@@ -15,8 +15,8 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod browser;
-mod chat_split;
 mod chat_prompt_outbox;
+mod chat_split;
 mod chief_order;
 mod classic_leftovers;
 mod close_landing;
@@ -28,8 +28,8 @@ mod vnc;
 mod workspaces_list;
 
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
-pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use chat_prompt_outbox::*;
+pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
 pub use send_outbox::{
