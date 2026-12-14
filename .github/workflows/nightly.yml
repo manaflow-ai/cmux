@@ -8013,8 +8013,7 @@ jobs:
         id: graft
         run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
       - *set-up-node
-      - &pack-create-dmg
-        name: Pack create-dmg for the signer
+      - name: Pack create-dmg for the signer
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
       - name: Upload the grafted variant
         uses: *a-upload
