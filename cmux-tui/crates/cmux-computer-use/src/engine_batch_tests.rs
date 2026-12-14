@@ -839,3 +839,49 @@ fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
     assert_eq!(walks(&d), before);
     assert!(d.events().is_empty(), "{:?}", d.events());
 }
+
+/// Pin target matching to the original case/whitespace rules, including
+/// Unicode lowercasing that is neither ASCII folding nor normalization.
+#[test]
+fn prepared_target_matches_preserve_original_unicode_semantics() {
+    let strings = [
+        "Save", " save ", "SAVE…", "save",
+        "İstanbul", "istanbul", "i\u{307}stanbul",
+        "ΟΣ", "ος", "οσ",
+        "Straße", "STRASSE",
+        "保存", "  保存  ", "", " café ", "CAFE", "CAFÉ",
+    ];
+    for name in strings {
+        for value in strings {
+            let mut element = el("1", "BuTtOn", name);
+            element.value = value.into();
+            for needle in strings.iter().filter(|s| !s.trim().is_empty()) {
+                for key in ["label", "text"] {
+                    let mut target = json!({"role": "BUTTON"});
+                    set_key(&mut target, key, json!(needle));
+                    let matcher = Match::parse(&target).unwrap();
+                    let wanted = needle.trim().to_lowercase();
+                    let expected = if key == "label" {
+                        name.trim().to_lowercase() == wanted
+                    } else {
+                        name.to_lowercase().contains(wanted.as_str())
+                            || value.to_lowercase().contains(wanted.as_str())
+                    };
+                    assert_eq!(
+                        matcher.hits(&element),
+                        expected,
+                        "{key} {needle:?}, name={name:?}, value={value:?}"
+                    );
+                    assert!(matcher.describe().contains(&outline::quote(needle.trim())));
+                }
+            }
+        }
+    }
+    let matcher = Match::parse(&json!({"role": "BUTTON", "label": "Save", "text": "notes"}))
+        .unwrap();
+    let mut element = el("1", "button", " SAVE ");
+    element.value = "My Notes".into();
+    assert!(matcher.hits(&element));
+    element.role = "text_field".into();
+    assert!(!matcher.hits(&element));
+}
