@@ -58,8 +58,10 @@ pub(crate) struct Home {
 /// home (a slot no daemon has reached through this relay yet, or a hint this relay does not hand
 /// out), so a slot's first object keeps serving it until its daemon homes it.
 pub(crate) fn slot_object_name(slot: &str, home: Option<&str>) -> String {
-    let _ = home;
-    slot.to_owned()
+    match home.and_then(region) {
+        Some(home) => format!("{slot}@{home}"),
+        None => slot.to_owned(),
+    }
 }
 
 /// The home a socket of the slot goes to, given the `stored` home and, for a daemon socket, the
@@ -72,8 +74,19 @@ pub(crate) fn next_home(
     daemon: Option<&str>,
     now_ms: u64,
 ) -> (Option<&'static str>, Option<Home>) {
-    let _ = (stored, daemon, now_ms);
-    (None, None)
+    let current = stored.and_then(|home| region(&home.region));
+    let Some(daemon) = daemon.and_then(region) else {
+        return (current, None);
+    };
+    let fresh = |home: &Home, within: u64| now_ms.saturating_sub(home.confirmed_ms) < within;
+    let record = || Some(Home { region: daemon.to_owned(), confirmed_ms: now_ms });
+    match (stored, current) {
+        (Some(home), Some(current)) if current == daemon => {
+            (Some(daemon), if fresh(home, HOME_CONFIRM_MS) { None } else { record() })
+        }
+        (Some(home), Some(current)) if fresh(home, HOME_STALE_MS) => (Some(current), None),
+        _ => (Some(daemon), record()),
+    }
 }
 
 /// Cloudflare's Durable Object location hints.
