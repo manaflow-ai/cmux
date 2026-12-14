@@ -12,12 +12,17 @@ extension DaemonConnection {
     }
 
     /// `list-workspaces` plus the sequence of the last event it supersedes.
-    public func snapshot() async throws -> (tree: DaemonTree, barrier: UInt64) {
+    ///
+    /// - Parameter covering: the last event sequence the caller already took and applied. A prefetched tree
+    ///   older than that (fetched before the connect's kept-tab relaunch, taken after its events) would undo
+    ///   them with nothing left to apply them again: it is dropped and a current tree is fetched.
+    public func snapshot(covering: UInt64 = 0) async throws -> (tree: DaemonTree, barrier: UInt64) {
         let hadPrefetch = prefetchedSnapshot != nil
         if let prefetched = prefetchedSnapshot {
             prefetchedSnapshot = nil
             // A reconnect since then has another serial: its barrier would be wrong.
-            if prefetched.serial == ready?.serial, let snapshot = try? await prefetched.fetch.value, prefetched.serial == ready?.serial {
+            if prefetched.serial == ready?.serial, let snapshot = try? await prefetched.fetch.value, prefetched.serial == ready?.serial,
+               snapshot.barrier >= covering {
                 DaemonLaunchTimings.shared.mark(Self.snapshotSourceMark(hadPrefetch: true, usedPrefetch: true))
                 return snapshot
             }
