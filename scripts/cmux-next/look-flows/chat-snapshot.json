@@ -1,9 +1,12 @@
 {
   "name": "chat-snapshot",
-  "why": "A change to the chat snapshot (chatSnapshot: the copy of a chat a new document draws before the live chat swaps in). Subpixel font smoothing on, a chat with two turns, a quiet wait so the page writes its copy, a pane reload, and shots of the copy while it is up next to the live chat before and after: the copy's text weight, smoothing and layout show at the window's native pixels.",
+  "why": "A change to the chat snapshot (chatSnapshot: the copy of a chat a new document draws before the live chat swaps in). Subpixel font smoothing on, a chat with two turns, a quiet wait so the page writes its copy, a pane reload, and shots of the copy while it is up next to the live chat before and after: the copy's text weight, smoothing and layout show at the window's native pixels. The chats run on the capture kit's test agent (fakeHarness), which echoes each prompt: a look host signs in to no model.",
   "paths": [
     "webviews/src/agent-session/acpmux/chatSnapshot/**"
   ],
+  "fakeHarness": {
+    "id": "claude"
+  },
   "steps": [
     {
       "cmux": [
