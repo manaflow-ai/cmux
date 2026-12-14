@@ -380,17 +380,7 @@ fn pinned_programs(id: &str) -> &'static [&'static str] {
         // the same program); sign in with `cmux harness login antigravity`.
         // The registry archive uses `antigravity` while older installs use
         // `agy_acp_server.par`, so both names are pinned to this agent.
-        "antigravity-acp" => &["antigravity", "agy_acp_server.par"],
-        // GitLab ships one binary per platform. Keep the complete set
-        // explicit so an archive cannot make an arbitrary PATH program count.
-        "gitlab-duo" => &[
-            "duo-darwin-arm64",
-            "duo-darwin-x64-baseline",
-            "duo-linux-arm64",
-            "duo-linux-x64",
-            "duo-windows-arm64.exe",
-            "duo-windows-x64-baseline.exe",
-        ],
+        "antigravity-acp" => &["agy_acp_server.par"],
         _ => &[],
     }
 }
