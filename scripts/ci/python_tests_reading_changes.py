@@ -124,7 +124,24 @@ def select(files: list[str], root: Path = ROOT) -> list[dict]:
 CAP = 250
 
 
-def base_push_files(event: str, files: list[str], tests: list[dict], own: list[str],
+def own_merge_files(root: Path = ROOT) -> list[str] | None:
+    """The paths the change's own merge commit touches (its first parent to it), or None when they cannot be read.
+
+    In the base's own tree (scripts/ci/new_red_only.sh) HEAD is the base, so HEAD^1..HEAD is the base's own last
+    merge, not the change's: CMUX_GUARDS_HEAD_SHA names the change's head, and the base replay takes the same merge
+    paths the head run took. A base tree from a shallow fetch also has no HEAD^1 at all: cmux#81951 (2026-12-14,
+    cmuxterm-hq run 49228227946) crashed there with `git diff HEAD^1...HEAD` exit 128, the traceback was the whole
+    base output, and the base's 11 shared failure lines read as the change's own. A diff git cannot answer keeps
+    the caller's paths (None), never a crash."""
+    head = (os.environ.get("CMUX_GUARDS_HEAD_SHA") or "").strip() or "HEAD"
+    try:
+        return focused_tests.changed_files(root, f"{head}^1", head)
+    except (subprocess.CalledProcessError, OSError) as error:
+        print(f"own merge paths unreadable ({head}^1...{head}: {error}); keeping the routed paths", file=sys.stderr)
+        return None
+
+
+def base_push_files(event: str, files: list[str], tests: list[dict], own: list[str] | None,
                     cap: int = CAP) -> list[str] | None:
     """The paths a push run should select from instead of FILES, or None to keep them: a push whose FILES select more
     than CAP tests takes its own merge's paths OWN."""
@@ -262,7 +279,7 @@ def main(argv: list[str]) -> int:
         print(f"head recheck ({RECHECK_ENV}): running {len(tests)} of the {len(wanted)} file(s) named, alone")
     event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
     if not recheck and event != "pull_request" and len(tests) > CAP:
-        own = base_push_files(event, files, tests, focused_tests.changed_files(ROOT, "HEAD^1", "HEAD"))
+        own = base_push_files(event, files, tests, own_merge_files())
         if own is not None:
             print(f"{len(files)} path(s) since the last green tip select {len(tests)} {LANE} tests, past the {CAP} "
                   f"a {event} run finishes in the step's time: selecting from this merge's own {len(own)} path(s)")

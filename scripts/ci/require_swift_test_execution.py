@@ -145,16 +145,20 @@ def main() -> int:
     source.add_argument("--log", type=Path)
     source.add_argument("--list-filters", type=Path)
     parser.add_argument("--require-filter", action="append", default=[])
+    parser.add_argument("--require-executed", action="store_true",
+                        help="with --log: require at least one completed, non-skipped test")
     parser.add_argument("--skip-report", type=Path,
                         help="with --log: write 'RAN SKIPPED', then the skipped suites and the skips by reason")
     args = parser.parse_args()
     try:
         if args.log:
             output = args.log.read_text(encoding="utf-8", errors="replace")
-            if args.skip_report:
-                # a run whose every test skipped passes here; the caller reads ran 0 and calls it skipped
+            if args.skip_report or args.require_executed:
                 ran, skipped, reasons = skip_report(output)
-                args.skip_report.write_text("\n".join([f"{ran} {skipped}", *reasons]) + "\n", encoding="utf-8")
+                if args.skip_report:
+                    args.skip_report.write_text("\n".join([f"{ran} {skipped}", *reasons]) + "\n", encoding="utf-8")
+                if args.require_executed and not ran:
+                    raise ValueError(f"required tests did not run: all {skipped} tests skipped")
                 print(ran)
             else:
                 print(execution_count(output))

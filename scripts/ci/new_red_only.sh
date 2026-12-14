@@ -307,6 +307,15 @@ if "$python_reader" && awk '
   END { exit !skipped }' "$out" "$base_out"; then
   base_unknown "left files that failed on the head untested past its test budget"
 fi
+# A Python reader's base run that went red without its test runner's summary ("==> N tests in ...") never judged
+# its tests: it crashed (a traceback) before or around them. Its output is no failure list, so comparing it would
+# read every head failure as new (or, with luck, none): base unknown, never an answer. Why: cmux#81951 (2026-12-14,
+# cmuxterm-hq run 49228227946): the base replay crashed on `git diff HEAD^1...HEAD` (exit 128, a base tree with no
+# HEAD^1) and tests/test_ci_signing_secrets_need_release_environment.py, red on the base with the same 11 lines,
+# read as the change's red.
+if "$python_reader" && (( base_rc != 0 )) && ! grep -Eq '^==> [0-9]+ tests? in ' "$base_out"; then
+  base_unknown "ended (exit $base_rc) before its test runner reported: a crash, not a verdict"
+fi
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
 elif (( base_rc != 0 )); then

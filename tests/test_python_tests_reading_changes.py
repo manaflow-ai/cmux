@@ -404,6 +404,32 @@ class BasePushSelectionTests(unittest.TestCase):
     def test_a_push_with_no_merge_diff_keeps_its_paths(self) -> None:
         self.assertIsNone(self.step.base_push_files("push", ["a"], self.many, []))
 
+    def test_a_base_tree_with_no_head_parent_reads_the_changes_merge_not_a_crash_81951(self) -> None:
+        # cmux#81951 (2026-12-14, cmuxterm-hq run 49228227946): new_red_only.sh's base tree is a worktree of the base,
+        # whose own parent a shallow fetch left out; `git diff HEAD^1...HEAD` exited 128, the replay was a traceback,
+        # and a base red read as the change's. Here the base is a root commit (no HEAD^1) and the head is its child.
+        with tempfile.TemporaryDirectory(prefix="ptrc-81951.") as temp:
+            root = Path(temp)
+            run = lambda *args: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@x",
+                                                *args], check=True, capture_output=True, text=True).stdout.strip()
+            run("init", "-q")
+            (root / "base.txt").write_text("base\n")
+            run("add", "-A")
+            run("commit", "-qm", "base")
+            (root / ".github").mkdir()
+            (root / ".github" / "nightly.yml").write_text("on: push\n")
+            run("add", "-A")
+            run("commit", "-qm", "head")
+            head = run("rev-parse", "HEAD")
+            run("checkout", "-q", "--detach", "HEAD^1")
+            with mock.patch.dict(os.environ, {"CMUX_GUARDS_HEAD_SHA": head}):
+                self.assertEqual(self.step.own_merge_files(root), [".github/nightly.yml"])
+            env = {k: v for k, v in os.environ.items() if k != "CMUX_GUARDS_HEAD_SHA"}
+            with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertIsNone(self.step.own_merge_files(root))
+            self.assertIn("own merge paths unreadable", err.getvalue())
+            self.assertIsNone(self.step.base_push_files("push", ["a"], self.many, None))
+
     def test_a_workflow_merge_selects_the_workflow_readers_within_the_cap(self) -> None:
         # The merge that touches one workflow runs its readers on the base, and they fit the step.
         got = selected(ROOT, ".github/workflows/cloud-selftest.yml")

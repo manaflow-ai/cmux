@@ -110,6 +110,31 @@
 # bounds each file through scripts/ci/timeout.sh (gtimeout, else a perl watchdog, same exit codes).
 set -euo pipefail
 
+# Interface, address and route changes for the length of the run, timestamped. net::ERR_NETWORK_CHANGED fails every
+# in-flight request of a browser test when one lands (fleet pool jobs 264a5e4b and 8c354dfe, warmGalleryFrame); this
+# log lines the failure's time up against the change that caused it, so the pool setup can stop it. Printed at exit.
+netmon_pid="" netmon_log=""
+if command -v ip > /dev/null 2>&1; then
+  netmon_log="$(mktemp)"
+  { ip monitor address route link 2>&1 | while IFS= read -r netmon_line; do
+    printf '%s %s\n' "$(date -u +%FT%T.%3NZ)" "$netmon_line"
+  done > "$netmon_log"; } &
+  netmon_pid=$!
+fi
+netmon_done() {
+  [ -n "$netmon_pid" ] || return 0
+  kill "$netmon_pid" 2> /dev/null || true
+  pkill -P "$netmon_pid" 2> /dev/null || true
+  if [ -s "$netmon_log" ]; then
+    echo "::group::network interface, address and route changes during this run (ip monitor)"
+    cat "$netmon_log"
+    echo "::endgroup::"
+  else
+    echo "no network interface, address or route change during this run (ip monitor)"
+  fi
+  rm -f "$netmon_log"
+}
+
 # run_with_timeout SECONDS COMMAND...: exit 124 when SECONDS pass, as `timeout -k 10` does. scripts/ci/timeout.sh
 # runs the command in its own process group, so the TERM (and the KILL 10 s later) reach everything bun started.
 # This script's own folder, absolute: it later cds into webviews/, where a relative BASH_SOURCE no longer resolves.
@@ -317,7 +342,7 @@ if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
 fi
 jobs="${CMUX_WEB_TEST_JOBS:-$default_jobs}"
 results="$(mktemp -d)"
-trap 'rm -rf "$results"' EXIT
+trap 'netmon_done; rm -rf "$results"' EXIT
 # One React Compiler output cache for every file of this run (webviews/reactCompiler.mjs): without it
 # each dev server file compiled the agent pane again in its own Vite (App.tsx alone took 33 s), and
 # that start put dev server files past their limits on a busy shard.

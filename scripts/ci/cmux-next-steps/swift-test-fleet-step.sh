@@ -58,7 +58,14 @@ step() {
   shift 3
   start=$(date +%s)
   echo "::group::$name"
-  ( cd "$root/$dir" && exec "${timeout_cmd[@]}" $((minutes * 60)) "$@" ) || status=$?
+  if [[ -n "${CMUX_SWIFT_STEP_LOG:-}" ]]; then
+    ( cd "$root/$dir" && exec "${timeout_cmd[@]}" $((minutes * 60)) "$@" ) 2>&1 | tee "$CMUX_SWIFT_STEP_LOG"
+    local -a pipe_status=("${PIPESTATUS[@]}")
+    status=${pipe_status[0]}
+    if [[ "$status" -eq 0 ]]; then status=${pipe_status[1]}; fi
+  else
+    ( cd "$root/$dir" && exec "${timeout_cmd[@]}" $((minutes * 60)) "$@" ) || status=$?
+  fi
   echo "::endgroup::"
   load_env
   results+=("$name: exit $status ($(( $(date +%s) - start ))s)")
@@ -85,6 +92,11 @@ if [[ -n "$suites_only" && -z "$SWIFT_PRIORITY_FILTER" ]]; then
   printf '%s\n' "cmux-next swift test (fleet step):" "- SWIFT_PRIORITY_FILTER: exit 2 (0s)"
   exit 2
 fi
+if [[ -n "$suites_only" && -z "$SWIFT_TARGETS" ]]; then
+  echo "::error title=cmux-next swift test (fleet)::SWIFT_SUITES_ONLY=1 needs SWIFT_TARGETS"
+  printf '%s\n' "cmux-next swift test (fleet step):" "- SWIFT_TARGETS: exit 2 (0s)"
+  exit 2
+fi
 if [[ -z "$suites_only" && "${LAYOUT_REDUCER:-1}" == 1 ]]; then
   step "Test sidebar layout reducer" cmux-tui 40 cargo test -p cmux-layout-reducer --locked || true
 fi
@@ -101,10 +113,14 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
       # audit, the main-thread-heavy suites) are left out of the shared run here; the tip suite runs them.
       step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
       own="CloudBringBackTests|CommitBoundaryAppKitTests${CMUX_NEXT_MAIN_THREAD_HEAVY:+|$CMUX_NEXT_MAIN_THREAD_HEAVY}"
-      CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
+      priority_log="$work/swift-priority-suites.log"
+      if CMUX_SWIFT_STEP_LOG="$priority_log" CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
         step "Run the changed Swift suites" "$pkg" 40 \
         ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel \
-        --filter "$SWIFT_PRIORITY_FILTER" --skip "$own" || true
+        --filter "$SWIFT_PRIORITY_FILTER" --skip "$own"; then
+        step "Verify changed Swift test execution" . 1 python3 -I scripts/ci/require_swift_test_execution.py \
+          --log "$priority_log" --require-executed || true
+      fi
     else  # the broad pass and the fixed regression passes, as the job runs them
     step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
     CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \

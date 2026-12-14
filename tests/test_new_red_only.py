@@ -505,6 +505,18 @@ class BaseRerunBoundTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
                 self.assertIn("base unknown", p.stdout)
 
+    def test_a_base_run_that_crashed_before_its_runner_reported_has_no_verdict_81951(self):
+        # cmux#81951 (2026-12-14, cmuxterm-hq run 49228227946): the base replay crashed (`git diff HEAD^1...HEAD`
+        # exit 128), its traceback was its whole output, and the head's failure, which the base shares, read as new.
+        base = ("echo 'Traceback (most recent call last):'\n"
+                "echo \"subprocess.CalledProcessError: Command '['git', 'diff', 'HEAD^1...HEAD']' returned non-zero exit status 128.\"\n"
+                "exit 1\n")
+        p = self.run_wrapper(self.repo(base, self.HEAD), 120, step="python-tests-reading-changes-1")
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 75, out)
+        self.assertIn("before its test runner reported", out)
+        self.assertNotIn("adds failures the base lacks", out)
+
     def test_a_budget_skip_keeps_another_file_the_base_passed_red(self):
         base = (
             "echo '==> tests/test_a.py ok in 0.1s'\n"
