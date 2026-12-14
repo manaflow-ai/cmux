@@ -132,6 +132,8 @@ impl Hub {
             #[cfg(test)]
             closed_summary_builds: AtomicU64::new(0),
             #[cfg(test)]
+            cloud_vm_for_test: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             closed_summary_parses: AtomicU64::new(0),
             #[cfg(test)]
             live_row_renders: AtomicU64::new(0),

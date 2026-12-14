@@ -995,7 +995,7 @@ jobs:
           echo "current=$current" >> "$GITHUB_OUTPUT"
   # Why: note-368
   path_route:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     if: ${{ (always() && !cancelled() && inputs.same_tree_sha == '') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(vars.CI_CONTROLLER_PR_GATES == '1' && (vars.CI_LAND_TIER || '1') != '0' && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_DRAFT_CHEAP_TIER || '1') != '0' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'dev-build') && !contains(github.event.pull_request.labels.*.name, 'ready-to-land')) }}
     name: cmux-next path routing
     # Why: note-358
@@ -1422,6 +1422,7 @@ jobs:
       tree_fetch_key: ${{ steps.wait.outputs.tree_fetch_key }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Why: 2026-11-27-dev-daily-older-tree.md
@@ -1447,6 +1448,7 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -1794,6 +1796,7 @@ jobs:
     # Why: note-2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Why: note-132
@@ -2453,7 +2456,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with: &bun-with
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Use the VM runner guest Bun cache
         id: fsr-bun-cache
@@ -2509,7 +2512,7 @@ jobs:
         # timeout until the job's 15-min limit cancelled the web bundles (tip daemon suite, 2026-12-06).
         env:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
-        if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) && steps.fsr-bun-cache.outputs.hit != 'true' }}
+        if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) && steps.fsr-bun-cache.outputs.hit != 'true' }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: &cache-the-webviews-bun-package-cache-with
           path: ~/.bun/install/cache
@@ -2517,7 +2520,7 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache the webviews Bun package cache (restore only off base branches)
-        if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         env:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
@@ -3021,6 +3024,7 @@ jobs:
       verdict: ${{ steps.client.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -3785,7 +3789,7 @@ jobs:
   # Why: 2026-11-29-swift-test-fleet.md, 2026-12-06-pr-swift-suites.md
   swift-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
-    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (github.event_name != 'pull_request' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' || github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.draft != true && github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.swift_priority_filter != '' && (vars.CI_PR_SWIFT_SUITES || '1') != '0' && !(github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && needs.path_route.outputs.generated_host != 'swift-test' }}
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (github.event_name != 'pull_request' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' || github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.pull_request.draft != true || github.event.action == 'labeled' && github.event.label.name == 'full-ci') && github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.swift_priority_filter != '' && (vars.CI_PR_SWIFT_SUITES || '1') != '0' && !(github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && needs.path_route.outputs.generated_host != 'swift-test' }}
     name: cmux-next swift test (build fleet)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
@@ -3797,6 +3801,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -4368,6 +4373,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -4858,7 +4864,7 @@ jobs:
         shell: bash
         run: *drop-mirror-git-dir
   generated-files-base-red:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.path_route.outputs.generated_host == 'generated-files' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !contains(needs.path_route.outputs.labels, ',full-ci,') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/generated-files-base-red'] || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -5522,6 +5528,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -5934,6 +5941,7 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           sparse-checkout: |
             .github/actions/fleet-client
@@ -5965,7 +5973,7 @@ jobs:
           compression-level: 0
 
   cmux-scheme-compile:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route, macos-placement, push-head-preflight, dev-daily-tree-wait, dev-daily-place, cmux-scheme-compile-fleet, web-bundles, dev-release-fleet]
     # Why: note-294
     if: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'OWNER') && contains(needs.path_route.outputs.labels, ',dev-build,')) && (!cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.scheme == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(inputs.dev_daily == true && contains(fromJSON('["pass","fail"]'), needs.dev-release-fleet.outputs.verdict)) }}
@@ -6580,6 +6588,7 @@ jobs:
       - &check-out-the-status-script-step
         name: Check out the status script
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -7247,6 +7256,7 @@ jobs:
         name: Check out CI step scripts
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -7262,6 +7272,7 @@ jobs:
         name: Retry the CI step scripts checkout
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1

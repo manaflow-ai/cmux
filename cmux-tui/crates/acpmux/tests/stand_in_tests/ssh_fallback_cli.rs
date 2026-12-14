@@ -110,7 +110,7 @@ fn cli_on(home: &Path, path: Option<&Path>, args: &[&str]) -> Output {
         .env("ACPMUX_LOGIN_ENV", "0")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(crate::daemon_env::chat_folder(&home))
+        .current_dir(crate::daemon_env::chat_folder(home))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

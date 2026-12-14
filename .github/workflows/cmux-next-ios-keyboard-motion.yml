@@ -54,6 +54,7 @@ jobs:
       # last, so no later checkout cleans it away.
       - name: Check out the fleet client action
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           path: .fleet-client
           persist-credentials: false
