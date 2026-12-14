@@ -21,7 +21,7 @@ HEAD = "a" * 40
 
 
 def done_line(rc: int, dest: str) -> str:
-    return (f"ios-live: test 20261201T130000Z-1 on cmux31/2 at {HEAD[:12]}: test only=A\n"
+    return (f"ios-live: test 20261201T130000Z-1 on slot-host/2 at {HEAD[:12]}: test only=A\n"
             f"ios-live: test 20261201T130000Z-1 exit {rc}; waited 0.1 s for the slot, ran 41.0 s; "
             f"end to end 50.2 s; evidence: {dest}\n")
 
