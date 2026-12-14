@@ -45,6 +45,8 @@ codesign --verify --deep --strict --verbose=2 "$signed"
 python3 -I "$client" notarize --file "$work/cmux.zip" --kind zip
 xcrun stapler staple "$signed"
 spctl --assess --type execute --verbose=4 "$signed"
+# The line nightly.yml's parity step reads back from this step's log: signed-app-manifest.py compare LIVE_APP LOG.
+python3 -I "$PWD/scripts/signed-app-manifest.py" manifest --encode "$signed"
 
 python3 -I - "$input_sha" "$sign_json" "$CMUX_JOB_ID" <<'PY'
 import json, sys
