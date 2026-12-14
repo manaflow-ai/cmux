@@ -1752,3 +1752,20 @@ fn a_share_is_live_while_cmux_rds_share_holds_its_file() {
     assert!(!share_live(&dir));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// cmux#82714: this Mac's name for a new device drops macOS's name-clash counter, as the app's does.
+#[test]
+fn computer_name_drops_the_clash_counter() {
+    for (name, shown) in [
+        ("cmux’s MacBook Pro (3)", "cmux’s MacBook Pro"),
+        ("Leo's Mac (12)", "Leo's Mac"),
+        ("studio (2) ", "studio"),
+        ("cosmic-gray", "cosmic-gray"),
+        ("Build (old) box", "Build (old) box"),
+        ("Mac(3)", "Mac(3)"),
+        ("(3)", "(3)"),
+        ("box ()", "box ()"),
+    ] {
+        assert_eq!(super::without_conflict_counter(name), shown, "{name}");
+    }
+}

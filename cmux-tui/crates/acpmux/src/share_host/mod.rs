@@ -287,6 +287,12 @@ impl std::fmt::Display for NotRunning {
 #[cfg(unix)]
 impl std::error::Error for NotRunning {}
 
+/// Stub until the fix lands (cmux#82714 red test).
+#[cfg(unix)]
+fn without_conflict_counter(name: &str) -> &str {
+    name
+}
+
 /// This Mac's name for a new device: its ComputerName (what Sharing settings shows), else the
 /// host name.
 #[cfg(unix)]

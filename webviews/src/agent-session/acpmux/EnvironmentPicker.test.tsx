@@ -11,6 +11,8 @@ import { translate } from "./i18n";
 import { setCloudPlanForTest } from "./cloudMachines";
 import { settleReact } from "../../../test/support/domTeardown";
 import { openPicker } from "./pickerOpeners";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -849,4 +851,16 @@ test("a list with another row to pick still opens", async () => {
   expect(container.querySelector(".acpmux-location-picker")?.hasAttribute("data-nothing-to-pick")).toBe(false);
   await open(container);
   expect(optionRows().map(rowLabel)).toEqual([translate("composer.thisMac"), "studio"]);
+});
+
+// The face of a control with nothing to pick hides only its chevron (its own class), never the machine icon beside
+// it, which also wears `ui-ghost-icon` (EnvironmentIcon, ComputerIcon).
+test("nothing to pick hides the chevron alone, not the machine icon", () => {
+  const css = readFileSync(join(import.meta.dir, "composerLocation.css"), "utf8");
+  const rules = css.split("}").filter((rule) => rule.includes("[data-nothing-to-pick]") && rule.includes("display: none"));
+  expect(rules.length).toBe(1);
+  expect(rules[0]).toContain("> .acpmux-location-chevron");
+  expect(rules[0]).not.toContain(".ui-ghost-icon");
+  const face = readFileSync(join(import.meta.dir, "ComposerContext.tsx"), "utf8");
+  expect(face).toContain('className="ui-ghost-icon acpmux-location-chevron"');
 });
