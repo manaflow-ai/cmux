@@ -43,7 +43,7 @@ def _file_observation(path: Path) -> Optional[bytes]:
                 after.st_dev, after.st_ino, after.st_mode, after.st_size,
                 after.st_mtime_ns, after.st_ctime_ns):
             return None
-        return str(stat.S_IMODE(before.st_mode)).encode() + b"\0" + contents
+        return str(before.st_mode).encode() + b"\0" + contents
     except OSError:
         return None
 
