@@ -131,13 +131,21 @@ def affected_checks(repo, base, discovery=None):
     return selected, evidence
 
 
+def file_sha256(path):
+    hashed = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(65536), b""):
+            hashed.update(chunk)
+    return hashed.hexdigest()
+
+
 def affected_inputs(repo, paths):
     result = []
     for name in paths:
         path = repo / name
         state, value = "file", None
         try:
-            value = receipt.digest(path.read_bytes())
+            value = file_sha256(path)
         except FileNotFoundError:
             state = "absent"
         except IsADirectoryError:
@@ -267,13 +275,14 @@ def swift_paths(repo, names):
 
 
 def observe_swift_inputs(repo, paths):
+    root = repo.resolve()
     inputs = []
     for path in paths:
         try:
-            digest = receipt.digest(path.read_bytes())
+            digest = file_sha256(path)
         except OSError:
             digest = None
-        inputs.append({"path": str(path.relative_to(repo.resolve())), "sha256": digest})
+        inputs.append({"path": str(path.relative_to(root)), "sha256": digest})
     return inputs
 
 
