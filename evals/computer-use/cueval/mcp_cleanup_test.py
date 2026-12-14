@@ -5,7 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, mock_open, patch
 
-from . import mcp
+if __package__:
+    from . import mcp
+else:  # Changed test files CI invokes this file directly.
+    import mcp
 
 
 class CleanupTests(unittest.TestCase):
