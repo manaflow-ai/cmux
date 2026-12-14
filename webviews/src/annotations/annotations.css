@@ -137,9 +137,7 @@
   border-radius: 50% 50% 50% 4px;
   background: var(--cv-annotation-accent);
   --cv-annotation-marker-ring: var(--cmux-surface-solid, var(--cmux-app-window, Canvas));
-  box-shadow:
-    0 0 0 2px var(--cv-annotation-marker-ring),
-    var(--elevation-1);
+  outline: 2px solid var(--cv-annotation-marker-ring);
   color: var(--cv-annotation-on-accent);
   font-size: var(--text-caption);
   font-weight: var(--weight-strong);
