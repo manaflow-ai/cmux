@@ -264,4 +264,6 @@ export function setChatLoadPhase(doc: Document, phase: ChatLoadPhase): void {
 /// screen after the page is ready, long enough to film the loading state.
 export const SNAPSHOT_LOAD_HOLD_QUERY = "cmux-chat-load-hold";
 /// Marks a copy already scheduled for that hold, so it is held once.
+/// The same hold from page storage (ms), for a reload that takes no arguments; capped, off by default.
+export const SNAPSHOT_LOAD_HOLD_STORAGE_KEY = "cmux-chat-load-hold";
 export const SNAPSHOT_LOAD_HOLD_ATTRIBUTE = "data-cmux-chat-load-hold";
