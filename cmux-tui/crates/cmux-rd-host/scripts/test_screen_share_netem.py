@@ -67,6 +67,15 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         netem.retain_input_evidence(rec, {"g2g_ms": None})
         self.assertEqual(rec, {"g2g_ms": None, "lost": None})
 
+    def test_benchmark_profile_records_comparable_settings(self):
+        args = self._args(workload="marker", size="1920x1080", one_ns=False,
+                          blip_at=3.0, timeout=90.0, serve_arg=["private"], host_wrap="private")
+        expected = {"workload": "marker", "size": "1920x1080", "sample_budget": 80,
+                    "one_ns": False, "trigger_s": 3.0, "timeout_s": 90.0}
+        self.assertEqual(netem.benchmark_profile(args, 80, 10.0), expected)
+        self.assertIsNone(netem.benchmark_profile(args, 20, None)["trigger_s"])
+        self.assertEqual(netem.benchmark_profile(args, 80, netem.SWITCH), expected)
+
     def test_probe_runs_a_baseline_three_drops_and_a_switch_at_50ms_and_1pct(self):
         args = self._args(probe=True, rtt=0.0)
         rows = netem.plan(args, self._error)
@@ -381,6 +390,39 @@ class ScreenShareNetemSummaryTests(unittest.TestCase):
         self.assertEqual(row[10], "1000/1500/1500 (1/1 complete; bound 1000)")
         row = self.summary_rows([self.timeout_record([20], 1)])[0]
         self.assertEqual(row[10], "1000/1000/1000 (1/1 complete; bound 1000)")
+
+    def test_summary_separates_benchmark_profiles(self):
+        base = {"row": "baseline", "rtt_ms": 50, "loss_pct": 1,
+                "benchmark_profile": {"workload": "marker", "size": "1920x1080",
+                                      "sample_budget": 20, "one_ns": False,
+                                      "trigger_s": None, "timeout_s": 90}}
+        for field, value in (("workload", "motion"), ("size", "3840x2160"),
+                             ("sample_budget", 100), ("one_ns", True),
+                             ("trigger_s", 3), ("timeout_s", 120)):
+            with self.subTest(field=field):
+                changed = dict(base, benchmark_profile=dict(base["benchmark_profile"], **{field: value}))
+                rows = self.summary_rows([dict(base, ok=True, connect_ms=20), dict(changed, ok=False)])
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(sorted(r[2] for r in rows), ["0/1", "1/1"])
+                self.assertTrue(all("profile " in r[1] for r in rows))
+
+    def test_summary_merges_equivalent_profiles_and_keeps_legacy_separate(self):
+        profile = {"size": "1920x1080", "workload": "marker"}
+        reverse = dict(reversed(list(profile.items())))
+        rows = self.summary_rows([
+            {"row": "baseline", "benchmark_profile": profile, "ok": True, "connect_ms": 20},
+            {"row": "baseline", "benchmark_profile": reverse, "ok": True, "connect_ms": 30},
+            {"row": "baseline", "ok": False},
+        ])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][1:3], ["baseline", "0/1"])
+        self.assertIn("profile ", rows[1][1])
+        self.assertEqual(rows[1][2], "2/2")
+
+    def test_summary_profile_does_not_break_table_columns(self):
+        rows = self.summary_rows([{"row": "baseline", "benchmark_profile": {"workload": "a|b"}}])
+        self.assertEqual(len(rows[0]), 13)
+        self.assertIn("a&#124;b", rows[0][1])
 
     def test_summary_keeps_failed_rows_without_bandwidth(self):
         rows = self.summary_rows([
