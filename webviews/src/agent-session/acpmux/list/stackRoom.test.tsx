@@ -400,11 +400,6 @@ describe("growth that needs the room rendered", () => {
       },
     };
   }
-  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const nextGrowthTask = async () => {
-    await nextFrame();
-    await nextTask();
-  };
 
   for (const follows of [true, false]) {
     test(`${follows ? "a short followed chat" : "a scrolled-up chat"} renders after the growth observer yields`, async () => {
@@ -413,7 +408,7 @@ describe("growth that needs the room rendered", () => {
         fieldGrows(chat.stack.field, 62);
         chat.motion.resized();
         expect(chat.measured).toEqual([]);
-        await nextGrowthTask();
+        await nextFrame();
         expect(chat.measured).toEqual([22]);
       } finally {
         chat.stop();
@@ -428,22 +423,38 @@ describe("growth that needs the room rendered", () => {
       fieldGrows(chat.stack.field, 84);
       fieldGrows(chat.stack.field, 106);
       expect(chat.measured).toEqual([]);
-      await nextGrowthTask();
+      await nextFrame();
       expect(chat.measured).toEqual([66]);
     } finally {
       chat.stop();
     }
   });
 
+  test("a tray resize takes its room while the field waits for its frame", () => {
+    const chat = watch();
+    try {
+      fieldGrows(chat.stack.field, 62);
+      chat.stack.dock.querySelector<HTMLElement>(".acpmux-running-tray")!.dataset.height = "32";
+      chat.motion.resized();
+      expect(chat.measured).toEqual([22]);
+    } finally {
+      chat.stop();
+    }
+  });
+
   for (const beforeFrame of [true, false]) {
-    test(`leaving the chat cancels growth ${beforeFrame ? "before its frame" : "after its frame"}`, async () => {
+    test(`leaving the chat cancels ${beforeFrame ? "pending growth" : "pending resize replay"}`, async () => {
       const chat = watch();
       try {
         fieldGrows(chat.stack.field, 62);
+        chat.motion.resized();
         if (!beforeFrame) await nextFrame();
+        const expected = beforeFrame ? [] : [22];
+        expect(chat.measured).toEqual(expected);
         chat.motion.stop();
-        await nextTask();
-        expect(chat.measured).toEqual([]);
+        await nextFrame();
+        await nextFrame();
+        expect(chat.measured).toEqual(expected);
       } finally {
         chat.stop();
       }

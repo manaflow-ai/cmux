@@ -2046,10 +2046,16 @@ function TranscriptView({
     /// Growth events heard, so a wait for one knows whether it came.
     let growths = 0;
     const resized = () => {
-      if (growthFrames.holdResize()) return;
+      const rows = thread.current;
+      const ownClock = ownClockMoved();
+      const asks = asksFolding();
+      const transaction = rows && transactionOn(rows) ? threadTransaction(rows) : undefined;
+      const sendMotion = performance.now() < sendRiseUntil.current || transaction?.active() || transaction?.expecting();
+      const fieldOnly = !ownClock && !asks && !sendMotion;
+      if (fieldOnly && growthFrames.holdResize()) return;
       // A growth that already landed (its room still deferred, waiting for the idle lane) claims no new edit: taken here, the room read the field at the new line's height, the rows glided there, and the edit's growth then rode them up by the same line again, a line over the composer until a later glide brought them back (list/listDockMotion.ts; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
       const growthMoving = !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
-      if (growthPendingIn(dock) && !growthMoving) {
+      if (fieldOnly && growthPendingIn(dock) && !growthMoving) {
         if (!waitedForGrowth) {
           const heard = growths;
           waitedForGrowth = requestAnimationFrame(() => {
@@ -2059,10 +2065,8 @@ function TranscriptView({
         }
         return;
       }
-      const rows = thread.current;
-      const ownClock = ownClockMoved();
       // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and nothing renders. Anything else that moved, or a resize once the field landed, takes the room now.
-      if (deferred && growth && !ownClock && !asksFolding()) {
+      if (deferred && growth && fieldOnly) {
         if (growth.field.getAnimations().length > 0) return;
         // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its growth went and the rise (fill forwards) draws the rows where the room puts them: the room waits for the idle lane, as the rise's finish does (chat-render-pipeline.md R11), or for whatever measures first.
         if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.to) < 0.5) {
@@ -2079,7 +2083,7 @@ function TranscriptView({
           ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
           : 0;
       takeRoom(snapped);
-      if (!rows || growth || asksFolding() || ownClock) {
+      if (!rows || growth || asks || ownClock) {
         take();
         return;
       }

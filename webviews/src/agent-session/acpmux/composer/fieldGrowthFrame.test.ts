@@ -50,11 +50,11 @@ test("a growth scheduled during run is flushed after the release callback", () =
 });
 
 test("the latest growth is coalesced and a held resize replays once", () => {
-  let seen = 0;
+  const seen: number[] = [];
   let resized = 0;
   const controller = deferFieldGrowth(
-    () => {
-      seen++;
+    ({ detail }) => {
+      seen.push(detail.from);
     },
     () => {
       resized++;
@@ -65,12 +65,26 @@ test("the latest growth is coalesced and a held resize replays once", () => {
   controller.schedule(growth(2));
   expect(controller.holdResize()).toBe(true);
   nextFrame();
-  expect(seen).toBe(1);
+  expect(seen).toEqual([2]);
   expect(resized).toBe(0);
   nextFrame();
   expect(resized).toBe(1);
   nextFrame();
   expect(resized).toBe(1);
+});
+
+test("stop after growth cancels the held resize replay", () => {
+  const events: string[] = [];
+  const controller = deferFieldGrowth(
+    () => events.push("growth"),
+    () => events.push("resize"),
+  );
+  controller.schedule(growth(1));
+  expect(controller.holdResize()).toBe(true);
+  nextFrame();
+  controller.stop();
+  nextFrame();
+  expect(events).toEqual(["growth"]);
 });
 
 test("stop cancels pending growth and held-release callbacks", () => {

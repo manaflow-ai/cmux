@@ -190,14 +190,17 @@ export function watchDockMotion(
   /// A growth whose field still moves; a landed one (its room still deferred) claims no new edit.
   const growthMoving = () => !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
   const resized = () => {
-    if (growthFrames.holdResize()) return;
+    const own = ownClockMoved();
+    const asks = asksFolding();
+    const fieldOnly = !own && !asks;
+    if (fieldOnly && growthFrames.holdResize()) return;
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then. A growth that already landed (its room waiting
     // for the idle lane) is not this edit's: taken here, the room read the field at its new line's
     // height, the rows glided there, and the growth's event then rode them up by the same line again,
     // a line over the composer until a later glide brought them back (the transcript bounce under
     // load; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
-    if (growthPendingIn(dock) && !growthMoving()) {
+    if (fieldOnly && growthPendingIn(dock) && !growthMoving()) {
       if (!waited) {
         const heard = growths;
         waited = requestAnimationFrame(() => {
@@ -208,10 +211,9 @@ export function watchDockMotion(
       return;
     }
     const rows = thread();
-    const own = ownClockMoved();
     // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and
     // nothing renders. Anything else that moved, or a field that landed elsewhere, takes the room now.
-    if (deferred && growth && !own && !asksFolding()) {
+    if (deferred && growth && fieldOnly) {
       if (growth.field.getAnimations().length > 0) return;
       // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its
       // growth went, and the rise (fill forwards) draws the rows where the room puts them: taking the
@@ -233,7 +235,7 @@ export function watchDockMotion(
         ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
         : 0;
     takeRoom(snapped);
-    if (!rows || growth || own || asksFolding()) return measure(toGrow());
+    if (!rows || growth || !fieldOnly) return measure(toGrow());
     const top = drawnAt(rows);
     const before = top();
     measure(0);
