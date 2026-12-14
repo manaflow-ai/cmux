@@ -226,6 +226,8 @@ const out = {};
   const waits = [];
   let calls = 0;
   const hook = guard.budgetRequest({ spares: [], now: () => 1000000, sleep: async (ms) => waits.push(ms) });
+  try { await hook(async () => { throw limit(); }, { method: 'GET', url: '/actions/runs', request: { skipQuotaWait: true } }); }
+  catch (error) { out.optional = error.status; }
   out.waited = (await hook(async () => { calls += 1; if (calls === 1) throw limit(); return { data: 'after' }; },
     { method: 'GET', url: '/repos/{owner}/{repo}/git/ref/{ref}', ref: 'heads/x' })).data;
   out.waits = waits;
@@ -274,6 +276,7 @@ def test_the_guard_hook() -> None:
     assert out["write"] == 403 and out["sent"] == [["primary", "GET"], ["spare", "GET"], ["primary", "PATCH"]], out
     assert out["waited"] == "after" and out["waits"] == [101000], out
     # A reset beyond the three-minute bound is returned to the caller, not waited for.
+    assert out["optional"] == 403, out
     assert out["far"] == 403 and out["farWaits"] == 1, out
     assert out["compares"] == 2, out
     assert out["runs"] == 2, out
