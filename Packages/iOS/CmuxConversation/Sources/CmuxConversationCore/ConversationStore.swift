@@ -271,6 +271,26 @@ public final class ConversationStore {
         transcriptCache.saveScrollKnob(transcriptCacheKey, knob)
     }
 
+    /// An attachment's bytes as this device holds them (a host's kept pictures), asked for a
+    /// message read from the device's history, which stores none. Nil: there are none, and the
+    /// attachment shows its placeholder until the server's page brings it. With it, a kept
+    /// picture is drawn with the kept row, before any link: without it the row waited for the
+    /// link to learn that its bytes were on the device all along.
+    public var keptAttachmentData: (@MainActor (ConversationAttachment) -> Data?)?
+
+    /// `messages` with the bytes this device holds for the attachments that came without any.
+    private func withKeptBytes(_ messages: [ConversationMessage]) -> [ConversationMessage] {
+        guard let keptAttachmentData else { return messages }
+        return messages.map { message in
+            guard message.attachments.contains(where: { $0.localData == nil }) else { return message }
+            var message = message
+            for index in message.attachments.indices where message.attachments[index].localData == nil {
+                message.attachments[index].localData = keptAttachmentData(message.attachments[index])
+            }
+            return message
+        }
+    }
+
     /// The kept messages become the transcript, unless the server's already did.
     private func showKept(_ kept: ConversationTranscriptSnapshot) {
         guard !hasLoadedNewest, !kept.messages.isEmpty, !messages.contains(where: { $0.seq != nil }) else { return }
@@ -279,7 +299,7 @@ public final class ConversationStore {
         let local = messages
         messages = []
         indexByID = [:]
-        for message in kept.messages { upsert(message) }
+        for message in withKeptBytes(kept.messages) { upsert(message) }
         for message in local { upsert(message) }
         sortAndReindex()
         isShowingKeptTranscript = true
@@ -1387,7 +1407,7 @@ public final class ConversationStore {
     private func applyOlder(_ page: ConversationHistoryPage, expectedOldest: Int) {
         olderWanted = false
         var olderMessages: [ConversationMessage] = []
-        for message in page.messages where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
+        for message in withKeptBytes(page.messages) where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
             guard let seq = message.seq, seq < expectedOldest else { continue }
             olderMessages.append(message)
         }
@@ -1685,7 +1705,7 @@ public final class ConversationStore {
         isLoadingNewer = false
         guard !isAtNewest else { return }
         var added: [ConversationMessage] = []
-        for message in page.sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
+        for message in withKeptBytes(page).sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
             guard let seq = message.seq, seq > newestSeq, !message.isScheduled, indexByID[message.id] == nil,
                   !deletedMessageIDs.contains(message.id) else { continue }
             added.append(absorbPoll(message))
