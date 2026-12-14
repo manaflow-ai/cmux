@@ -154,7 +154,8 @@ class Host:
         return env
 
 
-LEAVING_THE_SIGNER = {"sign-live-code-variant", "nightly-next-pkg", "generate-nightly-deltas"}
+LEAVING_THE_SIGNER = {"sign-live-code-variant", "nightly-next-pkg", "generate-nightly-deltas",
+                      "recover-nightly-next-notarization"}
 
 
 class NightlyJobSdkroot(unittest.TestCase):
