@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49359025566",
+  "recorded_at": "2026-12-14T18:42:46Z",
+  "reason": "cmux-tui 6ca324fc663a changes the image's cmux-tui (pinned 3fee3da3ac16)",
+  "dry_run": false,
+  "cmux_tui": "6ca324fc663aa417c5c6c345ae31a44ce5d4898e",
+  "fixes": [
+    {
+      "sha": "6ca324fc663aa417c5c6c345ae31a44ce5d4898e",
+      "mergedAt": "2026-12-14T17:43:46Z",
+      "subject": "relay: a slot object from before homes keeps its slot in place during a rollout (#83514)"
+    },
+    {
+      "sha": "88cc4ea7ddaee29f3b893a11ca0ccef35fc62f16",
+      "mergedAt": "2026-12-14T17:39:40Z",
+      "subject": "Computer Use: index pending preview updates by session (#83395)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T18:42:46Z",
+    "snapshot_id": "sh-9b45e8accf204c6e9d13bd4044e03ddb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49359025566): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3c5ab98307ab85d419ef466ca62d00772c90a5b7",
+    "image": "cloud-native-auto-6ca324fc-49359025566-1",
+    "revision": "ci-49359025566-1",
+    "at": "2026-12-14T18:42:46Z"
+  },
+  "rolled_back": false
+}
