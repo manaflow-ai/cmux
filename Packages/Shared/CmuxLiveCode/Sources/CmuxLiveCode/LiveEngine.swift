@@ -177,7 +177,7 @@ public actor LiveEngine {
     }
 
     private func say(_ line: String) {
-        NSLog("cmux live code: %@", line)
+        NSLog("[probe] cmux live code: %@", line)
         folder.append("live code: \(line)")
     }
 
