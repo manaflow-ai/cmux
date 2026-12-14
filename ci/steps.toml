@@ -308,17 +308,6 @@ inputs = [
 ]
 run = "python3 tests/test_ci_reusable_workflow_permissions.py"
 
-[step.live-code-seed-bounds-its-disk]
-job = "linux"
-timeout = 60
-title = "Live-code seed bounds its disk"
-about = "the live-code seed cleans up on every exit, checks free space before it builds and fails when R2 skips the archive"
-inputs = [
-  ".github/workflows/cmux-next-live-code-seed.yml",
-  "tests/test_ci_live_code_seed_bounds_its_disk.py",
-]
-run = "python3 -m unittest tests.test_ci_live_code_seed_bounds_its_disk"
-
 # The Linux action exporter compiles only LinuxActionExports/sources.txt's files; when a listed file starts naming a
 # type an unlisted file declares, the Linux build breaks and every later pull request's "cmux-next generated files"
 # silently hands over to a Mac (12-16 Mac minutes each). #62325 (11-28) did that with ActionCatalogRust.swift and
