@@ -401,6 +401,8 @@ export class SearchIndex<T> {
   /** The letters that start a word of the item: both fuzzy tiers start at a word's start. */
   private readonly startMasks: Uint32Array;
   private readonly signatures: string[];
+  /** Rows containing each letter/digit bit, used to seed a first query without history. */
+  private readonly rowsByBit: readonly Uint32Array[];
   private readonly boosts: Float64Array | undefined;
   private readonly weights: Float64Array;
   private readonly typos: boolean;
@@ -418,6 +420,7 @@ export class SearchIndex<T> {
     this.masks = new Uint32Array(count);
     this.startMasks = new Uint32Array(count);
     this.signatures = [];
+    const rowsByBit = Array.from({ length: 32 }, () => [] as number[]);
     let widest = 0;
     for (let index = 0; index < count; index += 1) {
       const item = items[index]!;
@@ -445,8 +448,15 @@ export class SearchIndex<T> {
       }
       this.signatures[index] = signature;
       this.byKey.set(key, index);
+      let bits = this.masks[index]!;
+      while (bits !== 0) {
+        const least = bits & -bits;
+        rowsByBit[31 - Math.clz32(least)]!.push(index);
+        bits = (bits & (bits - 1)) >>> 0;
+      }
       if (texts.length > widest) widest = texts.length;
     }
+    this.rowsByBit = rowsByBit.map((rows) => Uint32Array.from(rows));
     const given = config.weights ?? [];
     this.weights = new Float64Array(widest);
     for (let at = 0; at < widest; at += 1) this.weights[at] = given[at] ?? given[given.length - 1] ?? 1;
@@ -531,20 +541,53 @@ export class SearchIndex<T> {
       this.history.set(key, kept);
       return kept;
     }
+    // The strict pass's mask is also a cheap candidate index. Seed a first query from the rarest
+    // letter it needs, then score only those rows. This keeps a large catalog from paying a full
+    // scan for the first key, while preserving the mask test below for the remaining letters.
+    let queryMask = 0;
+    for (const word of query.words) if (!typos || word.flat.length < TYPO_MIN) queryMask |= word.mask;
+    queryMask >>>= 0;
     // The fewest rows an earlier answer of the same pass holds every match of this one in.
     let from: Uint32Array | undefined;
     for (const result of this.history.values())
       if (result.typos === typos && (!from || result.rows.length < from.length) && narrows(result.query, query, typos))
         from = result.rows;
+    let rarest: Uint32Array | undefined;
+    if (queryMask !== 0) {
+      for (let bitIndex = 0; bitIndex < 32; bitIndex += 1) {
+        if ((queryMask & (1 << bitIndex)) === 0) continue;
+        const candidates = this.rowsByBit[bitIndex]!;
+        if (!rarest || candidates.length < rarest.length) rarest = candidates;
+      }
+    }
+    if (rarest && (!from || rarest.length < from.length)) {
+      if (!from) from = rarest;
+      else {
+        // Both lists are in item order. Intersecting the smaller posting list avoids rescoring
+        // rows retained by a broad prefix query while keeping the narrowing result sorted.
+        const intersection = new Uint32Array(Math.min(from.length, rarest.length));
+        let left = 0;
+        let right = 0;
+        let found = 0;
+        while (left < from.length && right < rarest.length) {
+          const a = from[left]!;
+          const b = rarest[right]!;
+          if (a === b) {
+            intersection[found++] = a;
+            left += 1;
+            right += 1;
+          } else if (a < b) left += 1;
+          else right += 1;
+        }
+        from = intersection.slice(0, found);
+      }
+    }
     const count = from ? from.length : this.items.length;
     const rows = new Uint32Array(count);
     const scores = new Float64Array(count);
     let found = 0;
     // Strict: every letter of every word. Typo pass: every letter of each word too short for a typo
     // (those match only as in the strict pass), so a typo pass is not a test of every row.
-    let queryMask = 0;
-    for (const word of query.words) if (!typos || word.flat.length < TYPO_MIN) queryMask |= word.mask;
-    queryMask >>>= 0;
     const masks = this.masks;
     const boosts = this.boosts;
     for (let at = 0; at < count; at += 1) {
