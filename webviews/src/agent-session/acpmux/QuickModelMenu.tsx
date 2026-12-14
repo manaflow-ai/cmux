@@ -825,7 +825,12 @@ export function QuickModelMenu({
         </MenuItem>
       )}
       {!query && shown?.note && shown.setUp && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
+        <MenuItem
+          className="acpmux-quick-item"
+          closeOnClick={!shown.setUpInPlace}
+          disabled={shown.setUpInPlace && shown.setup?.busy}
+          onSelect={() => shown.setUp?.()}
+        >
           <span className="acpmux-menu-label">{shown.setUpLabel ?? t("harnesses.install")}</span>
         </MenuItem>
       )}

@@ -1040,6 +1040,8 @@ export function ModelPicker(given: ModelPickerProps) {
   const selected = starredView
     ? undefined
     : (harnesses.find((entry) => entry.ids.includes(selectedHarness ?? "")) ?? current);
+  const selectedSetup =
+    selected && !cloudServed ? props.setups?.[selected.acpmuxHarness ?? selected.id] : undefined;
   const fastLocked = Boolean(
     (selected && cloudDisconnected(selected)) || (currentEntry && cloudDisconnected(currentEntry)),
   );
@@ -1659,11 +1661,16 @@ export function ModelPicker(given: ModelPickerProps) {
             }
           : {}),
         ...(missing ? { notInstalled: true } : {}),
+        ...(!cloudServed && props.setups?.[entry.acpmuxHarness ?? entry.id]
+          ? { setup: props.setups[entry.acpmuxHarness ?? entry.id] }
+          : {}),
         ...(missing && entry.id === "vercel-ai-gateway" ? { setUpLabel: t("permission.external.openSettings") } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
         // (cmux#68911: a started chat had no Install at all, only "Not installed").
-        ...(missing && (installHere(entry) ?? onAddAgent) ? { setUp: (installHere(entry) ?? onAddAgent)! } : {}),
+        ...(missing && (installHere(entry) ?? onAddAgent)
+          ? { setUp: (installHere(entry) ?? onAddAgent)!, ...(installHere(entry) ? { setUpInPlace: true } : {}) }
+          : {}),
         ...(signInNote ? { note: signInNote } : {}),
         ...(pickerState(entry) === "unsupported" ? { cloudSoon: true } : {}),
         ...(locked ? { locked: true, cloudReason: signInNote } : {}),
@@ -1800,6 +1807,8 @@ export function ModelPicker(given: ModelPickerProps) {
     catalog,
     catalogRefresh,
     refreshCatalog,
+    refreshStatus,
+    props.setups,
     blockedProbe,
   ]);
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
@@ -2337,7 +2346,6 @@ export function ModelPicker(given: ModelPickerProps) {
                   : {}),
                 ...(!cloudServed && update && updateText ? { update: { text: updateText, run: update.update } } : {}),
                 ...(!cloudServed && updates ? { updates } : {}),
-                ...(!cloudServed && props.setup ? { setup: props.setup } : {}),
                 // This harness's top models, including the running one; a signed-out harness lists none.
                 models:
                   modelsNeeded && chipEntry && listsModels(chipEntry)
@@ -2710,6 +2718,27 @@ export function ModelPicker(given: ModelPickerProps) {
                       </span>
                     </Button>
                   )}
+                {selected && !searching && !starredView && selectedSetup && (
+                  // The selected harness's own setup, in the background (harnessSetup.ts): another tab
+                  // shows its own state, and any harness's model still picks meanwhile.
+                  <output className="acpmux-cols-setup" data-busy={selectedSetup.busy ? "" : undefined}>
+                    {selectedSetup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
+                    <span className="acpmux-cols-setup-text">
+                      <span>{selectedSetup.text}</span>
+                      {selectedSetup.detail && (
+                        // tooltip-allow: the installer's last line can run long; the strip shows one line
+                        <span className="acpmux-cols-setup-detail" title={selectedSetup.detail}>
+                          {selectedSetup.detail}
+                        </span>
+                      )}
+                    </span>
+                    {selectedSetup.actions.map((action) => (
+                      <button key={action.label} type="button" className="acpmux-cols-update-action" onClick={action.run}>
+                        {action.label}
+                      </button>
+                    ))}
+                  </output>
+                )}
                 {selected && !searching && !starredView && missingHere(selected) ? (
                   <>
                     <div className={emptyNote}>{t("harnesses.notInstalledNamed", { agent: selected.name })}</div>
@@ -2718,10 +2747,11 @@ export function ModelPicker(given: ModelPickerProps) {
                         bare
                         type="button"
                         className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
+                        disabled={!!installHere(selected) && !!selectedSetup?.busy}
                         onClick={() => {
                           const install = installHere(selected);
                           if (!install) return addHarness();
-                          close();
+                          // Installs in place, in the background: the picker stays open on its progress.
                           install();
                         }}
                       >
@@ -2785,8 +2815,17 @@ export function ModelPicker(given: ModelPickerProps) {
                   <>
                     <div className={emptyNote}>{selected.checking ? statusTexts.checking : unavailableText}</div>
                     {catalogRefresh && (
-                      <Button bare type="button" className={modelRow} onClick={refreshCatalog}>
-                        {t("picker.refreshCatalog")}
+                      <Button
+                        bare
+                        type="button"
+                        className={modelRow}
+                        disabled={refreshStatus === "fetching"}
+                        onClick={refreshCatalog}
+                      >
+                        {refreshStatus === "fetching" && (
+                          <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />
+                        )}
+                        {refreshStatus === "fetching" ? t("picker.catalogRefreshing") : t("picker.refreshCatalog")}
                       </Button>
                     )}
                   </>

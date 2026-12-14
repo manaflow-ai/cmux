@@ -79,7 +79,9 @@ export type ModelPickerProps = {
   addAgentLabel?: string;
   /// A pick of a model whose harness needs setup here (not installed or signed out): the composer installs, signs in, then starts the chat (harnessSetup.ts). With it, search finds those models too; without it their rows are inert and the tab offers Install… or Log In.
   onSetUpPick?(pick: SetupRequest): void;
-  setup?: QuickSetup;
+  /// Each harness being set up (harnessSetup.ts), keyed by acpmux harness id: its progress shows
+  /// under its own tab only, so another tab shows its own state while it installs.
+  setups?: Readonly<Record<string, QuickSetup>>;
   /// The chat has started, so its harness is fixed, as in Claude Code (Leo 2026-10-19): the menu lists `harness`'s models only, with search and More models, no rail, Starred tab or Add harness…. A New Tab or a chat with no message yet leaves it unset.
   harnessFixed?: boolean;
   /// With `harnessFixed`, a started chat can fork to another harness (Leo 2026-10-22: "need to be

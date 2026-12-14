@@ -60,9 +60,9 @@ export type QuickMenu = {
   widthLook?: "fit" | "stable" | "snug" | "wide";
   /// Auth for the selected session/route only, as acpmux last verified it.
   auth?: { verdict: SessionAuth; onLogin?(): void; onRefresh?(): void };
-  /// A picked model's harness being set up (harnessSetup.ts): a strip over the lists says what it is
-  /// doing (`busy`: a spinner), with the last installer line under it and its actions (Sign In,
-  /// Try Again, Cancel). It shows whatever tab or search the menu shows.
+  /// A harness being set up (harnessSetup.ts) with no tab to show it under (a menu with no rail): a
+  /// strip over the lists says what it is doing (`busy`: a spinner), with the last installer line
+  /// under it and its actions (Sign In, Try Again, Cancel). With a rail, each tab's `setup` shows.
   setup?: QuickSetup;
   /// Fast mode: the menu's last checkbox row, its one place. Absent where the running model has
   /// none; the model button owns it for every harness.
@@ -204,8 +204,13 @@ export type QuickFamily = {
   logInLabel?: string;
   /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
   logInKeepsOpen?: true;
-  /// Sets up a harness this machine does not have (its Install… row).
+  /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
+  /// menu stays open and shows its progress (`setup`).
   setUp?(): void;
+  /// This harness's own setup (harnessSetup.ts): its strip shows only under this tab.
+  setup?: QuickSetup;
+  /// Its Install… row installs in place (harnessSetup.ts), not on the Harnesses page.
+  setUpInPlace?: boolean;
   setUpLabel?: string;
   /// True when the harness is not installed on this machine (hidden from "Other accounts" when
   /// another installed route already serves the tab).

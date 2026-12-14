@@ -876,6 +876,9 @@ function Columns({
       ),
     );
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === shown?.id));
+  // A setup shows under its own harness's tab only (the person, 2026-12-13: oh-my-pi's install showed
+  // over Prime Intellect's Install); a menu handed one setup of its own (`setup`) shows it.
+  const shownSetup = shown?.setup ?? setup;
   const found = useMemo(() => (query && search ? search.find(query) : undefined), [query, search]);
   const groups = useMemo(
     () => (found ? searchGroups(found, list, families.current) : undefined),
@@ -2641,20 +2644,20 @@ function Columns({
 
                   {/* A picked model's harness being set up (harnessSetup.ts): aligned with the models
               column, never cutting across the left harness rail. */}
-                  {setup && (
+                  {shownSetup && (
                     <div className="acpmux-cols-setup-wrap">
-                      <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
-                        {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
+                      <output className="acpmux-cols-setup" data-busy={shownSetup.busy ? "" : undefined}>
+                        {shownSetup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
                         <span className="acpmux-cols-setup-text">
-                          <span>{setup.text}</span>
-                          {setup.detail && (
+                          <span>{shownSetup.text}</span>
+                          {shownSetup.detail && (
                             // tooltip-allow: the installer's last line can run long; the strip shows one line
-                            <span className="acpmux-cols-setup-detail" title={setup.detail}>
-                              {setup.detail}
+                            <span className="acpmux-cols-setup-detail" title={shownSetup.detail}>
+                              {shownSetup.detail}
                             </span>
                           )}
                         </span>
-                        {setup.actions.map((action) => (
+                        {shownSetup.actions.map((action) => (
                           <button
                             key={action.label}
                             type="button"
@@ -2766,7 +2769,14 @@ function Columns({
                       <DrivenRow
                         kind="button"
                         className="acpmux-cols-row"
+                        aria-disabled={shown.setup?.busy || undefined}
                         onPick={() => {
+                          // An install runs in place, in the background: the menu stays open on its
+                          // progress, and the person may pick any other harness's model meanwhile.
+                          if (shown.setUpInPlace) {
+                            if (!shown.setup?.busy) shown.setUp?.();
+                            return;
+                          }
                           close();
                           shown.setUp?.();
                         }}

@@ -290,11 +290,10 @@ test("a model of another harness picks and starts while an install runs", async 
   expect(row).toBeDefined();
   await click(row!);
   expect(host.switched.at(-1)?.harness).toBe("codex");
-  // DeepSeek keeps installing.
-  await open();
-  await showTab("DeepSeek");
-  expect(setupText()).toBe("Installing DeepSeek…");
-  expect(shell.runs[0]!.exit).toBeUndefined();
+  // DeepSeek keeps installing in the background, and its setup holds neither the chip nor the chat.
+  expect(shell.runs.length).toBe(1);
+  expect(shellCalls).not.toContain("shell.stop");
+  expect(chip().textContent).not.toContain("Installing");
 });
 
 let shellCalls: string[] = [];
