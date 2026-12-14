@@ -295,6 +295,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Some(error) = verb_not_prompt(rest) {
         return Some(usage_failure(&error, global.output));
     }
+    if let Some(code) = super::scope_help::print_nested_action_help(scope, rest) {
+        return Some(code);
+    }
     let rest = start_words(rest)?;
     // `--cloud-token-file` / `--cloud-token-stdin`: read first in `run_main` (cloud_token.rs).
     let rest = match cloud_token::strip(rest) {
@@ -328,12 +331,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return Some(super::wire::print_local_error(&error, global.output, 3));
     }
     let start = match parsed {
-        Ok(Parsed::Help) => {
-            // The cmux app's `chat …` verbs too (cli/app_action_help.rs).
-            let usage = super::app_action_help::append("chat", USAGE);
-            print!("{}", usage.as_deref().unwrap_or(USAGE));
-            return Some(0);
-        }
+        Ok(Parsed::Help) => return Some(super::scope_help::print_chat_scope_help()),
         Ok(Parsed::Run(start)) => start,
         Err(error) => return Some(usage_failure(&error, global.output)),
     };
