@@ -86,6 +86,23 @@ struct RemoteLayerControlMethodsTests {
         #expect(try RemoteLayerControlMethods.answer(["tab": "k"]) == .object(["tab": .string("k")]))
     }
 
+    /// A pane's state is a reply, not a refusal. It once carried the helper's last error as `error` (empty when none),
+    /// so every `remoteLayer.state {tab}`, `remoteLayer.quit` and `remoteLayer.restart` came back a control error with
+    /// an empty message: `cmux helper state` failed, and a fresh launch's first open looked like a tab that never showed.
+    @Test func aPanesStateIsAReplyNotARefusal() throws {
+        let session = RemoteLayerPaneSession(source: nil, launcher: RemoteLayerPaneSessionTests.StandInLauncher())
+        #expect(session.report["error"] == nil)
+        #expect(session.report["last_error"] as? String == "")
+        let reply = try RemoteLayerControlMethods.answer(session.report)
+        guard case .object(let fields) = reply else {
+            Issue.record("the state is not an object")
+            return
+        }
+        if case .string(let phase) = fields["phase"] { #expect(phase == "empty") } else { Issue.record("no phase") }
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        #expect(throws: ControlError.self) { try RemoteLayerControlMethods.answer(panes.state(tab: "no-such-tab")) }
+    }
+
     /// A repeat of a question the person just declined is refused at once, with no card, and says so (the code stays
     /// `declined`); each refusal names what happened.
     @Test func aRepeatOfADeclineSaysCmuxDidNotAskAgain() async throws {

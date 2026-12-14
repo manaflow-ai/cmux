@@ -1,7 +1,8 @@
 import AppKit
 
 extension RemoteLayerPaneSession {
-    /// State for `remoteLayer.state` (tests, the report).
+    /// State for `remoteLayer.state` (tests, the report). Never an `error` key: a reply with one is a refusal
+    /// (``RemoteLayerControlMethods/answer(_:)``), so the helper's last error is `last_error`.
     public var report: [String: Any] {
         let phaseText: String = switch phase {
         case .empty: "empty"
@@ -14,7 +15,7 @@ extension RemoteLayerPaneSession {
         }
         let previewing = preview != nil
         let state: [String: Any] = ["phase": phaseText, "name": name, "title": tabTitle, "pid": Int(pid), "context_id": Int(contextID),
-                "shown_context_id": Int(view.contextID), "starts": starts, "exits": exits, "error": lastError ?? "",
+                "shown_context_id": Int(view.contextID), "starts": starts, "exits": exits, "last_error": lastError ?? "",
                 "sent_seq": Int(sentSeq), "acked_seq": Int(ackedSeq), "route": source?.route ?? "", "picture_pinned_top": view.pinsPictureTop,
                 "text_accepts": view.textState.accepts, "marked": view.hasMarkedText(),
                 "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "focused": view.window?.firstResponder === view,
