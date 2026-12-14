@@ -39,8 +39,9 @@ final class SettingsWindowService: InternalPageProvider {
         services.pages.window(showing: .settings, windows: services.windows.controllers)?.window
     }
 
-    private var webPage: PageWebView?
-    private var transientPages: [String: PageWebView] = [:]
+    /// The page kept warm for the next open: made, loaded and drawn at rest, taken at the key (``KeptPage``).
+    private(set) lazy var kept = KeptPage(pool: services.pageHostPool, quiet: { [weak services] in services?.inputDispatch.inputQuiet(for: $0) == true }, size: { [weak services] in services?.newTabSpares.targetPaneSize },
+                                          make: { [weak services] route in services.flatMap { PageFactory(services: $0).settingsPage(route: route) } })
     /// Customize Menu… opens so far (``showMenus(_:)``).
     private var menusOpens = 0
     /// The route the next page view opens on.
@@ -135,21 +136,15 @@ final class SettingsWindowService: InternalPageProvider {
     var symbol: String { "gearshape" }
     var icon: IconName? { .settings }
 
-    /// The kept page when no other tab shows it, else a new one (a second window's tab).
+    /// The page that waits for this open when one does, else one made here; a second tab gets the next one.
     func makeView(for key: String, in window: WindowController?) -> NSView {
         let route = pendingRoute
         pendingRoute = nil
-        if let webPage, webPage.superview == nil {
-            if let route { webPage.reopen(route: route) }
-            return webPage
-        }
-        guard let page = PageFactory(services: services).settingsPage(route: route) else { return NSView() }
-        if webPage == nil { webPage = page } else { transientPages.updateValue(page, forKey: key)?.close() }
-        return page
+        return kept.view(for: key, route: route) ?? NSView()
     }
 
     func tabClosed(_ key: String) {
-        transientPages.removeValue(forKey: key)?.close()
+        kept.closed(key)
         services.settings?.endPreview()
     }
 

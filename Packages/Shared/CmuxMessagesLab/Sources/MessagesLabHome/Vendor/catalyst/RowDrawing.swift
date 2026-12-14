@@ -88,9 +88,9 @@ enum RowDraw {
             }
             return uncut(a, p.size.width) && uncut(b, q.size.width)
         case let (.replies(n, root, o), .replies(m, root2, o2)):
-            return !o && !o2 && n == m && root == root2
+            return !o && !o2 && n == m && root == root2 && a.cmuxIndent == b.cmuxIndent
         case let (.label(t, o, c), .label(t2, o2, c2)):
-            return !o && !o2 && t == t2 && c == c2
+            return !o && !o2 && t == t2 && c == c2 && a.cmuxIndent == b.cmuxIndent
         case let (.threadPreview(x), .threadPreview(y)):
             return !x.outgoing && x == y
         default:
@@ -607,7 +607,7 @@ enum PartRenderer {
                 Fixture.connector.setFill()
                 UIBezierPath(roundedRect: CGRect(x: disc.midX - w / 2, y: lineTop, width: w, height: lineEnd - lineTop), cornerRadius: w / 2).fill()
             }
-        } else {
+        } else if !pv.cmuxSkipStub {
             UIBezierPath(roundedRect: CGRect(x: 32.5, y: box.maxY + pv.stubGap, width: 2.5, height: pv.stubHeight), cornerRadius: 1.25).fill()
         }
         if pv.count >= 2 {
@@ -642,16 +642,19 @@ enum PartRenderer {
     static func drawQuoteBubble(_ ctx: CGContext, _ pv: ThreadPreview, box: CGRect) {
         var out = pv.outgoing
         // cmux: a quoted file card keeps the card's neutral fill on either side (HomeFileCard, #26395).
-        if case let .attachment(a) = pv.part, HomeFileCard.isCard(a) { out = false }
-        // cmux (2026-10-29, Messages group reference): a group's quote of another person is outlined too, in grey.
-        let outlined = out || pv.cmuxGroup
-        let fill = out ? Fixture.quoteOutline : pv.cmuxGroup ? Fixture.groupQuoteOutline : Fixture.incoming
-        // cmux (2026-10-27, Lawrence's 5:54 PM reference; 2026-10-28, macOS 27 Messages at 2x): my root is outlined
-        // 1 pt in Messages' dim quote blue with its blue text, a small tail on its side; the Chief's root keeps its gray fill.
+        let isCard: Bool = {
+            if case let .attachment(a) = pv.part, HomeFileCard.isCard(a) { return true }
+            return false
+        }()
+        if isCard { out = false }
+        // cmux (2026-10-29, Messages group reference; 2026-12-08, Lawrence's iMessage reply screenshots):
+        // text quotes on either side are outlined 1 pt with their small tail (blue for mine, muted gray for others).
+        let outlined = out || pv.cmuxGroup || (pv.isText && !isCard)
+        let fill = out ? Fixture.quoteOutline : outlined ? Fixture.groupQuoteOutline : Fixture.incoming
         let ink = out ? Fixture.quoteText : Fixture.incomingText
         let shape = pv.outline(in: outlined ? box.insetBy(dx: 0.5, dy: 0.5) : box)
         ctx.saveGState()
-        ctx.setAlpha(out ? 1 : pv.cmuxGroup ? ThreadPreview.cmuxGroupOpacity : ThreadPreview.quoteOpacity)
+        ctx.setAlpha(out ? 1 : outlined ? ThreadPreview.cmuxGroupOpacity : ThreadPreview.quoteOpacity)
         // The tail hangs 4 pt under the quote.
         ctx.beginTransparencyLayer(in: box.insetBy(dx: -2, dy: -2).union(box.offsetBy(dx: 0, dy: 6)), auxiliaryInfo: nil)
         if outlined {

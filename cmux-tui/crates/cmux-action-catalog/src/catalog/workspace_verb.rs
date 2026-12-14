@@ -339,7 +339,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.compress.vertical",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 103)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 200).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "workspace-group collapse-all",
         ..Action::DEFAULT
     },
@@ -351,7 +351,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.expand.vertical",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 104)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 201).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "workspace-group expand-all",
         ..Action::DEFAULT
     },

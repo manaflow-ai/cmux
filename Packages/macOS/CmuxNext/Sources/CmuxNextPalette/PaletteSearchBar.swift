@@ -97,6 +97,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         depth = scopeChips.count + 1
         let showsChips = style != .breadcrumb && !scopeChips.isEmpty
         chips.update(chips: showsChips ? scopeChips : [], style: style)
+        // Hidden with none, or layout leaves an empty chip row's gap and the query starts 12 pt right of the rows'
+        // titles (Lucas 2026-12-08: the gap between the magnifier and the query).
+        chips.isHidden = !showsChips
         magnifier.isHidden = showsChips
         breadcrumb.isHidden = style != .breadcrumb || scopeChips.isEmpty
         breadcrumbLabel.stringValue = ([rootTitle] + scopeChips.map(\.title)).joined(separator: " › ")
@@ -144,7 +147,11 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         let gap = PaletteLayout.iconGap
         var x = padding
         let fieldHeight = PaletteText.height(field)
-        var fieldY = (bounds.height - fieldHeight) / 2
+        // Raycast's query sits below the bar's middle: its cap top 23.5 pt from the card's top, its first header's
+        // 46 pt under that (measured on a 2x recording, Lucas 2026-12-08). When a `.token` scope chip leads the bar,
+        // center the query on the chip's midline so the chip and typed text sit on one horizontal axis.
+        let drop = (!chips.isHidden && style == .token) ? 0 : PaletteLayout.fieldTextDrop
+        var fieldY = (bounds.height - fieldHeight) / 2 + drop
         if !breadcrumb.isHidden {
             // Path above, field below, both inside the bar's height.
             let labelHeight = PaletteText.height(breadcrumbLabel)
@@ -161,8 +168,11 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             x = magnifier.frame.maxX + gap
         }
         if !chips.isHidden {
+            // Token chips sit `scopeChipInset` from the card's leading edge so their corner is concentric with
+            // the card's corner, while their internal leading padding keeps the icon on `PaletteLayout.gutter`.
+            let chipX = style == .token ? PaletteLayout.scopeChipInset : PaletteLayout.gutter
             let width = min(chips.fittingWidth(height: bounds.height), bounds.width / 2)
-            chips.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
+            chips.frame = NSRect(x: chipX, y: 0, width: width, height: bounds.height)
             x = chips.frame.maxX + gap
         }
         if !tokens.isHidden {
@@ -319,11 +329,14 @@ final class PaletteScopeBarView: NSView {
         super.layout()
         let track = trackRect
         let inset = Metrics.space1
+        guard track.width > inset * 2, track.height > inset * 2 else { return }
+        let trackRadius = PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size)
         let count = CGFloat(max(1, buttons.count))
         let width = (track.width - inset * 2) / count
         for (index, button) in buttons.enumerated() {
             button.frame = pixelAligned(NSRect(x: track.minX + inset + width * CGFloat(index), y: track.minY + inset,
                                                width: width, height: track.height - inset * 2))
+            button.fillCornerRadius = PaletteLayout.nestedCornerRadius(in: trackRadius, inset: inset, fitting: button.bounds.size)
             let label = labels[index]
             let height = PaletteText.height(label)
             label.frame = button.pixelAligned(NSRect(x: 0, y: (button.bounds.height - height) / 2, width: button.bounds.width, height: height))
@@ -336,7 +349,7 @@ final class PaletteScopeBarView: NSView {
         guard track.width > 0, track.height > 0 else { return }
         performWithTheme {
             Palette.hoverFill.setFill()
-            let radius = Metrics.buttonCornerRadius(fitting: track.size)
+            let radius = PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size)
             NSBezierPath(roundedRect: track, xRadius: radius, yRadius: radius).fill()
         }
     }

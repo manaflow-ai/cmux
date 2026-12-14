@@ -53,6 +53,9 @@ class StaleBuildTrees(unittest.TestCase):
             self.assertFalse((build / "out").exists())
             self.assertTrue((build / "arm64-apple-macosx").is_dir())
 
+    def test_the_cap_sits_under_the_host_sweeps_five_gib(self) -> None:
+        self.assertLessEqual(upw.BUILD_OUT_CAP_BYTES, 5 * 1024**3)
+
     def test_no_debug_info(self) -> None:
         flags = upw.SWIFT_BUILD_FLAGS
         self.assertEqual(flags[flags.index("-debug-info-format") + 1], "none")

@@ -11,7 +11,7 @@ import type { Rendered } from "./testing";
 const restore = installDom();
 afterAll(() => restore());
 const { renderPage, settle } = await import("./testing");
-const { buildSidebarSearch } = await import("./components/SidebarSearchResults");
+const { buildSidebarSearch } = await import("./components/sidebarSearch");
 
 let page: Rendered | null = null;
 afterEach(() => {

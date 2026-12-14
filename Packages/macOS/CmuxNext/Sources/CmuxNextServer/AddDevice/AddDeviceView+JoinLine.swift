@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 
@@ -182,13 +183,13 @@ final class JoinLineCountdownLabel: NSTextField {
     /// Draws the time left and draws again when it changes. The chain ends with the label: a
     /// change after it left the window finds `self` gone.
     private func draw() {
-        withObservationTracking {
+        drawTracking = CancellableTracking.track {
             let left = model.secondsLeft ?? 0
             stringValue = AddDeviceStrings.waitingExpires(left)
             applyColor(secondsLeft: left)
         } onChange: { [weak self] in
             Task { @MainActor in self?.draw() }
-        }
+        }.registration.held
     }
 
     private func applyColor(secondsLeft: Int) {
@@ -196,4 +197,7 @@ final class JoinLineCountdownLabel: NSTextField {
             textColor = secondsLeft < 60 ? Palette.attention : Palette.sheetText(.secondary)
         }
     }
+
+    /// The armed tracking of ``draw()``: one at a time, cancelled when the label is released.
+    private var drawTracking: CancellableTracking.Held?
 }

@@ -701,6 +701,7 @@ impl Brain {
         size: Option<&str>,
         machines: &[crate::place_route::Machine],
         family: crate::acpmux::Family,
+        harness: Option<&str>,
         taken: &[u64],
     ) -> Result<SpawnPlan, String> {
         if let Some(s) = size
@@ -747,6 +748,7 @@ impl Brain {
                 pressure_ok: true,
                 live_sessions: 0,
                 logins: Vec::new(),
+                harnesses: None,
             });
         }
         // A saved `control cloud off` means here until explicitly overridden.
@@ -755,7 +757,13 @@ impl Brain {
         let placements: Vec<Placement> = tasks
             .iter()
             .map(|task| {
-                let mut p = crate::place_route::pick(task, &machines, family, override_place)?;
+                let mut p = crate::place_route::pick_harness(
+                    task,
+                    &machines,
+                    family,
+                    harness,
+                    override_place,
+                )?;
                 if place.is_none() && override_place == Some("here") {
                     p.reason = "Cloud is off; staying here".into();
                 }
@@ -917,6 +925,7 @@ impl Brain {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn sub_started(
         &mut self,
         id: &str,
@@ -925,9 +934,17 @@ impl Brain {
         harness: Option<String>,
         made: Option<crate::action_lifetime::Made>,
         goal: bool,
+        brief: Option<crate::state::Brief>,
     ) {
         let daemon = self.agents.daemon();
+        let now = self.now();
         if let Some(sub) = self.state.sub_mut(id) {
+            // Kept until its session shows it (`confirm_brief`).
+            sub.brief = brief.map(|b| crate::state::Brief {
+                sent_ms: now,
+                sends: 1,
+                ..b
+            });
             sub.session_id = Some(session_id);
             // A peer's session lives on that peer, never on this daemon.
             sub.daemon = daemon.filter(|_| sub.peer.is_none());
@@ -958,6 +975,120 @@ impl Brain {
         }
         self.save();
         self.flush_inbox(id);
+    }
+
+    /// Whether subagent `id`'s brief (its first prompt: view and task) is in
+    /// its session, read from acpmux's events; true too when there is
+    /// nothing to confirm (no brief kept, not running, events unreadable).
+    /// Sending is not delivering (12-13: a prompt sent while acpmux was
+    /// swamped never reached the session; its lost answer was dropped and
+    /// the idle check settled two subagents that never had their task). Not
+    /// there: it is sent again once [`BRIEF_WAIT`] passed since the last send
+    /// (`now`: at once, its prompt's link was lost), and after
+    /// [`BRIEF_SENDS`] sends the run ends as never started, so the Chief can
+    /// spawn again instead of reading an idle report of no work. That report
+    /// is final, not `(did not start:`, which auto-resume retries with a bare
+    /// "continue" the session could not act on.
+    pub(super) fn confirm_brief(&mut self, id: &str, now_too: bool) -> bool {
+        let Some((session, brief)) = self.state.sub(id).and_then(|(_, s)| {
+            (s.status == SubStatus::Running && !s.cancelled)
+                .then(|| Some((s.session_id.clone()?, s.brief.clone()?)))
+                .flatten()
+        }) else {
+            return true;
+        };
+        let events = match self.agents.events(&session, 0) {
+            Ok(events) => events,
+            Err(e) => {
+                (self.log)(&format!(
+                    "subagent {id}: could not read whether its task reached it: {e}"
+                ));
+                return true;
+            }
+        };
+        if brief_landed(&events, id) {
+            if let Some(sub) = self.state.sub_mut(id) {
+                sub.brief = None;
+            }
+            self.save();
+            self.trace.emit(
+                "subagent.brief_landed",
+                json!({"id": id, "sends": brief.sends}),
+            );
+            return true;
+        }
+        let now = self.now();
+        if !now_too && now.saturating_sub(brief.sent_ms) < BRIEF_WAIT.as_millis() as u64 {
+            return false;
+        }
+        if brief.sends >= BRIEF_SENDS {
+            self.trace.emit(
+                "subagent.brief_undelivered",
+                json!({"id": id, "sends": brief.sends}),
+            );
+            if let Some(sub) = self.state.sub_mut(id) {
+                sub.brief = None;
+            }
+            self.sub_done(
+                id,
+                format!(
+                    "(not started: its task never reached its session after {} sends; spawn it again)",
+                    brief.sends
+                ),
+                false,
+                None,
+                None,
+            );
+            return false;
+        }
+        let prompt_id = format!("{PROMPT_PREFIX}sub:{id}:{now}");
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.brief = Some(crate::state::Brief {
+                prompt_id: prompt_id.clone(),
+                sent_ms: now,
+                sends: brief.sends + 1,
+                ..brief.clone()
+            });
+            sub.active_ms = now_ms();
+        }
+        self.save();
+        self.trace.emit(
+            "subagent.brief_resent",
+            json!({"id": id, "session": session, "prompt_id": prompt_id, "sends": brief.sends + 1}),
+        );
+        match brief_prompt(
+            &*self.agents,
+            &session,
+            brief.blocks,
+            &prompt_id,
+            self.tx.clone(),
+            id.to_owned(),
+        ) {
+            Ok(()) => (self.log)(&format!(
+                "subagent {id}: its task never reached its session; sent it again"
+            )),
+            Err(e) => (self.log)(&format!(
+                "subagent {id}: its task never reached its session, and sending it again failed: {e}"
+            )),
+        }
+        false
+    }
+
+    /// The answer of subagent `id`'s brief `prompt_id` was lost with its
+    /// acpmux link: unless its session shows the brief, it goes again now.
+    pub(super) fn brief_lost(&mut self, id: &str, prompt_id: &str) {
+        let latest = self
+            .state
+            .sub(id)
+            .and_then(|(_, s)| s.brief.as_ref())
+            .is_some_and(|b| b.prompt_id == prompt_id);
+        self.trace.emit(
+            "subagent.brief_link_lost",
+            json!({"id": id, "prompt_id": prompt_id, "latest": latest}),
+        );
+        if latest {
+            self.confirm_brief(id, true);
+        }
     }
 
     pub(super) fn sub_workspace(
@@ -1462,6 +1593,10 @@ impl Brain {
         else {
             return;
         };
+        // Its run ended: its brief is not sent again.
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.brief = None;
+        }
         // A cancelled subagent's sign-ins wait on nobody now (every stop path ends here).
         if self.state.sub(id).is_some_and(|(_, s)| s.cancelled) {
             self.sign_ins.abandoned(id);
@@ -1585,6 +1720,20 @@ impl Brain {
         if land_followup {
             stopped = true;
         }
+        // A report that says it landed or fixed something without the range
+        // and the proof gets the host's proof follow-up first, from the same
+        // once-per-agent allowance; its next report reaches the Chief.
+        let proof_followup = !held
+            && !resuming
+            && !stopped
+            && self
+                .state
+                .sub(id)
+                .is_some_and(|(_, s)| s.land_followups < crate::sub_watch::LAND_FOLLOWUPS)
+            && crate::sub_watch::unproven(&report);
+        if proof_followup {
+            stopped = true;
+        }
         let reported_at = self.now();
         let run_ms = if let Some(sub) = self.state.sub_mut(id) {
             sub.reported_ms = reported_at;
@@ -1598,10 +1747,15 @@ impl Brain {
             sub.continued_ms = 0;
             sub.report = Some(report.clone());
             sub.stopped = stopped;
-            if land_followup {
+            if land_followup || proof_followup {
                 sub.land_followups += 1;
                 sub.inbox.push(crate::state::InboxMessage {
-                    text: crate::sub_watch::LAND_FOLLOWUP.to_owned(),
+                    text: if land_followup {
+                        crate::sub_watch::LAND_FOLLOWUP
+                    } else {
+                        crate::sub_watch::PROOF_FOLLOWUP
+                    }
+                    .to_owned(),
                     at_ms: now_ms(),
                 });
             }
@@ -1649,6 +1803,13 @@ impl Brain {
         if land_followup {
             (self.log)(&format!("subagent {id}: not landed, followed up"));
             self.trace.emit("subagent.land_followup", json!({"id": id}));
+        }
+        if proof_followup {
+            (self.log)(&format!(
+                "subagent {id}: done without range or proof, followed up"
+            ));
+            self.trace
+                .emit("subagent.proof_followup", json!({"id": id}));
         }
         self.mark_workspace(id, true);
         self.deliver(&spawn);
@@ -3142,8 +3303,9 @@ impl Brain {
 
     /// After a reconnect: subagents that finished or vanished meanwhile.
     pub(super) fn reconcile_spawns(&mut self, sessions: &[SessionSummary]) {
-        // A host that stopped between a session and its task: nothing will
-        // send that task now, so its tells go as they come.
+        // A host that stopped between a session and its task: its brief goes
+        // now unless the session shows it (`confirm_brief`), then its tells
+        // go as they come.
         let held: Vec<String> = self
             .state
             .spawns
@@ -3153,6 +3315,7 @@ impl Brain {
             .map(|s| s.id.clone())
             .collect();
         for id in held {
+            self.confirm_brief(&id, true);
             self.sub_prompted(&id);
             self.stop_if_cancelled(&id);
         }
@@ -3775,6 +3938,11 @@ impl Brain {
             "subagent.turn_started",
             json!({"id": id, "prompt": prompt_id}),
         );
+        if let Some(sub) = self.state.sub_mut(id)
+            && sub.brief.take().is_some()
+        {
+            self.save();
+        }
         self.stop_if_cancelled(id);
     }
 
@@ -4108,6 +4276,73 @@ impl Brain {
 /// A tell as the subagent's next prompt; its answer goes to the brain.
 /// The prompt that resumes a subagent whose session closed mid-run (`resume_closed`).
 const CLOSED_RESUME: &str = "Your session closed before you reported (the Chief or its daemon restarted). Go on with your task where it stopped: run again any command that was cut off, then report.";
+
+/// How long a sent brief may take to show in its session before it goes
+/// again: acpmux shows a prompt (`user_message`) as it takes it, so this is
+/// only a swamped daemon's lag.
+pub(super) const BRIEF_WAIT: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
+/// The most times a brief is sent before its run ends as never started.
+pub(super) const BRIEF_SENDS: u32 = 3;
+
+/// Whether acpmux took any send of subagent `id`'s brief: a prompt or turn
+/// start with one of its prompt ids (`optchat-sub:<id>`, alone or followed by
+/// `:`), or one with no prompt id at all (an acpmux that does not echo ids).
+pub(super) fn brief_landed(events: &[AcpmuxEvent], id: &str) -> bool {
+    let ours = format!("{PROMPT_PREFIX}sub:{id}");
+    events.iter().any(|e| {
+        e.dir == "mux"
+            && matches!(e.kind.as_str(), "user_message" | "turn_started")
+            && match e.msg.get("promptId").and_then(Value::as_str) {
+                Some(p) => p
+                    .strip_prefix(&ours)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(':')),
+                None => true,
+            }
+    })
+}
+
+/// Sends subagent `sub_id`'s brief again: its answer comes back as the first
+/// send's did (`Spawner::forward_answer`), and a lost link comes back as
+/// `SubagentPromptLost`.
+fn brief_prompt(
+    agents: &dyn crate::acpmux::AgentPort,
+    session: &str,
+    blocks: Vec<Value>,
+    prompt_id: &str,
+    forward: std::sync::mpsc::Sender<super::Input>,
+    sub_id: String,
+) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    agents.start_prompt(session, blocks, prompt_id, tx)?;
+    let prompt_id = prompt_id.to_owned();
+    std::thread::spawn(move || {
+        while let Ok(signal) = rx.recv() {
+            match signal {
+                crate::acpmux::TurnSignal::Changed
+                | crate::acpmux::TurnSignal::Noted
+                | crate::acpmux::TurnSignal::Streamed => {}
+                crate::acpmux::TurnSignal::Done(mut answer) => {
+                    if let Ok(value) = &mut answer
+                        && let Some(fields) = value.as_object_mut()
+                    {
+                        fields.insert("chief_prompt_id".into(), json!(prompt_id));
+                    }
+                    let _ = forward.send(super::Input::SubagentAnswer { id: sub_id, answer });
+                    return;
+                }
+                crate::acpmux::TurnSignal::Lost => {
+                    let _ = forward.send(super::Input::SubagentPromptLost {
+                        id: sub_id,
+                        prompt_id,
+                    });
+                    return;
+                }
+            }
+        }
+    });
+    Ok(())
+}
 
 fn tell_prompt(
     agents: &dyn crate::acpmux::AgentPort,

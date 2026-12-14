@@ -95,7 +95,7 @@ extension TabDragSession {
         switch outcome {
         case .cancel:
             drag.lifecycle.cancel()
-            land(drag, at: drag.source.screenFrame, cardness: 0, opacity: 1, scale: 1)
+            land(drag, at: drag.source.payload.flatMap { drag.source.pane?.view.stripView.restingScreenFrame(of: $0) } ?? drag.source.screenFrame, cardness: 0, opacity: 1, scale: 1) // its slot (`restingScreenFrame`)
         case .moveWindow(let point):
             drag.lifecycle.cancel()
             if let window = drag.source.window?.window {

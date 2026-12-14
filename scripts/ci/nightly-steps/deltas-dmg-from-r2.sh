@@ -17,10 +17,12 @@ dmg="${CHANNEL_DMG_PREFIX}-arm64-${NIGHTLY_BUILD}.dmg"
   || { echo "no tested digest for $dmg; the GitHub artifact is the fallback" >&2; exit 1; }
 [ -d "$DELTA_INPUT" ] || { echo "no input directory $DELTA_INPUT" >&2; exit 1; }
 out="$DELTA_INPUT/$dmg"
-trap '[ "${kept:-}" = 1 ] || rm -f "$out"' EXIT
+trap '[ "${kept:-}" = 1 ] || rm -f "$out" "$out.partial"' EXIT
 download=(python3 "$PUBLISH_TOOLING/ci/upload-r2-object.py")
 [ -z "${R2_DOWNLOAD:-}" ] || download=("$R2_DOWNLOAD")
-"${download[@]}" --endpoint-url "$R2_ENDPOINT" \
+# Bound the whole download, including retries. Stop its process group before the
+# 10-minute Actions step timeout so the artifact fallback gets a clean step exit.
+bash "$PUBLISH_TOOLING/ci/timeout.sh" --kill-after=5s 9m "${download[@]}" --endpoint-url "$R2_ENDPOINT" \
   --bucket "$NIGHTLY_NEXT_R2_BUCKET" --key "${NIGHTLY_NEXT_R2_PREFIX}${dmg}" --download-to "$out"
 actual="$(shasum -a 256 "$out" | awk '{print $1}')"
 [ "$actual" = "$DMG_SHA256" ] || { echo "$dmg ($actual) on R2 is not the tested DMG ($DMG_SHA256)" >&2; exit 1; }

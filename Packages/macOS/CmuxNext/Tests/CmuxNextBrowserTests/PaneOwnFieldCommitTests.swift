@@ -50,7 +50,7 @@ import Testing
         bar.controller.send(.key(.enter(.newBackgroundTab)))
         #expect(opened.map(\.0.host) == ["example.com"])
         #expect(opened.map(\.1) == [.newBackgroundTab])
-        #expect(bar.controller.state.isEditing, "background open keeps editing active")
+        #expect(bar.isEditing, "background open keeps editing active")
         #expect(bar.controller.state.fieldText == "example.com", "background open keeps typed text")
     }
 
@@ -64,11 +64,11 @@ import Testing
         Self.type("hello world", in: bar)
         bar.controller.send(.key(.enter(.newBackgroundTab)))
         #expect(opened.count == 1 && opened[0].1 == .newBackgroundTab)
-        #expect(bar.controller.state.isEditing && bar.controller.state.fieldText == "hello world")
+        #expect(bar.isEditing && bar.controller.state.fieldText == "hello world")
 
         bar.controller.send(.key(.enter(.newForegroundTab)))
         #expect(opened.count == 2 && opened[1].1 == .newForegroundTab)
-        #expect(!bar.controller.state.isEditing)
+        #expect(!bar.isEditing)
 
         Self.type("example.org", in: bar)
         bar.controller.send(.key(.enter(.newWindow)))

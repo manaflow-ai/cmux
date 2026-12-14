@@ -79,6 +79,10 @@ pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from
                 took
             }
             "listed" => transfer_park::note_listed(from, moved_id.as_deref(), &params),
+            // The return move's ask, over the circuit the move that went out warmed.
+            crate::hub::transfer_move_out::MOVE_OUT_METHOD => {
+                crate::hub::transfer_move_out::answer(hub, from, params).await
+            }
             _ => hub.transfer_source_page(from, method, &params).await,
         };
         let answer = match answered {
@@ -157,9 +161,9 @@ impl TransferGate for ConfiguredTransferGate {
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Beside the carrier's handshake (the platform's list of this person's machines): this
         // machine's own read of the hub's book must list the dialer too.
-        // A miss in the last read asks for a fresh one first: the source may have restarted or
-        // joined after it (`Hub::mesh_book_find_fresh`).
-        if hub.mesh_book_machine_fresh(from).await.is_none() {
+        // A miss in the last read asks for a fresh one, then waits for a source a read dropped a
+        // moment ago (`Hub::mesh_book_find_settled`).
+        if hub.mesh_book_machine_settled(from).await.is_none() {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account",
@@ -213,6 +217,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> PageSource for CircuitPages<S> {
         method: &'a str,
         params: Value,
     ) -> BoxFuture<'a, Result<Value, RpcError>> {
+        self.call_within(method, params, CALL_WAIT)
+    }
+
+    fn call_within<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+        wait: Duration,
+    ) -> BoxFuture<'a, Result<Value, RpcError>> {
         Box::pin(async move {
             self.next += 1;
             let id = self.next;
@@ -220,7 +233,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> PageSource for CircuitPages<S> {
                 || RpcError::new(-32000, "transfer.unreachable: the source's circuit closed");
             let request = json!({"id": id, "method": method, "params": params});
             write_frame(&mut self.io, &request).await.map_err(|_| lost())?;
-            let answer = tokio::time::timeout(CALL_WAIT, read_frame(&mut self.io))
+            let answer = tokio::time::timeout(wait, read_frame(&mut self.io))
                 .await
                 .map_err(|_| {
                     RpcError::new(-32000, "transfer.unreachable: the source did not answer in time")

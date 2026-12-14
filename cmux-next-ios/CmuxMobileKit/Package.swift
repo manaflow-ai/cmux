@@ -108,6 +108,8 @@ let package = Package(
         .target(name: "CmuxMobileTransport", dependencies: [
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
+            // The session timeline (SessionTimeline): link, channel and request steps.
+            .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
         ], resources: [.process("Resources")]),
         // Markdown: native block renderer for transcripts, WKWebView renderer (pooled) for the Feed and math.
         .target(name: "CmuxMobileMarkdown", dependencies: ["CmuxMobileDesign", "CmuxMobileModel"], resources: [.copy("Resources/web")]),
@@ -167,7 +169,7 @@ let package = Package(
             .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             // Toggle Terminal and Chat: which faces a tab offers and what a tap does are Rust's.
             .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
-        ]),
+        ], resources: [.process("Resources")]),
         // Home: the Messages-style conversation list and the Chief chat over CmuxConversation.
         // CmuxMobileBrowserStream: the info page's Computer card streams a Cloud machine's screen.
         .target(name: "CmuxMobileChief", dependencies: [
@@ -365,6 +367,8 @@ let package = Package(
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
+            // ChiefAttachmentDiskTests: the kept files Chief's pictures are among.
+            "CmuxMobileArtifacts",
             // ChiefTabTests: the design module the Chief screens draw with.
             "CmuxMobileDesign",
             // ChiefSendLinkDropTests: the send outbox's Rust core, linked on iOS only.
@@ -419,6 +423,10 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     if let modelTests = package.targets.first(where: { $0.name == "CmuxMobileModelTests" }) {
         modelTests.exclude += ["MainThreadHangWatchdogTests.swift"]
     }
+    // Apple SDKs ship the SQLite3 module SQLiteFile.swift imports; Linux takes it from the system library
+    // (libsqlite3-dev) through this module map, declared only here.
+    package.targets.append(.systemLibrary(name: "SQLite3", path: "Sources/SQLite3Linux"))
+    package.targets.first(where: { $0.name == "CmuxMobileModel" })?.dependencies.append("SQLite3")
     // Keep the production connection controller and launch state, without their UI clients.
     // Resolve paths from the manifest, independent of the caller's working directory.
     let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -429,6 +437,8 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         let present = sources.filter { entries.contains($0) }
         target.exclude = entries.filter { !present.contains($0) }.sorted()
         target.sources = present
+        // A projected target's resources (its string catalog) are excluded with the rest.
+        target.resources = nil
         target.dependencies = dependencies
     }
     try project("CmuxMobileLive", directory: "Sources/CmuxMobileLive", sources: [
@@ -445,7 +455,9 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     ], dependencies: ["CmuxMobileModel"])
     try project("CmuxMobileLiveTests", directory: "Tests/CmuxMobileLiveTests", sources: [
         "AwakeDeadline.swift", "BackgroundDiscoveryTests.swift", "ConnectionContractScenarioTests.swift", "ConnectivityMatrixTests.swift", "LinkRecoveryTests.swift",
-        "LinkClockDriver.swift", "LinkTestClock.swift", "PairingRetryTests.swift", "TickRandom.swift",
+        "LinkClockDriver.swift", "LinkTestClock.swift", "TickRandom.swift", "WaitUntil.swift",
+        // PairingRetryTests names `LinkPairing` (since the 11-22 tree), which Linux does not compile;
+        // it runs on Apple only.
     ], dependencies: ["CmuxMobileLive", "CmuxMobileModel", "CmuxMobileTransport"])
     try project("CmuxMobileWorkspacesTests", directory: "Tests/CmuxMobileWorkspacesTests", sources: [
         "WorkspacesLaunchStateTests.swift",
@@ -454,12 +466,19 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         .package(path: "../../Packages/Shared/CMUXAuthCore"),
         .package(path: "../../Packages/Shared/CmuxConnectivityTelemetry"),
         .package(path: "../../Packages/Shared/CmuxTelemetryUplink"),
+        // CmuxMobileTransport and its tests record surface latency through it (run 48191264852:
+        // "unknown package 'CmuxSurfaceLatency' in dependencies of target 'CmuxMobileTransport'").
+        .package(path: "../../Packages/Shared/CmuxSurfaceLatency"),
         .package(path: "../../Packages/Shared/CmuxEgress"),
         .package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),
-        // CryptoKit's API for CmuxMobileNotifications (`import Crypto` where CryptoKit is absent).
+        // CryptoKit's API for CmuxMobileNotifications and CmuxMobileTransport's upload hash
+        // (`import Crypto` where CryptoKit is absent).
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"),
     ]
-    for target in package.targets where target.name == "CmuxMobileNotifications" || target.name == "CmuxMobileNotificationsTests" {
+    let cryptoTargets: Set<String> = [
+        "CmuxMobileNotifications", "CmuxMobileNotificationsTests", "CmuxMobileTransport", "CmuxMobileTransportTests",
+    ]
+    for target in package.targets where cryptoTargets.contains(target.name) {
         target.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
     }
     // RFD 0051 route 2: the Swift binding over the Linux build of the Rust FFI, opt-in so the ios-kit

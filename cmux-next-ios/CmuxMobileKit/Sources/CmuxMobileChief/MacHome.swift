@@ -324,9 +324,12 @@ public final class MacHomeFeed {
     #if DEBUG
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
+    /// `macChief` is the Mac Chief's row: the session's conversation when it has one, else the one the
+    /// demo's mock Chief opens. A stand-in id read as the main Chief only until the mock opened, then as
+    /// another Chief, so New Message sent to it over the root instead of on it.
     /// `moreChiefs` adds that many Chiefs after them, for a list that scrolls under New Message's bars.
     public func seedNewMessageRows(macID: String, macChief: String? = nil, moreChiefs: Int = 0) {
-        let chiefRow = macChief ?? "conv-mac-chief"
+        let chiefRow = macChief ?? ChiefMockBackend.conversationID
         let stamp = ISO8601DateFormatter()
         let more = (0..<moreChiefs).map { index in
             (id: "conv-chief-\(index + 1)", kind: "chief", name: "Chief \(index + 1)", chief: Optional("agent_chief_\(index + 1)"),
@@ -389,8 +392,8 @@ public final class MacHomeFeed {
         await old?.close()
         var opened: DaemonClient?
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-            let client = DaemonClient(channel: channel)
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            let client = ChiefDaemonBackend.client(on: channel)
             opened = client
             guard mine == generation else {
                 await client.close()
@@ -432,25 +435,33 @@ public final class MacHomeFeed {
         if let session = sessions[route.conversationID] { return session }
         guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.")) }
         let mine = generation
-        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-        let client = DaemonClient(channel: channel)
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+        let client = ChiefDaemonBackend.client(on: channel)
         do {
-            // The channel's scope comes from the owner's list; the conversation's agent from its summary.
-            let list = try await Self.call(client, "conversation-list", [:])
-            guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
-            if let session = sessions[route.conversationID] {
-                await client.close()
-                return session
+            // The row names the conversation's agent, so opening it asks the owner for nothing but the
+            // conversation (``ChiefDaemonBackend`` reads the list itself for a Mac that still wants it
+            // first). Only a row without one reads the owner's whole list for its summary.
+            var agent = route.chief
+            if agent == nil {
+                let list = try await Self.call(client, "conversation-list", [:])
+                guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
+                if let session = sessions[route.conversationID] {
+                    await client.close()
+                    return session
+                }
+                let summary = (list["conversations"] as? [[String: Any]] ?? []).first { $0["id"] as? String == route.conversationID }
+                agent = (summary?["participants"] as? [[String: Any]] ?? [])
+                    .first { $0["kind"] as? String == "agent" }?["id"] as? String
             }
-            let summary = (list["conversations"] as? [[String: Any]] ?? []).first { $0["id"] as? String == route.conversationID }
-            let agent = route.chief ?? (summary?["participants"] as? [[String: Any]] ?? [])
-                .first { $0["kind"] as? String == "agent" }?["id"] as? String
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
             // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
             let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            // Its photo and file bytes go over a channel of their own, as the Mac Chief's do.
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
-                                             movies: .over(files))
+                                             movies: .over(files),
+                                             keptScope: ChiefAttachmentBytes.scope(accountID: accountID(), macID: macID),
+                                             bytesChannel: ChiefDaemonBackend.bytesChannel(on: link), shown: .on(link))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.
