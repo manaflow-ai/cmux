@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49241565699",
+  "recorded_at": "2026-12-14T08:25:57Z",
+  "reason": "cmux-tui 3cfce950098a changes the image's cmux-tui (pinned 2e019589de4c)",
+  "dry_run": false,
+  "cmux_tui": "3cfce950098a1f1eb4c30a971b0a92704fd80a67",
+  "fixes": [
+    {
+      "sha": "3cfce950098a1f1eb4c30a971b0a92704fd80a67",
+      "mergedAt": "2026-12-14T07:42:57Z",
+      "subject": "acpmux machine pipe: a closed local socket is an error it reports, not a silent death (#82938)"
+    },
+    {
+      "sha": "3ecc3ae239f7907ddf8ecceb96017f8301e7720b",
+      "mergedAt": "2026-12-14T07:37:00Z",
+      "subject": "perf(transcript): cache unchanged reply classification (#82971)"
+    },
+    {
+      "sha": "624b64a25b2f1c6dcadbd56a91ab2a98cd627a04",
+      "mergedAt": "2026-12-14T07:36:35Z",
+      "subject": "refactor(terminal): move wait patterns into terminal find (#82994)"
+    },
+    {
+      "sha": "8da9e0c3cf7f622d87e01946d7471f8f2f199a45",
+      "mergedAt": "2026-12-14T07:31:11Z",
+      "subject": "screen-share-vs: ask a DEV viewer to re-read its hub list while waiting (#83037)"
+    },
+    {
+      "sha": "a28068c4c05f11a40ab3b80a16d923fa6a32dccb",
+      "mergedAt": "2026-12-14T07:30:24Z",
+      "subject": "feat(acpmux): add move_chat MCP tool with peer Mac targets, preflight, and safe self-move handoff (#82910)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T08:25:57Z",
+    "snapshot_id": "sh-9867bfc6c8d84b518abe288fae499a20",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49241565699): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "061bf86a61a6bdd555b0f1b42404ea271faf15a9",
+    "image": "cloud-native-auto-3cfce950-49241565699-1",
+    "revision": "ci-49241565699-1",
+    "at": "2026-12-14T08:25:57Z"
+  },
+  "rolled_back": false
+}
