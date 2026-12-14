@@ -73,6 +73,34 @@ class Products(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_member_walk_prunes_already_selected_trees(self):
+        products = self.dir / "built"
+        make_app(products)
+        (products / "cmux.app/Contents/ignored.dSYM").mkdir()
+        (products / "cmux.app.dSYM/nested.dSYM").mkdir()
+        (products / "PackageFrameworks/Foo.framework.dSYM/nested.dSYM").mkdir()
+        (products / "PackageFrameworks/linked.dSYM").symlink_to("Foo.framework.dSYM", target_is_directory=True)
+        (products / "standalone.dSYM").touch()
+        (products / "alias").symlink_to("PackageFrameworks", target_is_directory=True)
+        expected = [nightly.APP]
+        for path in sorted(products.rglob("*.dSYM")):
+            rel = path.relative_to(products)
+            if rel.parts[0] != nightly.APP and not any(part.endswith(".dSYM") for part in rel.parts[:-1]):
+                expected.append(str(rel))
+        scanned = []
+        real_scandir = os.scandir
+
+        def trace_scandir(path):
+            scanned.append(Path(path).relative_to(products))
+            return real_scandir(path)
+
+        with unittest.mock.patch.object(nightly.os, "scandir", side_effect=trace_scandir):
+            self.assertEqual(nightly.product_members(products), expected)
+        self.assertIn(Path("PackageFrameworks"), scanned)
+        self.assertFalse(any(p.parts and (p.parts[0] == nightly.APP
+                         or any(part.endswith(".dSYM") for part in p.parts)
+                         or p.parts[0] == "alias") for p in scanned), scanned)
+
     def test_the_app_and_its_dsyms_round_trip(self):
         make_app(self.dir / "built")
         out = nightly.pack(self.dir / "built", self.dir / "p.tar.gz")

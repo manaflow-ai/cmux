@@ -944,13 +944,21 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
+    cleanup_start = time.monotonic()
+    bundle_candidates = 0
     if reason:
+        cleanup_mode = 'clean'
         remove(derived_data)
     elif not (derived_data / 'Build').is_dir():
+        cleanup_mode = 'missing'
         reason = 'no earlier build on this builder'
     else:
+        cleanup_mode = 'incremental'
         for bundle in sorted((derived_data / 'Build' / 'Products').glob('*/*.app')):
+            bundle_candidates += 1
             remove(bundle)
+    print(f'NEXT host product cleanup: mode={cleanup_mode} bundle_candidates={bundle_candidates} '
+          f'elapsed_seconds={time.monotonic() - cleanup_start:.3f}', flush=True)
     derived_data.mkdir(parents=True, exist_ok=True)
     # Without the fleet cache the CAS lives in DerivedData; keep it across clean builds.
     link(derived_data / 'CompilationCache.noindex', root / 'CompilationCache')
@@ -1007,6 +1015,7 @@ def finish_host(root: Path, workspace: Path, home: Path, runner: str) -> None:
         temporary = state_file.with_suffix('.tmp')
         temporary.write_text(json.dumps(state, sort_keys=True))
         temporary.replace(state_file)
+    cleanup_start = time.monotonic()
     derived = workspace / 'build-universal'
     if derived.is_symlink():
         slot = derived.resolve()
@@ -1015,15 +1024,24 @@ def finish_host(root: Path, workspace: Path, home: Path, runner: str) -> None:
             remove(slot)
     remove(derived)
     (derived / 'Build').mkdir(parents=True)
+    cleanup_seconds = time.monotonic() - cleanup_start
     source = root / 'DerivedData' / 'Build' / 'Products'
     target = derived / 'Build' / 'Products'
+    clone_start = time.monotonic()
     try:
         import apfs_clone
         cloned = apfs_clone.clone_directory(source, target)
     except ImportError:
         cloned = False
+    clone_seconds = time.monotonic() - clone_start
+    copy_seconds = 0.0
     if not cloned:
+        copy_start = time.monotonic()
         shutil.copytree(source, target, symlinks=True)
+        copy_seconds = time.monotonic() - copy_start
+    print(f'NEXT host product handoff: method={"clone" if cloned else "copy"} '
+          f'cleanup_seconds={cleanup_seconds:.3f} clone_attempt_seconds={clone_seconds:.3f} '
+          f'fallback_copy_seconds={copy_seconds:.3f}', flush=True)
 
 
 def main(argv: list[str]) -> int:

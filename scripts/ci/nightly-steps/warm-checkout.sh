@@ -209,8 +209,12 @@ fi
 echo "fetched $BUILD_SHA from $source in $((SECONDS - started)) s"
 git -C "$git_work" cat-file -e "$BUILD_SHA^{commit}" && git -C "$git_work" cat-file -e "$BUILD_SHA^{tree}"
 if [ "$cold" -eq 1 ]; then
-  # Populate HEAD and .git/index in the staging dir first; only promote .git into GITHUB_WORKSPACE once complete.
-  git -C "$stage" -c core.hooksPath=/dev/null checkout -q --force --detach "$BUILD_SHA"
+  # Keep the index and HEAD in staging, but materialize files in the final
+  # workspace. The old checkout wrote every file twice and deleted the first
+  # copy. A failed checkout may leave partial files, never a promoted .git:
+  # the next cold attempt can repair them with the same forced checkout.
+  git --git-dir="$stage/.git" --work-tree="$GITHUB_WORKSPACE" \
+    -c core.hooksPath=/dev/null checkout -q --force --detach "$BUILD_SHA"
   [ -f "$stage/.git/index" ] && git -C "$stage" cat-file -e 'HEAD^{tree}'
   mv "$stage/.git" "$GITHUB_WORKSPACE/.git"
   rm -rf -- "$stage"

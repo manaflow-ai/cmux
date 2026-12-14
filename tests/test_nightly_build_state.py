@@ -80,6 +80,36 @@ class NightlyBuildState(unittest.TestCase):
         self.assertEqual(sorted(self.retained().glob('*/DerivedData')), [])
         self.assertEqual(checkout.read_text(), 'kept')
 
+    def test_host_product_handoff_reports_clone_and_copy_without_aliasing(self):
+        host = self.root / 'host'
+        source = host / 'DerivedData/Build/Products/Release/cmux.app/binary'
+        source.parent.mkdir(parents=True)
+        source.write_text('original')
+        destination = self.workspace / 'build-universal/Build/Products/Release/cmux.app/binary'
+
+        def simulate_clone(source_dir, target_dir):
+            state.shutil.copytree(source_dir, target_dir, symlinks=True)
+            return True
+
+        for method in ('clone', 'copy'):
+            with self.subTest(method=method):
+                helper = mock.Mock()
+                if method == 'clone':
+                    helper.clone_directory.side_effect = simulate_clone
+                else:
+                    helper.clone_directory.return_value = False
+                with mock.patch.dict(sys.modules, {'apfs_clone': helper}), mock.patch('builtins.print') as output:
+                    state.finish_host(host, self.workspace, self.home, 'runner')
+                helper.clone_directory.assert_called_once()
+                line = output.call_args.args[0]
+                self.assertRegex(line, rf'^NEXT host product handoff: method={method} cleanup_seconds=\d+\.\d{{3}} '
+                                       r'clone_attempt_seconds=\d+\.\d{3} fallback_copy_seconds=\d+\.\d{3}$')
+                if method == 'clone':
+                    self.assertTrue(line.endswith('fallback_copy_seconds=0.000'))
+                self.assertEqual(destination.read_text(), 'original')
+                destination.write_text('changed by packaging')
+                self.assertEqual(source.read_text(), 'original')
+
     def test_hosted_and_classic_do_not_acquire_next_state(self):
         self.assertFalse(self.prepare(runner='blacksmith-12vcpu-macos-26-1'))
         self.assertFalse(state.prepare(self.workspace, self.home, 'cmux15-glaeda', 'nightly', 'Xcode 26.6'))
@@ -574,6 +604,8 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn(f'root={self.host}', first)
         self.assertIn('NEXT Release build: clean', first)
         self.assertIn('kept=no', first)
+        self.assertRegex(first, r'NEXT host product cleanup: mode=(clean|missing) bundle_candidates=0 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(first, r'NEXT host product handoff: method=(clone|copy)')
         # The workspace gets its own copy of the products; the slot's own DerivedData is gone.
         products = self.slots['1'] / 'build-universal/Build/Products/Release/cmux.app/binary'
         self.assertEqual(products.read_text(), 'app\n')
@@ -588,6 +620,8 @@ class HostBuildRoot(unittest.TestCase):
         second = self.build('2')
         self.assertIn('NEXT Release build: incremental', second)
         self.assertIn('kept=yes', second)
+        self.assertRegex(second, r'NEXT host product cleanup: mode=incremental bundle_candidates=1 elapsed_seconds=\d+\.\d{3}')
+        self.assertRegex(second, r'NEXT host product handoff: method=(clone|copy)')
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
