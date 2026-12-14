@@ -808,8 +808,10 @@ fn keep(
     turn.frames.push(frame.clone());
     shape::kept(session, turn_id, outline);
     let index = serde_json::to_vec(&turn.frames).unwrap_or_default();
-    drop(all);
+    // A replacement turn drops the old watch sender. Publish the small disk index before it can
+    // wake a historical reader that no longer has access to this turn's in-memory frames.
     let _ = crate::home_fs::write(dir.join(INDEX), index);
+    drop(all);
     if frame.index == 0 {
         // A new turn's folder: the oldest turns and chats go.
         if let Some(chat) = dir.parent() {
@@ -898,8 +900,8 @@ fn read_at(base: &Path, session: &str, params: &Value) -> Value {
             return json!({"sessionId": session, "turnId": turn, "frames": [], "pending": false});
         };
         let index = params.get("index").and_then(Value::as_u64).map(|i| i as usize);
-        // The current turn's in-memory list is authoritative: keep() publishes it before writing
-        // frames.json, so reading the disk index can miss the already-written final thumbnail.
+        // The current turn's in-memory list is authoritative. The disk index is needed only
+        // for historical turns; an unsuccessful index write cannot hide committed current frames.
         let current = turns()
             .get(session)
             .filter(|t| t.id == turn)

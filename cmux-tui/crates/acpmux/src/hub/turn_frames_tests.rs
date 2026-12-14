@@ -516,3 +516,36 @@ fn replacing_a_turn_releases_its_waiter_and_leaves_the_new_turn_pending() {
     assert!(pending_capture(session, "new").is_some());
     turns().remove(session);
 }
+
+#[test]
+fn a_committed_final_frame_remains_readable_after_its_turn_is_replaced() {
+    let session = "turn-frames-committed-history";
+    let dir = tempfile::tempdir().unwrap();
+    let path = turn_dir(dir.path(), session, "old").unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    let picture = split(64, 32, 16);
+    let mut turn = live_turn("old");
+    turn.frames.push(Frame {
+        index: 0,
+        seq: 1,
+        trigger: "turn-start".into(),
+        at: 1,
+        width: picture.width,
+        height: picture.height,
+        distance: 0.0,
+        moved: 0.0,
+        hash: !dhash(&picture),
+        url: None,
+        shape: None,
+        change: None,
+    });
+    turns().insert(session.to_owned(), turn);
+    let frame = keep(session, "old", &path, &picture, "turn-end", None, None).unwrap();
+    turns().insert(session.to_owned(), live_turn("new"));
+    let reply = read_at(dir.path(), session, &json!({"turnId": "old"}));
+    turns().remove(session);
+    shape::forget(session);
+    assert_eq!(reply["frames"][0]["seq"], frame.seq);
+    assert_eq!(reply["frames"][0]["trigger"], "turn-end");
+    assert_eq!(reply["pending"], false);
+}
