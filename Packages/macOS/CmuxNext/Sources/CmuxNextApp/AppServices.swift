@@ -132,14 +132,14 @@ final class AppServices {
     private(set) lazy var workspaceHibernation = WorkspaceHibernation(host: self, keepAwake: WorkspaceKeepAwakeStore(defaults: .standard),
                                                                   deadline: DemandTimer(owner: "workspace-hibernation"), memoryPressure: memoryPressure, terminals: LocalTerminalFreeing(DaemonParkableTerminals(store: machines.local.store, connection: { [machines] in machines.local.connection })))
     private(set) lazy var cloud: CloudService = CloudService(machines: machines, isDebugBuild: ControlService.isDebugBuild, mainWork: mainWork, work: work, loginKeychain: loginKeychain, authCaptureFixture: environment.authCaptureFixture, configuration: environment.cloudConfiguration)  // first read in init (no IUO)
-    /// Server-backed cmux-next feature flags (`POST /v1/flags/evaluate`), synced to Sentry.
+    /// Server-backed cmux-next feature flags (`POST /v1/flags/evaluate` through the daemon's `cloud.owner.flags`), synced to Sentry.
     private(set) lazy var featureFlags: CmuxFeatureFlagsStore = {
         let reporter = crashReporting.reporter; let id = reporter.identity
         let store = CmuxFeatureFlagsStore(
             apiBaseURL: { [weak self] in guard let cfg = self?.cloud.configuration, cfg != .unavailable else { return nil }; return cfg.ownerAPIBaseURL() },
             accessToken: { [weak self] in await self?.cloud.auth.restoredAccessToken() },
             telemetryAllowed: { !reporter.policy.managedDisablesTelemetry && CrashReportingPolicy.telemetryOptIn(in: .standard) },
-            crashInstallID: id.installID, commit: id.commit)
+            crashInstallID: id.installID, commit: id.commit, transport: .daemon(machineIO: { [weak self] in self?.cloud.auth.machineIO }))
         let sync: @MainActor () -> Void = { [weak store] in guard let store else { return }; reporter.setFeatureFlags(CrashFeatureFlags(env: store.effectiveEnvironment, flags: store.effectiveBooleanFlags().map { CrashFeatureFlag(key: $0.key, boolValue: $0.boolValue, revision: $0.revision, reason: $0.reason) })) }
         let gates: @MainActor () -> Void = { [weak store] in store.map { DesignSettings.shared.setReleaseGates($0.releaseGateValues()) } }; sync(); gates(); _ = store.observeUpdates(sync); _ = store.observeUpdates(gates); return store // + the release gates every page and native surface reads (DesignSettings.releaseGate)
     }()

@@ -439,6 +439,13 @@ class Bridge(unittest.TestCase):
             self.bridge(answer={"access_token": "SECRET"})
         self.assertNotIn("SECRET", str(caught.exception))
 
+    def test_uninitialized_bridge_is_a_rig_failure(self):
+        cmv.BRIDGE.clear()
+        with self.assertRaisesRegex(cmv.Rig, "bridge was not initialized"):
+            cmv.bridge_move("s1", "local")
+        with self.assertRaisesRegex(cmv.Rig, "bridge was not initialized"):
+            cmv.bridge_command("s1", "local")
+
     def read(self, place, code, answer, text=""):
         cmv.BRIDGE.update(path="/b", env={})
         asked = []

@@ -50,6 +50,11 @@ pub struct Interrupt {
     /// (`steer.rs`): the session outlives the turn until that work reports
     /// (`brain/background.rs`), so the runner hands it back, kept or not.
     moved_work: AtomicBool,
+    /// A move to the background the brain asked and acpmux has not answered
+    /// yet (`steer.rs`). The runner waits for the answer before it decides
+    /// the session: decided at once, a move answered after the turn ended
+    /// was missed and the session ended, killing the moved work.
+    move_pending: (Mutex<bool>, std::sync::Condvar),
     /// The turn carries another person's text: the native engine refuses
     /// its local effects (README "Remote-origin messages").
     gate: AtomicBool,
@@ -158,6 +163,33 @@ impl Interrupt {
 
     pub fn moved_work(&self) -> bool {
         self.moved_work.load(Ordering::SeqCst)
+    }
+
+    /// The brain asks acpmux to move the turn's work to the background;
+    /// [`Interrupt::answer_move`] follows, whatever the answer.
+    pub fn ask_move(&self) {
+        *self.move_pending.0.lock().unwrap() = true;
+    }
+
+    /// acpmux answered the move: `moved` holds before anyone waiting in
+    /// [`Interrupt::settled_moved_work`] wakes.
+    pub fn answer_move(&self, moved: bool) {
+        if moved {
+            self.set_moved_work();
+        }
+        *self.move_pending.0.lock().unwrap() = false;
+        self.move_pending.1.notify_all();
+    }
+
+    /// Whether the turn's work moved, once an asked move has its answer
+    /// (bounded by `within`; past it, what is known now).
+    pub fn settled_moved_work(&self, within: Duration) -> bool {
+        let (lock, cvar) = &self.move_pending;
+        let pending = lock.lock().unwrap();
+        let _ = cvar
+            .wait_timeout_while(pending, within, |pending| *pending)
+            .unwrap();
+        self.moved_work()
     }
 
     /// A stop that ends the session came (the owner's Stop, a denial, an
@@ -1258,7 +1290,11 @@ pub fn run_with_drafts(
     // The owner's Stop (or a denial, an engine change) ends the session even
     // when the harness answered it `end_turn` (a turn that finished as the
     // stop came): acpmux reads such a turn as stopped too.
-    let kept = ((start.keep || interrupt.moved_work())
+    // A move asked late in the turn may be answered after it ended: its
+    // answer decides whether the session outlives the turn (acpmux bounds
+    // the request at 5 s).
+    let moved_work = interrupt.settled_moved_work(Duration::from_secs(6));
+    let kept = ((start.keep || moved_work)
         && !interrupt.ends_session()
         && !fold.expects_carry()
         && orphan.is_none()

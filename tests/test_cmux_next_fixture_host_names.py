@@ -139,22 +139,32 @@ class FixtureHostNamesTest(unittest.TestCase):
         # The job token reads only this repository, so the fetch always failed and, with nothing to cache,
         # ran again on every call: 234 GETs in one cmux-next guards job (run 48869178671, 12-11) while the
         # repository's shared REST budget sat at 0.
+        self.assertEqual(self.fetches_for({"GITHUB_ACTIONS": "true"}, runs=3), 0)
+        self.assertEqual(self.fetches_for({}, runs=1), 1)  # a maintainer's machine still reads it
+
+    def fetches_for(self, env: dict[str, str], runs: int = 5, *, home_per_run: bool = False) -> int:
+        """How many `gh api` reads `runs` checks make, with the CI variables cleared and `env` set: a fetch
+        that always fails, as the job token's does. `home_per_run` gives each run its own HOME and
+        XDG_CACHE_HOME, as the pre-push gate tests do."""
         calls = []
         real_run = check.subprocess.run
         check.subprocess.run = lambda *a, **k: calls.append(a) or subprocess.CompletedProcess(a, 1, "", "")
-        with tempfile.TemporaryDirectory() as home:
-            keys = ("XDG_CACHE_HOME", check.CHECKER_ENV, "GITHUB_ACTIONS")
-            old = {k: os.environ.get(k) for k in keys}
-            os.environ["XDG_CACHE_HOME"] = home
-            os.environ.pop(check.CHECKER_ENV, None)
-            os.environ["GITHUB_ACTIONS"] = "true"
+        ci_keys = [k for k in os.environ if k.startswith(("GITHUB_", "RUNNER_", "ACTIONS_")) or k == "CI"]
+        keys = ("XDG_CACHE_HOME", "HOME", "TMPDIR", check.CHECKER_ENV, *ci_keys, *env)
+        old = {k: os.environ.get(k) for k in keys}
+        with tempfile.TemporaryDirectory() as scratch:
             try:
-                for _ in range(3):
+                for key in (check.CHECKER_ENV, *ci_keys):
+                    os.environ.pop(key, None)
+                os.environ.update(env)
+                os.environ["TMPDIR"] = os.path.join(scratch, "tmp")
+                os.makedirs(os.environ["TMPDIR"])
+                tempfile.tempdir = None
+                for i in range(runs):
+                    home = os.path.join(scratch, f"home-{i if home_per_run else 0}")
+                    os.environ["HOME"] = home
+                    os.environ["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
                     self.assertIsNone(check.private_checker())
-                self.assertEqual(calls, [])
-                os.environ.pop("GITHUB_ACTIONS")
-                self.assertIsNone(check.private_checker())
-                self.assertEqual(len(calls), 1)  # a maintainer's machine still reads it
             finally:
                 check.subprocess.run = real_run
                 for key, value in old.items():
@@ -162,6 +172,25 @@ class FixtureHostNamesTest(unittest.TestCase):
                         os.environ.pop(key, None)
                     else:
                         os.environ[key] = value
+                tempfile.tempdir = None
+        return len(calls)
+
+    def test_a_runner_with_github_actions_cleared_still_never_fetches(self):
+        # Tests of the pre-push gate clear GITHUB_ACTIONS (it turns the hook's guardrails off) and run this check
+        # from a fresh HOME each time, so the fetch above ran again on every gate run: 714 GETs of the list in one
+        # `pr pipeline / linux` job and 264 in a cmux-next guards job (2026-12-13 15:22Z and 15:46Z), the bulk of
+        # the repository's GITHUB_TOKEN hour that left the gh-merge-green bundle publish with 0 calls.
+        for marker in ({"GITHUB_RUN_ID": "1"}, {"GITHUB_WORKFLOW": "pr router"}, {"RUNNER_TEMP": "/tmp/r"},
+                       {"ACTIONS_RUNTIME_TOKEN": "x"}, {"CI": "true"}):
+            with self.subTest(marker=marker):
+                self.assertEqual(self.fetches_for(marker), 0)
+
+    def test_a_list_this_machine_cannot_read_is_asked_for_once_an_hour(self):
+        # Where every CI variable is cleared too, a failed read is remembered outside HOME (the gate tests give
+        # each run its own HOME) for an hour, so the same machine never asks again on every run.
+        self.assertEqual(self.fetches_for({}, runs=5, home_per_run=True), 1)
+        self.assertEqual(self.fetches_for({}, runs=5), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

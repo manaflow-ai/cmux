@@ -14,6 +14,12 @@ use super::*;
 impl Translator {
     /// Notes a tool call of the chat's own turn as it comes (`inbound.rs`).
     pub(super) async fn foreground_call(&self, name: &str, id: &str, input: &Value) {
+        // Any call of the chat's own, of any tool, holds the step until its result: the
+        // step-stop watchdog never cuts one (`open_call`, the urgent-steer watcher, removed by #75529). One started in
+        // the background holds nothing.
+        if input.get("run_in_background") != Some(&Value::Bool(true)) {
+            self.open_calls.lock().await.insert(id.to_owned());
+        }
         if matches!(name, "Bash" | "Agent" | "Task")
             && input.get("run_in_background") != Some(&Value::Bool(true))
         {
@@ -23,16 +29,27 @@ impl Translator {
 
     /// The result of tool call `id` came: it runs no more.
     pub(super) async fn foreground_done(&self, id: &str) {
+        self.open_calls.lock().await.remove(id);
         self.foreground_since.lock().await.remove(id);
     }
 
     /// The turn ended: none of its calls runs.
     pub(super) async fn foreground_ended(&self) {
+        self.open_calls.lock().await.clear();
         self.foreground_since.lock().await.clear();
     }
 
+    /// Whether a tool call of the chat's own turn runs now (its call came, its result has not):
+    /// the step is the tool's, not a model request's. Claude Code tells the agent an interrupt
+    /// there is the user's refusal ("The user doesn't want to proceed with this tool use ...
+    /// STOP"), so a stop no person asked for never lands on one (the urgent-steer watcher, removed by #75529).
+    pub(super) async fn open_call(&self) -> bool {
+        !self.open_calls.lock().await.is_empty()
+    }
+
     /// [`FOREGROUND_WORK`]'s answer: the calls still in the foreground, a shell not moved and a
-    /// subagent not in the background, with how long each has run. One lock at a time.
+    /// subagent not in the background, with how long each has run and whether it is a subagent
+    /// (the work a step's stop would end, `interrupt_ends_work`). One lock at a time.
     pub(super) async fn foreground_work(&self) -> Value {
         let since: Vec<(String, std::time::Instant)> =
             self.foreground_since.lock().await.iter().map(|(t, at)| (t.clone(), *at)).collect();
@@ -56,7 +73,7 @@ impl Translator {
             })
             .map(|(t, at)| {
                 let ms = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
-                json!({"toolCallId": t, "runningMs": ms})
+                json!({"toolCallId": t, "runningMs": ms, "subagent": agents.contains(t)})
             })
             .collect();
         json!({"work": work})

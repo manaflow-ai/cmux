@@ -10,7 +10,7 @@
 //!   every session here that is between turns (`--all-idle`) when none is named.
 //! - `--to`, `--machine` and `--host` name the target; `here` means this machine
 //!   (`local`, for a move `--from` another machine).
-//! - `--to cloud`, a Cloud machine's name, and `--to here` for a chat the app shows on a Cloud
+//! - `--to cloud`, `--to auto`, a Cloud machine's name, and `--to here` for a chat the app shows on a Cloud
 //!   machine run the app's Move to Cloud and Bring Back Local instead (agent_move_cloud.rs): the
 //!   app's one move, never a second one here.
 //! - A close misspelling of an option (`--dryrun`, `--after_turn`, `--too`) is
@@ -77,6 +77,7 @@ const VALUED: &[&str] = &["--to", "--cwd", "--from", "--via"];
 const SPELLINGS: &[(&str, &str)] = &[
     ("--machine", "--to"),
     ("--host", "--to"),
+    ("--on", "--to"),
     ("--target", "--to"),
     ("--dest", "--to"),
     ("--destination", "--to"),
@@ -97,20 +98,27 @@ const SPELLINGS: &[(&str, &str)] = &[
 
 /// `cmux chat move --help`.
 const CHAT_MOVE_HELP: &str = "\
-usage: cmux chat move [SESSION] --on local|cloud [--wait] [--json]
+usage: cmux chat move [SESSION] --to MACHINE|local|cloud|auto [OPTIONS]
 
-Moves the chat SESSION (with none, the chat this runs in) to where it should run, and answers
-once the app shows it there (up to 20 minutes): it is `cmux move SESSION --to cloud|here`.
+Moves the chat SESSION (with none, the chat this runs in via $ACPMUX_SESSION_ID /
+$ACPMUX_SESSION_NAME) to another paired Mac/SSH peer, auto, cloud, or back to local, while
+keeping the view stitched on this Mac. `--on` is an alias for `--to`.
 
+  MACHINE a paired peer Mac / SSH host (`cmux acp machine ls`), no Cloud required
+  auto    best reachable, signed-in, lowest-load peer (or AutoCloud for Cloud)
+  local   this Mac (with `--from MACHINE` for a peer chat, or Bring Back Local from Cloud)
   cloud   your cmux Cloud machine (the app's Move to Cloud)
-  local   this Mac (the app's Bring Back Local)
 
---wait is accepted: the move always waits for the chat to land. --reason TEXT is accepted.
-Anyone may move any chat, from the person's terminal or an agent's shell.
+Uncommitted tracked/untracked changes are carried by default (`--carry-changes`); OAuth
+credentials are never copied (destination must be signed in for the session's harness).
+`--dry-run` checks reachability, disk, harness, auth, and checkout plan without moving.
+--wait and --reason TEXT are accepted.
 
-  cmux chat move --on cloud          # from an agent: its own chat
-  cmux chat move s-1 --on cloud --wait
-  cmux chat move s-1 --on local --json
+  cmux chat move --to peer-mac --dry-run   # preflight moving this chat to a peer Mac
+  cmux chat move --to peer-mac --json      # move this chat to a peer Mac
+  cmux chat move --to auto --json          # move this chat to the best reachable peer
+  cmux chat move s-1 --from peer-mac --to local --json
+  cmux chat move --on cloud                # move this chat to cmux Cloud
 ";
 
 fn help(verb: Verb) -> String {
@@ -201,16 +209,34 @@ fn verb_of(command: &[String]) -> Option<(Verb, usize)> {
     }
 }
 
-/// `cmux chat move [SESSION] --on local|cloud [--wait] [--reason TEXT]` as this verb's words:
+/// `cmux chat move [SESSION] --on local|cloud|auto [--wait] [--reason TEXT]` as this verb's words:
 /// `--on` is `--to` (`local` is `here`), no SESSION is the chat this runs in
 /// (`ACPMUX_SESSION_ID`), and `--wait` and `--reason` are dropped. `--wait` is what the move
 /// always does: it answers once the app shows the chat where it went, never at "moving" (Leo,
 /// 2026-12-08: `cmux chat move … --on cloud --wait` answered "moving to cloud" in 1.5 s).
+/// The current chat when invoked by an agent inside a session: `ACPMUX_SESSION_ID`, falling
+/// back to `ACPMUX_SESSION_NAME`.
+fn own_session_from_env() -> Option<String> {
+    ["ACPMUX_SESSION_ID", "ACPMUX_SESSION_NAME"]
+        .into_iter()
+        .find_map(|key| std::env::var(key).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 fn chat_move_words(words: &[String], own: Option<String>) -> Vec<String> {
     let mut out = Vec::with_capacity(words.len() + 1);
     let mut named = false;
     let mut words = words.iter();
     while let Some(word) = words.next() {
+        if word == "--" {
+            out.push(word.clone());
+            for rest in words.by_ref() {
+                named = true;
+                out.push(rest.clone());
+            }
+            break;
+        }
         let (flag, inline) = match word.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
             _ => (word.as_str(), None),
@@ -229,8 +255,17 @@ fn chat_move_words(words: &[String], own: Option<String>) -> Vec<String> {
                     None => out.extend(words.next().cloned()),
                 }
             }
+            _ if word.starts_with('-') && word != "-" => {
+                out.push(word.clone());
+                if inline.is_none()
+                    && canonical(flag).is_some_and(|option| VALUED.contains(&option))
+                    && let Some(value) = words.next()
+                {
+                    out.push(value.clone());
+                }
+            }
             _ => {
-                named |= !word.starts_with('-') || word == "-";
+                named = true;
                 out.push(word.clone());
             }
         }
@@ -245,6 +280,7 @@ fn chat_move_words(words: &[String], own: Option<String>) -> Vec<String> {
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command) = super::parse_globals(args).ok()?;
     let (verb, skip) = verb_of(&command)?;
+    let own = own_session_from_env();
     let chat_move;
     let mut words = command.get(skip..).unwrap_or_default();
     if command.first().is_some_and(|scope| scope == "chat") {
@@ -252,14 +288,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             print!("{CHAT_MOVE_HELP}");
             return Some(0);
         }
-        chat_move = chat_move_words(words, std::env::var("ACPMUX_SESSION_ID").ok());
+        chat_move = chat_move_words(words, own.clone());
         words = &chat_move;
     }
     if words.iter().any(|word| word == "--help" || word == "-h" || word == "help") {
         print!("{}", help(verb));
         return Some(0);
     }
-    let request = match parse_request(verb, &global, words) {
+    let request = match parse_request_with_own(verb, &global, words, own.as_deref()) {
         Ok(request) => request,
         Err(error) => return Some(usage(verb, &global, &error.0)),
     };
@@ -412,10 +448,20 @@ fn target(verb: Verb, value: &str) -> Result<String, UsageError> {
     }
 }
 
+#[cfg(test)]
 fn parse_request(
     verb: Verb,
     global: &GlobalArgs,
     args: &[String],
+) -> Result<MoveRequest, UsageError> {
+    parse_request_with_own(verb, global, args, None)
+}
+
+fn parse_request_with_own(
+    verb: Verb,
+    global: &GlobalArgs,
+    args: &[String],
+    own: Option<&str>,
 ) -> Result<MoveRequest, UsageError> {
     let name = verb.word();
     let mut machine = global.machine.as_deref().map(|value| target(verb, value)).transpose()?;
@@ -475,9 +521,13 @@ fn parse_request(
         return Err(UsageError::new(format!("{name}: name sessions or --all-idle, not both")));
     }
     if sessions.is_empty() && !all_idle {
-        return Err(UsageError::new(format!(
-            "{name} needs a SESSION (or --all-idle; `cmux evacuate` moves every idle one)"
-        )));
+        if let Some(own) = own.map(str::trim).filter(|value| !value.is_empty()) {
+            sessions.push(own.to_owned());
+        } else {
+            return Err(UsageError::new(format!(
+                "{name} needs a SESSION (or run inside a chat / pass --all-idle)"
+            )));
+        }
     }
     Ok(MoveRequest { sessions, machine, all_idle, options })
 }

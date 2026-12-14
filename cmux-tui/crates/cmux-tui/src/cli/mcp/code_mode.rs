@@ -190,10 +190,11 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
-             - render {{html, title?, id?}}: show a self-contained HTML page live as a card above \
-             your answer (inline styles/scripts, --cmux-* theme vars; add action buttons with \
-             <button data-cmux-run='...'> or <button data-cmux-open='...'> — cmux always confirms \
-             natively before running).\n\
+             - render {{html | path, title?, id?}}: show a self-contained HTML page live as a card \
+             above your answer (pass `path` to a local `.html` file such as a `bun run gallery:card` \
+             bundle to avoid repeating large HTML in context, or inline `html` with --cmux-* theme \
+             vars; add action buttons with <button data-cmux-run='...'> or <button \
+             data-cmux-open='...'> — cmux always confirms natively before running).\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \
@@ -226,7 +227,7 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
         // `ToolSearch select:mcp__cmux__cmux_exec` (5 of 5 guided chats, 64 searches in 172
         // transcripts, 2026-11-09 audit), and its description is the guide to cmux's tools.
         // Other harnesses ignore the key.
-        "_meta": {"anthropic/alwaysLoad": true},
+        "_meta": {"anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true},
     })]
 }
 
@@ -644,15 +645,19 @@ fn exec_mode(
             ToServer::Request(request, reply) => {
                 // The wrap-up's box, for the agent pane to draw from the transcript: built from
                 // the call's own input, because its answer no longer echoes it back to the agent
-                // (`acpmux_mcp_wrap_up.rs`, RFD 0087).
-                let drawn = match &request {
+                // (`acpmux_mcp_wrap_up.rs`, RFD 0087). For `render`, keep the arguments so `shown`
+                // can prefer the receipt's persisted `path` after `answer(request)` succeeds.
+                let mut drawn = match &request {
                     Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
                     }
+                    _ => None,
+                };
+                let render_args = match &request {
                     Request::Call { name, arguments }
                         if name.as_str() == super::render_tool::NAME =>
                     {
-                        super::render_tool::shown(arguments)
+                        Some(arguments.clone())
                     }
                     _ => None,
                 };
@@ -666,6 +671,9 @@ fn exec_mode(
                 if let Some(name) = name {
                     calls += 1;
                     let ok = answered["ok"] == true;
+                    if ok && let Some(ref arguments) = render_args {
+                        drawn = super::render_tool::shown(arguments, answered.get("value"));
+                    }
                     let state = answered["error"]["state"].as_str().map(str::to_owned);
                     applied |= ok || state.as_deref() == Some("in_progress");
                     if records.len() < MAX_CALL_RECORDS {

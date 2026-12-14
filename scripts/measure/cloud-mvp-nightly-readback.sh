@@ -2,8 +2,9 @@
 # The Auto/Cloud MVP read back in the app on a published cmux NEXT NIGHTLY, on a fleet Mac with a console session.
 # The NIGHTLY DMG is copied into a side instance (its own bundle id, data, daemon and config folder; the Mac's own
 # apps are untouched), signed in with the step's own agent session (cmux-ci run --sign-in agent: its refresh token
-# goes into the copy's own token store file, never argv, environment or logs), with experiments.cloudToggle and
-# cloud.autoCloud on in the copy's own settings only, and launched in front while CuaDriver records the display
+# goes into the copy's own token store file, never argv, environment or logs), with the Settings > Machines
+# enrollment and placement gates on, plus experiments.cloudToggle for the full journey, in the copy's own settings
+# only, and launched in front while CuaDriver records the display
 # (launch_reveal_record.py: fleet steps hold no `screencapture -v` grant). scripts/measure/cloud-mvp-nightly-readback.py
 # then drives the copy the way a person does (through the accessibility tree CuaDriver reports): a Claude chat on a
 # small folder with Auto, one with Cloud, submit-to-first-reply timed, the place control's labels read as they go,
@@ -18,6 +19,8 @@
 #                  Requires build=VERSION, source=SHA, and the display step's delivered sign-in.
 #                  Archives only the receipt.
 #   proof=cloud-start-timing  measure New Tab, Cloud selection, folder setup and first reply with the Cloud v2 picker.
+#                  Requires the display step's delivered sign-in. Archives only the receipt.
+#   proof=managed-first-send  use Settings' Start New Chats In=Cloud default and send without opening a picker.
 #                  Requires the display step's delivered sign-in. Archives only the receipt.
 # Leo, 2026-11-26 (ask-bcaf32b275): "austin was also really wanting to have a demo of the auto/hybrid cloud thing.
 # and have it in the nightly. can we put our mvp in?"
@@ -34,7 +37,7 @@ for arg in "$@"; do
     dmg=https://*) dmg="${arg#dmg=}" ;;
     build=*) build="${arg#build=}" ;;
     source=*) source_sha="${arg#source=}" ;;
-    proof=first-send-reconnect|proof=cloud-start-timing) proof="${arg#proof=}" ;;
+    proof=first-send-reconnect|proof=cloud-start-timing|proof=managed-first-send) proof="${arg#proof=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -88,6 +91,22 @@ side="$root/scripts/cmux-next/side-instance.sh"
 gate_env=(--env CMUX_FEATURE_FLAGS=cloud-environments-release=true --env CLOUD_ENVIRONMENTS_ENABLED=true)
 name="cloudmvp"
 rec_pid=""
+# The copy's daemons can outlive `side stop` by a moment and keep writing under its state root
+# (state/Library/Application Support/cmux-next/builds), so a single rm -rf answered "Directory not empty" and every
+# signed run ended "isolated copy cleanup failed" (runs 49036782935, 49061035355, 49076594830). Stop what still runs
+# from this run's own folder (its path is in their command lines), then retry the removal for a few seconds.
+remove_work() {
+  local dir="$1" try
+  [[ -n "$dir" && -e "$dir" ]] || return 0
+  for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    pkill -TERM -f -- "$dir/" 2>/dev/null
+    rm -rf "$dir" 2>/dev/null && [[ ! -e "$dir" ]] && return 0
+    sleep 0.5
+  done
+  pkill -KILL -f -- "$dir/" 2>/dev/null
+  sleep 0.5
+  rm -rf "$dir"
+}
 cleanup() {
   local cleanup_status=0
   if [[ -n "$rec_pid" ]]; then
@@ -104,7 +123,7 @@ cleanup() {
   if [[ -n "${mnt:-}" ]]; then
     hdiutil detach "$mnt" >/dev/null 2>&1 || cleanup_status=1
   fi
-  rm -rf "$work" || cleanup_status=1
+  remove_work "$work" || cleanup_status=1
   return "$cleanup_status"
 }
 trap cleanup EXIT
@@ -194,7 +213,9 @@ result["status"] = int(sys.argv[3])
 path.write_text(json.dumps(result, indent=2) + "\n")
 print("CLOUD_FIRST_SEND_READBACK " + json.dumps(result))
 PY
-  tar -czf "$out/report.tgz" -C "$out" result.json || exit 3
+  report=(result.json)
+  for kept in "$out"/outline-*.txt; do [[ -e "$kept" ]] && report+=("${kept##*/}"); done
+  tar -czf "$out/report.tgz" -C "$out" "${report[@]}" || exit 3
   exit "$status"
 fi
 
