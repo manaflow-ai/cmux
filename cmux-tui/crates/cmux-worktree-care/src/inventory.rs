@@ -422,8 +422,8 @@ pub(crate) fn scan_repos(
         return Vec::new();
     }
     let workers = git_worker_count(repositories.len());
-    let prepared: Vec<Mutex<Option<Result<PreparedRepo, Option<String>>>>> =
-        (0..repositories.len()).map(|_| Mutex::new(None)).collect();
+    type PreparedSlot = Mutex<Option<Result<PreparedRepo, Option<String>>>>;
+    let prepared: Vec<PreparedSlot> = (0..repositories.len()).map(|_| Mutex::new(None)).collect();
     if workers <= 1 {
         for (idx, (common, paths)) in repositories.iter().enumerate() {
             let res = if Instant::now() >= deadline {
@@ -483,8 +483,8 @@ pub(crate) fn scan_repos(
     }
 
     // Run all git inspection tasks across repos in one bounded worker pool.
-    let task_results: Vec<Mutex<Option<Option<Result<Facts, String>>>>> =
-        (0..pending.len()).map(|_| Mutex::new(None)).collect();
+    type TaskFactsSlot = Mutex<Option<Option<Result<Facts, String>>>>;
+    let task_results: Vec<TaskFactsSlot> = (0..pending.len()).map(|_| Mutex::new(None)).collect();
     let git_workers = git_worker_count(pending.len());
     let run_one = |task_idx: usize| {
         if Instant::now() >= deadline {
@@ -496,7 +496,7 @@ pub(crate) fn scan_repos(
         let entry = &prep.entries[w_idx];
         let res = match &plans[r_idx][w_idx] {
             WorktreePlan::MemoHit(cached) => {
-                let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.clone() };
+                let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.as_ref().clone() };
                 remote_facts(
                     entry,
                     &prep.common_dir,
@@ -567,11 +567,12 @@ pub(crate) fn scan_repos(
                 WorktreePlan::MemoHit(_) | WorktreePlan::ReadFresh => {
                     match by_slot.remove(&(r_idx, w_idx)).flatten() {
                         Some(res) => {
-                            if matches!(plan, WorktreePlan::ReadFresh) && use_memo {
-                                if let Ok(read) = &res {
-                                    let sig = signature(&entry, &prep.common_dir, &read.git_dir);
-                                    crate::walk_memo::keep_facts(&entry.path, now, sig, read);
-                                }
+                            if matches!(plan, WorktreePlan::ReadFresh)
+                                && use_memo
+                                && let Ok(read) = &res
+                            {
+                                let sig = signature(&entry, &prep.common_dir, &read.git_dir);
+                                crate::walk_memo::keep_facts(&entry.path, now, sig, read);
                             }
                             res
                         }
@@ -769,7 +770,7 @@ fn git_worker_count(tasks: usize) -> usize {
 
 enum WorktreePlan {
     Gone,
-    MemoHit(Facts),
+    MemoHit(Box<Facts>),
     ReadFresh,
 }
 
@@ -777,12 +778,11 @@ fn classify_entry(entry: &ListEntry, common_dir: &Path, use_memo: bool, now: u64
     if entry.prunable || !entry.path.is_dir() {
         return WorktreePlan::Gone;
     }
-    if use_memo {
-        if let Some(cached) =
+    if use_memo
+        && let Some(cached) =
             crate::walk_memo::facts(&entry.path, now, |f| signature(entry, common_dir, &f.git_dir))
-        {
-            return WorktreePlan::MemoHit(cached);
-        }
+    {
+        return WorktreePlan::MemoHit(Box::new(cached));
     }
     WorktreePlan::ReadFresh
 }
@@ -821,7 +821,7 @@ fn scan_entries(
         let entry = &entries[entry_idx];
         let res = match &plans[entry_idx] {
             WorktreePlan::MemoHit(cached) => {
-                let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.clone() };
+                let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.as_ref().clone() };
                 remote_facts(entry, common_dir, overrides, bases, finished_memo, cache, &mut facts)
                     .map(|()| facts)
             }
@@ -866,11 +866,12 @@ fn scan_entries(
                         .unwrap_or_else(|e| e.into_inner())
                         .take()
                         .unwrap_or_else(|| Err("scan worker produced no result".to_string()));
-                    if matches!(plans[idx], WorktreePlan::ReadFresh) && use_memo {
-                        if let Ok(read) = &res {
-                            let sig = signature(&entry, common_dir, &read.git_dir);
-                            crate::walk_memo::keep_facts(&entry.path, now, sig, read);
-                        }
+                    if matches!(plans[idx], WorktreePlan::ReadFresh)
+                        && use_memo
+                        && let Ok(read) = &res
+                    {
+                        let sig = signature(&entry, common_dir, &read.git_dir);
+                        crate::walk_memo::keep_facts(&entry.path, now, sig, read);
                     }
                     res
                 }

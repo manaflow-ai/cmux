@@ -236,8 +236,8 @@ fn parallel_scan_preserves_order_dedups_shared_heads_and_reuses_walk_memo() {
     crate::walk_memo::reset_for_test();
     let memo_dir = root.join("memo-store");
     std::fs::create_dir_all(&memo_dir).unwrap();
-    let _guard = crate::walk_memo::open(&memo_dir, now_ms());
-    let repos_in = vec![(common.clone(), Vec::new())];
+    crate::walk_memo::open(&memo_dir);
+    let repos_in = vec![(common, Vec::new())];
     let out1 =
         scan_repos(&repos_in, &finished, &|_| false, Instant::now() + Duration::from_secs(60));
     assert_eq!(out1.len(), 1);
