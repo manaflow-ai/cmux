@@ -304,3 +304,62 @@ fn seeded_resize_geometry_preserves_target_positions() {
         assert_eq!((mapped.x, mapped.y), (px as f64, py as f64), "seeded trial {trial}");
     }
 }
+
+#[test]
+fn cached_columns_match_area_average_reference() {
+    fn reference(raw: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
+        let (w, h) = (raw.width, raw.height);
+        let long = w.max(h);
+        if long <= max_edge {
+            return (w, h, raw.rgba.clone());
+        }
+        let k = max_edge as f64 / long as f64;
+        let nw = ((w as f64 * k).round() as u32).max(1);
+        let nh = ((h as f64 * k).round() as u32).max(1);
+        let mut expected = Vec::new();
+        for y in 0..nh {
+            for x in 0..nw {
+                let x0 = x * w / nw;
+                let x1 = ((x + 1) * w).div_ceil(nw).min(w).max(x0 + 1);
+                let y0 = y * h / nh;
+                let y1 = ((y + 1) * h).div_ceil(nh).min(h).max(y0 + 1);
+                let mut acc = [0u64; 4];
+                let mut count = 0u64;
+                for sy in y0..y1 {
+                    for sx in x0..x1 {
+                        let start = ((sy * w + sx) * 4) as usize;
+                        if let Some(pixel) = raw.rgba.get(start..start + 4) {
+                            for (sum, byte) in acc.iter_mut().zip(pixel) {
+                                *sum += u64::from(*byte);
+                            }
+                            count += 1;
+                        }
+                    }
+                }
+                expected.extend(acc.map(|sum| (sum / count.max(1)) as u8));
+            }
+        }
+        (nw, nh, expected)
+    }
+
+    for w in 1..=12 {
+        for h in 1..=12 {
+            let mut raw = frame(w, h, 1.0);
+            for (i, byte) in raw.rgba.iter_mut().enumerate() {
+                *byte = ((i * 37 + i / 17 * 11) % 256) as u8;
+            }
+            let full_len = raw.rgba.len();
+            // Exercise both complete and truncated buffers, including partial pixels.
+            for len in [full_len, full_len / 2 + 1, full_len / 2, 0] {
+                raw.rgba.truncate(len);
+                for max_edge in 0..=12 {
+                    assert_eq!(
+                        downscale(&raw, max_edge),
+                        reference(&raw, max_edge),
+                        "{w}x{h}, bytes {len}, max edge {max_edge}"
+                    );
+                }
+            }
+        }
+    }
+}

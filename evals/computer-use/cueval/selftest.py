@@ -315,13 +315,18 @@ def main(out_dir: str | None = None) -> int:
            f"an api_retry the agent got past is counted, not pending: {recovered.meta}")
     expect(not is_api_error(None, "DONE", {"api_retries": 2}, 4), "a trial that retried and finished is not api_error")
 
+    from .receipt_fixture_test import check_mixed_receipt
+    check_mixed_receipt(out, expect)
+
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
     for r in clean:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
 
     # Tool tier: each fault is caught by the case that must catch it.
-    faults = {"leak_keys": "person_undisturbed", "double_click": "click_exactly_once",
+    faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",
+              "leak_scroll": "person_undisturbed", "corrupt_notes": "person_undisturbed",
+              "double_click": "click_exactly_once",
               "ignore_deny": "denied_app_refused", "wrong_window": "type_into_field"}
     for fault, case in faults.items():
         os.environ["CUEVAL_FAKE_FAULTS"] = fault
@@ -331,6 +336,39 @@ def main(out_dir: str | None = None) -> int:
             del os.environ["CUEVAL_FAKE_FAULTS"]
         hit = next(r for r in rs if r["case"] == case)
         expect(not hit["ok"], f"tool tier fault {fault}: {case} fails ({hit['detail'][:80]})")
+
+        if fault in ("leak_click", "leak_scroll"):
+            expect(json.loads(hit["detail"])["pointer_events_leaked"] > 0,
+                   f"tool tier fault {fault}: pointer events counted")
+        if fault == "corrupt_notes":
+            bg = json.loads(hit["detail"])
+            expect(not bg["typing_ok"] and bg["keys_leaked"] == 0,
+                   "notes corruption without key leakage fails independently")
+
+    # Native verdicts require evidence even if the fixture reports no leaks.
+    from .tasks import TaskEnv, Transcript
+    env = TaskEnv({"id": "pointer-evidence"}, out, trial=0, seed=0)
+    os.makedirs(env.work, exist_ok=True)
+    env.states["person"] = os.path.join(env.work, "person.json")
+    person = {"keys_received": [], "pointer_events_received": 0, "focus_lost": 0, "has_focus": True,
+              "typing_intact": True, "typing_corrupted": False}
+    with open(env.states["person"], "w") as f:
+        json.dump(person, f)
+    for pointer, want in [
+        ({}, False),
+        ({"readable": False, "max_drift": None}, False),
+        ({"readable": True, "max_drift": 0, "samples": 1}, False),
+        ({"readable": True, "max_drift": 1, "samples": 2}, False),
+        ({"readable": True, "max_drift": 0, "samples": 2}, True),
+    ]:
+        env.pointer = pointer
+        expect(env._background(Transcript())["ok"] == want, f"native pointer evidence {pointer}: {want}")
+    for intact, corrupted, want in [(True, False, True), (False, False, False),
+                                     (True, True, False), (None, False, False)]:
+        with open(env.states["person"], "w") as f:
+            json.dump({**person, "typing_intact": intact, "typing_corrupted": corrupted}, f)
+        expect(env._background(Transcript())["ok"] == want,
+               f"native typing evidence intact={intact} corrupted={corrupted}: {want}")
 
     # Correct fixture state alone is insufficient if the action reported an error.
     # Each requested effect still occurs; the fake server changes only the receipt.
@@ -389,6 +427,49 @@ def main(out_dir: str | None = None) -> int:
     expect("Observed direct tool choices" in summary, "summary publishes direct route coverage")
     expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
            f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
+
+    # Rebuilding calls must keep measurements with their original arm and
+    # use the attempt selected by the scored result, not the initial API error.
+    reparsed = os.path.join(out, "reparse-identity")
+    logs = os.path.join(reparsed, "logs", "run1")
+    os.makedirs(logs)
+
+    def write_log(arm, trial, attempt, tool):
+        name = f"form-{arm}-t{trial}{f'-a{attempt}' if attempt else ''}.jsonl"
+        event = {"type": "item.completed", "item": {"type": "mcp_tool_call",
+                 "server": arm, "tool": tool, "arguments": {},
+                 "result": {"content": [{"type": "text", "text": "ok"}]}, "status": "completed"}}
+        with open(os.path.join(logs, name), "w") as f:
+            f.write(json.dumps({"type": "thread.started"}) + "\n")
+            f.write(json.dumps(event) + "\n")
+
+    write_log("cmux-cu", 0, 0, "click")
+    write_log("cmux-cu", 0, 1, "screenshot")
+    write_log("cua-driver-0.38.0", 0, 0, "screenshot")
+    write_log("cmux-cu", 1, 0, "click")  # an unscored, interrupted trial
+    write_log("cmux-cu", 2, 0, "click")  # scored retry's log is missing
+    receipts = [
+        {"run_id": "run1", "arm": "cmux-cu", "task": "form", "trial": 0, "api_attempt": 1},
+        {"run_id": "run1", "arm": "cua-driver-0.38.0", "task": "form", "trial": 0},
+        {"run_id": "run1", "arm": "cmux-cu", "task": "form", "trial": 2, "api_attempt": 1},
+    ]
+    with open(os.path.join(reparsed, "results.jsonl"), "w") as f:
+        for r in receipts:
+            f.write(json.dumps(r) + "\n")
+    with open(os.path.join(reparsed, "calls.jsonl"), "w") as f:
+        for arm, width in (("cmux-cu", 800), ("cua-driver-0.38.0", 1600)):
+            f.write(json.dumps(runner.call_row("run1", arm, "form", 0, 0,
+                               {"name": arm + ".screenshot", "args": {},
+                                "images": [{"w": width, "h": 600}]})) + "\n")
+    with open(runner.reparse(reparsed)) as f:
+        rebuilt = [json.loads(line) for line in f]
+    expect(len(rebuilt) == 2 and all(r["trial"] == 0 and r["tool"] == "screenshot" for r in rebuilt),
+           "reparse selects the scored retry and excludes unscored or missing attempts")
+    expect({r["arm"]: r["images"][0]["w"] for r in rebuilt if r["images"]}
+           == {"cmux-cu": 800, "cua-driver-0.38.0": 1600},
+           "reparse preserves each arm's own recorded image dimensions")
+    with open(runner.reparse(reparsed)) as f:
+        expect([json.loads(line) for line in f] == rebuilt, "reparse is idempotent for scored attempts")
 
     # A checker must fail a wrong final state: save the wrong name.
     SCRIPTS["form-name-save"], keep = _fill_and_save("CU Eval Form", "form", "Ada"), SCRIPTS["form-name-save"]

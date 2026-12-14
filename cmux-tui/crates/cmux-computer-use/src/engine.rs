@@ -290,11 +290,15 @@ impl Engine {
     }
 
     /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke): no agent's Computer Use is active any more, so
-    /// every cursor hides and every preview turns done.
+    /// person's Revoke). Discard the cached observations and geometry as
+    /// well as the cursors, so the next authorized look is fresh.
     pub fn revoke_sessions(&self) {
         self.sessions.revoke_all(None);
         self.cursor.end_where(|_| true);
+        lock(&self.seen).clear();
+        lock(&self.last_display).clear();
+        lock(&self.agent_front).clear();
+        self.forget_all_session_seen();
     }
 
     /// The live preview's cards and watchers.
@@ -425,9 +429,11 @@ impl Engine {
         let args = if args.is_object() { args.clone() } else { json!({}) };
         // The target app's windows before an observing action: a sheet,
         // popover or window it opens is an effect a window capture misses.
-        let windows_before = (tools::OBSERVES.contains(&name) && name != "batch")
-            .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
-            .flatten();
+        let windows_before = (tools::OBSERVES.contains(&name)
+            && name != "batch"
+            && args.get("observe").and_then(Value::as_bool) != Some(false))
+        .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
+        .flatten();
         let acted = self.acted_id(&args);
         // Whether the agent had a screenshot of the window before acting: only
         // then can the state say its pixels changed or not.
@@ -2090,7 +2096,7 @@ impl Engine {
             OriginKind::Remote { machine, .. } => format!("remote:{machine}"),
         };
         let mut line = json!({
-            "ts": ts as u64, "session": ctx.session, "agent": ctx.label, "origin": origin,
+            "ts": ts as u64, "session": ctx.session, "agent": safe_label(&ctx.label), "origin": origin,
             "tool": tool, "app": app.map(|a| a.id.clone()),
             "ok": !out.is_error, "code": out.code,
             "route": out.body.get("route"),
