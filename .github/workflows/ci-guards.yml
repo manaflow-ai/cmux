@@ -3346,6 +3346,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_handoff.py
 
+      - name: Validate a pull request head's darwin-only tree publishes under its own variant key
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_darwin_only_variant.py
+
       - name: Validate the cmux-tui tree request waits out the API limit
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_waits_out_limit.py

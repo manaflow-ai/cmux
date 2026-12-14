@@ -1403,11 +1403,13 @@ function ComposerFrame({
     if (!typed.trim()) pickedSkills.current = new Set();
     const texts: string[] = [];
     let restoredAttachments: ComposerAttachment[] = [];
+    let restoredAnnotations = false;
     for (const item of items) {
       let text = item.text;
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
+        restoredAnnotations ||= annotated.annotations.length > 0;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
@@ -1418,7 +1420,7 @@ function ComposerFrame({
         restoredAttachments = appendAttachments(restoredAttachments, restored.attachments);
     }
     const pulled = texts.join("\n\n");
-    if (!pulled && !restoredAttachments.length) return;
+    if (!pulled && !restoredAttachments.length && !restoredAnnotations) return;
     // The editor parses tokens synchronously: register payload IDs before replacing its document.
     attachmentsRef.current = appendAttachments(attachmentsRef.current, restoredAttachments);
     // Put back, not typed: the sending Enter says nothing about this change.
