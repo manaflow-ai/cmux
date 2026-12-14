@@ -557,12 +557,16 @@ pub(super) fn tolerance_for(el: &Ax, tolerance: f64) -> Tolerance {
     matches!(el.try_number("AXValue"), Ok(Some(_))).then_some(tolerance)
 }
 
-/// Of sub-checks given as (states a change, holds), whether any of the
-/// ones that state a change holds: one whose wanted state already held
-/// before the action never makes the whole hold.
-pub(super) fn any_holds(subs: &[(bool, Option<bool>)]) -> Option<bool> {
-    let reads: Vec<Option<bool>> = subs.iter().filter(|(c, _)| *c).map(|(_, h)| *h).collect();
-    if reads.contains(&Some(true)) { Some(true) } else { None }
+/// Whether any sub-check that states a change holds. A sub-check whose
+/// wanted state already held before the action never makes the whole hold.
+pub(super) fn any_holds<T>(
+    subs: &[T],
+    states_change: impl Fn(&T) -> bool,
+    holds: impl Fn(&T) -> Option<bool>,
+) -> Option<bool> {
+    // Do not query an application for evidence that cannot affect the
+    // verdict. A negative/unreadable alternative remains inconclusive.
+    subs.iter().any(|s| states_change(s) && holds(s) == Some(true)).then_some(true)
 }
 
 fn range_text(r: Option<CFRange>) -> String {
@@ -964,11 +968,7 @@ impl Check {
                 }
                 None
             }
-            Check::Any(all) => {
-                let subs: Vec<(bool, Option<bool>)> =
-                    all.iter().map(|c| (c.states_change(), c.holds())).collect();
-                any_holds(&subs)
-            }
+            Check::Any(all) => any_holds(all, Check::states_change, Check::holds),
         }
     }
 
