@@ -27,11 +27,42 @@ fn candidates_are_lan_v4_global_v6_and_the_mapping_never_tailscale_or_link_local
             .map(|ip| ip.parse().unwrap())
             .collect();
     let candidates = local_candidates(40000, addresses, Some(mapped));
-    let want: Vec<SocketAddr> = ["198.51.100.4:41000", "[2001:db8::5]:40000", "192.168.1.20:40000"]
-        .iter()
-        .map(|a| a.parse().unwrap())
-        .collect();
-    assert_eq!(candidates, want, "the mapping first, then IPv6, then LAN IPv4, once each");
+    let want: Vec<SocketAddr> =
+        ["100.64.0.1:40000", "198.51.100.4:41000", "[2001:db8::5]:40000", "192.168.1.20:40000"]
+            .iter()
+            .map(|a| a.parse().unwrap())
+            .collect();
+    assert_eq!(candidates, want, "tailnet first, then the mapping, IPv6, LAN IPv4, once each");
+}
+
+/// Two machines whose only working path is the tailnet (their public and LAN addresses drop
+/// every SYN) punch over it: each offers its tailnet address first, ahead of a cap that 15 VM
+/// bridge addresses would otherwise fill, and the other opens toward it. Leo, 2026-12-10: "if
+/// they have access to our wifi/tailnet then they can communicate. simple".
+#[test]
+fn tailnet_addresses_are_offered_first_and_opened_toward() {
+    for ip in ["100.88.1.2", "100.127.255.1", "fd7a:115c:a1e0::9d36:c942"] {
+        assert!(tailnet_ip(ip.parse().unwrap()), "{ip}");
+        assert!(
+            !candidate_ip(ip.parse().unwrap()),
+            "{ip}: offered as tailnet, not as LAN or public"
+        );
+    }
+    for ip in ["100.63.0.1", "100.128.0.1", "10.0.0.1", "fd01:cafe::1"] {
+        assert!(!tailnet_ip(ip.parse().unwrap()), "{ip}");
+    }
+    let mut addresses: Vec<IpAddr> = vec!["203.0.113.9".parse().unwrap()];
+    addresses.extend((0..15).map(|i| format!("fd01:cafe:{i:x}::1").parse::<IpAddr>().unwrap()));
+    addresses.push("100.88.1.2".parse().unwrap());
+    addresses.push("fd7a:115c:a1e0::5".parse().unwrap());
+    let offered = local_candidates(47791, addresses, None::<SocketAddr>);
+    assert_eq!(offered.len(), MAX_CANDIDATES);
+    assert_eq!(offered[0], "100.88.1.2:47791".parse().unwrap());
+    assert_eq!(offered[1], "[fd7a:115c:a1e0::5]:47791".parse().unwrap());
+    let toward = usable_toward_from(&offered, |_| false);
+    assert_eq!(&toward[..2], &offered[..2], "the far side opens toward the tailnet first");
+    let own: IpAddr = "100.88.1.2".parse().unwrap();
+    assert!(!usable_toward_from(&offered, |ip| ip == own).contains(&offered[0]), "never our own");
 }
 
 #[test]
@@ -681,4 +712,83 @@ fn an_answer_names_its_pop_stun_servers_and_an_old_one_names_none() {
     named["stun"] = serde_json::json!(["pop-fsn.relay.cmux.dev:443"]);
     let new: crate::hub_carrier::CarrierAnswer = serde_json::from_value(named).unwrap();
     assert_eq!(new.stun, vec!["pop-fsn.relay.cmux.dev:443"]);
+}
+
+/// A platform that lists no machines: the answerer below never dials anyone.
+struct NoPeers;
+
+#[async_trait::async_trait]
+impl super::super::Tickets for NoPeers {
+    async fn register(&self) -> Result<super::super::CarrierAnswer, String> {
+        Err("no peers here".into())
+    }
+
+    async fn connect(&self, _peer: &str) -> Result<super::super::CarrierAnswer, String> {
+        Err("no connect here".into())
+    }
+}
+
+/// A punch listener's address on loopback (it listens on the wildcard, which no offer names).
+fn loopback(listener: &tokio::net::TcpListener) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()))
+}
+
+/// Offer `toward` to `carrier` as a dialer does over the relay stream; the answer it reads.
+async fn offer_to(
+    carrier: &Arc<HubCarrier>,
+    toward: SocketAddr,
+) -> (tokio::task::JoinHandle<()>, Result<Offer, String>) {
+    let (ours, theirs) = tokio::io::duplex(MAX_OFFER_BYTES);
+    let serving = tokio::spawn(carrier.clone().serve_offer(theirs));
+    let (read, mut write) = tokio::io::split(ours);
+    write_offer(&mut write, &Offer { candidates: vec![toward], claim: None }).await.unwrap();
+    let mut read = tokio::io::BufReader::new(read);
+    let answer = tokio::time::timeout(Duration::from_secs(5), read_offer(&mut read))
+        .await
+        .unwrap_or_else(|_| Err("no answer in 5 s".into()));
+    (serving, answer)
+}
+
+/// 2026-12-13: dialers to a busy answerer read "offer: EOF while parsing a value" and held off the
+/// direct path for up to an hour; only a carrier restart cleared it. The answer slot was held
+/// for the punched link's whole life, so `MAX_ANSWERS_AT_ONCE` live links left every later
+/// offer closed unanswered. A slot now bounds offers being answered, not links carried.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_punched_links_do_not_hold_the_answer_slots() {
+    // A handshake bound past the test: each accepted link stays live (its Noise exchange
+    // waiting on a dialer that never speaks) for as long as the test runs.
+    let timings =
+        super::super::Timings { handshake: Duration::from_secs(120), ..Default::default() };
+    let carrier = HubCarrier::new(Arc::new(NoPeers), [7u8; 32], timings);
+    let websocket: SocketAddr = "127.0.0.1:1".parse().unwrap();
+    let incoming = Arc::new(super::super::Incoming { carrier: carrier.clone(), websocket });
+    carrier.direct.set_incoming(&incoming);
+    let answerer = punch_listener(0).unwrap();
+    carrier.set_punch_port(answerer.local_addr().unwrap().port());
+    carrier.set_punch_addresses(vec!["127.0.0.1".parse().unwrap()]);
+
+    let mut live = Vec::new();
+    for n in 0..MAX_ANSWERS_AT_ONCE {
+        let dialer = punch_listener(0).unwrap();
+        let at = loopback(&dialer);
+        let (serving, answer) = offer_to(&carrier, at).await;
+        assert!(answer.is_ok(), "offer {n} of {MAX_ANSWERS_AT_ONCE}: {answer:?}");
+        let accepted = tokio::time::timeout(Duration::from_secs(5), dialer.accept()).await;
+        let (link, _) = accepted.expect("the answerer opened toward the dialer").unwrap();
+        live.push((serving, link, dialer));
+    }
+    assert!(live.iter().all(|(serving, _, _)| !serving.is_finished()), "all links live");
+
+    let ninth = punch_listener(0).unwrap();
+    let (serving, answer) = offer_to(&carrier, loopback(&ninth)).await;
+    assert!(
+        answer.is_ok(),
+        "with {MAX_ANSWERS_AT_ONCE} live punched links the next offer still gets an answer: \
+         {answer:?} (capped {})",
+        carrier.direct.punch.stats.capped.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    serving.abort();
+    for (serving, _, _) in live {
+        serving.abort();
+    }
 }

@@ -23,7 +23,7 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-nar-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    crate::daemon_env::make_chat_folder(&dir);
     // The CLI refuses a state folder others may write to.
     fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     dir
@@ -158,7 +158,10 @@ fn fixture_keeping(
 
 async fn run_cli(dir: &Path, args: &[&str]) -> Output {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::Deny, &[]);
-    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd.args(args)
+        .env("ACPMUX_HOME", dir)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .current_dir(crate::daemon_env::chat_folder(&dir));
     tokio::time::timeout(
         std::time::Duration::from_secs(60),
         tokio::process::Command::from(cmd).output(),
@@ -175,7 +178,7 @@ async fn relay_new(tag: &str, drops: usize, made_before_drop: &'static [usize], 
     let _ = crate::HERMETIC;
     let dir = scratch(tag);
     let (server, seen) = fixture(&dir, drops, made_before_drop);
-    let cwd = dir.join("p");
+    let cwd = crate::daemon_env::chat_folder(&dir);
     let cwd = cwd.to_str().unwrap();
     let out = run_cli(
         &dir,
@@ -258,7 +261,7 @@ async fn ensure_whose_daemon_restarts_mid_create_finds_the_session_it_made() {
     let _ = crate::HERMETIC;
     let dir = scratch("ensure");
     let (server, seen) = fixture(&dir, 1, &[1]);
-    let cwd = dir.join("p");
+    let cwd = crate::daemon_env::chat_folder(&dir);
     let out =
         run_cli(&dir, &["--json", "ensure", "lane", "-m", "fake", "--cwd", cwd.to_str().unwrap()])
             .await;

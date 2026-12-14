@@ -45,7 +45,7 @@ class PublishLanguagePacksTest(unittest.TestCase):
         self.assertCountEqual(events[2:], [("verify", language), ("verify", tool)])
 
     def test_slow_pack_does_not_block_the_queue_and_all_uploads_precede_readbacks(self):
-        packs = [pack(Path(f"pack-{i}.tar.zst"), b"pack") for i in range(10)]
+        packs = [pack(Path(f"pack-{i}.tar.zst"), b"pack") for i in range(publisher.WORKERS + 6)]
         first_wave = threading.Barrier(publisher.WORKERS)
         next_wave = threading.Event()
         lock = threading.Lock()

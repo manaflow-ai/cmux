@@ -6,8 +6,8 @@ import raw from "./generated/strings.json";
 
 const table = raw as Record<string, Record<string, string>>;
 
-export function createPricingTranslate(): Translate {
-  const strings = createStrings(table);
+export function createPricingTranslate(languages?: readonly string[]): Translate {
+  const strings = createStrings(table, languages);
   return (key, values?: StringValues) => {
     const text = strings.t(key);
     if (!values) return text;

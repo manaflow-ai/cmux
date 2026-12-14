@@ -388,8 +388,17 @@ export function HarnessesScreen({
           const stuck = finished?.kind === "done" && (row.status === "notInstalled" || row.status === "unavailable");
           // Say what is missing (cmux cannot find it here yet) and offer the one-click fix, Check Again
           // (first-run findings row 3: "Finished, but cmux can't run it yet" had no next step).
+          // A harness acpmux found but cannot run (an update that finished on a CLI its vendor refuses,
+          // Leo, 2026-11-30, on Gemini CLI: "some other bulshit i have no idea") says acpmux's own
+          // reason, never that cmux cannot find a program it found.
           const doing: Progress | undefined = stuck
-            ? { kind: "failed", reason: t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }) }
+            ? {
+                kind: "failed",
+                reason:
+                  row.status === "unavailable" && row.detail
+                    ? row.detail.split("\n")[0]!
+                    : t("harnesses.installedNotFound", { name: row.needs?.name ?? row.name }),
+              }
             : finished?.kind === "done"
               ? undefined
               : finished;

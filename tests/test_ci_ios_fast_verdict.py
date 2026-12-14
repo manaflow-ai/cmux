@@ -727,14 +727,16 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
         runner = dict(self.jobs["ios-fast-runner"])
-        runner["steps"] = [s for s in runner["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
+        # RFD 0284's lay steps (scripts/ci, and since cmux#79206 the copied tests) are not this job's own.
+        runner["steps"] = [s for s in runner["steps"]
+                           if not str(s.get("name", "")).startswith("Lay ci-stable ")]
         self.assertEqual(runner["steps"][0]["with"]["fetch-depth"], 2)
         self.assertIs(runner["steps"][0]["with"]["persist-credentials"], False)
-        self.assertEqual(runner["steps"][1]["id"], "plan")
-        self.assertIn("scripts/ci/ios_fast_verdict.py plan", runner["steps"][1]["run"])
+        plan_index = next(i for i, step in enumerate(runner["steps"]) if step.get("id") == "plan")
+        self.assertIn("scripts/ci/ios_fast_verdict.py plan", runner["steps"][plan_index]["run"])
         pick = next(s for s in runner["steps"] if s.get("id") == "pool")
         # The token mints and the pick; the markers after it follow the pick's own outputs.
-        for step in runner["steps"][2:runner["steps"].index(pick) + 1]:
+        for step in runner["steps"][plan_index + 1:runner["steps"].index(pick) + 1]:
             with self.subTest(step=step["name"]):
                 self.assertIn("steps.plan.outputs.run == 'true'", step.get("if", ""))
         for step in runner["steps"][runner["steps"].index(pick) + 1:]:
@@ -742,11 +744,12 @@ class WorkflowTest(unittest.TestCase):
                 self.assertRegex(step["if"], r"steps\.(pool\.outputs\.persistent|marker\.outputs\.path)")
         self.assertIn("--lane pipeline", pick["run"])
         self.assertIn("--device-family iphone", pick["run"])
+        # A secret-holding job reads no overflow switch (cmux#79871; tests/test_secret_jobs_owned_only_overflow.py).
         self.assertEqual(
             runner["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
             "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-            "'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+            "'ubuntu-24.04' || 'cmux-linux' }}",
         )
 
     def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:

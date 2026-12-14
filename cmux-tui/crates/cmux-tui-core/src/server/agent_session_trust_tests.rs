@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cmux-trust-{name}-{}", std::process::id()));

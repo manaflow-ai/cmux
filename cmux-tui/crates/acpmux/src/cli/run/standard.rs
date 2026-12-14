@@ -1525,7 +1525,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 .and_then(Value::as_str)
                 .map(|why| format!("  (respawn pending: {why})"))
                 .unwrap_or_default();
-            println!("status:    {}{respawn}", g("status"));
+            let moved = moved_note(&v).map(|n| format!("  ({n})")).unwrap_or_default();
+            println!("status:    {}{respawn}{moved}", g("status"));
             // Its CPU class now and the time it spent demoted (`hub/cpu_pressure.rs`).
             if let Some(line) = cpu_class_line(&v) {
                 println!("cpu:       {line}");
@@ -2118,3 +2119,28 @@ pub(crate) fn cpu_class_line(v: &Value) -> Option<String> {
 #[cfg(test)]
 #[path = "standard_tests.rs"]
 mod tests;
+
+/// What a chat's `movedTo` says in `session info`: this copy reads `closed` because its
+/// conversation runs on another machine now, and a prompt sent to this name is delivered there.
+/// 2026-12-10: a moved lane read `closed` while its prompt ran on its new machine.
+pub(crate) fn moved_note(row: &Value) -> Option<String> {
+    let to = row.get("movedTo").filter(|m| m.is_object())?;
+    let host = to.get("host").and_then(Value::as_str).unwrap_or("another machine");
+    Some(format!(
+        "moved to {host}: prompts sent to this name are delivered there; this copy stays closed"
+    ))
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod moved_note_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_moved_copy_says_where_it_runs() {
+        let row = json!({"status": "closed", "movedTo": {"host": "mini-1", "sessionId": "x"}});
+        assert!(moved_note(&row).unwrap().contains("moved to mini-1"));
+        assert!(moved_note(&json!({"status": "closed", "movedTo": null})).is_none());
+        assert!(moved_note(&json!({"status": "ready"})).is_none());
+    }
+}

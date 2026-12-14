@@ -63,6 +63,10 @@
 //! turn reads `stopping`, and its prompt never reaches the agent that comes (`turns.rs`).
 
 use super::*;
+
+/// An Antigravity chat's Stop stops only its main agent (`antigravity_stop.rs`).
+#[path = "antigravity_stop.rs"]
+pub(in crate::hub) mod antigravity_stop;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::AtomicU64;
 
@@ -270,15 +274,26 @@ impl Hub {
         );
         let deadline = tokio::time::Instant::now() + INTERRUPT_GRACE;
         // Bounded: an agent that stopped reading its input is ended all the same.
+        // Antigravity takes a cancel of its main agent only, and may keep the prompt open while
+        // its subagents run: then only acpmux's turn ends, now (`antigravity_stop.rs`).
+        let mut main_only = false;
         if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
-            let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
-            match tokio::time::timeout_at(deadline, cancel).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::debug!(session = %session.id, "second cancel: {e}"),
-                Err(_) => tracing::debug!(session = %session.id, "second cancel: not written"),
+            main_only =
+                tokio::time::timeout_at(deadline, Self::cancel_main_only(&session, &child, &sid))
+                    .await
+                    .unwrap_or(false);
+            if !main_only {
+                let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
+                match tokio::time::timeout_at(deadline, cancel).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::debug!(session = %session.id, "second cancel: {e}"),
+                    Err(_) => tracing::debug!(session = %session.id, "second cancel: not written"),
+                }
             }
         }
-        tokio::time::sleep_until(deadline).await;
+        if !main_only {
+            tokio::time::sleep_until(deadline).await;
+        }
         let Some(current) = open() else { return };
         let child = match slot_agent(&session).await {
             Ok(Some(child)) => child,
@@ -301,7 +316,10 @@ impl Hub {
             .sent
             .values()
             .any(|steer| steer.needs_withdrawal);
-        let spare = if self.runs_background_work(&session) {
+        let spare = if main_only {
+            // Its subagents and background commands run on in this process: never restarted.
+            Some("main_only")
+        } else if self.runs_background_work(&session) {
             Some("background_work")
         } else if pending_steers {
             Some("pending_steers")
@@ -654,6 +672,9 @@ impl Hub {
             }
         });
         let sent = if unwritten {
+            Ok(())
+        } else if !compacting && Self::cancel_main_only(session, &child, &sid).await {
+            // Antigravity: its main agent stops, its subagents run on (`antigravity_stop.rs`).
             Ok(())
         } else {
             // Preserve the compaction snapshot even if the old boundary clears while

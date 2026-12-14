@@ -1,5 +1,4 @@
 //! A peer gets the liveness class, but no diagnostic text or timestamp.
-use crate::daemon_env;
 use acpmux::rpc::{Message, method};
 use acpmux::server::peer_text::masked;
 use serde_json::{Value, json};

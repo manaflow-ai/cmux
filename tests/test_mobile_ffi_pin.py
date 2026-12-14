@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -130,9 +131,10 @@ class Workflow(unittest.TestCase):
                     continue
                 for number, line in enumerate(text.splitlines(), 1):
                     code = line.split("#", 1)[0]
-                    if "gh pr edit" in code:
+                    # `gh issue edit` reads the same refused fields (risk-tier.yml spent six job-token calls a run on it).
+                    if re.search(r"\bgh\s+(pr|issue)\s+edit\b", code):
                         offenders.append(f"{path.relative_to(ROOT)}:{number}")
-        self.assertEqual(offenders, [], "edit pull requests with `gh api -X PATCH repos/$R/pulls/N`, not `gh pr edit`")
+        self.assertEqual(offenders, [], "edit pull requests and issues with `gh api` (REST), not `gh pr edit` / `gh issue edit`")
 
     def test_publish_and_repin_jobs(self):
         build = yaml.safe_load(WORKFLOW.read_text())["jobs"]

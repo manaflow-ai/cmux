@@ -291,6 +291,8 @@ extension WindowController: WindowDockFrame {
         }
     }
     func frameCreateWorkspace(cwd: String?) async -> String? { await services.windows.createWorkspace(cwd: cwd, into: state.id) }
+    /// Workspace `id` is this window's dock, or is being made into one: it keeps the empty Dock page when it has no tab.
+    func holdsDock(_ id: String) -> Bool { state.docks.isDocked(id) || dockState.pending[id] != nil }
     func frameBeginDockCreation(at edge: DockEdge) -> Bool { dockState.beginCreation(at: edge) }
     func frameFinishDockCreation(at edge: DockEdge, workspace id: String?) { dockState.finishCreation(at: edge, workspace: id); if id != nil { frameDidChange() } }
     func frameCreateDockWorkspace(at edge: DockEdge, cwd: String?) async -> String? {
@@ -299,8 +301,12 @@ extension WindowController: WindowDockFrame {
         let quiet = ActionRunScope(origin: ActionRunScope.current?.origin ?? .user, allowsViewChange: false)
         let browsers = daemon.supports(DaemonCapability.frontendBrowserTabs.rawValue)
         let plan = edge == .right ? await DockSidebarSeed.plan(browsers: browsers, work: services.work, log: { daemon.logger.error("dock.json: \($0, privacy: .public)") }) : DockSidebarSeed.Plan()
-        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, newTabPage: edge == .right && plan.opensComposer, key: key)
         if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
+        if edge == .right, plan.opensEmptyPage { // the empty Dock page, no tab
+            do { try await DockSidebarSeed.createEmpty(key, on: daemon, home: services.machines.local, room: state.profileID) } catch { dockState.cancelReservation(key.rawValue); return nil }
+            frameClaim(key.rawValue); return key.rawValue
+        }
+        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key)
         if let first = DockSidebarSeed.firstTerminal(plan) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
         let id: String
         do { id = try await ActionRunScope.$current.withValue(quiet) { try await services.windows.createWorkspace(spawn, on: daemon, into: state.id) } } // concurrency-allow: binds quiet claim inside this create

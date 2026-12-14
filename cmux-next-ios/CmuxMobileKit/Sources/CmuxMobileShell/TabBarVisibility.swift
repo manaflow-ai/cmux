@@ -1,5 +1,7 @@
 #if os(iOS)
+import CmuxMobileAgentChat
 import CmuxMobileDesign
+import CmuxMobileModel
 import OSLog
 import SwiftUI
 import UIKit
@@ -24,6 +26,8 @@ struct TabBarVisibility: ViewModifier {
     func body(content: Content) -> some View {
         let shows = shell.showsTabBar(on: tab, layout: layoutClass)
         content
+            // `devswitch.tabs.pageInsets` `placed` only (false, and so no change, otherwise).
+            .environment(\.cmuxRootTabBarHidden, DevSwitch.tabsPagePlaced && !shows)
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
             .background(TabBarVisibilityEnforcer(hidden: !shows, pressed: { [shell] in
                 if shell.tabBarPressed != $0 { shell.tabBarPressed = $0 }
@@ -86,11 +90,35 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
                 return
             }
             pendingAnimated = animated
+            if Self.appliesOnNextFrame {
+                // The page this update built is laid out and committed in this frame; the bar moves, and
+                // the tab is laid out for its new safe area, in the next one.
+                let link = CADisplayLink(target: self, selector: #selector(applyOnFrame))
+                link.add(to: .main, forMode: .common)
+                applyLink = link
+                return
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self, let animated = self.pendingAnimated else { return }
                 self.pendingAnimated = nil
                 self.apply(animated: animated)
             }
+        }
+
+        /// `devswitch.shell.tabBarApply` = `frame`, read once a launch (`turn`, today's, by default).
+        /// On the main queue's next turn the change lands in the update's own frame or the one
+        /// after, as the run loop happens to order them (the open bench, 2026-12-11: 13 of 20 opens
+        /// in the same frame, a 123 ms frame; 7 in the next, 58 ms then 78 ms). On, it is always
+        /// the next frame, and until then the appearance and layout callbacks below leave the bar.
+        static let appliesOnNextFrame = DevSwitch.shellTabBarApply.current() == "frame"
+        private var applyLink: CADisplayLink?
+
+        @objc private func applyOnFrame() {
+            applyLink?.invalidate()
+            applyLink = nil
+            guard let animated = pendingAnimated else { return }
+            pendingAnimated = nil
+            apply(animated: animated)
         }
 
         override func loadView() {
@@ -124,8 +152,13 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
         /// gets both back; the three are set together every time.
         func apply(animated: Bool) {
             guard !applying else { return }
+            // A change waiting for the next frame (`appliesOnNextFrame`) is applied then, not from a layout before it.
+            if Self.appliesOnNextFrame, pendingAnimated != nil { return }
             applying = true
             defer { applying = false }
+            // The chat open bench: hiding the bar lays the tab out at once, and the push starts inside that.
+            let openMark = ChatOpenTrace.mark()
+            defer { ChatOpenTrace.end("shell.tabBar", openMark) }
             guard let tabs = tabBarController else { return }
             let bar = tabs.tabBar
             let watch = TabBarTouchWatch.on(bar)
@@ -144,6 +177,7 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
                     return
                 }
                 tabBarLog.info("tab bar \(self.hidden ? "hidden" : "shown", privacy: .public) by the shell")
+                ChatOpenTrace.note("bar \(self.hidden ? "hide" : "show") was\(tabs.isTabBarHidden ? "Hidden" : "Shown")")
                 if tabs.isTabBarHidden != hidden { tabs.setTabBarHidden(hidden, animated: animated && view.window != nil) }
                 bar.accessibilityElementsHidden = hidden
                 bar.isUserInteractionEnabled = !hidden

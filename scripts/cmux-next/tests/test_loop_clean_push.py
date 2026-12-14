@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""A push whose change needs a clean build (Package.swift, the project, ...) builds it, never refuses.
+"""A push whose change needs a project rebuild (Package.swift, the project, ...) stays incremental.
 
     python3 -m unittest scripts/cmux-next/tests/test_loop_clean_push.py
 
-2026-12-10: `loop push BRANCH --rebuild` on a fleet slot read
-{"mode": "clean", "ok": false, "needs_clean": ["Packages/macOS/CmuxNext/Package.swift"]}: remote apply read
-args.allow_clean, which no subcommand set, so a moved Package.swift wedged the slot. Leo (2026-12-06): "stop needing
-this ceremony all the time".
+2026-12-10: `loop push BRANCH --rebuild` on a fleet slot used to label a warm project rebuild as a full/clean build.
+The slot already reuses its DerivedData, so the result must describe the rebuild as incremental.
 """
 import argparse
 import importlib.util
@@ -16,6 +14,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -25,7 +24,7 @@ loop = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(loop)
 
 
-class CleanChangeBuilds(unittest.TestCase):
+class ProjectChangeBuildsIncrementally(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
@@ -38,12 +37,13 @@ class CleanChangeBuilds(unittest.TestCase):
         names = ("git", "changed_files", "sync_submodules", "resolve_daemons", "app_build", "remake_side",
                  "wait_healthy", "host_idle", "swift_patch")
         self.saved = {k: getattr(loop, k) for k in names}
+        self.saved["require_disk_room"] = loop.require_disk_room
         self.builds: list[str] = []
         self.changed = [("M", "Packages/macOS/CmuxNext/Package.swift"), ("M", "Sources/App.swift")]
         loop.git = lambda p, *a, check=True: ""
         loop.changed_files = lambda p, old, new: list(self.changed)
         loop.sync_submodules = lambda p: None
-        loop.resolve_daemons = lambda p, state: "release"
+        loop.resolve_daemons = lambda p, state, **k: "release"
 
         def fake_build(p, state):
             self.builds.append("build")
@@ -54,6 +54,8 @@ class CleanChangeBuilds(unittest.TestCase):
         loop.wait_healthy = lambda *a, **k: {"ok": True}
         loop.host_idle = lambda state: False
         loop.swift_patch = lambda *a, **k: self.fail("a clean change is never live patched")
+        loop.require_disk_room = lambda p, state, phases, owner: {"free_gb": 100.0, "floor_gb": loop.DISK_FLOOR_GB,
+                                                                   "low": False, "trimmed": []}
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -78,19 +80,19 @@ class CleanChangeBuilds(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(out["ok"], out)
         self.assertNotIn("needs_clean", out)
-        self.assertEqual(out["mode"], "clean")
-        self.assertEqual(out["clean_files"], ["Packages/macOS/CmuxNext/Package.swift"])
+        self.assertEqual(out["mode"], "incremental")
+        self.assertEqual(out["project_files"], ["Packages/macOS/CmuxNext/Package.swift"])
         self.assertEqual(out["rung"], "rebuild")
         self.assertIn("build", out["phases"], "the build's seconds are logged")
         self.assertEqual(self.builds, ["build"])
         last = loop.load_state(self.p)["last"]
-        self.assertEqual(last["mode"], "clean", "the slot history records the clean build")
+        self.assertEqual(last["mode"], "incremental", "the slot history records the warm rebuild")
 
     def test_plain_push_with_a_moved_package_swift_rebuilds_not_patches(self):
         code, out = self.apply()
         self.assertEqual(code, 0, out)
         self.assertEqual(out["rung"], "rebuild")
-        self.assertEqual(out["mode"], "clean")
+        self.assertEqual(out["mode"], "incremental")
         self.assertEqual(self.builds, ["build"])
 
     def test_an_ordinary_change_keeps_its_mode(self):
@@ -99,6 +101,20 @@ class CleanChangeBuilds(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(out["mode"], "incremental")
         self.assertNotIn("clean_files", out)
+
+    def test_no_build_push_does_not_run_disk_admission(self):
+        self.changed = [("M", "docs/a.md")]
+        loop.start_stopped = lambda p, state, phases: None
+        admission = mock.Mock()
+        saved = loop.require_disk_room
+        loop.require_disk_room = admission
+        try:
+            code, out = self.apply()
+        finally:
+            loop.require_disk_room = saved
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["rung"], "none")
+        admission.assert_not_called()
 
 
 if __name__ == "__main__":

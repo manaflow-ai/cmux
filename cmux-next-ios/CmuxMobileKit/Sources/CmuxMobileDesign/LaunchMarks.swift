@@ -41,6 +41,8 @@ public final class LaunchMarks {
 
     /// The marks taken so far, in order, in ms since the process started.
     public private(set) var marks: [(name: String, ms: Double)] = []
+    /// The main thread's own CPU time at each mark, in ms (its clock, which a busy host does not stretch).
+    public private(set) var mainCPU: [String: Double] = [:]
     private var pending: Set<String> = []
 
     /// Whether `name` has been taken in this process.
@@ -51,6 +53,7 @@ public final class LaunchMarks {
         guard !has(name) else { return }
         let ms = Date().timeIntervalSince(Self.processStart) * 1000
         marks.append((name, ms))
+        mainCPU[name] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
         Self.signposter.emitEvent("mark", "\(name, privacy: .public)")
         Self.log.info("timing launch \(name, privacy: .public) (\(Int(ms.rounded()), privacy: .public)ms)")
         #if DEBUG

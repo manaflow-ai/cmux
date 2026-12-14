@@ -116,7 +116,7 @@ export const AccountOps = {
  * cmux.com checkout behind the platform's CLOUD_BILLING_CLASSIC_CHECKOUT); it links this page when no plan is
  * named or the deployment answers `cloud.billing.off` (payments not open).
  */
-export const PLANS_URL = "https://cmux.com/pricing";
+export const PLANS_URL = "https://cmux.com/next/pricing";
 
 /**
  * Host actions that are not Cloud ops. `cloud.browser.open` answers a proxy route and opens no tab;

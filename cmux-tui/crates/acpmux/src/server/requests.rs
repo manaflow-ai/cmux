@@ -21,6 +21,7 @@ pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod mailbox;
+mod opencode_access;
 mod permission_respond;
 pub(super) mod person_stop;
 mod prompt_sender;
@@ -1662,6 +1663,9 @@ async fn dispatch_method(
         method::MUX_WHO_ELSE => {
             hub.who_else(&params, conn.origin == Origin::Local, conn.origin == Origin::Peer).await
         }
+        method::MUX_WORKSPACE_ROSTER if conn.origin == Origin::Local => {
+            hub.workspace_roster(&params)
+        }
         // Counts this machine's own sends only: a peer's note would mix another daemon's callers.
         method::MUX_SEND_FANOUT if conn.origin == Origin::Local => {
             Ok(crate::send_fanout::handle(conn.caller(), &params, crate::store::now_ms()))
@@ -2142,19 +2146,11 @@ async fn dispatch_method(
             // forge durable message records in another session's journal. A paired
             // `client` device is served as a peer too (`pairing::origin_of`), so the
             // proof is the peer token, not the origin.
-            let message_sender =
-                (conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web)
-                    .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
-                    .flatten()
-                    .and_then(|sender| {
-                        let mut sender: crate::protocol::MessageSender =
-                            serde_json::from_value(sender.clone()).ok()?;
-                        sender.display_name =
-                            sender.display_name.filter(|n| crate::session_handle::valid(n));
-                        (!sender.name.is_empty() && !sender.session_id.is_empty())
-                            .then(|| serde_json::to_value(sender).ok())
-                            .flatten()
-                    });
+            let from_peer = conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web;
+            let message_sender = from_peer
+                .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
+                .flatten()
+                .and_then(|raw| crate::prompt_provenance::links::peer(raw, provenance.as_ref()));
             let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and
             // the owner only: a person's prompt neither replaces nor is replaced.
@@ -2376,6 +2372,9 @@ async fn dispatch_method(
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let mode = str_param(&params, "modeId")
                 .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
+            if let Some(policy) = opencode_access::pick(mode) {
+                return heap(|| opencode_access::apply(hub, conn, &s, policy)).await;
+            }
             // The person's pick of a mode that does not ask widens a narrower policy first
             // (`policy_mode.rs`, user 20336); so does the owner's phone's (T45).
             if conn.picks_as_person(hub) {
@@ -3136,8 +3135,9 @@ async fn dispatch_method(
             }
             reply
         }
-        name if super::account_sign_in::METHODS.contains(&name) => {
-            heap(|| super::account_sign_in::handle(hub, conn, name, &params)).await
+        // Recorded in the account lifecycle around the sign-in itself (`account_lifecycle.rs`).
+        name if super::account_sign_in::lifecycle::handles(name) => {
+            heap(|| super::account_sign_in::lifecycle::handle(hub, conn, name, &params)).await
         }
         method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
             let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;

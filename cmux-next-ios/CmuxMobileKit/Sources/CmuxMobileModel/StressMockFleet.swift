@@ -29,6 +29,8 @@ public final class StressMockFleet {
     @ObservationIgnored public var onSeed: (@MainActor ([Workspace]) -> Void)?
     /// Tabs whose chat runs its own turns (open on screen): the random ticks leave them be.
     @ObservationIgnored public var chatDriven: Set<String> = []
+    /// Codex tabs in each seeded workspace (`CMUX_MOBILE_STRESS_TABS`; 1: the list's one chat).
+    @ObservationIgnored public var tabsEach = 1
 
     /// Whether the switch is on.
     public static func enabled(_ defaults: UserDefaults = .standard) -> Bool {
@@ -38,7 +40,7 @@ public final class StressMockFleet {
     /// Replaces any seeded rows with `count` new ones in `store`, then keeps them moving.
     public func seed(_ count: Int, groups: Int = 6, into store: AppStore, now: Date = Date()) {
         self.store = store
-        let rows = StressMockPlan.workspaces(count: count, groups: groups, seed: UInt64(ticks) &+ 1, now: now)
+        let rows = StressMockPlan.workspaces(count: count, groups: groups, seed: UInt64(ticks) &+ 1, now: now, tabsEach: tabsEach)
         store.workspaces = store.workspaces.filter { !StressMockPlan.isSeeded($0.id) } + rows
         seeded = rows.count
         onSeed?(rows)
@@ -104,6 +106,8 @@ public final class StressMockFleet {
     public func seedFromEnvironment(into store: AppStore, _ environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let count = environment["CMUX_MOBILE_STRESS_MOCK"].flatMap(Int.init), count > 0 else { return }
         if let rate = environment["CMUX_MOBILE_STRESS_MOCK_RATE"].flatMap(Double.init) { self.rate = min(max(rate, 0), 100) }
+        // `CMUX_MOBILE_STRESS_TABS=K`: K Codex tabs in each workspace (the chat open bench's pane of tabs).
+        if let tabs = environment["CMUX_MOBILE_STRESS_TABS"].flatMap(Int.init) { tabsEach = min(max(tabs, 1), 12) }
         seed(count, into: store)
     }
 }

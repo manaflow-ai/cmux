@@ -44,6 +44,7 @@ pub(super) fn no_build(target: &str, commit: &str) -> String {
         "--in-place tries it in place of this app instead".to_owned()
     };
     format!(
+        // retry-prompt-ok: a CLI refusal naming the build the operator must publish; nothing retries into a build
         "{target} ({commit}) has no published Release app to run beside your cmux (reload-build with release and publish); {opt_out}"
     )
 }

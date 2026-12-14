@@ -239,6 +239,9 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
     /// The stream is being opened again after a stall: the page says so.
     @ObservationIgnored private var reconnecting = false
+    /// A link came up while this stream was open or opening (``linkCameUp()``); forgotten
+    /// when a stream opens after it.
+    @ObservationIgnored private var newerLinkUp = false
     /// Reconnects after a stall since the page last stayed live a while: after
     /// ``maxStallReconnects`` the page waits for Reopen instead of cycling.
     @ObservationIgnored private var stallReconnects = 0
@@ -324,6 +327,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     public func connect() {
         guard connection == nil, !connecting, screen != nil else { return }
         connecting = true
+        newerLinkUp = false
         canReopen = false
         quality.requested(at: latency.now())
         phase = reconnecting ? .waiting(Self.reconnectingText) : .connecting
@@ -406,6 +410,15 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// The link changed or the page was shown: a dropped stream comes back.
     public func reconnect() {
         if connection == nil { connect() }
+    }
+
+    /// A new link is up (``StreamedBrowserDirectory/linkChanged(macID:)``): a dropped stream
+    /// comes back. A stream still open rides the link before this one, which closes it a
+    /// moment later (a redial that won over the link kept beside it comes up first): the
+    /// page then opens on this link (``closed(code:reason:from:)``) and does not wait for the
+    /// next one.
+    func linkCameUp() {
+        if connection == nil, !connecting { connect() } else { newerLinkUp = true }
     }
 
     /// The person asked for the page again (after the Mac stopped it or
@@ -541,6 +554,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         decoder.reset()
         updateWatch()
         log.info("browser \(self.tab, privacy: .public) closed: \(code, privacy: .public) \(reason, privacy: .public)")
+        defer { newerLinkUp = false }
         switch Self.afterClose(code: code, shown: visible, autoReopens: autoReopens) {
         case .reconnect:
             // The library's watchdog: the page stopped answering input, or the
@@ -561,7 +575,10 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : LinkError.reconnectingLine())
+            let refused = code == "unavailable" || code == "forbidden"
+            phase = .waiting(refused ? reason : LinkError.reconnectingLine())
+            // Its link went, and the next one is already up: nothing else will say so.
+            if newerLinkUp, !refused, visible { connect() }
         }
     }
 

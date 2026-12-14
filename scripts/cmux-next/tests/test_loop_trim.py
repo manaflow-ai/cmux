@@ -62,6 +62,44 @@ class TrimStaleDeps(unittest.TestCase):
             self.assertEqual(report, [])
 
 
+class KeepWarmDiskWatch(unittest.TestCase):
+    def test_under_the_stop_bound_the_own_build_tree_is_stopped(self):
+        child = subprocess.Popen(["sleep", "30"])
+        orig = (loop.DISK_STOP_GB, loop.ALARM_LOG)
+        with tempfile.TemporaryDirectory() as tmp:
+            loop.DISK_STOP_GB, loop.ALARM_LOG = 10.0, Path(tmp) / "disk-alarm.jsonl"
+            try:
+                with loop.DiskWatch(interval=0.05, free=lambda: 4.5) as watch:
+                    child.wait(timeout=10)
+            finally:
+                loop.DISK_STOP_GB, loop.ALARM_LOG = orig
+                if child.poll() is None:
+                    child.kill()
+            self.assertEqual(watch.tripped, 4.5)
+            self.assertNotEqual(child.returncode, 0, "the build under keep-warm was stopped")
+            self.assertIn("stop bound", (Path(tmp) / "disk-alarm.jsonl").read_text())
+
+    def test_with_room_nothing_is_stopped(self):
+        stopped: list = []
+        with loop.DiskWatch(interval=0.02, free=lambda: loop.DISK_STOP_GB + 50, kill=lambda: stopped.append(1)) as w:
+            time.sleep(0.2)
+        self.assertIsNone(w.tripped)
+        self.assertEqual(stopped, [])
+
+    def test_the_stop_bound_is_half_the_floor_but_never_under_the_fleet_floor(self):
+        with patch.dict(os.environ, {"LOOP_DISK_FLOOR_GB": "20"}, clear=False):
+            os.environ.pop("LOOP_DISK_STOP_GB", None)
+            orig = (loop.DISK_FLOOR_GB, loop.DISK_STOP_GB)
+            try:
+                loop.apply_size_bounds()
+                self.assertEqual(loop.DISK_STOP_GB, loop.FLEET_FLOOR_GB)  # a 20 GiB floor gave a 10 GiB stop
+                os.environ["LOOP_DISK_FLOOR_GB"] = "80"
+                loop.apply_size_bounds()
+                self.assertEqual(loop.DISK_STOP_GB, 40.0)
+            finally:
+                loop.DISK_FLOOR_GB, loop.DISK_STOP_GB = orig
+
+
 class DerivedDataSnapshots(unittest.TestCase):
     def test_snapshot_admission_keeps_the_previous_base_if_source_is_over_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,11 +135,65 @@ class DerivedDataSnapshots(unittest.TestCase):
                 Path(argv[-1]).mkdir()
                 return subprocess.CompletedProcess(argv, 1)
 
-            with patch.object(loop, "run", side_effect=failed_copy):
+            with patch.object(loop, "tree_bytes", return_value=1), patch.object(loop, "free_gb", return_value=100), \
+                    patch.object(loop, "run", side_effect=failed_copy):
                 self.assertFalse(loop.clone_derived_data(source, target))
 
             self.assertFalse(staged.exists())
             self.assertFalse(target.exists())
+
+    def test_clone_refuses_when_copy_would_break_the_disk_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            target = Path(tmp) / "snapshots/base"
+            with patch.object(loop, "tree_bytes", return_value=8 * loop.GIB), \
+                    patch.object(loop, "free_gb", return_value=loop.DISK_FLOOR_GB + 7.5), \
+                    patch.object(loop, "run") as run:
+                self.assertFalse(loop.clone_derived_data(source, target))
+            run.assert_not_called()
+
+    def test_failed_replacement_keeps_the_previous_base_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            seat = cache / "dd-debug"
+            seat.mkdir()
+            old = cache / "snapshots/base-dd-debug-old"
+            old.mkdir(parents=True)
+            state = {"build": "debug", "built_sha": "new"}
+            with patch.object(loop, "git", return_value="new"), \
+                    patch.object(loop, "tree_bytes", return_value=1), \
+                    patch.object(loop, "clone_derived_data", return_value=False):
+                loop.snapshot_base({"cache": cache, "dd_debug": seat}, state)
+            self.assertTrue(old.is_dir())
+            self.assertNotIn("base_snapshot", state)
+
+
+class DiskAdmission(unittest.TestCase):
+    def test_admission_trims_then_allows_with_room(self):
+        calls = []
+        phases = {}
+        state = {}
+        with patch.object(loop, "trim_slot", side_effect=lambda p, report: calls.append("slot")), \
+                patch.object(loop, "trim_shared", side_effect=lambda slots, report: calls.append("shared")), \
+                patch.object(loop, "free_gb", return_value=loop.DISK_FLOOR_GB + 1):
+            result = loop.require_disk_room({"slot": "a"}, state, phases, owner="test")
+        self.assertEqual(calls, ["slot", "shared"])
+        self.assertFalse(result["low"])
+        self.assertEqual(state["disk"], result)
+        self.assertIn("disk", phases)
+
+    def test_admission_refuses_after_trimming_below_floor(self):
+        alarm = []
+        phases = {}
+        state = {}
+        with patch.object(loop, "trim_slot"), patch.object(loop, "trim_shared"), \
+                patch.object(loop, "free_gb", return_value=loop.DISK_FLOOR_GB - 1), \
+                patch.object(loop, "disk_alarm", side_effect=lambda free, report: alarm.append(free)):
+            with self.assertRaises(loop.DiskAdmissionRefused):
+                loop.require_disk_room({"slot": "a"}, state, phases, owner="test")
+        self.assertEqual(alarm, [loop.DISK_FLOOR_GB - 1])
+        self.assertTrue(state["disk"]["low"])
 
 
 if __name__ == "__main__":

@@ -18,9 +18,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-pub const URL_ENV: &str = "CMUX_FORUM_URL";
-pub const TEAM_ENV: &str = "CMUX_FORUM_TEAM";
-pub const KEY_ENV: &str = "CMUX_FORUM_KEY";
+pub use crate::forum_hosted_env::{KEY_ENV, TEAM_ENV, URL_ENV};
 /// What every call answers on a machine with no team or key.
 pub const NOT_SET_UP: &str =
     "The hosted forum is not set up on this machine (set CMUX_FORUM_TEAM and CMUX_FORUM_KEY).";

@@ -11,10 +11,10 @@ import { mergeModelCatalog } from "./modelCatalog";
 import { type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { type HarnessUpdates, HarnessUpdatesContext } from "./harnessUpdateList";
 import {
-  FABLE_SEARCH_CATALOG,
-  FABLE_SEARCH_QUERY,
   SOL_SEARCH_CATALOG,
   SOL_SEARCH_QUERY,
+  FABLE_SEARCH_CATALOG,
+  FABLE_SEARCH_QUERY,
 } from "../../gallery/fixtures/modelSearch";
 import { MODEL_PICKER } from "./composerSelectors";
 import { CloudServedContext, type CloudServed } from "./cloudServed";
@@ -519,6 +519,25 @@ const openSignInCard: Play = async (ctx) => {
   opened();
 };
 
+/// An Antigravity or Gemini CLI chat whose Google sign-in acpmux names by email (Leo, 2026-11-30: "i
+/// have a couple google accounts so idk which one this is supposed to be"): the card names the
+/// account and draws its initial, not a bare person ring.
+const googleSignIn: ModelPickerProps = {
+  ...reportedSignIn,
+  quick: { ...reportedSignIn.quick!, signIn: "alex.rivera@example.com (Google account; 1 more on this machine)" },
+};
+
+const openGoogleSignInCard: Play = async (ctx) => {
+  await openColumns(ctx);
+  const opened = declareCardOpens(ctx);
+  await ctx.click({ selector: ".acpmux-cols-profile" });
+  await ctx.waitFor(
+    () =>
+      ctx.document.querySelector(".acpmux-cols-card .acpmux-cols-card-name")?.textContent === "alex.rivera@example.com",
+  );
+  opened();
+};
+
 /// An OpenCode chat as Lawrence's screenshot showed it (2026-10-22: "spacing + needs search"): one
 /// model offered by several providers, each its own row.
 const openCode: ModelPickerProps["catalog"] = [
@@ -879,6 +898,8 @@ export default componentEntry<GalleryProps>({
     "started-chat-accounts": { props: startedFork, play: openAccountCard("Anthropic API key") },
     // The account card on a chat whose sign-in acpmux reports (cmux#63167): a strip above the lists.
     "quick-menu-reported-sign-in": { props: reportedSignIn, play: openSignInCard },
+    // The same card on a Google sign-in (Antigravity, Gemini CLI): the email and its initial.
+    "quick-menu-google-sign-in": { props: googleSignIn, play: openGoogleSignInCard },
     // The columns as the model button opens them, and the same on a short harness list.
     "quick-menu": { props: quick, play: openColumns },
     // Lawrence 2026-11-19 (clip 3.37.01 PM): "why does the model disappear briefly". "opus 5.5 m" is

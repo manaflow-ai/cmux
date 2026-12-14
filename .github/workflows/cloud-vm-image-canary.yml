@@ -5,11 +5,19 @@ name: Cloud VM image canary
 # with the agent tools, acpmux-login-env included, then the 5-clone smoke), run on a throwaway image: never kept,
 # never a roll, never a candidate; the bake's own always() step deletes every VM and the snapshot it made.
 #
+# Where it runs from. GitHub reads a pull_request_target workflow from the default branch (main) only, whatever the
+# PR's base, so main's copy of this file is the one that runs, and a copy kept only on feat-cmux-next never ran (no
+# canary on any PR from #65993 to #82036; hq docs/handbook pattern: a pull_request_target workflow on a non-default
+# branch never runs). Both branches hold it; main's is the one GitHub runs. The run's commit (github.sha) is main's
+# tip, so a local `uses: ./...` resolves main's files: the bake is named at feat-cmux-next and checks out the PR's
+# base commit (github.event.pull_request.base.sha) in canary mode, never github.sha. The overlay is a bare local call
+# (tests/test_ci_infra_overlay_steps.py); main's copy calls main's overlay with its public ci-stable fetch.
+#
 # Why pull_request_target, and what it takes from the PR. The bake needs FREESTYLE_API_KEY of the cmux-next dev
 # account, a secret of environment cmux-next-vm-image-dev, which allows branch feat-cmux-next only: a pull_request
 # run (ref refs/pull/N/merge) cannot enter it, and widening it would hand the key to any PR's code. So this runs on
 # pull_request_target: the workflow, the bake scripts and every line the runner executes are the base's
-# (feat-cmux-next at github.sha). From the PR head the bake takes only data and guest payload (the "Take the PR's
+# (feat-cmux-next at the PR's base commit). From the PR head the bake takes only data and guest payload (the "Take the PR's
 # guest payload" step of the bake): the input lock, and the files bake.ts writes into the builder VM (guest/,
 # chief/, machine-health/, net-baseline/, the login shell files, the hygiene script), regular files only. Those run
 # inside a Freestyle VM that holds no key. The paths below are exactly that set, so a PR that changes only runner
@@ -39,18 +47,20 @@ concurrency:
 
 jobs:
   ci-infra-overlay:
+    # Only the canary reads the overlay, and a fork head never starts the canary: the deploy-key fetch skips it too.
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-canary
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   canary:
     needs: ci-infra-overlay
     if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
     permissions:
       contents: read
-    uses: ./.github/workflows/cloud-vm-image-bake.yml
+    uses: manaflow-ai/cmux/.github/workflows/cloud-vm-image-bake.yml@feat-cmux-next
     with:
       mode: bake
       clones: "5"

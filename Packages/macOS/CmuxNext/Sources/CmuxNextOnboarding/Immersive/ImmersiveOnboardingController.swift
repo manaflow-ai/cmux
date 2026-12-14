@@ -118,9 +118,9 @@ public final class ImmersiveOnboardingController {
     private var layoutGeneration: Int = 0
 
     /// Stay above the Dock and Menu Bar even if the user clicks another display; only yield
-    /// floating level during Permissions, Pricing Wall or Cloud so System Settings or browser checkout can open in front.
+    /// floating level during Permissions or Pricing Wall so System Settings or browser checkout can open in front.
     var shouldFloatAboveDock: Bool {
-        handoff.isIdle && (isAppActive || (state.stage != .permissions && state.stage != .pricingWall && state.stage != .cloud))
+        handoff.isIdle && (isAppActive || (state.stage != .permissions && state.stage != .pricingWall))
     }
     /// Steps the stack aside for every hand-off to another app, panel or permission alert.
     let handoff = ImmersiveStageHandoff()
@@ -189,8 +189,12 @@ public final class ImmersiveOnboardingController {
         self.state.onSplashSidebarAnimateSync = { [weak self] in
             self?.syncSplashSidebarAnimation()
         }
-        self.state.onBeginSplashExpansion = { [weak self] in
-            self?.prepareRealWindowBehindSplashExpansion()
+        self.state.onBeginSplashExpansion = { [weak self] in self?.prepareRealWindowBehindSplashExpansion() }
+        self.state.onClickSidebarNewWorkspace = { [weak self] onMouseDown in
+            guard let self, self.isPresented, self.state.stage == .tour, self.state.tourBeat == .chat, let mask = self.spotlightMaskView,
+                  let metrics = self.host?.splashSidebarMetrics() ?? self.state.splashSidebarMetrics,
+                  let target = NativeClickCursorOverlay.targetPoint(from: metrics, in: mask.bounds) else { return }
+            await mask.performSidebarPlusClick(at: target, onMouseDown: onMouseDown)
         }
         self.state.onRunCalculatorDemo = { [weak self] in
             await self?.runCalculatorDemo() ?? false
@@ -205,13 +209,16 @@ public final class ImmersiveOnboardingController {
             self?.applyOnboardingLanguageToStagePages(code)
         }
         host.onDedicatedWindowReady = { [weak self] in
-            guard let self, self.isPresented,
-                  let appWindow = self.host?.realAppWindow(),
-                  self.featuredAppWindow !== appWindow else { return }
-            self.featuredAppWindow = appWindow
-            self.lockFeaturedAppWindow(appWindow)
-            if self.state.stage == .tour || self.state.stage == .personalize || self.state.stage == .splash {
-                self.applyWindowLayout(stage: self.state.stage, beat: self.state.tourBeat)
+            guard let self, self.isPresented, let appWindow = self.host?.realAppWindow(), self.featuredAppWindow !== appWindow else { return }
+            self.featuredAppWindow = appWindow; self.lockFeaturedAppWindow(appWindow)
+            if self.state.stage == .tour || self.state.stage == .personalize || self.state.stage == .splash { self.applyWindowLayout(stage: self.state.stage, beat: self.state.tourBeat) }
+        }
+        host.onNewMessageSpotlight = { [weak self] circle in
+            guard let self, self.isPresented, self.state.stage == .tour, self.state.tourBeat == .jumpBack, self.state.isBeat4WorkspaceRevealed else { return }
+            Task { [weak self] in // task-owner: transient Beat 4 spotlight wait; exits once spotlight hides.
+                if let circle, let mask = self?.spotlightMaskView { await mask.presentAndWaitNewMessageSpotlight(circle) }
+                guard let self, self.isPresented, self.state.stage == .tour, self.state.tourBeat == .jumpBack else { return }
+                self.state.completeJumpBackSpotlight()
             }
         }
         handoff.attach(self)
@@ -1042,7 +1049,7 @@ public final class ImmersiveOnboardingController {
             }
             syncOnboardingFocusAndRing(stage: .splash, beat: beat)
 
-        case .agents, .permissions, .mobileQR, .importData, .pricingWall, .cloud, .welcomeCard:
+        case .agents, .permissions, .mobileQR, .importData, .pricingWall, .welcomeCard:
             isAnimatingSplashExpansion = false
             beat4RowTrackTask?.cancel()
             beat4RowTrackTask = nil
@@ -1234,7 +1241,7 @@ public final class ImmersiveOnboardingController {
         var wholeWindowDimOpacity: Float = 0
         let coachmarkAnchorX = rightHalfX + rightHalfW * 0.5
         let coachmarkNudged = (state.nudgeMessage != nil && state.nextRequiredShortcutID == "visitWebsite")
-        let sidebarNudged = (state.nudgeMessage != nil && beat == .jumpBack && !state.tourBeatInteractiveComplete)
+        let sidebarNudged = (state.nudgeMessage != nil && beat == .jumpBack && !state.isBeat4WorkspaceRevealed)
 
         switch beat {
         case .chat:
@@ -1276,7 +1283,7 @@ public final class ImmersiveOnboardingController {
             blockedScreenRect = appRect
 
         case .jumpBack:
-            if state.tourBeatInteractiveComplete {
+            if state.isBeat4WorkspaceRevealed {
                 // Once clicked, reveal the entire finished workspace cleanly and unlock sidebar
                 // so the user can freely explore `checkout-api` or click back to `webapp`.
                 spotlightRect = NSRect(origin: .zero, size: size)
@@ -1340,8 +1347,8 @@ public final class ImmersiveOnboardingController {
             let strips = beat4SidebarBlockerRects(
                 appRect: appRect,
                 sidebarW: sidebarW,
-                targetRowRect: state.tourBeatInteractiveComplete ? nil : targetRowRect,
-                isolated: !state.tourBeatInteractiveComplete
+                targetRowRect: state.isBeat4WorkspaceRevealed ? nil : targetRowRect,
+                isolated: !state.isBeat4WorkspaceRevealed
             )
             topStripRect = strips.top
             bottomStripRect = strips.bottom
@@ -1358,18 +1365,10 @@ public final class ImmersiveOnboardingController {
         applyBlockerWindow(sidebarHeaderBlockerWindow, frame: topStripRect, level: shieldLevel)
         applyBlockerWindow(sidebarBottomBlockerWindow, frame: bottomStripRect, level: shieldLevel)
 
-        mask.update(
-            spotlightRect: spotlightRect,
-            sidebarWidth: sidebarW,
-            wholeWindowDimOpacity: wholeWindowDimOpacity,
-            instant: !shieldWasVisible,
-            showSidebarPointer: showSidebarPointer,
-            sidebarNudged: sidebarNudged,
-            targetRowRect: targetRowRect
-        )
-        if shouldFloatAboveDock {
-            shield.orderFrontRegardless()
-        }
+        if beat != .jumpBack || !state.isBeat4WorkspaceRevealed { mask.dismissNewMessageSpotlight(animated: true) }
+        if beat != .chat { mask.dismissNativeClickCursor() }
+        mask.update(spotlightRect: spotlightRect, sidebarWidth: sidebarW, wholeWindowDimOpacity: wholeWindowDimOpacity, instant: !shieldWasVisible, showSidebarPointer: showSidebarPointer, sidebarNudged: sidebarNudged, targetRowRect: targetRowRect)
+        if shouldFloatAboveDock { shield.orderFrontRegardless() }
 
         // Track `checkout-api`'s live sidebar row position during Beat 4 so if a notification
         // promotes `checkout-api` to Row 0 (or the sidebar scrolls/resizes), both the highlight
@@ -1378,10 +1377,7 @@ public final class ImmersiveOnboardingController {
             if beat4RowTrackTask == nil {
                 beat4RowTrackTask = Task { [weak self] in
                     while let self, !Task.isCancelled {
-                        guard self.isPresented,
-                              self.state.stage == .tour,
-                              self.state.tourBeat == .jumpBack,
-                              !self.state.tourBeatInteractiveComplete else {
+                        guard self.isPresented, self.state.stage == .tour, self.state.tourBeat == .jumpBack, !self.state.isBeat4WorkspaceRevealed else {
                             self.beat4RowTrackTask = nil
                             return
                         }
@@ -1969,14 +1965,14 @@ public final class ImmersiveOnboardingController {
 
     private func installRightClickMonitor() {
         removeRightClickMonitor()
-        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
+        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown, .scrollWheel]) { [weak self] event in
             guard let self, self.isPresented, self.handoff.isIdle else { return event }
+            if self.spotlightMaskView?.isNewMessageSpotlightActive == true {
+                self.spotlightMaskView?.dismissNewMessageSpotlight(animated: true)
+            }
+            if event.type == .scrollWheel { return event }
             if event.type == .rightMouseDown {
-                // Swallow right-click context menus on the featured cmux window during onboarding so users
-                // cannot accidentally open "Close Workspace" / "Close Pane" / "Inspect" menus and break the flow.
-                if let appWindow = self.featuredAppWindow, event.window === appWindow {
-                    return nil
-                }
+                if let appWindow = self.featuredAppWindow, event.window === appWindow { return nil }
                 return event
             }
             if let appWindow = self.featuredAppWindow, event.window === appWindow {
@@ -2150,7 +2146,7 @@ public final class ImmersiveOnboardingController {
             }
             return false
         }
-        return state.tourBeat == .jumpBack && !state.tourBeatInteractiveComplete
+        return state.tourBeat == .jumpBack && !state.isBeat4WorkspaceRevealed
     }
 
     private func handleFlagsChanged(_ event: NSEvent) {
@@ -2188,6 +2184,7 @@ public final class ImmersiveOnboardingController {
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
+        if spotlightMaskView?.isNewMessageSpotlightActive == true { spotlightMaskView?.dismissNewMessageSpotlight(animated: true) }
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased()
 
@@ -2205,7 +2202,7 @@ public final class ImmersiveOnboardingController {
         if state.stage == .tour {
             // Beat 1 (auto-transitions on chime) and Beat 3 while Browser Use + Computer Use are still
             // running have no Continue button yet: stay locked and swallow Enter quietly until completion.
-            if (state.tourBeat == .chat || (state.tourBeat == .browser && !state.tourBeatInteractiveComplete)),
+            if (state.tourBeat == .chat || ((state.tourBeat == .browser || state.isBeat4WorkspaceRevealed) && !state.tourBeatInteractiveComplete)),
                mods.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
                 return true
             }
@@ -2299,7 +2296,7 @@ public final class ImmersiveOnboardingController {
                 return true
             }
 
-            if state.tourBeat == .jumpBack && !state.tourBeatInteractiveComplete {
+            if state.tourBeat == .jumpBack && !state.isBeat4WorkspaceRevealed {
                 // Allow ⇧⌘U ("Jump to Latest Unread") to jump straight to `checkout-api`'s notification.
                 if !event.isARepeat, mods == [.command, .shift], (key == "u" || event.keyCode == 32) {
                     spotlightMaskView?.flashKeystrokeHUD(keys: "⇧ ⌘ U", label: "Jump to Unread")
@@ -2492,6 +2489,8 @@ private final class ClickBlockerView: NSView {
 private final class OnboardingSpotlightMaskView: NSView {
     private let dimLayer = CAShapeLayer()
     private let wholeDimLayer = CALayer()
+    private let newMessageSpotlight = NewMessageSpotlightOverlay()
+    private let nativeClickCursor = NativeClickCursorOverlay()
     private let pointerHost: SidebarClickPointerNSView
     private let keystrokeHUDHost: KeystrokeHUDNSView
     private var keystrokeHUDHideTask: Task<Void, Never>?
@@ -2520,10 +2519,11 @@ private final class OnboardingSpotlightMaskView: NSView {
         dimLayer.fillColor = NSColor(calibratedRed: 0.02, green: 0.03, blue: 0.06, alpha: 0.58).cgColor // colour-allow: approved immersive onboarding studio palette
         layer?.addSublayer(dimLayer)
 
-        // Uniform cinema-dim scrim used on Beat 2 Step 1 so the bottom shortcut bar pops.
         wholeDimLayer.backgroundColor = NSColor(calibratedRed: 0.02, green: 0.03, blue: 0.06, alpha: 1.0).cgColor // colour-allow: approved immersive onboarding studio palette
         wholeDimLayer.opacity = 0
         layer?.addSublayer(wholeDimLayer)
+        layer?.insertSublayer(newMessageSpotlight.rootLayer, above: wholeDimLayer)
+        layer?.insertSublayer(nativeClickCursor.rootLayer, above: newMessageSpotlight.rootLayer)
 
         pointerHost.isHidden = true
         addSubview(pointerHost)
@@ -2536,27 +2536,26 @@ private final class OnboardingSpotlightMaskView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func resetPathState() {
-        hasPresentedPath = false
-        spotlightRect = .zero
-        wholeWindowDimOpacity = 0
-        keystrokeHUDHideTask?.cancel()
-        keystrokeHUDHideTask = nil
-        keystrokeHUDWaitingForKeyUp = false
-        keystrokeHUDCommittedAt = 0
-        keystrokeHUDVisible = false
-        keystrokeHUDCommitted = false
+        hasPresentedPath = false; spotlightRect = .zero; wholeWindowDimOpacity = 0
+        newMessageSpotlight.dismiss(animated: false); nativeClickCursor.dismiss(animated: false)
+        keystrokeHUDHideTask?.cancel(); keystrokeHUDHideTask = nil
+        keystrokeHUDWaitingForKeyUp = false; keystrokeHUDCommittedAt = 0; keystrokeHUDVisible = false; keystrokeHUDCommitted = false
         keystrokeHUDHost.setState(visible: false, popped: false, duration: 0)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        dimLayer.removeAllAnimations()
-        wholeDimLayer.removeAllAnimations()
-        wholeDimLayer.opacity = 0
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        dimLayer.removeAllAnimations(); wholeDimLayer.removeAllAnimations(); wholeDimLayer.opacity = 0
         CATransaction.commit()
     }
+
+    var isNewMessageSpotlightActive: Bool { newMessageSpotlight.isActive }
+    func presentAndWaitNewMessageSpotlight(_ circle: NewMessageSpotlightCircle) async { await newMessageSpotlight.presentAndWait(circle: circle, in: bounds) }
+    func dismissNewMessageSpotlight(animated: Bool) { newMessageSpotlight.dismiss(animated: animated) }
+    func performSidebarPlusClick(at target: CGPoint, onMouseDown: @MainActor () -> Void) async { await nativeClickCursor.performClick(at: target, in: bounds, backingScale: window?.backingScaleFactor ?? 2, onMouseDown: onMouseDown) }
+    func dismissNativeClickCursor() { nativeClickCursor.dismiss(animated: false) }
 
     override func layout() {
         super.layout()
         rebuildMaskPaths(animated: false)
+        newMessageSpotlight.layout(in: bounds); nativeClickCursor.layout(in: bounds)
         positionSidebarPointer()
         positionKeystrokeHUD()
     }

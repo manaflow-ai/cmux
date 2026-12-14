@@ -364,15 +364,49 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
     return out
 
 
+# A ratchet's over-baseline row prints its count: `new surface bypass (3 > 0): FILE raw-button`, `new design token
+# violation (2 > 1): FILE ...`. A pull request that lowers a row the base is already over prints `(1 > 0)`, which read
+# as a new finding beside the base's `(3 > 0)`: cmux#82104 (raw buttons 20 -> 1 in EnvironmentsSetup.tsx) was charged
+# for the rows it lowered (fast gates run 49087066190). The row is the key; it is new only above the base's count.
+RATCHET_ROW = re.compile(r"^(?P<head>.*?)\((?P<count>\d+) > \d+\)(?P<tail>.*)$")
+# ui-review's tally line restates its own findings (`ui-review: scanned 77 finding(s); 31 new; 3 stale baseline`):
+# each finding and stale entry is printed on a line of its own, so the tally is compared as a tally, never as text.
+UI_REVIEW_TALLY = re.compile(r"^(?P<head>ui-review: scanned) \d+ finding\(s\); (?P<count>\d+) new; (?P<stale>\d+) stale baseline$")
+
+
+def counted(found: str) -> tuple[str, int, int] | None:
+    """(row key, count, stale) of a ratchet row or ui-review tally finding, else None."""
+    row = RATCHET_ROW.match(found)
+    if row:
+        return f"{row['head']}(<n>){row['tail']}", int(row["count"]), 0
+    tally = UI_REVIEW_TALLY.match(found)
+    if tally:
+        return tally["head"], int(tally["count"]), int(tally["stale"])
+    return None
+
+
 def compare(merge_output: str, base_output: str, merge_root: str = "", base_root: str = "") -> tuple[list, list]:
     """(new, old): the merge's findings beyond the base's, and those the base has too, in the merge's order.
     Counted, not a set: a second finding that reads like one the base already has is still new. The base's
     webviews/node_modules is the merge's (a symlink), so a base frame there names the merge's root: that is <root>
-    too, or the base's vite stack would never match the merge's."""
-    left = Counter(unroot(found, merge_root) for found, _ in findings(base_output, base_root))
+    too, or the base's vite stack would never match the merge's. A ratchet row (RATCHET_ROW) or ui-review tally
+    is the base's when its count is not above the base's count for the same row: lowering one is never new."""
+    left: Counter = Counter()
+    rows: dict[str, tuple[int, int]] = {}
+    for found, _ in findings(base_output, base_root):
+        found = unroot(found, merge_root)
+        row = counted(found)
+        if row:
+            rows[row[0]] = max(rows.get(row[0], (0, 0)), row[1:])
+        else:
+            left[found] += 1
     new, old = [], []
     for found, shown in findings(merge_output, merge_root):
-        if left[found] > 0:
+        row = counted(found)
+        if row:
+            base = rows.get(row[0])
+            (old if base and row[1] <= base[0] and row[2] <= base[1] else new).append(shown)
+        elif left[found] > 0:
             left[found] -= 1
             old.append(shown)
         else:

@@ -495,3 +495,21 @@ pub fn webkit_link_click(
         None => WebKitLinkClick::Navigate {},
     }
 }
+
+/// Where a click on Back or Forward, or on a row of their history menus, opens that history entry.
+/// Chrome opens it in a new tab for a modified or middle click, as it opens a link: Cmd-click and
+/// middle click a background tab, Cmd-Shift-click a foreground tab, Shift-click a new window. The
+/// person's `browser.links.*` mapping decides, as for a link. `None` (a plain click, or a gesture
+/// mapped to the current tab or to a download, which has no meaning for a history entry) goes there
+/// in the tab itself.
+pub fn history_entry_open(
+    modifiers: Modifiers,
+    button: i64,
+    mapping: &ClickMapping,
+) -> Option<NewTabDisposition> {
+    let gesture = Gesture::of(modifiers, button);
+    if gesture == Gesture::Plain {
+        return None;
+    }
+    mapping.action(gesture).new_tab_disposition()
+}

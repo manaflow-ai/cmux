@@ -6,7 +6,6 @@
 //! (reviews of #41064 at 8cc17ed2, F2, and 814a7eba, F1).
 #![cfg(unix)]
 
-use crate::daemon_env;
 // No agent starts here: the daemon is a stand-in socket.
 
 use acpmux::client::Client;

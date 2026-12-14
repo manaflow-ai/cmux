@@ -1627,7 +1627,7 @@ fn a_link_shares_role_survives_a_restart_and_old_files_have_none() {
         .unwrap();
     let guest_id = ann["guest_id"].as_str().unwrap();
     let second = LinkShares::default();
-    let (_, _, author) = second.guest(dir, &share_id, guest_id).unwrap();
+    let (_, _, author, _) = second.guest(dir, &share_id, guest_id).unwrap();
     assert_eq!(author["role"], "view");
     assert!(view_only(&author));
     let text = std::fs::read_to_string(directory.join(FILE)).unwrap();
@@ -1640,7 +1640,7 @@ fn a_link_shares_role_survives_a_restart_and_old_files_have_none() {
     }
     std::fs::write(directory.join(FILE), old.to_string()).unwrap();
     let third = LinkShares::default();
-    let (_, _, author) = third.guest(dir, &share_id, guest_id).unwrap();
+    let (_, _, author, _) = third.guest(dir, &share_id, guest_id).unwrap();
     assert_eq!(author["role"], "view", "{author}");
     assert!(view_only(&author));
     assert!(view_only(&json!({"id":"guest:s.g", "name":"x", "approval":"owner"})), "no role");

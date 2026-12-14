@@ -467,6 +467,9 @@ pub struct OutboxState {
     /// or hung disk does.
     #[cfg(test)]
     stall: StdMutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    /// Milliseconds every write waits, as a slow disk does (`outbox_tests.rs`).
+    #[cfg(test)]
+    slow_write_ms: std::sync::atomic::AtomicU64,
     /// Injected once, at the journal write, before the usual rollback.
     #[cfg(test)]
     pub(crate) next_write_error: StdMutex<Option<std::io::Error>>,
@@ -1087,6 +1090,10 @@ impl OutboxState {
                 // go on fails its own wait instead of hanging the worker.
                 let _ = go_on.recv_timeout(std::time::Duration::from_secs(30));
             }
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(
+                self.slow_write_ms.load(std::sync::atomic::Ordering::Relaxed),
+            ));
             #[cfg(test)]
             if let Some(error) =
                 self.next_write_error.lock().unwrap_or_else(|e| e.into_inner()).take()

@@ -135,6 +135,14 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// showed: they go in before `beforeTurnID`, continuing the turn the chat had last.
     /// `done`: the gap is filled.
     case gapPage([AgentSessionEvent], done: Bool)
+    /// The chat's first turns, read ahead from the start of the log while older history is still
+    /// on the Mac (``AgentSessionSource/loadFirstPage()``): whole turns, oldest first, with turns
+    /// still on the Mac between them and the oldest the chat holds. Empty: there is none any more.
+    case firstPage([AgentSessionEvent])
+    /// The turns after the first page (or after the last such page), read forward as the reader
+    /// scrolls down from it (``AgentSessionSource/loadAfterFirstPage()``). `done`: they reach
+    /// the oldest turn the chat held, nothing is left between. `failed`: the read did not land.
+    case forwardPage([AgentSessionEvent], done: Bool, failed: Bool)
     /// Whether the source is still reading the chat's history from the Mac (true) or has caught
     /// up with it (false). While it reads, the chat shows what it already has (kept rows) or a
     /// loading state, never the empty new-chat screen (``AgentChatStore/isLoadingHistory``).
@@ -347,9 +355,25 @@ public protocol AgentSessionSource: AnyObject {
     /// The source can't reach its Mac now (a dropped link): a chat still loading says it is
     /// connecting, not starting. Observable.
     var isOffline: Bool { get }
+    /// The source knows, before any of the history is read, that the chat has no turn (the Mac's
+    /// list of chats says so): its composer is the empty chat's from the first frame
+    /// (`devswitch.chat.openEmpty`). False when it does not know. Not observable: read as the chat opens.
+    var opensEmpty: Bool { get }
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
+    /// Read the chat's first page ahead, once, while older history is still on the Mac: delivered
+    /// as ``AgentSessionEvent/firstPage(_:)`` (or as the last older page when it reaches the
+    /// turns held). Sources that hold the whole history do nothing.
+    func loadFirstPage()
+    /// Whether the source reads a first page (``loadFirstPage()``): Jump to top then shows it in
+    /// one step, and otherwise goes on through the older pages.
+    var readsFirstPage: Bool { get }
+    /// The reader is on the first page and nears its end: read the turns after it, delivered as
+    /// ``AgentSessionEvent/forwardPage(_:done:failed:)``.
+    func loadAfterFirstPage()
+    /// The reader left the first page before its turns met the ones held.
+    func leaveFirstPage()
     /// How much of the chat the Mac still has before the oldest turn this phone has read, as a
     /// share of what it has read (records not read over records read; nil: not known, or none).
     /// A list as long as the whole chat keeps room for those turns by it (`ChatListLength`).
@@ -391,6 +415,10 @@ extension AgentSessionSource {
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
+    public func loadFirstPage() {}
+    public var readsFirstPage: Bool { false }
+    public func loadAfterFirstPage() {}
+    public func leaveFirstPage() {}
     public var earlierShare: Double? { nil }
     public func markSeen() {}
     public func stoppedReading() {}
@@ -401,6 +429,9 @@ extension AgentSessionSource {
 }
 
 extension AgentSessionSource {
+    /// Not known, unless a source has the Mac's word for it.
+    public var opensEmpty: Bool { false }
+
     /// Off unless a source lists and restores checkpoints itself (the phone
     /// link does not carry them yet).
     public var supportsCheckpoints: Bool { false }

@@ -19,7 +19,7 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-att-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    crate::daemon_env::make_chat_folder(&dir);
     // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -36,7 +36,10 @@ fn scratch(tag: &str) -> PathBuf {
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd.args(args)
+        .env("ACPMUX_HOME", dir)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .current_dir(crate::daemon_env::chat_folder(&dir));
     cmd.output().unwrap()
 }
 
@@ -76,8 +79,8 @@ fn send_attach_delivers_an_image_to_the_lane_and_saves_it_owner_only() {
     shot.resize(2048, 3);
     let sha: String = sha2::Sha256::digest(&shot).iter().map(|b| format!("{b:02x}")).collect();
     // Named .txt: the type comes from the bytes.
-    fs::write(dir.join("p/screen.txt"), &shot).unwrap();
-    fs::write(dir.join("p/notes.md"), b"# notes\n").unwrap();
+    fs::write(crate::daemon_env::chat_folder(&dir).join("screen.txt"), &shot).unwrap();
+    fs::write(crate::daemon_env::chat_folder(&dir).join("notes.md"), b"# notes\n").unwrap();
 
     let sent = cli(
         &dir,
@@ -120,17 +123,18 @@ fn send_attach_sends_files_of_any_size_and_number_by_reference() {
     let made = cli(&dir, &["run", "-n", "lane", "warm up"]);
     assert!(made.status.success(), "the session: {}", text(&made));
     let big: Vec<u8> = (0..24usize << 20).map(|i| (i as u8) ^ (i >> 12) as u8).collect();
-    fs::write(dir.join("p/big.bin"), &big).unwrap();
+    fs::write(crate::daemon_env::chat_folder(&dir).join("big.bin"), &big).unwrap();
     let mut large = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
     large.resize(6 << 20, 9);
-    fs::write(dir.join("p/large.png"), &large).unwrap();
+    fs::write(crate::daemon_env::chat_folder(&dir).join("large.png"), &large).unwrap();
     let mut args = vec!["send", "-q", "lane", "all of these", "--attach", "big.bin"];
     args.extend(["--attach", "large.png"]);
     let mut shots = Vec::new();
     for n in 0..20u8 {
         let mut shot = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
         shot.resize(64 << 10, n);
-        fs::write(dir.join(format!("p/shot{n}.png")), &shot).unwrap();
+        fs::write(crate::daemon_env::chat_folder(&dir).join(format!("shot{n}.png")), &shot)
+            .unwrap();
         shots.push(shot);
     }
     let names: Vec<String> = (0..20).map(|n| format!("shot{n}.png")).collect();
@@ -154,12 +158,12 @@ fn send_attach_sends_files_of_any_size_and_number_by_reference() {
     }
 
     // Text and a file that together pass one JSON-RPC message (31 MiB) go the same way.
-    fs::write(dir.join("p/eight.bin"), vec![7u8; 8 << 20]).unwrap();
+    fs::write(crate::daemon_env::chat_folder(&dir).join("eight.bin"), vec![7u8; 8 << 20]).unwrap();
     let mut cmd = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
     cmd.args(["send", "-q", "lane", "-", "--attach", "eight.bin"])
         .env("ACPMUX_HOME", &dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(dir.join("p"))
+        .current_dir(crate::daemon_env::chat_folder(&dir))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -190,7 +194,7 @@ fn send_attach_says_how_far_its_uploads_are_on_stderr() {
     let _shutdown = Shutdown(&dir);
     let made = cli(&dir, &["run", "-n", "lane", "warm up"]);
     assert!(made.status.success(), "the session: {}", text(&made));
-    fs::write(dir.join("p/big.bin"), vec![5u8; 20 << 20]).unwrap();
+    fs::write(crate::daemon_env::chat_folder(&dir).join("big.bin"), vec![5u8; 20 << 20]).unwrap();
     let sent = cli(&dir, &["send", "-q", "lane", "this", "--attach", "big.bin"]);
     assert!(sent.status.success(), "{}", text(&sent));
     let said = String::from_utf8_lossy(&sent.stderr);
@@ -210,7 +214,7 @@ fn send_attach_resumes_the_upload_a_killed_sender_began() {
     let made = cli(&dir, &["run", "-n", "lane", "warm up"]);
     assert!(made.status.success(), "the session: {}", text(&made));
     let big: Vec<u8> = (0..20usize << 20).map(|i| (i as u8) ^ (i >> 13) as u8).collect();
-    fs::write(dir.join("p/big.bin"), &big).unwrap();
+    fs::write(crate::daemon_env::chat_folder(&dir).join("big.bin"), &big).unwrap();
 
     // The sender stops for good at 8 MiB (a debug build's hook), and is killed there.
     let mut cmd = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
@@ -218,7 +222,7 @@ fn send_attach_resumes_the_upload_a_killed_sender_began() {
         .env("ACPMUX_HOME", &dir)
         .env("ACPMUX_LOGIN_ENV", "0")
         .env("ACPMUX_TEST_UPLOAD_STALL_AFTER", (8u64 << 20).to_string())
-        .current_dir(dir.join("p"))
+        .current_dir(crate::daemon_env::chat_folder(&dir))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     let mut sender = cmd.spawn().unwrap();

@@ -181,6 +181,10 @@ pub(crate) struct Mux {
     /// The dialer's: the far machine said it is pausing ([`PAUSING_NOTE`]) and nothing came from
     /// it since. No keepalive goes out, and a close does not reopen the circuit.
     far_pausing: AtomicBool,
+    /// The dialer's: the circuit rode a fallback relay ([`super::DialStages::fell_back`]), and
+    /// when to try moving it back onto the first in its dial order, with the wait after that
+    /// (`hub_carrier_kept_fallback.rs`). `None`: it rides the first, nothing to move.
+    rehome: Mutex<Option<(Instant, Duration)>>,
 }
 
 /// The most early bytes a stream open carries behind its OPEN ([`Mux::open`]): well inside a
@@ -219,7 +223,34 @@ impl Mux {
             reopen: AtomicBool::new(role == Role::Dialer),
             held: AtomicBool::new(false),
             far_pausing: AtomicBool::new(false),
+            rehome: Mutex::new(None),
         })
+    }
+
+    /// The circuit rides a fallback relay: try moving it back after `first`.
+    pub(crate) fn fell_back(&self, first: Duration) {
+        *self.rehome.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now() + first, first));
+    }
+
+    /// The circuit rides a fallback relay and its next try at moving back is due.
+    pub(crate) fn rehome_due(&self) -> bool {
+        !self.is_closed()
+            && self
+                .rehome
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some_and(|(at, _)| Instant::now() >= at)
+    }
+
+    /// A try at moving back found the first relay still not carrying: the next try waits twice
+    /// as long, up to `most`.
+    pub(crate) fn rehome_later(&self, most: Duration) {
+        let mut rehome = self.rehome.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, wait)) = rehome.as_mut() {
+            *wait = (*wait * 2).clamp(Duration::from_millis(1), most);
+            *at = Instant::now() + *wait;
+        }
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -1063,6 +1094,20 @@ impl KeptCircuits {
                 || waiting(kept.reopen_at)
         });
         before - by_machine.len()
+    }
+
+    /// Every machine's slot whose live kept circuit rides a fallback relay and is due a try at
+    /// moving back ([`Mux::rehome_due`]).
+    pub(crate) fn to_rehome(&self) -> Vec<(String, Lane, Arc<tokio::sync::Mutex<Kept>>)> {
+        let by_machine = self.by_machine.lock().unwrap_or_else(|e| e.into_inner());
+        by_machine
+            .iter()
+            .filter(|(_, slot)| {
+                slot.try_lock()
+                    .is_ok_and(|kept| kept.live.as_ref().is_some_and(|mux| mux.rehome_due()))
+            })
+            .map(|((daemon, lane), slot)| (daemon.clone(), *lane, slot.clone()))
+            .collect()
     }
 
     /// Every machine's slot whose kept circuit ended under it and wants opening again.

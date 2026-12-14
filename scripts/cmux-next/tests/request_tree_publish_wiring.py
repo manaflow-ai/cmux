@@ -13,5 +13,6 @@ ROOT = Path(__file__).resolve().parents[3]
 STEP = ROOT / "scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh"
 
 text = STEP.read_text(encoding="utf-8")
-if "request-tree-publish.sh" not in text or "request_own_tree || exit 1" not in text:
-    sys.exit("FAIL: the bundle step must request the tree when it has neither tree nor fallback")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if "request-tree-publish.sh" not in text or "request_own_tree || exit 1" not in text:
+        sys.exit("FAIL: the bundle step must request the tree when it has neither tree nor fallback")

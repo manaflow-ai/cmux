@@ -189,8 +189,9 @@ class NoRunScopedCacheKeys(unittest.TestCase):
 # workflow's triggers), or be a rust-cache with a `save-if` that is. PER_REF_BASELINE lists the
 # saves that predate this rule. Shrink it; a new save never joins it.
 
+# nightly-next is a base ref here too: BASE_BRANCHES below says why (one long-lived ref, read by its own next push).
 BASE_REF = re.compile(
-    r"refs/heads/(feat-cmux-next|main)\b|ref_name\s*==\s*'(feat-cmux-next|main)'|default_branch"
+    r"refs/heads/(feat-cmux-next|main|nightly-next)\b|ref_name\s*==\s*'(feat-cmux-next|main|nightly-next)'|default_branch"
 )
 PR_REF = re.compile(r"github\.(base_ref|head_ref)\s*==")
 PER_REF_SAVERS = SAVES + ("Swatinem/rust-cache@",)
@@ -273,7 +274,8 @@ def per_ref_saves() -> list[str]:
                 # A same-tree receipt (scripts/ci/same_tree_reuse.py) is one JSON file of a few hundred bytes,
                 # keyed by the tree it vouches for: it cannot crowd the 10 GB store, and the same pull request's
                 # re-runs and re-pushes of that tree are what read it. A react shard's receipt
-                # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same.
+                # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same,
+                # and so are head_tier.py's settled previous-head facts (ci.yml#changes, 9 kB median per head).
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
                 # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key
@@ -323,6 +325,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 
     def test_detector_sees_both_shapes(self) -> None:
         self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/feat-cmux-next'"))
+        self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/nightly-next'"))
+        self.assertFalse(BASE_REF.search("github.ref == 'refs/heads/lane/x'"))
         self.assertFalse(BASE_REF.search("github.event_name == 'push'"))
         self.assertTrue(_workflow_base_only({"on": {"push": {"branches": ["feat-cmux-next"]}, "schedule": []}}))
         self.assertFalse(_workflow_base_only({"on": {"push": {"branches": ["**"]}}}))

@@ -18,6 +18,8 @@ pub mod diagnosis;
 pub(crate) mod dpi;
 pub mod relay;
 pub(crate) mod turn;
+/// Measurement support (cmux-mobile-path-probe).
+pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
 pub mod tailnet;
@@ -200,6 +202,15 @@ pub struct DialOptions {
     /// stream for keystrokes and resizes. Off only to measure or test the
     /// single-stream behavior of older peers.
     pub input_lane: bool,
+    /// Offer and accept the open chat's stream (PROTOCOL.md "Lanes",
+    /// `chat`). Off only to measure or test the behavior of older peers.
+    pub chat_lane: bool,
+    /// Offer and accept the stream for large bodies (PROTOCOL.md "Lanes",
+    /// `body`). Off only to measure or test the behavior of older peers.
+    pub body_lane: bool,
+    /// Offer and accept the Workspaces list's stream (PROTOCOL.md "Lanes",
+    /// `list`). Off only to measure or test the behavior of older peers.
+    pub list_lane: bool,
     /// Offer (phone) or accept (Mac) the media lane: browser video as RTP
     /// (verify/browser-video-track.md). On WebRTC it is a video track on the
     /// link's peer connection; on WireGuard it is RTP on overlay UDP inside
@@ -248,7 +259,20 @@ pub struct DialOptions {
     /// Where the dial or answer records its steps (`offer_sent`,
     /// `ice_connected`, `dtls_connected`, `channel_open`, ...).
     pub timeline: crate::Timeline,
+    /// Dial side: the caller gave this dial up ([`DialCancel`]). [`connect`] then ends at once
+    /// with [`DialError::Cancelled`] and tells the Mac (`bye`), so the Mac's answer ends too
+    /// instead of bringing up a link nobody will use.
+    pub cancel: DialCancel,
 }
+
+/// Gives a dial up from outside ([`DialOptions::cancel`]). Clones share one state.
+///
+/// The app starts a second dial beside a link it keeps (a probe went unanswered) or beside a
+/// dial in flight (the network changed), and whichever is up first is the link. The other dial
+/// used to run on: the Mac answered it and brought a link up, and the phone closed that link
+/// the moment it landed (2026-12-11, one phone, 44 minutes: 11 links closed within a second of
+/// `link up`, 9 of them such dials, landing 0.7 to 17.8 s after the phone had dropped them).
+pub type DialCancel = tokio_util::sync::CancellationToken;
 
 /// Settings > Transport > Ultra Mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -296,6 +320,9 @@ impl Default for DialOptions {
             restrict_inbound_udp: false,
             impair_inbound: None,
             input_lane: true,
+            chat_lane: true,
+            body_lane: true,
+            list_lane: true,
             video_lane: false,
             webrtc_media: false,
             video_drop_permille: 0,
@@ -307,6 +334,7 @@ impl Default for DialOptions {
             timeout: Duration::from_secs(25),
             answer_timeout: Duration::from_secs(8),
             timeline: crate::Timeline::new(),
+            cancel: DialCancel::new(),
         }
     }
 }
@@ -399,6 +427,9 @@ pub struct Dialed {
     /// The input lane's stream, when both sides negotiated one. It may open
     /// after the main stream; a dropped sender means it failed.
     pub lane: Option<oneshot::Receiver<Box<dyn LinkStream>>>,
+    /// The streams of the other lanes both sides negotiated (`chat`,
+    /// `body`), each as [`Dialed::lane`].
+    pub side_lanes: Vec<(crate::link::Lane, oneshot::Receiver<Box<dyn LinkStream>>)>,
     /// The media lane's carrier, when both sides negotiated one.
     pub media: Option<PendingMedia>,
     /// Both sides listed [`WEBRTC_MEDIA_LANE`] (WireGuard).
@@ -459,6 +490,26 @@ pub(crate) fn video_lane_listed(peer_lanes: &[String]) -> bool {
     peer_lanes.iter().any(|lane| lane == crate::media::VIDEO_LANE)
 }
 
+/// The chat and body lanes this side offers, on a transport that carries
+/// them (WireGuard, the tailnet).
+pub(crate) fn offered_side_lanes(options: &DialOptions) -> Vec<String> {
+    side_lanes_enabled(options).filter_map(|lane| lane.signal_name()).map(str::to_owned).collect()
+}
+
+fn side_lanes_enabled(options: &DialOptions) -> impl Iterator<Item = crate::link::Lane> {
+    use crate::link::Lane;
+    [(Lane::Chat, options.chat_lane), (Lane::Body, options.body_lane), (Lane::List, options.list_lane)]
+        .into_iter()
+        .filter_map(|(lane, on)| on.then_some(lane))
+}
+
+/// The chat and body lanes both sides support.
+pub(crate) fn side_lanes_agreed(options: &DialOptions, peer_lanes: &[String]) -> Vec<crate::link::Lane> {
+    side_lanes_enabled(options)
+        .filter(|lane| lane.signal_name().is_some_and(|name| peer_lanes.iter().any(|peer| peer == name)))
+        .collect()
+}
+
 /// Whether both sides support the input lane.
 pub(crate) fn input_lane_agreed(options: &DialOptions, peer_lanes: &[String]) -> bool {
     options.input_lane && peer_lanes.iter().any(|lane| lane == crate::link::INPUT_LANE)
@@ -466,14 +517,26 @@ pub(crate) fn input_lane_agreed(options: &DialOptions, peer_lanes: &[String]) ->
 
 /// Attach the lane to `link` when it opens, or fall back when it fails.
 fn follow_lane(link: &Link, lane: Option<oneshot::Receiver<Box<dyn LinkStream>>>) {
-    let Some(lane) = lane else { return };
-    link.expect_input_lane();
+    if let Some(stream) = lane {
+        follow_one_lane(link, crate::link::Lane::Input, stream);
+    }
+}
+
+/// [`follow_lane`] for the chat and body lanes.
+fn follow_side_lanes(link: &Link, lanes: Vec<(crate::link::Lane, oneshot::Receiver<Box<dyn LinkStream>>)>) {
+    for (lane, stream) in lanes {
+        follow_one_lane(link, lane, stream);
+    }
+}
+
+fn follow_one_lane(link: &Link, name: crate::link::Lane, lane: oneshot::Receiver<Box<dyn LinkStream>>) {
+    link.expect_lane(name);
     let link = link.clone();
     tokio::spawn(async move {
         tokio::select! {
             stream = lane => match stream {
-                Ok(stream) => link.attach_input_lane(stream),
-                Err(_) => link.input_lane_failed("the lane's stream did not open"),
+                Ok(stream) => link.attach_lane(name, stream),
+                Err(_) => link.lane_failed(name, "the lane's stream did not open"),
             },
             _ = link.closed() => {}
         }
@@ -498,6 +561,9 @@ pub enum DialError {
     /// (PROTOCOL.md "When no path works"): the network blocks the link.
     #[error("no path to the peer: {0}")]
     Blocked(Box<diagnosis::PathFailures>),
+    /// The caller gave the dial up ([`DialOptions::cancel`]).
+    #[error("cancelled")]
+    Cancelled,
 }
 
 pub type DialFuture<'a> = Pin<Box<dyn Future<Output = Result<Dialed, DialError>> + Send + 'a>>;
@@ -614,16 +680,31 @@ pub async fn connect(
     {
         return Err(DialError::Transport(reason.into()));
     }
+    // Given up before it started: the Mac is sent nothing.
+    if options.cancel.is_cancelled() {
+        return Err(DialError::Cancelled);
+    }
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
     let dialer = kind.dialer();
     options.timeline.mark("dial_start");
     let dial = dialer.dial(signaling, mac, &session_id, events, options);
     // A WireGuard dial whose last way (the relay) failed too ends then, with
-    // why, instead of waiting out its timeout.
+    // why, instead of waiting out its timeout. A dial the caller gave up ends
+    // now: dropping `dial` tears down what it built (its tunnel or peer
+    // connection), and the `bye` below ends the Mac's answer, which would
+    // otherwise bring a link up for nobody ([`DialCancel`]).
     let result = tokio::select! {
+        biased;
+        () = options.cancel.cancelled() => Ok(Err(DialError::Cancelled)),
         result = tokio::time::timeout(options.timeout, dial) => result,
         () = options.diagnosis.given_up() => Ok(Err(options.diagnosis.blocked())),
+    };
+    // The dial finished in the same instant the caller gave it up: its transport is dropped
+    // here, which closes it on the Mac too.
+    let result = match result {
+        Ok(Ok(_)) if options.cancel.is_cancelled() => Ok(Err(DialError::Cancelled)),
+        other => other,
     };
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,
@@ -640,6 +721,7 @@ pub async fn connect(
     };
     let link = Link::new(dialed.stream, Role::Phone, link_config, Some(dialed.guard));
     follow_lane(&link, dialed.lane);
+    follow_side_lanes(&link, dialed.side_lanes);
     if let Some(media) = dialed.media {
         link.attach_media(media.start(&link));
     }
@@ -688,6 +770,7 @@ pub async fn answer(
     };
     let link = Link::new(dialed.stream, Role::Mac, link_config, Some(dialed.guard));
     follow_lane(&link, dialed.lane);
+    follow_side_lanes(&link, dialed.side_lanes);
     if let Some(media) = dialed.media {
         link.attach_media(media.start(&link));
     }

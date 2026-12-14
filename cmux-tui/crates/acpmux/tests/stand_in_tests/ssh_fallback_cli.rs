@@ -23,7 +23,7 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-sf-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    crate::daemon_env::make_chat_folder(&dir);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     dir
 }
@@ -67,7 +67,7 @@ fn start(home: PathBuf, config: Value, listen: bool, path: Option<&Path>) -> Dae
         .env("ACPMUX_HOME", &home)
         .env("ACPMUX_SOCKET", home.join("s.sock"))
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(home.join("p"))
+        .current_dir(crate::daemon_env::chat_folder(&home))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(log)
@@ -110,7 +110,7 @@ fn cli_on(home: &Path, path: Option<&Path>, args: &[&str]) -> Output {
         .env("ACPMUX_LOGIN_ENV", "0")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(home.join("p"))
+        .current_dir(crate::daemon_env::chat_folder(&home))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -412,7 +412,7 @@ fn an_agents_send_carried_over_ssh_is_never_recorded_as_the_person() {
         .env("ACPMUX_SESSION_ID", "0199aaaa-0000-7000-8000-000000000001")
         .env("ACPMUX_SESSION_TOKEN", "a".repeat(64))
         .env("ACPMUX_SESSION_TOKEN_SOCKET", pair.a.home.join("other.sock"))
-        .current_dir(pair.a.home.join("p"))
+        .current_dir(crate::daemon_env::chat_folder(&pair.a.home))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

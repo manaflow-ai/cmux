@@ -3,14 +3,19 @@
   "steps": [
     {
       "title": "Launch",
-      "wait": 3,
-      "shot": false
+      "wait": 3
     },
     {
       "title": "Open Cloud pricing from the real app action",
-      "cmux": ["action", "run", "palette.pro.upgrade"],
-      "wait": 3,
-      "shot": true
+      "action": "palette.pro.upgrade"
+    },
+    {
+      "title": "Wait for the pricing sheet",
+      "wait": 3
+    },
+    {
+      "title": "Capture the Cloud pricing sheet",
+      "shot": "cloud-pricing-cards"
     }
   ]
 }

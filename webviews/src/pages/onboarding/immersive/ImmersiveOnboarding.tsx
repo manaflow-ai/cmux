@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
+  CLOUD_RECOMMENDED_PLAN,
+  cloudPlanCardCopy,
+  type CloudPlanId,
+} from "../../../agent-session/acpmux/cloudPlans";
+import { createPricingTranslate } from "../../cloud-pricing/strings";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import { focusRoute } from "../../../ui/focusRoute";
 import { setAppLanguage } from "../../shared/appLanguage";
@@ -8,8 +16,6 @@ import { ImmersiveAgentsList, type ImmersiveAgentsState, type ImmersiveAgentItem
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
-import realWorkflowAgentsImg from "./assets/real-workflow-agents.png";
-import realWorkflowTerminalImg from "./assets/real-workflow-terminal.png";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { BrowserImportView } from "../BrowserImportView";
 import {
@@ -194,7 +200,6 @@ export interface ImmersivePayload {
   featureFlags?: {
     pricingWall: boolean;
     mobileQR: boolean;
-    cloud: boolean;
     mobileQRURL?: string;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
@@ -312,6 +317,7 @@ function HandoffWaitNote({ state, send, strings }: { state: ImmersivePayload; se
 const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
   { stageIndex: 0, label: "Splash" },
   { stageIndex: 1, label: "Live Tour" },
+  { stageIndex: 2, label: "Agents" },
   { stageIndex: 3, label: "Permissions" },
   { stageIndex: 4, label: "Import" },
   { stageIndex: 5, label: "Make Yours" },
@@ -324,6 +330,7 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
   const stages: Array<{ stageIndex: number; label: string }> = [
     { stageIndex: 0, label: "Splash" },
     { stageIndex: 1, label: "Live Tour" },
+    { stageIndex: 2, label: "Agents" },
     { stageIndex: 3, label: "Permissions" },
   ];
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
@@ -1031,7 +1038,7 @@ function TourBottomHUD({
   const isFinalBeat = state.beat === 4;
   const showNextStyle = !isGated;
   const isNudged = Boolean(state.nudgeMessage) && isGated;
-  const hideControls = state.beat === 1 || (state.beat === 3 && !state.tourInteractiveComplete);
+  const hideControls = state.beat === 1 || ((state.beat === 3 || state.beat === 4) && !state.tourInteractiveComplete);
   const readyToContinue = !hideControls && !isGated;
   const tourIdleShaking = useIdleCtaShake(
     readyToContinue,
@@ -1056,7 +1063,7 @@ function TourBottomHUD({
     >
       {!hideControls && (
         <div
-          key={`ctrl-${state.beat}-${state.beat === 3 ? state.tourInteractiveComplete : "on"}`}
+          key={`ctrl-${state.beat}-${state.beat === 3 || state.beat === 4 ? state.tourInteractiveComplete : "on"}`}
           className="imm-tour-controls"
           data-beat={state.beat}
         >
@@ -1711,18 +1718,15 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
   );
 }
 
-function AgentsFirstMiniUI() {
-  return (
-    <div className="imm-wf-preview imm-wf-preview--agents" aria-hidden="true">
-      <img className="imm-wf-real-img" src={realWorkflowAgentsImg} alt="" draggable={false} />
-    </div>
-  );
-}
+// The page bundle inlines PNGs in JavaScript. Load these only when Personalize shows them.
+const WorkflowPreviewImage = lazy(() => import("./WorkflowPreviewImage"));
 
-function TerminalFirstMiniUI() {
+function WorkflowPreview({ workflow }: { workflow: "agents" | "terminal" }) {
   return (
-    <div className="imm-wf-preview imm-wf-preview--terminal" aria-hidden="true">
-      <img className="imm-wf-real-img" src={realWorkflowTerminalImg} alt="" draggable={false} />
+    <div className={`imm-wf-preview imm-wf-preview--${workflow}`} aria-hidden="true">
+      <Suspense fallback={null}>
+        <WorkflowPreviewImage workflow={workflow} />
+      </Suspense>
     </div>
   );
 }
@@ -2157,7 +2161,7 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
                       tabIndex={panelHidden ? -1 : 0}
                       onClick={() => send("setWorkStyle", { value: "gui" })}
                     >
-                      <AgentsFirstMiniUI />
+                      <WorkflowPreview workflow="agents" />
                       <div className="imm-wf-copy">
                         <div className="imm-wf-name">
                           {tr(strings, "onboarding.makeItYours.work.gui", "Agents First")}
@@ -2179,7 +2183,7 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
                       tabIndex={panelHidden ? -1 : 0}
                       onClick={() => send("setWorkStyle", { value: "terminal" })}
                     >
-                      <TerminalFirstMiniUI />
+                      <WorkflowPreview workflow="terminal" />
                       <div className="imm-wf-copy">
                         <div className="imm-wf-name">
                           {tr(strings, "onboarding.makeItYours.work.terminal", "Terminal First")}
@@ -2408,49 +2412,9 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
   );
 }
 
-const ONBOARDING_PLANS = [
-  {
-    id: "next_plus",
-    shortName: "Plus",
-    price: "$10",
-    taglineKey: "onboarding.imm.plans.plus.tagline",
-    taglineFallback: "Everyday cloud chats on fast isolated VMs.",
-    compute: "4 vCPU, 16 GB RAM",
-    disk: "64 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.one",
-    machinesFallback: "Up to 1 active machine",
-    popular: false,
-  },
-  {
-    id: "next_pro",
-    shortName: "Pro",
-    price: "$50",
-    taglineKey: "onboarding.imm.plans.pro.tagline",
-    taglineFallback: "Larger repos, parallel builds, and faster agents.",
-    compute: "8 vCPU, 32 GB RAM",
-    disk: "128 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.five",
-    machinesFallback: "Up to 5 active machines",
-    popular: true,
-  },
-  {
-    id: "next_max",
-    shortName: "Max",
-    price: "$200",
-    taglineKey: "onboarding.imm.plans.max.tagline",
-    taglineFallback: "Heavy monorepos and up to 5 machines at once.",
-    compute: "32 vCPU, 64 GB RAM",
-    disk: "256 GB disk per VM",
-    machinesKey: "onboarding.imm.plans.machines.five",
-    machinesFallback: "Up to 5 active machines",
-    popular: false,
-  },
-] as const;
-
-type OnboardingPlanId = (typeof ONBOARDING_PLANS)[number]["id"];
-
 function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
-  const [featuredPlan, setFeaturedPlan] = useState<OnboardingPlanId>("next_pro");
+  const [featuredPlan, setFeaturedPlan] = useState<CloudPlanId>(CLOUD_RECOMMENDED_PLAN);
+  const t = useMemo(() => createPricingTranslate([strings.language]), [strings.language]);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const perMonthLabel = tr(strings, "onboarding.imm.plans.perMonth", "/mo");
@@ -2467,9 +2431,8 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
           : 0;
     if (!step) return;
     event.preventDefault();
-    const nextIdx = (index + step + ONBOARDING_PLANS.length) % ONBOARDING_PLANS.length;
-    const nextPlan = ONBOARDING_PLANS[nextIdx];
-    setFeaturedPlan(nextPlan.id);
+    const nextIdx = (index + step + CLOUD_PLAN_IDS.length) % CLOUD_PLAN_IDS.length;
+    setFeaturedPlan(CLOUD_PLAN_IDS[nextIdx]);
     const buttons = gridRef.current?.querySelectorAll<HTMLButtonElement>('[data-action="subscribe"]');
     const target = buttons?.[nextIdx];
     if (target) focusRoute(target, "person", "pricing tier arrow key navigation");
@@ -2491,8 +2454,10 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
         </div>
 
         <div ref={gridRef} className="imm-plans-grid">
-          {ONBOARDING_PLANS.map((plan, index) => {
-            const isFeatured = plan.id === featuredPlan;
+          {CLOUD_PLAN_IDS.map((id, index) => {
+            const plan = CLOUD_PLANS[id];
+            const { tagline, specs } = cloudPlanCardCopy(id, t);
+            const isFeatured = id === featuredPlan;
             const ctaLabel = tr(
               strings,
               `onboarding.imm.plans.get.${plan.shortName.toLowerCase()}`,
@@ -2500,15 +2465,15 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
             );
             return (
               <article
-                key={plan.id}
+                key={id}
                 className="imm-plan-tier"
-                data-plan={plan.id}
+                data-plan={id}
                 data-featured={isFeatured ? "true" : undefined}
-                onPointerEnter={() => setFeaturedPlan(plan.id)}
+                onPointerEnter={() => setFeaturedPlan(id)}
               >
                 <div className="imm-plan-tier-head">
                   <span className="imm-plan-tier-name">{plan.shortName}</span>
-                  {plan.popular && <span className="imm-plan-tier-badge">{popularLabel}</span>}
+                  {id === CLOUD_RECOMMENDED_PLAN && <span className="imm-plan-tier-badge">{popularLabel}</span>}
                 </div>
 
                 <div className="imm-plan-tier-price">
@@ -2516,57 +2481,23 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
                   <span>{perMonthLabel}</span>
                 </div>
 
-                <p className="imm-plan-tier-tagline">{tr(strings, plan.taglineKey, plan.taglineFallback)}</p>
+                <p className="imm-plan-tier-tagline">{tagline}</p>
 
                 <ul className="imm-plan-tier-specs">
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{plan.compute}</span>
-                  </li>
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{plan.disk}</span>
-                  </li>
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{tr(strings, plan.machinesKey, plan.machinesFallback)}</span>
-                  </li>
-                  <li>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{includedModelsLabel}</span>
-                  </li>
+                  {[...specs, includedModelsLabel].map((spec) => (
+                    <li key={spec}>
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                        <path
+                          d="M2.25 6.4L4.8 8.95L9.75 3.35"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                      <span>{spec}</span>
+                    </li>
+                  ))}
                 </ul>
 
                 <div className="imm-plan-tier-cta">
@@ -2575,14 +2506,14 @@ function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; s
                     type="button"
                     className="imm-plan-cta-btn"
                     data-action="subscribe"
-                    data-plan={plan.id}
+                    data-plan={id}
                     data-featured={isFeatured ? "true" : "false"}
-                    onFocus={() => setFeaturedPlan(plan.id)}
+                    onFocus={() => setFeaturedPlan(id)}
                     onKeyDown={(event) => handleGridKeyDown(event, index)}
                     onMouseEnter={() => send("playCue", { cue: "hover" })}
                     onClick={() => {
-                      setFeaturedPlan(plan.id);
-                      send("openBilling", { plan: plan.id });
+                      setFeaturedPlan(id);
+                      send("openBilling", { plan: id });
                     }}
                   >
                     {ctaLabel}

@@ -716,6 +716,7 @@ fn device(id: &str, name: &str, kind: Kind, os: Option<&str>, via: Via) -> Devic
 fn all_selects_routed_macs_and_skips_phones_cloud_pool_and_unrouted_devices() {
     let peer = |n: &str| Via::Peer { name: n.into() };
     let listing = Listing {
+        cloud_hub_device_ids: vec![],
         network: NetworkStatus { kind: NetworkKind::Tailscale, up: true, this: None, detail: None },
         devices: vec![
             device(
