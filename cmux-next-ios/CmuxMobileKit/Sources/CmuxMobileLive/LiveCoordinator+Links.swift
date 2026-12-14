@@ -56,8 +56,10 @@ extension LiveCoordinator {
         let deviceID = identity.link
         let deviceName = deviceName
         let macID = session.macID
+        let pagesRecord = pagesRecord
         session.link.prepare = { link, _ in
-            await Self.prepareLink(link, pairing: pairing, macID: macID, deviceID: deviceID, deviceName: deviceName)
+            await Self.prepareLink(link, pairing: pairing, macID: macID, deviceID: deviceID, deviceName: deviceName,
+                                   pagesRecord: pagesRecord)
         }
         session.feed.place = { [weak session] sessionID in session?.place(sessionID: sessionID) }
         session.terminalFeed.request = { [weak session] command, params, connection in
@@ -303,19 +305,19 @@ extension LiveCoordinator {
     }
 
     nonisolated static func prepareLink(_ link: any MacLink, pairing: LinkPairing?, macID: String? = nil, deviceID: String,
-                                        deviceName: String) async -> PreparedLink {
+                                        deviceName: String, pagesRecord: WorkspacePagesRecord = .standard) async -> PreparedLink {
         let auth = await pairing?.open(link: link, macID: macID)
         ConnectTimeline.shared.mark("pairing_opened")
         do {
             let args = WorkspaceSync.channelArgs()
             let channel = try await link.openChannel(service: "daemon", args: args)
             ConnectTimeline.shared.mark("daemon_channel_open")
-            let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
-            let known = macID.map(WorkspaceSync.pagedBefore) ?? false
+            let pages = macID.map { WorkspaceSync.listsFirstPage($0, in: pagesRecord) } ?? false
+            let known = macID.map { WorkspaceSync.pagedBefore($0, in: pagesRecord) } ?? false
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
                                                                                         pages: pages, known: known,
                                                                                         since: macID.flatMap(WorkspaceSync.heldCursor),
-                                                                                        snapshot: macID.map(WorkspaceSync.snapshotsFirstPage) ?? false,
+                                                                                        snapshot: macID.map { WorkspaceSync.snapshotsFirstPage($0, in: pagesRecord) } ?? false,
                                                                                         compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
@@ -1633,6 +1635,12 @@ extension LiveCoordinator {
             macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
+        // The one place a cold load's part becomes the whole list (both marks clear below). The
+        // tree is whole by its read (`WorkspaceSync.bind`'s "whole list" line names which); this
+        // line names the step, so a part ever published as the list is found in one log.
+        if session.showsFirstRows || store.macListPartial.contains(macID) {
+            log.notice("list whole after part: mac=\(macID, privacy: .public) rows=\(tree.workspaces.count, privacy: .public) phase=\(String(describing: session.workspaces.phase), privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) resume_rows=\(session.workspaces.listResume?.count ?? 0, privacy: .public)")
+        }
         session.showsFirstRows = false
         store.setMacListPartial(false, macID: macID)
         noteListReading(session, false)
