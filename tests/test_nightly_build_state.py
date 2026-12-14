@@ -307,12 +307,12 @@ class DedicatedBuilder(unittest.TestCase):
         # Swift packages from R2 (280-320 s) and compiled cold. No builder label is needed any more.
         nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-3'
         self.assertTrue(state.nightly_only(nightly_only))
-        self.assertTrue(state.nightly_only('ultra2-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.nightly_only('ultra1-glaeda-nightly-only-xl-3'))
-        self.assertTrue(state.keeps_state('ultra2-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.dedicated('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('builder-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('builder-a-glaeda-nightly-only-xl-3'))
+        self.assertTrue(state.keeps_state('builder-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.dedicated('builder-glaeda-nightly-only-xl-1'))
         self.assertFalse(state.nightly_only('cmux15-glaeda-nightly-only-'))
-        self.assertFalse(state.nightly_only('ultra2-glaeda-nightly-only-xl-'))
+        self.assertFalse(state.nightly_only('builder-glaeda-nightly-only-xl-'))
         self.assertTrue(state.keeps_state(nightly_only))
         self.assertTrue(state.dedicated(nightly_only))
         self.assertFalse(state.dedicated('blacksmith-6vcpu-macos-26-x'))
@@ -348,12 +348,12 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
 
     def test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot(self):
-        """RC builds routed to glaeda-nightly-only-xl-builder (ultra2-glaeda-nightly-only-xl-K)
+        """RC builds routed to glaeda-nightly-only-xl-builder (builder-glaeda-nightly-only-xl-K)
         get warm kept state and the RC host build root instead of compiling cold."""
         github_env = self.root / 'env-rc'
         github_env.write_text('')
         self.outputs.write_text('')
-        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'ultra2-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
+        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'builder-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
                    'GITHUB_WORKSPACE': str(self.workspace), 'HOME': str(self.home)})
         with mock.patch.dict(os.environ, environ), mock.patch.object(state, 'toolchain_identity',
                                                                    return_value='Xcode 27.2'):
@@ -362,7 +362,7 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
         self.assertTrue((self.workspace / 'build-universal').is_symlink())
-        self.assertIn('rc-ultra2-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
+        self.assertIn('rc-builder-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
 
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
@@ -794,7 +794,7 @@ class HostBuildRoot(unittest.TestCase):
     def test_rc_track_uses_isolated_derived_data_and_seeds_packages_from_nightly_next(self):
         """RC keeps its own incremental DerivedData (different ARCHS/defines/icon from nightly-next) while sharing
         the notices crate cache, seeding SourcePackages from nightly-next, and sharing the R2 compilation cache key."""
-        nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-6'
+        nightly_only = 'builder-mac-mini-glaeda-nightly-only-6'
         self.assertTrue(state.prepare(self.slots['1'], self.home, nightly_only, 'rc', 'Xcode 26.6'))
         derived = self.slots['1'] / 'build-universal'
         self.assertTrue(derived.is_symlink())
@@ -825,7 +825,7 @@ class HostBuildRoot(unittest.TestCase):
             out_file = self.root / f'out-{track}.txt'
             out_file.write_text('')
             env = {'PATH': f'{fake_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
-                   'RUNNER_NAME': 'cmux7s-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
+                   'RUNNER_NAME': 'builder-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
                    'CACHE_KEY_TRACK': track, 'GITHUB_OUTPUT': str(out_file)}
             subprocess.run(['bash', str(ROOT / 'scripts/ci/nightly-steps/app-compilation-cache-key.sh')],
                            env=env, check=True, stdin=subprocess.DEVNULL, timeout=30)
