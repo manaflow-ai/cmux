@@ -1,0 +1,11 @@
+[package]
+name = "cmux-agent-status"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Agent roster state and attention status policy"
+
+[lints]
+workspace = true
