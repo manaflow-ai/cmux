@@ -7,7 +7,8 @@ import CmuxNextSettings
 /// Routes ChatGPT (`openai`) and Gemini (`gemini`) composer dictation directly into cmux's
 /// in-box ``DictationSession`` when an API key is available and no custom desktop shortcut
 /// override (`agentPane.dictationShortcut`) is set, falling back to desktop handoff otherwise.
-public enum AgentPaneCloudDictation {
+public struct AgentPaneCloudDictation {
+    public init() {}
     /// Builds the app-wide credential store sharing `AppServices.loginKeychain`,
     /// `AccountsService`'s Keychain service (`storeID`), and the user's login-shell
     /// environment merged with `ProcessInfo.processInfo.environment`.
