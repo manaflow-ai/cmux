@@ -2,12 +2,17 @@
 """Tool-tier lifecycle regressions using owned synthetic fixtures only."""
 import json
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from . import tooltier
+if __package__:
+    from . import tooltier
+else:  # Changed test files CI invokes this file directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from cueval import tooltier
 
 
 class ToolTierLifecycleTests(unittest.TestCase):
