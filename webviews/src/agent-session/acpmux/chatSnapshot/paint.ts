@@ -277,7 +277,7 @@ export function paintSnapshot(
     const prompt = copyPrompt(body);
     if (prompt) drawSkeleton(doc, body, prompt);
     globals[SNAPSHOT_SHOWN_GLOBAL] = { at: view.performance.now(), ...(chromeOnly ? { chromeOnly: true } : {}) };
-    setChatLoadPhase(doc, "loading");
+    setChatLoadPhase(doc, "loading", html);
     view.performance.mark?.("cmux-chat:snapshot-paint");
     events.shown?.();
   };
