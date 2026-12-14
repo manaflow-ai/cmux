@@ -28,6 +28,8 @@ export type ChatVirtualizerOptions = {
   itemKeyVersion?: string | number;
   /** Trailing inter-row gap (px) added to each item's body height; tracked separately so cached sizes stay accurate when zero-height dividers (DATE, SINCE_DIVIDER) are inserted, moved, or removed. */
   getItemGap?: (index: number) => number;
+  /** Token whose identity changes whenever `getItemGap` may return different values. */
+  itemGapToken?: unknown;
   onProgrammaticWrite?: (landed: number) => void;
 };
 
