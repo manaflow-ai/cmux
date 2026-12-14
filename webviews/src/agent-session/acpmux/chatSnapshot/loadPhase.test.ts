@@ -28,6 +28,7 @@ test("an explicit capture hold keeps the history cue in its requested phase", ()
   expect(removeChatSnapshot(loading)).toBe(true);
   expect(loading.documentElement.getAttribute(CHAT_LOAD_ATTRIBUTE)).toBe("loading");
 
-  const loaded = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/?chat-load-cue=loaded" }).window.document;
+  const loaded = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/?chat-load-cue=loaded" }).window
+    .document;
   expect(chatLoadCueHold(loaded)).toBe("loaded");
 });
