@@ -47,7 +47,7 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
       name: "queued prompt",
       entry: "agent-pane.composer-buttons-visible",
       variant: "long-queued",
-      row: ".acpmux-composer .acpmux-queued[data-reveal-host]",
+      row: ".acpmux-queued[data-reveal-host]",
       text: ".acpmux-queued-clamp",
       controls: ".acpmux-queued-actions",
       flows: true,
