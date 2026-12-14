@@ -165,7 +165,9 @@ pub(crate) fn encode_marker(out: &mut Vec<u8>, synced_through: Lsn) {
 }
 
 /// Appends one encoded record to `out`. `payload_crc` is the CRC-32 state of the payload alone,
-/// computed by the caller off any lock ([`payload_crc`]).
+/// computed by the caller off any lock ([`payload_crc`]). Tests only: an appender makes its record
+/// with [`unsealed_record`] off the journal's lock and seals it under it.
+#[cfg(test)]
 pub(crate) fn encode_record(
     out: &mut Vec<u8>,
     lsn: Lsn,
@@ -209,7 +211,7 @@ pub(crate) fn seal_record(record: &mut [u8], lsn: Lsn, payload_crc: &crc32fast::
     }
 }
 
-/// The CRC-32 state of `payload`, for [`encode_record`].
+/// The CRC-32 state of `payload`, for [`seal_record`].
 pub(crate) fn payload_crc(payload: &[u8]) -> crc32fast::Hasher {
     let mut crc = crc32fast::Hasher::new();
     crc.update(payload);
