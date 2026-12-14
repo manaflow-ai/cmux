@@ -416,7 +416,25 @@ pub(super) fn read_marker(exe: &str) -> Marker {
     }
 }
 
-/// Reads everything, prints the report, returns the exit code.
+/// Read the status first. When the status already ends the report, another
+/// worker call could wait out a second retry budget and cannot add a check.
+pub(super) fn read_replies(mut call: impl FnMut(&str) -> Reply) -> (Reply, Reply) {
+    let status = call("status");
+    let displays = match &status {
+        Reply::Ok(body)
+            if !matches!(body.get("mode").and_then(Value::as_str), Some("off" | "not_running")) =>
+        {
+            call("list_displays")
+        }
+        _ => Reply::Failed {
+            code: "not_asked".into(),
+            message: "status did not report an available worker".into(),
+        },
+    };
+    (status, displays)
+}
+
+/// Reads the applicable checks, prints the report, returns the exit code.
 pub(super) fn run(global: &GlobalArgs, machine: Option<&str>, json_flag: bool) -> i32 {
     let endpoint = if machine.is_some() {
         Endpoint::Skipped
@@ -437,8 +455,7 @@ pub(super) fn run(global: &GlobalArgs, machine: Option<&str>, json_flag: bool) -
         }
         call_once(global, tool, &with_machine(json!({}), machine)).into()
     };
-    let status = call("status");
-    let displays = call("list_displays");
+    let (status, displays) = read_replies(call);
     // The staged copy's marker is on this machine's disk only for a local worker.
     let checks = if machine.is_none() {
         evaluate_with(machine, &endpoint, &status, &displays, &read_marker)

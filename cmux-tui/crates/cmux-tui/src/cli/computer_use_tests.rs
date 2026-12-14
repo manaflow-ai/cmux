@@ -131,7 +131,7 @@ fn displays_doctor_and_display_screenshots_parse() {
 
 mod doctor_checks {
     use super::super::doctor::{
-        Endpoint, Marker, Reply, evaluate, evaluate_with, helper, human, read_marker,
+        Endpoint, Marker, Reply, evaluate, evaluate_with, helper, human, read_marker, read_replies,
     };
     use serde_json::json;
 
@@ -162,6 +162,42 @@ mod doctor_checks {
 
     fn failing(checks: &[super::super::doctor::Check]) -> Vec<&'static str> {
         checks.iter().filter(|c| !c.ok).map(|c| c.name).collect()
+    }
+
+    #[test]
+    fn doctor_skips_display_request_when_status_already_ends_the_report() {
+        for status in [
+            Reply::Ok(json!({"mode": "off"})),
+            Reply::Ok(json!({"mode": "not_running"})),
+            Reply::Off("disabled".into()),
+            Reply::Failed {
+                code: "computer_use_unavailable".into(),
+                message: "worker unavailable".into(),
+            },
+        ] {
+            let mut asked = Vec::new();
+            let (actual, displays) = read_replies(|tool| {
+                asked.push(tool.to_owned());
+                status.clone()
+            });
+            assert_eq!(actual, status);
+            assert_eq!(asked, ["status"]);
+            assert!(matches!(&displays, Reply::Failed { code, .. } if code == "not_asked"));
+            let checks = evaluate(None, &Endpoint::Skipped, &actual, &displays);
+            assert!(!checks.iter().any(|check| check.name == "displays"));
+        }
+    }
+
+    #[test]
+    fn doctor_still_reads_displays_after_healthy_status() {
+        let mut asked = Vec::new();
+        let (status, displays) = read_replies(|tool| {
+            asked.push(tool.to_owned());
+            if tool == "status" { Reply::Ok(healthy_status()) } else { one_display() }
+        });
+        assert_eq!(asked, ["status", "list_displays"]);
+        assert_eq!(displays, one_display());
+        assert!(failing(&evaluate(None, &ready(), &status, &displays)).is_empty());
     }
 
     #[test]
