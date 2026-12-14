@@ -505,7 +505,8 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
         # The saved-data step's helpers start from the sparse copy alone (no import from the rest of the tree).
         for helper in ("scripts/cmux-next/safe_storage_keys.py", "scripts/ci/nightly_version.py",
                        "scripts/ci/git_fetch_retry.py"):
-            subprocess.run([sys.executable, "-I", helper, "--help"], cwd=root, capture_output=True, check=True)
+            ran = subprocess.run([sys.executable, "-I", helper, "--help"], cwd=root, capture_output=True, text=True)
+            assert ran.returncode == 0, f"{helper} --help exited {ran.returncode}: {ran.stderr[-2000:]}"
         subprocess.run(["bash", "-n", "scripts/ci/nightly-steps/net-retry.sh"], cwd=root, check=True)
 
 
