@@ -570,8 +570,8 @@ jobs:
       # the slot's lock is held until the job's Runner.Worker exits.
       # A pull request branched before slots checks out a head whose lock
       # script cannot claim, and whose prune knows no slots; this step gets both
-      # from ci-infra/stable and hands the
-      # prune step their dir (MEDIA_CI_SCRIPTS).
+      # from ci-infra/stable and hands the prune step their dir (MEDIA_CI_SCRIPTS).
+      # ci_process_tree.py rides along because the ci-stable prune imports it.
       - name: Claim a tour slot on this Mac
         if: steps.scope.outputs.is_ui == 'true'
         run: |
@@ -582,7 +582,7 @@ jobs:
             git fetch --no-recurse-submodules --no-tags --depth=1 origin refs/heads/ci-infra/stable
             ci="$RUNNER_TEMP/media-ci"
             mkdir -p "$ci"
-            for script in media_tag_lock.py prune_media_derived_data.py; do
+            for script in media_tag_lock.py prune_media_derived_data.py ci_process_tree.py; do
               git show "FETCH_HEAD:scripts/ci/$script" > "$ci/$script"
             done
           fi

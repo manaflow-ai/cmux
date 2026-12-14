@@ -90,7 +90,8 @@ def _is_checkout(step: dict) -> bool:
     """A checkout action, or a pool VM's run step that checks out from the host git mirror."""
     uses = str(step.get("uses", ""))
     if uses == "./.github/actions/mirror-checkout" or uses.startswith("actions/checkout@"):
-        return True
+        path = str((step.get("with") or {}).get("path") or ".")
+        return posixpath.normpath(path) == "." or "${{" in path
     return str(step.get("name") or "").startswith("Pool mirror:") and "/var/lib/cmux-git/" in str(step.get("run") or "")
 
 

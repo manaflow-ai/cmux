@@ -3770,9 +3770,11 @@ class Orchestrator:
         # would open a second tab that replaces the first session. The new tab is followed.
         if self.app_release:
             # Every build's open: an automation open of the person's own device asks for the
-            # scope at once (MacScreenActions.record); autoconnect starts it with the tab unseen.
+            # scope at once (MacScreenActions.record). Without focus a "cli" open is not a view
+            # change (ActionInvocation.allowsViewChange), so the tab opens unselected: it connects
+            # and decodes, but its pane is in no window and window_id stays null. focus selects it.
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
-                "action": "macScreen.open", "origin": "cli",
+                "action": "macScreen.open", "origin": "cli", "focus": True,
                 "args": {"device": device, "scope": "full", "autoconnect": True}})
         else:
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "debug.device_hub",
@@ -3796,6 +3798,11 @@ class Orchestrator:
                                  {"action": "decide", "session": req["id"], "choice": "always_full"})
             row = (self.pane_rows(tab) or [{}])[0]
             last[0] = row
+            if row.get("has_frame") and "window_id" in row and not row["window_id"] and "tab_focus" not in rec:
+                # A frame, but the pane is in no window: its tab is not the one shown. Select it once.
+                rec["tab_focus"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                    "action": "tab.focus", "origin": "cli", "focus": True,
+                    "target": {"kind": "tab", "id": tab}})
             ok = row.get("phase") == "connected" and row.get("has_frame") and row.get("window_id")
             return row if ok else None
 
@@ -3804,6 +3811,13 @@ class Orchestrator:
         if not row and self.app_release and last[0].get("has_frame") and "window_id" not in last[0]:
             raise RuntimeError("the Release app's mac_screen.state has no window_id (a NIGHTLY before "
                                "the pane's window fields): observe cannot find its window")
+        if not row and last[0].get("has_frame") and "window_id" in last[0] and not last[0]["window_id"]:
+            rec["pane"] = pane_brief(last[0])
+            # The reason leads with the details: the leg's null keeps only the error's tail.
+            raise RuntimeError(f"tab.focus: {json.dumps(rec.get('tab_focus'), sort_keys=True)}; the pane: "
+                               f"{json.dumps(rec['pane'], sort_keys=True)}; the app's Mac Screen pane has "
+                               "frames of the host, but the pane has no on-screen window (window_id null) "
+                               "after its tab was selected, so observe cannot time it")
         if not row:
             rec["pane"] = pane_brief(last[0])
             hint = "" if a.app_host_app else ", or pass --app-host-app"
