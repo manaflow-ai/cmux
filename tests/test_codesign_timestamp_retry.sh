@@ -148,4 +148,19 @@ run 6 "A timestamp was expected but was not found." "$ROOT/scripts/codesign-retr
 grep -qE 'CMUX_CODESIGN_RETRY_MAX_DELAY' "$ROOT/scripts/codesign-retry.sh" \
   || fail "scripts/codesign-retry.sh has no cap on the wait between tries"
 
+# 10. Through the relay: with a relay URL, odd tries ask the relay (--timestamp=URL) and even tries ask Apple directly
+#     (plain --timestamp), so a dead relay or exit costs one try, never the signature. "none" always asks directly.
+CMUX_CODESIGN_TIMESTAMP_URL=http://127.0.0.1:9/ts01 run 2 "A timestamp was expected but was not found." \
+  "$ROOT/scripts/codesign-retry.sh" --force --timestamp --sign id x >/dev/null 2>&1 \
+  || fail "a signature through the relay failed"
+[[ "$(sed -n 1p "$TMP/log")" == "--force --timestamp=http://127.0.0.1:9/ts01 --sign id x" ]] \
+  || fail "the first try did not ask the relay: $(sed -n 1p "$TMP/log")"
+[[ "$(sed -n 2p "$TMP/log")" == "--force --timestamp --sign id x" ]] \
+  || fail "the second try did not ask Apple directly: $(sed -n 2p "$TMP/log")"
+[[ "$(sed -n 3p "$TMP/log")" == "--force --timestamp=http://127.0.0.1:9/ts01 --sign id x" ]] \
+  || fail "the third try did not go back to the relay: $(sed -n 3p "$TMP/log")"
+CMUX_CODESIGN_TIMESTAMP_URL=none run 0 "" "$ROOT/scripts/codesign-retry.sh" --force --timestamp x >/dev/null 2>&1 \
+  || fail "a direct signature failed"
+[[ "$(cat "$TMP/log")" == "--force --timestamp x" ]] || fail "\"none\" did not ask Apple directly: $(cat "$TMP/log")"
+
 echo "codesign timestamp retry tests: ok"
