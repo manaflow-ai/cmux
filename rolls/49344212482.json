@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49344212482",
+  "recorded_at": "2026-12-14T17:16:41Z",
+  "reason": "cmux-tui 2625f7460b38 changes the image's cmux-tui (pinned e2c501e51085)",
+  "dry_run": false,
+  "cmux_tui": "2625f7460b389f6ae3d2ab3159df2f6e43f9aeb9",
+  "fixes": [
+    {
+      "sha": "eee646b24209497361167724b826122a4a3bb1b1",
+      "mergedAt": "2026-12-14T16:12:12Z",
+      "subject": "fix(acpmux): a CLI run waits for a down peer link as long as its own --timeout, not 8 s (#83397)"
+    },
+    {
+      "sha": "af3f5573712f2fc69f43a63523422eeed98993fb",
+      "mergedAt": "2026-12-14T16:09:15Z",
+      "subject": "perf(computer-use): batch macOS window-state attribute reads (#83332)"
+    },
+    {
+      "sha": "17fd52582ac3e5c9a4115b9eca667e76f9e62d46",
+      "mergedAt": "2026-12-14T16:05:26Z",
+      "subject": "computer-use: publish completed recordings atomically and prune abandoned partials (#83329)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T17:16:41Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49344212482#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
