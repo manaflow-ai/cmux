@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextFocusUI
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextTerminal
 import Foundation
 import Testing
 
@@ -135,5 +136,59 @@ struct PaneNavigationHintTests {
         let focusRight = Shortcut("l", modifiers: [.control, .command]).displayString
         let text = try Self.chip(on: right, controller, held: [.control, .command])
         #expect(text?.contains(focusRight) != true, "an unbound Focus Pane Right still shows \(focusRight)")
+    }
+
+    // MARK: Default keys (the shipped table with Ghostty's defaults)
+
+    /// Ghostty's keybind defaults as the app loads them: cmux's lines first, no user files.
+    private static func loadShippedGhosttyDefaults(_ services: AppServices) throws {
+        let defaults = GhosttyRuntime.shared.defaultHostKeybinds
+        // Without Ghostty's table (no config in this process) both tests would pass on nothing.
+        try #require(!defaults.isEmpty, "Ghostty's default keybinds did not load")
+        services.keyRouter.loadGhosttyKeybinds(defaults, defaults: defaults)
+    }
+
+    /// The pane focuses a pane-navigation key must mean one thing in.
+    private static let paneFocuses: [(name: String, values: [String: KeyContextValue])] = [
+        ("terminal", ["surfaceKind": .string("terminal"), "terminalFocused": .bool(true)]),
+        ("web page", ["surfaceKind": .string("page"), "browserFocused": .bool(true)]),
+        ("agent chat", ["surfaceKind": .string("agent"), "agentPaneFocused": .bool(true)]),
+        ("markdown viewer", ["surfaceKind": .string("markdown"), "markdownFocused": .bool(true)]),
+        ("diff viewer", ["surfaceKind": .string("diff"), "diffViewerFocused": .bool(true)]),
+        ("empty pane", ["surfaceKind": .string("empty")]),
+    ]
+
+    /// No default key of a pane-navigation action (cmux's own, or a Ghostty default cmux keeps)
+    /// runs a different action in another pane focus. Lawrence 2026-12-06: holding ⌘ showed ⌘[ / ⌘]
+    /// (Ghostty's `goto_split:previous` / `next`) on the pane ⌃⌘L already reaches, while a web page
+    /// takes the same keys for Back / Forward: "a conflict ... should not be the default".
+    @Test func everyDefaultPaneKeyMeansOneActionInEveryPaneFocus() async throws {
+        let (services, controller, _) = try await Self.window()
+        defer { controller.window?.close() }
+        try Self.loadShippedGhosttyDefaults(services)
+        let table = RegistryKeyBindings(services.registry).table
+        let navigation = PaneNavigationHintPlan<String>.keepsHintsUp
+        var conflicts: [String] = []
+        for entry in table.entries where navigation.contains(entry.command) && entry.keys.count == 1
+            && (entry.source == .default || entry.source == .ghosttyFallback) {
+            for focus in Self.paneFocuses {
+                guard let winner = table.resolve(entry.keys, in: KeyContext(focus.values), isRunnable: { _ in true }).winner,
+                      winner.command != entry.command else { continue }
+                conflicts.append("\(entry.keys[0].displayString) is \(entry.command.rawValue) (\(entry.source.name)) but \(winner.command.rawValue) in a \(focus.name)")
+            }
+        }
+        #expect(conflicts.isEmpty, "default pane keys that change meaning with focus: \(conflicts)")
+    }
+
+    /// Holding ⌘ shows no ⌘[ / ⌘] chip: the next pane keeps only the keys that reach it everywhere (⌃⌘L).
+    @Test func commandHoldShowsNoBracketChipsOnThePanes() async throws {
+        let (services, controller, right) = try await Self.window()
+        defer { controller.window?.close() }
+        try Self.loadShippedGhosttyDefaults(services)
+        let text = try Self.chip(on: right, controller, held: .command) ?? ""
+        for key in ["[", "]"] {
+            let bracket = Shortcut(key, modifiers: .command).displayString
+            #expect(!text.split(separator: " ").contains(Substring(bracket)), "holding ⌘ shows \(bracket) on the next pane: \(text)")
+        }
     }
 }

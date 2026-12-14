@@ -11,6 +11,7 @@ package final class SignInBrowserRouting {
     private let localhost: RemoteLocalhostService?
     private let offTheRecord: OffTheRecordProfiles
     package private(set) lazy var callbackProfile = offTheRecord.begin()
+    var queuedReroutes: [String: (url: URL?, closesImmediately: Bool)] = [:]
 
     package init(localhost: RemoteLocalhostService?, offTheRecord: OffTheRecordProfiles) {
         self.localhost = localhost

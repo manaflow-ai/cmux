@@ -71,6 +71,7 @@ class InstallGitHooksTests(unittest.TestCase):
             "scripts/merge-baseline.py",
             "scripts/merge-daemon-capabilities.py",
             "scripts/merge-insertions.py",
+            "scripts/merge-workflow-overlay-if.py",
             "scripts/merge-cargo-lock.py",
             "scripts/ci/merge_main_resolver.py",
             "scripts/ci/validate_test_execution_registry.py",
@@ -453,9 +454,11 @@ class InstallGitHooksTests(unittest.TestCase):
         self.assertIn('path = "tests/test_mine.py"', text)
         self.assertNotIn("tests/test_base.py", text)
 
-    def test_pre_commit_registers_a_new_test_in_its_area_fragment(self):
-        """The registry is tests/test-execution.d/<area>.toml: a new test goes into its area's file,
-        and the hook stages that file, including a fragment the registration creates."""
+    def test_pre_commit_registers_a_new_test_in_its_own_entry_file(self):
+        """The registry is tests/test-execution.d/: the area fragments (ci.toml) are frozen inventory and a
+        new test's entry goes in a file of its own, tests/test-execution.d/<test name>.toml (cmux-infra
+        ddb1a6794, RFD 0212), so two pull requests adding tests to one area never conflict. The hook
+        stages that new file and leaves the area fragment unchanged."""
         self.assertEqual(self.install().returncode, 0)
         workflow = self.repo / ".github/workflows/ci-guards.yml"
         workflow.parent.mkdir(parents=True, exist_ok=True)
@@ -476,9 +479,12 @@ class InstallGitHooksTests(unittest.TestCase):
         self.git("add", "tests/test_ci_mine.py")
         result = self.run_pre_commit(self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('path = "tests/test_ci_mine.py"', (fragments / "ci.toml").read_text(encoding="utf-8"))
+        self.assertIn('path = "tests/test_ci_mine.py"', (fragments / "test_ci_mine.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("tests/test_ci_mine.py", (fragments / "ci.toml").read_text(encoding="utf-8"))
         self.assertFalse((self.repo / "tests/test-execution.toml").exists())
-        self.assertIn("tests/test-execution.d/ci.toml", self.git("diff", "--cached", "--name-only").stdout)
+        staged = self.git("diff", "--cached", "--name-only").stdout.splitlines()
+        self.assertIn("tests/test-execution.d/test_ci_mine.toml", staged)
+        self.assertNotIn("tests/test-execution.d/ci.toml", staged)
 
     def test_pre_commit_registers_a_test_its_workflow_change_names(self):
         """A commit that only adds a workflow line for an existing test registers that test, and
@@ -1445,9 +1451,14 @@ mkdir -p node_modules/.bin
             "docs/mdm/managed-preferences.md",
             "Packages/macOS/CmuxNext/ci-target-graph.json",
         )]
+        # The settings exports are rebuilt on any host since export-settings-linux.sh (python3), so they are
+        # cmux-generated-v1: still a three-way merge when clean, as below, and rebuilt by regenerate when not.
+        rebuilt = {"schemas/settings/settings-schema.json", "docs/mdm/com.manaflow.cmux.json",
+                   "docs/mdm/com.manaflow.cmux.plist", "docs/mdm/managed-preferences.md"}
         for path in exports:
-            self.assertEqual(self.git("check-attr", "merge", "--", str(path.relative_to(self.repo))).stdout.split()[-1],
-                             "cmux-export-v1", path)
+            relative = str(path.relative_to(self.repo))
+            self.assertEqual(self.git("check-attr", "merge", "--", relative).stdout.split()[-1],
+                             "cmux-generated-v1" if relative in rebuilt else "cmux-export-v1", path)
 
         def rows(*keys):
             for path in exports:
@@ -2207,6 +2218,11 @@ mkdir -p node_modules/.bin
         return hook_dir / "pre-push", log, self.commit_all("a commit to push")
 
     def push_hook(self, hook, head, url="https://example.invalid/x.git", **settings):
+        # The typecheck phase (#76355) reads its scope with push_range.py from the checks copy, which a fixture
+        # install never has (the fixture's scripts/cmux-next files are not committed), so it let the scope through
+        # and no pass was recorded: these pass-cache tests judged every retry again. They test the cache, not the
+        # typecheck: skip it, as a person can, unless a test asks for it.
+        settings.setdefault("CMUX_PREPUSH_TYPECHECK_SKIP_REASON", "a pass-cache test")
         env = dict(self.env, CMUX_PREPUSH_QUEUE_DIR=str(self.root), **settings)
         return subprocess.run([str(hook), "origin", url], cwd=self.repo, env=env, text=True,
                               input=f"refs/heads/topic {head} refs/heads/topic {'0' * 40}\n", capture_output=True,

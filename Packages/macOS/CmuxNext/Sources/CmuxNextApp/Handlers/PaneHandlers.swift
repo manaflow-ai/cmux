@@ -117,7 +117,7 @@ enum PaneHandlers {
                                                                     page: page, shown: controller != nil)) else {
             return ctx.refuse(MiscHandlerStrings.daemonOffline)
         }
-        let cwd = plan.cwd
+        let cwd = plan.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let planEdge = PaneEdge(rawValue: plan.edge) ?? edge(direction)
         switch (plan.action, tool) {
         case ("pageSplit", _):

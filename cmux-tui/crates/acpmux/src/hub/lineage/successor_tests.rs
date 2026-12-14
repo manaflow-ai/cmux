@@ -42,6 +42,14 @@ fn harness_from_copies_ultracode_and_codex_reasoning_effort() {
     assert_eq!(harness_copy(&claude).harness.as_deref(), Some("claude-sr2"));
     let codex = meta(json!([opt("reasoning_effort", "high")]));
     assert_eq!(harness_copy(&codex).effort.as_deref(), Some("high"));
+    let antigravity = meta(json!([opt("thinking_level", "xhigh")]));
+    assert_eq!(harness_copy(&antigravity).effort.as_deref(), Some("xhigh"));
+    assert_eq!(shape(&antigravity, &Config::default()).effort.as_deref(), Some("xhigh"));
+    let pi = meta(json!([opt("thought_level", "medium")]));
+    assert_eq!(harness_copy(&pi).effort.as_deref(), Some("medium"));
+    assert_eq!(resolve_config_id(&claude, "thinking_level"), "effort");
+    assert_eq!(resolve_config_id(&codex, "thought_level"), "reasoning_effort");
+    assert_eq!(resolve_config_id(&antigravity, "effort"), "thinking_level");
 }
 
 #[test]

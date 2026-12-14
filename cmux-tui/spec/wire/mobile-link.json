@@ -492,9 +492,6 @@
     "terminal-shell-lines-v1": [
       "control:set-client-info.capabilities/terminal-shell-lines-v1"
     ],
-    "try-pr-v1": [
-      "service:try-pr"
-    ],
     "webrtc-media": [
       "field:webrtc-offer#mediaFor"
     ],
@@ -524,5 +521,8 @@
       2,
       3
     ]
+  },
+  "retired": {
+    "try-pr-v1": "2026-12-08: the try-pr service (cmux Dev's Try a pull request picker, cmux-next-ios/scripts/try.sh) is removed; an iPhone dev build to hand over is cmux-next-ios/scripts/review.sh --tag. An older phone that asks gets unknown_service."
   }
 }

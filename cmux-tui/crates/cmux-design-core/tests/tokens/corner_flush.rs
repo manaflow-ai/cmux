@@ -134,13 +134,21 @@ fn default_fits_only_the_stock_chrome() {
         ..Default::default()
     };
     assert!(default_fits(&stock));
-    for style in ["flat", "flat-no-border", "connected-tab-sheet", "default"] {
-        assert!(
-            default_fits(&DefaultFitsInputs { chrome_style: style.into(), ..stock.clone() }),
-            "{style}"
-        );
-    }
-    for style in ["card", "card-outlined", "flat-sidebar-line", "bare", "panes", "two-tone"] {
+    assert!(default_fits(&DefaultFitsInputs {
+        chrome_style: "connected-tab-sheet".into(),
+        ..stock.clone()
+    }));
+    for style in [
+        "flat",
+        "flat-no-border",
+        "default",
+        "card",
+        "card-outlined",
+        "flat-sidebar-line",
+        "bare",
+        "panes",
+        "two-tone",
+    ] {
         assert!(
             !default_fits(&DefaultFitsInputs { chrome_style: style.into(), ..stock.clone() }),
             "{style}"
