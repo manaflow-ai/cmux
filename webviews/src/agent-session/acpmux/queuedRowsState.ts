@@ -22,9 +22,16 @@ export function queuedRowsState(root: ParentNode = document): QueuedRowState[] {
     // The prompt's own words, without the Steering label drawn in front of them.
     const clamp = row.querySelector(".acpmux-queued-clamp");
     const words = [...(clamp?.childNodes ?? [])].filter((node) => node.nodeType === TEXT_NODE);
+    const bubbleText =
+      row.querySelector(".cv-user__bubble")?.textContent ??
+      row.querySelector(".cv-annotation-chip__label")?.textContent ??
+      "";
     return {
       promptId: row.dataset.promptId ?? "",
-      text: (field ? field.value : words.map((node) => node.textContent ?? "").join("")).slice(0, 400),
+      text: (field ? field.value : clamp ? words.map((node) => node.textContent ?? "").join("") : bubbleText).slice(
+        0,
+        400,
+      ),
       editing: field !== null,
       images: [...row.querySelectorAll<HTMLElement>(".acpmux-queued-image-slot")].map((slot) => ({
         id: slot.dataset.imageId ?? "",

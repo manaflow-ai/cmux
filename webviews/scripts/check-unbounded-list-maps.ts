@@ -2,11 +2,12 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * Visible-only ratchet: a list draws the rows near its viewport, never every row it holds. Leo, 2026-11-28: "we draw
  * the visible area, right? Like, that's what we're supposed to do. ... there are so many places where I'm pretty sure
- * we're just, like, drawing the whole fucking list. And we need to be able to, like, guard against that shit."
+ * we're just, like, drawing the whole list. And we need to be able to, like, guard against that stuff."
  *
  * A JSX `.map(` over a data list (a receiver named like `reports`, `entries`, `sessions`, `rows`, `messages`: see
  * DATA_LIST) mounts one element per entry, so its cost grows with the list however little of it is on screen. Draw it
@@ -253,6 +254,6 @@ if (import.meta.main) {
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
+  if (grew.length || shrinkVerdict("check-unbounded-list-maps", shrank)) process.exitCode = 1;
   else console.log(`Unbounded list maps checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

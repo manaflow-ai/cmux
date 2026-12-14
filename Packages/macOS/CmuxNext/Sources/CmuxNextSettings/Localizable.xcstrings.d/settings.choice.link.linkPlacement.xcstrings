@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "settings.choice.link.linkPlacement" : {
-      "comment" : "Settings choice for a browser link click (the Command-click default): open the link where the Open Links and Files setting (layout.linkPlacement) puts links: by default the pane right of the page, or a new split there.",
+      "comment" : "Settings choice for a browser link click (a choice for each modified click): open the link where the Open Links and Files setting (layout.linkPlacement) puts links: by default the pane right of the page, or a new split there.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {

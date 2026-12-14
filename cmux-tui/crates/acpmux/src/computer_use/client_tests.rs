@@ -422,6 +422,22 @@ fn machine_goes_through_the_daemon_route_and_list_machines_is_local() {
     assert_eq!(sent["session"], "s-1");
     // The machine leaves the tool's own arguments.
     assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+
+    let Outcome::Output(out) = caller.call(
+        "screenshot",
+        &json!({
+            "machine": "studio",
+            "window_id": "w",
+            "scope": {"app_id": "com.apple.Safari", "window_id": "w"}
+        }),
+        "c-scope",
+    ) else {
+        panic!()
+    };
+    assert_eq!(out.body, json!({"remote": "studio"}));
+    let sent = remote.lock().unwrap()[1].clone();
+    assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+    assert_eq!(sent["scope"], json!({"app_id": "com.apple.Safari", "window_id": "w"}));
     let Outcome::Output(list) = caller.call("list_machines", &json!({}), "c-l") else { panic!() };
     assert_eq!(list.body["machines"][0]["name"], "studio");
 }

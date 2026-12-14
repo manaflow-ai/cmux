@@ -21,6 +21,11 @@ The state, for a head:
   success  the title says it is a fix (`fix:`, `fix(area):`, "Fix ...") and it adds no new view: no look needed
            (Leo, 2026-11-28: "you dont need to be waiting for screenshots in these cases if logically it shoul go as
            you expect"). A failed record at the head still fails
+  success  every visual path it changes is the committed output of a checked generator (CHECKED_OUTPUTS) and it
+           changes not that generator: a regeneration. CI holds those bytes to the generator's own output, and its
+           inputs are judged as themselves. No look can run on such a file anyway: cmux#78596 (2026-12-09) regenerated
+           the Chief memory inspector page alone, hot-verify planned a build for it and refused --record, and the
+           nightly's publish waited on a look that could not happen
   success  the body says `Visual: none (WHY)`: a refactor or logging change under a visual path with no output
            change. Counted as a bypass by `report`
   pending  visual, and no passing record of an accepted suite at this head whose screens were diffed against
@@ -81,6 +86,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
+import gate_read  # noqa: E402
 import proof_record  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
@@ -132,6 +138,49 @@ PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {
 LOOK_FAILED = "UI look could not run"
 NO_LOOK = "Visual change, no look at this head"
 LOOK_WAIT = "Visual change, "
+# A look that could not run for the fleet's own reasons, not the change's: the display Mac's Screen Recording refused
+# (screencapture: "could not create image from window"), or the controller down (503, timeout, restarting). Its
+# record says the look did not run (run result "error") and the gate stays a LOOK_WAIT pending, never failure: the
+# next look answers, and the stale sweep still bounds a pending no look answers. cmux#78138 (2026-12-10): a display
+# Mac without Screen Recording posted a fail record and turned cmux/ui-proof red on a change it never looked at.
+# Only an error that starts with the fleet's own words matches (re.match after INFRA_WRAP's prefixes): a product
+# step's text that quotes them ("text 'controller returned HTTP 503' not found", "SettingsWindowController ... timed
+# out", "text 'Screen Recording denied' not found") is the change's failure and stays one. A search anywhere in the
+# text misread those three times in review. A refused capture's knock-on errors (a flow whose steps never ran, "1 of
+# 3 steps ran") follow the fault and do not make it the change's (INFRA_FOLLOWS).
+INFRA_LOOK = (
+    # screencapture (hot-verify's shot), the window screenshot helper, media/record-window.swift's preflight, and
+    # `cmux computer-use status`.
+    ("no screen capture", re.compile(r"(?:LookError: )?(?:screencapture\b[^:\n]{0,80}: could not create image from "
+                                     r"(?:window|display)\b|window screenshot exit \d+: (?:the )?window server gave no "
+                                     r"image\b|the window recording (?:did not start|wrote nothing): (?:[\w./-]{1,40}: )?"
+                                     r"(?:error: )?(?:message\(\")?no screen recording grant\b|"
+                                     r"computer-use: screen_capture\b[\"']?\s*"
+                                     r"[:=]?\s*[\"']?(?:denied|not[ _]granted)\b)", re.I)),
+    # cmux-ci's own outage words, and the controller's look_result when its 5xx/429/no-answer retries outlast the
+    # submit window (cmuxterm-hq hot_verify_look.go keep: "the step could not be queued within 30m0s: HTTP 503 ...").
+    # A bare "controller returned HTTP 503" has no fleet producer: it is the app's own RPC error and stays the change's.
+    ("controller down", re.compile(r"(?:cmux-ci: controller unavailable\b|cmux-ci: the controller is restarting\b|"
+                                   r"the step could not be queued within [0-9hms.]+: )", re.I)),
+)
+# The prefixes put before an error that is passed on: hot-verify's "flow: ", "flow NAME step N (STEP): ", "video: ",
+# "before (NIGHTLY's copy, not the change): ", a step's answer {"error": "..."} (cut at 200 characters, so read as a
+# prefix, not parsed), and hot-verify-ci's look_result reason "step ID STATE (exit N) after S s in the queue: ".
+INFRA_WRAP = re.compile(r'^(?:flow: |video: |flow [^:\n]{1,80}?(?: step \d+ \([^()\n]{0,80}\)| video| steps)?: |'
+                        r'\{"error": "|before \(NIGHTLY\'s copy, not the change\): |'
+                        r'step (?:[0-9a-f]{1,64}|none) (?:done|failed|cancelled|unsubmitted)(?: \(exit -?\d+\))?'
+                        r'(?: after \d+ s in the queue)?: )')
+INFRA_FOLLOWS = re.compile(r"^flow: flow [^:]{1,80}: (?:its steps never ran\b|\d+ of \d+ steps ran$)")
+INFRA_REASON = "infra: "
+LOOK_INFRA = f"{LOOK_WAIT}look could not run (infra: "
+POST_REFUSED = "record built, not posted"
+# A refused record post leaves cmux/ui-proof pending, never failure: the proof was built, and only GitHub refused the
+# comment. cmux#77777 (run 48198573697, 2026-12-09 01:09Z): the cmux-bot App's installation had spent its hour ("API
+# rate limit exceeded for installation ID ...", reset 01:23Z) on both cmux-bot tokens, the two pool tokens can never
+# comment ("Resource not accessible by integration": pull_requests read only), and the status turned red naming only
+# the last token's refusal, which hid the spent hour. The sweep reruns the post once the hour has reset.
+POST_WAIT_MAX_S = 150  # a reset this close is waited out inside the step's 5 min
+POST_RETRY_AFTER_S = 20 * 60  # the sweep reruns a refused post this long after it was refused
 # The longest a look can take and still answer: two looks (the first, and one more when it returns no out.tar), each
 # bounded by the controller (cmuxterm-hq build-fleet/cmd/controller/hot_verify_look.go: submit 30 min, queue 3 h,
 # run 45 min). A pending older than this has no look coming: the controller never saw the request or never reported.
@@ -141,8 +190,33 @@ STALE_HOURS = 6
 # "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
 # have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
 # that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
-RULES_AT = "2026-12-01T03:00:00Z"  # our modules count only for what in them can draw (SwiftModules)
+RULES_AT = "2026-12-09T18:00:00Z"  # a regenerated output a CI check verifies needs no look (CHECKED_OUTPUTS)
 REJUDGE_MAX = 25
+
+
+# Committed files a generator writes whose bytes CI holds equal to a fresh run of it. A pull request that changes such
+# an output and not its generator is a regeneration: what it shows is what the generator makes from inputs that are
+# judged on their own (a webviews source is visual itself), so it needs no look. A changed generator keeps the output
+# visual: new generator code can change pixels and nothing else would look at them.
+# Each entry: outputs (globs), generator, check (the command that exits non-zero when the committed output differs
+# from a fresh run), ci (the file under scripts/ci or .github/workflows that runs that check on every base push).
+# tests/test_ci_ui_proof_verdict.py CheckedOutputsTest holds every entry to its check and its CI.
+# tests/test_ui_proof_checked_outputs.py holds the rule with a patched-in entry. The Chief memory inspector page
+# (cmux#78596's case) left the list with cmux#78641: it is ignored build output (RFD 0048), so no pull request
+# changes it.
+CHECKED_OUTPUTS: tuple = ()
+REGENERATED = "Regenerated output a CI check holds to its generator, no look needed"
+
+
+def regenerated(paths) -> list[str]:
+    """The PATHS that are checked generator outputs (CHECKED_OUTPUTS) whose generator is not among PATHS."""
+    paths = list(paths)
+    out = []
+    for p in paths:
+        entry = next((e for e in CHECKED_OUTPUTS if any(fnmatch.fnmatchcase(p, g) for g in e["outputs"])), None)
+        if entry is not None and entry["generator"] not in paths:
+            out.append(p)
+    return out
 
 
 def _match(path: str, patterns) -> bool:
@@ -570,9 +644,14 @@ def tree_modules(rev: str = "HEAD") -> SwiftModules | None:
 def affects(paths, read=None, modules: SwiftModules | None = None) -> str:
     """'' when PATHS change nothing a user sees; 'web' when only webviews; 'app' when any Swift that can draw, resource
     or asset. READ(path) gives a Swift file's texts (head and base, whichever exist) or raises OSError (unread = draws);
-    without READ every Swift file under a visual root counts. MODULES: the tree's SwiftModules (swift_draws)."""
+    without READ every Swift file under a visual root counts. MODULES: the tree's SwiftModules (swift_draws). A
+    regenerated checked output (regenerated()) counts as nothing a user sees."""
+    paths = list(paths)
+    regen = set(regenerated(paths))
     kinds = set()
     for p in paths:
+        if p in regen:
+            continue
         k = kind(p)
         if k == "app" and read is not None and p.endswith(".swift"):
             try:
@@ -624,6 +703,8 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
     got = [r for s in suites_for(need) if (r := records.get(s))]
     passing = [r for r in got if r.get("verdict") == "pass"]
     if got and not passing:
+        if label := record_infra(got):
+            return look_infra(label, pr)
         failed = [x["name"] for x in got[0].get("runs", []) if x.get("result") in ("fail", "error")]
         return "failure", f"UI proof at this head failed: {', '.join(failed) or 'see the record'}"[:140]
     diffed = [r for r in passing if (r.get("visual") or {}).get("diffed")]
@@ -720,6 +801,99 @@ def diff_ratio(before: bytes, after: bytes, tolerance: int = 8) -> float | None:
 
 # --- the record of a hot-verify look -------------------------------------------------------------------------------
 
+# --- load failures: a shot that shows the app's error screen, not the change ----------------------------------------
+# One list. Each entry is (name, regex) matched against a line of text the run read off a shot (the worker's OCR,
+# text.json) or off the page (the DOM snapshot's text, the console). To add one: append the marker as the page or
+# the dev server prints it, with a test in tests/test_ci_ui_proof_verdict.py that feeds it a line. Keep them
+# specific: a word a healthy screen can hold ("error" in a settings label) is not a marker.
+LOAD_FAILURE_MARKERS = (
+    ("vite import error", re.compile(r"Failed to resolve import\b", re.I)),
+    ("vite error overlay", re.compile(r"\[plugin:vite[:\]]|vite-error-overlay|Internal server error", re.I)),
+    ("module load failure", re.compile(r"Failed to fetch dynamically imported module|error loading dynamically imported "
+                                       r"module|Importing a module script failed|Unexpected token '<'", re.I)),
+    ("unhandled page error", re.compile(r"Uncaught (?:\w*Error|SyntaxError|ReferenceError)|Unhandled (?:Runtime )?"
+                                        r"(?:Error|Rejection)|Application error: a client-side exception", re.I)),
+    ("error boundary", re.compile(r"Something went wrong\b.*(?:reload|try again)|Minified React error|"
+                                  r"The above error occurred in", re.I)),
+    ("page did not load", re.compile(r"ERR_CONNECTION_REFUSED|This site can.t be reached|Could not load the (?:agent )?pane|"
+                                     r"Failed to load the page", re.I)),
+)
+
+
+def load_failure_of(lines) -> tuple[str, str] | None:
+    """(marker name, the line) of the first LOAD_FAILURE_MARKERS hit in LINES, else None."""
+    for line in lines:
+        text = str(line)
+        for name, pattern in LOAD_FAILURE_MARKERS:
+            if pattern.search(text):
+                return name, " ".join(text.split())[:160]
+    return None
+
+
+def read_json(path: Path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def load_check(out: Path) -> tuple[list[str], list[str]]:
+    """(failures, unverified) of the look's shots in OUT, from what the run itself read: text.json (the worker's
+    OCR of each PNG and of the video's frames: {file: {text: [lines] | null}}), each shot's DOM snapshot
+    (OUT/<shot>.dom.json, the page's text) and the page console (page/console.jsonl, marker lines only, not every
+    error: a healthy page logs some). A failure names the shot and the marker. A shot nothing could read is
+    unverified, which does not fail the look: a look run by hand has no text reader, and a missing reader is not
+    evidence of a broken page. It is said in the record's note, so a reader sees it was not checked."""
+    texts = read_json(out / "text.json")
+    texts = texts if isinstance(texts, dict) else {}
+    failures, unverified = [], []
+    for shot in sorted([*(out / "after").glob("*.png"), *(out / "steps").glob("*.png"),
+                        *(out / "flows").glob("*.png")]):
+        name = f"{shot.parent.name}/{shot.name}"
+        read, hit = False, None
+        entry = texts.get(name)
+        if isinstance(entry, dict) and isinstance(entry.get("text"), list):
+            read, hit = True, load_failure_of(entry["text"])
+        dom = read_json(shot.with_suffix(".dom.json"))
+        if isinstance(dom, dict) and isinstance(dom.get("text"), str):
+            read = True
+            hit = hit or load_failure_of(dom["text"].splitlines() or [dom["text"]])
+        if hit:
+            failures.append(f"{name} shows a load failure ({hit[0]}): {hit[1]}")
+        elif not read:
+            unverified.append(name)
+    for name, entry in sorted(texts.items()):
+        if name.endswith(".mp4") and isinstance(entry, dict) and isinstance(entry.get("text"), list):
+            hit = load_failure_of(entry["text"])
+            if hit:
+                failures.append(f"{name} shows a load failure ({hit[0]}): {hit[1]}")
+    console = out / "page" / "console.jsonl"
+    try:
+        lines = [json.loads(l) for l in console.read_text().splitlines() if l.strip()]
+    except (OSError, ValueError):
+        lines = []
+    hit = load_failure_of(json.dumps(l.get("args") or l.get("text") or l.get("message") or l) for l in lines)
+    if hit:
+        failures.append(f"the page console logged a load failure ({hit[0]}): {hit[1]}")
+    return failures, unverified
+
+
+def chief_only(receipt: dict) -> str | None:
+    """Why the look's shots are the Chief intro screen and not the change's (scripts/ci/ui_shot_check.py), or None.
+    Only a look that knew the `cmux ui goto` routes (its receipt has `route`) is held to it: an older hot-verify never
+    tried to open the screen. Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other."
+    """
+    if not isinstance(receipt, dict) or "route" not in receipt:
+        return None
+    # Imported here: the gate, status and sweep jobs check out only this file and its helpers (pr-router.yml's
+    # sparse lists); `record` (hot-verify's publish job) has ui_shot_check, ui_routes and the routes table too.
+    import ui_shot_check  # noqa: PLC0415
+    try:
+        return ui_shot_check.problem(list((receipt.get("plan") or {}).get("changed") or []), receipt)
+    except ui_shot_check.ui_routes.RouteError:
+        return None
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -758,20 +932,37 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
             cap["verdict"] = "new"
         captures.append(cap)
     errors = list(receipt.get("errors") or [])
+    # Every error the look reported is a fleet fault: the look did not run, which is no verdict on the change.
+    labels = [infra_reason(str(e)) for e in errors if not INFRA_FOLLOWS.search(str(e))]
+    infra = labels[0] if labels and all(labels) else ""
     if not (out / "after" / "light.png").is_file():
         # Name the file and the layout the gate reads: a fail with no note sends the reader into the CI log.
         found = ", ".join(sorted(p.name for p in (out / "after").glob("*.png"))) or "none"
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
+    broken, unverified = load_check(out)
+    stuck = chief_only(receipt)
+    if stuck:
+        broken.append(stuck)
+    errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
-    runs = [{"name": "look", "result": "pass" if looked else "fail", "mode": ",".join(plan.get("layers") or []),
-             "seconds": (receipt.get("phases") or {}).get("total"),
-             **({"note": "; ".join(errors)[:300]} if errors else {})}]
+    infra = "" if looked or broken else infra
+    runs = [{"name": "look", "result": "pass" if looked else "error" if infra else "fail",
+             "mode": ",".join(plan.get("layers") or []), "seconds": (receipt.get("phases") or {}).get("total"),
+             **({"reason": INFRA_REASON + infra} if infra else {}),
+             **({"note": "; ".join(errors)[:300]} if errors else
+                {"note": f"unverified, no text read off: {', '.join(unverified)}"[:300]} if unverified else {})}]
     for step in receipt.get("steps") or []:
         if isinstance(step, dict) and step.get("name"):
             ok = step.get("ok", not step.get("error"))
-            runs.append({"name": f"step {step['name']}", "result": "pass" if ok else "fail",
-                         **({"note": str(step.get("error"))[:200]} if step.get("error") else {})})
+            why = str(step.get("error") or step.get("answer") or "")
+            # A shot screencapture refused (its answer holds the LookError) did not run; any other failure is a fail.
+            # Only a shot step's answer is hot-verify's own: an rpc, action or cmux step's is the app's, whatever
+            # words it quotes, so the step's recorded kind decides (hot-verify run_steps writes it).
+            fault = "" if ok or step.get("kind") != "shot" else infra_reason(why)
+            runs.append({"name": f"step {step['name']}", "result": "pass" if ok else "error" if fault else "fail",
+                         **({"reason": INFRA_REASON + fault} if fault else {}),
+                         **({"note": why[:200]} if why and not ok else {})})
     video = (out / "video.mp4").is_file()
     now = time.time() if now is None else now
     timing = {"proof_at": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -801,10 +992,23 @@ def summary(record: dict) -> str:
     v = record["visual"]
     rows = "\n".join(f"| `{c['name']}` | {c['verdict']} | {'' if c.get('diff_ratio') is None else c['diff_ratio']} |"
                      for c in record["captures"])
-    return (f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {record['verdict']}, "
-            f"{v['screens']} screens, {v['baselined']} diffed against NIGHTLY "
-            f"{(record.get('baseline') or {}).get('sha', '')[:12]}, {v['changed']} changed"
-            f"{', video' if v['video'] else ''}.\n\n| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}")
+    notes = "; ".join(str(r["note"]) for r in record["runs"] if r.get("note") and r.get("result") != "pass")
+    unverified = next((str(r["note"]) for r in record["runs"] if str(r.get("note", "")).startswith("unverified")), "")
+    if label := record_infra([record]):
+        # The fleet could not look: say so first, so no reader takes it for the change's failure.
+        head = f"did not run ({INFRA_REASON}{label}, not the change): {notes}; rerun `{LOOK_CMD.format(pr=record['pr'])}`"
+        counts = f"{v['screens']} screens taken"
+    elif record["verdict"] != "pass":
+        # A failing proof says why in its first line: the shots below are what was taken, not evidence the change works.
+        head = f"fail: {notes or 'a run failed'}"
+        counts = f"{v['screens']} screens taken, none to be read as the change"
+    else:
+        head = "pass"
+        counts = (f"{v['screens']} screens, {v['baselined']} diffed against NIGHTLY "
+                  f"{(record.get('baseline') or {}).get('sha', '')[:12]}, {v['changed']} changed")
+    return (f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {head}\n\n{counts}"
+            f"{', video' if v['video'] else ''}.{' (' + unverified + ')' if unverified else ''}\n\n"
+            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}")
 
 
 # --- GitHub ---------------------------------------------------------------------------------------------------------
@@ -826,11 +1030,16 @@ def post_status(state: str, description: str, repo: str, sha: str, tokens: list[
     # gh_http.request_through_rate_limit; this file is checked out alone and cannot import it): when every token in a
     # round was rate limited, wait the limit out (a minute a round, ten minutes in all) instead of leaving the
     # status pending, which a land then waits on for hours (cmux#60053's cmux/ios-fast).
+    # A token GitHub answers 401 (revoked or expired) is dead for the whole run: it is dropped, named by its slot in
+    # TOKENS (never its value) in a ::warning:: so the dead secret gets rotated, and never counted as rate limited.
+    # Tonight 2 of 3 tokens 401'd and the round never counted as "all limited", so the post gave up early.
+    names = [n for n in os.environ.get("TOKEN_NAMES", "").split()]
+    live = list(enumerate(tokens))
     limited_rounds = 0
     attempt = 0
-    while attempt < 3 + limited_rounds and limited_rounds < 10:
+    while live and attempt < 3 + limited_rounds and limited_rounds < 10:
         limited = 0
-        for token in tokens:
+        for slot, token in list(live):
             try:
                 api(f"repos/{repo}/statuses/{sha}", token, "POST", body)
                 return True
@@ -841,12 +1050,20 @@ def post_status(state: str, description: str, repo: str, sha: str, tokens: list[
                 except Exception:  # noqa: BLE001
                     pass
                 print(f"{STATUS_CONTEXT}: post refused (HTTP {e.code}){why}", file=sys.stderr)
+                if e.code == 401:
+                    live.remove((slot, token))
+                    name = names[slot] if slot < len(names) else f"TOKENS[{slot}]"
+                    print(f"::warning title=Dead GitHub token::{name} answered 401 (revoked or expired); "
+                          f"dropped for this run, rotate it", file=sys.stderr)
+                    continue
                 if e.code in (403, 429) and (e.headers.get("retry-after") or e.headers.get("x-ratelimit-remaining") == "0"
                                              or e.code == 429):
                     limited += 1
             except Exception as e:  # noqa: BLE001 - the next token, then the next round
                 print(f"{STATUS_CONTEXT}: post refused ({type(e).__name__}: {e})", file=sys.stderr)
-        if limited == len(tokens):
+        if not live:
+            break
+        if limited == len(live):
             limited_rounds += 1
             time.sleep(60)
         else:
@@ -899,11 +1116,55 @@ def show_both(path: str) -> list[str]:
     return out
 
 
+def infra_reason(text: str | None) -> str:
+    """The short name of the fleet fault TEXT (a look error or a could-not-run reason) reports, "" when none."""
+    text, answered = (text or "").strip(), False
+    for _ in range(4):
+        wrap = INFRA_WRAP.match(text)
+        if not wrap:
+            break
+        answered = answered or wrap.group().startswith('{"error": "')
+        text = text[wrap.end():]
+    # An app RPC answer holds a shot's LookError when screencapture refused; no controller outage ever reaches one,
+    # so there the controller's or cmux-ci's words are the app's own.
+    return next((name for name, pattern in INFRA_LOOK if pattern.match(text)
+                 and not (answered and name != "no screen capture")), "")
+
+
+def answer_record(comments: list[dict], suite: str, sha: str, bots=(), can_write=None) -> dict | None:
+    """proof_record.find, except that a look the fleet could not run (record_infra) answers only when nothing else
+    at SHA does: a newer infra record must not hide the suite's earlier product failure, nor its pass."""
+    answers = [c for c in comments if not record_infra([proof_record.parse(c.get("body") or "") or {}])]
+    return (proof_record.find(answers, suite, sha, bots, can_write)
+            or proof_record.find(comments, suite, sha, bots, can_write))
+
+
+def record_infra(records: list[dict]) -> str:
+    """The fleet fault (infra_reason's name) behind RECORDS when every run they hold that did not pass is a look
+    that did not run for it (result "error", reason "infra: ..."); "" when any is the change's own failure."""
+    unpassed = [x for r in records for x in r.get("runs") or [] if x.get("result") != "pass"]
+    if unpassed and all(x.get("result") == "error" and str(x.get("reason") or "").startswith(INFRA_REASON)
+                        for x in unpassed):
+        return str(unpassed[0]["reason"])[len(INFRA_REASON):]
+    return ""
+
+
+def look_infra(label: str, pr: str | int = "N") -> tuple[str, str]:
+    """The (pending, description) of a look the fleet could not run (LABEL: infra_reason's name)."""
+    return "pending", f"{LOOK_INFRA}{label}, not the change); {LOOK_CMD.format(pr=pr)}"[:140]
+
+
 def look_failed(reason: str, pr: str | int = "N", again: bool = False) -> tuple[str, str]:
-    """The (state, description) of a look that could not run: failure, with its reason and the next step."""
+    """The (state, description) of a look that could not run: failure, with its reason and the next step; a fleet
+    fault (infra_reason) is pending instead, since it says nothing about the change."""
+    if label := infra_reason(reason):
+        return look_infra(label, pr)
     why = " ".join((reason or "no reason given").split())
     then = "one more look is queued" if again else LOOK_CMD.format(pr=pr)
-    return "failure", f"{LOOK_FAILED}: {why}; {then}"[:140]
+    # A look that could not run is no verdict on the PR. With one more look started, that look answers: the status
+    # stays pending (the land waits, the stale sweep bounds it at 6 h); the second look's own result run, which
+    # starts no third, posts the failure. Without one, nothing is coming and the failure stands.
+    return ("pending" if again else "failure"), f"{LOOK_FAILED}: {why}; {then}"[:140]
 
 
 def look_failed_unless_declared(body: str | None, reason: str, pr: str | int = "N",
@@ -940,7 +1201,10 @@ def look_reason(env) -> str:
     if env.get("NO_RECEIPT") == "true":
         return "the look's pictures came without a receipt"
     if env.get("STAGE_OUTCOME") == "failure":
-        return "the look's pictures were not unpacked"
+        # Why the stage stopped, when it said (`hot-verify-ci.py`'s worker_stop: e.g. the fleet refused to build a
+        # head that does not compile, #78469 2026-12-09); the pictures were never made, so "not unpacked" misled.
+        stop = " ".join(env.get("STOP", "").split()).removeprefix("hot-verify-ci: ")
+        return stop[:400] if stop else "the look's pictures were not unpacked"
     return reason or "the look made no record"
 
 
@@ -983,6 +1247,46 @@ def stale_pending(prs: list[dict], now: dt.datetime, hours: float = STALE_HOURS)
     return out
 
 
+def refused_posts(prs: list[dict], now: dt.datetime, after_s: int = POST_RETRY_AFTER_S) -> list[dict]:
+    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a pending POST_REFUSED older than AFTER_S:
+    their look built a record GitHub refused to take, and rerunning the run that built it posts it."""
+    out = []
+    for pr in prs:
+        ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
+        ctx = ctx.get("context") or {}
+        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or \
+                not str(ctx.get("description") or "").startswith(POST_REFUSED):
+            continue
+        run = re.search(r"/actions/runs/(\d+)", ctx.get("targetUrl") or "")
+        at = dt.datetime.fromisoformat(ctx["createdAt"].replace("Z", "+00:00"))
+        if run and now - at > dt.timedelta(seconds=after_s):
+            out.append({"pr": pr["number"], "sha": pr["headRefOid"], "since": ctx["createdAt"], "run": run.group(1),
+                        "description": ctx.get("description") or ""})
+    return out
+
+
+POST_RERUNS_MAX = 3  # past this many reruns of one run the post is failure, saying so: a token is broken, not spent
+
+
+def rerun_run(repo: str, run: str, tokens: list[str]) -> str:
+    """Rerun every job of RUN (the result run that built a record it could not post) with the first token allowed;
+    "gave up" once RUN has run 1 + POST_RERUNS_MAX times."""
+    try:
+        attempt = int(proof_record.with_tokens(lambda t: api(f"repos/{repo}/actions/runs/{run}", t), tokens)
+                      .get("run_attempt") or 1)
+    except Exception as e:  # noqa: BLE001 - unread: the next sweep asks again
+        return f"run {run} unread ({type(e).__name__})"
+    if attempt > POST_RERUNS_MAX:
+        return f"gave up: run {run} refused its post on {attempt} attempts"
+    for token in tokens:
+        try:
+            api(f"repos/{repo}/actions/runs/{run}/rerun", token, "POST", {})
+            return f"reran run {run}"
+        except Exception as e:  # noqa: BLE001 - the next token
+            print(f"{STATUS_CONTEXT}: rerun of run {run} refused ({refusal(e)[0][:200]})", file=sys.stderr)
+    return f"run {run} not rerun"
+
+
 def answered_failures(prs: list[dict]) -> list[dict]:
     """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED): a record
     posted after it answers it, and only a gate rerun reads that record. 2026-11-28, cmux#63752: the sweep posted
@@ -1007,7 +1311,7 @@ SWEEP_QUERY = """query($owner: String!, $name: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes { number headRefOid
         commits(last: 1) { nodes { commit { status { context(name: "cmux/ui-proof") {
-          state description createdAt } } } } } }
+          state description createdAt targetUrl } } } } } }
     }
   }
 }"""
@@ -1043,8 +1347,10 @@ def record_at(repo: str, pr: int, sha: str, token: str, bots: list[str]) -> str:
     comments = proof_record.pr_comments(repo, pr, token)
     when = {c.get("html_url", ""): c.get("created_at") or "" for c in comments}
     can_write = proof_record.writer_check(repo, [token])
-    found = [proof_record.find(comments, suite, sha, bots, can_write) for suite in proof_record.SUITES]
-    return max((when.get(r.get("_comment", ""), "") for r in found if r), default="")
+    found = [answer_record(comments, suite, sha, bots, can_write) for suite in proof_record.SUITES]
+    # A look the fleet could not run answers nothing: rerunning the gate over it reposts the infra pending and
+    # restarts the sweep's 6 h clock, so the bound would never end.
+    return max((when.get(r.get("_comment", ""), "") for r in found if r and not record_infra([r])), default="")
 
 
 def rerun_gate_rest(repo: str, sha: str, tokens: list[str], after: str = "") -> str:
@@ -1077,7 +1383,7 @@ def rerun_gate_rest(repo: str, sha: str, tokens: list[str], after: str = "") -> 
 
 
 def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = None, post=None,
-          answered=None, rerun=None, rules_at: str = RULES_AT) -> list[dict]:
+          answered=None, rerun=None, rules_at: str = RULES_AT, rerun_post=None) -> list[dict]:
     """Every open PR whose cmux/ui-proof waits on a look: a trusted record posted after the pending re-runs the gate
     (the look answered, the gate never read it); else a pending past HOURS turns the look failure. A look failure
     with a trusted record posted after it re-runs the gate too (answered_failures).
@@ -1112,6 +1418,12 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
             state, desc = look_failed(f"no look result within {hours:g} h of the pending post", s["pr"])
             s["posted"] = post(state, desc, repo, s["sha"], tokens, os.environ.get("RUN_URL", ""))
             out.append(s)
+    for s in refused_posts(prs, now):
+        s["rerun"] = (rerun_post or (lambda run: rerun_run(repo, run, tokens)))(s["run"])
+        if s["rerun"].startswith("gave up"):
+            s["posted"] = post("failure", f"{s['rerun']}: {s['description'][len(POST_REFUSED) + 2:]}"[:140], repo,
+                               s["sha"], tokens, os.environ.get("RUN_URL", ""))
+        out.append(s)
     for s in answered_failures(prs):
         try:
             at = answered(s["pr"], s["sha"])
@@ -1254,12 +1566,15 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     files = changed_files()
     need = "app" if files is None else affects(files, read=show_both, modules=_modules_for(files))
     if not need:
+        regen = regenerated(files or [])
+        if regen and any(kind(p) for p in regen):
+            return "success", f"{REGENERATED}: {', '.join(regen)}"[:140]
         return verdict(need, "", {}, [], pr)
     pull = api(f"repos/{repo}/pulls/{pr}", token) or {}
     body, title = pull.get("body") or "", pull.get("title") or ""
     comments = proof_record.pr_comments(repo, pr, token)
     can_write = proof_record.writer_check(repo, proof_record.read_tokens() or [token])
-    records = {s: proof_record.find(comments, s, sha, bots, can_write) for s in suites_for(need)}
+    records = {s: answer_record(comments, s, sha, bots, can_write) for s in suites_for(need)}
     ui = new_ui(added_files(), read=show)
     state, desc = verdict(need, body, records, ui, pr, title=title)
     if state == "pending" and desc.startswith(NO_LOOK) and files:
@@ -1268,7 +1583,9 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
             c_state, c_desc = verdict(need, body, carried, ui, pr, title=title)
             if c_state == "success":
                 return c_state, c_desc.replace("at this head", CARRIED.format(sha=older[:12]), 1)[:140]
-    if state == "pending" and desc.startswith(NO_LOOK):
+    # An infra record's pending, like no record's, must not undo the stale sweep's failure at this head: a body edit
+    # would restart the sweep's 6 h clock on every rerun.
+    if state == "pending" and (desc.startswith(NO_LOOK) or desc.startswith(LOOK_INFRA)):
         try:
             kept = kept_look_failure(current_status(repo, sha, token))
         except Exception:  # noqa: BLE001 - an unread status keeps the pending; the sweep still bounds it
@@ -1277,29 +1594,55 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     return state, desc
 
 
-POST_REFUSED = "record built, post refused"
+def refusal(e: Exception) -> tuple[str, int | None]:
+    """A post's refusal: (its own words, the epoch its rate limit resets at, or None when it is no rate limit)."""
+    why = f"{type(e).__name__}: {e}"
+    reset = None
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            why += " " + e.read().decode("utf-8", "replace")[:200]
+        except Exception:  # noqa: BLE001
+            pass
+        h = e.headers or {}
+        if e.code in (403, 429) and (h.get("x-ratelimit-remaining") == "0" or h.get("retry-after") or e.code == 429
+                                     or "rate limit" in why.lower()):
+            try:
+                reset = int(h.get("x-ratelimit-reset") or 0) or int(time.time()) + int(h.get("retry-after") or 60)
+            except ValueError:
+                reset = int(time.time()) + 60
+    return why, reset
 
 
-def post_record(repo: str, pr: int, body: str, tokens: list[str]) -> tuple[bool, str]:
-    """Comment BODY on PR with each token in turn: (posted, the last refusal's own words). The gate trusts only a
-    record from a repository writer or a listed bot App (proof_record.DEFAULT_BOTS), so the tokens are those Apps'.
+def post_record(repo: str, pr: int, body: str, tokens: list[str], sleep=time.sleep,
+                now=time.time) -> tuple[bool, str, int | None]:
+    """Comment BODY on PR with each token in turn: (posted, why it was not, the earliest rate-limit reset seen). The
+    gate trusts only a record from a repository writer or a listed bot App (proof_record.DEFAULT_BOTS), so the tokens
+    are those Apps'. A rate limit is the reason named over a token that cannot comment at all (it says when a post
+    can pass); a reset within POST_WAIT_MAX_S is waited out and the limited tokens asked once more.
     2026-11-28, cmux#62400: the CI pool's one token (pull_requests: read) was refused ("Resource not accessible by
     integration") with nothing after it, the step's continue-on-error read it as success, and cmux/ui-proof sat
     pending on a look that had run."""
-    why = "no token"
+    why, limited_why, reset, limited = "no token", "", None, []
     for token in tokens:
         try:
             api(f"repos/{repo}/issues/{pr}/comments", token, "POST", {"body": body})
-            return True, ""
+            return True, "", None
         except Exception as e:  # noqa: BLE001 - the next token
-            why = f"{type(e).__name__}: {e}"
-            if isinstance(e, urllib.error.HTTPError):
-                try:
-                    why += " " + e.read().decode("utf-8", "replace")[:200]
-                except Exception:  # noqa: BLE001
-                    pass
+            why, at = refusal(e)
             print(f"{STATUS_CONTEXT}: record post refused ({why})", file=sys.stderr)
-    return False, why
+            if at is not None:
+                limited.append(token)
+                limited_why = limited_why or why
+                reset = at if reset is None else min(reset, at)
+    if reset is not None and 0 <= reset - now() <= POST_WAIT_MAX_S:
+        sleep(max(0, reset - now()) + 2)
+        for token in limited:
+            try:
+                api(f"repos/{repo}/issues/{pr}/comments", token, "POST", {"body": body})
+                return True, "", None
+            except Exception as e:  # noqa: BLE001
+                print(f"{STATUS_CONTEXT}: record post refused after the reset ({refusal(e)[0]})", file=sys.stderr)
+    return False, limited_why or why, reset
 
 
 def rerun_gate(repo: str, sha: str) -> str:
@@ -1451,16 +1794,29 @@ def main(argv: list[str] | None = None) -> int:
         body = pr_body(os.environ.get("REPO", ""), args.pr, tokens)
         state, desc = look_failed_unless_declared(body, args.reason, args.pr, args.again)
         repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
+        read = False
         for token in tokens:
             try:
                 current = current_status(repo, sha, token)
             except Exception:  # noqa: BLE001 - an unread status posts the failure: the bound stays
                 continue
+            read = True
             if settled_success(current):
                 print(f"{STATUS_CONTEXT}: already success at {sha[:12]} ({current.get('description')}); "
                       f"the look's failure ({desc}) is not posted")
                 return 0
+            # A fleet fault's pending must not undo a failure already posted at this head: the sweep's bound, or a
+            # product failure an earlier look's record posted. A look that did not run answers neither.
+            if desc.startswith(LOOK_INFRA) and current and current.get("state") == "failure":
+                print(f"{STATUS_CONTEXT}: keeps failure at {sha[:12]} ({current.get('description')}); "
+                      "the infra pending is not posted")
+                return 0
             break
+        if desc.startswith(LOOK_INFRA) and not read:
+            # Unlike a real look failure, the infra pending is never needed to bound anything: unread, the status
+            # at this head stays whatever the gate posted.
+            print(f"{STATUS_CONTEXT}: no status read at {sha[:12]}; the infra pending ({desc}) is not posted")
+            return 0
         ok = post_status(state, desc, os.environ.get("REPO", ""), os.environ.get("SHA", ""), tokens,
                          os.environ.get("RUN_URL", ""))
         print(f"{STATUS_CONTEXT}: {state}: {desc}" + ("" if ok else " (NOT posted)"))
@@ -1487,9 +1843,12 @@ def main(argv: list[str] | None = None) -> int:
             print("error\tUI proof not read: REPO, PR, SHA and GH_TOKEN are needed")
             return 0
         try:
-            state, desc = proof_record.with_tokens(lambda token: gate_now(repo, pr, sha, token, bots), tokens)
-        except Exception as e:  # noqa: BLE001 - unread is an error state, never a pass
-            state, desc = "error", f"UI proof not read ({proof_record.read_error(e)}): see job log"
+            state, desc = gate_read.read(
+                lambda: proof_record.with_tokens(lambda token: gate_now(repo, pr, sha, token, bots), tokens),
+                what="the UI proof", describe=gate_read.kind)
+        except gate_read.Unread as e:  # unknown: pending, never a pass and never a red (gate_read.py)
+            print(proof_record.unread_line("UI proof", e))
+            return 0
         print(f"{state}\t{desc}")
         return 0
     if args.cmd == "record":
@@ -1509,28 +1868,39 @@ def main(argv: list[str] | None = None) -> int:
                       file=sys.stderr)
                 return 5
             print(rerun_gate(args.repo, args.head), file=sys.stderr)
+        if label := record_infra([record]):
+            # No verdict on the change: the look did not run. The record says so and the gate stays pending.
+            print(f"ui proof: the look did not run ({INFRA_REASON}{label}), not the change; rerun "
+                  f"`{LOOK_CMD.format(pr=args.pr)}`", file=sys.stderr)
+            return 0
         return 0 if record["verdict"] == "pass" else 1
     if args.cmd == "post-record":
         repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
         posters = [t for t in os.environ.get("POST_TOKENS", "").split() if t]
-        ok, why = post_record(repo, args.pr, Path(args.file).read_text(), posters)
+        ok, why, reset = post_record(repo, args.pr, Path(args.file).read_text(), posters)
         if ok:
             print(rerun_gate(repo, sha))
             return 0
-        desc = f"{POST_REFUSED}: {why}"
-        print(f"::error title=cmux/ui-proof::{desc[:400]}")
+        retry = max(reset or 0, int(time.time()) + POST_RETRY_AFTER_S)
+        then = dt.datetime.fromtimestamp(retry, dt.timezone.utc).strftime("%H:%MZ")
+        why = re.sub(r"\s+", " ", why)
+        said = re.search(r'"message"\s*:\s*"([^"]+)"', why)  # GitHub's own words, without the request id
+        short = re.sub(r"\. If you reach out.*", "", said.group(1)) if said else why
+        desc = f"{POST_REFUSED}: {short[:70]}; the sweep reposts after {then}"
+        # A warning, not an error: the proof was built; a refused comment is GitHub's, and the sweep answers it.
+        print(f"::warning title=cmux/ui-proof::{POST_REFUSED}: {why[:400]}")
         tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
         for token in tokens:
             try:
                 if settled_success(current_status(repo, sha, token)):
-                    print(f"{STATUS_CONTEXT}: already success at {sha[:12]}; the refused post is not posted as failure")
-                    return 1
-            except Exception:  # noqa: BLE001 - unread: post the failure, a later record overturns it
+                    print(f"{STATUS_CONTEXT}: already success at {sha[:12]}; the refused post changes nothing")
+                    return 0
+            except Exception:  # noqa: BLE001 - unread: post the pending, the sweep or a later record answers it
                 continue
             break
-        posted = post_status("failure", desc, repo, sha, tokens, os.environ.get("RUN_URL", ""))
-        print(f"{STATUS_CONTEXT}: failure: {desc}" + ("" if posted else " (NOT posted)"))
-        return 1
+        posted = post_status("pending", desc, repo, sha, tokens, os.environ.get("RUN_URL", ""))
+        print(f"{STATUS_CONTEXT}: pending: {desc}" + ("" if posted else " (NOT posted)"))
+        return 0
     if args.cmd == "report":
         got = report(os.environ.get("REPO", "manaflow-ai/cmux"), os.environ.get("GH_TOKEN", ""), args.days)
         if args.json:

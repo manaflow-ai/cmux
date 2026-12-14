@@ -1,0 +1,141 @@
+import AppKit
+@testable import CmuxNextApp
+@testable import CmuxNextDaemon
+import CmuxNextCompat
+import CmuxNextDesignTokens
+import CmuxNextHibernation
+import Foundation
+import Testing
+
+/// Workspace warm-up (plans/cmux-next/workspace-prewarm-DESIGN.md), on a real window of a large session: a rest on a
+/// sidebar row builds that workspace's view off screen so the click swaps it in (kind `prewarmed`, not `cold`); the
+/// premounted views stay within the memory budget, a pressure warning lets them go, and a pointer that only sweeps
+/// across the rows builds nothing.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+struct WorkspacePrewarmTests {
+    private static let roomy = WorkspacePrewarmBudget(mounts: 2, contents: 4, neighborRadius: 1, attaches: 6)
+
+    private static func id(_ number: Int, in store: DaemonStore) throws -> String {
+        let key = WorkspaceKey(rawValue: LargeSessionWindowFixture.key(number))
+        return try #require(store.workspaces.first { $0.key == key }, "fixture: no workspace \(number)").id
+    }
+
+    /// Waits for the warm-up's idle frame steps (test only: the app never waits on them).
+    private static func until(_ what: String, seconds: Double = 5, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !condition(), ContinuousClock.now < deadline {
+            await LargeSessionWindowFixture.drainMain()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(condition(), "\(what) never happened")
+    }
+
+    @Test func aRestOnARowMountsItsViewAndTheClickSwapsItIn() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { store, controller in
+            controller.prewarm.budgetOverride = Self.roomy
+            let target = try Self.id(3, in: store)
+            try #require(controller.state.workspaceID != target && controller.parked[target] == nil, "fixture: the target is shown or parked already")
+
+            controller.prewarm.intent(target, cause: "row")
+            try await Self.until("the rested row's view is premounted") { controller.prewarm.views[target] != nil }
+            let warmed = try #require(controller.prewarm.views[target])
+            #expect(warmed.isParked, "a premounted view draws before its show")
+            #expect(warmed.contentView.superview != nil, "the premounted view is not in the window, so the show would still mount it")
+
+            controller.services.windows.show(workspaceID: target, in: controller.state, from: .thisWindow)
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.content === warmed, "the show built a new view instead of taking the premounted one")
+            #expect(controller.prewarm.views.isEmpty, "the shown view is still counted as a warm-up")
+            #expect(controller.prewarm.shownPrewarmed.last == target)
+        }
+    }
+
+    @Test func premountedViewsStayWithinTheBudgetAndGoUnderPressure() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { store, controller in
+            controller.prewarm.budgetOverride = Self.roomy
+            let rows = try [3, 4, 5].map { try Self.id($0, in: store) }
+            for row in rows {
+                controller.prewarm.intent(row, cause: "row")
+                try await Self.until("row \(row) is premounted") { controller.prewarm.views[row] != nil }
+            }
+            #expect(Set(controller.prewarm.views.keys) == Set(rows.suffix(2)), "past the budget of 2 the oldest warm-up must go: \(controller.prewarm.views.keys.sorted())")
+
+            controller.prewarm.pressureDidChange(.warning)
+            #expect(controller.prewarm.views.isEmpty, "a pressure warning left \(controller.prewarm.views.count) premounted views")
+
+            controller.prewarm.budgetOverride = WorkspacePrewarmBudget(pressure: .warning, lowPower: false, physicalBytes: 64 << 30)
+            controller.prewarm.intent(rows[0], cause: "row")
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.prewarm.views.isEmpty, "under a pressure warning a rest premounted a view")
+
+            controller.prewarm.budgetOverride = WorkspacePrewarmBudget(pressure: .critical, lowPower: false, physicalBytes: 64 << 30)
+            #expect(controller.prewarm.budget == .none, "critical pressure still warms")
+        }
+    }
+
+    /// The warm-up's budget follows the app's level (`MemoryPressureEvents`, a source the test drives), read when a rest
+    /// asks for it: the kernel's warning never reached the app as an event, yet the budget is the warning one and a rest
+    /// mounts nothing; the level back at normal (again no event) gives the full budget, and the next rest mounts its view.
+    @Test func theBudgetAsksTheAppsLevel() async throws {
+        _ = NSApplication.shared
+        let source = ManualMemoryPressureSource()
+        source.level = .warning
+        let services = AppServices(environment: AppEnvironment.current([:]), memoryPressureSource: source)
+        try await LargeSessionWindowFixture.withController(.large, services: services) { store, controller in
+            let budget = { (level: MemoryPressureLevel) in // with the host's own footprint and heat brakes, as the app reads it
+                WorkspacePrewarmBudget.live(pressure: level, lowPower: LowPowerMode.system.isEnabled)
+            }
+            #expect(controller.prewarm.budget == budget(.warning), "the budget did not read the warning: \(controller.prewarm.budget)")
+            let target = try Self.id(3, in: store)
+            controller.prewarm.intent(target, cause: "row")
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.prewarm.views.isEmpty, "under a warning a rest premounted a view")
+
+            source.level = .normal
+            #expect(controller.prewarm.budget == budget(.normal), "the budget did not read normal again: \(controller.prewarm.budget)")
+            guard controller.prewarm.budget.mounts > 0 else { return } // a hot or full host brakes premounts (``WorkspacePrewarmBudget/limited``)
+            controller.prewarm.intent(target, cause: "row")
+            try await Self.until("the rested row's view is premounted at normal") { controller.prewarm.views[target] != nil }
+        }
+    }
+
+    @Test func aSweepAcrossTheRowsMountsNothing() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { store, controller in
+            controller.prewarm.budgetOverride = Self.roomy
+            for number in 2...12 { controller.prewarm.noteRow(try Self.id(number, in: store)) } // one turn: far under the dwell
+            controller.prewarm.noteRow(nil)
+            try await Task.sleep(for: HoverWakeIntent.dwell * 3)
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.prewarm.views.isEmpty, "a sweep premounted \(controller.prewarm.views.keys.sorted())")
+            #expect(controller.prewarm.counts["row"] == nil, "a sweep started an intent: \(controller.prewarm.counts)") // the shown workspace's own rest may count "step"
+        }
+    }
+
+    @Test func theShownWorkspaceIsNeverWarmed() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { _, controller in
+            controller.prewarm.budgetOverride = Self.roomy
+            let shown = try #require(controller.state.workspaceID)
+            controller.prewarm.intent(shown, cause: "row")
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.prewarm.views.isEmpty && controller.prewarm.counts["row"] == nil)
+        }
+    }
+
+    @Test func neighborsAreTheNearestRowsAfterThenBefore() {
+        let order = ["a", "b", "c", "d", "e"]
+        #expect(WorkspacePrewarmBudget.neighbors(of: "c", in: order, radius: 1) == ["d", "b"])
+        #expect(WorkspacePrewarmBudget.neighbors(of: "a", in: order, radius: 2) == ["b", "c"])
+        #expect(WorkspacePrewarmBudget.neighbors(of: "z", in: order, radius: 1).isEmpty)
+        #expect(WorkspacePrewarmBudget(pressure: .normal, lowPower: true, physicalBytes: 64 << 30).neighborRadius == 0)
+        #expect(WorkspacePrewarmBudget(pressure: .normal, lowPower: false, physicalBytes: 8 << 30).mounts == 1)
+    }
+
+    @Test func theRowAheadIsOneFurtherTheWayAStepCame() {
+        let order = ["a", "b", "c", "d", "e"]
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: "b", in: order) == "d", "a step down heads on down")
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: "d", in: order) == "b", "a step up heads on up")
+        #expect(WorkspacePrewarmBudget.ahead(of: "e", from: "d", in: order) == nil, "past the list's end")
+        #expect(WorkspacePrewarmBudget.ahead(of: "d", from: "a", in: order) == nil, "a jump has no direction")
+        #expect(WorkspacePrewarmBudget.ahead(of: "c", from: nil, in: order) == nil)
+    }
+}

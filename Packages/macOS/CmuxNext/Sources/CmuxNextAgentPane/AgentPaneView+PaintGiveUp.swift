@@ -19,7 +19,7 @@ extension AgentPaneView {
                 loadingLogger.error("agent pane page did not report its first paint in sight and its document drew nothing; keeps its loading state session=\(self.model.sessionId ?? "none", privacy: .public)")
                 // Checked again once the document draws or the page answers, not on a timer until then.
                 guard let page else { armPaintGiveUp(); return }
-                loadingView.rearmWhenDocumentPaints(page, answered: { [weak self] fire in self?.model.onHandshake = { [weak self] in self?.model.onHandshake = nil; fire() } }) { [weak self] in self?.armPaintGiveUp() }
+                loadingView.rearmWhenDocumentPaints(page, answered: { [weak self] fire in self?.model.whenHandshaked { fire() } }) { [weak self] in self?.armPaintGiveUp() }
                 return
             }
             loadingLogger.error("agent pane page did not report its first paint in sight; showing it")

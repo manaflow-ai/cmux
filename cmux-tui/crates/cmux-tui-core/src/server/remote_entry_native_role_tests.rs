@@ -1,7 +1,9 @@
 //! Native ownership is authenticated per connection, never supplied by a frame.
 use super::*;
 use crate::server::AgentStartHost;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::Refusal;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use cmux_link::stamp::{LinkPeer, StampCheck};
 use cmux_link::token::VmKind;
 

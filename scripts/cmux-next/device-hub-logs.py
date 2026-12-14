@@ -135,6 +135,32 @@ def request_table(events):
     return sum(len(v) for v in groups.values()), lines
 
 
+SOCKET_OPEN = re.compile(r"^device-hub: socket open (?:(\d{3})|(failed)) in (\d{1,7}) ms$")
+SOCKET_ACCEPTED = re.compile(r"^device-hub: socket accepted in (\d{1,7}) ms \((\d{1,6}) sockets\)$")
+
+
+def socket_table(events):
+    """The hub's own socket-open lines (src/index.ts, src/userDo.ts): how many opens reached it and how long each took.
+
+    Invocation logs are off, so these lines are the only trace of an open. An app that timed out (15 s) with no
+    line in its window never reached the hub; a line near 15000 ms means the hub was slow."""
+    opens = collections.defaultdict(list)
+    accepted, sockets = [], []
+    for e in events:
+        for m in messages(e):
+            if o := SOCKET_OPEN.match(m):
+                opens[o.group(1) or "failed"].append(int(o.group(3)))
+            elif a := SOCKET_ACCEPTED.match(m):
+                accepted.append(int(a.group(1)))
+                sockets.append(int(a.group(2)))
+    lines = ["| line | answer | n | ms p50 / p95 / max | sockets p50 / max |", "|---|---|---|---|---|"]
+    for status, ms in sorted(opens.items()):
+        lines.append(f"| socket open (Worker) | {status} | {len(ms)} | {pct(ms, 0.5)} / {pct(ms, 0.95)} / {max(ms)} | - |")
+    if accepted:
+        lines.append(f"| socket accepted (User DO) | 101 | {len(accepted)} | {pct(accepted, 0.5)} / {pct(accepted, 0.95)} / {max(accepted)} | {pct(sockets, 0.5)} / {max(sockets)} |")
+    return lines
+
+
 KEY = re.compile(r"^[$A-Za-z_][A-Za-z0-9_]{0,40}$")
 KIND = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,40}$")
 
@@ -236,6 +262,10 @@ def main(argv=None):
     print(f"Requests by route ({n} events with a request; a console line counts too; ids shown as :id):")
     print()
     print("\n".join(table))
+    print()
+    print("Socket opens (the hub's own timing lines; none in a window where an app timed out = it never reached the hub):")
+    print()
+    print("\n".join(socket_table(events)))
     print()
     print("Event shapes (field names only; a '-' column above means its field is missing here):")
     print()

@@ -27,8 +27,10 @@ import Testing
         #expect(inbox.recent.map(\.id) == ["old", "mid", "new"])
         #expect(inbox.isMacOrder)
         #expect(inbox.macOrder(of: inbox.recent[1]).map(\.id) == ["old", "mid", "new"])
-        // Pinned tiles are ordered on the Mac only (a layout move): no Move Up / Down.
-        #expect(inbox.macOrder(of: inbox.pinned[0]).isEmpty)
+        // Pinned tiles move among themselves, in the Mac's Pinned order (T45: a phone orders them too).
+        #expect(inbox.macOrder(of: inbox.pinned[0]).map(\.id) == ["p1", "p2"])
+        #expect(inbox.moves(of: inbox.pinned[0]) == (false, true))
+        #expect(inbox.moves(of: inbox.pinned[1]) == (true, false))
         #expect(inbox.macSidebar("m").map(\.id) == ["p1", "p2", "old", "mid", "new", "asks"])
     }
 

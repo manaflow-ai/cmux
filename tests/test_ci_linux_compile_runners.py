@@ -1,7 +1,7 @@
 """Linux jobs that compile run on the Blacksmith size .github/runners.json linux_sizes measured for them.
 
 Leo, 2026-11-01, on 1,531 jobs queued on 32 vCPU: "ok. we clearly are not able to use them. so we should have
-resized a long-ass time ago." Blacksmith caps concurrency in vCPUs, so each job below now takes the smallest
+resized a long time ago." Blacksmith caps concurrency in vCPUs, so each job below now takes the smallest
 size its measurement fits (tests/test_ci_blacksmith_linux_sizes.py), and fails over to another small size.
 Jobs whose entry is `pending` keep the 32 or 16 vCPU size listed here until their open pull request lands.
 
@@ -40,6 +40,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -149,6 +150,15 @@ OTHER = {
 # directly; a fork pull request keeps its Blacksmith size.
 CMUX_LINUX = {("cmux-next-fast-gates.yml", "fast-gates", "runs-on")}
 CMUX_LINUX_TAIL = "|| 'cmux-linux' }}"
+CMUX_LINUX_TAILS = (
+    CMUX_LINUX_TAIL,
+    """|| fromJSON('["cmux-linux","cmux-has-netem"]') }}""",
+    """|| fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""",
+    # A Docker-only job asks for a one-job VM by cmux-has-docker; netem stays for jobs that shape links.
+    """|| fromJSON('["cmux-linux","cmux-has-docker"]') }}""",
+    # backend.yml's Docker test job when no owned runner carries a Docker label (2026-12-08): Namespace.
+    """|| 'nscloud-ubuntu-24.04-amd64-8x32' }}""",
+)
 
 # `vars.LINUX_RUNNER` exactly; `vars.LINUX_RUNNER_DARWIN_CROSS` is its own knob.
 SHARED_VARIABLE = re.compile(r"vars\.LINUX_RUNNER(?!\w)")
@@ -300,7 +310,7 @@ def selector(job: dict, where: str) -> str:
 CMUX_LINUX |= {
     (workflow, job_id, where)
     for workflow, job_id, where, _label in EXPECTED
-    if selector(load(workflow)["jobs"][job_id], where).endswith(CMUX_LINUX_TAIL)
+    if selector(load(workflow)["jobs"][job_id], where).endswith(CMUX_LINUX_TAILS)
 }
 
 # A route frozen to one literal label (cmux#54437) reads no variable; it keeps its fork branch and names its label.
@@ -325,7 +335,7 @@ class LinuxCompileRunners(unittest.TestCase):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
                 if (workflow, job_id, where) in CMUX_LINUX:
-                    self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
+                    self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     self.assertEqual(SHARED_VARIABLE.findall(value), [], value)
                     self.assertNotIn("inputs.runner", value)
                     continue
@@ -349,7 +359,7 @@ class LinuxCompileRunners(unittest.TestCase):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
                 if (workflow, job_id, where) in CMUX_LINUX:
-                    self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
+                    self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     self.assertNotIn("RUNNER_POOLS", value)
                     continue
                 self.assertEqual(value.count(trusted_fallback(label, OTHER.get((workflow, job_id)), lambda size: route_ref(size, workflow, job_id))), 1, f"{workflow}:{job_id} {where}: {value}")
@@ -367,7 +377,7 @@ class LinuxCompileRunners(unittest.TestCase):
                 if (workflow, job_id, where) in FROZEN_LITERAL:
                     continue
                 if (workflow, job_id, where) in CMUX_LINUX:
-                    self.assertTrue(value.endswith(CMUX_LINUX_TAIL), value)
+                    self.assertTrue(value.endswith(CMUX_LINUX_TAILS), value)
                     prefix = PREFIX.get((workflow, job_id, where), (None, ""))[0]
                     if prefix is not None:
                         self.assertTrue(value.startswith("${{ " + prefix), value)

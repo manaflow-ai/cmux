@@ -34,8 +34,9 @@ class NewTabCopy:
         self.ctx = SimpleNamespace(token="tok", ext=lambda argv, timeout=30: {"exit": 0}, rpc=self.rpc)
 
     def rpc(self, method, params, timeout=10):
-        if params.get("action") == "workspace.newAtBottom":
-            self.tabs += 1
+        if method != "action.run" or params.get("action") != "newTab.page":
+            raise AssertionError(f"expected a New Tab page action, got {method} {params}")
+        self.tabs += 1
         return {"ran": True}
 
     def install(self, ctx, manifest, files):

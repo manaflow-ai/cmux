@@ -127,6 +127,18 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
+static BUILD: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// The commit `version` prints. The binary that runs [`run`] installs it first: the standalone
+/// release from `CMUX_BUILD_SHA`, the cmux build that carries the host as an argv[0] entry from its
+/// own stamp. This library never reads a per-commit value itself, so a new stamp recompiles the
+/// binaries only, not this crate and cmux-tui above it. A second call keeps the first value.
+pub fn install_build(commit: Option<&'static str>) {
+    if let Some(commit) = commit {
+        let _ = BUILD.set(commit);
+    }
+}
+
 pub fn run(args: Vec<String>) -> i32 {
     let Some((command, rest)) = args.split_first() else {
         eprintln!("usage: cmux-browser-host serve|eval|list|close|guide");
@@ -145,11 +157,8 @@ pub fn run(args: Vec<String>) -> i32 {
             println!(
                 "cmux-browser-host {} ({})",
                 env!("CARGO_PKG_VERSION"),
-                // The standalone release sets CMUX_BUILD_SHA; the cmux build that
-                // carries the host as an argv[0] entry sets CMUX_TUI_BUILD_COMMIT.
-                option_env!("CMUX_BUILD_SHA")
-                    .or(option_env!("CMUX_TUI_BUILD_COMMIT"))
-                    .unwrap_or("unknown")
+                // Installed by the binary (install_build).
+                BUILD.get().copied().unwrap_or("unknown")
             );
             0
         }
@@ -379,6 +388,13 @@ fn connect(options: &Options) -> Result<UnixStream, String> {
     if let Ok(stream) = UnixStream::connect(&options.socket) {
         return Ok(stream);
     }
+    if let Some(gone) = gone_link(&options.socket) {
+        return Err(format!(
+            "the cmux app that {} points at is gone (quit or relaunching); retry once it is back. \
+             Never switch the person's window to reach a cmux tab.",
+            gone.display()
+        ));
+    }
     if daemon_owns(&options.socket) {
         return wait_for(&options.socket).map_err(|()| {
             format!(
@@ -407,12 +423,39 @@ fn connect(options: &Options) -> Result<UnixStream, String> {
         .map_err(|()| format!("the browser host did not start on {}", options.socket.display()))
 }
 
-/// The daemon's terminals name its host socket in `CMUX_BROWSER_HOST_SOCKET`
-/// next to `CMUX_TUI_SOCKET`.
+/// A socket a cmux daemon owns: its terminals name it (`CMUX_BROWSER_HOST_SOCKET`
+/// next to `CMUX_TUI_SOCKET`), or it is the host of the daemon this client
+/// names (a Chief's agents: `CMUX_TUI_SOCKET` is a link to the app's daemon).
+/// A host started here on it would take it from the daemon's host, which
+/// the app's provider dials; before, such an agent started a host of its own
+/// with no app on another path, and every `cef` session failed (2026-12-04).
 fn daemon_owns(socket: &std::path::Path) -> bool {
-    let named = std::env::var_os("CMUX_BROWSER_HOST_SOCKET").filter(|p| !p.is_empty());
-    let in_daemon = std::env::var_os("CMUX_TUI_SOCKET").is_some_and(|p| !p.is_empty());
-    in_daemon && named.is_some_and(|named| std::path::Path::new(&named) == socket)
+    use cmux_tui_platform::browser_host_socket::{Source, resolve_current};
+    let in_daemon = ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|p| !p.is_empty()));
+    match resolve_current() {
+        (resolved, Source::Daemon(_)) => resolved == socket,
+        (resolved, Source::Named) => in_daemon && resolved == socket,
+        (_, Source::Default) => false,
+    }
+}
+
+/// The daemon link (a Chief's `state/app-daemon.sock`) whose host is
+/// `socket`, when the link dangles: its app quit or is relaunching, so no
+/// host will answer there until the app is back.
+fn gone_link(socket: &std::path::Path) -> Option<PathBuf> {
+    use cmux_tui_platform::browser_host_socket::{Source, daemon_target, resolve_current};
+    match resolve_current() {
+        (resolved, Source::Daemon(daemon))
+            if resolved == socket
+                && std::fs::symlink_metadata(&daemon).is_ok_and(|m| m.file_type().is_symlink())
+                && !daemon_target(&daemon).exists() =>
+        {
+            Some(daemon)
+        }
+        _ => None,
+    }
 }
 
 /// Connects within 10 seconds (a host that is starting).

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::super::{LinkVerifier, serve_remote_entry};
 use super::*;
 use crate::fs_ops::{FS_CAPABILITY, FS_COMMANDS, FS_SYMLINK_COMMANDS, FsService, Roots};
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 pub(super) fn test_mux() -> Arc<Mux> {
     let mux = Mux::new_for_test("fs-wire", crate::SurfaceOptions::default());

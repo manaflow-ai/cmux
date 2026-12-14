@@ -87,7 +87,7 @@ def git(repo: Path, *args: str, binary: bool = False) -> str | bytes:
     return out.stdout if binary else out.stdout.decode("utf-8", "replace")
 
 
-def test_path(path: str) -> str:
+def web_test_path(path: str) -> str:
     """The test as a repository path under web/."""
     path = path.replace("\\", "/")
     while path.startswith("./"):
@@ -601,7 +601,7 @@ def verdicts(changed: Iterable[str], edges: Mapping[str, list[str]], sizes: Mapp
 def check(repo: Path, test: str, base: str | None, head: str, *, changed: list[str] | None = None,
           coverage: bool = False, allow_unsandboxed: bool = False) -> dict:
     """The import-graph report for one test against base...head (or an explicit changed list)."""
-    test = test_path(test)
+    test = web_test_path(test)
     if changed is None:
         if not base:
             raise SystemExit("give --base or --changed")

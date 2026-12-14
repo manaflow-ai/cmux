@@ -98,7 +98,15 @@ extension FeedWebEngineBoundTests {
     /// Feed moves again. No frame the Feed moves in re-lays a row out for its new height (the reader's place moves
     /// under them, and that frame pays the table's relayout: 17 to 26 ms for five rows on this simulator), and no
     /// moving frame's main thread works past the frame's budget.
-    @Test func aRowThatScrollsInAndMeasuresCostsTheMovingFeedNoFrame() async throws {
+    ///
+    /// It reads the main thread's CPU time, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`: each
+    /// simulator run of the kit runs it after the rest, alone, through scripts/ci/ios_kit_measured_alone.py). Every
+    /// `@MainActor` suite shares the main thread, so beside the other Feed suites their work landed in the measured
+    /// frames: moving-frame CPU p50 7.90 ms, p99 32.8 ms and 12 frames past the budget, against 0.85, 4.69 and none
+    /// alone on the same Mac (T43; T38's runs 463928b7 and 9af6fa01).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "reads the main thread's CPU time: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aRowThatScrollsInAndMeasuresCostsTheMovingFeedNoFrame() async throws {
         // Bodies the renderer has not measured (no earlier test's height).
         await Self.withRig(rows: 90, "scroll-in", salt: " (\(UUID().uuidString.prefix(8)))") { rig in
             let table = rig.table

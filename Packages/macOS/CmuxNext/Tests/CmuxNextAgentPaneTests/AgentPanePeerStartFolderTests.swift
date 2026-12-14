@@ -29,10 +29,17 @@ struct AgentPanePeerStartFolderTests {
         ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any])?["params"] as? [String: Any]
     }
 
-    static func trust(id: Int = 9, cwd: Any, peer: String? = "devbox", level: String? = nil) throws -> String {
+    static func trust(
+        id: Int = 9,
+        cwd: Any,
+        peer: String? = "devbox",
+        level: String? = nil,
+        sessionId: String? = nil
+    ) throws -> String {
         var params: [String: Any] = ["cwd": cwd]
         if let peer { params["peer"] = peer }
         if let level { params["level"] = level }
+        if let sessionId { params["sessionId"] = sessionId }
         let method = level == nil ? "acp.trust.get" : "acp.trust.set"
         let frame: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
         return String(decoding: try JSONSerialization.data(withJSONObject: frame, options: [.withoutEscapingSlashes]), as: UTF8.self)
@@ -149,8 +156,8 @@ struct AgentPanePeerStartFolderTests {
         #expect(Self.params(local.text)?["cwd"] as? String == localFolder)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: ["trusted", "unknown", "untrusted"])
-    func trustingAPeerFolderStillNeedsAFreshGesture(_ level: String) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: ["trusted", "unknown", "untrusted"], [false, true])
+    func trustingAPeerFolderStillNeedsAFreshGesture(_ level: String, _ existingChat: Bool) async throws {
         let server = AcpmuxStandInServer()
         server.answer("initialize", with: #"{"protocolVersion":1,"_meta":{"acpmux":{"extensions":["acp.trust.peer-v1"]}}}"#)
         try await server.start()
@@ -162,7 +169,19 @@ struct AgentPanePeerStartFolderTests {
         defer { transport.close(connection: id) }
         #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
         _ = await inbox.frame(containing: #""id":0"#)
-        let refusal = await transport.send(connection: id, frames: [try Self.trust(cwd: Self.peerOnly, level: level)])
+        let sessionId = existingChat ? "existing-peer-chat" : nil
+        if let sessionId {
+            // acp.trust.set is optionally session-scoped (policy.json, 7a0b3966f4c): the scope check
+            // runs before the gesture check, so a chat outside the pane is refused as out of scope.
+            let foreign = try Self.trust(id: 9, cwd: Self.peerOnly, level: level, sessionId: sessionId)
+            #expect(await transport.send(connection: id, frames: [foreign]) == .sessionNotInPane)
+            #expect(server.peers.first?.frames.contains { $0.contains("acp.trust.set") } != true,
+                    "a trust set for a chat outside the pane reached acpmux")
+            // The existing chat this case trusts a folder for is the pane's own chat.
+            transport.sessions.add(sessionId)
+        }
+        let asked = try Self.trust(cwd: Self.peerOnly, level: level, sessionId: sessionId)
+        let refusal = await transport.send(connection: id, frames: [asked])
         #expect(refusal == .gestureRequired, "peer trust set bypassed the fresh gesture rule")
         #expect(server.peers.first?.frames.contains { $0.contains("acp.trust.set") } != true,
                 "a refused peer trust set reached acpmux")
@@ -170,16 +189,19 @@ struct AgentPanePeerStartFolderTests {
         // The person's fresh Trust click forwards exactly the peer path and owner, without
         // turning that remote folder into a root of this Mac's pane.
         transport.gestures.record(click: true)
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 10, cwd: Self.peerOnly, level: level)]) == nil)
+        let clicked = try Self.trust(id: 10, cwd: Self.peerOnly, level: level, sessionId: sessionId)
+        #expect(await transport.send(connection: id, frames: [clicked]) == nil)
         _ = await inbox.frame(containing: #""id":10"#)
         let forwarded = try #require(server.peers.first?.frames.last(where: { $0.contains("acp.trust.set") }))
         let params = try #require(Self.params(forwarded))
         #expect(params["cwd"] as? String == Self.peerOnly)
         #expect(params["peer"] as? String == "devbox")
+        #expect(params["sessionId"] as? String == sessionId)
         #expect(transport.addedRoots.isEmpty, "a peer Trust click added a local root")
 
         // One gesture authorizes one Trust answer; a retry needs another click.
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 11, cwd: Self.peerOnly, level: level)]) == .gestureRequired)
+        let retried = try Self.trust(id: 11, cwd: Self.peerOnly, level: level, sessionId: sessionId)
+        #expect(await transport.send(connection: id, frames: [retried]) == .gestureRequired)
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])

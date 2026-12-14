@@ -16,8 +16,8 @@ import { stackServer, type StackServer } from "./stack-server.ts"
  *      "subject": "repo:manaflow-ai/cmux:ref:refs/heads/main", "stackUser": "<the test account's Stack user id>", "ttlSeconds": 2400 }]
  *
  * A token matches a row only when GitHub signed it (RS256, GitHub's own JWKS), it is unexpired and at
- * most 15 minutes old, its audience (one string), repository, repository_id, ref, workflow_ref and
- * job_workflow_ref all equal the row's, its sub equals the row's `subject` exactly (so a job run under an
+ * most 15 minutes old, its audience (one string), repository, repository_id and ref equal the row's, its
+ * workflow_ref is one the row trusts (`workflowRef`, or one of `workflows`) and job_workflow_ref names the same file, its sub equals the row's `subject` exactly (so a job run under an
  * environment, `repo:<repo>:environment:<name>`, or with any other subject is refused), and its event_name is one of the row's `events`. The events
  * keep out a pull_request_target (or any other) run of the trusted file at the trusted ref, which
  * could execute a fork's code, even if that trigger is ever added to the file. A token from another repository, ref or
@@ -47,7 +47,14 @@ export interface CiSessionRow {
   readonly repository: string
   readonly repositoryId: string
   readonly ref: string
-  readonly workflowRef: string
+  /** The one trusted workflow file, `<repository>/.github/workflows/<file>@<ref>`; or `workflows` instead. */
+  readonly workflowRef?: string
+  /**
+   * Several trusted workflow files of the row's repository at its ref, by file name (`cloud-api-perf.yml`): one row
+   * for many files that share everything else, so the var stays under Cloudflare's 5.1 kB text-binding cap
+   * (staging deploy run 46579421157: 15 one-file rows were 6.7 kB and the deploy was refused).
+   */
+  readonly workflows?: ReadonlyArray<string>
   readonly events: ReadonlyArray<string>
   /** The token's whole `sub`, e.g. `repo:manaflow-ai/cmux:ref:refs/heads/main` for a job with no environment. */
   readonly subject: string
@@ -62,6 +69,7 @@ const AUDIENCE = /^https:\/\/[a-z0-9.-]+$/
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const REF = /^refs\/(heads|tags)\/[A-Za-z0-9_./-]+$/
 const WORKFLOW_REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml@(refs\/[A-Za-z0-9_./-]+)$/
+const WORKFLOW_FILE = /^[A-Za-z0-9_.-]+\.ya?ml$/
 const STACK_USER = /^[A-Za-z0-9_-]{1,64}$/
 /** Events a row may trust: none of them runs code from a pull request's head or a fork. */
 const TRUSTABLE_EVENTS = new Set(["schedule", "workflow_dispatch", "push"])
@@ -69,7 +77,7 @@ const TRUSTABLE_EVENTS = new Set(["schedule", "workflow_dispatch", "push"])
 const validRow = (value: unknown): value is CiSessionRow => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const r = value as Record<string, unknown>
-  const known = new Set(["id", "audience", "repository", "repositoryId", "ref", "workflowRef", "events", "subject", "stackUser", "ttlSeconds", "refreshable"])
+  const known = new Set(["id", "audience", "repository", "repositoryId", "ref", "workflowRef", "workflows", "events", "subject", "stackUser", "ttlSeconds", "refreshable"])
   if (Object.keys(r).some((k) => !known.has(k))) return false
   const str = (k: string, re: RegExp) => typeof r[k] === "string" && re.test(r[k] as string)
   if (!str("id", ID) || !str("audience", AUDIENCE) || !str("repository", REPOSITORY) || !str("ref", REF) || !str("stackUser", STACK_USER)) return false
@@ -77,9 +85,13 @@ const validRow = (value: unknown): value is CiSessionRow => {
   // The subject names the row's own repository; no wildcard is possible since it is compared whole.
   if (typeof r.subject !== "string" || !r.subject.startsWith(`repo:${String(r.repository)}:`) || !/^[A-Za-z0-9_.:/@-]{1,256}$/.test(r.subject)) return false
   if (!Array.isArray(r.events) || r.events.length === 0 || !r.events.every((e) => typeof e === "string" && TRUSTABLE_EVENTS.has(e))) return false
-  // The workflow file must live in the row's repository and run from the row's ref.
-  const wf = typeof r.workflowRef === "string" ? WORKFLOW_REF.exec(r.workflowRef) : null
-  if (!wf || wf[1] !== r.repository || wf[2] !== r.ref) return false
+  // Exactly one of workflowRef and workflows. The workflow file must live in the row's repository and run from the
+  // row's ref; `workflows` names files only, so they always do.
+  if ((r.workflowRef === undefined) === (r.workflows === undefined)) return false
+  if (r.workflowRef !== undefined) {
+    const wf = typeof r.workflowRef === "string" ? WORKFLOW_REF.exec(r.workflowRef) : null
+    if (!wf || wf[1] !== r.repository || wf[2] !== r.ref) return false
+  } else if (!Array.isArray(r.workflows) || r.workflows.length === 0 || new Set(r.workflows).size !== r.workflows.length || !r.workflows.every((f) => typeof f === "string" && WORKFLOW_FILE.test(f))) return false
   if (r.refreshable !== undefined && typeof r.refreshable !== "boolean") return false
   return typeof r.ttlSeconds === "number" && Number.isInteger(r.ttlSeconds) && r.ttlSeconds >= 60 && r.ttlSeconds <= MAX_TTL_SECONDS
 }
@@ -118,6 +130,10 @@ const keysOrUnavailable = (getKey: JWTVerifyGetKey): JWTVerifyGetKey => async (h
   }
 }
 
+/** Every workflow_ref a row trusts. */
+export const rowWorkflowRefs = (r: CiSessionRow): ReadonlyArray<string> =>
+  r.workflowRef !== undefined ? [r.workflowRef] : (r.workflows ?? []).map((f) => `${r.repository}/.github/workflows/${f}@${r.ref}`)
+
 export type CiSessionRefusal = "not-github" | "no-trust" | "invalid" | "no-match" | "replay"
 
 /** The row a GitHub Actions token matches, or why it matches none. Claims come from jwtVerify only. */
@@ -126,7 +142,7 @@ export const matchCiSessionToken = async (
   rows: ReadonlyArray<CiSessionRow>,
   getKey: JWTVerifyGetKey,
   now: Date = new Date()
-): Promise<{ ok: true; row: CiSessionRow; jti: string; expiresAt: number; runId?: string } | { ok: false; reason: CiSessionRefusal }> => {
+): Promise<{ ok: true; row: CiSessionRow; workflow: string; jti: string; expiresAt: number; runId?: string } | { ok: false; reason: CiSessionRefusal }> => {
   try {
     if (decodeJwt(raw).iss !== GITHUB_ACTIONS_ISSUER) return { ok: false, reason: "not-github" }
   } catch {
@@ -159,13 +175,14 @@ export const matchCiSessionToken = async (
       typeof payload.event_name === "string" &&
       r.events.includes(payload.event_name) &&
       payload.ref === r.ref &&
-      payload.workflow_ref === r.workflowRef &&
-      // The job itself must be defined in the row's file: a job from a reusable workflow names that file here.
+      typeof payload.workflow_ref === "string" &&
+      rowWorkflowRefs(r).includes(payload.workflow_ref) &&
+      // The job itself must be defined in that same file: a job from a reusable workflow names that file here.
       // GitHub may leave the claim out for a job of the calling file itself; then workflow_ref alone binds it.
-      (payload.job_workflow_ref === undefined || payload.job_workflow_ref === r.workflowRef)
+      (payload.job_workflow_ref === undefined || payload.job_workflow_ref === payload.workflow_ref)
   )
   if (!row || typeof payload.jti !== "string" || payload.jti.length === 0 || typeof payload.exp !== "number") return { ok: false, reason: "no-match" }
-  return { ok: true, row, jti: payload.jti, expiresAt: payload.exp * 1000, ...(typeof payload.run_id === "string" ? { runId: payload.run_id } : {}) }
+  return { ok: true, row, workflow: payload.workflow_ref as string, jti: payload.jti, expiresAt: payload.exp * 1000, ...(typeof payload.run_id === "string" ? { runId: payload.run_id } : {}) }
 }
 
 let githubKeys: JWTVerifyGetKey | undefined
@@ -225,7 +242,7 @@ export const handleCiSession = async (request: Request, env: Env, deps: CiSessio
   } catch {
     accessExp = undefined
   }
-  console.log(JSON.stringify({ event: "ci_session.opened", row: match.row.id, run_id: match.runId ?? null, ttl_s: match.row.ttlSeconds }))
+  console.log(JSON.stringify({ event: "ci_session.opened", row: match.row.id, workflow: match.workflow, run_id: match.runId ?? null, ttl_s: match.row.ttlSeconds }))
   return json({
     access_token: session.access_token,
     // Never in production, even if a row got through: belt and braces with parseCiSessionTrust's refusal.

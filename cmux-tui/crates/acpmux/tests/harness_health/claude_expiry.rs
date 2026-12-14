@@ -29,7 +29,7 @@ async fn claude_file_expiry_requires_unrefreshable_evidence_without_another_sour
         ),
         ("no-expiry", json!({"claudeAiOauth": {"accessToken": "synthetic-access"}}), false),
         ("no-access", json!({"claudeAiOauth": {"expiresAt": 1}}), false),
-        ("unknown-format", json!({}), false),
+        ("unknown-format", json!({"claudeAiOauth": {"token": "synthetic-token"}}), false),
         (
             "string-expiry",
             json!({"claudeAiOauth": {"accessToken": "synthetic-access", "expiresAt": "1"}}),

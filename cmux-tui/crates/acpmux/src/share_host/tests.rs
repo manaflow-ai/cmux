@@ -18,6 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "readiness_tests.rs"]
+mod readiness_tests;
+
 fn jws(payload: &Value) -> String {
     format!(
         "eyJhbGciOiJFUzI1NiJ9.{}.c2ln",
@@ -571,13 +574,12 @@ fn a_fresh_install_reads_the_helpers_grants_once_before_any_share() {
 }
 
 #[test]
-fn the_joins_install_mark_and_status_are_read_from_its_files() {
+fn the_joins_install_and_mark_are_read_from_its_files() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let join = home.path().join("screen-sharing");
     assert_eq!(helper::installed(home.path()), None);
     assert!(!helper::share_by_join_here(home.path()));
-    assert_eq!(helper::status(home.path()), None);
     let app = join.join("com.cmuxterm.app.screen-sharing/cmux Screen Sharing.app");
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
     std::fs::write(app.join("Contents/MacOS/cmux-screen-sharing"), b"").unwrap();
@@ -586,11 +588,6 @@ fn the_joins_install_mark_and_status_are_read_from_its_files() {
         helper::installed(home.path()),
         Some(app.join("Contents/MacOS/cmux-screen-sharing"))
     );
-    let status = json!({"schema": "cmux.screen-share.status/1", "state": "granted"});
-    std::fs::write(join.join("status.json"), status.to_string()).unwrap();
-    assert_eq!(helper::status(home.path()), Some(status));
-    std::fs::write(join.join("status.json"), r#"{"schema":"other"}"#).unwrap();
-    assert_eq!(helper::status(home.path()), None);
     // A join by signing in here never asks the hub to share; any other join, or the mark, does.
     std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let credential = |joined_by: Option<&str>| {
@@ -718,6 +715,8 @@ fn answer_one(
     if target.starts_with("/v1/auth/machine") {
         let expires = cmux_hub_host::hub::now_ms() + 3_600_000;
         reply(&mut out, json!({"session": "sess", "userId": "p:u", "expiresAt": expires}));
+    } else if target.starts_with("/v1/devices/") && target.ends_with("/screen-share") {
+        readiness_tests::answer_put(&mut out, body, sent);
     } else if let (Some(sid), true) = (session, target.contains("/end")) {
         let reason: Value = serde_json::from_slice(&body).unwrap();
         ends.lock().unwrap().push((sid.to_owned(), reason["reason"].as_str().unwrap().to_owned()));
@@ -1317,6 +1316,7 @@ fn the_linux_status_says_whether_cmux_rds_host_is_set_up() {
         ("setting_up", false),
         ("set_up", true),
         ("already_set_up", true),
+        ("deferred", true),
         ("not_installed", false),
         ("enable_failed", false),
         ("timed_out", false),
@@ -1670,6 +1670,7 @@ async fn idle_wake_a_watched_join_check_has_no_timer() {
             .await;
     assert!(waited.is_err(), "the watched join check woke on a timer");
     recheck.notify_one();
+    // timeout: a test's bound on a wake the notify above makes immediate; past it the test fails.
     let woke = tokio::time::timeout(Duration::from_secs(1), super::join_check_on(&recheck, true));
     assert!(woke.await.is_ok(), "a recheck did not wake the watched join check");
 }
@@ -1699,4 +1700,55 @@ fn idle_wake_a_join_written_wakes_the_join_watch_and_other_files_do_not() {
         rx.recv_timeout(Duration::from_secs(5)).is_ok(),
         "a removed join did not wake the check"
     );
+}
+
+/// Review F1 of #49079: the enable for a new or replaced cmux-rd restarts the host unit, so with
+/// no live share it runs now, and under a live share it waits and runs once the share ends.
+#[test]
+fn a_new_cmux_rd_is_set_up_now_or_once_the_live_share_ends() {
+    use super::linux::{Identity, Step, next_step, unless_live};
+    let id = |inode| Identity { size: 1, mtime: 2, mtime_nsec: 3, inode };
+    let (a, b) = (id(1), id(2));
+    // What the watcher does: it records an enable as tried, never a deferral.
+    let tick = |attempted: &mut Option<Identity>, now, live: bool| {
+        let mut asked = false;
+        let step = unless_live(next_step(attempted.as_ref(), Some(now)), |_| {
+            asked = true;
+            live
+        });
+        if let Step::Enable(id) = step {
+            *attempted = Some(id);
+        }
+        (step, asked)
+    };
+    // No live share: the first build and a replaced one are set up at once.
+    let mut attempted = None;
+    assert_eq!(tick(&mut attempted, a, false), (Step::Enable(a), true));
+    assert_eq!(tick(&mut attempted, a, false), (Step::Wait, false));
+    // A replaced build under a live share waits, tick after tick, without being recorded...
+    assert_eq!(tick(&mut attempted, b, true), (Step::Defer(b), true));
+    assert_eq!(tick(&mut attempted, b, true), (Step::Defer(b), true));
+    assert_eq!(attempted, Some(a));
+    // ...and is set up at the first tick after the share ends, once.
+    assert_eq!(tick(&mut attempted, b, false), (Step::Enable(b), true));
+    assert_eq!(tick(&mut attempted, b, true), (Step::Wait, false));
+    // Nothing installed is never deferred: there is nothing to restart.
+    assert_eq!(unless_live(next_step(None, None), |_| true), Step::NotInstalled);
+}
+
+/// The daemon's look at a live share is the one cmux-rd's share holds for its life.
+#[test]
+fn a_share_is_live_while_cmux_rds_share_holds_its_file() {
+    use cmux_hub_host::host_process::{SHARE_FILE, hold_share, share_live};
+    let dir = std::env::temp_dir().join(format!("share-host-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(!share_live(&dir));
+    let sharing = hold_share(&dir).unwrap();
+    assert!(dir.join(SHARE_FILE).exists());
+    assert!(share_live(&dir));
+    drop(sharing);
+    // The file stays; only its holder says a share is live.
+    assert!(!share_live(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
 }

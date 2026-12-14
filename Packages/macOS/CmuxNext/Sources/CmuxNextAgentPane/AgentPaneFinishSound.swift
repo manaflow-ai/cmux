@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 
 /// The short sound a chat plays when something finishes (`pane.finishSound {kind}`): the page
 /// decides when and asks only when the person turned the sound on, so the host reads no cmux
@@ -42,8 +43,10 @@ public final class AgentPaneFinishSound {
     /// When the last sound started (`ProcessInfo.systemUptime`) and its kind; nil before the first.
     private var lastPlayed: TimeInterval?
     private var lastKind: Kind?
-    /// Each kind's sound, loaded once: a copy of the shared named sound, so its volume stays ours.
-    private var sounds: [Kind: NSSound] = [:]
+    /// Each kind's sound is kept on ``SoundLane`` under this player's key and the kind, loaded once: a copy
+    /// of the shared named sound, so its volume stays ours.
+    private let key = "finish." + UUID().uuidString
+    private let lane = SoundLane()
 
     /// A player that has played nothing yet.
     public init() {}
@@ -65,19 +68,20 @@ public final class AgentPaneFinishSound {
     }
 
     /// Plays `kind`'s sound, unless the system switch is off or another sound started under
-    /// ``minimumGap`` ago. Returns at once: `NSSound.play()` plays in the background, and the sound
-    /// stops on its own at its end (a sound under a second; nothing loops).
+    /// ``minimumGap`` ago. Returns at once: the sound loads and plays on ``SoundLane``, never on the main
+    /// thread (https://github.com/manaflow-ai/cmux/issues/79960), and stops on its own at its end (a sound
+    /// under a second; nothing loops).
     func play(_ kind: Kind) {
         let now = ProcessInfo.processInfo.systemUptime
         // A merge right after a turn's end still sounds: a bigger moment outranks the gap.
         let outranks = lastKind.map { kind.rank > $0.rank } ?? true
         guard outranks || Self.admits(now: now, last: lastPlayed), Self.systemAllowsUISounds else { return }
-        guard let sound = sounds[kind] ?? (NSSound(named: kind.soundName)?.copy() as? NSSound) else { return }
-        sounds[kind] = sound
-        sound.volume = Self.volume
         lastPlayed = now
         lastKind = kind
-        if sound.isPlaying { sound.stop() }
-        sound.play()
+        lane.play(key + "." + kind.rawValue, volume: Self.volume) { NSSound(named: kind.soundName)?.copy() as? NSSound }
+    }
+
+    nonisolated deinit {
+        for kind in [Kind.turn, .ci, .merged] { lane.forget(key + "." + kind.rawValue) }
     }
 }

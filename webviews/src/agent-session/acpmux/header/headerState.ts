@@ -192,6 +192,8 @@ const store = viewStore<HeaderState>({ ...INITIAL, ...savedLook() });
 export function resetHeaderStateForTests(): void {
   store.reset();
   stateSince.clear();
+  pagePlaced.clear();
+  appPlaces.clear();
 }
 
 /// The `moveReasons` object: each non-empty string reason by action id.
@@ -202,6 +204,32 @@ function moveReasonsOf(value: unknown): Record<string, string> {
     if (typeof reason === "string" && reason.trim()) reasons[id] = reason;
   }
   return reasons;
+}
+
+/// Views whose chat's place is the page's own, not the App's: a Cloud v2 chat (cloudV2.ts) is a session of a bridge
+/// harness on this Mac, so the App's `place` (and its move targets) say "This Mac" and offer the current Cloud's
+/// moves for a chat that runs in Cloud. While a view is here its `place` reads none and its `moveTargets` none, so
+/// every place control (machine chip, Session Info's machine row, the place and hybrid chips, the move card) draws
+/// the chat's own machine (chatMachine.ts reads the summary, which says Cloud). The App's values are kept and come
+/// back when the view leaves.
+const pagePlaced = new Set<string | null>();
+const appPlaces = new Map<string | null, Pick<HeaderState, "place" | "moveTargets">>();
+
+function shownPlace(view: string | null, app: Pick<HeaderState, "place" | "moveTargets">) {
+  return pagePlaced.has(view) ? { place: undefined, moveTargets: [] } : app;
+}
+
+/// Says whether the view's chat has its place from the page (`own`), not from the App's `place`.
+export function setPagePlace(own: boolean, view: string | null = null): void {
+  if (pagePlaced.has(view) === own) return;
+  if (own) pagePlaced.add(view);
+  else pagePlaced.delete(view);
+  const current = store.get(view);
+  const app = appPlaces.get(view) ?? { place: current.place, moveTargets: current.moveTargets };
+  appPlaces.set(view, app);
+  const { place, moveTargets } = shownPlace(view, app);
+  const { place: _, ...rest } = current;
+  store.set({ ...rest, ...(place ? { place } : {}), moveTargets }, view);
 }
 
 /// The App's state (a `pane.tabState` reply or a `headerState` push); fields it leaves out keep their value.
@@ -229,7 +257,9 @@ export function setHeaderState(value: unknown, view: string | null = null): void
   };
   const version = typeof raw.version === "number" ? raw.version : current.version;
   if (version < current.version) return;
-  const next: HeaderState = {
+  // The App's own place and move targets, kept whether the view shows them or not (setPagePlace).
+  const appBefore = appPlaces.get(view) ?? { place: current.place, moveTargets: current.moveTargets };
+  const appNext: HeaderState = {
     pinned: typeof raw.pinned === "boolean" ? raw.pinned : current.pinned,
     sideTabs: typeof raw.sideTabs === "boolean" ? raw.sideTabs : current.sideTabs,
     lit: Array.isArray(raw.lit) ? raw.lit.filter((id): id is string => typeof id === "string") : current.lit,
@@ -262,11 +292,19 @@ export function setHeaderState(value: unknown, view: string | null = null): void
             },
           ];
         })
-      : current.moveTargets,
+      : appBefore.moveTargets,
     terminalSwitch: typeof raw.terminalSwitch === "boolean" ? raw.terminalSwitch : current.terminalSwitch,
-    place: "place" in raw ? placeOf(raw.place) : current.place,
+    place: "place" in raw ? placeOf(raw.place) : appBefore.place,
     evacuate: "evacuate" in raw ? evacuateOf(raw.evacuate) : current.evacuate,
     version,
+  };
+  appPlaces.set(view, { place: appNext.place, moveTargets: appNext.moveTargets });
+  const { place: _place, ...unplaced } = appNext;
+  const shown = shownPlace(view, appNext);
+  const next: HeaderState = {
+    ...unplaced,
+    ...(shown.place ? { place: shown.place } : {}),
+    moveTargets: shown.moveTargets,
   };
   if (JSON.stringify(next) === JSON.stringify(current)) return;
   // The App's own reply or push (version 1 and up) is what the next page load starts from.

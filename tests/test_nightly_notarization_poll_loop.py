@@ -64,7 +64,7 @@ class NightlyNotarizationPollLoopTests(unittest.TestCase):
                 path = Path(directory) / "artifacts.json"
                 path.write_text(json.dumps({"artifacts": [{"name": name, "expired": name in expired} for name in names]}))
                 result = subprocess.run([sys.executable, "-c", program, str(path), "nightly", "aaaaaaa"],
-                                        capture_output=True, text=True, check=True)
+                                        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
                 outputs = dict(line.split("=", 1) for line in result.stdout.splitlines())
                 self.assertEqual(outputs["ready"], str(ready).lower())
                 if ready:
@@ -125,7 +125,7 @@ shutil.copytree(pathlib.Path(os.environ['ARTIFACTS']) / name, destination)
                            RECOVERY_METADATA_ONLY=str(metadata_only).lower(), RUNNER_TEMP=str(root),
                            GITHUB_OUTPUT=str(root / "output"))
                 for script in (download_run, poll_run):
-                    result = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+                    result = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("all_accepted=true", (root / "output").read_text())
                 for variant in ("arm64", "x86_64", "universal"):

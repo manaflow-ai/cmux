@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextCompat
 import CmuxNextDevices
 import CmuxScreenKit
 import Observation
@@ -171,11 +172,12 @@ final class MacScreenToolbarView: MacScreenThemedView {
 
     // MARK: State
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     /// Shows the model's state; again on every change of a value read here.
     private func track() {
-        withObservationTracking { apply() } onChange: { [weak self] in
+        tracking = CancellableTracking.track { apply() } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.track() }
-        }
+        }.registration.held
         needsLayout = true
         let height = height(for: bounds.width)
         // A floating toolbar's width follows what it shows (the stats, the keyboard hint, Reconnect): the pane centres it again.

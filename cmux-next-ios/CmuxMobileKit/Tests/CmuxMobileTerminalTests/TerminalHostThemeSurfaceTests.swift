@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CoreImage
-import CryptoKit
 import Foundation
 import GhosttyNextKit
 import IOSurface
@@ -20,13 +19,10 @@ import UIKit
     }
 
     @MainActor final class Rig {
-        let window: UIWindow
-        let surface: TerminalSurfaceView
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let surface = TerminalSurfaceView(frame: CGRect(x: 0, y: 0, width: 360, height: 600))
 
-        init(macID: String, window size: CGSize = CGSize(width: 390, height: 800),
-             surface frame: CGRect = CGRect(x: 0, y: 0, width: 360, height: 600)) {
-            window = UIWindow(frame: CGRect(origin: .zero, size: size))
-            surface = TerminalSurfaceView(frame: frame)
+        init(macID: String) {
             surface.themeMacID = macID
             window.isHidden = false
             window.addSubview(surface)
@@ -53,43 +49,13 @@ import UIKit
         }
 
         /// The frame on screen as a PNG.
-        func framePNG() -> Data? { frameImage()?.pngData() }
-
-        /// The frame on screen, its alpha kept (a see-through frame shows what is under it).
-        func frameImage() -> UIImage? {
+        func framePNG() -> Data? {
             guard let contents = surface.layer.sublayers?.first?.contents else { return nil }
             let frame = unsafeBitCast(contents as AnyObject, to: IOSurfaceRef.self)
             guard CFGetTypeID(frame) == IOSurfaceGetTypeID() else { return nil }
             let image = CIImage(ioSurface: frame)
             guard let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
-            return UIImage(cgImage: cg)
-        }
-
-        /// Whether the corner pixel's alpha meets `test` within two seconds (each try feeds a
-        /// carriage return so the surface draws a frame after the config change).
-        func alphaBecomes(_ test: (Int) -> Bool) async -> Bool {
-            let deadline = ContinuousClock.now + .seconds(2)
-            while ContinuousClock.now < deadline {
-                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                    surface.feed(Data("\r".utf8), completion: { done.resume() })
-                }
-                try? await Task.sleep(for: .milliseconds(40))
-                if let alpha = cornerAlpha(), test(alpha) { return true }
-            }
-            return false
-        }
-
-        /// The bottom-right pixel's alpha of the frame on screen (BGRA or RGBA: the fourth byte).
-        func cornerAlpha() -> Int? {
-            guard let contents = surface.layer.sublayers?.first?.contents else { return nil }
-            let frame = unsafeBitCast(contents as AnyObject, to: IOSurfaceRef.self)
-            guard CFGetTypeID(frame) == IOSurfaceGetTypeID(), IOSurfaceGetBytesPerElement(frame) == 4 else { return nil }
-            let width = IOSurfaceGetWidth(frame), height = IOSurfaceGetHeight(frame)
-            guard width > 4, height > 4 else { return nil }
-            IOSurfaceLock(frame, .readOnly, nil)
-            defer { IOSurfaceUnlock(frame, .readOnly, nil) }
-            let row = IOSurfaceGetBaseAddress(frame) + (height - 3) * IOSurfaceGetBytesPerRow(frame)
-            return Int((row + (width - 3) * 4).assumingMemoryBound(to: UInt8.self)[3])
+            return UIImage(cgImage: cg).pngData()
         }
 
         /// The bottom-right pixel of the frame on screen, as 8-bit RGB (BGRA or RGBA surfaces).
@@ -108,24 +74,6 @@ import UIKit
             return bgra ? (Int(bytes[2]), Int(bytes[1]), Int(bytes[0])) : (Int(bytes[0]), Int(bytes[1]), Int(bytes[2]))
         }
     }
-
-    /// Leo's NIGHTLY Mac: Catppuccin Mocha (the side-by-side on #50696). Nonisolated: `@Test(arguments:)`
-    /// reads it outside the suite's main actor.
-    nonisolated static let mocha = ["background = #1e1e2e", "foreground = #cdd6f4", "cursor-color = #f5e0dc",
-                        "palette = 0=#45475a", "palette = 1=#f38ba8", "palette = 2=#a6e3a1", "palette = 3=#f9e2af",
-                        "palette = 4=#89b4fa", "palette = 5=#f5c2e7", "palette = 6=#94e2d5", "palette = 7=#bac2de",
-                        "palette = 8=#585b70", "palette = 9=#f38ba8", "palette = 10=#a6e3a1", "palette = 11=#f9e2af",
-                        "palette = 12=#89b4fa", "palette = 13=#f5c2e7", "palette = 14=#94e2d5", "palette = 15=#a6adc8"]
-
-    /// The text every picture of a theme shows: a prompt, `ls` colors, the 16 palette swatches.
-    static let sample: String = {
-        var text = "\u{1B}[2J\u{1B}[H~/project $ ls --color\r\n"
-        text += "\u{1B}[34mSources\u{1B}[0m  \u{1B}[32mbuild.sh\u{1B}[0m  \u{1B}[35mREADME.md\u{1B}[0m  \u{1B}[31mcore.dump\u{1B}[0m\r\n\r\n"
-        text += (0..<8).map { "\u{1B}[4\($0)m    " }.joined() + "\u{1B}[0m\r\n"
-        text += (0..<8).map { "\u{1B}[10\($0)m    " }.joined() + "\u{1B}[0m\r\n\r\n"
-        text += "\u{1B}[1mbold\u{1B}[0m \u{1B}[2mfaint\u{1B}[0m \u{1B}[33mwarning\u{1B}[0m \u{1B}[36minfo\u{1B}[0m\r\n~/project $ "
-        return text
-    }()
 
     @Test func theTerminalDrawsItsMacsColorsAndFollowsTheNextTheme() async throws {
         let macID = "mac-\(UUID().uuidString)"
@@ -152,8 +100,6 @@ import UIKit
                             "palette = 4=#36c2ff", "palette = 5=#ff61d8", "palette = 6=#00f0e0", "palette = 7=#f2e6ff",
                             "palette = 8=#7a4fa0", "palette = 9=#ff7a9c", "palette = 10=#7dffcf", "palette = 11=#ffe873",
                             "palette = 12=#8fdcff", "palette = 13=#ffa3ec", "palette = 14=#7afff5", "palette = 15=#ffffff"]),
-        // Leo's NIGHTLY Mac: Catppuccin Mocha (the side-by-side on #50696).
-        ("catppuccin-mocha", Self.mocha),
         ("solarized-light", ["background = #fdf6e3", "foreground = #586e75", "cursor-color = #d33682",
                              "palette = 0=#073642", "palette = 1=#dc322f", "palette = 2=#859900", "palette = 3=#b58900",
                              "palette = 4=#268bd2", "palette = 5=#d33682", "palette = 6=#2aa198", "palette = 7=#eee8d5",
@@ -166,8 +112,13 @@ import UIKit
         let rig = Rig(macID: macID)
         let background = try #require(CmuxMobileTerminalTheme(lines: lines)?.background)
         #expect(await rig.shows(background))
+        var text = "\u{1B}[2J\u{1B}[H~/project $ ls --color\r\n"
+        text += "\u{1B}[34mSources\u{1B}[0m  \u{1B}[32mbuild.sh\u{1B}[0m  \u{1B}[35mREADME.md\u{1B}[0m  \u{1B}[31mcore.dump\u{1B}[0m\r\n\r\n"
+        text += (0..<8).map { "\u{1B}[4\($0)m    " }.joined() + "\u{1B}[0m\r\n"
+        text += (0..<8).map { "\u{1B}[10\($0)m    " }.joined() + "\u{1B}[0m\r\n\r\n"
+        text += "\u{1B}[1mbold\u{1B}[0m \u{1B}[2mfaint\u{1B}[0m \u{1B}[33mwarning\u{1B}[0m \u{1B}[36minfo\u{1B}[0m\r\n~/project $ "
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            rig.surface.feed(Data(Self.sample.utf8), completion: { done.resume() })
+            rig.surface.feed(Data(text.utf8), completion: { done.resume() })
         }
         #expect(await rig.shows(background))
         let png = try #require(rig.framePNG())

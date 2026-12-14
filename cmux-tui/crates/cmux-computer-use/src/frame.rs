@@ -11,6 +11,8 @@
 //!
 //! [`Geometry`] maps the agent's screenshot pixels back to desktop points.
 
+use std::borrow::Cow;
+
 use base64::Engine as _;
 
 use crate::desktop::{Point, RawFrame, Rect};
@@ -90,10 +92,16 @@ pub fn redact(frame: &mut RawFrame, rects: &[Rect]) -> usize {
 
 /// Area-average downscale so the long edge is at most `max_edge`.
 pub fn downscale(frame: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
+    let (w, h, pixels) = downscale_pixels(frame, max_edge);
+    (w, h, pixels.into_owned())
+}
+
+/// Borrow native-size pixels; allocate only when resizing is required.
+fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Cow<'_, [u8]>) {
     let (w, h) = (frame.width.max(1), frame.height.max(1));
     let long = w.max(h);
     if long <= max_edge {
-        return (w, h, frame.rgba.clone());
+        return (w, h, Cow::Borrowed(&frame.rgba));
     }
     let k = max_edge as f64 / long as f64;
     let nw = ((w as f64 * k).round() as u32).max(1);
@@ -129,7 +137,7 @@ pub fn downscale(frame: &RawFrame, max_edge: u32) -> (u32, u32, Vec<u8>) {
             }
         }
     }
-    (nw, nh, out)
+    (nw, nh, Cow::Owned(out))
 }
 
 fn fnv(bytes: &[u8]) -> u64 {
@@ -157,10 +165,40 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
 /// Runs the pipeline. `previous`: the digest this session last saw of the
 /// same target; `force` sends the image even when unchanged.
 pub fn process(
+    frame: RawFrame,
+    redact_rects: &[Rect],
+    max_edge: u32,
+    previous: Option<u64>,
+    force: bool,
+) -> Result<Encoded, String> {
+    process_inner(frame, redact_rects, max_edge, previous, None, force)
+}
+
+/// An agent observation is unchanged only when both its pixels and its
+/// screenshot-to-desktop mapping agree with the observation it last received.
+pub(crate) fn process_observation(
+    frame: RawFrame,
+    redact_rects: &[Rect],
+    max_edge: u32,
+    previous: Option<(Geometry, u64)>,
+    force: bool,
+) -> Result<Encoded, String> {
+    process_inner(
+        frame,
+        redact_rects,
+        max_edge,
+        previous.map(|(_, digest)| digest),
+        previous.map(|(geometry, _)| geometry),
+        force,
+    )
+}
+
+fn process_inner(
     mut frame: RawFrame,
     redact_rects: &[Rect],
     max_edge: u32,
     previous: Option<u64>,
+    previous_geometry: Option<Geometry>,
     force: bool,
 ) -> Result<Encoded, String> {
     if frame.rgba.len() != (frame.width as usize) * (frame.height as usize) * 4 {
@@ -172,11 +210,12 @@ pub fn process(
         ));
     }
     let redacted = redact(&mut frame, redact_rects);
-    let (w, h, pixels) = downscale(&frame, max_edge);
+    let (w, h, pixels) = downscale_pixels(&frame, max_edge);
     let digest = fnv(&pixels);
     let points_per_pixel = (frame.width as f64 / w as f64) / frame.scale.max(0.01);
     let geometry = Geometry { width: w, height: h, points_per_pixel, origin: frame.origin };
-    let unchanged = previous == Some(digest);
+    let unchanged =
+        previous == Some(digest) && previous_geometry.is_none_or(|old| old == geometry);
     let png_base64 = if unchanged && !force {
         None
     } else {

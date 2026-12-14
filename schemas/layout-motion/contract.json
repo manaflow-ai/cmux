@@ -14,10 +14,10 @@
     "reorder": "The person or the model moves an item to a new place in a list (a drag, a pin, a move to top). The moved rows and the rows between the old and new place move once.",
     "status": "A row's status changes (working, waiting, done, unread). Nothing moves: badges and marks have reserved slots.",
     "enter": "An element enters (mounts) or leaves. Its own box is not judged until it rests; nothing else may move because of it unless another event is declared.",
-    "turn-end": "An agent's turn ends: its work folds into one \"Worked for\" line and the turn's own closing rows take their places. Only the fold's own box and what it holds may move, once, on the house settle curve. No row above it moves, no row below it is pushed or pulled, and nothing outside the turn moves at all; when the view does not follow the end, nothing on screen moves. Leo, 2026-11-22: \"WHEN A TURN BY AN AGENT END / STOP ADDING FUCKING DINGLEBERRIES OF TOOL CALLS AND BULLSHIT THAT SHIFTS POORLY. IF IT NEEDS TO SHIFT, IT SHIFTS MOTHERFUCKING GRACEFULLY.\""
+    "turn-end": "An agent's turn ends: its work folds into one \"Worked for\" line and the turn's own closing rows take their places. Only the fold's own box and what it holds may move, once, on the house settle curve. No row above it moves, no row below it is pushed or pulled, and nothing outside the turn moves at all; when the view does not follow the end, nothing on screen moves. Leo, 2026-11-22: \"WHEN A TURN BY AN AGENT END / STOP ADDING DINGLEBERRIES OF TOOL CALLS AND NONSENSE THAT SHIFTS POORLY. IF IT NEEDS TO SHIFT, IT SHIFTS GRACEFULLY.\""
   },
   "sizes": {
-    "pretext": "Measured from its text before paint (Pretext with the named font, model.ts layout), so a row mounts at its final height.",
+    "measured": "Estimated before mount and measured natively in the DOM via TanStack Virtual ResizeObserver with end-anchored scroll compensation.",
     "record": "Read from the record that carries the media (width and height stored with the id, cmuxterm-hq handbook media-without-stored-size).",
     "reserved": "A fixed slot from the layout grid (schemas/layout-grid/layout-grid.json) that its content never changes.",
     "model": "Computed from data in Rust before the view draws (the sidebar's row layout, cmux-layout-reducer)."
@@ -27,7 +27,7 @@
       "id": "transcript-row",
       "platform": "web",
       "selector": "[data-row-id]",
-      "size": "pretext",
+      "size": "measured",
       "moves": ["stream-append", "user-scroll", "resize", "expand", "older-history", "composer-growth", "turn-end"]
     },
     {

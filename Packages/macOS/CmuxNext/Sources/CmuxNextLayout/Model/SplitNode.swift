@@ -48,6 +48,18 @@ public nonisolated indirect enum SplitNode: Hashable, Sendable {
         }
     }
 
+    /// Same leaves and axes in the same places, ignoring synthetic vs daemon split ID renames.
+    public func hasSamePaneShape(as other: SplitNode) -> Bool {
+        switch (self, other) {
+        case let (.leaf(x), .leaf(y)):
+            return x == y
+        case let (.split(_, xAxis, _, xa, xb), .split(_, yAxis, _, ya, yb)):
+            return xAxis == yAxis && xa.hasSamePaneShape(as: ya) && xb.hasSamePaneShape(as: yb)
+        default:
+            return false
+        }
+    }
+
     public func contains(_ pane: PaneID) -> Bool {
         switch self {
         case let .leaf(leaf): leaf == pane

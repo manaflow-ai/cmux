@@ -4,7 +4,7 @@
 // a message on that new model"). The model menu holds it (ComposerPickers), the chip draws it with a
 // fork mark, and the composer's send forks the chat onto it in the same pane (App.tsx `chat.switchModel`,
 // Leo 2026-11-11: "it should just be able to seamlesly within the same pane do stuff and stop
-// asking so much bullshit"). Nothing forks until then.
+// asking so much nonsense"). Nothing forks until then.
 // Kept per chat in this page only: a pick in one chat never forks another, and leaving the chat
 // drops it (ComposerPickers).
 import { useCallback, useSyncExternalStore } from "react";
@@ -22,6 +22,10 @@ export type HeldFork = {
   /// A typed combo's effort and Fast ("gpt high fast"), applied with the model.
   effort?: string;
   fast?: boolean;
+  /// The permission mode the fork starts in, one of `harness`'s own (harnessAccess.ts): a pick on the
+  /// access chip while the pick is held, else the mode last picked for a new chat on that harness.
+  /// None: the fork starts in acpmux's start mode.
+  mode?: string;
 };
 
 const held = new Map<string, HeldFork>();
@@ -40,6 +44,18 @@ function subscribe(listener: () => void): () => void {
 export function holdFork(pick: HeldFork): void {
   held.set(pick.sessionId, pick);
   changed();
+}
+
+/// A permission mode picked on the access chip while `sessionId` holds a pick of `harness`: the fork
+/// starts in it. False when no such pick is held (it changed or was dropped meanwhile).
+export function holdForkMode(sessionId: string, harness: string, mode: string): boolean {
+  const pick = held.get(sessionId);
+  if (pick?.harness !== harness) return false;
+  if (pick.mode !== mode) {
+    held.set(sessionId, { ...pick, mode });
+    changed();
+  }
+  return true;
 }
 
 /// Drops the chat's held pick (a pick of its own harness again, a send that forked, leaving it).
@@ -62,7 +78,7 @@ export function useHeldFork(sessionId: string | undefined): HeldFork | undefined
 /// The composer's send in a chat with a held pick (Leo 2026-11-06: "it should only need to
 /// necessarily fork when you enter a message on that new model"; Leo 2026-11-11: "if i switch to a
 /// different model in a chat, it should just be able to seamlesly within the same pane do stuff and
-/// stop asking so much bullshit ... across any and all conditions of
+/// stop asking so much nonsense ... across any and all conditions of
 /// workspaces/folders/models/provides/harnesses"): the message forks the chat onto the pick's
 /// harness and model in this same pane (`chat.switchModel`, App.tsx: acpmux `acp.session.fork {live,
 /// harness, model}`), with no review, no question and no new tab, and goes to the fork as its first
@@ -84,10 +100,12 @@ export function sendHeldFork(
   const pick = heldFork(sessionId);
   if (!pick) return undefined;
   return fork({
+    expectedSessionId: pick.sessionId,
     harness: pick.harness,
     ...(pick.model ? { model: pick.model } : {}),
     ...(pick.effort ? { effort: pick.effort } : {}),
     ...(pick.fast ? { fast: true } : {}),
+    ...(pick.mode ? { mode: pick.mode } : {}),
   }).then(
     (target) => {
       clearHeldFork(pick.sessionId);
@@ -106,8 +124,12 @@ export function sendHeldFork(
 
 /// What `chat.switchModel` gets from a send with a held pick (sendHeldFork).
 export type HeldForkParams = {
+  /// Local page action ownership; never forwarded as an ACP wire parameter.
+  expectedSessionId: string;
   harness: string;
   model?: string;
   effort?: string;
   fast?: boolean;
+  /// The held mode (HeldFork.mode), set on the fork before its first message.
+  mode?: string;
 };

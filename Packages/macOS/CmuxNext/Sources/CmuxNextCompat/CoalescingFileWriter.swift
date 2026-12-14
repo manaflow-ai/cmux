@@ -193,6 +193,14 @@ public nonisolated final class CoalescingFileWriter: Sendable {
         }
     }
 
+    private func appendBytes(_ data: Data, to url: URL) throws {
+        guard !data.isEmpty else { return }
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+        try handle.close()
+    }
+
     private func perform(_ job: Job) {
         do {
             switch job.work {
@@ -209,18 +217,32 @@ public nonisolated final class CoalescingFileWriter: Sendable {
                 let files = FileManager.checked
                 try files.createDirectory(at: job.url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if !files.fileExists(atPath: job.url.path) { _ = files.createFile(atPath: job.url.path, contents: nil) }
-                let added = chunks.reduce(Data(), +)
-                let handle = try FileHandle(forWritingTo: job.url)
-                let size = try handle.seekToEnd()
-                if let rotation, size > 0, size + UInt64(added.count) > rotation.limit {
+                guard let rotation else {
+                    let handle = try FileHandle(forWritingTo: job.url)
+                    try handle.seekToEnd()
+                    try handle.write(contentsOf: chunks.reduce(Data(), +))
                     try handle.close()
-                    try? files.removeItem(at: rotation.older)
-                    try files.moveItem(at: job.url, to: rotation.older)
-                    _ = files.createFile(atPath: job.url.path, contents: added)
-                } else {
-                    try handle.write(contentsOf: added)
-                    try handle.close()
+                    state.withLock { $0.diskWrites += 1 }
+                    return
                 }
+                // The bound holds per chunk, not per batch: one window's coalesced lines can be more than
+                // the bound, so the file rolls over between them (once at most per batch's worth of bound)
+                // instead of growing past it.
+                var size = (try files.attributesOfItem(atPath: job.url.path)[.size] as? NSNumber)?.uint64Value ?? 0
+                var pending = Data()
+                for chunk in chunks {
+                    if size > 0, size + UInt64(chunk.count) > rotation.limit {
+                        try appendBytes(pending, to: job.url)
+                        pending = Data()
+                        try? files.removeItem(at: rotation.older)
+                        try files.moveItem(at: job.url, to: rotation.older)
+                        _ = files.createFile(atPath: job.url.path, contents: nil)
+                        size = 0
+                    }
+                    pending += chunk
+                    size += UInt64(chunk.count)
+                }
+                try appendBytes(pending, to: job.url)
                 state.withLock { $0.diskWrites += 1 }
             }
         } catch {

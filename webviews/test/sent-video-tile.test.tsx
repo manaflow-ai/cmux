@@ -51,7 +51,7 @@ const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
 const { SENT_IMAGE_HEIGHT } = await import("../src/agent-session/acpmux/conversation/userBubbleModel");
 const { linkAttachment, promptText } = await import("../src/agent-session/acpmux/attachments");
 const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
-// Strip is the default view since #55723; a video placed in the text draws there in the inline view.
+// Inline is the default view; switch to strip only in tests that check strip behavior.
 const inlineView = (attachmentView: "inline" | "strip") => act(async () => setComposerSettings({ attachmentView }));
 
 const PATH = "/Users/dev/Library/Application Support/cmux/Chat Uploads/0190a000-upload/0/screen-demo.mp4";
@@ -97,6 +97,11 @@ async function render(row: AcpmuxRow) {
 /// What the video tile draws: its poster's source, its length, its name; and the row's other media.
 function shown() {
   const tile = host.querySelector(".cv-user__video") as HTMLElement | null;
+  const bubbleNode = host.querySelector(".cv-user__bubble")?.cloneNode(true) as HTMLElement | null;
+  if (bubbleNode) {
+    for (const media of bubbleNode.querySelectorAll(".cv-user__images, .cv-user__files, .cv-user__video"))
+      media.remove();
+  }
   return {
     tile,
     poster: tile?.querySelector("img")?.getAttribute("src"),
@@ -106,7 +111,7 @@ function shown() {
       .filter((img) => !tile?.contains(img))
       .map((img) => img.getAttribute("src")),
     files: [...host.querySelectorAll(".cv-user__files, .cv-user__inline-file")].map((node) => node.textContent),
-    bubble: host.querySelector(".cv-user__bubble")?.textContent,
+    bubble: bubbleNode?.textContent ?? undefined,
   };
 }
 
@@ -255,6 +260,7 @@ try {
       expect(view.length).toBe("0:42");
       expect(view.tile?.style.width).toBe("284px");
     } finally {
+      await inlineView("inline");
       setChipHost(async (method, params) => {
         calls.push({ method, params });
         return null;

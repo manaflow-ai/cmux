@@ -22,13 +22,20 @@ def job_block(name: str) -> str:
 
 
 class RepublishOffSigner(unittest.TestCase):
-    def test_nightly_next_route_prefers_linux_with_off_switch(self) -> None:
+    def test_nightly_next_route_is_linux_off_the_signer(self) -> None:
+        # #75070 folded NIGHTLY_NEXT_REPUBLISH_ON_SIGNER (set nowhere) out of the expression and #75351 moved
+        # the GCP-jit label to the owned elastic one: the job now always takes the Linux publisher label.
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("republish-nightly-deltas"), re.M).group(1)
-        linux = runs_on.index("vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && 'cmux-gcp-nightly-jit-x64'")
-        self.assertLess(linux, runs_on.index("'glaeda-trusted-next-signing'"))
+        self.assertIn("'cmux-need-xl'", runs_on)
+        self.assertNotIn("glaeda-trusted-next-signing", runs_on)
 
-    def test_generate_stays_on_signer(self) -> None:
+    def test_generate_stays_on_the_signer(self) -> None:
+        # generate-nightly-deltas holds the Sparkle key: it stays on the trusted signer (#79999 undid #78425's move).
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("generate-nightly-deltas"), re.M).group(1)
+        alias = re.fullmatch(r"\*([\w-]+)", runs_on.strip())
+        if alias:  # nightly.yml shares repeated runs-on values as YAML anchors (#73944's size cut)
+            runs_on = re.search(rf"runs-on: &{re.escape(alias.group(1))} (.*)$", WORKFLOW.read_text(), re.M).group(1)
+        self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", runs_on)
         self.assertIn("glaeda-trusted-next-signing", runs_on)
         self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", runs_on)
 

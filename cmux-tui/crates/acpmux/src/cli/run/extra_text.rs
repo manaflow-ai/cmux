@@ -101,7 +101,7 @@ pub(super) async fn place_session(
     args: crate::cli::command::PlaceSessionArgs,
     json_out: bool,
 ) -> Result<()> {
-    use crate::cli::errors::{AppError, Code};
+    use crate::errors::{AppError, Code};
     let client = connect(true).await?;
     let mut ids = Vec::new();
     for s in &args.sessions {

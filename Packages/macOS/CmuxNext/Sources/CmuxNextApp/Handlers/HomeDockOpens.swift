@@ -1,6 +1,7 @@
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextFocus
+import CmuxNextHomeEngine
 
 /// home-chief-pane.md H1 and H5. Home's pinned dock takes the tabs a person drags in (`allow_tabs`,
 /// Leo 2026-10-21) but opens nothing in itself, whoever asks: a person, the CLI, MCP or a script.
@@ -59,16 +60,18 @@ enum HomeDockOpens {
         // The creator's own refusal paths release this hold; successful opens
         // name it below before the callback can observe the strip.
         let hold = PlacementHold(services.paneController(for: pane).map { OutboundTab.begin(in: $0) })
+        let moveEnd = HomeDockMoveEnd.awaited(in: services.registry)
         return { [weak services] surface in
-            guard let services else { hold.cancel(); then?(surface); return }
+            guard let services else { hold.cancel(); then?(surface); moveEnd?.finish(); return }
             hold.made(surface)
             then?(surface)
             if let controller = services.paneController(for: pane) {
                 services.linkOpener.moveBeside(surface, from: controller, focus: focus, target: target,
-                                                outbound: hold.outbound)
+                                                outbound: hold.outbound, then: { moveEnd?.finish() })
             } else {
                 hold.fail()
                 moveOffscreen(surface, from: pane, services: services)
+                moveEnd?.finish()
             }
         }
     }

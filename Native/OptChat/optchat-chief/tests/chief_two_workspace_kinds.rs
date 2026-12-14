@@ -5,10 +5,12 @@
 //! type is just in a 'Chief's workspaces' where it is just in a hidden group, but is still visible
 //! to the user").
 //!
-//! - `user`: a normal sidebar workspace (ungrouped, at the top below the pinned rows), for work the
-//!   user watches, joins or steers, UI and design, long builds, anything that needs their input.
+//! - `user`: a normal sidebar workspace (ungrouped, at the top below the pinned rows). Every
+//!   subagent gets one by default (Lawrence 2026-12-05: "as default system prompt we dont want
+//!   chief workspace group anymore").
 //! - `chief`: a workspace in the collapsed "Chief's workspaces" group, still listed and searchable,
-//!   for lookups, status checks, land-queue followers and cleanups.
+//!   only when the user asked for it (`chief.subagentSidebar: never`, a remembered rule, or an
+//!   explicit `sidebar: chief`).
 //!
 //! `control hide` moves a workspace into the group and `control show` moves it out; nothing
 //! closes a Chief workspace on its own. A user rule ("always show agents in the sidebar", or
@@ -186,7 +188,7 @@ const DESIGN: &str =
     "Title: Hat variants\nMake 5 design variants of the composer hat, light and dark shots";
 
 #[test]
-fn every_subagent_gets_a_workspace_and_none_is_hidden() {
+fn every_subagent_gets_a_normal_sidebar_workspace_by_default() {
     let recorder = Arc::new(Recorder::default());
     let (mut h, sp, _) = setup(&recorder, json!({}), "");
     let lookup = spawn(&mut h, &sp, json!({"tasks": [LOOKUP]}));
@@ -194,7 +196,7 @@ fn every_subagent_gets_a_workspace_and_none_is_hidden() {
     assert_eq!(
         recorder.groups(),
         vec![
-            ("Sha lookup".to_owned(), CHIEF_GROUP.to_owned()),
+            ("Sha lookup".to_owned(), String::new()),
             ("Hat variants".to_owned(), String::new()),
         ],
         "{lookup}\n{design}"
@@ -205,7 +207,7 @@ fn every_subagent_gets_a_workspace_and_none_is_hidden() {
             "no subagent is hidden: {answer}"
         );
     }
-    assert!(lookup.contains(CHIEF_GROUP), "{lookup}");
+    assert!(!lookup.contains(CHIEF_GROUP), "{lookup}");
     let status = control(&mut h, "status", "a1").unwrap();
     assert!(!status.to_lowercase().contains("hidden"), "{status}");
 }

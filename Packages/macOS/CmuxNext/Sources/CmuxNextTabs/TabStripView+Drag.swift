@@ -4,6 +4,20 @@ import CmuxNextWakeups
 import QuartzCore
 // In-strip drag reorder and the hand-off to the App drag session.
 extension TabStripView {
+    /// Whether a tab or group drag is active in or hovering over this strip.
+    var isDraggingTabOrGroup: Bool {
+        drag != nil || detachedID != nil || dropPlaceholderIndex != nil || phantomPoint != nil
+            || groups.drag != nil || groups.detachedGroupID != nil
+    }
+
+    /// Hides `+` and its pane-type chooser while dragging tabs in or over the strip, restoring them when the drag ends.
+    func syncNewTabControlsVisibility() {
+        let hide = !model.showsNewTabButton || isDraggingTabOrGroup
+        if newTabButton.isHidden != hide { newTabButton.isHidden = hide }
+        let hideMenu = hide || !showsTypeChooser
+        if newTabMenuButton.isHidden != hideMenu { newTabMenuButton.isHidden = hideMenu }
+    }
+
     // MARK: - Drag reorder
 
     func beginDrag(_ press: TabStripPress) {
@@ -32,6 +46,7 @@ extension TabStripView {
         setHovered(nil)
         hoverCards.dismiss(.action)
         cells[press.id]?.isLifted = true
+        reportCornerLead()
         escapeMonitor.install()
         TabSeparatorVisibility.apply(to: self)
     }
@@ -142,6 +157,7 @@ extension TabStripView {
         self.drag = nil
         escapeMonitor.remove()
         cells[drag.id]?.isLifted = false
+        reportCornerLead()
         if !dragCompanions.isEmpty { return endMultiDrag(drag) }
         // The release settles into the slot on a 200 ms ease-out from where it is (Chrome): `relayout`'s tabMove.
         let regrouped = drag.targetGroup != drag.originalGroup
@@ -165,8 +181,9 @@ extension TabStripView {
             } else {
                 model.send(.removeFromGroup(drag.id, index: drag.currentIndex))
             }
+        } else {
+            relayout(animated: !reduceMotion)
         }
-        relayout(animated: !reduceMotion)
     }
 
     /// Escape during an in-strip drag springs the tab back to where it started.
@@ -212,6 +229,7 @@ extension TabStripView {
         self.drag = nil
         escapeMonitor.remove()
         cell.isLifted = false
+        reportCornerLead()
         detachedID = drag.id
         // Only the dragged tab leaves the strip; the other selected tabs show again (multi-tab moves
         // between strips, windows and the sidebar are a follow-up).
@@ -234,12 +252,12 @@ extension TabStripView {
     /// no drag is in flight this equals the model's tabs).
     public var presentedTabIDs: [TabID] { displayed.map(\.id) }
 
-    /// Restores a tab this strip handed off (drag cancelled). It grows back
-    /// into its slot. No-op when `id` is not the detached tab.
+    /// Restores a tab this strip handed off (drag cancelled): it is back at its slot while the others slide to
+    /// make room, never a new tab growing in (Leo 2026-12-09). No-op when `id` is not the detached tab.
     public func restoreDetachedTab(_ id: TabID) {
         guard detachedID == id else { return }
         detachedID = nil
-        sync(fromModel: false)
+        sync(fromModel: false, restoring: true)
     }
 
     /// Drops a local reorder the App could not commit (the daemon rejected

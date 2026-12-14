@@ -9,7 +9,7 @@ import { permissionFromMessage } from "../permissionMessage";
 import { mergeToolItem, textFromContent } from "../toolActivity";
 import { harnessModeName } from "../harnessModes";
 import { translate } from "../i18n";
-import type { AcpmuxRow, QueuedPrompt } from "../model";
+import type { AcpmuxActivity, AcpmuxRow, QueuedPrompt } from "../model";
 import { answeredBy } from "../multiplayer/participants";
 import { DECISION_TEXT, PERMISSION_RECORD, type PermissionDecision } from "../permissions/record";
 import type { IncomingContext } from "../conversation/incomingMessage";
@@ -29,6 +29,7 @@ export type ChatRowsContext = {
 /// The view's rows, queue and paging state from one snapshot.
 export type AdaptedChat = {
   rows: AcpmuxRow[];
+  tailTurnId?: string;
   queue: QueuedPrompt[];
   canLoadOlder: boolean;
 };
@@ -62,6 +63,7 @@ export class ChatAdapter {
     for (const entry of snapshot.rows) if (entry.row) held.set(entry.id, entry.row);
     for (const entry of snapshot.apart) if (entry.row) held.set(entry.id, entry.row);
     const rows: AcpmuxRow[] = [];
+    let tailTurnId: string | undefined;
     for (const entries of [snapshot.rows, snapshot.apart])
       for (const entry of entries) {
         const row = entry.row;
@@ -73,16 +75,18 @@ export class ChatAdapter {
           made = { group, rows: adaptRow(entry, held, this.context) };
           this.#made.set(row, made);
         }
+        if (made.rows.length) tailTurnId = row.turn === undefined ? undefined : String(row.turn);
         rows.push(...made.rows);
       }
     return {
       rows,
+      tailTurnId,
       // A cut entry's whole text is a `prompt:<id>` blob once read.
       queue: snapshot.queue.entries.map((entry) => {
         const whole = snapshot.bodies.get(`prompt:${entry.id}`);
         return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
       }),
-      canLoadOlder: snapshot.hasBefore,
+      canLoadOlder: snapshot.canLoadOlder,
     };
   }
 }
@@ -136,7 +140,10 @@ export function adaptRow(
         },
       ];
     case "tool": {
-      const item = mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content));
+      const item = timed(
+        mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content)),
+        body,
+      );
       return [
         {
           ...head,
@@ -157,6 +164,21 @@ export function adaptRow(
     default:
       return [];
   }
+}
+
+/// A tool call with its row's times: the daemon dated the call's start and end (acpmux-book
+/// translate/calls.rs), so the page works neither out.
+function timed(item: AcpmuxActivity, body: Record<string, unknown>): AcpmuxActivity {
+  const { startedAt, endedAt } = body;
+  if (!item.tool || (typeof startedAt !== "number" && typeof endedAt !== "number")) return item;
+  return {
+    ...item,
+    tool: {
+      ...item.tool,
+      ...(typeof startedAt === "number" ? { startedAt } : {}),
+      ...(typeof endedAt === "number" ? { endedAt } : {}),
+    },
+  };
 }
 
 /// The turn's start from its group row, the turn header (`startMs`, set when the daemon bore it).
@@ -183,8 +205,11 @@ function turnSummary(
     ...(body.tokens ? { tokens: body.tokens } : {}),
     status: typeof body.status === "string" ? body.status : "completed",
     ...(body.continued ? { continued: true } : {}),
+    // The daemon's translator decides it (acpmux-book `end_turn`); the page only draws it.
+    ...(body.failedAgain ? { failedAgain: true as const } : {}),
     error: typeof body.error === "string" ? body.error : undefined,
     ...(typeof body.errorCode === "string" && body.errorCode ? { errorCode: body.errorCode } : {}),
+    ...(typeof body.harness === "string" && body.harness ? { harness: body.harness } : {}),
     ...(body.checkpoint ? { checkpoint: body.checkpoint } : {}),
     ...(body.stopForced ? { stopForced: true as const } : {}),
   };

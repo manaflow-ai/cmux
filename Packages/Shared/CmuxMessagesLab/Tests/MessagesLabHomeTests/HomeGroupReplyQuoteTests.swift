@@ -38,8 +38,6 @@ import Testing
         + "fingerprint and protect accounts from each other. The api doesn't have this field yet, so don't ship it quite yet."
 
     /// Lucas's root, four unrelated messages, then `replier`'s reply to the root (or, `adjacent`, the reply right under it).
-    /// Four, so the root is out of view of the reply: since 2026-11-05 a root among the messages right above a reply
-    /// (``ThreadQuoteNearby``) gets no quote (user, msg 23140), and with two the quote under test was never drawn.
     static func rows(root text: String = short, replier: ParticipantID = austin, adjacent: Bool = false) -> [RowSpec] {
         var items = [TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: lucas, parts: [.text(text)], createdAt: date(2),
                                     delivery: .committed, messageID: root)]

@@ -2,7 +2,7 @@
 // own can still run its first agent through one configured account, up to the
 // model usage its plan includes, so a newcomer who has never heard of
 // upstream accounts can just start (Leo, 2026-11-22: "how can someone who has
-// no idea wtf is going on just start and keep going?").
+// no idea what is going on just start and keep going?").
 //
 // Off unless CODEROUTER_CLAUDE_FALLBACK_ACCOUNT_ID names the one account row
 // it may use. With it unset nothing here runs and every answer is today's.

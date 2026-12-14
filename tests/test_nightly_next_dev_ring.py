@@ -52,7 +52,7 @@ class LiveReadTests(unittest.TestCase):
                 (Path(tmp) / "flaky").write_text(str(flaky))
                 env["FAKE_FLAKY"] = str(Path(tmp) / "flaky")
             result = subprocess.run(["bash", str(SCRIPT), "--github-output", str(out)],
-                                    env=env, capture_output=True, text=True)
+                                    env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             return out.read_text(), result.stdout, log.read_text()
 
@@ -116,7 +116,7 @@ class StaleSnapshotTests(unittest.TestCase):
             path.write_text(text)
             (Path(tmp) / "verdicts").mkdir()
             result = subprocess.run([sys.executable, str(RING), "retag", "--feed", str(path), "--out", str(path),
-                                     "--mode", mode, "--verdicts-base", tmp], capture_output=True, text=True)
+                                     "--mode", mode, "--verdicts-base", tmp], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             return path.read_text()
 
@@ -165,6 +165,45 @@ class WorkflowTests(unittest.TestCase):
         mint = mint[:mint.index("\n      - ")]
         self.assertNotIn("permission-", mint)
 
+
+    def test_switch_reader_hook_short_circuits_github_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hook = Path(tmp) / "switch-reader"
+            hook.write_text("#!/usr/bin/env bash\nif [ \"$1\" = read ] && [ \"$2\" = dev_ring ]; then echo on; exit 0; fi\nexit 1\n")
+            hook.chmod(0o755)
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            calls = Path(tmp) / "gh-calls"
+            gh = bin_dir / "gh"
+            gh.write_text(f"#!/usr/bin/env bash\necho x >> {calls}\nexit 1\n")
+            gh.chmod(0o755)
+            out = Path(tmp) / "github-output"
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", NIGHTLY_NEXT_SWITCH_READER=str(hook),
+                       GITHUB_REPOSITORY="o/r")
+            env.pop("RING_TOKEN", None)
+            result = subprocess.run(["bash", str(SCRIPT), "--github-output", str(out)],
+                                    env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(out.read_text(), "mode=on\n")
+            self.assertFalse(calls.exists())
+
+    def test_switch_reader_hook_exit_3_falls_back_to_github_variable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hook = Path(tmp) / "switch-reader"
+            hook.write_text("#!/usr/bin/env bash\nexit 3\n")
+            hook.chmod(0o755)
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            gh.write_text("#!/usr/bin/env bash\necho on\n")
+            gh.chmod(0o755)
+            out = Path(tmp) / "github-output"
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", NIGHTLY_NEXT_SWITCH_READER=str(hook),
+                       RING_TOKEN="t", GITHUB_REPOSITORY="o/r")
+            result = subprocess.run(["bash", str(SCRIPT), "--github-output", str(out)],
+                                    env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(out.read_text(), "mode=on\n")
 
 if __name__ == "__main__":
     unittest.main()

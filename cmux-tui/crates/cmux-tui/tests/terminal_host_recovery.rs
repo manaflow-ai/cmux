@@ -61,6 +61,8 @@ struct RecoveryHarness {
     /// `false` launches shells without Ghostty shell integration, so they
     /// emit no OSC 7 or OSC 133 reports that commit registry revisions.
     shell_integration: bool,
+    /// Where the daemon's stderr goes (none: discarded).
+    stderr_path: Option<PathBuf>,
     /// Daemon binary other than this build's (an earlier build, to test an
     /// upgrade); `None` runs this build.
     binary: Option<PathBuf>,
@@ -89,6 +91,7 @@ impl RecoveryHarness {
             extra_args: Vec::new(),
             extra_env: Vec::new(),
             shell_integration: true,
+            stderr_path: None,
             binary: None,
             respawn: true,
             dir,
@@ -170,6 +173,7 @@ impl RecoveryHarness {
             extra_args: Vec::new(),
             extra_env: Vec::new(),
             shell_integration: true,
+            stderr_path: None,
             binary: None,
             respawn: true,
             dir,
@@ -204,7 +208,14 @@ impl RecoveryHarness {
         private_state::use_private_state(&mut command, &self.dir)
             .envs(self.extra_env.iter().map(|(key, value)| (key.as_str(), value.as_str())))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(
+                self.stderr_path
+                    .as_ref()
+                    .and_then(|path| {
+                        fs::OpenOptions::new().create(true).append(true).open(path).ok()
+                    })
+                    .map_or_else(Stdio::null, Stdio::from),
+            )
             // Host copies stay in the test directory, not the user's home.
             .env("CMUX_TUI_HOST_EXE_DIR", self.dir.join("host-exe"));
         if let Some(delay_ms) = self.host_ready_delay_ms {
@@ -3943,7 +3954,13 @@ fn close_workspace_with_end_terminals_ends_only_its_unkept_terminals() {
     let pane = doomed_workspace["screens"][0]["panes"][0]["id"].as_u64().unwrap();
     let kept = request(
         &harness.socket,
-        serde_json::json!({"id": 4, "cmd": "new-tab", "pane": pane, "keep": true}),
+        // An environment makes it start now: a plain shell this client
+        // does not show starts lazily, with no host to keep yet
+        // (mux/terminal_respawn/lazy.rs).
+        serde_json::json!({
+            "id": 4, "cmd": "new-tab", "pane": pane, "keep": true,
+            "env": {"CMUX_TEST_KEPT": "1"},
+        }),
     );
     let kept = kept["terminal_id"].as_str().unwrap().to_string();
     wait_for_host_records(&harness.host_root(), 3);
@@ -5511,6 +5528,12 @@ mod input_while_adopting;
 #[cfg(target_os = "macos")]
 #[path = "terminal_host_recovery/slim_host.rs"]
 mod slim_host;
+
+#[path = "terminal_host_recovery/handoff_gap_path4.rs"]
+mod handoff_gap_path4;
+
+#[path = "terminal_host_recovery/handoff_delayed_request.rs"]
+mod handoff_delayed_request;
 
 /// Background service start with many live terminals (2026-10-20, Lawrence:
 /// "Why is starting a background service so slow?"; this Mac runs 471

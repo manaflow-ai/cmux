@@ -1,5 +1,5 @@
 import { preferenceStorage, draftStorage } from "../browser-storage";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useCtx } from "../context";
 import { agentChatText } from "../i18n";
 import { readStoredProviderOptions, persistOptionsSnapshot, updateStoredProviderOption } from "../options-store";
@@ -52,7 +52,13 @@ function useRestoreModelScopedOptions({
 function useStickToBottom(scrollRef: RefObject<HTMLDivElement | null>, stickRef: RefObject<boolean>, blocks: unknown[], running: boolean) {
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+    if (!el || !stickRef.current) return;
+    // Streaming and Chromium resize can trigger several layout passes for the
+    // same frame. Avoid writing scrollTop when we are already at the target:
+    // those redundant writes restart native scroll anchoring and make the
+    // jump-to-bottom affordance flicker while the user scrolls.
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - target) > 1) el.scrollTop = target;
   }, [blocks, running, scrollRef, stickRef]);
 }
 
@@ -87,6 +93,9 @@ export function Chat() {
   useProviderCatalogs(ready, connectionEpoch, providers, session?.provider ?? "", catalogCwd, requestProviderOptions);
   useFileCatalog(ready, connectionEpoch, catalogCwd, requestFiles);
   useStickToBottom(scrollRef, stickRef, blocks, running);
+  const onFileDiff = useCallback((path: string) => {
+    if (session) requestFileDiff(session.id, path);
+  }, [requestFileDiff, session?.id]);
   useEffect(() => {
     if (text) draftStorage.setItem(composerDraftKey, text);
     else draftStorage.removeItem(composerDraftKey);
@@ -160,6 +169,7 @@ export function Chat() {
         <Blocks
           blocks={blocks}
           status={session?.status}
+          historyLoading={session?.mode === "transcript" && session.historyLoading === true}
           actions={actions}
           onFork={fork}
           forkPending={forkPending}
@@ -167,7 +177,7 @@ export function Chat() {
           handoffPending={handoffPending}
           fileDiffs={fileDiffs}
           fileDiffErrors={fileDiffErrors}
-          onFileDiff={(path) => { if (session) requestFileDiff(session.id, path); }}
+          onFileDiff={onFileDiff}
         />
       </div>
       <div id="chat-input-row">

@@ -97,8 +97,8 @@ async function mount(shortcuts?: boolean, permission: AcpmuxPermission = ask) {
 
 test("deny answers with the first deny option, and only its button shows the keycap", async () => {
   const card = await mount();
-  // Each answer leads with its letter (dealbreakers D8: approving is one obvious key), then its keys.
-  expect(card.keycaps()).toEqual(["Deny: N esc", "Allow once: Y ⌘return"]);
+  // Each answer shows its one key (Unified C2, Lucas 2026-11-29: no letter keycaps).
+  expect(card.keycaps()).toEqual(["Deny: esc", "Allow: ⌘return"]);
   await card.press("permissionDeny");
   expect(card.answers).toEqual(["abort"]);
   await card.unmount();
@@ -117,17 +117,17 @@ test("short buttons keep ⌥⌘1, ⌥⌘2 and ⌥⌘3, show Esc and ⌘↩ keyca
     ],
   });
   // Leo 2026-11-05, on Claude desktop's "Deny Esc" and "Allow for this session ⌘↩": Deny and Allow
-  // once show the card's own keys as keycaps; Always allow keeps its light ⌥⌘2 hint. Every button
-  // still answers its app shortcut, listed after the card key. The answer's letter leads (y, a, n).
-  expect(card.keycaps()).toEqual(["Deny: N esc", "Always allow: A ⌥⌘2", "Allow once: Y ⌘return"]);
+  // show the card's own keys as keycaps. Unified C2: no letters, and Always Allow draws no keycap.
+  // Every button still answers its app shortcut, listed after the card key.
+  expect(card.keycaps()).toEqual(["Deny: esc", "Allow: ⌘return"]);
   // Leo 2026-10-25, "just make it good? incl. the symbol hints": the hint is decoration (the one key
   // hint, ui/KeyHint), one per shortcut, and the button's name stays its label.
   const hints = [...card.host.querySelectorAll("button .ui-key-hint")];
-  expect(hints.map((hint) => hint.getAttribute("aria-hidden"))).toEqual(Array(6).fill("true"));
-  expect(hints.map((hint) => hint.getAttribute("data-keys"))).toEqual(["N", "Esc", "A", "⌥⌘2", "Y", "⌘↩"]);
+  expect(hints.map((hint) => hint.getAttribute("aria-hidden"))).toEqual(Array(2).fill("true"));
+  expect(hints.map((hint) => hint.getAttribute("data-keys"))).toEqual(["Esc", "⌘↩"]);
   expect(
     [...card.host.querySelectorAll("button[aria-keyshortcuts]")].map((b) => b.getAttribute("aria-keyshortcuts")),
-  ).toEqual(["n Escape ⌥⌘3", "a ⌥⌘2", "y Meta+Enter ⌥⌘1"]);
+  ).toEqual(["Escape ⌥⌘3", "⌥⌘2", "Meta+Enter ⌥⌘1"]);
   await card.press("permissionAllowChat");
   expect(card.answers).toEqual(["session"]);
   await card.unmount();
