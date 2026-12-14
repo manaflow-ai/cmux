@@ -536,6 +536,9 @@ impl Hub {
                     }
                 })
                 .await;
+                // PROBE (red first, removed before merge): the forced answer comes late, as under load.
+                #[cfg(test)]
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 if ours(&session) {
                     session.steer_end.send_replace(Some((turn_id, answer)));
                 }
