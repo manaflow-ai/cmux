@@ -54,6 +54,9 @@ def main(argv=None) -> int:
         return selftest.main(a.out)
     if a.cmd == "tools":
         rs = tooltier.run(a.arm, a.out, settle=a.settle)
+        if not rs:
+            print("ERROR: tool tier executed no cases", file=sys.stderr)
+            return 1
         for r in rs:
             print(f"{'PASS' if r['ok'] else 'FAIL'} {r['case']:24} {r['detail'][:140]}")
         print(f"{sum(r['ok'] for r in rs)}/{len(rs)} passed; report: {report.render(a.out)}")
