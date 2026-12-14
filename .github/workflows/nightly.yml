@@ -6253,7 +6253,35 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci
-      - *ci-infra-scripts-local
+      - &ci-infra-scripts
+        name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
+        # Why: timeout-minutes-3.md
+        timeout-minutes: 3
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: &ci-infra-scripts-run |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
+          if ! find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -print -quit | grep -q .; then
+            echo "cmux-infra overlay: no scripts/ci checkout yet"
+            exit 0
+          fi
+          helper=.github/scripts/nightly/ci-infra-overlay.sh
+          ref=$GITHUB_WORKFLOW_SHA
+          script="$RUNNER_TEMP/nightly-ci-infra-$ref.sh"
+          if [ ! -s "$script" ]; then
+            mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
+            if ! GIT_NO_LAZY_FETCH=1 git --git-dir="$mirror" show "$ref:$helper" > "$script.part" 2>/dev/null \
+              && ! GIT_NO_LAZY_FETCH=1 git -C "$GITHUB_WORKSPACE" -c http.extraheader= show "$ref:$helper" > "$script.part" 2>/dev/null \
+              && ! curl -q -fsS --max-time 15 -o "$script.part" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$ref/$helper"; then
+              echo "::error::could not read $helper at workflow commit $ref"
+              exit 1
+            fi
+            mv "$script.part" "$script"
+          fi
+          bash "$script"
       # Why: 2026-11-26-pick-nightly-next-signer-1.md
       - name: Take a CI pool token over the routing App (pick-spare-token)
         id: pick-spare-token-pool
@@ -6525,7 +6553,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with: *publish-tooling-scripts
-      - *ci-infra-scripts-local
+      - *ci-infra-scripts
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
