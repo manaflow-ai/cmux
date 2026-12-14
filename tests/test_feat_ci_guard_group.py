@@ -85,6 +85,23 @@ def runs_ci_group(job: dict, event: str) -> bool:
     return False
 
 
+def jobs_running_ci_group(workflow: dict, name: str, event: str, seen: tuple[str, ...] = ()) -> list[str]:
+    """The jobs that run the ci group, through reusable-workflow calls too: since #75106 the pull request
+    trigger is pr-router.yml's, which calls cmux-next-guards.yml (a callee has no pull_request trigger)."""
+    found = []
+    for job_name, job in (workflow.get("jobs") or {}).items():
+        uses = str(job.get("uses", ""))
+        if uses.startswith("./.github/workflows/"):
+            callee = WORKFLOWS / Path(uses).name
+            if callee.name not in seen and callee.name != name and callee.is_file():
+                inner = yaml.safe_load(callee.read_text(encoding="utf-8"))
+                found += [f"{name}:{job_name} -> {hit}"
+                          for hit in jobs_running_ci_group(inner, callee.name, event, (*seen, name))]
+        elif runs_ci_group(job, event):
+            found.append(f"{name}:{job_name}")
+    return found
+
+
 class FeatRunsTheCiGuardGroup(unittest.TestCase):
     def test_a_workflow_runs_the_ci_group_on_opted_in_feat_pull_requests_and_pushes(self):
         for event in ("pull_request", "push"):
@@ -95,8 +112,7 @@ class FeatRunsTheCiGuardGroup(unittest.TestCase):
                     on = triggers(workflow)
                     if event not in on or not covers_feat(on[event]):
                         continue
-                    found += [f"{path.name}:{name}" for name, job in (workflow.get("jobs") or {}).items()
-                              if runs_ci_group(job, event)]
+                    found += jobs_running_ci_group(workflow, path.name, event)
                 self.assertTrue(found, f"no {event} workflow for feat-cmux-next runs scripts/ci/guards-local.sh")
 
 
