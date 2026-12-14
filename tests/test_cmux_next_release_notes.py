@@ -566,6 +566,69 @@ class ReleaseNotesTests(unittest.TestCase):
         with open(os.path.join(out, "index.json")) as f:
             self.assertEqual([b["build"] for b in json.load(f)["builds"]], ["3"])
 
+    def test_metadata_only_pr_list_skips_file_history(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_notes_metadata", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "fix: preserve focus (#302)")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        with patch.object(notes, "git", side_effect=repo_git) as calls:
+            expected = [(s, a) for s, a, _ in notes.span_commits(self.base, self.head, limit=None)]
+            self.assertEqual(calls.call_count, 2)
+            for limit in (None, 1, 0):
+                calls.reset_mock()
+                self.assertEqual(notes.commits_with_authors(self.base, self.head, limit=limit),
+                                 expected[:limit])
+                self.assertEqual(calls.call_count, 1)
+                self.assertNotIn("--name-only", calls.call_args.args)
+
+    def test_appcast_uses_one_path_scan_and_keeps_full_pr_list(self):
+        import argparse
+        import contextlib
+        import importlib.util
+        import io
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        spec = importlib.util.spec_from_file_location("release_notes_appcast_scan", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        since = self.head
+        for subject in ("fix: keep selection (#401)", "fix: preserve focus (#402)",
+                        "fix: preserve focus again (#402)"):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", subject)
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        update = Mock()
+        fake = type(sys)("nightly_release_notes")
+        fake.update_appcasts = update
+        args = argparse.Namespace(since=since, head=self.head, build="8", appcasts=self.repo,
+                                  feeds=["appcast.xml"])
+        with patch.object(notes, "git", side_effect=repo_git) as calls, \
+                patch.object(notes, "MAX_CHANGES", 1), \
+                patch.dict(sys.modules, {"nightly_release_notes": fake}), \
+                patch.object(sys, "path", list(sys.path)), contextlib.redirect_stdout(io.StringIO()):
+            # Explicitly model the previous cap on summary subjects, but never the PR list.
+            old_subjects = [s for s, _, paths in notes.span_commits(since, self.head, limit=1)
+                            if not notes.tooling_only(paths)]
+            expected = notes.summary_text(notes.summarize_changes(old_subjects)) or "Maintenance and internal improvements."
+            calls.reset_mock()
+            notes.appcast(args)
+            self.assertEqual(calls.call_count, 2)
+            self.assertEqual(sum("--name-only" in c.args for c in calls.call_args_list), 1)
+            update.assert_called_once_with(Path(self.repo), "8", expected, ("appcast.xml",),
+                                           since=since, pull_requests=[402, 401])
+
     def test_prs_lists_each_pr_in_the_span_once_newest_first(self):
         since = self.head
         for subject in ("fix(sidebar): keep the row (#101)", "safe-push train: merge abc", "feat: a tab moves (#102)",
