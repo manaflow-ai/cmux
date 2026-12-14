@@ -315,6 +315,9 @@ def main(out_dir: str | None = None) -> int:
            f"an api_retry the agent got past is counted, not pending: {recovered.meta}")
     expect(not is_api_error(None, "DONE", {"api_retries": 2}, 4), "a trial that retried and finished is not api_error")
 
+    from .receipt_fixture_test import check_mixed_receipt
+    check_mixed_receipt(out, expect)
+
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
     for r in clean:
