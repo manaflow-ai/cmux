@@ -7,6 +7,7 @@ calls first had its runs-on pinned to a label few runners carry, while many runn
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import textwrap
@@ -113,6 +114,242 @@ class PublicationOracleInterleavings(unittest.TestCase):
                 self.assertEqual([v["rule"] for v in result], expected)
 
 
+class VirtualTimeBoundaries(unittest.TestCase):
+    def test_horizon_never_claims_to_reach_an_unprocessed_event(self):
+        from itertools import product
+        import sim
+
+        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        for arrival, duration, horizon in product(
+                (0, 3, 10), (0, 1, 5, 20), (0, 1, 5, 10, 20)):
+            with self.subTest(arrival=arrival, duration=duration, horizon=horizon):
+                scenario = {
+                    "name": "virtual-boundary",
+                    "runs": [{"id": "release", "event": "push",
+                              "sha": "a" * 40, "at": arrival}],
+                    "jobs": {"nightly-next-one": {
+                        "result": "success", "duration": duration,
+                        "outputs": {"feed_written": "true"}}},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1], horizon=horizon)
+                replay.simulate()
+                report = replay.report()
+                completed = arrival + duration <= horizon
+                self.assertEqual(report["end_time"], min(horizon, arrival + duration))
+                self.assertEqual(report["stop_reason"],
+                                 "quiescent" if completed else "horizon")
+                self.assertEqual(len(report["publishes"]), int(completed))
+                self.assertEqual(report["runs"][0]["conclusion"],
+                                 "success" if completed else "in_progress")
+
+    def test_tick_budget_exhaustion_is_explicit(self):
+        from unittest.mock import patch
+        import sim
+
+        replay = sim.Sim({"jobs": {}}, {"name": "loop", "runs": []}, HERE.parents[1])
+        for cap in (1, 2, 5, 100):
+            with self.subTest(cap=cap), patch.object(replay, "_tick", return_value=True) as tick:
+                with self.assertRaisesRegex(RuntimeError, "tick budget"):
+                    replay.simulate(max_ticks=cap)
+                self.assertEqual(tick.call_count, cap)
+                self.assertEqual(replay.stop_reason, "tick_budget")
+
+    def test_malformed_time_inputs_are_rejected(self):
+        import sim
+
+        for horizon in (-1, float("nan"), float("inf")):
+            replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1], horizon=horizon)
+            with self.subTest(horizon=horizon), self.assertRaisesRegex(ValueError, "horizon"):
+                replay.simulate()
+        for duration in (-1, float("nan"), float("inf")):
+            replay = sim.Sim(
+                {"jobs": {"build": {"runs-on": "cmux-linux"}}},
+                {"runs": [{"id": "build", "event": "push", "sha": "a" * 40}],
+                 "jobs": {"build": {"result": "success", "duration": duration}}},
+                HERE.parents[1])
+            with self.subTest(duration=duration), self.assertRaisesRegex(ValueError, "duration"):
+                replay.simulate()
+        for budget in (0, -1, False, 1.5):
+            replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1])
+            with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, "budget"):
+                replay.simulate(max_ticks=budget)
+
+
+class JobPreemptionInterleavings(unittest.TestCase):
+    def test_job_cancel_in_progress_preempts_even_when_runner_is_occupied(self):
+        from itertools import product
+        import sim
+
+        # A publishing job shares a concurrency group across two distinct
+        # workflow runs. It must cancel only the incumbent job, not the
+        # workflow or the next publication, even on a one-slot runner.
+        for cancel, slots, arrival, duration in product(
+                (False, True), (1, 2, 4), (1, 3, 5, 10), (5, 10, 30)):
+            with self.subTest(cancel=cancel, slots=slots, arrival=arrival, duration=duration):
+                workflow = {
+                    "jobs": {
+                        "nightly-next-one": {
+                            "runs-on": "mac-sign",
+                            "concurrency": {
+                                "group": "release",
+                                "cancel-in-progress": "${{ vars.PREEMPT == 'on' }}",
+                            },
+                        },
+                    },
+                }
+                scenario = {
+                    "name": "job-preemption",
+                    "commits": ["a" * 40, "b" * 40],
+                    "vars": {"PREEMPT": "on" if cancel else "off"},
+                    "runs": [
+                        {"id": "old", "event": "push", "sha": "a" * 40},
+                        {"id": "new", "event": "push", "sha": "b" * 40, "at": arrival,
+                         "jobs": {"nightly-next-one": {"duration": 2}}},
+                    ],
+                    "jobs": {"nightly-next-one": {"result": "success",
+                             "duration": duration, "outputs": {"feed_written": "true"}}},
+                    "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots}]},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                old, new = [r.jobs["nightly-next-one"] for r in replay.runs]
+                preempted = cancel and arrival < duration
+                self.assertEqual(old.result, "cancelled" if preempted else "success")
+                self.assertEqual(old.end, arrival if preempted else duration)
+                self.assertEqual(new.start, arrival if preempted else max(arrival, duration))
+                self.assertEqual(new.result, "success")
+                self.assertFalse(replay.runs[0].cancelled, "job cancellation is scoped")
+                if preempted:
+                    self.assertEqual(old.outputs, {})
+                self.assertEqual([p["sha"] for p in replay.report()["publishes"]],
+                                 ["b" * 40] if preempted else ["a" * 40, "b" * 40])
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+                self.assertIsNone(replay.groups["release"]["holder"])
+
+    def test_cancelled_job_exposes_only_cancelled_result_to_downstream(self):
+        import sim
+
+        workflow = {"jobs": {
+            "build": {"runs-on": "build", "concurrency": {"group": "compile",
+                                                        "cancel-in-progress": True}},
+            "publish": {"needs": "build", "runs-on": "publish",
+                        "if": "${{ needs.build.outputs.digest != '' }}"},
+            "cleanup": {"needs": "build", "runs-on": "cleanup",
+                        "if": "${{ always() && needs.build.result == 'cancelled' }}"},
+        }}
+        scenario = {
+            "name": "downstream",
+            "runs": [
+                {"id": "old", "event": "push", "sha": "a" * 40},
+                {"id": "new", "event": "push", "sha": "b" * 40, "at": 1},
+            ],
+            "jobs": {"build": {"result": "success", "duration": 10,
+                               "outputs": {"digest": "artifact"}}},
+            "runners": {"hosts": [
+                {"served_labels": ["build"], "slots": 1},
+                {"served_labels": ["publish"], "slots": 1},
+                {"served_labels": ["cleanup"], "slots": 1},
+            ]},
+        }
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        old, new = replay.runs
+        self.assertEqual(old.jobs["build"].result, "cancelled")
+        self.assertEqual(old.jobs["publish"].result, "skipped")
+        self.assertEqual(old.jobs["cleanup"].result, "success")
+        self.assertEqual(new.jobs["build"].start, 1)
+        self.assertEqual(new.jobs["publish"].result, "success")
+        self.assertEqual(new.jobs["cleanup"].result, "skipped")
+
+
+class JobDeadlineInterleavings(unittest.TestCase):
+    def test_execution_deadline_does_not_include_queue_wait(self):
+        from itertools import product
+        import sim
+
+        for ready, duration, limit, use_expression in product(
+                (0, 5, 30), (1, 3, 5, 12), (2, 5, 10), (False, True)):
+            with self.subTest(ready=ready, duration=duration, limit=limit,
+                              expression=use_expression):
+                workflow = {
+                    "jobs": {"nightly-next-one": {
+                        "runs-on": "mac-sign",
+                        "timeout-minutes": "${{ fromJSON(vars.LIMIT) }}" if use_expression else limit,
+                    }},
+                }
+                scenario = {
+                    "name": "job-deadline",
+                    "commits": ["a" * 40, "b" * 40],
+                    "vars": {"LIMIT": str(limit)},
+                    "runs": [
+                        {"id": "old", "event": "push", "sha": "a" * 40},
+                        {"id": "new", "event": "push", "sha": "b" * 40,
+                         "at": ready + 1, "jobs": {"nightly-next-one": {"duration": 1}}},
+                    ],
+                    "jobs": {"nightly-next-one": {"result": "success",
+                             "duration": duration, "outputs": {"feed_written": "true"}}},
+                    "runners": {"hosts": [
+                        {"served_labels": ["mac-sign"], "slots": 1, "available_at": ready},
+                    ]},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                old, new = [r.jobs["nightly-next-one"] for r in replay.runs]
+                finish = ready + min(duration, limit)
+                timed_out = duration > limit
+                self.assertEqual((old.start, old.end), (ready, finish))
+                self.assertEqual(old.result, "failure" if timed_out else "success")
+                if timed_out:
+                    self.assertIn("timeout-minutes", old.why)
+                    self.assertEqual(old.outputs, {})
+                self.assertEqual((new.start, new.end), (finish, finish + 1))
+                self.assertEqual(new.result, "success")
+                report = replay.report()
+                self.assertEqual([p["sha"] for p in report["publishes"]],
+                                 ["b" * 40] if timed_out else ["a" * 40, "b" * 40])
+                self.assertEqual(report["runs"][0]["conclusion"],
+                                 "failure" if timed_out else "success")
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+
+    def test_timeout_drives_failure_cleanup_and_discards_unfinished_outputs(self):
+        import sim
+
+        workflow = {"jobs": {
+            "build": {"runs-on": "linux", "timeout-minutes": 3},
+            "publish": {"needs": "build", "runs-on": "linux",
+                        "if": "${{ always() && needs.build.outputs.digest != '' }}"},
+            "cleanup": {"needs": "build", "runs-on": "linux", "if": "${{ failure() }}"},
+        }}
+        scenario = {
+            "name": "timeout-cleanup",
+            "runs": [{"id": "run", "event": "push", "sha": "a" * 40}],
+            "jobs": {"build": {"result": "success", "duration": 10,
+                               "outputs": {"digest": "unfinished"}}},
+            "runners": {"hosts": [{"served_labels": ["linux"], "slots": 1}]},
+        }
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        jobs = replay.runs[0].jobs
+        self.assertEqual(jobs["build"].result, "failure")
+        self.assertEqual(jobs["build"].outputs, {})
+        self.assertEqual(jobs["publish"].result, "skipped")
+        self.assertEqual((jobs["cleanup"].start, jobs["cleanup"].result), (3, "success"))
+
+    def test_invalid_timeout_is_not_a_successful_replay(self):
+        import sim
+
+        for limit in (0, -1, False, float("inf"), float("nan"), "invalid"):
+            with self.subTest(limit=limit):
+                replay = sim.Sim(
+                    {"jobs": {"build": {"runs-on": "linux", "timeout-minutes": limit}}},
+                    {"runs": [{"id": "run", "event": "push", "sha": "a" * 40}]},
+                    HERE.parents[1])
+                with self.assertRaisesRegex(ValueError, "invalid timeout-minutes"):
+                    replay.simulate()
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -179,6 +416,26 @@ class RoutingSimTest(unittest.TestCase):
         rc, out = self.run_compare(base, head)
         self.assertNotIn("new-literal-label", out)
         self.assertIn("queue: [few-runners]", out)  # the capacity finding still holds
+
+    def test_label_the_base_lists_as_live_is_not_new(self):
+        # A job moved onto a label the base's .github/live-runner-labels.txt lists adds no label (2026-12-14,
+        # cmux#82883: the lane-host jobs moving from their old alias to cmux-agent-host-linux).
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
+        narrow = "few-runners"  # NARROW's label
+        (base / ".github" / "live-runner-labels.txt").write_text(f"# live\n{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertNotIn("new-literal-label", out)
+
+    def test_head_listing_a_label_does_not_bless_it(self):
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        narrow = "few-runners"  # NARROW's label
+        (head / ".github" / "live-runner-labels.txt").write_text(f"{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
 
     def test_no_census_runs_structural_checks(self):
         import contextlib
@@ -296,6 +553,57 @@ class RoutingSimTest(unittest.TestCase):
 
 class CancellationInterleavings(unittest.TestCase):
     """Explore a cross-ref shared job queue while PR workflows supersede each other."""
+
+    def test_workflow_cancellation_preserves_only_completed_outputs(self):
+        from itertools import product
+        import sim
+
+        for arrival, setup_duration, build_duration, slots in product(
+                (2, 4, 6), (0, 1), (8, 16), (1, 2, 4)):
+            with self.subTest(arrival=arrival, setup_duration=setup_duration,
+                              build_duration=build_duration, slots=slots):
+                workflow = {
+                    "concurrency": {"group": "revision", "cancel-in-progress": True},
+                    "jobs": {
+                        "setup": {"runs-on": "linux"},
+                        "build": {"needs": "setup", "runs-on": "linux"},
+                        "consume": {"needs": "build", "runs-on": "linux",
+                                    "if": "${{ always() && needs.build.outputs.digest != '' }}"},
+                        "recover": {
+                            "needs": ["setup", "build"], "runs-on": "linux",
+                            "if": ("${{ always() && needs.build.result == 'cancelled' "
+                                   "&& needs.setup.outputs.receipt == 'ready' "
+                                   "&& needs.build.outputs.digest == '' }}"),
+                        },
+                    },
+                }
+                scenario = {
+                    "name": "cancelled-output-receipts",
+                    "runs": [
+                        {"id": "old", "event": "push", "sha": "a" * 40},
+                        {"id": "new", "event": "push", "sha": "b" * 40, "at": arrival},
+                    ],
+                    "jobs": {
+                        "setup": {"result": "success", "duration": setup_duration,
+                                  "outputs": {"receipt": "ready"}},
+                        "build": {"result": "success", "duration": build_duration,
+                                  "outputs": {"digest": "modeled-unfinished-artifact"}},
+                    },
+                    "runners": {"hosts": [{"served_labels": ["linux"], "slots": slots}]},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                old, new = replay.runs
+                self.assertEqual(old.jobs["setup"].outputs, {"receipt": "ready"})
+                self.assertEqual(old.jobs["build"].result, "cancelled")
+                self.assertEqual(old.jobs["build"].end, arrival)
+                self.assertEqual(old.jobs["build"].outputs, {})
+                self.assertEqual(old.jobs["consume"].result, "skipped")
+                self.assertEqual(old.jobs["recover"].result, "success")
+                self.assertEqual(new.jobs["build"].result, "success")
+                self.assertEqual(new.jobs["consume"].result, "success")
+                self.assertEqual(new.jobs["recover"].result, "skipped")
+                self.assertFalse(replay.runner_claims)
 
     def test_superseded_waiters_never_run_or_occupy_a_queue_slot(self):
         from itertools import product

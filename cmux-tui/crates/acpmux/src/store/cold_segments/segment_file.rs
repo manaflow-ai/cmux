@@ -133,22 +133,27 @@ impl ColdFile {
     /// `log_line::offset_of_seq` from the index: the chunks' first seqs name the one chunk the
     /// offset is in, and only that one is decoded.
     pub(crate) fn offset_of_seq(&mut self, before: u64) -> Result<u64> {
-        let chunks = self.index.chunks.clone();
-        if chunks.iter().any(|c| c[4] == 0) {
+        if self.index.chunks.iter().any(|c| c[4] == 0) {
             return log_line::offset_of_seq(self, before);
         }
         // The first chunk that starts at or past `before`: the offset is in the one before it.
-        let next = chunks.partition_point(|c| c[4] < before);
+        let next = self.index.chunks.partition_point(|c| c[4] < before);
         let Some(i) = next.checked_sub(1) else { return Ok(0) };
-        let Some(&[start, ..]) = chunks.get(i) else { return Ok(0) };
-        let fallback = chunks.get(next).map_or(self.index.raw_len, |c| c[0]);
+        let Some(&[start, ..]) = self.index.chunks.get(i) else { return Ok(0) };
+        let fallback = self.index.chunks.get(next).map_or(self.index.raw_len, |c| c[0]);
         let bytes = self.chunk(i)?;
         let mut off = 0usize;
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if record_seq(line).is_some_and(|seq| seq >= before) {
+        for nl in memchr::memchr_iter(b'\n', bytes) {
+            let end = nl + 1;
+            if bytes.get(off..end).and_then(record_seq).is_some_and(|seq| seq >= before) {
                 return Ok(start + off as u64);
             }
-            off += line.len();
+            off = end;
+        }
+        if off < bytes.len()
+            && bytes.get(off..).and_then(record_seq).is_some_and(|seq| seq >= before)
+        {
+            return Ok(start + off as u64);
         }
         Ok(fallback)
     }

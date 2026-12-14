@@ -140,7 +140,8 @@ class RunnerSetTests(unittest.TestCase):
             ("cmux-next.yml", "path_route"): OWNED_LIGHT_TAILS,
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
+            # cmux#82883 names that pool by its current label, cmux-agent-host-linux.
+            ("ci-guards.yml", "guard-status"): "|| 'cmux-agent-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):
@@ -303,8 +304,10 @@ class RunnerSetTests(unittest.TestCase):
         for name in sorted(mac):
             with self.subTest(job=name):
                 self.assertIn("macos-placement", ancestors(name), f"{name} takes a Mac before the quiet period ends")
-        self.assertTrue(jobs["dev-landing-place"]["if"].startswith("${{ github.event_name == 'push'"))
-        self.assertEqual(needs("dev-landing-compile"), ["dev-landing-place"])
+        # The DEV landing compile is push only, in its own file (cmux-next-dev-landing.yml, split out of cmux-next.yml).
+        landing = yaml.safe_load((WORKFLOWS / "cmux-next-dev-landing.yml").read_text())["jobs"]
+        self.assertTrue(landing["dev-landing-place"]["if"].startswith("${{ github.event_name == 'push'"))
+        self.assertEqual(landing["dev-landing-compile"]["needs"], "dev-landing-place")
         # The Linux work starts at once: none of it waits for the sleep.
         for name in ("push-head-preflight", "path_route", "checks", "fast-tier-cargo",
                      "web-bundles", "app-compile-placement", "app-compile-fleet"):

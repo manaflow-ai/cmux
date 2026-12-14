@@ -886,7 +886,7 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]),
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]), "flow_steps": [],
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
@@ -946,6 +946,10 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # The flow the look will run (None: the generic walk): the hot-verify client refuses a recorded flow look
     # without --video before it queues one (video_refusal).
     out["flow"] = planned_flow(changed)
+    # Its steps, so the client asks for a worker that can deliver them (cmuxterm-hq build-fleet/hot-verify
+    # look_where: a type or key step needs the console session, gui-console-input-v1). cmux#82919's
+    # chat-picture-rail look (2026-12-14) typed into the composer from an off-console session and ran 1 of 36 steps.
+    out["flow_steps"] = planned_flow_steps(out["flow"])
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -3484,6 +3488,17 @@ def planned_flow(changed) -> str | None:
     return flow["name"] if flow else None
 
 
+def planned_flow_steps(name: str | None) -> list:
+    """The steps of the flow NAME (planned_flow's answer), [] for the generic walk or a flow that is gone."""
+    if not name:
+        return []
+    try:
+        flows = look_flow.load_flows()
+    except look_flow.FlowError:
+        return []
+    return next((list(f.get("steps") or []) for f in flows if f.get("name") == name), [])
+
+
 def video_refusal(flow: dict | None, no_video: bool) -> str | None:
     """Why a look must not start: a FLOW (its proof is the before and after video and GIF) with --no-video. Said
     before the copy launches, not as flow_pass's error after every step ran (cmux#77990, 2026-12-11: "flow before:
@@ -4352,12 +4367,23 @@ def checked_output(path: str) -> bool:
 PACKAGE_MANIFESTS = ("Package.swift", "Package.resolved")
 
 
+def cef_shim_source(path: str) -> bool:
+    """Inputs compiled by build-cef-shim.sh in a complete app, never a Swift-only swap."""
+    if path == "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h":
+        return True
+    root = "Packages/macOS/CmuxNext/CEFShim/src/"
+    name = path.removeprefix(root)
+    return (path.startswith(root) and "/" not in name and not name.startswith(".")
+            and name.endswith((".h", ".mm")))
+
+
 def can_build_swift_app(planned: dict) -> bool:
     """Whether a complete fleet app of the head covers every build reason in the plan: the look then shows that app
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the CEF shim sources compiled by the complete app build (cef_shim_source),
+    the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -4374,7 +4400,8 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path) or app_package(path) or checked_output(path))
+                                   or web_bundle_output(path) or app_package(path) or checked_output(path)
+                                   or cef_shim_source(path))
                              for path in paths)
                for reason, paths in build.items())
 
@@ -4384,10 +4411,11 @@ SWAP_REASONS = {"Swift", "Swift, resources or manifests", "strings"}
 
 def swap_carries(planned: dict) -> bool:
     """Whether a swap of the head's Swift into NIGHTLY's copy (look --head-app, swap-binary.sh) carries every build
-    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the FFI and the web ABI need
+    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the CEF shim, FFI and web ABI need
     the complete fleet app (can_build_swift_app); the plan's web and rust layers go in after the swap."""
     build = planned.get("build")
-    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS)
+    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS
+                and not any(cef_shim_source(path) for paths in build.values() for path in paths))
 
 
 def _ci_client() -> str:
