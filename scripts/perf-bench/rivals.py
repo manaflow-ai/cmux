@@ -89,8 +89,10 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -214,8 +216,55 @@ def growth_by_process(series: dict, settle_cut: float) -> list[dict]:
         out.append({"pid": pid, "kind": entry["kind"], "group": group_of(entry["kind"]),
                     "command": entry.get("command", "")[:120], "first_mb": round(settled[0][1], 1),
                     "last_mb": round(settled[-1][1], 1), "growth_mb_per_min": slope_per_min(settled),
-                    "added_mb": round(added, 1), "steady": steady, "born_s": born, "gone_s": gone})
+                    "added_mb": round(added, 1), "steady": steady, "born_s": born, "gone_s": gone,
+                    "page": entry.get("page")})
     return sorted(out, key=lambda row: -row["added_mb"])
+
+
+def renderer_pages(report: dict) -> dict[int, str]:
+    """Join the renderers.list helpers to pages by client ID. Never keep URLs, titles or tab identifiers."""
+    roles: dict[int, set[str]] = {}
+    for page in report["pages"]:
+        url = page["url"]
+        if url.startswith("cmux-page://cmux."):
+            role = urlsplit(url).netloc.removeprefix("cmux.")
+            if role not in {"agent", "artifacts", "chief-views", "diff", "home", "markdown", "onboarding",
+                            "settings", "sidebar-chats"}:
+                role = "internal"
+        elif url.startswith(("http://", "https://")):
+            role = "browser-tab"
+        else:
+            role = "blank" if url in ("", "about:blank") else "other"
+        owner = (page.get("owner") or {}).get("kind")
+        if owner in ("agent", "browser"):
+            role += f" [{owner} tab]"
+        if page.get("hidden"):
+            role += " (hidden)"
+        for client in page["renderer_clients"]:
+            roles.setdefault(client, set()).add(role)
+    return {helper["pid"]: "(extension)" if helper["extension"] else
+            " + ".join(sorted(roles.get(helper.get("client"), ()))) or "(no page)"
+            for helper in report["helpers"]}
+
+
+def label_renderers(sock: str, series: dict, pids: list[int]) -> None:
+    """One snapshot per sample with a new renderer. Allow two retries while a page is attaching."""
+    from session_real import app_rpc
+
+    pending = [pid for pid in pids if series[pid]["kind"] == "renderer"
+               and series[pid].get("page") in (None, "(no page)", "(unavailable)")
+               and series[pid].get("attempts", 0) < 3]
+    if not pending:
+        return
+    try:
+        labels = renderer_pages(app_rpc(sock, "renderers.list", {"interval_ms": 0}, timeout=4))
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        # A missing socket or an older report must not abort a measurement or expose the raw reply.
+        labels = {}
+    for pid in pending:
+        entry = series[pid]
+        entry["attempts"] = entry.get("attempts", 0) + 1
+        entry["page"] = labels.get(pid, entry.get("page", "(unavailable)"))
 
 
 def growth_split(rows: list[dict], group: str, minutes: float) -> dict:
@@ -471,6 +520,7 @@ class App:
         self.bundle = self.source
         self.helper = helper
         self.instance = None
+        self.socket_dir = None
         self.translocated = False  # quarantined launch: look for the app under AppTranslocation too
 
     def launch(self, profile: str, urls: list[str] | None = None):
@@ -487,9 +537,15 @@ class App:
             config = os.path.join(profile, "cmux.json")
             if not os.path.exists(config):
                 with open(config, "w") as handle:
-                    json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, handle)
+                    json.dump({"updates": {"automatic": "off", "installOnQuit": False}}, handle)
+            # CMUX_DISABLE_AUTO_UPDATE is the forced policy (ManagedUpdatePolicy): no check, whatever the config says.
             env.update({"USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1"})
+                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1",
+                        "CMUX_DISABLE_AUTO_UPDATE": "1"})
+            # A short path (a socket path caps at 104 bytes): the soak asks it which page a new renderer hosts.
+            self.socket_dir = tempfile.TemporaryDirectory(prefix="rivals-", dir="/tmp")
+            env.update({"CMUX_NEXT_SOCKET_PATH": os.path.join(self.socket_dir.name, "app.sock"),
+                        "CMUX_NEXT_SOCKET_MODE": "automation"})
         if self.name in CHROMIUM:
             args = [f"--user-data-dir={os.path.join(profile, 'data')}", "--password-store=basic", "--use-mock-keychain"]
         elif self.name in ELECTRON:
@@ -566,6 +622,9 @@ class App:
             self.helper.run("terminate", str(self.instance.pid))
             self.instance.end(grace=15)
             self.instance = None
+        if self.socket_dir:
+            self.socket_dir.cleanup()
+            self.socket_dir = None
 
     def cpu_seconds(self) -> float:
         import procs
@@ -694,9 +753,12 @@ class Run:
             memory = app.instance.memory(per_pid=True)
             now = time.monotonic() - began
             points.append((now, memory["mb"]))
-            for row in memory.get("pids", []):
+            rows = memory.get("pids", [])
+            for row in rows:
                 entry = series.setdefault(row["pid"], {"kind": row["kind"], "command": row["command"], "points": []})
                 entry["points"].append((now, row["footprint_mb"]))
+            if app.socket_dir:
+                label_renderers(os.path.join(app.socket_dir.name, "app.sock"), series, [row["pid"] for row in rows])
             groups.append(by_group(memory["kinds"], window["kinds"]))
             if last_round:
                 last_window, detail_memory = window, memory
@@ -1022,12 +1084,12 @@ def growth_by_process_lines(samples: list[dict], present: list[str], top: int = 
             if row and (row["steady"] or row["churn"] or row["born"] or row["gone"]):
                 lines.append(f"| {GROUP_LABELS[group]} | {row['steady']:+.3f} | {row['churn']:+.3f} | {row['born']} | "
                              f"{row['gone']} |")
-        lines += ["", "| pid | group | kind | first (MB) | last (MB) | added (MB) | slope (MB/min) | born / gone (s) |",
-                  "|---:|---|---|---:|---:|---:|---:|---|"]
+        lines += ["", "| pid | group | kind | page | first (MB) | last (MB) | added (MB) | slope (MB/min) | born / gone (s) |",
+                  "|---:|---|---|---|---:|---:|---:|---:|---|"]
         for row in (last.get("pids") or [])[:top]:
             slope = row.get("growth_mb_per_min")
             when = " / ".join(str(v) if v is not None else "-" for v in (row.get("born_s"), row.get("gone_s")))
-            lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row['first_mb']:,.1f} | "
+            lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row.get('page') or '–'} | {row['first_mb']:,.1f} | "
                          f"{row['last_mb']:,.1f} | {row['added_mb']:+,.1f} | "
                          f"{'–' if slope is None else f'{slope:+.3f}'} | {when} |")
         lines.append("")
