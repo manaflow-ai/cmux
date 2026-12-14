@@ -6,7 +6,6 @@ import { TypingTagline } from "@/app/[locale]/typing";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
 import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
-import { NextCallout } from "@/app/[locale]/components/next-callout";
 import { FaqPlatformAnswer } from "@/app/[locale]/components/faq-platform-answer";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
@@ -108,7 +107,6 @@ function HomeContent() {
           <DownloadButton location="hero" edition="classic" />
           <GitHubButton />
         </div>
-        <NextCallout className="mb-4" />
 
         {/* Features */}
         <section
