@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -105,26 +106,34 @@ ALLOWED: dict[tuple[str, str], str] = {
 }
 
 
-MANIFEST = ".github/ci-infra.manifest"
+OVERLAY = ".github/actions/ci-infra-lay/action.yml"
+OVERLAY_DIR = "scripts/ci/"
 
 
 def carried(root: Path = ROOT):
-    """A predicate on a repository-relative path: is this file one cmux-infra's pin carries (and so this check's to
-    hold)? In a cmux checkout the pin's files are .github/ci-infra.manifest's list, plus any file the overlay added
-    that cmux does not track yet (a new test in a cmux-infra pull request). A file cmux tracks and the manifest does not
-    list is cmux's own (scripts/cmux-next/tests/*, tests/test_cmux_next_prepush_gate.py): cmux edits it, so a finding
-    there must never fail this repository's check. With no manifest (a scratch tree) every file is carried."""
-    manifest = root / MANIFEST
-    if not manifest.is_file():
+    """A predicate on a repository-relative path: is this file one cmux-infra carries (and so this check's to hold)?
+    In a cmux checkout (it has the ci-infra-lay action, RFD 0284) that is scripts/ci/**, which each CI job lays from
+    ci-stable, plus any file the overlay added that cmux does not track yet. A file cmux tracks outside scripts/ci is
+    cmux's own (scripts/cmux-next/tests/*, tests/*): cmux edits it, so a finding there must never fail this
+    repository's check. With no lay action (cmux-infra's own tree) every file is carried."""
+    if not (root / OVERLAY).is_file():
         return lambda rel: True
-    listed = {line.split(None, 1)[1].strip() for line in manifest.read_text().splitlines()
-              if line.strip() and not line.startswith("#") and len(line.split(None, 1)) == 2}
+    # A git that fails (or answers nothing) must fail this check loudly. Read as "nothing tracked", it held every
+    # cmux-owned test to the check and reported dozens of findings that were none (cmux#81507, run 49049269485).
+    # A read-only listing of this checkout: a CI job whose user does not own the checkout gets "detected dubious
+    # ownership" from git, so the root is named safe for this one call (no hook or config of it runs).
+    command = ["git", "-c", f"safe.directory={root}", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"]
     try:
-        tracked = set(subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"],
-                                     capture_output=True, text=True, check=True).stdout.split("\0"))
-    except (OSError, subprocess.CalledProcessError):
-        tracked = set()  # no git: every file is held, the strict side
-    return lambda rel: rel in listed or rel not in tracked
+        done = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        raise RuntimeError(f"carried(): cannot run git to list the files cmux tracks: {error}") from error
+    if done.returncode != 0:
+        raise RuntimeError(f"carried(): `{' '.join(command)}` failed (exit {done.returncode}): {done.stderr.strip()}")
+    tracked = {rel for rel in done.stdout.split("\0") if rel}
+    if not tracked:
+        raise RuntimeError(f"carried(): `{' '.join(command)}` lists no tracked file under tests or scripts in a "
+                           "checkout with the ci-infra-lay action: git read the wrong repository or an empty index")
+    return lambda rel: rel.startswith(OVERLAY_DIR) or rel not in tracked
 
 
 def test_files(root: Path = ROOT) -> list[Path]:
@@ -140,7 +149,6 @@ def test_files(root: Path = ROOT) -> list[Path]:
 # entry is found in one overlay and not the next: three came from GitHub's run (job 150513707558 at 4a51886e05b) and
 # the shrink-only removal below holds only files outside scripts/ci.
 TWO_OBJECTS_LEFT = frozenset({
-    "cmux-next-ios/scripts/app_review_gate.py",
     "scripts/ci/affected_jobs.py",
     "scripts/ci/affected_tests.py",
     "scripts/ci/cargo_test_verdict.py",
@@ -168,27 +176,28 @@ TWO_OBJECTS_LEFT = frozenset({
     "scripts/ci/warm-verdict-worker.py",
     "scripts/ci/web_subareas.py",
     "scripts/ci/webviews_affected.py",
-    "scripts/cmux-next/arch_counts.py",
-    "scripts/cmux-next/guardrails.py",
-    "scripts/cmux-next/hot-verify.py",
-    "scripts/cmux-next/prepush-gate.py",
-    "scripts/cmux-next/swift-logic-lines.py",
-    "scripts/cmux-next/tag_teardown.py",
-    "scripts/perf-bench/xbench.py",
-    "scripts/verification_receipt.py",
-    "tests/allowlist_json.py",
     "tests/git_fixture_env.py",
-    "tests/test_base_red_excuse.py",
-    "tests/test_ci_pr_runs_cancel_superseded.py",
-    "tests/test_ci_sparse_checkout_imports.py",
-    "tests/test_side_instance_remake_clears_old_identity.py",
 })
 
 
 BY_NAME = {"import_module", "__import__"}
 
 
+_SCANS: dict[tuple[str, int, int], tuple] = {}
+
+
 def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
+    """scan_file(path), once per file version: three tests walk the same ~1,400 files (about 47 s each on a loaded
+    runner, 2026-12-12), so a file's parse is kept by its path, mtime and size. A raise is not kept."""
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if key not in _SCANS:
+        _SCANS[key] = scan_file(path)
+    imported, loads, unread = _SCANS[key]
+    return set(imported), list(loads), list(unread)
+
+
+def scan_file(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
     """(names the file imports, [(line, loader, stem)] of its path loads of a repository file, [(line, call)] of its
     imports by a name this scan cannot read). An import by name is `import x`, import_module("x") or __import__("x"),
     or a call of the file's own import helper (`def load(name, ...): ... importlib.import_module(name)`) as
@@ -586,11 +595,16 @@ class ScriptModuleLoadTests(unittest.TestCase):
         for rel in required:
             self.assertIn(rel, shared)
         found: dict[str, list[str]] = {}
-        for order in (shared, list(reversed(shared))):
+        # Both orders at once, each in its own interpreter: one after the other they were the longest single guard
+        # file's main cost in CI (about 190 s, 2026-12-12).
+        orders = (shared, list(reversed(shared)))
+        with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:
+            runs = [pool.submit(subprocess.run, [sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
+                                cwd=ROOT, capture_output=True, text=True, timeout=600,
+                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}) for order in orders]
+        for order, run in zip(orders, runs):
             with self.subTest(first=order[0]):
-                done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
-                                      cwd=ROOT, capture_output=True, text=True, timeout=600,
-                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                done = run.result()
                 self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
                 found.update(result["two"])
@@ -610,9 +624,39 @@ class ScriptModuleLoadTests(unittest.TestCase):
         fixed = sorted(rel for rel in set(TWO_OBJECTS_LEFT) - set(found) if not rel.startswith("scripts/ci/"))
         self.assertEqual(fixed, [], "fixed: take these out of TWO_OBJECTS_LEFT")
 
+    def test_a_git_that_fails_is_an_error_not_findings(self):
+        """cmux#81507: `git ls-files` failing made carried() hold every file, so each cmux-owned path load read as a
+        finding. A failed or empty answer is now an error that names git, and the scan makes no findings from it."""
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / OVERLAY).parent.mkdir(parents=True)
+            (root / OVERLAY).write_text("name: lay\n")
+            (root / "tests").mkdir()
+            (root / "tests/test_user.py").write_text("import ring\n")
+            (root / "tests/test_owned.py").write_text(
+                "import importlib.util\nfrom pathlib import Path\n"
+                "spec = importlib.util.spec_from_file_location(\"ring\", Path(__file__).parents[1] / \"scripts/ring.py\")\n")
+            (root / "scripts").mkdir()
+            (root / "scripts/ring.py").write_text("")
+            failed = subprocess.CompletedProcess(["git"], 128, stdout="", stderr="fatal: detected dubious ownership")
+            with mock.patch.object(subprocess, "run", return_value=failed):
+                with self.assertRaisesRegex(RuntimeError, "dubious ownership"):
+                    carried(root)
+                with self.assertRaises(RuntimeError):
+                    two_object_loads(root)
+            empty = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
+            with mock.patch.object(subprocess, "run", return_value=empty):
+                with self.assertRaisesRegex(RuntimeError, "no tracked file"):
+                    carried(root)
+            with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError("git")):
+                with self.assertRaisesRegex(RuntimeError, "cannot run git"):
+                    carried(root)
+
     def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
-        """A path load in a file cmux tracks and .github/ci-infra.manifest does not list (cmux's own) is no finding of
-        this repository; the same load in a listed file, or in one the overlay added, still is."""
+        """A path load in a file cmux tracks outside scripts/ci (cmux's own) is no finding of this repository; the same
+        load in one the overlay added, still is, and scripts/ci itself is carried."""
         import tempfile
         spec = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
         git_fixture_env = importlib.util.module_from_spec(spec)
@@ -629,16 +673,17 @@ class ScriptModuleLoadTests(unittest.TestCase):
             (root / ".github").mkdir()
             (root / "scripts/ci/ring.py").write_text("")
             (root / "tests/test_user.py").write_text("import ring\n")
-            for name in ("test_owned", "test_carried", "test_new"):
+            for name in ("test_owned", "test_new"):
                 (root / f"tests/{name}.py").write_text(load)
-            (root / ".github/ci-infra.manifest").write_text("# copy\n" + "0" * 64 + "  tests/test_carried.py\n")
+            (root / OVERLAY).parent.mkdir(parents=True)
+            (root / OVERLAY).write_text("name: lay\n")
             git_fixture_env.init_repo(root)
             env = git_fixture_env.fixture_env()
-            subprocess.run(["git", "add", "tests/test_owned.py", "tests/test_carried.py", "tests/test_user.py"],
+            subprocess.run(["git", "add", "tests/test_owned.py", "tests/test_user.py", "scripts/ci/ring.py"],
                            cwd=root, check=True, env=env, capture_output=True)
             findings, _, _ = two_object_loads(root)
-        self.assertEqual(sorted(f.split(":")[0] for f in findings), ["tests/test_carried.py", "tests/test_new.py"],
-                         findings)
+            self.assertTrue(carried(root)("scripts/ci/ring.py"))
+        self.assertEqual(sorted(f.split(":")[0] for f in findings), ["tests/test_new.py"], findings)
 
     def test_files_importing_through_a_load_helper_are_in_the_sharing_set(self):
         """#41653 review: `def load(name): ... return importlib.import_module(name)` called as load("procs") is an

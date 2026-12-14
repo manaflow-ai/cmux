@@ -53,6 +53,8 @@ A label `<x>` in prose, and `com.cmuxterm.next.prose-only` outside the section, 
 
 
 def _load(name, path):
+    if name in sys.modules:  # one module object per file, whichever test loads it first
+        return sys.modules[name]  # (tests/test_script_module_loads.py)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -60,8 +62,11 @@ def _load(name, path):
     return module
 
 
-git_fixture_env = _load("git_fixture_env", SOURCE / "tests/git_fixture_env.py")
-guardrails = _load("cmux_next_guardrails_blocking", SOURCE / "scripts/cmux-next/guardrails.py")
+import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)
+_gfe_spec = _gfe_util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+git_fixture_env = _gfe_util.module_from_spec(_gfe_spec)
+_gfe_spec.loader.exec_module(git_fixture_env)
+guardrails = _load("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
 
 # rule id -> (target directory, text that adds it, the right pattern or its reviewed escape)
 CASES = {

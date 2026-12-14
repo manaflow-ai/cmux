@@ -255,6 +255,42 @@ public final class ConversationStore {
         }
     }
 
+    /// What the transcript's scroll indicator reads when the conversation opens: how far back
+    /// the phone's history goes, and what an earlier run measured of it. Nil with no history
+    /// kept.
+    public func storedScrollKnob() async -> ConversationStoredScrollKnob? {
+        guard let cache = transcriptCache, let key = transcriptCacheKey else { return nil }
+        let stored = await cache.scrollKnob(key)
+        guard transcriptCache === cache, transcriptCacheKey == key else { return nil }
+        return stored
+    }
+
+    /// Keeps what the transcript measured beside the conversation's history.
+    public func saveScrollKnob(_ knob: ConversationStoredScrollKnob) {
+        guard let transcriptCache, let transcriptCacheKey, hasLoadedNewest else { return }
+        transcriptCache.saveScrollKnob(transcriptCacheKey, knob)
+    }
+
+    /// An attachment's bytes as this device holds them (a host's kept pictures), asked for a
+    /// message read from the device's history, which stores none. Nil: there are none, and the
+    /// attachment shows its placeholder until the server's page brings it. With it, a kept
+    /// picture is drawn with the kept row, before any link: without it the row waited for the
+    /// link to learn that its bytes were on the device all along.
+    public var keptAttachmentData: (@MainActor (ConversationAttachment) -> Data?)?
+
+    /// `messages` with the bytes this device holds for the attachments that came without any.
+    private func withKeptBytes(_ messages: [ConversationMessage]) -> [ConversationMessage] {
+        guard let keptAttachmentData else { return messages }
+        return messages.map { message in
+            guard message.attachments.contains(where: { $0.localData == nil }) else { return message }
+            var message = message
+            for index in message.attachments.indices where message.attachments[index].localData == nil {
+                message.attachments[index].localData = keptAttachmentData(message.attachments[index])
+            }
+            return message
+        }
+    }
+
     /// The kept messages become the transcript, unless the server's already did.
     private func showKept(_ kept: ConversationTranscriptSnapshot) {
         guard !hasLoadedNewest, !kept.messages.isEmpty, !messages.contains(where: { $0.seq != nil }) else { return }
@@ -263,7 +299,7 @@ public final class ConversationStore {
         let local = messages
         messages = []
         indexByID = [:]
-        for message in kept.messages { upsert(message) }
+        for message in withKeptBytes(kept.messages) { upsert(message) }
         for message in local { upsert(message) }
         sortAndReindex()
         isShowingKeptTranscript = true
@@ -1371,7 +1407,7 @@ public final class ConversationStore {
     private func applyOlder(_ page: ConversationHistoryPage, expectedOldest: Int) {
         olderWanted = false
         var olderMessages: [ConversationMessage] = []
-        for message in page.messages where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
+        for message in withKeptBytes(page.messages) where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
             guard let seq = message.seq, seq < expectedOldest else { continue }
             olderMessages.append(message)
         }
@@ -1669,7 +1705,7 @@ public final class ConversationStore {
         isLoadingNewer = false
         guard !isAtNewest else { return }
         var added: [ConversationMessage] = []
-        for message in page.sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
+        for message in withKeptBytes(page).sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
             guard let seq = message.seq, seq > newestSeq, !message.isScheduled, indexByID[message.id] == nil,
                   !deletedMessageIDs.contains(message.id) else { continue }
             added.append(absorbPoll(message))
@@ -1833,6 +1869,9 @@ public final class ConversationStore {
     ) -> String? {
         let (trimmed, runs) = ConversationRichText.trimmed(text, runs: textRuns)
         guard (!trimmed.isEmpty || !images.isEmpty || !files.isEmpty), let meID else { return nil }
+        // No room in the outbox: nothing is sent or shown, and the caller keeps the message.
+        let mediaBytes = images.reduce(0) { $0 + $1.data.count } + files.reduce(0) { $0 + $1.data.count }
+        guard sendRefusal(mediaBytes: mediaBytes) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let leading = text.prefix { $0.isWhitespace || $0.isNewline }.utf16.count
@@ -1844,7 +1883,8 @@ public final class ConversationStore {
                 width: image.width,
                 height: image.height,
                 url: nil,
-                localData: image.data
+                localData: image.data,
+                mimeType: image.mimeType
             )
         } + files.enumerated().map { offset, file in
             ConversationAttachment(
@@ -1879,6 +1919,15 @@ public final class ConversationStore {
         setLocalTyping(false)
         transmit(clientID: clientID, images: images, files: files)
         return pending.rowID
+    }
+
+    /// Why a new message with `mediaBytes` of attachments would not be taken now
+    /// (``ConversationSendOutbox/refusal(messages:mediaBytes:)``), or nil. `messages`: how many
+    /// rows it is sent as (text with a recording is two). A composer asks before it
+    /// clears, so a refused message stays in it; ``send(text:images:replyToID:mentions:textRuns:linkPreview:effect:files:)``
+    /// and the other sends return nil for one.
+    public func sendRefusal(mediaBytes: Int, messages: Int = 1) -> ConversationSendRefusal? {
+        sendOutbox?.refusal(messages: messages, mediaBytes: mediaBytes)
     }
 
     /// Re-sends a failed message with the same client id (server dedupes).
@@ -1920,7 +1969,8 @@ public final class ConversationStore {
     private func transmitAgain(_ message: ConversationMessage, clientID: String) {
         let images = message.attachments.compactMap { attachment -> (data: Data, width: Int, height: Int, mimeType: String)? in
             guard attachment.kind == .image, let data = attachment.localData else { return nil }
-            return (data, attachment.width, attachment.height, "image/jpeg")
+            // The type it was first sent as (kept with the row, and on disk with an unsent one).
+            return (data, attachment.width, attachment.height, attachment.mimeType ?? "image/jpeg")
         }
         let audio = message.audioAttachment.flatMap { attachment -> PendingAudio? in
             guard let data = attachment.localData, let info = attachment.audio else { return nil }
@@ -2079,7 +2129,7 @@ public final class ConversationStore {
     /// appears at once with the local recording, so it plays before upload.
     @discardableResult
     public func sendAudio(data: Data, info: ConversationAudioInfo, replyToID: String? = nil) -> String? {
-        guard let meID, !data.isEmpty else { return nil }
+        guard let meID, !data.isEmpty, sendRefusal(mediaBytes: data.count) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()
@@ -2768,7 +2818,7 @@ extension ConversationStore {
     public func sendPoll(question: String, choices: [String], replyToID: String? = nil) -> String? {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         let choices = choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard (2...ConversationPoll.maxOptions).contains(choices.count), let meID else { return nil }
+        guard (2...ConversationPoll.maxOptions).contains(choices.count), let meID, sendRefusal(mediaBytes: 0) == nil else { return nil }
         // A send lands under the newest message: a window away from it comes back first.
         showNewest(quoting: replyToID)
         let clientID = makeClientMessageID()

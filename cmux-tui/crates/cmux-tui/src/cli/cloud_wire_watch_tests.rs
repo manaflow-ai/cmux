@@ -74,6 +74,8 @@ async fn it_mints_a_ticket_subscribes_on_welcome_and_prints_each_frame() {
         let post = ticket(&listener, r#"{"ticket":"tk1"}"#).await;
         let (socket, _) = listener.accept().await.unwrap();
         let mut seen = (String::new(), String::new());
+        // tungstenite's handshake Callback fixes this Result type, so its Err cannot be boxed here.
+        #[allow(clippy::result_large_err)]
         let callback = |request: &Request, mut response: Response| {
             let header = |name: &str| {
                 request
@@ -118,7 +120,7 @@ async fn it_mints_a_ticket_subscribes_on_welcome_and_prints_each_frame() {
     });
     let mut lines = Vec::new();
     let last = watch(&input(&format!("http://{address}"), Some("team_1")), &mut |line: &Value| {
-        lines.push(line.clone())
+        lines.push(line.clone());
     })
     .await;
     assert_eq!(

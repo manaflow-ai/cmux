@@ -258,6 +258,17 @@ async fn a_lone_agent_message_a_429_refused_goes_in_once_the_limit_lifts() {
 /// backoff and the park after six strikes are #45867's, unchanged.
 #[tokio::test]
 async fn a_probe_under_a_429_is_one_model_request_with_no_steer_into_it() {
+    probe_with_reports(true).await;
+}
+
+/// A chat without an inbox receives agent steers directly. Messages sent during backoff can
+/// also try to steer from the queue as soon as the next agent turn starts.
+#[tokio::test]
+async fn a_429_probe_defers_direct_and_queued_agent_steers() {
+    probe_with_reports(false).await;
+}
+
+async fn probe_with_reports(inbox: bool) {
     /// Long enough for three probes at the scaled backoff, short of the sixth strike's park.
     const REPORTS: usize = 80;
     let root = std::env::temp_dir().join(format!("acpmux-429-probe-{}", uuid::Uuid::now_v7()));
@@ -270,7 +281,7 @@ async fn a_probe_under_a_429_is_one_model_request_with_no_steer_into_it() {
         ("FAKE_CLAUDE_STEER".to_owned(), "1".to_owned()),
         ("FAKE_WIRE_LOG".to_owned(), wire.to_string_lossy().into_owned()),
     ]);
-    let (hub, mut c) = setup_inbox(PermissionPolicy::ApproveAll, env, BTreeMap::new(), true).await;
+    let (hub, mut c) = setup_inbox(PermissionPolicy::ApproveAll, env, BTreeMap::new(), inbox).await;
     hub.config.write().await.auto_resume_delays_ms = Some(DELAYS_MS.to_vec());
     let id = new_session(&mut c, "coord-probe").await;
     let r = c
@@ -286,21 +297,21 @@ async fn a_probe_under_a_429_is_one_model_request_with_no_steer_into_it() {
     // Other agents report every TICK_MS: some land while a probe runs.
     for n in 0..REPORTS {
         let text = format!("report {n} from lane-{}", n % 7);
-        c.send(
-            method::SESSION_PROMPT,
-            from_agent(&id, &format!("m-{n}"), &format!("lane-{}", n % 7), &text),
-        )
-        .await;
+        let mut report = from_agent(&id, &format!("m-{n}"), &format!("lane-{}", n % 7), &text);
+        if !inbox {
+            report["_meta"]["acpmux"]["steer"] = json!(true);
+        }
+        c.send(method::SESSION_PROMPT, report).await;
         tokio::time::sleep(Duration::from_millis(TICK_MS)).await;
     }
     let starts = of_kind(&hub, &id, "turn_started").len();
     let requests = model_requests(&wire);
-    eprintln!("429 probe: {starts} turns, {requests} model requests while held");
+    eprintln!("429 probe (inbox={inbox}): {starts} turns, {requests} model requests while held");
     assert!(starts >= 3, "too few probes to judge: {:?}", kinds(&hub, &id));
     assert_eq!(
         requests,
         starts,
-        "a probe sent more than one model request (a notice steered into it): {:?}",
+        "a probe sent more than one model request (a report steered into it): {:?}",
         kinds(&hub, &id)
     );
     assert!(
