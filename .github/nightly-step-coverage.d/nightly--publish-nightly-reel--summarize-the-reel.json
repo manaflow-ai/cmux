@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-reel",
+  "step": "Summarize the reel",
+  "plumbing": true,
+  "note": "writes the reel's clip list to the step summary"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "decide",
+  "step": "Shadow the app-input digest",
+  "nightly_only": "shadow-computes the app-input digest of the nightly's head and published commits for the nightly build manifest; continue-on-error, gates nothing, and pull requests publish no nightly"
+}
