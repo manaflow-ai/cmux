@@ -1949,6 +1949,11 @@ UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
 # 'cargo try over 12 GiB: 380 least recently written entries', 12.0 GiB, then 202 crates recompiled, aws-lc-sys and
 # bindgen among them; cargo 632 s for a push whose own Rust was unchanged).
 LIVE_STAMP = ".loop-live-units"
+
+
+def last_used(st: os.stat_result) -> float:
+    """When a cargo entry was last written or marked live by touch_live_units (which sets only the access time)."""
+    return max(st.st_mtime, st.st_atime)
 LIVE_BUILDS = max(1, int(os.environ.get("LOOP_LIVE_BUILDS", "3")))
 
 
@@ -1958,7 +1963,12 @@ def touch_live_units(prof: Path, stdout: str) -> int:
     reuses: cargo writes a unit only when it compiles it, so a third-party crate built once read as the oldest
     entry and went first, and the next build recompiled the whole dependency tree (a warm Mac, 2026-12-10:
     'cargo try over 12 GiB: 28917 least recently written entries', 13.8 GiB dropped; daemons phases of
-    239-1085 s a push). Returns the entries touched."""
+    239-1085 s a push). The mark is the access time only: cargo reads modification times, and a dependency's rlib
+    in deps/ written newer than a build script's own output inside build/NAME-HASH/ (a directory entry, whose inner
+    files the mark never reached) made cargo rerun every build script and recompile everything above it on every
+    build (a warm Mac, 2026-12-14: 237 of 838 units, ring, aws-lc-sys and zstd-sys among them, rebuilt by two
+    keep-warm builds 21 min apart with no Rust dependency change; cargo 445-563 s each). budget_profile and
+    trim_stale_deps read the later of the two times. Returns the entries touched."""
     hashes: set[str] = set()
     for line in stdout.splitlines():
         if not line.startswith("{"):
@@ -1981,7 +1991,8 @@ def touch_live_units(prof: Path, stdout: str) -> int:
             m = UNIT_HASH.search(e.name)
             if m and m.group(1) in hashes:
                 try:
-                    os.utime(e.path, (now, now), follow_symlinks=False)
+                    st = e.stat(follow_symlinks=False)
+                    os.utime(e.path, ns=(int(now * 1e9), st.st_mtime_ns), follow_symlinks=False)
                     touched += 1
                 except OSError:
                     pass
@@ -3422,7 +3433,7 @@ def trim_stale_deps(deps: Path, report: list) -> None:
         aside.mkdir(exist_ok=True)
         for e in os.scandir(deps):
             try:
-                if e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < cutoff:
+                if e.is_file(follow_symlinks=False) and last_used(e.stat(follow_symlinks=False)) < cutoff:
                     os.rename(e.path, aside / e.name)
                     moved += 1
             except OSError:
@@ -3562,7 +3573,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
             continue
         for e in os.scandir(d):
             try:
-                mtime = e.stat(follow_symlinks=False).st_mtime
+                mtime = last_used(e.stat(follow_symlinks=False))
             except OSError:
                 continue
             entries.append((mtime, Path(e.path)))
