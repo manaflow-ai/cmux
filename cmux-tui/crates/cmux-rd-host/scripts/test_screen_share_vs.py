@@ -831,7 +831,7 @@ class AppViewerHelpers(unittest.TestCase):
         self.assertEqual(got, [{"id": 1, "method": "debug.mac_screen", "params": {"action": "state"}}])
         self.assertIn("error", vs.app_call(["/nonexistent.sock"], "x"))
 
-    def launch_release(self, has_state):
+    def launch_release(self, has_state, profile=None, setting=None):
         # A NIGHTLY answers system.ping but not debug.mac_screen.
         calls = []
 
@@ -839,13 +839,19 @@ class AppViewerHelpers(unittest.TestCase):
             calls.append(method)
             if method == "debug.mac_screen" or (method == "mac_screen.state" and not has_state):
                 return {"error": {"code": "method_not_found", "message": method}}
+            if method == "settings.get":
+                assert params == {"path": "remote.screenSharingProfile"}, params
+                return setting
             return {"pong": True} if method == "system.ping" else {"tabs": []}
 
         orig, vs.app_call = vs.app_call, fake_call
         orig_id, vs.app_bundle_id = vs.app_bundle_id, lambda app: "com.cmuxterm.app.nightly"
         try:
             with tempfile.TemporaryDirectory() as d:
-                a = vs.build_parser().parse_args(["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")])
+                argv = ["app", "launch", "--app", os.path.join(d, "cmux NIGHTLY.app")]
+                if profile:
+                    argv += ["--encode-profile", profile]
+                a = vs.build_parser().parse_args(argv)
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     vs.cmd_app(a)
@@ -862,6 +868,32 @@ class AppViewerHelpers(unittest.TestCase):
     def test_launch_refuses_a_release_app_without_the_state_read(self):
         got, _ = self.launch_release(False)
         self.assertIn("is a Release build without mac_screen.state", got["error"])
+
+    def test_a_reused_app_proves_its_profile_by_reading_it(self):
+        # A pair job's side copy already runs with ultra in its own config: the launch writes
+        # nothing, and the app's own settings.get says ultra is what its offer carries.
+        got, calls = self.launch_release(True, "ultra", {"path": ["remote", "screenSharingProfile"],
+                                                          "exists": True, "value": "ultra"})
+        self.assertTrue(got["reused"])
+        self.assertEqual(calls[-1], "settings.get")
+        self.assertEqual(got["encode_profile_setting"], "ultra")
+        self.assertIs(got["encode_profile_applied"], True)
+
+    def test_a_reused_app_without_the_profile_says_not_applied(self):
+        unset, _ = self.launch_release(True, "ultra", {"exists": False, "value": None})
+        self.assertEqual(unset["encode_profile_setting"], "balanced")
+        self.assertIs(unset["encode_profile_applied"], False)
+        other, _ = self.launch_release(True, "ultra", {"exists": True, "value": "low-latency"})
+        self.assertEqual(other["encode_profile_setting"], "low-latency")
+        self.assertIs(other["encode_profile_applied"], False)
+        # Unset is the default profile, so asking for balanced is applied.
+        dflt, _ = self.launch_release(True, "balanced", {"exists": False, "value": None})
+        self.assertIs(dflt["encode_profile_applied"], True)
+
+    def test_a_failed_profile_read_keeps_what_the_launch_wrote(self):
+        got, _ = self.launch_release(True, "ultra", {"error": {"code": "method_not_found"}})
+        self.assertIs(got["encode_profile_applied"], False)  # reused: nothing written
+        self.assertIn("settings.get", got["encode_profile_setting"]["null"])
 
     def test_locate_output(self):
         self.assertEqual(vs.parse_locate("origin 812,402 cell 32 at 868,418\n"), ("812,402", 32, "868,418"))
@@ -1049,9 +1081,11 @@ class AppViewerRun(unittest.TestCase):
         self.assertEqual((o.presented_source["pid"], o.presented_source["window"]), (4242, 99))
         self.assertEqual(o.app_timings["decode_present_ms"]["p50"], 11.5)
 
-    def run_release(self, viewer, *extra):
+    def run_release(self, viewer, *extra, logs=None):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools, *extra)
+            if logs is not None:
+                o.log = logs.append
             o.viewer = FakeMac("viewer-mac", viewer)
             o.host = FakeMac("host-mac", lambda cmd: {})
             o.rig = lambda req, timeout=30: {"ok": True}
@@ -1080,6 +1114,100 @@ class AppViewerRun(unittest.TestCase):
         why = o.presented_source["null"]
         self.assertIn("pane has no on-screen window (window_id null)", why)
         self.assertNotIn("showed no frame", why)
+
+    def sized_viewer(self, actions, window="{{410, 93}, {1100, 720}}", grows=True, reused=False):
+        """A NIGHTLY viewer whose window starts at WINDOW on a 1512x982 main display: zoomWindow
+        fills it (GROWS), and each macScreen.open opens a new tab whose stream follows the
+        window's width at that open. ACTIONS collects the action.run calls."""
+        dev = self.viewer_answer([])
+        screen = "{{0, 0}, {1512, 982}}"
+        st = {"window": window, "tabs": {}}
+
+        def row(tab):
+            return {"tab": tab, "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
+                    "session_scope": "full", "hub_session": "s-" + tab, "transport": "rd_wg", "path": "direct",
+                    "window_on_primary_display": True, "window_frame_points": st["window"],
+                    "primary_screen_frame_points": screen, "frame": st["tabs"][tab],
+                    "decode_present_ms": {"count": 120, "p50": 11.5, "p95": 16.5, "max": 22.0}}
+
+        def answer(cmd):
+            argv = shlex.split(cmd)
+            if argv[2:3] == ["app"] and argv[3] == "launch":
+                return {"socket": "/tmp/s", "reused": reused, "release": True}
+            if argv[2:3] == ["app"] and argv[3] == "rpc":
+                method, params = argv[4], json.loads(argv[5])
+                if method.startswith("debug."):
+                    return {"error": {"code": "method_not_found", "message": method}}
+                if method == "action.run":
+                    actions.append(params)
+                    name = params.get("action") or params.get("id")
+                    if name == "macScreen.open":
+                        wide = vs.nsrect(st["window"])[2] > 1280
+                        st["tabs"][f"t{len(actions)}"] = "3024x1964" if wide else "1280x720"
+                    elif name == "zoomWindow" and grows:
+                        st["window"] = screen if st["window"] != screen else window
+                    elif name == "closeTab":
+                        st["tabs"].pop(params["target"]["id"])
+                    return {"status": "done"}
+                if method == "mac_screen.state":
+                    hub = {"running": True, "registered": True, "this_device": "V", "devices": [
+                        {"id": "H", "name": run_argv()[2], "online": True, "shared": True, "this": False}]}
+                    tabs = [params["tab"]] if "tab" in params else list(st["tabs"])
+                    return {"tabs": [row(t) for t in tabs if t in st["tabs"]], "hub": hub}
+            return dev(cmd)
+        return answer, st
+
+    def test_a_small_viewer_window_is_zoomed_and_the_pane_connects_again(self):
+        # The run: a 1100x720 window, a 1280x720 stream, and marker-locate found no marker.
+        actions = []
+        viewer, st = self.sized_viewer(actions)
+        logs = []
+        o, ms = self.run_release(viewer, logs=logs)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        names = [p.get("action") or p.get("id") for p in actions]
+        self.assertEqual(names, ["macScreen.open", "zoomWindow", "macScreen.open", "closeTab", "quitEndSessions"])
+        self.assertEqual(actions[1], {"action": "zoomWindow", "origin": "cli"})
+        self.assertEqual(actions[3]["target"], {"kind": "tab", "id": "t1"})  # the first session's tab
+        self.assertEqual(list(st["tabs"]), ["t3"])
+        rec = [r for r in logs if r.get("mode") == "presented"][-1]
+        self.assertEqual(rec["tab"], "t3")  # observe and the timings follow the second pane
+        fit = rec["window_fit"]
+        self.assertTrue(fit["zoomed"])
+        self.assertEqual((fit["stream_before"], fit["stream_after"]), ("1280x720", "3024x1964"))
+        self.assertEqual((fit["window_before"], fit["window_after"]),
+                         ("{{410, 93}, {1100, 720}}", "{{0, 0}, {1512, 982}}"))
+        self.assertEqual(fit["first"]["tab"], "t1")
+        self.assertEqual(o.presented_source["window"], 99)
+
+    def test_a_full_viewer_window_connects_once(self):
+        actions = []
+        viewer, _ = self.sized_viewer(actions, window="{{0, 25}, {1512, 932}}")
+        _, ms = self.run_release(viewer)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual([p.get("action") or p.get("id") for p in actions], ["macScreen.open", "quitEndSessions"])
+
+    def test_a_window_that_does_not_grow_keeps_its_first_pane(self):
+        actions = []
+        viewer, _ = self.sized_viewer(actions, grows=False)
+        _, ms = self.run_release(viewer)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual([p.get("action") or p.get("id") for p in actions],
+                         ["macScreen.open", "zoomWindow", "quitEndSessions"])
+
+    def test_a_reused_viewer_gets_its_window_size_back_and_is_not_quit(self):
+        actions = []
+        viewer, st = self.sized_viewer(actions, reused=True)
+        _, ms = self.run_release(viewer)
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual([p.get("action") or p.get("id") for p in actions],
+                         ["macScreen.open", "zoomWindow", "macScreen.open", "closeTab", "zoomWindow"])
+        self.assertEqual(st["window"], "{{410, 93}, {1100, 720}}")
+
+    def test_nsrect_reads_the_app_rect_string(self):
+        self.assertEqual(vs.nsrect("{{410, 93}, {1100, 720}}"), (410.0, 93.0, 1100.0, 720.0))
+        self.assertEqual(vs.nsrect("{{0, -25.5}, {1512, 982}}"), (0.0, -25.5, 1512.0, 982.0))
+        self.assertIsNone(vs.nsrect(None))
+        self.assertIsNone(vs.nsrect("{1100, 720}"))
 
     def test_a_release_viewer_without_window_fields_says_so(self):
         with tempfile.TemporaryDirectory() as tools:
