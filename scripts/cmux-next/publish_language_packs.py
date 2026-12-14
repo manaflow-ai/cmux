@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Upload content-addressed packs and verify the bytes on their public URLs."""
 
+from __future__ import annotations
+
 import argparse
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
