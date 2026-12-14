@@ -40,7 +40,7 @@ peer_spec.loader.exec_module(peer)
 
 class ConfiguredRootTests(unittest.TestCase):
     def test_owned_runners_get_the_default_root(self):
-        for name in ("cmux12s-mac-mini-glaeda", "cmux12s-mac-mini-glaeda-3", "cmux14-glaeda-1"):
+        for name in ("cmux72s-glaeda", "cmux72s-glaeda-3", "cmux74-glaeda-1"):
             self.assertEqual(cache.configured_root({"RUNNER_NAME": name}), cache.OWNED_DEFAULT_ROOT, name)
 
     def test_disposable_runners_keep_no_store(self):
@@ -48,14 +48,18 @@ class ConfiguredRootTests(unittest.TestCase):
             self.assertIsNone(cache.configured_root({"RUNNER_NAME": name}), name)
             self.assertIsNone(cache.configured_store({"RUNNER_NAME": name}), name)
 
+    def test_nightly_only_owned_runners_share_the_default_root(self):
+        for name in ("ultra2-glaeda-nightly-only-xl-2", "ultra1-glaeda-nightly-only-m4pro"):
+            self.assertEqual(cache.configured_root({"RUNNER_NAME": name}), cache.OWNED_DEFAULT_ROOT, name)
+
     def test_the_variable_wins_and_off_disables(self):
         self.assertEqual(cache.configured_root({"CMUX_NODE_PRODUCT_CACHE_ROOT": "/tmp/x",
-                                                "RUNNER_NAME": "cmux14-glaeda"}), "/tmp/x")
+                                                "RUNNER_NAME": "cmux74-glaeda"}), "/tmp/x")
         self.assertEqual(cache.configured_root({"CMUX_NODE_PRODUCT_CACHE_ROOT": "/tmp/x",
                                                 "RUNNER_NAME": "blacksmith-1"}), "/tmp/x")
         for value in ("off", "OFF", " off "):
             self.assertIsNone(cache.configured_root({"CMUX_NODE_PRODUCT_CACHE_ROOT": value,
-                                                     "RUNNER_NAME": "cmux14-glaeda"}))
+                                                     "RUNNER_NAME": "cmux74-glaeda"}))
 
     def test_ci_waiters_do_not_wait_for_another_fill_by_default(self):
         self.assertEqual(cache.wait_seconds({}), 0.0)
@@ -65,7 +69,7 @@ class ConfiguredRootTests(unittest.TestCase):
     def test_an_owned_runner_opens_a_store_at_the_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(cache, "OWNED_DEFAULT_ROOT", str(Path(tmp) / "node-products")):
-                store = cache.configured_store({"RUNNER_NAME": "cmux8s-mac-mini-glaeda-2"})
+                store = cache.configured_store({"RUNNER_NAME": "cmux68s-glaeda-2"})
             self.assertIsNotNone(store)
             self.assertTrue((Path(tmp) / "node-products" / "objects").is_dir())
 
@@ -183,6 +187,24 @@ class NodeProductCacheTests(unittest.TestCase):
         self.assertEqual(result["status"], "cache-error")
         self.assertFalse(self.store.entry(self.identity.key()).exists())
         self.assertFalse(self.store.fill(self.identity.key()).exists())
+
+    def test_nightly_seed_accepts_the_signed_app_handoff_without_app_host_receipts(self):
+        archive = Path(self.temp.name) / "nightly-prebuilt.tar.gz"
+        archive.write_bytes(b"unsigned nightly app archive")
+        identity = cache.Identity(
+            repository="manaflow-ai/cmux",
+            artifact_id=456,
+            provider_digest="d" * 64,
+            archive_digest=hashlib.sha256(archive.read_bytes()).hexdigest(),
+            product_contract="e" * 64,
+            source_revision="f" * 40,
+            producer_run_id=789,
+        )
+        result = cache.seed_nightly(self.store, identity, archive)
+        self.assertEqual(result["status"], "seeded", result)
+        metadata = json.loads((self.store.entry(identity.key()) / cache.METADATA_NAME).read_text())
+        self.assertEqual(metadata["source_class"], "producer-local")
+        self.assertEqual((self.store.entry(identity.key()) / cache.OBJECT_NAME).read_bytes(), archive.read_bytes())
 
     def test_corrupt_local_object_is_removed_and_becomes_a_fill(self):
         self.publish()
@@ -610,7 +632,7 @@ class NodeProductCacheTests(unittest.TestCase):
             os.environ,
             {
                 "CMUX_NODE_PRODUCT_CACHE_ROOT": str(self.root),
-                "RUNNER_NAME": "cmux12s-mac-mini-glaeda",
+                "RUNNER_NAME": "cmux72s-glaeda",
             },
             clear=False,
         ), mock.patch.object(sys, "argv", ["node-product-cache.py", "reclaim", "--budget", "0"]):
@@ -643,7 +665,7 @@ class NodeProductCacheTests(unittest.TestCase):
                 cache._pressure_budget(
                     self.store,
                     10**9,
-                    {"RUNNER_NAME": "cmux12s-mac-mini-glaeda"},
+                    {"RUNNER_NAME": "cmux72s-glaeda"},
                 ),
                 0,
             )

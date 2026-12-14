@@ -529,12 +529,9 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_cost_usd: Option<f64>,
     /// The last turn's context and end, and the chat's cache rebuild total so far
-    /// (`hub/cache_rebuild.rs`). A fork starts its own.
-    #[serde(
-        default,
-        skip_serializing_if = "crate::hub::cache_rebuild::CacheRebuildState::is_empty"
-    )]
-    pub cache_rebuild: crate::hub::cache_rebuild::CacheRebuildState,
+    /// (`cache_rebuild.rs`). A fork starts its own.
+    #[serde(default, skip_serializing_if = "crate::cache_rebuild::CacheRebuildState::is_empty")]
+    pub cache_rebuild: crate::cache_rebuild::CacheRebuildState,
     /// The pull requests this session's `gh pr create` calls printed (`hub/pull_requests.rs`),
     /// once each, oldest first. A fork starts with none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -612,10 +609,6 @@ pub struct SessionMeta {
     /// chat list shows of it without opening the archive. Cleared when the log comes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cold: Option<ColdPreview>,
-    /// The chat's Auto mode (`auto_session/record.rs`): whether it is on, whether this machine
-    /// held the chat last, and changes kept aside. Never copied to a fork.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_session: Option<crate::auto_session::record::AutoRecord>,
     /// The subagent of chat `parent_id` this fork holds the conversation of, not the chat's own
     /// (`hub/fork_subagent.rs`). The info view's `forkOf`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -718,6 +711,15 @@ pub struct CreatedBy {
     /// The acpmux session whose agent created it; only for `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// For a `script`: the program that ran the create, as this machine's kernel shows the unix
+    /// socket peer's process chain (`hub/created_by.rs`, named as `sender_program.rs` names a
+    /// send's): `backup.py`, `rotate.py`. Provenance only, never proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// For a `script`: the service-manager job that started it, a launchd label
+    /// (`com.example.backup`) or a systemd unit (`backup.service`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]

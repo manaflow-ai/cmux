@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_pages  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 RELEASE = "cmux-next Release compile (Xcode 26)"
 DEBUG = "cmux app scheme compile (Debug)"
@@ -128,11 +129,11 @@ class GitHub:
         # kept. A long API call has a deadline instead of an observation loop.
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
             env = {**os.environ, "GH_REPO": repo} if repo else None
-            process = subprocess.Popen(["gh", *args], stdout=output, stderr=errors, env=env)
+            process = subprocess.Popen(["gh", *args], stdout=output, stderr=errors, env=env, start_new_session=True)
             try:
                 process.wait(timeout=90)
             except subprocess.TimeoutExpired:
-                process.kill()
+                terminate_tree(process)
                 process.wait()
                 raise Unread(f"GitHub evidence request exceeded 90 seconds: {read_name(args)}") from None
             if output.tell() > MAX_OUTPUT or errors.tell() > MAX_OUTPUT:
@@ -255,8 +256,14 @@ def job_for(repo: str, check: dict, sha: str, github: GitHub) -> dict:
     return job
 
 
+def build_step_named(step_name: str, name: str) -> bool:
+    """Whether STEP_NAME is the build step NAME, with or without the cache receipt a compile step ends its name
+    with ("Compile the cmux scheme (warm DerivedData)"; ci-dash fleet_use.py reads it as the build's receipt)."""
+    return step_name == name or step_name.startswith(name + " (")
+
+
 def require_build(job: dict, name: str) -> None:
-    matches = [step for step in job.get("steps", []) if step["name"] == name]
+    matches = [step for step in job.get("steps", []) if build_step_named(step["name"], name)]
     if len(matches) != 1 or not completed_success(matches[0]):
         raise Refused(f"{name}: build step must succeed on the PR's own head")
 

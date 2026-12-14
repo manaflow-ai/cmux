@@ -11,12 +11,16 @@
 #![cfg(unix)]
 
 pub mod client;
+pub mod error_code;
 pub mod holder;
 pub mod link;
 pub mod pty;
 pub mod ring;
 pub mod suspend;
 pub mod wire;
+
+pub use link::spawn_found_no_free_pty;
+pub use pty::TEST_OPENPTY_FAILURES_ENV;
 
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::{UnixListener, UnixStream};

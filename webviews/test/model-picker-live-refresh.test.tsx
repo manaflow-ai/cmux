@@ -8,6 +8,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
+import type { HarnessCatalog } from "../src/agent-session/acpmux/catalog";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -85,10 +86,54 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
+test("a probe failure is shown as checking while a catalog refresh is in flight", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, HarnessCatalogCache, useHarnessCatalog } =
+    await import("../src/agent-session/acpmux/catalog");
+  const stale: HarnessCatalog = [
+    {
+      id: "codex",
+      name: "Codex",
+      models: [{ id: "gpt-5", name: "GPT-5" }],
+      unavailable: "timed out",
+      probeFailed: true,
+    },
+  ];
+  let finish!: (entries: typeof stale) => void;
+  const pending = new Promise<typeof stale>((resolve) => {
+    finish = resolve;
+  });
+  const client = { harnesses: async () => pending };
+  const queryClient = createPaneQueryClient();
+  queryClient.setQueryData(harnessCatalogKey(1), stale, { updatedAt: 0 });
+  const cache = new HarnessCatalogCache(() => undefined);
+  function Pane() {
+    const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
+    return <span>{catalog[0]?.checking ? "checking" : (catalog[0]?.unavailable ?? "ready")}</span>;
+  }
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    );
+  });
+  expect(host.textContent).toBe("checking");
+
+  await act(async () => {
+    finish([{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }]);
+    await pending;
+  });
+  expect(host.textContent).toBe("ready");
+});
+
 test("Refresh models re-probes the agents and the open picker lists the new model; a host without models.catalog is not an error", async () => {
   const { createRoot } = await import("react-dom/client");
   const { useState } = await import("react");
-  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { QueryClient, QueryClientProvider, QueryObserver } = await import("@tanstack/react-query");
+  const { harnessCatalogKey, HARNESS_CATALOG_STALE_MS } = await import("../src/agent-session/acpmux/catalog");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
   const { usePickerCatalog, resetModelCatalogForTests } = await import("../src/agent-session/acpmux/modelCatalogHost");
@@ -167,10 +212,24 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
     );
   }
 
+  const client = new QueryClient();
+  const queryKey = harnessCatalogKey(1);
+  client.setQueryData(queryKey, initial, { updatedAt: 1 });
+  let reads = 0;
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => {
+      reads++;
+      return initial;
+    },
+    staleTime: HARNESS_CATALOG_STALE_MS,
+    refetchOnMount: false,
+  });
+  const unsubscribe = observer.subscribe(() => {});
   root = createRoot(host);
   await act(async () => {
     root!.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <Host />
       </QueryClientProvider>,
     );
@@ -181,7 +240,11 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
     dom.window.document.querySelector<HTMLElement>(`button[aria-label="${label}"]`) ??
     [...dom.window.document.querySelectorAll<HTMLElement>("button")].find((item) => item.textContent === label);
   // The chip opens the full list and its Refresh action.
+  expect(reads).toBe(0);
   await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  expect(reads).toBe(1);
+  expect(probes).toHaveLength(0);
+  unsubscribe();
   const refresh = byLabel("Refresh models")!;
   expect(refresh).toBeDefined();
   await act(async () => refresh.click());

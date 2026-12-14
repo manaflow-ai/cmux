@@ -129,6 +129,25 @@ pub(crate) async fn hold_for_calm(
     }
 }
 
+/// End `hold` (a wait the watch started on its own) once the owner app is gone (`gone` turns or
+/// is true), as if it ended calm. With the app gone no pane holds a connection, so the swap cuts
+/// nothing a person sees; held on, it lands once the relaunched app's panes have connected again.
+/// Leo's NIGHTLY, 2026-12-08 19Z-21Z: each nightly update quit the app, the new bundle replaced
+/// this daemon, the watch held the swap for load, the app came back 2.5 s later and its version
+/// handoff restarted the daemon under its fresh panes: one drop per update, 4 in 3 h. A daemon no
+/// app owns never sees `gone` turn true, so nothing changes for it.
+pub(crate) async fn until_owner_gone(
+    mut gone: tokio::sync::watch::Receiver<bool>,
+    hold: impl std::future::Future<Output = bool>,
+) -> bool {
+    let left = async move { gone.wait_for(|gone| *gone).await.is_ok() };
+    tokio::select! {
+        biased;
+        true = left => true,
+        held = hold => held,
+    }
+}
+
 /// Run `hold`, a wait the update watch started on its own (the update lock, chat starts, an
 /// overloaded host), unless a client asks for the swap meanwhile ([`request_swap`], `asked`):
 /// `Some` with the hold's answer, or `None` when the ask cut it short. The watch sits in the hold,
@@ -353,14 +372,24 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                     }
                 }
             }
-            if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
+            if !matches!(wake, Wake::Asked)
+                && crate::gauges::host_overloaded()
+                && super::owner_exit::owner_gone()
+            {
+                tracing::info!(
+                    "update: the host is overloaded, but the owner app is gone: swapping now, before its panes connect again"
+                );
+            } else if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
                 tracing::info!(
                     "update: the host is overloaded; holding the swap up to {}s",
                     LOAD_HOLD.as_secs()
                 );
                 match unless_asked(
                     &SWAP_NOW,
-                    hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                    until_owner_gone(
+                        super::owner_exit::gone_watch(),
+                        hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                    ),
                 )
                 .await
                 {
@@ -542,6 +571,11 @@ impl Swap for ExeSwap {
         for k in super::STARTER_SESSION_MARKS {
             successor.env_remove(k);
         }
+        // Nor its starter's turn values and git context (`config::is_caller_scoped_key`): a
+        // daemon an older build started from a git hook hands the successor none of it.
+        for k in crate::config::inherited_caller_scoped_keys() {
+            successor.env_remove(k);
+        }
         // It follows the owner this daemon follows now (a relaunched app adopted after an update,
         // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
         // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
@@ -657,7 +691,7 @@ fn service_restart() -> ServiceRestart {
                 "--user",
                 "restart",
                 "--no-block",
-                crate::cli::daemon_service::SYSTEMD_SERVICE,
+                crate::daemon_service::SYSTEMD_SERVICE,
             ]
             .map(String::from)
             .to_vec(),
@@ -693,7 +727,7 @@ fn service_restart() -> ServiceRestart {
 /// Whether an XPC marker names one of acpmux's launchd jobs.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_acpmux_launchd_label(label: &str) -> bool {
-    label == crate::cli::daemon_service::LAUNCHD_LABEL
+    label == crate::daemon_service::LAUNCHD_LABEL
         || label.starts_with(crate::daemon::login_placement::LABEL_PREFIX)
 }
 
@@ -706,10 +740,18 @@ fn launchd_restart_plan(
     mut print: impl FnMut(&str) -> Option<String>,
 ) -> ServiceRestart {
     let gui = format!("gui/{uid}/{label}");
+    // The Background domain: a Mac with no GUI login loads com.acpmux.daemon here. Unprobed, the handover fell
+    // through to `kickstart -k gui/UID/LABEL`, which launchd answers 113 (no such service), so every update logged
+    // "the new build did not take over" and the daemon was restarted again and again.
+    let user = format!("user/{uid}/{label}");
     let system = format!("system/{label}");
     let mut gui_without_pid = false;
-    for job in [&gui, &system] {
+    let mut user_loaded = false;
+    for job in [&gui, &user, &system] {
         let output = print(job);
+        if job == &user {
+            user_loaded = output.is_some();
+        }
         let owner = output
             .as_deref()
             .and_then(|text| launchd_field(text, "pid"))
@@ -737,12 +779,12 @@ fn launchd_restart_plan(
     // The legacy LaunchAgent has a stable, exact label. If launchctl's GUI output is
     // unavailable or has no parseable pid, keep the old label-specific handoff rather
     // than detaching a second daemon. Hashed LaunchDaemon labels remain fail-closed.
-    if label == crate::cli::daemon_service::LAUNCHD_LABEL && gui_without_pid {
+    if label == crate::daemon_service::LAUNCHD_LABEL && gui_without_pid {
         return ServiceRestart::Command(vec![
             "launchctl".into(),
             "kickstart".into(),
             "-k".into(),
-            gui,
+            if user_loaded { user } else { gui },
         ]);
     }
     ServiceRestart::SupervisedButUnresolved { label: label.into(), pid }

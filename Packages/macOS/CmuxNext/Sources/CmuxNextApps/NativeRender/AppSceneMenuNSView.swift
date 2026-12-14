@@ -61,14 +61,14 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
 
     override func mouseDown(with event: NSEvent) {
         guard !node.flag("disabled"), let menu else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + Metrics.space1), in: self)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + PopupPlacement.defaultGap), in: self)
     }
 
     override func accessibilityPerformPress() -> Bool { accessibilityPerformShowMenu() }
 
     override func accessibilityPerformShowMenu() -> Bool {
         guard !node.flag("disabled"), let menu else { return false }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + Metrics.space1), in: self)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + PopupPlacement.defaultGap), in: self)
         return true
     }
 

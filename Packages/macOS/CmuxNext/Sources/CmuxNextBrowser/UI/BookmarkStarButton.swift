@@ -132,13 +132,18 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         // A redraw during a hover fade leaves the fade running.
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
         performWithTheme {
             // One ink, hollow or filled: the shape says bookmarked, not the color. The hollow star drew the secondary
             // tone and the filled one the primary, so a click turned a dim star white (issue 50986).
-            image.contentTintColor = OmnibarStyle.iconInk
+            image.contentTintColor = state == .on ? OmnibarStyle.iconInk : OmnibarStyle.inBarIconInk(for: self)
         }
     }
 

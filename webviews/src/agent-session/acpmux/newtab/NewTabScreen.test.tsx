@@ -20,8 +20,7 @@ import { toolSlashCommands } from "../toolMentions";
 import { CMUX_PASS_THROUGH, CmuxCommandRefused } from "../cmuxCommands";
 import { seedLastPicks } from "../lastPick";
 import { EMPTY_OMNIBAR } from "../omnibar";
-import { CloudTypingPrewarm, CLOUD_TYPING_PREWARM_REFRESH_MS, cloudTypingMachineID } from "../cloudTypingPrewarm";
-import { setCloudMachinesForTest, setCloudMachinesForTestAccount, type CloudMachine } from "../cloudMachines";
+import { setCloudMachinesForTest, type CloudMachine, setCloudMachinesForTestAccount } from "../cloudMachines";
 import { cloudPickerMachineForDraft, useCloudServed } from "../cloudServed";
 import { setNativeHost } from "../native";
 import { forgetAddedRepos, rememberAddedRepo } from "../addedRepos";
@@ -2273,17 +2272,6 @@ test.each(["project", "saved"] as const)(
       name: "Draft machine",
       stage: "paused",
     };
-    let now = 0;
-    const wakes: string[] = [];
-    const prewarm = new CloudTypingPrewarm(
-      {
-        prewarm: (id) => {
-          wakes.push(id);
-          return true;
-        },
-      },
-      () => now,
-    );
     const environment: SavedEnvironment = {
       id: "local-worktree",
       name: "Local worktree",
@@ -2308,16 +2296,10 @@ test.each(["project", "saved"] as const)(
           onCloudMachinePicked={(machine) => {
             target = machine ?? null;
           }}
-          onPromptTyped={(text) => {
-            const machineID = cloudTypingMachineID(target === null ? null : target?.id, "previous-cloud");
-            prewarm.typed(text, machineID ? { machineID } : undefined);
-          }}
         />,
       );
     });
     await typePrompt("first edit");
-    expect(wakes).toEqual(["cloud-draft"]);
-    now += CLOUD_TYPING_PREWARM_REFRESH_MS;
 
     if (selection === "project") {
       await act(async () => container.querySelector<HTMLButtonElement>(".nt-env .acpmux-project-button")!.click());
@@ -2337,8 +2319,6 @@ test.each(["project", "saved"] as const)(
     }
 
     expect(target).toBeNull();
-    await typePrompt("edit on the local destination");
-    expect(wakes).toEqual(["cloud-draft"]);
   },
 );
 

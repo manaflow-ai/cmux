@@ -5,32 +5,7 @@ import type { Play } from "../../../gallery/play";
 import { PermissionPanel } from "./Panel";
 import type { PermissionClientState, PermissionGroup } from "./protocol";
 
-// askStyle: answer-button layouts for a design comparison (cx-ncc.92), drawn by gallery-only rules
-// over the shipped row; "current" is the shipped one.
-type AskStyle = "current" | "under" | "segmented" | "text";
-type Props = ComponentProps<typeof PermissionPanel> & { askStyle?: AskStyle };
-
-const askStyles: Record<Exclude<AskStyle, "current">, string> = {
-  // The answers on a line of their own, under the command, from its text's start.
-  under: `
-    [data-ask-style="under"] .acpmux-ask-row { flex-wrap: wrap; row-gap: 2px; }
-    [data-ask-style="under"] .acpmux-ask-toggle { flex-basis: 100%; }
-    [data-ask-style="under"] .acpmux-ask-actions { margin-inline-start: 18px; padding-block-end: 4px; }`,
-  // One joined control at the row's end: equal segments on one rim, Allow filled.
-  segmented: `
-    [data-ask-style="segmented"] .acpmux-ask-actions { gap: 0; border-radius: 6px; overflow: hidden;
-      box-shadow: inset 0 0 0 var(--cmux-hairline, .5px) var(--cv-card-ring); }
-    [data-ask-style="segmented"] .acpmux-ask-action { min-width: 58px; border-radius: 0; text-align: center; }
-    [data-ask-style="segmented"] .acpmux-ask-action.is-secondary,
-    [data-ask-style="segmented"] .acpmux-ask-action + .acpmux-ask-action { box-shadow: inset var(--cmux-hairline, .5px) 0 0 var(--cv-card-ring); }`,
-  // Quiet text answers at the row's end: Allow in the accent, the others dim, no fills or rims.
-  text: `
-    [data-ask-style="text"] .acpmux-ask-actions { gap: 2px; }
-    [data-ask-style="text"] .acpmux-ask-action { padding: 0 6px; color: var(--cv-text-dim); }
-    [data-ask-style="text"] .acpmux-ask-action.is-primary { background: transparent; color: var(--agent-accent);
-      font-weight: 500; }
-    [data-ask-style="text"] .acpmux-ask-action.is-secondary { box-shadow: none; }`,
-};
+type Props = ComponentProps<typeof PermissionPanel>;
 
 const request = (title: string, command: string | string[], path: string) => ({
   toolCall: {
@@ -147,14 +122,13 @@ const uncertainState: PermissionClientState = {
   uncertain: true,
 };
 
-function GalleryPermissionPanel({ state, onRespond, onRetry, onRevoke, onRefresh, askStyle }: Props) {
+function GalleryPermissionPanel({ state, onRespond, onRetry, onRevoke, onRefresh }: Props) {
   const [action, setAction] = useState<string>();
   return (
     // Inside the shell and the pane's asks stack, as in the pane: the shell defines the card's edge
     // color (styles.css), and the stack's column sets its width. Straight in the shell's row, the
     // panel took its command's whole width and ran past a narrow frame (cx-ncc.111).
-    <div className="acpmux-shell" data-permission-gallery data-ask-style={askStyle}>
-      {askStyle && askStyle !== "current" && <style>{askStyles[askStyle]}</style>}
+    <div className="acpmux-shell" data-permission-gallery>
       <div className="acpmux-main">
         <div className="acpmux-permission acpmux-asks-stack">
           <PermissionPanel
@@ -185,9 +159,12 @@ function GalleryPermissionPanel({ state, onRespond, onRetry, onRevoke, onRefresh
   );
 }
 
-const expandDetails: Play = async (ctx) => {
-  await ctx.click({ selector: ".acpmux-ask-toggle" });
-  await ctx.waitFor(() => Boolean(ctx.document.querySelector(".acpmux-ask-details")));
+// Unified C2: every request already sits whole in the card's well; there is no row to open. The
+// play checks that the well holds one row per request, or the whole command for a single ask.
+const showsWell: Play = async (ctx) => {
+  await ctx.waitFor(() => Boolean(ctx.document.querySelector(".acpmux-ask-well .acpmux-ask-well-content")));
+  if (ctx.document.querySelector(".acpmux-ask-toggle, .acpmux-ask-details"))
+    throw new Error("The ask drew a row toggle; the well shows every request whole");
 };
 
 const allowOnce: Play = async (ctx) => {
@@ -248,7 +225,7 @@ export default componentEntry<Props>({
   checks: {
     layoutShiftMax: {
       value: 0.05,
-      reason: "Opening a row's details moves the rows below it; the answers stay on the row.",
+      reason: "Expand grows the well to 300 px and moves the answers below it down.",
     },
     longFrameFailMs: {
       value: 33,
@@ -261,47 +238,23 @@ export default componentEntry<Props>({
   },
   variants: {
     "buttons-current": {
-      note: "cx-ncc.92 comparison, A (shipped): one ask, Allow / Always / Deny at the row's right end.",
+      note: "Unified C2: one ask on one card, the command whole in its well, Deny / Always Allow / Allow under it.",
       props: {
         state: { ...baseState, groups: [{ ...pendingGroup, items: pendingGroup.items.slice(0, 1) }] },
         ...callbacks,
-      },
-    },
-    "buttons-under": {
-      note: "cx-ncc.92 comparison, B: the answers on their own line under the command, from its text's start.",
-      props: {
-        state: { ...baseState, groups: [{ ...pendingGroup, items: pendingGroup.items.slice(0, 1) }] },
-        ...callbacks,
-        askStyle: "under",
-      },
-    },
-    "buttons-segmented": {
-      note: "cx-ncc.92 comparison, C: one joined Allow | Always | Deny control at the row's end.",
-      props: {
-        state: { ...baseState, groups: [{ ...pendingGroup, items: pendingGroup.items.slice(0, 1) }] },
-        ...callbacks,
-        askStyle: "segmented",
-      },
-    },
-    "buttons-text": {
-      note: "cx-ncc.92 comparison, D: quiet text answers at the row's end, Allow in the accent.",
-      props: {
-        state: { ...baseState, groups: [{ ...pendingGroup, items: pendingGroup.items.slice(0, 1) }] },
-        ...callbacks,
-        askStyle: "text",
       },
     },
     pending: {
-      note: "Two grouped commands wait: one quiet row each, the verb and command once, Allow / Always / Deny at the first row's end.",
+      note: "Two grouped commands wait on one card: one row each in the well, Deny / Always Allow / Allow under it.",
       props: { state: baseState, ...callbacks },
     },
     expanded: {
-      note: "A click on a row opens its full command, folder and scope in plain words; the answers stay on the row.",
+      note: "Unified C2: no row opens; the well already lists every request, and the folder is the title's tooltip.",
       props: { state: baseState, ...callbacks },
-      play: expandDetails,
+      play: showsWell,
     },
     "argv-command": {
-      note: "A Codex argv command opens as a shell block, quoting arguments with spaces and apostrophes.",
+      note: "A Codex argv command shows in the well as one shell line, quoting arguments with spaces and apostrophes.",
       props: {
         state: {
           ...baseState,
@@ -324,16 +277,16 @@ export default componentEntry<Props>({
         },
         ...callbacks,
       },
-      play: expandDetails,
+      play: showsWell,
     },
     "subagent-described": {
       note: "Leo 2026-11-23: a subagent's ask says what the call does, in plain text, not acpmux's caller line in code.",
       props: { state: subagentState("Read the newest desktop-helper message"), ...callbacks },
     },
     "subagent-described-expanded": {
-      note: "Opened: the command as the agent wrote it, without the export line acpmux put before it.",
+      note: "The well shows the command as the agent wrote it, without the export line acpmux put before it.",
       props: { state: subagentState("Read the newest desktop-helper message"), ...callbacks },
-      play: expandDetails,
+      play: showsWell,
     },
     "subagent-undescribed": {
       note: "A subagent's ask with no description: the verb and the command, without acpmux's caller line.",
