@@ -65,7 +65,7 @@ extension CEFPaneHost {
             tab.handle(.address(browser: browser, url: entry.url))
             if !entry.title.isEmpty { tab.handle(.title(browser: browser, title: entry.title)) }
         }
-        tab.reachedFirstRealPage(settled: true)
+        tab.adoptPageBackground()
         tab.inheritDelegates(from: opener)
         host.closeUnattachedPopupWindow(tab)
         opener.emit(.openPopup(tab, BrowserPopupRequest(features: bounds)))

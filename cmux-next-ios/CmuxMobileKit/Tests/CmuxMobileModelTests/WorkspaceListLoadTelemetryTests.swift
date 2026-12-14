@@ -113,7 +113,7 @@ import Testing
         #expect(whole.fields["population"] == .code("cold"))
         #expect(whole.fields["path"] == .code("turn"))
         #expect(whole.fields["network"] == .code("cellular"))
-        #expect(whole.fields["bytes"] == .number(20_000 + 3 * 18_000 + 5_000))
+        #expect(whole.fields["bytes"] == .number(Double(20_000 + 3 * 18_000 + 5_000)))
 
         origin.ahead = 3_500
         loads.updatingCleared()
@@ -126,7 +126,7 @@ import Testing
         #expect(record.fields["pages"] == .number(4))
         #expect(record.fields["replies"] == .number(5))
         #expect(record.fields["wire_bytes"] == .number(79_000))
-        #expect(record.fields["text_bytes"] == .number(70_000 + 3 * 65_000 + 5_000))
+        #expect(record.fields["text_bytes"] == .number(Double(70_000 + 3 * 65_000 + 5_000)))
         #expect(record.fields["deflate"] == .flag(true))
         #expect(record.fields["slim"] == .flag(true))
         #expect(record.fields["paged"] == .flag(true))

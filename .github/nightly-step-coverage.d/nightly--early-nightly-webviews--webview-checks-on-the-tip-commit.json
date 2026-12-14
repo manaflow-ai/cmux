@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "early-nightly-webviews",
+  "step": "Webview checks on the tip commit",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publishes no red webview tree and no known-bad commit",
+  "note": "the same fast_gate_webviews_checks.py pieces run on every feat-cmux-next pull request in ci-web.yml react-apps-check; this job runs them on the tip before the signer (#50866; tests/test_nightly_early_webviews.py)"
+}

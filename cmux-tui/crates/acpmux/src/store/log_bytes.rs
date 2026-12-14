@@ -241,7 +241,7 @@ pub fn line_seq(line: &[u8]) -> Option<u64> {
 impl LocalStore {
     /// `Store::log_stamp`.
     pub(super) fn read_stamp(&self, id: &str) -> Result<u64> {
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         self.stamp_locked(id, &mut writers)
     }
 
@@ -276,7 +276,7 @@ impl LocalStore {
 
     /// `Store::bump_log_stamp`.
     pub(super) fn bump_stamp(&self, id: &str, by: u64) -> Result<()> {
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         self.bump_stamp_locked(id, &mut writers, by)
     }
 

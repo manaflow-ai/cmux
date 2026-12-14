@@ -128,7 +128,7 @@ import Testing
                                                       snapshots: true) { daemon.answer($0) }
         #expect(Self.ids(reply) == Array(0..<40))
         // The first page asks for a snapshot (with `known`), the rest name it, then one catch-up.
-        #expect(daemon.requests.count == 5)
+        try #require(daemon.requests.count == 5)
         #expect(daemon.requests[0]["snapshot"] as? Bool == true)
         #expect(daemon.requests[0]["known"] != nil)
         let later = daemon.requests[1...3]
@@ -141,7 +141,9 @@ import Testing
         // The catch-up changed nothing: the tree holds the snapshot's revision, and no page fields.
         let data = Self.data(reply)
         #expect(data["tree_revision"] as? String == "rev7")
-        for key in ["next", "total", "snapshot", "page_tree_revision", "epoch", "seq"] { #expect(data[key] == nil) }
+        for key in ["next", "total", "snapshot", "page_tree_revision"] { #expect(data[key] == nil) }
+        // The catch-up's cursor stays: the next list asks only what changed past it.
+        #expect(data["epoch"] as? String == "e" && data["seq"] as? Int == 5)
         let tree = try DaemonTree(reply: reply, macID: "mac")
         #expect(tree.workspaces.count == 40)
     }
@@ -189,7 +191,7 @@ import Testing
         let data = Self.data(reply)
         #expect(data["tree_revision"] == nil)
         #expect(data["workspace_revision"] as? Int == 11)
-        let rows = data["workspaces"] as! [[String: Any]]
+        let rows = try #require(data["workspaces"] as? [[String: Any]])
         #expect(rows.first { $0["id"] as? Int == 4 }?["name"] as? String == "renamed")
     }
 
@@ -203,6 +205,40 @@ import Testing
         }
         #expect(Self.ids(reply) == Array(0..<30))
         #expect(Self.data(reply)["tree_revision"] == nil)
+    }
+
+    /// A bind's read ends at its last page: the changes made while the pages were read are asked by
+    /// the refresh that follows it, from the place the snapshot's first page gave, which the tree keeps.
+    ///
+    /// Asked inside the read, the catch-up held the whole list back: after the Mac's daemon restarted
+    /// under a phone with 1,002 workspaces, the 13 pages of rows were in after 7 s and the catch-up
+    /// (254 KB of rows that changed while the daemon restored them, on the channel its events queue
+    /// on) took 18 to 46 s more, with the rows from before the restart on screen all that time
+    /// (2026-12-13, CH2-daemon-restart).
+    @Test func aBindsReadEndsAtItsLastPageAndKeepsTheSnapshotsPlace() async throws {
+        for window in [1, 4] {
+            let daemon = SnapshotDaemon(count: 30, perPage: 10)
+            let reply = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true, snapshots: true, window: window,
+                                                          catchUpLater: true) { daemon.answer($0) }
+            #expect(Self.ids(reply) == Array(0..<30))
+            // No catch-up was asked: the last request is the last page's.
+            #expect(!daemon.requests.contains { $0["since"] != nil })
+            let data = Self.data(reply)
+            // The place the first page gave: the refresh after the bind asks what changed past it.
+            #expect(data["epoch"] as? String == "e" && data["seq"] as? Int == 5)
+            // Not known current until that catch-up says nothing changed.
+            #expect(data["tree_revision"] == nil)
+            for key in ["next", "total", "snapshot", "page_tree_revision"] { #expect(data[key] == nil) }
+            let tree = try DaemonTree(reply: reply, macID: "mac")
+            #expect(tree.workspaces.count == 30)
+        }
+    }
+
+    /// A read that is not a bind's (nothing asks the changes after it) still ends with its catch-up.
+    @Test func aReadThatIsNotABindsStillAsksItsCatchUp() async throws {
+        let daemon = SnapshotDaemon(count: 30, perPage: 10)
+        _ = try await WorkspaceSync.wholeList(params: Self.json([:]), pages: true, snapshots: true) { daemon.answer($0) }
+        #expect(daemon.requests.last?["since"] != nil)
     }
 
     static func joined(_ ids: [Int]) -> Data {
@@ -232,7 +268,8 @@ import Testing
         #expect(data["workspace_revision"] as? Int == 8)
         #expect(data["pane_revision"] as? Int == 5)
         #expect((data["groups"] as? [[String: Any]])?.first?["id"] as? String == "g")
-        let rows = data["workspaces"] as! [[String: Any]]
+        let rows = try #require(data["workspaces"] as? [[String: Any]])
+        try #require(rows.count > 2)
         #expect(rows[2]["name"] as? String == "two")
     }
 
