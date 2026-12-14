@@ -8008,11 +8008,15 @@ jobs:
       - name: Graft the overlay into the published nightly's app
         id: graft
         run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
+      - *set-up-node
+      - *nightly-step-dup-7
+      - name: Pack create-dmg for the signer
+        run: bash scripts/create-dmg-kit.sh pack
       - name: Upload the grafted variant
         uses: *a-upload
         with:
           name: live-code-variant-unsigned-${{ env.BUILD }}
-          path: ${{ runner.temp }}/live-code-variant/live-code-variant.tar.gz
+          path: ${{ runner.temp }}/live-code-variant
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
           compression-level: 0
@@ -8044,10 +8048,6 @@ jobs:
       - *checkout-default
       - *nightly-step-dup-8
       - *legacy-route-shared-5
-      - *select-xcode
-      - *select-xcode-sdk
-      - *set-up-node
-      - *nightly-step-dup-7
       - name: Download the grafted variant
         uses: *a-download
         with:
@@ -8075,7 +8075,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
-        run: ./scripts/ci/notarize-nightly-dmg.sh "$VARIANT_APP" "$LIVE_CODE_DMG_RELEASE" "$LIVE_CODE_DMG_IMMUTABLE"
+        run: bash scripts/create-dmg-kit.sh run ./scripts/ci/notarize-nightly-dmg.sh "$VARIANT_APP" "$LIVE_CODE_DMG_RELEASE" "$LIVE_CODE_DMG_IMMUTABLE"
       - name: Delete the signing keychain
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete
