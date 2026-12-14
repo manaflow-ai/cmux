@@ -282,7 +282,6 @@ for line in sys.stdin:
         turns = []
         if thread_id in active_turns:
             turns.append({"id": active_turns[thread_id], "status": "in_progress", "items": []})
-            resumed_active_threads.add(thread_id)
         thread = {"id": thread_id, "cwd": params.get("cwd"), "turns": turns}
         reply({"id": rid, "result": {"thread": thread, "model": "gpt-6.1-sol", "reasoningEffort": None,
                                      "approvalPolicy": params.get("approvalPolicy")}})
@@ -337,6 +336,7 @@ for line in sys.stdin:
                 f.write(json.dumps(text) + "\n")
         if thread in active_turns:
             trace("busy", thread=thread, requestedTurn=turn, activeTurn=active_turns.get(thread))
+            resumed_active_threads.add(thread)
             reply({"id": rid, "error": {"code": -32603,
                                          "message": "a turn is already running in this session"}})
             continue
