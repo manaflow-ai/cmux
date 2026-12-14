@@ -41,7 +41,8 @@ fn start(config: Config) -> (LoopWatchdog, Arc<Recorded>) {
 fn deliberate_stall(length: Duration) {
     let until = Instant::now() + length;
     while Instant::now() < until {
-        std::hint::black_box(std::thread::sleep(Duration::from_millis(5)));
+        std::thread::sleep(Duration::from_millis(5));
+        std::hint::black_box(());
     }
 }
 

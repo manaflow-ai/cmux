@@ -11,7 +11,7 @@
       "rows": [
         {
           "key": "browser.toolbarButtons",
-          "note": "The buttons the browser toolbar pins next to the address bar, in toolbar order (BrowserToolbarButton raw values; More always shows and is not in the list).",
+          "note": "The buttons the browser toolbar always shows next to the address bar, in toolbar order (BrowserToolbarButton raw values; More always shows and is not in the list). An unlisted media hub or Downloads still shows while it has something to show, and zoom shows by itself while the page is zoomed; design mode and the page theme are not toolbar buttons (the omnibar and the More menu), and the parser drops their old ids quietly.",
           "title": {
             "key": "settings.browser.toolbarButtons",
             "text": "Toolbar Buttons"
@@ -31,13 +31,6 @@
               }
             },
             {
-              "value": "zoom",
-              "title": {
-                "key": "settings.browser.toolbarButtons.zoom",
-                "text": "Zoom Level"
-              }
-            },
-            {
               "value": "favorites",
               "title": {
                 "key": "settings.browser.toolbarButtons.favorites",
@@ -52,10 +45,10 @@
               }
             },
             {
-              "value": "designMode",
+              "value": "devTools",
               "title": {
-                "key": "settings.browser.toolbarButtons.designMode",
-                "text": "Design Mode"
+                "key": "settings.browser.toolbarButtons.devTools",
+                "text": "Developer Tools"
               }
             },
             {
@@ -64,26 +57,9 @@
                 "key": "settings.browser.toolbarButtons.profile",
                 "text": "Browser Profile"
               }
-            },
-            {
-              "value": "theme",
-              "title": {
-                "key": "settings.browser.toolbarButtons.theme",
-                "text": "Browser Theme"
-              }
-            },
-            {
-              "value": "devTools",
-              "title": {
-                "key": "settings.browser.toolbarButtons.devTools",
-                "text": "Developer Tools"
-              }
             }
           ],
           "default": [
-            "media",
-            "zoom",
-            "downloads",
             "profile"
           ],
           "keywords": [

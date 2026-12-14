@@ -168,6 +168,22 @@ test("the store follows sub-sessions only, and tells its readers only when one's
   expect(store.get("a")).toBeUndefined();
 });
 
+test("a single departure keeps the indexed views of the chats around it", () => {
+  const store = new SubsessionStore();
+  const left = summary("left", { name: "left" });
+  const departed = summary("departed", { name: "departed" });
+  const right = summary("right", { name: "right", model: "opus" });
+  store.set([left, departed, right]);
+  const rightRun = store.run("right");
+
+  store.set([left, right]);
+
+  expect(store.find("departed")).toBeUndefined();
+  expect(store.has("departed")).toBe(false);
+  expect(store.run("right")).toBe(rightRun);
+  expect(store.find("right")).toBe("right");
+});
+
 test("a sender name shared by live chats never chooses the first one arbitrarily", () => {
   const store = new SubsessionStore();
   let changes = 0;

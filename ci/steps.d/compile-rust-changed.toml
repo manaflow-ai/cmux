@@ -1,0 +1,29 @@
+# cmux-next-fast-gates.yml's `compile (changed cmux-tui crates)`: clippy over the changed cmux-tui crates and every crate
+# that depends on one. It still runs in that workflow's own job (`workflow`), so ci/run never routes or runs it here; the
+# table declares what it reads, and scripts/ci/compile_rust_inputs_key.py keys it with the one result key
+# (scripts/ci/result_key.py, cmuxterm-hq RFD 0217 part 2). The crates it compiles are chosen per change: at key time
+# the script adds each selected crate's directory, the crates it reaches by path, the files its sources name, the
+# workspace files (scripts/ci/affected-jobs.json `workspace_inputs`) and every submodule's commit.
+# Each input is a path or DIR/** (a directory's tree id is its key).
+[step.compile-rust-changed]
+job = "linux"
+workflow = ".github/workflows/cmux-next-fast-gates.yml"
+timeout = 4200
+title = "Compile the changed cmux-tui crates"
+about = "cargo clippy --all-targets over the changed cmux-tui crates and their dependents; a green result for the same inputs is reused"
+inputs = [
+  ".github/workflows/cmux-next-fast-gates.yml",
+  ".github/scripts/cmux-tui-clippy-changed.py",
+  ".github/scripts/cmux-tui-fmt-changed.py",
+  "scripts/cmux-next/rust_panic_ratchet.py",
+  "scripts/ci/compile_rust_inputs_key.py",
+  "scripts/ci/result_key.py",
+  "scripts/ci/cargo_test_verdict.py",
+  "scripts/ci/affected-jobs.json",
+  ".github/actions/tree-result/**",
+  "scripts/ci/tree_result.py",
+]
+run = '''
+echo "compile-rust-changed runs in .github/workflows/cmux-next-fast-gates.yml (job compile-rust), not through ci/run" >&2
+exit 2
+'''

@@ -280,6 +280,18 @@ fn folder_value(folder: &Folder, home: &Path, named: bool) -> Result<Value> {
                 .map_err(|_| anyhow!("{cwd} is outside this machine's home: pass --cwd"))?;
             json!({"home": rel.to_string_lossy()})
         }
+        Folder::Worktree { branch, snapshot: true, .. } if branch.is_empty() => {
+            bail!(
+                "a detached HEAD checkout does not move through the team hub yet: check out a \
+                 branch, move over ssh, or pass --cwd"
+            )
+        }
+        Folder::Worktree { branch, snapshot: true, .. } => {
+            bail!(
+                "{branch} is a shared default branch and must not be pushed through the team hub: \
+                 check out a feature branch, move over ssh, or pass --cwd"
+            )
+        }
         Folder::Worktree { repo, url, branch, subdir, .. } => {
             json!({"repo": repo, "url": url, "branch": branch, "subdir": subdir})
         }
@@ -372,6 +384,9 @@ async fn steps(
     // Refused before anything is frozen, and in a dry run too.
     if let Folder::Bundle { top, .. } = &planned {
         bail!("{}", no_origin_over_the_hub(top));
+    }
+    if let Folder::Worktree { snapshot: true, .. } = &planned {
+        let _ = folder_value(&planned, &home, args.cwd.is_some())?;
     }
     if args.dry_run {
         o.cwd = Some(match &planned {
