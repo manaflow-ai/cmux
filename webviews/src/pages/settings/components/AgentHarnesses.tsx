@@ -5,6 +5,8 @@
 // operations as the `agent.harness.*` actions (cmux.settings.agents.run) and sends the list live
 // (cmux.settings.agents.changed) only while this card is mounted. The route's focus opens a panel:
 // `agents.add` (Add ACP Agent…, the model picker's +), `agents.registry` or `agents.endpoint`.
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { isParticle } from "../../../experiments/particleGate";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
@@ -120,7 +122,9 @@ function AgentsBody({
   setPanel: (panel: Panel) => void;
   run: (gesture: AgentsRun) => Promise<boolean>;
 }) {
-  const added = state.harnesses.filter((row) => row.removable);
+  // A profile that runs Particle's inference is left out while its release flag is off (experiments/particleGate.ts).
+  const particleOn = useReleaseFlag("particleInferenceRelease");
+  const added = state.harnesses.filter((row) => row.removable && (particleOn || !isParticle(row)));
   // Each row's mark is the icon acpmux resolved for it (its own, else the agent it runs, else a
   // monogram), the same one the model picker, the tabs and Home draw.
   useEffect(() => {
