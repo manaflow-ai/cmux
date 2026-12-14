@@ -81,6 +81,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+from datetime import datetime, timezone
 import json
 import os
 import platform
@@ -265,6 +266,58 @@ def label_renderers(sock: str, series: dict, pids: list[int]) -> None:
         entry = series[pid]
         entry["attempts"] = entry.get("attempts", 0) + 1
         entry["page"] = labels.get(pid, entry.get("page", "(unavailable)"))
+
+
+# Keep only the time and a fixed label for each known CEFRuntime notice. In particular, a renderer-end
+# message can contain a tab ID and an extension notice can contain an extension ID.
+CEF_EVENTS = {
+    "renderer ended ": "renderer-exit",
+    "hidden page unresponsive ": "hidden-page-unresponsive",
+    "web spare window and page released": "spare-released",
+    "spare page stalled:": "spare-stalled",
+    "Extension installed ": "extension-installed",
+    "Extension prompt ": "extension-prompt",
+    "built-in extensions:": "extensions-configured",
+    "CEF ready ": "cef-ready",
+}
+
+
+def renderer_birth_events(pid: int, started: float, rows: list[dict]) -> None:
+    """Attach app events around the first sighting of each renderer, after sampling ends."""
+    born = [r for r in rows if r["kind"] == "renderer" and r["born_s"] is not None]
+    if not born:
+        return
+    # Read the measured app once, even when multiple helpers appeared in the same window.
+    predicate = f'processID == {pid} AND subsystem == "com.cmuxterm.app.next" AND category == "cef"'
+    predicate += " AND (" + " OR ".join(f'eventMessage BEGINSWITH "{key}"' for key in CEF_EVENTS) + ")"
+
+    def stamp(seconds: int) -> str:
+        return datetime.fromtimestamp(started + seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S%z")
+
+    try:
+        out = subprocess.run(["/usr/bin/log", "show", "--style", "ndjson", "--info", "--predicate", predicate,
+                              "--start", stamp(max(0, min(r["born_s"] for r in born) - 25)),
+                              "--end", stamp(max(r["born_s"] for r in born) + 3)],
+                             capture_output=True, text=True, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        for row in born:
+            row["nearby_cef_events"] = None
+        return
+    for row in born:
+        row["nearby_cef_events"] = []
+    for line in out.stdout.splitlines():
+        try:
+            event = json.loads(line)
+            if event["processID"] != pid:
+                continue
+            t = datetime.strptime(event["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp() - started
+            label = next((v for k, v in CEF_EVENTS.items() if event["eventMessage"].startswith(k)), None)
+        except (TypeError, KeyError, ValueError, AttributeError):
+            continue
+        if label and t >= 0:
+            for row in born:
+                if -25 <= t - row["born_s"] <= 2:
+                    row["nearby_cef_events"].append({"t": round(t, 2), "event": label})
 
 
 def growth_split(rows: list[dict], group: str, minutes: float) -> dict:
@@ -744,6 +797,7 @@ class Run:
         forced: list[tuple[float, float]] = []
         drops: list[float] = []
         next_trough = every
+        started = time.time()
         began = time.monotonic()
         last_memory = last_window = detail_memory = None
         series: dict = {}  # pid -> {kind, command, points}: which process grew (growth_by_process)
@@ -820,6 +874,8 @@ class Run:
         stamps = [t for t, _mb in settled]
         minutes = (stamps[-1] - stamps[0]) / 60 if len(stamps) > 1 else 0.0
         by_process = growth_by_process(series, a.settle_cut)
+        if app.name == "cmux" and prefix == "soak":
+            renderer_birth_events(app.instance.pid, started, by_process)
         self.record(app.name, round_no, f"{prefix}-growth-by-process", len(by_process), settle_cut=a.settle_cut,
                     minutes=round(minutes, 2), pids=by_process,
                     split={g: growth_split(by_process, g, minutes) for g in GROUPS},
@@ -1092,6 +1148,13 @@ def growth_by_process_lines(samples: list[dict], present: list[str], top: int = 
             lines.append(f"| {row['pid']} | {row['group']} | {row['kind']} | {row.get('page') or '–'} | {row['first_mb']:,.1f} | "
                          f"{row['last_mb']:,.1f} | {row['added_mb']:+,.1f} | "
                          f"{'–' if slope is None else f'{slope:+.3f}'} | {when} |")
+        for row in last.get("pids") or []:
+            if "nearby_cef_events" in row:
+                lines.append("")
+                events = row["nearby_cef_events"]
+                summary = "log unavailable" if events is None else (
+                    ", ".join(f"{e['event']} at {e['t']} s" for e in events) or "no matching events")
+                lines.append(f"Renderer {row['pid']} first seen at {row['born_s']} s. Nearby CEF events: {summary}.")
         lines.append("")
     return lines
 
