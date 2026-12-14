@@ -59,6 +59,21 @@ fi
   || fail "missing trusted host error was unclear: $out"
 echo "PASS: helper output is rejected without the hq-provided trusted host"
 
+# Exercise the URL-only hosted workflow with a synthetic host in place of the registered pin.
+(
+  sed 's/8873fcf4aa75a346334ac3892033ca0551272e422fff4a59561b54da461a05c2/4f16cf301ae2bbd9acebd1ec4441444d9f1bf7c7c2b8f91026e8ed96381a6dba/' \
+    "$ROOT_DIR/scripts/lib/dev-backend-origin.sh" > "$CHECKOUT/hosted.sh"
+  source "$CHECKOUT/hosted.sh"
+  export CMUX_DEV_BACKEND_URL=https://dev-backend.example.ts.net:3800
+  out="$(cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN")" || fail "registered host rejected"
+  [[ "$out" == "$CMUX_DEV_BACKEND_URL/" ]] || fail "unexpected hosted origin: $out"
+  if CMUX_DEV_BACKEND_TAILSCALE_HOST=other.example.ts.net \
+      cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" >/dev/null 2>&1; then
+    fail "the default pin overrode an explicitly configured host"
+  fi
+)
+echo "PASS: URL-only hosted builds require the registered host and respect explicit configuration"
+
 # The shared path is unchanged: a valid tailnet URL still resolves.
 out="$(CMUX_DEV_BACKEND_TAILSCALE_HOST=dev-backend.example.ts.net CMUX_DEV_BACKEND_URL="https://dev-backend.example.ts.net:3800" \
   cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN")" || fail "shared URL no longer resolves"

@@ -36,12 +36,17 @@ cmux_resolve_tagged_backend() {
     "$checkout/scripts/dev-backend.sh" start --tag "$tag" --checkout "$checkout" --transport direct >&2 || return 1
     url="$("$checkout/scripts/dev-backend.sh" url --tag "$tag")" || return 1
   fi
-  # The shared backend's Tailscale name is private: CMUX_DEV_BACKEND_TAILSCALE_HOST (set by cmuxterm-hq's
-  # dev environment) names it. The helper's URL is data to validate against that trusted name.
-  local host="${CMUX_DEV_BACKEND_TAILSCALE_HOST:-}"
+  # Hosted reloads receive only a URL. Pin the original shared host by digest in
+  # that case. A configured host always wins, even if the URL matches the pin.
+  local host="${CMUX_DEV_BACKEND_TAILSCALE_HOST:-}" digest
   if [[ -z "$host" ]]; then
-    echo 'Tagged development requires CMUX_DEV_BACKEND_TAILSCALE_HOST (the shared backend host name, from cmuxterm-hq).' >&2
-    return 1
+    host="${url#https://}"
+    host="${host%%:*}"
+    digest="$(printf '%s' "$host" | shasum -a 256)" || return 1
+    if [[ "${digest%% *}" != 8873fcf4aa75a346334ac3892033ca0551272e422fff4a59561b54da461a05c2 ]]; then
+      echo 'Unknown shared backend. Set CMUX_DEV_BACKEND_TAILSCALE_HOST to the registered host.' >&2
+      return 1
+    fi
   fi
   host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
   [[ "$host" =~ ^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$ ]] || {
