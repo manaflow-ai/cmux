@@ -243,7 +243,11 @@ if [[ -n "$state64" ]]; then
   state_args=(--state "$work/steps.json")
 fi
 [[ "$video" == 0 ]] && video_args=(--no-video)
-python3 "$hv" look --source "sha:$head" --pr "$pr" --app "$app" --head-app "$head_app" --side upl-look \
+# The before copy: the bench build of NIGHTLY's own commit when there is one (record=), else NIGHTLY. A release NIGHTLY
+# has no debug.window_snapshot, so on a Mac whose step user has no Screen Recording grant its before shots all failed
+# ("could not create image from window", cmux#78469's look on 2026-12-11) and the record said "did not run"; the bench
+# base takes them in-app, and before and after then differ by the change alone, as the recordings do.
+python3 "$hv" look --source "sha:$head" --pr "$pr" --app "${base_app:-$app}" --head-app "$head_app" --side upl-look \
   --out "$out/look" --record --no-post ${rust_args[@]+"${rust_args[@]}"} ${state_args[@]+"${state_args[@]}"} ${video_args[@]+"${video_args[@]}"} 2>&1 | tee "$out/look.log"
 code=${PIPESTATUS[0]}
 record="$out/look/proof-record.md"
@@ -268,10 +272,10 @@ if [[ -n "$rec_script" ]]; then
   for pass in before:upl-base after:upl-head; do
     stage="${pass%%:*}" name="${pass#*:}"
     mkdir -p "$out/rec/$stage"
-    if "$side" launch "$name" --parked >"$out/rec/$stage.launch.log" 2>&1; then
+    if "$side" launch "$name" --parked -- --skip-onboarding >"$out/rec/$stage.launch.log" 2>&1; then
       sock="$("$side" socket "$name")" cli="$("$side" path "$name")/Contents/Resources/bin/cmux"
       ( eval "$("$side" cli-env "$name")"
-        exec perl -e 'alarm shift; exec @ARGV or exit 127' 900 python3 -I "$work/record.py" --socket "$sock" --cli "$cli" --out "$out/rec/$stage" \
+        perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 900 python3 -I "$work/record.py" --socket "$sock" --cli "$cli" --out "$out/rec/$stage" \
           ${extra[@]+"${extra[@]}"} ) >"$out/rec/$stage.log" 2>&1 \
         || echo "UPL recording $stage exited $? ($(tail -c 300 "$out/rec/$stage.log" | tr '\n' ' '))"
     else

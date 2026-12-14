@@ -474,6 +474,12 @@ pub fn render_counted(
                 (None, Some(handle)) => format!("{handle} · {}", short(bare, width)),
                 (None, None) => short(name, width),
             }];
+            // Who answers for it (`reply_to.rs`): a short-lived session's stable one.
+            if let Some(answerer) = crate::reply_to::of_row(row)
+                && let Some(first) = cells.first_mut()
+            {
+                *first = format!("{first} → {}", short(answerer, 24));
+            }
             if with_host {
                 cells.push(host(row).or(own.as_deref()).unwrap_or("-").to_owned());
             }

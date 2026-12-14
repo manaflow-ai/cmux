@@ -32,7 +32,7 @@ import {
 } from "./client.ts";
 import { execResultStream } from "./exec-stream.ts";
 import { awaitBackground, BACKGROUND_AFTER_HEADER, BACKGROUND_AFTER_SECS, DEFAULT_BACKGROUND_POLL_MS } from "./live-background.ts";
-import { timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
+import { noteAdmission, timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
 import { afterResponse } from "../db/sql.ts";
 
 const DirListing = Schema.Struct({
@@ -226,7 +226,16 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     send(operation, vmPath(id), { method: "GET" }).pipe(Effect.flatMap(json(operation, UpstreamVm)));
 
   const admitStart = (priority: { readonly tenant?: string; readonly background: boolean }) => {
-    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority.background, priority.tenant, undefined, "start");
+    // The queue's answer (in flight, queued ahead, its wait) goes on the request's vm_start line beside admitMs.
+    const facts: Record<string, unknown> = {};
+    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, facts, priority.background, priority.tenant, undefined, "start").pipe(
+      Effect.tap(() => {
+        const { admitInFlight: inFlight, admitQueued: queued, admitQueueMs: queueMs } = facts;
+        return typeof inFlight === "number" && typeof queued === "number" && typeof queueMs === "number"
+          ? noteAdmission({ inFlight, queued, queueMs })
+          : Effect.void;
+      }),
+    );
     return Effect.map(config.createAdmission === undefined ? admit : timedStep("admit", admit), (release): StartSlot => () => release());
   };
   const vmAction = (operation: string, id: UpstreamId, action: string) =>

@@ -2,23 +2,23 @@
 """scripts/verify-cmux-tui-hosted.sh never cancels its hosted run when the wait ends.
 
 Run 42503576472 (2026-11-08) was cancelled by its own wrapper 5 minutes into a
-6-hour wait: ci-owned-pool-rescue cancelled attempt 1 and re-ran it, glaeda-gh
+6-hour wait: ci-owned-pool-rescue cancelled attempt 1 and re-ran it, cmux-gh
 wait ruled on the cancelled attempt, and the wrapper read the re-run as "queued"
-and ran `gh run cancel`. This drives the real script against stub gh, glaeda-gh
+and ran `gh run cancel`. This drives the real script against stub gh, cmux-gh
 and git ls-remote (no network) and checks what it does to the run:
 
 - at the deadline it does not cancel, prints how to keep waiting, and exits 3;
 - a waiter that returns before the run is done is started again;
 - a run cancelled by someone else and re-run within the rescue window is followed,
   and a deadline inside that window is "still running", not a failure;
-- glaeda-gh down (exit 3) gives one round of gh run watch, then glaeda-gh again;
+- cmux-gh down (exit 3) gives one round of gh run watch, then cmux-gh again;
 - rounds are spaced, so a waiter that returns at once does not spin on the API;
 - --cancel-on-timeout cancels at the deadline;
 - Ctrl-C (SIGINT to the process group) cancels; SIGTERM or SIGHUP to the script does not;
 - a dispatch that gets HTTP 5xx is tried again (3 tries), a run GitHub created anyway is adopted,
   and when every try fails the script says no run was created;
 - a 404 or 500 on the first read of the new run is not a failure: the script names the run,
-  waits on it with glaeda-gh, and checks its revision before it accepts an artifact;
+  waits on it with cmux-gh, and checks its revision before it accepts an artifact;
 - a run state the script cannot read is never "still running": it reads only fields gh has, and after a few
   unreadable reads in a row it exits 5 naming the error and the run (cmuxterm-hq#10604);
 - one open run per commit, mode and filter: while a run this script dispatched for the same
@@ -30,6 +30,7 @@ and git ls-remote (no network) and checks what it does to the run:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -85,8 +86,11 @@ case "$*" in
     fi
     printf '%s\t%s\tworkflow_dispatch\n' "${FAKE_IDENTITY_SHA:-$(cat "$STUB_DIR/head")}" "$(cat "$STUB_DIR/branch")" ;;
   *"--json jobs"*)
-    # The fail-fast read: how many failed jobs ran "Fail fast (cancel the run)".
-    echo "${FAKE_FAIL_FAST:-0}" ;;
+    # The fail-fast read: one "name<TAB>url" line per job whose "Fail fast (cancel the run)"
+    # step cancelled the run (fail_fast_filter_names_the_job runs the real filter).
+    if [[ "${FAKE_FAIL_FAST:-0}" == 1 ]]; then
+      printf 'Rust MSRV (1.91)\thttps://github.com/manaflow-ai/cmux/actions/runs/__RUN_ID__/job/7\n'
+    fi ;;
   *status,conclusion*)
     # Like the installed gh: a --json field it does not have is refused, and the read fails.
     if [[ "${FAKE_GH_FIELDS:-}" == old && "$*" == *attempt* ]]; then
@@ -114,10 +118,10 @@ case "$*" in
 esac
 """.replace("__RUN_ID__", RUN_ID)
 
-GLAEDA_STUB = r"""#!/usr/bin/env bash
-# Like glaeda-gh wait: exit 2 once --timeout passes (FAKE_WAITER_SLEEP is how
+CMUX_GH_STUB = r"""#!/usr/bin/env bash
+# Like cmux-gh wait: exit 2 once --timeout passes (FAKE_WAITER_SLEEP is how
 # long the run takes to look decided), else FAKE_WAITER_STATUS (default 1).
-echo "glaeda-gh $*" >> "$STUB_DIR/calls.log"
+echo "cmux-gh $*" >> "$STUB_DIR/calls.log"
 timeout=""
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "--timeout" ]]; then timeout="$2"; fi
@@ -166,10 +170,14 @@ class Sandbox:
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
         })
-        for name, body in (("gh", GH_STUB), ("glaeda-gh", GLAEDA_STUB), ("git", GIT_STUB)):
+        for name, body in (("gh", GH_STUB), ("cmux-gh", CMUX_GH_STUB), ("git", GIT_STUB)):
             path = self.bin / name
             path.write_text(body, encoding="utf-8")
             path.chmod(0o755)
+        # If both clients exist, every round should use the primary command.
+        alias = self.bin / "glaeda-gh"
+        alias.write_text("#!/bin/sh\necho legacy-client >> \"$STUB_DIR/calls.log\"\nexit 3\n", encoding="utf-8")
+        alias.chmod(0o755)
         git = [real_git, "-C", str(self.repo)]
         run_bounded(git + ["init", "-q", "-b", "verify-test"], check=True, env=self.env, timeout=60)
         run_bounded(git + ["add", "-A"], check=True, env=self.env, timeout=60)
@@ -259,7 +267,7 @@ def dispatch_server_errors_give_up_and_say_no_run(failures: list[str], name: str
     code, out = box.run(["--full"], FAKE_STATES="completed|success|1", FAKE_DISPATCH_FAILS="9",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60")
     check(failures, name, code == 1 and box.count("gh api -X POST") == 3 and "no run was created" in out
-          and box.count("glaeda-gh wait run") == 0, box, out)
+          and box.count("cmux-gh wait run") == 0, box, out)
 
 
 def dispatch_error_with_a_created_run_adopts_it(failures: list[str], name: str, box: Sandbox) -> None:
@@ -287,20 +295,20 @@ def deadline_does_not_cancel(failures: list[str], name: str, box: Sandbox) -> No
     code, out = box.run(["--full"], FAKE_STATES="queued||1", FAKE_WAITER_SLEEP="30",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="3")
     check(failures, name, code == 3 and box.count("gh run cancel") == 0
-          and f"glaeda-gh wait run manaflow-ai/cmux/{RUN_ID}" in out, box, out)
+          and f"cmux-gh wait run manaflow-ai/cmux/{RUN_ID}" in out, box, out)
 
 
 def early_waiter_return_waits_again(failures: list[str], name: str, box: Sandbox) -> None:
     code, out = box.run(["--full"], FAKE_STATES="queued||1;in_progress||1;completed|success|1",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60")
-    check(failures, name, box.count("gh run cancel") == 0 and box.count("glaeda-gh wait run") == 3
+    check(failures, name, box.count("gh run cancel") == 0 and box.count("cmux-gh wait run") == 3
           and box.count("gh run download") >= 1 and "exited 1" in out, box, out)
 
 
 def rescue_rerun_is_followed(failures: list[str], name: str, box: Sandbox) -> None:
     code, out = box.run(["--full"], FAKE_STATES="completed|cancelled|1;queued||2;completed|success|2",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60")
-    check(failures, name, box.count("gh run cancel") == 0 and box.count("glaeda-gh wait run") == 3
+    check(failures, name, box.count("gh run cancel") == 0 and box.count("cmux-gh wait run") == 3
           and "waiting up to 5s for a re-run" in out and box.count("gh run download") >= 1, box, out)
 
 
@@ -315,7 +323,7 @@ def daemon_down_falls_back_for_one_round(failures: list[str], name: str, box: Sa
     code, out = box.run(["--full"], FAKE_STATES="queued||1;queued||1;completed|success|1", FAKE_WAITER_STATUS="3",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60")
     check(failures, name, box.count("gh run cancel") == 0 and box.count("gh run watch") == 1
-          and box.count("glaeda-gh wait run") == 2 and box.count("gh run download") >= 1, box, out)
+          and box.count("cmux-gh wait run") == 2 and box.count("gh run download") >= 1, box, out)
 
 
 def cancelled_without_rerun_fails(failures: list[str], name: str, box: Sandbox) -> None:
@@ -333,6 +341,7 @@ def run_that_failed_fast_fails_at_once(failures: list[str], name: str, box: Sand
     code, out = box.run(["--full"], FAKE_STATES="completed|cancelled|1", FAKE_FAIL_FAST="1",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60", CMUX_TUI_HOSTED_RESCUE_WINDOW_SECONDS="600")
     check(failures, name, code == 1 and "fail fast" in out and "waiting up to" not in out
+          and "Failed job: Rust MSRV (1.91) https://" in out
           and box.count("gh run cancel") == 0 and box.count("gh run download") == 0
           and box.count(f"gh run view --repo manaflow-ai/cmux {RUN_ID} --json jobs") == 1, box, out)
 
@@ -381,6 +390,30 @@ def workflow_jobs_fail_fast(failures: list[str]) -> None:
         failures.append(f"cmux-tui.yml fail fast: jobs without the last step or a job-level actions: write: {bad}")
 
 
+def fail_fast_filter_names_the_job(failures: list[str]) -> None:
+    """The script's jq filter, run on the jobs of fail-fast run 46534332673 (2026-11-30).
+
+    The job whose fail-fast step cancels the run ends "cancelled" itself, so a filter on
+    conclusion "failure" matched nothing and the run waited out the rescue window as
+    "cancelled outside this script". The filter picks the job by its step instead.
+    """
+    import json
+    import subprocess
+    script = (ROOT / "scripts" / "verify-cmux-tui-hosted.sh").read_text()
+    match = re.search(r"^fail_fast_jobs_jq='(.*)'$", script, re.M)
+    if not match:
+        failures.append("fail fast filter: no fail_fast_jobs_jq='...' line in verify-cmux-tui-hosted.sh")
+        return
+    fixture = ROOT / "tests" / "fixtures" / "cmux_tui_fail_fast_run_46534332673_jobs.json"
+    out = subprocess.run(["jq", "-r", match.group(1)], input=fixture.read_text(),
+                         capture_output=True, text=True, check=False)
+    want = "Rust MSRV (1.91)\thttps://github.com/manaflow-ai/cmux/actions/runs/46534332673/job/142256298882\n"
+    if out.returncode != 0 or out.stdout != want:
+        failures.append(f"fail fast filter on run 46534332673: got {out.stdout!r} {out.stderr!r}, want {want!r}")
+    if '"conclusion": "cancelled"' not in json.dumps(json.loads(fixture.read_text())["jobs"][0]):
+        failures.append("fail fast fixture: the failing job must keep its real conclusion, cancelled")
+
+
 def cancel_on_timeout_flag_cancels(failures: list[str], name: str, box: Sandbox) -> None:
     code, out = box.run(["--cancel-on-timeout", "--full"], FAKE_STATES="queued||1", FAKE_WAITER_SLEEP="30",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="3")
@@ -395,7 +428,7 @@ def open_run_of_same_commit_and_filter_refuses(status: str):
                             CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60")
         check(failures, name, code == 4 and box.count("gh api -X POST") == 0
               and "https://github.com/manaflow-ai/cmux/actions/runs/9001" in out
-              and box.count("glaeda-gh wait run") == 0, box, out)
+              and box.count("cmux-gh wait run") == 0, box, out)
     return test
 
 
@@ -449,7 +482,7 @@ def open_run_lookup_failure_still_dispatches(failures: list[str], name: str, box
 
 def state_read_gh_cannot_answer_is_not_still_running(failures: list[str], name: str, box: Sandbox) -> None:
     """cmuxterm-hq#10604 (2026-11-14): the state read asked gh for `attempt`, which the installed gh does not have.
-    Every read failed, the run read as "unknown", and "unknown" counted as not done: after glaeda-gh said the run
+    Every read failed, the run read as "unknown", and "unknown" counted as not done: after cmux-gh said the run
     had succeeded, the script polled every round for its whole 2-hour wait and then exited 3, "still running".
     With a gh that refuses the field, a finished run is read and its result used."""
     started = time.monotonic()
@@ -480,12 +513,12 @@ def first_run_read_failure_waits_on_the_run(code_name: str):
     """Run 42688604218 (2026-11-09): the dispatch created the run, the first read of it
     answered HTTP 404, and the script exited 1 with the run still going. Run 42688525295
     (#39820) got HTTP 500 the same way. The script now names the run, hands the wait to
-    glaeda-gh wait run, and checks the run's revision once it can read it."""
+    cmux-gh wait run, and checks the run's revision once it can read it."""
     def test(failures: list[str], name: str, box: Sandbox) -> None:
         code, out = box.run(["--full"], FAKE_STATES="completed|success|1", FAKE_IDENTITY_FAILS="1",
                             FAKE_IDENTITY_CODE=code_name, CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60")
         check(failures, name, box.count("gh api -X POST") == 1
-              and box.count(f"glaeda-gh wait run manaflow-ai/cmux/{RUN_ID}") >= 1
+              and box.count(f"cmux-gh wait run manaflow-ai/cmux/{RUN_ID}") >= 1
               and box.count("gh run download") >= 1 and box.count("gh run cancel") == 0
               and f"actions/runs/{RUN_ID}" in out, box, out)
     return test
@@ -495,7 +528,7 @@ def unreadable_run_is_refused_before_download(failures: list[str], name: str, bo
     # The revision is never confirmed: no artifact from that run is accepted.
     code, out = box.run(["--full"], FAKE_STATES="completed|success|1", FAKE_IDENTITY_FAILS="99",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60")
-    check(failures, name, code == 1 and box.count("glaeda-gh wait run") >= 1
+    check(failures, name, code == 1 and box.count("cmux-gh wait run") >= 1
           and box.count("gh run download") == 0 and box.count("gh run cancel") == 0
           and f"actions/runs/{RUN_ID}" in out, box, out)
 
@@ -512,7 +545,7 @@ def signal_case(signum: int, whole_group: bool, want_cancels: int, want_code: in
         process = box.start(["--full"], FAKE_STATES="queued||1", FAKE_WAITER_SLEEP="60",
                             CMUX_TUI_HOSTED_TIMEOUT_SECONDS="120")
         deadline = time.monotonic() + 30
-        while box.count("glaeda-gh wait run") == 0 and time.monotonic() < deadline:
+        while box.count("cmux-gh wait run") == 0 and time.monotonic() < deadline:
             if process.poll() is not None:
                 break
             time.sleep(0.1)  # the waiter stub has not started yet; bounded by the deadline above
@@ -547,7 +580,7 @@ def main() -> int:
         ("a run cancelled by the CI rescue and re-run is followed", rescue_rerun_is_followed),
         ("a run cancelled by someone else and not re-run fails without a cancel", cancelled_without_rerun_fails),
         ("a deadline inside the rescue window is still running (exit 3)", deadline_inside_rescue_window_is_still_running),
-        ("glaeda-gh down: one round of gh run watch, then glaeda-gh again", daemon_down_falls_back_for_one_round),
+        ("cmux-gh down: one round of gh run watch, then cmux-gh again", daemon_down_falls_back_for_one_round),
         ("--cancel-on-timeout cancels at the deadline", cancel_on_timeout_flag_cancels),
         ("a run a job cancelled (fail fast) fails at once, no rescue wait", run_that_failed_fast_fails_at_once),
         ("a focused run a job cancelled (fail fast) fails at once", focused_run_that_failed_fast_fails_at_once),
@@ -581,6 +614,7 @@ def main() -> int:
     ]:
         scenario(failures, name, test)
     workflow_jobs_fail_fast(failures)
+    fail_fast_filter_names_the_job(failures)
     if failures:
         print("\n\n".join(f"FAIL: {f}" for f in failures), file=sys.stderr)
         return 1

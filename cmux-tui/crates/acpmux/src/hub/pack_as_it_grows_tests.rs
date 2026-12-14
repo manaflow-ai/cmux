@@ -12,7 +12,7 @@ fn hub(sessions: &Path) -> Arc<Hub> {
 }
 
 fn hub_with(sessions: &Path, segment: u64) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -234,6 +234,37 @@ fn a_failed_seal_is_followed_by_a_whole_pack() {
     let again = hub.seal_pack(id).unwrap().unwrap();
     assert!(!again.extended, "the seal after a failed one is whole");
     assert_eq!(again.stats.kept_segments, 2, "{:?}", again.stats);
+}
+
+/// Each seal encodes the open tail, and the next seal names new chunks in their place (a longer
+/// tail, or a sealed segment). Nothing removed the tails a manifest stopped naming, so a chat's
+/// `history-pack` grew by a tail per 4 MiB of log: a long coordinator chat's pack held about
+/// twice what its manifest named, and its store stayed over its store budget. After every seal
+/// the store holds only what the manifest names (past the sweep's grace, zero under test).
+#[test]
+fn seals_leave_no_chunk_the_manifest_does_not_name() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(&sessions);
+    let id = "pack-grows-sweep";
+    let session = chat(&hub, id);
+    let mut text = Text(0x51_7cc1_b727_220a);
+    for mib in [1u64, 2, 3, 5, 6, 7, 9, 10] {
+        grow(&hub, &session, &sessions, mib << 20, &mut text);
+        hub.seal_pack(id).unwrap().unwrap();
+        let store = hub.pack_store(id).unwrap();
+        let named: std::collections::BTreeSet<pack::Id> =
+            manifest(&hub, id).unwrap().chunk_ids().unwrap().into_iter().collect();
+        let held: std::collections::BTreeSet<pack::Id> = store.ids().unwrap().into_iter().collect();
+        let unnamed = held.difference(&named).count();
+        assert_eq!(unnamed, 0, "at {mib} MiB: {} chunks held, {} named", held.len(), named.len());
+        assert!(named.is_subset(&held), "at {mib} MiB a named chunk is gone");
+    }
+    // Every record still reads back from the swept pack.
+    let want = export_lines(&hub, &session, root.path());
+    let mut back = Vec::new();
+    pack::Pack::open(&hub.pack_store(id).unwrap(), id).unwrap().cat(&mut back).unwrap();
+    assert!(back == want, "the swept pack does not read back as the export's lines");
 }
 
 /// The duress number (`--ignored`, prints): each append's time through the hub on a chat whose

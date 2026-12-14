@@ -1,6 +1,8 @@
 // cmux-web-test-timeout: 600
 // Leo, 2026-12-10: "but as for 79066 the same is true of the post-highlight Add to chat thing it needs to also
 // follow": the selection toolbar is drawn in the same scroller layer, tested below the same way.
+// Leo, 2026-12-12: "please fix the annotation text box so that it ALSO has the fix for following the scroll
+// like the annotation number does": the open comment editor is drawn in the same layer, tested the same way.
 // Leo, 2026-12-09, on a reply annotation's numbered marker: "this annotation thing is it possible to make it
 // follow hte scroll a little more without regressing perf?"
 //
@@ -45,10 +47,31 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
   // with the words.
   const annotate = (page: Page) =>
     page.evaluate(async () => {
-      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      // Painted frames, not wall-clock time: `until` waits for its state, `settled` for the scroller and
+      // every finite animation to hold still over three painted frames.
+      const until = async (ready: () => unknown) => {
+        for (let frame = 0; frame < 300 && !ready(); frame += 1) await window.cmuxPaintFrame();
+      };
+      const settled = async () => {
+        const moving = () =>
+          document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+            );
+        let last = "";
+        for (let held = 0, frame = 0; held < 3 && frame < 300; frame += 1) {
+          await window.cmuxPaintFrame();
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+          const now = `${scroller?.scrollTop}:${scroller?.scrollHeight}`;
+          held = now === last && !moving() ? held + 1 : 0;
+          last = now;
+        }
+      };
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
-      await wait(500);
+      await settled();
       const box = scroller.getBoundingClientRect();
       const mid = box.top + box.height * 0.45;
       const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-assistant"));
@@ -66,13 +89,13 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       document.getSelection()!.removeAllRanges();
       document.getSelection()!.addRange(range);
       document.dispatchEvent(new Event("selectionchange"));
-      await wait(300);
+      await until(() => document.querySelector(".cv-annotation-toolbar__button"));
       const button = document.querySelector<HTMLElement>(".cv-annotation-toolbar__button");
       if (!button) return "no toolbar";
       button.click();
-      await wait(300);
+      await settled();
       row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-      await wait(300);
+      await settled();
       const rects = Array.from(range.getClientRects()).filter((rect) => rect.width && rect.height);
       const rowBox = row.getBoundingClientRect();
       const dot = document.createElement("div");
@@ -86,7 +109,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       });
       row.appendChild(dot);
       document.getSelection()!.removeAllRanges();
-      await wait(300);
+      await until(() => document.querySelector(".cv-annotation-marker"));
       return document.querySelector(".cv-annotation-marker") ? "ok" : "no marker";
     });
 
@@ -104,7 +127,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
           watch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
           const from = scroller.scrollTop;
           scroller.scrollTop = from + by;
-          requestAnimationFrame(() => {
+          void window.cmuxPaintFrame().then(() => {
             const marker = document.querySelector(".cv-annotation-marker")!.getBoundingClientRect();
             const dot = document.getElementById("annotation-scroll-ref")!.getBoundingClientRect();
             watch.disconnect();
@@ -120,14 +143,35 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
 
   // Leo, 2026-12-10: "the post-highlight Add to chat thing it needs to also follow". A selection in a reply
   // near the middle, its toolbar shown, and a reference dot in the row where the toolbar's bottom centre sits.
-  const select = (page: Page) =>
-    page.evaluate(async () => {
-      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const select = (page: Page, openEditor = false) =>
+    page.evaluate(async (openEditor) => {
+      // Painted frames, not wall-clock time: `until` waits for its state, `settled` for the scroller and
+      // every finite animation to hold still over three painted frames.
+      const until = async (ready: () => unknown) => {
+        for (let frame = 0; frame < 300 && !ready(); frame += 1) await window.cmuxPaintFrame();
+      };
+      const settled = async () => {
+        const moving = () =>
+          document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+            );
+        let last = "";
+        for (let held = 0, frame = 0; held < 3 && frame < 300; frame += 1) {
+          await window.cmuxPaintFrame();
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+          const now = `${scroller?.scrollTop}:${scroller?.scrollHeight}`;
+          held = now === last && !moving() ? held + 1 : 0;
+          last = now;
+        }
+      };
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
-      await wait(500);
+      await settled();
       const box = scroller.getBoundingClientRect();
-      const mid = box.top + box.height * 0.45;
+      const mid = box.top + box.height * (openEditor ? 0.55 : 0.45);
       const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-assistant"));
       const row = rows.sort(
         (a, b) => Math.abs(a.getBoundingClientRect().top - mid) - Math.abs(b.getBoundingClientRect().top - mid),
@@ -143,24 +187,31 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
       document.getSelection()!.removeAllRanges();
       document.getSelection()!.addRange(range);
       document.dispatchEvent(new Event("selectionchange"));
-      await wait(300);
-      const toolbar = document.querySelector<HTMLElement>(".cv-annotation-toolbar");
-      if (!toolbar) return "no toolbar";
-      const own = toolbar.getBoundingClientRect();
+      await until(() => document.querySelector(".cv-annotation-toolbar__button"));
+      if (openEditor) {
+        const button = document.querySelector<HTMLElement>(".cv-annotation-toolbar__button");
+        if (!button) return "no toolbar";
+        button.click();
+        await until(() => document.querySelector(".cv-annotation-editor__field:focus"));
+        await settled();
+      }
+      const target = document.querySelector(openEditor ? ".cv-annotation-editor" : ".cv-annotation-toolbar");
+      if (!target) return openEditor ? "no editor" : "no toolbar";
+      const own = target.getBoundingClientRect();
       const rowBox = row.getBoundingClientRect();
       const dot = document.createElement("div");
-      dot.id = "annotation-toolbar-ref";
+      dot.id = openEditor ? "annotation-editor-ref" : "annotation-toolbar-ref";
       Object.assign(dot.style, {
         position: "absolute",
         width: "6px",
         height: "6px",
-        left: `${own.left + own.width / 2 - rowBox.left - 3}px`,
-        top: `${own.bottom - rowBox.top - 3}px`,
+        left: `${own.left + (openEditor ? 0 : own.width / 2) - rowBox.left - 3}px`,
+        top: `${(openEditor ? own.top : own.bottom) - rowBox.top - 3}px`,
       });
       row.appendChild(dot);
-      await wait(100);
+      await window.cmuxPaintFrame();
       return "ok";
-    });
+    }, openEditor);
 
   const scrollToolbar = (page: Page, by: number) =>
     page.evaluate(
@@ -175,7 +226,7 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
           watch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
           const from = scroller.scrollTop;
           scroller.scrollTop = from + by;
-          requestAnimationFrame(() => {
+          void window.cmuxPaintFrame().then(() => {
             const own = document.querySelector(".cv-annotation-toolbar")!.getBoundingClientRect();
             const dot = document.getElementById("annotation-toolbar-ref")!.getBoundingClientRect();
             watch.disconnect();
@@ -207,6 +258,68 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
         expect(
           await page.evaluate(() => Boolean(document.querySelector(".acpmux-scroll .cv-annotation-toolbar"))),
         ).toBe(true);
+        await page.close();
+      } finally {
+        await pane.close();
+      }
+    });
+
+  const scrollEditor = (page: Page, by: number) =>
+    page.evaluate(
+      (by) =>
+        new Promise<{ offset: number; restyles: number; moved: number; focused: boolean }>((resolve) => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          let restyles = 0;
+          const watch = new MutationObserver((records) => {
+            for (const record of records) if ((record.target as Element).closest?.(".cv-annotation-editor")) restyles++;
+          });
+          watch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
+          const from = scroller.scrollTop;
+          scroller.scrollTop = from + by;
+          void window.cmuxPaintFrame().then(() => {
+            const own = document.querySelector(".cv-annotation-editor")!.getBoundingClientRect();
+            const dot = document.getElementById("annotation-editor-ref")!.getBoundingClientRect();
+            watch.disconnect();
+            resolve({
+              offset:
+                Math.round(
+                  Math.hypot(own.top - (dot.top + dot.height / 2), own.left - (dot.left + dot.width / 2)) * 10,
+                ) / 10,
+              restyles,
+              moved: scroller.scrollTop - from,
+              focused: document.activeElement?.classList.contains("cv-annotation-editor__field") ?? false,
+            });
+          });
+        }),
+      by,
+    );
+
+  for (const [engine, type] of engines)
+    test(`${engine}: the open comment editor rides the scroll with its words and marker, no script per frame`, async () => {
+      const browser = await type.launch({ headless: true });
+      browsers.push(browser);
+      const pane = await papercutPane(() => browser, { turns: 40, running: false });
+      try {
+        const page = await pane.open({ width: 900, height: 760 });
+        await page.waitForFunction(() => document.body.innerText.includes("Answer 40:"));
+        expect(await select(page, true)).toBe("ok");
+        await page.keyboard.type("why this?");
+        const rest = await scrollEditor(page, 0);
+        const steps: { offset: number; restyles: number; moved: number; focused: boolean }[] = [];
+        for (const by of [60, 60, -90, 45, -75]) steps.push(await scrollEditor(page, by));
+        expect(steps.every((step) => Math.abs(step.moved) > 0)).toBe(true);
+        expect(steps.map((step) => Math.abs(step.offset - rest.offset) <= 0.5)).toEqual(steps.map(() => true));
+        expect(steps.reduce((sum, step) => sum + step.restyles, 0)).toBe(0);
+        // Still the person's field, words kept, drawn in the scroller.
+        expect(steps.every((step) => step.focused)).toBe(true);
+        expect(
+          await page.evaluate(() => ({
+            inScroller: Boolean(document.querySelector(".acpmux-scroll .cv-annotation-editor--anchored")),
+            words: document.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")?.value,
+          })),
+        ).toEqual({ inScroller: true, words: "why this?" });
+        const shots = process.env.CMUX_TEST_ARTIFACTS;
+        if (shots) await page.screenshot({ path: `${shots}/annotation-editor-${engine}.png` });
         await page.close();
       } finally {
         await pane.close();
