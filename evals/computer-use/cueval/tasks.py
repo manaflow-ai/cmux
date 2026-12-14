@@ -138,11 +138,16 @@ def prewarm(tasks: list[dict], work: str) -> list[dict]:
 
 
 def get_path(obj: Any, path: str) -> Any:
+    """Read a fixture value, distinguishing an absent path from explicit JSON null."""
     for part in path.split(".") if path else []:
         if isinstance(obj, list):
             obj = obj[int(part)]
+        elif isinstance(obj, dict):
+            if part not in obj:
+                raise KeyError(f"missing JSON path {path!r}: {part!r}")
+            obj = obj[part]
         else:
-            obj = obj.get(part) if isinstance(obj, dict) else None
+            raise TypeError(f"cannot traverse JSON path {path!r} at {part!r}")
     return obj
 
 
@@ -525,7 +530,9 @@ class TaskEnv:
                 got = actual.strip() if isinstance(actual, str) and c.get("strip") else actual
                 return got == want, f"{c['path']}={actual!r} want {want!r}"
             if op == "len_eq":
-                return len(actual or []) == c["value"], f"len={len(actual or [])}"
+                if not isinstance(actual, (list, dict, str)):
+                    return False, f"{c['path']} has no length: {type(actual).__name__}"
+                return len(actual) == c["value"], f"len={len(actual)}"
             raise ValueError(op)
         if kind == "file":
             path = os.path.join(self.work, self.render(c["path"]))
