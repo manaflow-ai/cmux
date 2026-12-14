@@ -96,6 +96,52 @@ class Judge(unittest.TestCase):
         self.assertEqual(summary["blank_frames"], 3)
         self.assertEqual(summary["blank_frames_per_drop"], 0)
 
+    def test_snapshot_tab_ownership_is_workspace_scoped(self):
+        def workspace(key, pane, tabs):
+            return {"id": "public-" + key, "key": key, "screens": [
+                {"panes": [{"id": pane, "tabs": [{"id": tab} for tab in tabs]}]}]}
+        snapshot = {"topology": {"loaded": True, "daemon_state": "connected", "settling": False,
+                                 "workspaces": [workspace("w", "a", ["t1", "t2"]),
+                                                workspace("other", "b", ["t3"])]}}
+        self.assertEqual(pd.workspace_tab_ownership(snapshot, "w"), {"a": {"t1", "t2"}})
+        self.assertEqual(pd.workspace_tab_ownership(snapshot, "public-w"), {"a": {"t1", "t2"}})
+        self.assertIsNone(pd.workspace_tab_ownership(snapshot, "missing"))
+        snapshot["topology"]["workspaces"][0]["screens"][0]["panes"][0]["tabs"].append({"id": "t1"})
+        self.assertIsNone(pd.workspace_tab_ownership(snapshot, "w"))
+
+    def test_snapshot_tab_ownership_refuses_unready_or_incomplete_evidence(self):
+        topology = {"loaded": True, "daemon_state": "connected", "settling": False,
+                    "workspaces": [{"id": "w", "screens": [{"panes": [{"id": "a"}]}]}]}
+        self.assertIsNone(pd.workspace_tab_ownership({"topology": topology}, "w"))
+        topology["workspaces"][0]["screens"][0]["panes"][0]["tabs"] = [{"id": "t"}]
+        for state in ({"loaded": False}, {"daemon_state": "connecting"}, {"settling": True}):
+            self.assertIsNone(pd.workspace_tab_ownership({"topology": {**topology, **state}}, "w"))
+
+    def test_split_ownership_requires_one_tab_from_the_requested_source(self):
+        before = {"a": {"a1", "a2"}, "b": {"b1", "b2"}}
+        good = {"a": {"a1"}, "b": {"b1", "b2"}, "c": {"a2"}}
+        wrong = {"a": {"a1", "a2"}, "b": {"b1"}, "c": {"b2"}}
+        unrelated = {"a": {"a1"}, "b": {"b1", "b3"}, "c": {"a2"}}
+        self.assertEqual(pd.tab_drop_ownership("split", before, good, "a", "b"), "matched")
+        self.assertEqual(pd.tab_drop_ownership("split", before, wrong, "a", "b"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("split", before, unrelated, "a", "b"), "mismatch")
+
+    def test_join_ownership_requires_the_requested_destination(self):
+        before = {"a": {"a1"}, "b": {"b1"}, "c": {"c1"}}
+        good = {"b": {"b1", "a1"}, "c": {"c1"}}
+        wrong = {"b": {"b1"}, "c": {"c1", "a1"}}
+        lost = {"b": {"b1"}, "c": {"c1"}}
+        self.assertEqual(pd.tab_drop_ownership("join", before, good, "a", "b"), "matched")
+        self.assertEqual(pd.tab_drop_ownership("join", before, wrong, "a", "b"), "mismatch")
+        self.assertEqual(pd.tab_drop_ownership("join", before, lost, "a", "b"), "mismatch")
+
+    def test_ownership_requires_evidence_and_valid_fixture_preconditions(self):
+        before = {"a": {"a1", "a2"}, "b": {"b1"}}
+        self.assertEqual(pd.tab_drop_ownership("split", before, None, "a", "b"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "missing"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("join", before, before, "a", "b"), "unverified")
+        self.assertEqual(pd.tab_drop_ownership("split", before, before, "a", "a"), "unverified")
+
     def test_a_pane_that_moves_after_it_rested_is_a_jump(self):
         moved = [row("a", 0, 0, 800, 1000), row("b", 800, 0, 800, 520), row("c", 800, 520, 800, 480)]
         frames = [(BEFORE, [], [])] * 21 + [(AFTER, [], [])] * 8 + [(moved, [], [])] * 10
