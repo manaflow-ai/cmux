@@ -3,7 +3,7 @@ python3 - <<'PY'
 import json,glob,math
 for f in sorted(glob.glob('/tmp/ssm-*send.json')):
     s=json.load(open(f)); print("DUMPFILE",f,len(s))
-    gaps=[(x['liveGap'],i) for i,x in enumerate(s) if x['liveGap']==x['liveGap'] and x['phase'] not in('send',)]
+    gaps=[(x['liveGap'],i) for i,x in enumerate(s) if isinstance(x['liveGap'],(int,float)) and x['phase'] not in('send',)]
     print("MAXGAP",max(gaps) if gaps else None, "n",len(gaps))
     big=[i for g,i in gaps if g>24.5][:3]
     for i in big:
