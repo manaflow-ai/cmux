@@ -31,7 +31,7 @@ use crate::mux::Mux;
 use crate::server::AgentStartHost;
 use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
-use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::agent_transfer::{AgentTransfersMoveExt, MuxAgentTransferExt};
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::revocation::MuxRevocationExt;
 
