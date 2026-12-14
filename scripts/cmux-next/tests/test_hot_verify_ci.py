@@ -815,7 +815,10 @@ class Workflow(unittest.TestCase):
                     "PLAN_MODE": mode, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": HEAD,
                     "MERGED": "true", "RUNNER_TEMP": str(scratch), "PATH": f"{tools}:{os.environ['PATH']}",
                 }, "Plan", cwd=scratch)
-                self.assertEqual(done.returncode, 0, done.stderr)
+                # A plan the engine could not make is red, not a green "no look" (cmux#82539: cmux/ui-proof sat
+                # pending 8 h behind a green skip); an output that is no plan is the verdict's to read.
+                failed = mode in ("timeout", "engine-error")
+                self.assertEqual(done.returncode, 1 if failed else 0, done.stderr)
                 self.assertIn(f"eligible={str(eligible).lower()}\n", out.read_text())
                 self.assertEqual((scratch / "attempts").read_text().splitlines(), attempts)
 
