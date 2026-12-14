@@ -143,3 +143,48 @@ fn holder_replay_suppresses_terminal_query_replies_and_bells() {
         .any(|event| matches!(event, MuxEvent::Bell(_)));
     assert!(!saw_bell, "replayed BEL must not emit a bell event");
 }
+
+/// Closing journal capture during a read revokes it. The reader must
+/// stop before consuming more bytes, including any buffered live tail.
+#[test]
+fn holder_replay_stops_when_shutdown_revokes_the_read() {
+    use cmux_holder::link::TerminalSink;
+
+    let root = std::env::temp_dir().join(format!(
+        "cmux-journal-{}",
+        crate::workspace_registry::new_uuid_v4()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let mux = Mux::open_persistent("holder-revoke", SurfaceOptions::default(), &root).unwrap();
+    let surface =
+        Surface::spawn_for_test(1, SurfaceOptions::default(), Arc::downgrade(&mux)).unwrap();
+    let pty = surface.as_pty().unwrap();
+    assert!(pty.journal_target().is_some());
+    let sink = crate::holder_runtime::HolderSink::new(0);
+    sink.set_replay_until(3);
+    sink.data(0, b"oldlive");
+    let mut parser = local_output::LocalOutput::new(
+        Arc::default(),
+        Arc::default(),
+        PendingBells::default(),
+        None,
+        None,
+        Some(sink.clone()),
+    );
+    let count = parser
+        .read(pty, |buf| {
+            let n = sink.read_for_test(buf);
+            assert!(n > 0);
+            assert!(!pty.close_terminal_journal_capture_when_idle(Instant::now()));
+            Ok(n)
+        })
+        .unwrap();
+    assert_eq!(count, 0, "the reader must stop on a revoked reservation");
+    assert!(parser.take_pending().is_empty());
+    assert_eq!(sink.pending().all, b"oldlive");
+    let count = parser.read(pty, |_| panic!("read after journal shutdown")).unwrap();
+    assert_eq!(count, 0);
+    drop(surface);
+    drop(mux);
+    std::fs::remove_dir_all(root).unwrap();
+}
