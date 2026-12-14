@@ -61,12 +61,15 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
     /// The terminal's predictive echo engine (nil: it does not predict). It sees each chunk right after Ghostty
     /// parsed it, in stream order, so the overlay never reads a cursor that has not moved for bytes the engine saw.
     let prediction: TerminalEchoPrediction?
+    /// Runs after a surface mutation has completed on the output lane.
+    let afterSurfaceChange: (@Sendable () -> Void)?
 
     init(surface: ghostty_surface_t, label: String, highWater: Int = 2 << 20, frameLayer: ObjectIdentifier? = nil,
-         prediction: TerminalEchoPrediction? = nil) {
+         prediction: TerminalEchoPrediction? = nil, afterSurfaceChange: (@Sendable () -> Void)? = nil) {
         self.surface = surface
         self.frameLayer = frameLayer
         self.prediction = prediction
+        self.afterSurfaceChange = afterSurfaceChange
         self.highWater = highWater
         self.queue = DispatchQueue(label: label, qos: .userInteractive)
     }
@@ -98,6 +101,7 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
             noteScreen(surface, after: data)
             // A replay is the PTY owner's own picture of the screen, never the program's answer to a grid.
             if !replacesScreen { noteClear(in: data) }
+            afterSurfaceChange?()
             #if DEBUG || CMUX_BENCH_HOOKS
             if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.parsed(lane: ObjectIdentifier(self), data) }
             #endif
@@ -124,6 +128,7 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
             if restored {
                 noteScreen(surface, after: nil)
                 prediction?.restoredSnapshot(alternateScreen: ready ? Self.readsAlternateScreen(surface) : nil)
+                afterSurfaceChange?()
             }
             #if DEBUG || CMUX_BENCH_HOOKS
             if NewTerminalTrace.shared.isArmed, restored { NewTerminalTrace.shared.parsed(lane: ObjectIdentifier(self), nil) }
@@ -161,6 +166,7 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
             readyRestored.store(false, ordering: .releasing)
             noteScreen(surface, after: nil)
             prediction?.restoredSnapshot(alternateScreen: Self.readsAlternateScreen(surface))
+            afterSurfaceChange?()
             if result != Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_RESTORED.rawValue) {
                 Self.logger.error("local-history restore result \(result) (\(data.count) bytes)")
             }
@@ -199,6 +205,7 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
                 guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
                 ghostty_surface_process_output(surface, base, UInt(buffer.count))
             }
+            afterSurfaceChange?()
         }
     }
 

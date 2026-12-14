@@ -27,7 +27,7 @@ fn a_placed_folder_is_where_the_copy_goes() {
     };
     let copied = copy.run(&path, &push);
     assert_eq!(copied["folder"], placed["folder"], "{copied}");
-    assert_eq!(*seen.borrow(), [folder.clone()]);
+    assert_eq!(*seen.borrow(), std::slice::from_ref(&folder));
     let after = copy.place(&path);
     assert_eq!((after["finished"].clone(), after["folder"].clone()), (json!(true), json!(folder)));
 }

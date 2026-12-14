@@ -378,3 +378,93 @@ test("inline edit on an image-only queued prompt allows removing one of two imag
   });
   expect(edits).toEqual([{ id: "q-two-imgs", edit: { op: "update", text: "", images: ["img-b"] } }]);
 });
+
+test("a strip-mode text file cannot replace the question when a queued prompt is restored", async () => {
+  const file: ComposerAttachment = {
+    id: "file-1",
+    kind: "text",
+    name: "sample.txt",
+    mimeType: "text/plain",
+    size: 5,
+    text: "hello",
+  };
+  const inlineParts = queuedInlineParts([file]);
+  const body = inlineParts?.[0];
+  if (body?.kind !== "file" || !body.text) throw new Error("expected text file metadata");
+  const prompt = `What does this mean?\n\n${body.text}`;
+  const restored = await queuedPromptRestore({ id: "q-text-file", prompt, inlineParts });
+  expect(restored.text).toBe(prompt);
+});
+
+test("pull-all leaves unrecoverable document and audio rows queued while restoring complete rows", async () => {
+  const entries: QueuedPrompt[] = [
+    {
+      id: "q-pdf",
+      prompt: "Read this",
+      inlineParts: [{ kind: "document", name: "report.pdf", mimeType: "application/pdf", size: 4096 }],
+    },
+    { id: "q-text", prompt: "Keep these words" },
+    {
+      id: "q-audio",
+      prompt: "Listen",
+      inlineParts: [{ kind: "audio", name: "voice.m4a", mimeType: "audio/mp4", size: 8192 }],
+    },
+  ];
+  const handle = createRef<ComposerQueueHandle>();
+  const pulled: string[] = [];
+  const edited: string[] = [];
+  const container = await renderQueue(entries, {
+    handle,
+    onCancelEdit: async (id) => {
+      edited.push(id);
+      return true;
+    },
+    onPullAll: async (items) => {
+      pulled.push(...items.map((item) => item.id));
+      return items.map(() => true);
+    },
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-prompt-id="q-pdf"] [data-action="cancel-edit"]')!.click();
+    await actTurn();
+  });
+  expect(edited).toEqual([]);
+  await act(async () => {
+    expect(handle.current?.pullAllToComposer()).toBe(true);
+    await actTurn();
+  });
+  expect(pulled).toEqual(["q-text"]);
+  expect(container.querySelector('[data-prompt-id="q-pdf"]')).not.toBeNull();
+  expect(container.querySelector('[data-prompt-id="q-audio"]')).not.toBeNull();
+});
+
+test("a pane-held document restores from its original draft instead of its byte-free summary", async () => {
+  const attachment: ComposerAttachment = {
+    id: "doc",
+    kind: "document",
+    name: "report.pdf",
+    mimeType: "application/pdf",
+    size: 4,
+    data: "JVBERg==",
+  };
+  const entry: QueuedPrompt = {
+    id: "q-local",
+    prompt: "Read this",
+    inlineParts: queuedInlineParts([attachment]),
+  };
+  const handle = createRef<ComposerQueueHandle>();
+  const pulled: ComposerAttachment[][] = [];
+  await renderQueue([entry], {
+    handle,
+    readLocalDraft: (id) => (id === entry.id ? { text: entry.prompt, attachments: [attachment] } : undefined),
+    onPullAll: async (items) => {
+      pulled.push(...items.map((item) => item.attachments));
+      return items.map(() => true);
+    },
+  });
+  await act(async () => {
+    expect(handle.current?.pullAllToComposer()).toBe(true);
+    await actTurn();
+  });
+  expect(pulled).toEqual([[attachment]]);
+});

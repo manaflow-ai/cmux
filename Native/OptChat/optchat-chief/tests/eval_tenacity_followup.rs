@@ -5,6 +5,8 @@
 //! - A subagent report that says its code is not landed gets the host's
 //!   landing follow-up, and no Chief turn starts for it.
 //! - A report with no code in it ("nothing committed") reaches the Chief.
+//! - A report that says it landed or fixed something without the range and
+//!   the proof gets the host's proof follow-up, and no Chief turn.
 //! - A silent subagent is continued by rule before the Chief hears of it.
 #![allow(dead_code)]
 
@@ -310,4 +312,39 @@ fn a_silent_subagent_is_continued_by_rule_before_the_chief_hears() {
     s.tick();
     assert_eq!(s.trace("subagent.auto_continue").len(), 1);
     assert!(s.trace("subagent.stuck").is_empty(), "no model call yet");
+}
+
+#[test]
+fn a_done_report_without_a_range_gets_a_proof_follow_up_and_no_chief_turn() {
+    // a92, Dec 13: "fixed at the cause ... merged into main as abc28bfc3c".
+    let t0 = now_ms();
+    let mut s = setup(ended(
+        "Fixed at the cause: the scroll bug is fixed and its PR is merged.",
+        t0,
+    ));
+    s.idle();
+    s.at(t0 + 10 * MIN);
+    s.tick();
+    assert_eq!(s.trace("subagent.proof_followup").len(), 1, "one follow-up");
+    assert!(s.sub().stopped, "no Chief turn for it: {:?}", s.sub());
+    let told = sub_prompts(&s);
+    assert!(told.contains("[follow-up]"), "{told}");
+    assert!(
+        told.contains("OLD..NEW"),
+        "it is asked for the range: {told}"
+    );
+}
+
+#[test]
+fn a_done_report_with_its_range_and_proof_reaches_the_chief() {
+    let t0 = now_ms();
+    let mut s = setup(ended(
+        "Fixed at the cause: landed 1a2b3c4d..5e6f7a8b on main, tests pass ([run](https://example.com/run/1)).",
+        t0,
+    ));
+    s.idle();
+    s.at(t0 + 10 * MIN);
+    s.tick();
+    assert!(!s.sub().stopped, "{:?}", s.sub());
+    assert!(s.trace("subagent.proof_followup").is_empty());
 }

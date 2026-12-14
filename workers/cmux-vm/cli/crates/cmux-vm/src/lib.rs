@@ -867,23 +867,60 @@ async fn execute(
 fn stored_token(
     config_flag: bool,
     env: &dyn Fn(&str) -> Option<String>,
-    json: bool,
-    stderr: &mut dyn Write,
+    _json: bool,
+    _stderr: &mut dyn Write,
 ) -> Result<Option<token::StoredToken>, CliError> {
+    // An explicit config or API key is the complete credential choice. Skip
+    // the stored token entirely: on macOS merely reading the login Keychain
+    // can prompt, and the explicit credential must not be shadowed by a
+    // broken or expired agent token.
+    if config_flag
+        || ["CMUX_VM_API_KEY", "CMUX_VM_CONFIG"]
+            .iter()
+            .any(|name| env(name).is_some_and(|value| !value.is_empty()))
+    {
+        return Ok(None);
+    }
     match token::load(env) {
         Ok(token) => Ok(token),
-        Err(problem)
-            if config_flag
-                || ["CMUX_VM_API_KEY", "CMUX_VM_CONFIG"]
-                    .iter()
-                    .any(|name| env(name).is_some_and(|value| !value.is_empty())) =>
-        {
-            error::report_warning(&problem, json, stderr);
-            Ok(None)
-        }
         Err(problem) => Err(CliError::unauthenticated(format!(
             "the stored VM token cannot be used: {problem}; fix it, run `cmux vm token create` again, or set CMUX_VM_API_KEY"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn explicit_credentials_skip_a_broken_stored_token() {
+        let root = std::env::temp_dir().join(format!("cmux-vm-auth-{}", std::process::id()));
+        let store = root.join("cmux");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("vm-token.json"), b"not json").unwrap();
+        let xdg = root.to_string_lossy().into_owned();
+
+        for (config_flag, api_key, config) in [
+            (true, None, None),
+            (false, Some("cmuxvm_sk_explicit"), None),
+            (false, None, Some("/tmp/explicit-vm.json")),
+        ] {
+            let env = |name: &str| match name {
+                "XDG_CONFIG_HOME" => Some(xdg.clone()),
+                "CMUX_VM_API_KEY" => api_key.map(str::to_owned),
+                "CMUX_VM_CONFIG" => config.map(str::to_owned),
+                _ => None,
+            };
+            let mut stderr = Vec::new();
+            assert!(stored_token(config_flag, &env, false, &mut stderr)
+                .unwrap()
+                .is_none());
+            assert!(stderr.is_empty(), "explicit auth read the store: {stderr:?}");
+        }
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 

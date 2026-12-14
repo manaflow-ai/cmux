@@ -11,13 +11,16 @@ public struct TimelineVocabulary {
     public static let codeKeys: Set<String> = [
         "side", "area", "name", "launch", "trace", "peer", "mac", "link_id", "outcome", "reason", "error_code",
         "reason_code", "state", "phase", "from", "to", "rule", "trigger", "path", "network", "transport", "route",
-        "service", "lane", "op", "request_id",
+        "service", "lane", "op", "request_id", "verdict", "waited", "behind", "radio",
     ]
     /// Number fields of the catalog (never negative, finite).
     public static let numberKeys: Set<String> = [
         "seq", "t_ms", "ms", "queued_ms", "first_byte_ms", "ttfb_ms", "rtt_ms", "retry_in_ms",
         "bytes", "bytes_in", "bytes_out", "wire_bytes", "rows", "page", "pages", "total_rows", "rows_per_s",
         "attempt", "status", "channel", "count", "dropped", "max_ms",
+        "tx_kbps", "tx_kbps_p50", "tx_kbps_peak", "tx_kbps_seen", "tx_samples", "tx_busy_ms", "rx_kbps_p50", "rx_kbps_peak",
+        "rtt_var_ms", "rtt_min_ms", "rtt_max_ms", "pings", "lost", "peer_wait_ms", "gaps",
+        "queued_bytes", "queue_age_ms", "blocked_ms",
     ]
     /// Flag fields of the catalog.
     public static let flagKeys: Set<String> = ["vpn", "expensive", "constrained", "resumed", "own_stream", "ok"]
@@ -28,7 +31,11 @@ public struct TimelineVocabulary {
         "path": (["direct", "lan", "tailnet", "turn", "turn_tls", "relay", "none", "unknown"], "unknown"),
         "network": (["wifi", "cellular", "wired", "other", "none"], "other"),
         "transport": (["wireguard", "webrtc", "tailscale", "websocket", "unknown"], "unknown"),
-        "lane": (["bulk", "input", "unknown"], "unknown"),
+        "lane": (["bulk", "input", "chat", "body", "list", "unknown"], "unknown"),
+        "waited": (["bulk", "input", "chat", "body", "list", "unknown"], "unknown"),
+        "behind": (["bulk", "input", "chat", "body", "list", "unknown"], "unknown"),
+        "verdict": (["idle", "app_limited", "link_limited", "queue_limited", "peer_limited"], "app_limited"),
+        "radio": (["5g", "5g_nsa", "lte", "3g", "2g", "unknown"], "unknown"),
         "outcome": (["info", "success", "failure"], "info"),
         "side": (["phone", "mac"], "phone"),
     ]

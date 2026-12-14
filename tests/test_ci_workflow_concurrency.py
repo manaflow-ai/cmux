@@ -46,7 +46,11 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 TRIGGERS = ("push", "pull_request", "pull_request_target")
 RUN_ID_ONLY = re.compile(r"^[^$]*\$\{\{\s*github\.run_id\s*\}\}[^$]*$")
-ALLOW: dict[str, str] = {}
+ALLOW: dict[str, str] = {
+    # #81972 took its group out on purpose: cancel-in-progress left cancelled check runs on the head that the
+    # bot-approve gate and the land queue read as reds, and a group without it still cancels a pending run.
+    "private-names.yml": "a cancelled run reads as a red on the head; each event's run is a ~10 s check (#81972)",
+}
 
 
 SHARED = ("main", "feat-cmux-next")

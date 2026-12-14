@@ -397,14 +397,17 @@ fn chunks(paths: &[String]) -> Vec<&[String]> {
     let mut groups = Vec::new();
     let (mut start, mut bytes) = (0, 0);
     for (index, path) in paths.iter().enumerate() {
-        if bytes + path.len() + 1 > MAX_ARGUMENT_BYTES && index > start {
-            groups.push(&paths[start..index]);
+        if bytes + path.len() + 1 > MAX_ARGUMENT_BYTES
+            && index > start
+            && let Some(group) = paths.get(start..index)
+        {
+            groups.push(group);
             (start, bytes) = (index, 0);
         }
         bytes += path.len() + 1;
     }
-    if start < paths.len() {
-        groups.push(&paths[start..]);
+    if let Some(group) = paths.get(start..).filter(|rest| !rest.is_empty()) {
+        groups.push(group);
     }
     groups
 }
