@@ -139,10 +139,10 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
                           {"uses": "actions/checkout@abc", "if": f"!({cond})"}, {"uses": "./" + LAY}]}
         self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": pair}}}), [])  # complementary gates: one always runs
         mirror = {"steps": [  # a pool VM's host-mirror run step is the other half of a runner-split pair
-            {"uses": "actions/checkout@abc", "if": "e == 'pr' && !startsWith(runner.name, 'pool-')"},
+            {"uses": "actions/checkout@abc", "if": "!startsWith(runner.name, 'pool-')"},
             {"name": "Pool mirror: checkout", "run": "git -C /var/lib/cmux-git/cmux.git ...",
-             "if": "e == 'pr' && startsWith(runner.name, 'pool-')"},
-            {"uses": "./" + LAY, "if": "e == 'pr'"}]}
+             "if": "startsWith(runner.name, 'pool-')"},
+            {"uses": "./" + LAY}]}
         self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": mirror}}}), [])
         mirror["steps"][1]["name"] = "checkout"  # not a host-mirror checkout: the pool half lays with nothing on disk
         self.assertEqual(len(ungated_lays({"w.yml": {"jobs": {"j": mirror}}})), 1)
