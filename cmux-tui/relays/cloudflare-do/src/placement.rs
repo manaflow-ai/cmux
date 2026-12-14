@@ -6,9 +6,9 @@
 //! - The slot. Its first request could be a client's Connect, from wherever the dialer is, and
 //!   Cloudflare ignores a location hint on an object that already exists, so a slot object named
 //!   by the slot alone could sit far from its daemon for good, with every circuit and inline frame
-//!   crossing it (a daemon 25 ms from its viewer measured 296 ms per round trip, 12-14). So the
-//!   slot's first object (its name alone) only records the slot's home ([`Home`], [`HOME_PATH`]):
-//!   the region of the edge its daemon reached ([`hint`]). Every daemon and client socket of a
+//!   crossing it, many times the network's own round trip. So the slot's first object (its name
+//!   alone) only records the slot's home ([`Home`], [`HOME_PATH`]): the region of the edge its
+//!   daemon reached ([`hint`]). Every daemon and client socket of a
 //!   homed slot goes to the object named for that region ([`slot_object_name`]), created there
 //!   with the region as its hint, so it sits near the daemon whoever arrives first. A daemon whose
 //!   edge flaps between two regions keeps the first ([`next_home`]); one that moved re-homes the
