@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49366482529",
+  "recorded_at": "2026-12-14T19:15:21Z",
+  "reason": "cmux-tui 5717d6596113 changes the image's cmux-tui (pinned 6ca324fc663a)",
+  "dry_run": false,
+  "cmux_tui": "5717d65961137325fb6136039165194a2b80c141",
+  "fixes": [
+    {
+      "sha": "671ef88bae10cea2ad989694475f7db7ecff04ff",
+      "mergedAt": "2026-12-14T17:58:31Z",
+      "subject": "perf(acpmux): clone only selected outbox status deliveries (#83483)"
+    },
+    {
+      "sha": "35595df52923d7e775ce00af8140b87fea1425d0",
+      "mergedAt": "2026-12-14T17:54:53Z",
+      "subject": "perf(computer-use): decode only window IDs needed for action outcomes (#83525)"
+    },
+    {
+      "sha": "17f019665c8ef3b030b79c8c3b78e3a5874eec5e",
+      "mergedAt": "2026-12-14T17:54:14Z",
+      "subject": "Give the CLI resource journey independent layout and terminal checks (#83441)"
+    },
+    {
+      "sha": "5e0be976ad31fe73a6133b78e29007a7942c5b48",
+      "mergedAt": "2026-12-14T17:51:23Z",
+      "subject": "Computer Use: fail closed when an action receipt is unavailable (#83284)"
+    },
+    {
+      "sha": "e62700179f83eb82d21bffe378b3895329b5a709",
+      "mergedAt": "2026-12-14T17:50:57Z",
+      "subject": "Require explicit text values before Computer Use field edits (#83337)"
+    },
+    {
+      "sha": "5794e3803c32ade23a9026224280935c09485093",
+      "mergedAt": "2026-12-14T17:50:46Z",
+      "subject": "computer-use: minimize request and endpoint debug diagnostics (#83384)"
+    },
+    {
+      "sha": "c11a42a260957ae488d764f5fa8d7d0442faae1c",
+      "mergedAt": "2026-12-14T17:50:44Z",
+      "subject": "cli: bound shell completion help subprocesses (#83434)"
+    },
+    {
+      "sha": "485f377e60b24e3ea230bc425f4e5d2dbe96c419",
+      "mergedAt": "2026-12-14T17:47:19Z",
+      "subject": "cmux-tui: worktree-care and acpmux prefetch read slices with get(), back under their panic-ratchet rows (#83391)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T19:15:21Z",
+    "snapshot_id": "sh-8409144d2d344432b9c3976336a54d94",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49366482529): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0282f52dc473ff68114d379a95db87aeac2785cd",
+    "image": "cloud-native-auto-5717d659-49366482529-1",
+    "revision": "ci-49366482529-1",
+    "at": "2026-12-14T19:15:21Z"
+  },
+  "rolled_back": false
+}
