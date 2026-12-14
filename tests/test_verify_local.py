@@ -115,9 +115,27 @@ class PreflightTests(unittest.TestCase):
     def test_timeout_settles_process_and_reports_interrupted(self):
         with repo_fixture() as repo:
             (repo / "scripts/lint-xcstrings.py").write_text('import threading\nthreading.Event().wait()\n')
-            result = verify.run(repo, ["xcstrings"], .1, io.StringIO())
+            output = io.StringIO()
+            result = verify.run(repo, ["xcstrings"], .1, output)
             self.assertEqual(result["outcome"]["status"], "interrupted")
             self.assertIsNotNone(result["evidence"]["executions"][0]["exit_code"])
+            self.assertEqual(result["recipe"]["argv"][-2:], ["--timeout", "0.1"])
+            self.assertIn("Rerun from this checkout: python3 scripts/verify-local.py --only xcstrings --timeout 0.1",
+                          output.getvalue())
+
+    def test_receipt_and_rerun_preserve_nondefault_timeout(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-xcstrings.py").write_text("raise SystemExit(1)\n")
+            for timeout in (60, 2.5):
+                output = io.StringIO()
+                result = verify.run(repo, ["xcstrings"], timeout, output)
+                expected = ["python3", "scripts/verify-local.py", "--only", "xcstrings"]
+                if timeout != 60:
+                    expected += ["--timeout", "2.5"]
+                self.assertEqual(result["recipe"]["argv"], expected)
+                self.assertIn("Rerun from this checkout: " + " ".join(expected) + "\n",
+                              output.getvalue())
+                self.assertEqual(result["outcome"]["status"], "failed")
 
     def test_missing_executable_is_unsupported(self):
         with repo_fixture() as repo:

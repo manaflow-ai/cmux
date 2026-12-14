@@ -22,6 +22,8 @@ import time
 sys.dont_write_bytecode = True
 import verification_receipt as receipt
 
+DEFAULT_TIMEOUT_SECONDS = 60
+
 # These are the production checks from CI's static-preflight job. Keep command
 # ownership in the existing scripts; local and CI use this one recipe list.
 CHECKS = (
@@ -423,6 +425,8 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         result["recipe"]["argv"] += ["--swift-changed", swift_changed]
     elif swift_stdin0 is not None:
         result["recipe"]["argv"] += ["--swift-stdin0"]
+    timeout_args = [] if timeout == DEFAULT_TIMEOUT_SECONDS else ["--timeout", str(float(timeout))]
+    result["recipe"]["argv"] += timeout_args
     if jobs != 1:
         result["recipe"]["argv"] += ["--jobs", str(jobs)]
     result["source"]["repository"] = "cmux (caller-supplied checkout)"
@@ -485,6 +489,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
             rerun = ["python3", "scripts/verify-local.py", "--only", item[0]]
             if item[0] == "swift-syntax":
                 rerun += ["--swift"] + [str(p.relative_to(repo.resolve())) for p in paths]
+            rerun += timeout_args
             print(f"Rerun from this checkout: {shlex.join(rerun)}", file=stream)
         stream.flush()
         timing.record_report(item[0], execution["status"])
@@ -671,7 +676,8 @@ Details and examples: docs/verification-receipts.md""")
     execution = parser.add_argument_group("execution")
     execution.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1],
                            help="Trusted target checkout; its scripts execute locally (default: this checkout)")
-    execution.add_argument("--timeout", type=float, default=60, help="Seconds per check (default 60)")
+    execution.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS,
+                           help=f"Seconds per check (default {DEFAULT_TIMEOUT_SECONDS})")
     execution.add_argument("--jobs", type=int, default=1,
                            help="Run independent checks concurrently (default 1; CI may use a bounded value)")
     args = parser.parse_args()
