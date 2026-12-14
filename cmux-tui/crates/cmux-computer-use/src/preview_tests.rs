@@ -315,3 +315,54 @@ fn frame_and_cursor_events_do_not_rebuild_the_stream_set() {
         assert!(hub.card("s0").is_none());
     }
 }
+
+#[test]
+fn activation_preserves_preview_membership_without_reconciliation() {
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let (hub, streams, lines) = hub();
+        let before = hub.state.lock().unwrap().stream_reconciliations;
+        for i in 0..count {
+            hub.activate(&format!("s{i}"), "Fixture");
+        }
+        assert_eq!(hub.state.lock().unwrap().stream_reconciliations, before);
+        assert!(hub.streaming().is_empty());
+
+        for i in 0..count {
+            hub.note_window(&format!("s{i}"), "Fixture", &format!("w{i}"), RECT, "Fixture");
+        }
+        let generation = hub.state.lock().unwrap().streaming_generation;
+        for i in 0..count {
+            hub.frame_for_generation(&format!("w{i}"), generation, b"synthetic");
+        }
+
+        let before = hub.state.lock().unwrap().stream_reconciliations;
+        let stream_calls = streams.0.lock().unwrap().len();
+        let line_count = lines.lock().unwrap().len();
+        for _ in 0..4 {
+            for i in 0..count {
+                hub.activate(&format!("s{i}"), "Fixture");
+            }
+        }
+        assert_eq!(hub.state.lock().unwrap().stream_reconciliations, before);
+        assert_eq!(streams.0.lock().unwrap().len(), stream_calls);
+        assert_eq!(lines.lock().unwrap().len(), line_count);
+        assert_eq!(hub.streaming().len(), count);
+        assert_eq!(hub.state.lock().unwrap().streaming_generation, generation);
+
+        // Reactivating a done card still publishes its current state.
+        hub.deactivate("s0");
+        let before = hub.state.lock().unwrap().stream_reconciliations;
+        if hub.card("s0").is_some() {
+            hub.activate("s0", "Renamed fixture");
+            let card = hub.card("s0").unwrap();
+            assert_eq!(card["done"], false);
+            assert_eq!(card["label"], "Renamed fixture");
+            assert_eq!(last(&lines)["card"], card);
+            assert_eq!(hub.state.lock().unwrap().stream_reconciliations, before);
+        }
+
+        hub.set_enabled(false);
+        assert!(hub.streaming().is_empty());
+        assert!(hub.card("s0").is_none());
+    }
+}

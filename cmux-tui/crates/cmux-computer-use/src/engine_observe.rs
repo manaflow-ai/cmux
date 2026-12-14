@@ -136,6 +136,18 @@ impl Engine {
         window_id: &str,
         options: TreeOptions,
     ) -> Result<UiTree, DesktopError> {
+        self.walk_tree_with_limit(session, window_id, options).map(|(tree, _)| tree)
+    }
+
+    /// Also returns the effective node limit of this walk, including any
+    /// remembered reach. A caller can widen a truncated read only if it
+    /// would actually increase coverage.
+    pub(super) fn walk_tree_with_limit(
+        &self,
+        session: Option<&str>,
+        window_id: &str,
+        options: TreeOptions,
+    ) -> Result<(UiTree, usize), DesktopError> {
         let window_lock =
             lock(&self.observe.walking).entry(window_id.to_string()).or_default().clone();
         let _walking = lock(&window_lock);
@@ -176,7 +188,7 @@ impl Engine {
             drop(reg);
             lock(&self.observe.walked).insert((session.to_string(), window_id.to_string()), fps);
         }
-        Ok(tree)
+        Ok((tree, options.max_nodes))
     }
 
     /// The agent's view of the window is unknown (a retried call's first
@@ -313,7 +325,8 @@ impl Engine {
     pub(super) fn window_changes(&self, window_id: &str, before: &[String]) -> Vec<String> {
         let Some(after) = self.window_ids_over_target(window_id) else { return Vec::new() };
         let mut lines = Vec::new();
-        for id in after.iter().filter(|id| !before.contains(id)) {
+        let (opened, closed) = crate::desktop::window_id_delta(before, &after);
+        for id in opened {
             // A window the call opened is its session's ([`crate::leases`]).
             crate::leases::adopt(id);
             let title = self.desktop.window(id).ok().flatten().map(|w| w.title).unwrap_or_default();
@@ -324,7 +337,7 @@ impl Engine {
             };
             lines.push(format!("+ window {id}{title} opened over it (window_id {id})"));
         }
-        for id in before.iter().filter(|id| !after.contains(id)) {
+        for id in closed {
             lines.push(format!("- window {id} closed"));
         }
         lines

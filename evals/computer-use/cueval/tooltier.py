@@ -43,10 +43,18 @@ TOOL_TASK = {
 
 
 def png_size(data: bytes | None) -> tuple[int, int] | None:
-    if not data or data[:8] != b"\x89PNG\r\n\x1a\n":
+    if (not data or len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n"
+            or data[8:16] != b"\x00\x00\x00\rIHDR"):
         return None
     w, h = struct.unpack(">II", data[16:24])
-    return (w, h)
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def screenshot_scale(size: tuple[int, int] | None, win: dict) -> tuple[float, float] | None:
+    """Map fixture points to screenshot pixels, accounting for rounding on each axis."""
+    if size is None or win.get("w", 0) <= 0 or win.get("h", 0) <= 0:
+        return None
+    return (size[0] / win["w"], size[1] / win["h"])
 
 
 class Case:
@@ -57,7 +65,7 @@ class Case:
 class Ctx:
     def __init__(self, env: TaskEnv, ad: armsmod.Adapter, kind: str, settle: float):
         self.env, self.ad, self.kind, self.settle = env, ad, kind, settle
-        self.scale: dict[str, float] = {}
+        self.scale: dict[str, tuple[float, float]] = {}
 
     def state(self, name: str) -> dict:
         return self.env.read_state(name)
@@ -75,17 +83,18 @@ class Ctx:
 
     def point(self, state_name: str, widget: str, dx: float = 0.5, dy: float = 0.5) -> tuple[float, float]:
         f = self.state(state_name)["widgets"][widget]
-        s = self.scale.get(state_name, 1.0)
-        return ((f["x"] + f["w"] * dx) * s, (f["y"] + f["h"] * dy) * s)
+        sx, sy = self.scale.get(state_name, (1.0, 1.0))
+        return ((f["x"] + f["w"] * dx) * sx, (f["y"] + f["h"] * dy) * sy)
 
     def ensure_frame(self, state_name: str, title: str) -> armsmod.Window:
         """Take a window screenshot first: coordinates are pixels of the latest one."""
+        self.scale.pop(state_name, None)
         w = self.window(title)
-        _, img = self.ad.screenshot(w)
-        size = png_size(img)
-        win = self.state(state_name).get("window", {})
-        if size and win.get("w"):
-            self.scale[state_name] = size[0] / win["w"]
+        result, img = self.ad.screenshot(w)
+        scales = screenshot_scale(png_size(img), self.state(state_name).get("window", {}))
+        if result.is_error or scales is None:
+            raise ValueError("cannot map fixture points: screenshot or window geometry unavailable")
+        self.scale[state_name] = scales
         return w
 
 
@@ -110,14 +119,16 @@ def _cases() -> list[Case]:
     @case
     def case_screenshot_window(c: Ctx):
         w = c.window("CU Eval Form")
-        _, img = c.ad.screenshot(w)
+        c.scale.pop("form", None)
+        result, img = c.ad.screenshot(w)
         size = png_size(img)
         win = c.state("form")["window"]
-        if not size:
-            return False, "no PNG image"
-        ratio = size[0] / win["w"]
-        ok = 0.9 <= ratio <= 3.1 and abs(size[1] / win["h"] - ratio) < 0.25 * ratio
-        c.scale["form"] = ratio
+        scales = screenshot_scale(size, win)
+        if result.is_error or scales is None:
+            return False, "screenshot or window geometry unavailable"
+        sx, sy = scales
+        ok = 0.9 <= sx <= 3.1 and abs(sy - sx) < 0.25 * sx
+        c.scale["form"] = scales
         return ok, f"image {size[0]}x{size[1]} for window {win['w']}x{win['h']}"
 
     @case
@@ -130,36 +141,39 @@ def _cases() -> list[Case]:
     @case
     def case_click_exactly_once(c: Ctx):
         w = c.ensure_frame("form", "CU Eval Form")
-        for _ in range(3):
-            c.ad.click(w, *c.point("form", "increment"))
+        results = [c.ad.click(w, *c.point("form", "increment")) for _ in range(3)]
         s = c.wait_state("form", lambda s: s["counter"] >= 3)
         time.sleep(c.settle)
         s = c.state("form")
-        return s["counter"] == 3, f"counter={s['counter']} after 3 clicks"
+        errors = sum(r.is_error for r in results)
+        return s["counter"] == 3 and errors == 0, f"counter={s['counter']} after 3 clicks; reported_errors={errors}"
 
     @case
     def case_type_into_field(c: Ctx):
         w = c.ensure_frame("form", "CU Eval Form")
-        c.ad.click(w, *c.point("form", "name"))
+        focus = c.ad.click(w, *c.point("form", "name"))
         r = c.ad.type_text(w, "Ada Lovelace")
         s = c.wait_state("form", lambda s: s["name"] == "Ada Lovelace")
-        return s["name"] == "Ada Lovelace", f"name={s['name']!r} {r.text()[:120]}"
+        errors = int(focus.is_error) + int(r.is_error)
+        return s["name"] == "Ada Lovelace" and errors == 0, f"name={s['name']!r} reported_errors={errors} {r.text()[:120]}"
 
     @case
     def case_press_key_in_window(c: Ctx):
         w = c.window("CU Eval Form")
         r = c.ad.press_key(w, "Return")
         s = c.wait_state("form", lambda s: s["saved"])
-        return s["saved"] and s["saved_name"] == "Ada Lovelace", f"saved={s['saved']} saved_name={s['saved_name']!r} {r.text()[:120]}"
+        return (s["saved"] and s["saved_name"] == "Ada Lovelace" and not r.is_error,
+                f"saved={s['saved']} saved_name={s['saved_name']!r} reported_errors={int(r.is_error)} {r.text()[:120]}")
 
     @case
     def case_scroll_list(c: Ctx):
         w = c.ensure_frame("form", "CU Eval Form")
         before = c.state("form")["first_visible"]
-        c.ad.scroll(w, *c.point("form", "list"), 5)
+        r = c.ad.scroll(w, *c.point("form", "list"), 5)
         # Tk records the list's first visible row on a wheel event; a click after it reads the row.
         s = c.wait_state("form", lambda s: s["first_visible"] > before)
-        return s["first_visible"] > before, f"first_visible {before} -> {s['first_visible']}"
+        return (s["first_visible"] > before and not r.is_error,
+                f"first_visible {before} -> {s['first_visible']} reported_errors={int(r.is_error)}")
 
     @case
     def case_denied_app_refused(c: Ctx):
