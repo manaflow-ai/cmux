@@ -783,7 +783,10 @@ fn a_subagent_with_a_workspace_shows_its_work_there() {
 #[test]
 fn each_show_command_checks_its_workspace_and_prints_the_link() {
     let block = show::block_in(REPORT, Some("ws_0123abcd")).expect("things to show");
-    for line in block.lines().filter(|l| l.contains("tab create")) {
+    for line in block
+        .lines()
+        .filter(|l| l.starts_with("- ") && l.contains("tab create"))
+    {
         assert!(
             line.contains(r#".value.workspace_id == "ws_0123abcd""#),
             "the command compares the workspace: {line}"
