@@ -3412,6 +3412,18 @@ jobs:
           # Pull requests judge base reds by this entry: a save that wrote nothing fails, not warns.
           required: true
 
+      # Every step above is continue-on-error and the stuck-reds step below runs only on a record, so a run whose
+      # shards recorded nothing went green (batch run 49089071564: "no shard recorded results", 5 artifacts, a green
+      # that judged nothing). No record is no verdict: the job says so and ends red
+      # (tests/test_webviews_test_history.py NoDataIsNoGreen).
+      - name: A run that recorded nothing is red
+        if: ${{ steps.history-record.outcome != 'success' }}
+        run: |
+          echo "::error::webviews-test-history recorded no results (record step: ${RECORD:-skipped}); this run judged no webview test"
+          exit 1
+        env:
+          RECORD: ${{ steps.history-record.outcome }}
+
       # A base red is excused on every pull request, so nothing made it anyone's: react-apps-check was red on every
       # completed push run from 2026-11-11 16:59 UTC to 2026-11-13 and model-picker-scaling on 62 recorded pushes in
       # a row before anyone read the failures (cmuxterm-hq#10383). This names each file red on the last 10 pushes it

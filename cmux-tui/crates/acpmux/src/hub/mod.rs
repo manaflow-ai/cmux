@@ -17,6 +17,9 @@ mod construct;
 mod event_append;
 mod event_reads;
 mod install;
+mod prompt_while_asking;
+#[cfg(test)]
+mod prompt_while_asking_tests;
 mod resolve_here;
 mod status_write;
 // A create with no room here starts on the peer placement picks.
@@ -538,6 +541,7 @@ mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
+pub mod transfer_move_out;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
@@ -1636,6 +1640,9 @@ pub struct Hub {
     /// Active outbox attempts share a budget across replay, retries and reconnects. Waiters
     /// park before taking the journal lock or starting a blocking SSH carrier.
     pub(crate) outbox_attempts: tokio::sync::Semaphore,
+    /// The inbox reader's [`inbox::reader::SLOTS`] read slots (`inbox_reader.rs`): this hub's
+    /// alone, so two hubs (or two tests) never queue behind each other's reads.
+    pub(super) inbox_reads: tokio::sync::Semaphore,
     /// Per host, how long no ssh carry goes to it after one was not taken
     /// (`server/ssh_carry.rs`): this daemon's alone, so two hubs (or two tests) never share it.
     pub(crate) ssh_carry_cooldown: std::sync::Mutex<crate::server::ssh_carry::Cooldown>,
@@ -1699,4 +1706,6 @@ pub(super) struct SummaryStamp {
     children: u64,
 }
 
+// Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+// Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;
