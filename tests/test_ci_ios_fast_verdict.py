@@ -872,6 +872,51 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
 
+    def test_every_ios_fast_producer_honors_the_verdict_opt_out(self) -> None:
+        # A gate and its producers must agree (hq docs/handbook/compile-missing-no-producer.md, cause 13). With
+        # vars.CI_IOS_FAST_VERDICT=0 the router posts `cmux/ios-fast` success "verdict is off"; the recovery
+        # dispatch then ran no verdict and posted error "the pr pipeline did not start" over it (cmux#82490 at
+        # 24c44d9b6bab, 2026-12-13 18:17Z), so land-judge refused a head for a check nothing would ever produce.
+        # Every workflow step that posts `cmux/ios-fast` is found here, so a new producer is held to the switch too.
+        posts = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = path.read_text()
+            if "ios_fast_verdict.py status" not in text:
+                continue
+            for job in (yaml.safe_load(text).get("jobs") or {}).values():
+                for step in job.get("steps") or ():
+                    if "ios_fast_verdict.py status" in str(step.get("run") or ""):
+                        posts.append((path.name, step))
+        self.assertGreaterEqual({name for name, _ in posts}, {"ios-fast-verdict-dispatch.yml", "pr-router.yml"})
+        # The route's own post carries pr_router.ios_status, which reads CI_IOS_FAST_VERDICT itself (checked below);
+        # every other post reads the switch through IOS_FAST_ENABLED.
+        routed = "${{ steps.route.outputs.ios_status }}"
+        for workflow, post in posts:
+            env = post.get("env") or {}
+            if env.get("STATE") == routed:
+                continue
+            self.assertIn("IOS_FAST_ENABLED", env,
+                          f"{workflow}: a step posting cmux/ios-fast must read vars.CI_IOS_FAST_VERDICT")
+        with mock.patch.dict(os.environ, {"CI_IOS_FAST_VERDICT": "0"}):
+            import pr_router
+            self.assertFalse(pr_router.ios_verdict_on())
+        posts = [(w, s) for w, s in posts if (s.get("env") or {}).get("STATE") != routed]
+        for workflow, post in posts:
+            enabled = gh_expr.condition(post["env"]["IOS_FAST_ENABLED"])
+            run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo")
+            for value, want in (("0", "success iOS fast verdict is off (CI_IOS_FAST_VERDICT=0)"),
+                                (None, "error No verdict: the pr pipeline did not start"),
+                                ("1", "error No verdict: the pr pipeline did not start")):
+                with self.subTest(workflow=workflow, value=value):
+                    active = gh_expr.evaluate(enabled, {"vars": {"CI_IOS_FAST_VERDICT": value}}, {})
+                    env = git_fixture_env.fixture_env({
+                        "PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": "workflow_dispatch", "PIPELINE": "skipped",
+                        "FAST_GATES": "", "IOS_FAST_ENABLED": str(active).lower(),
+                        "RUN": "", "VERDICT": "", "PROOF": "", "NEED_PROOF": "true",
+                    })
+                    out = subprocess.run(["bash", "-c", run], env=env, capture_output=True, text=True, check=True)
+                    self.assertTrue(out.stdout.startswith(want), out.stdout)
+
     def test_a_red_fast_gate_is_named_in_the_post(self) -> None:
         # cmux#68795: the cmux-tui compile timed out at 25 min, and ios-fast posted "the pr pipeline did not start"
         # on a head with no iOS change, which read as an iOS failure. The post names the red gate instead.
@@ -902,7 +947,8 @@ class WorkflowTest(unittest.TestCase):
                     self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
             # No answer from GitHub still posts the error, naming no gate.
             stub.write_text("#!/bin/bash\nexit 1\n")
-            out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": "failure"},
+            out = subprocess.run(["bash", "-c", run],
+                                 env={**base, "FAST_GATES": "failure", "IOS_FAST_ENABLED": "false"},
                                  capture_output=True, text=True, check=True).stdout
             self.assertTrue(out.startswith("error No verdict: fast gate 'unnamed' failed"), out)
 

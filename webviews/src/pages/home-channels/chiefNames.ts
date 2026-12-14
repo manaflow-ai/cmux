@@ -4,7 +4,7 @@
 // composer's level names ("xhigh" is "Extra High").
 import { agentName } from "../../agent-session/acpmux/agents";
 import { modelIdName } from "../../agent-session/acpmux/defaultChoice";
-import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/bundledModelCatalog";
 import type { HomeChiefBackend } from "./types";
 
 type Text = { t: (key: string) => string; format: (key: string, ...args: string[]) => string };

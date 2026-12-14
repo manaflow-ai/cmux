@@ -56,6 +56,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
+try:
+    from ci_process_tree import usable_cpus  # noqa: E402  (the slot's CPUs, not the host's)
+except ImportError:  # a sparse checkout without it
+    def usable_cpus() -> int:
+        return os.cpu_count() or 2
 
 CHECKS = (
     "check:effect-cleanup",
@@ -225,6 +230,26 @@ def annotation(line: str, root: str = "") -> tuple[str, str] | None:
 SUMMARY = re.compile(r"^Found \d+ (?:errors? and \d+ warnings?|warnings? and \d+ errors?)(?: in \d+ files?)?"
                      r"(?: \(\d+(?:\.\d+)?m?s(?:, \d+ threads?)?\))?\.?$")
 
+# check:ui-review's own counts, which fall when the change fixes one of the base's findings (cmux#82011 fixed 3 of the
+# base's 9 hand-set-role roles and was charged `scanned 74`, `hand-set-role: 44` and `6 failing finding(s)`). Each of
+# its findings is a `::error file=...` line of its own, so the counts are the run's. A `  rule: N` line is a count only
+# right under the scanned line or another count.
+UI_REVIEW_COUNT = re.compile(r"^ui-review: (?:scanned \d+ finding\(s\); \d+ new; \d+ stale baseline"
+                             r"|\d+ failing finding\(s\) in [a-z, -]+\. Use the src/ui/ component, or drop fixed"
+                             r" entries with --shrink-allowlist\.)$")
+UI_REVIEW_RULE_COUNT = re.compile(r"^  [a-z][a-z-]*: \d+$")
+UI_REVIEW_SCANNED = re.compile(r"^ui-review: scanned \d+ finding\(s\);")
+
+
+def ui_review_count(lines: list[str], i: int) -> bool:
+    """Whether lines[i] is one of check:ui-review's count lines (UI_REVIEW_COUNT, or a rule count under its scan)."""
+    if UI_REVIEW_COUNT.match(lines[i].strip()):
+        return True
+    j = i
+    while j >= 0 and UI_REVIEW_RULE_COUNT.match(lines[j].rstrip()):
+        j -= 1
+    return j < i and j >= 0 and bool(UI_REVIEW_SCANNED.match(lines[j].strip()))
+
 
 # The type check of the tree under test runs inside fixit-compile (ci-oops 0a): when every type error has one safe
 # language-service fix it writes the fixup patch for fixit-compile-push, and still exits with the check's status.
@@ -335,7 +360,8 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
     def noise(i: int) -> bool:
         text = lines[i].strip()
         wraps = record is not None and not record["framed"] and i > 0 and lines[i - 1].strip() != ""
-        return bool(NOISE.match(text)) or (not wraps and bool(SUMMARY.match(text)))
+        return (bool(NOISE.match(text)) or (not wraps and bool(SUMMARY.match(text)))
+                or (record is None and ui_review_count(lines, i)))
 
     for i, line in enumerate(lines):
         header = DIAGNOSTIC.match(line)
@@ -364,15 +390,41 @@ def findings(output: str, root: str = "") -> list[tuple[str, str]]:
     return out
 
 
+# A ratchet's over-baseline row prints its count: `new surface bypass (3 > 0): FILE raw-button`, `new design token
+# violation (2 > 1): FILE ...`. A pull request that lowers a row the base is already over prints `(1 > 0)`, which read
+# as a new finding beside the base's `(3 > 0)`: cmux#82104 (raw buttons 20 -> 1 in EnvironmentsSetup.tsx) was charged
+# for the rows it lowered (fast gates run 49087066190). The row is the key; it is new only above the base's count.
+# Same change as cmux#82134 in manaflow-ai/cmux's copy.
+RATCHET_ROW = re.compile(r"^(?P<head>.*?)\((?P<count>\d+) > \d+\)(?P<tail>.*)$")
+
+
+def ratchet_row(found: str) -> tuple[str, int] | None:
+    """(row key, count) of a ratchet row finding, else None."""
+    row = RATCHET_ROW.match(found)
+    return (f"{row['head']}(<n>){row['tail']}", int(row["count"])) if row else None
+
+
 def compare(merge_output: str, base_output: str, merge_root: str = "", base_root: str = "") -> tuple[list, list]:
     """(new, old): the merge's findings beyond the base's, and those the base has too, in the merge's order.
     Counted, not a set: a second finding that reads like one the base already has is still new. The base's
     webviews/node_modules is the merge's (a symlink), so a base frame there names the merge's root: that is <root>
-    too, or the base's vite stack would never match the merge's."""
-    left = Counter(unroot(found, merge_root) for found, _ in findings(base_output, base_root))
+    too, or the base's vite stack would never match the merge's. A ratchet row (RATCHET_ROW) is the base's when
+    its count is not above the base's count for the same row: lowering one is never new."""
+    left: Counter = Counter()
+    rows: dict[str, int] = {}
+    for found, _ in findings(base_output, base_root):
+        found = unroot(found, merge_root)
+        row = ratchet_row(found)
+        if row:
+            rows[row[0]] = max(rows.get(row[0], 0), row[1])
+        else:
+            left[found] += 1
     new, old = [], []
     for found, shown in findings(merge_output, merge_root):
-        if left[found] > 0:
+        row = ratchet_row(found)
+        if row:
+            (old if row[0] in rows and row[1] <= rows[row[0]] else new).append(shown)
+        elif left[found] > 0:
             left[found] -= 1
             old.append(shown)
         else:
@@ -535,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
         # The checks are independent reads of the one installed tree: run them side by side (the serial sum was
         # 280 s of 35 checks on 2026-11-28, the longest 63 s), then judge them in CHECKS order so the output and
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
-        jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(os.cpu_count() or 2, 6)))
+        jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(usable_cpus(), 6)))
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
         futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
         # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
