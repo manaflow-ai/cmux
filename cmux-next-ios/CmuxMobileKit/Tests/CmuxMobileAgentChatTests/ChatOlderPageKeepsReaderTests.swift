@@ -159,6 +159,10 @@ import UIKit
         }
         scroll.benchTracking = false
         scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        // Lifted past the top of the content (the room above the rows shrank under the finger,
+        // the reader's rows held), a scroll view springs back to it. Nothing springs under a test.
+        let top = -scroll.adjustedContentInset.top
+        if scroll.contentOffset.y < top { scroll.contentOffset.y = top }
         await chat.frames(40)
         try #require(!controller.surface.following)
         return chat
