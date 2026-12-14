@@ -1,11 +1,12 @@
 import CmuxTheme
 @testable import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Pages round every button as a tab (Lawrence 2026-11-12: "roundness of all buttons should match
 /// roundness of tabs/workspaces"): the host hands them the one button corner as `--cmux-button-radius`,
 /// which `--ds-radius-control` reads, in CSS px of the page's zoom.
-@MainActor @Suite(.serialized) struct WebThemeButtonRadiusTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct WebThemeButtonRadiusTests {
     @Test(arguments: Density.allCases)
     func pagesReadTheTabCorner(density: Density) {
         let saved = DesignSettings.shared.density

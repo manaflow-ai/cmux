@@ -3,9 +3,10 @@ import Foundation
 
 /// A Send to a terminal or Chief as text (the viewers' send dock and the browser's annotate dock): each
 /// field on one line with no control characters, and a terminal's whole text as one line.
-public enum PaneSendText {
+public struct PaneSendText {
+    public init() {}
     /// The longest line a terminal gets.
-    public static let maximumTerminalLine = 16 * 1024
+    public nonisolated static let maximumTerminalLine = 16 * 1024
 
     /// `text` on one line with no control characters (page text cannot end a terminal's paste), cut at 2000.
     public static func oneLine(_ text: String) -> String {
@@ -15,7 +16,7 @@ public enum PaneSendText {
     /// `text`'s lines as one line, joined by " · ", with no control characters: a new line pasted into a
     /// program that did not ask for bracketed paste runs what is before it, and the app cannot read that
     /// mode (cmux-window-rules `tabs_draft.rs`), so a terminal never gets one.
-    public static func terminalLine(_ text: String) -> String {
+    public nonisolated static func terminalLine(_ text: String) -> String {
         let parts = text.split(whereSeparator: \.isNewline).map { noControls(String($0)).trimmingCharacters(in: .whitespaces) }
         return String(parts.filter { !$0.isEmpty }.joined(separator: " · ").prefix(maximumTerminalLine))
     }
@@ -43,7 +44,13 @@ public enum PaneSendText {
         return lines.joined(separator: "\n")
     }
 
-    private static func noControls(_ text: String) -> String {
+    /// `body` as sorted-key JSON text (the send dock's target list: a handful of rows), encoded outside main-actor code.
+    public nonisolated static func json(_ body: [String: Any]) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private nonisolated static func noControls(_ text: String) -> String {
         text.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : String($0) }.joined()
     }
 }

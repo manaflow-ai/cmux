@@ -20,6 +20,7 @@
 # SHARED_SPARKLE_PRIVATE_KEY, NIGHTLY_SPARKLE_PRIVATE_KEY,
 # NEXT_SPARKLE_PRIVATE_KEY.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 if [[ "${TRACK:-}" == nightly-next ]]; then
   if [[ -z "${NEXT_SPARKLE_PRIVATE_KEY:-}" ]]; then

@@ -17,6 +17,7 @@ use crate::resource::SessionPublicId;
 use crate::workspace_registry::resource_store::{load_resource_topology, load_tab_with_focus};
 use crate::workspace_registry::{meta_value, required_meta};
 
+mod tab_agent;
 mod tab_extra;
 
 fn extra_mut(value: &mut Value) -> Option<&mut Map<String, Value>> {
@@ -126,6 +127,10 @@ fn merge_tab_extra(value: &mut Value, fields: Map<String, Value>) {
     // `conversation-tabs-v1` see `browser` (server/conversation_tabs_wire.rs).
     if fields.contains_key("conversation") {
         value["content_kind"] = json!(super::conversation_tabs_store::CONVERSATION_KIND);
+    }
+    let mut fields = fields;
+    if let Some(agent) = value["id"].as_str().and_then(|id| tab_agent::tab_agent(id, &fields)) {
+        fields.insert("agent".into(), agent);
     }
     merge_extra(value, fields);
 }

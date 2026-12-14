@@ -27,7 +27,8 @@
 #
 # Slots (the default): many always-on iPhones, IOS_LIVE_SLOTS_PER_HOST (N, or HOST=N,...[,*=N]; default 6 on a
 # preview host, 3 elsewhere) on each of IOS_LIVE_HOSTS (default: the preview hosts aws-m4pro-1,cmux10s-mac-mini,
-# cmux11s-mac-mini first, then the reserved ios pool aws-m4pro-7,cmux25-33; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
+# cmux11s-mac-mini first, then the reserved ios pool aws-m4pro-7,cmux25-33; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone),
+# less every agent host in the fleet registry (agent_hosts: no slot, build or test there). `lease take` holds any
 # free slot and prints HOST/SLOT; every other command then drives that slot. `lease release [--erase]`
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
 # IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold. A host with less than IOS_LIVE_MIN_FREE_GIB (default 40) free
@@ -105,6 +106,32 @@ need_reach() {
   die "no reach on this machine (not on PATH, ~/.local/share/ws-sync/deploy/tools/reach or ~/Projects/leo-workspace/tools/reach), and every host call goes through it. It comes from leo-workspace (ws-sync deploys it); scripts/ci/ios-sim-run runs a step on the fleet without it"
 }
 
+# agent_hosts: the machines the shared fleet registry gives an agent role (its `runs` names agent-host or
+# session-host), one per line; nothing when no registry is readable here. Those Macs hold agent sessions: no slot,
+# build or test run goes there ("no builds or tests on the agent hosts"). The registry decides, not a list in this
+# file: a host that becomes or stops being an agent host moves with it. IOS_LIVE_FLEET_REGISTRY names the file.
+# 2026-12-14: two `cmux ios verify` test shards took slots on an agent host from the ios pool list below; their
+# DerivedData took its free disk from 81 to 6 GiB in an hour while its agent sessions ran.
+agent_hosts() {
+  local f
+  for f in "${IOS_LIVE_FLEET_REGISTRY:-}" "$HOME/.local/share/ws-sync/deploy/machines/fleet-registry.json" \
+           "$HOME/Projects/leo-workspace/machines/fleet-registry.json"; do
+    [[ -n "$f" && -f "$f" ]] || continue
+    python3 -I - "$f" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    machines = json.load(open(sys.argv[1])).get("machines") or {}
+except Exception:
+    sys.exit(0)
+for name, entry in machines.items():
+    runs = entry.get("runs") if isinstance(entry, dict) else None
+    if isinstance(runs, list) and {"agent-host", "session-host"} & {str(r) for r in runs}:
+        print(name)
+PY
+    return 0
+  done
+}
+
 slot=""
 if [[ -z "${IOS_LIVE_HOSTS:-}" && -n "${IOS_LIVE_HOST:-}" ]]; then
   slot_mode=0
@@ -120,6 +147,12 @@ else
   [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 ]] || default_hosts="aws-m4pro-1,$pool_hosts"
   IFS=', ' read -r -a hosts < <(printf '%s\n' "${IOS_LIVE_HOSTS:-$default_hosts}")
   [[ ${#hosts[@]} -gt 0 ]] || die "IOS_LIVE_HOSTS names no host"
+  # No agent host, whether from the default list or IOS_LIVE_HOSTS (agent_hosts above).
+  agent_set=",$(agent_hosts | tr '\n' ','),"
+  kept=()
+  for h in "${hosts[@]}"; do [[ "$agent_set" == *",$h,"* ]] || kept+=("$h"); done
+  (( ${#kept[@]} > 0 )) || die "every host in ${hosts[*]} is an agent host in the fleet registry (runs agent-host or session-host): no slot, build or test there; set IOS_LIVE_HOSTS to CI fleet Macs, or run it with cmux-ci"
+  hosts=("${kept[@]}")
   # IOS_LIVE_SLOTS_PER_HOST: N for every host, or HOST=N,...[,*=N] per host. Unnamed: 6 on a preview host
   # (measured headroom on a 48 GB mini), 3 elsewhere. host_sh passes the host's own count to host.sh.
   slots_spec="${IOS_LIVE_SLOTS_PER_HOST:-}"
@@ -373,7 +406,8 @@ floor_said() { grep -m 1 -o -E 'Data [0-9]* GiB free, under the [0-9]* GiB .*|si
 # lease take, slot mode: your own slot first (a renewal), then the first free slot on any host.
 slot_take() {
   local minutes="${1:-20}" h n rc out floor order=()
-  [[ -n "$host" ]] && order+=("$host")
+  # A slot you held on a host that is now an agent host is not renewed there.
+  [[ -n "$host" && "$agent_set" != *",$host,"* ]] && order+=("$host")
   for h in "${hosts[@]}"; do [[ "$h" == "$host" ]] || order+=("$h"); done
   # Two passes: a slot that is already built (warm: a swap in ~16 s) on any host, then any free slot.
   local pass
@@ -409,15 +443,30 @@ slot_release() {
 }
 
 list_slots() {
-  local h free=0 total=0 line
+  local h free=0 total=0 reported=0 line out
   for h in "${hosts[@]}"; do
     host="$h"; slot=""
+    if out="$(host_sh slots)"; then
+      reported=$((reported + 1))
+    else
+      echo "ios-live: $h did not report slots (exit $?)" >&2
+      [[ -z "$out" ]] || printf '%s\n' "$out" >&2
+      continue
+    fi
     while IFS= read -r line; do
       [[ "$line" =~ ^[0-9]+$'\t' ]] || continue
       total=$((total + 1)); [[ "$line" == *$'\t'free ]] && free=$((free + 1))
       echo "$h/$line"
-    done < <(host_sh slots || echo "$h unreachable" >&2)
+    done < <(printf '%s\n' "$out")
   done
+  if (( reported == 0 )); then
+    echo "free: unknown (no host reported slots)"
+    return 1
+  fi
+  if (( reported < ${#hosts[@]} )); then
+    echo "free: unknown ($free of $total on $reported of ${#hosts[@]} hosts)"
+    return 1
+  fi
   echo "free: $free of $total"
 }
 

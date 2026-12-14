@@ -77,12 +77,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 # Bump on any change a script or a test could notice (wire shapes, template grammar, log fields).
-STUB_VERSION = 7  # 7: {{context}} templates; 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: a tool step's "name_match"
+# 2: {{prompt}} templates; 3: per-turn scripts; 4: a step's pause; 5: faults; 6: tool name_match; 7: {{context}}.
+STUB_VERSION = 8  # Exec exit receipts.
 
 DEFAULT_SCRIPT: dict[str, Any] = {"version": 1, "steps": [{"text": "Stub reply {{nonce}}."}]}
 # Codex's exec_command result starts with a header (Chunk ID, Wall time, exit code, token count) before "Output:";
 # {{result.N}} is the command's own output, as it is for Claude Code's Bash.
 _CODEX_EXEC_HEADER = re.compile(r"\A(?:(?:Chunk ID|Wall time|Process exited|Process running|Original token count)[^\n]*\n)+Output:\n")
+_CODEX_EXEC_EXIT = re.compile(r"^Process exited with code (-?[0-9]{1,10})$", re.M)
+_STUB_CALL_ID = re.compile(r"call_stub[0-9]{2,}[0-9a-f]{8}")
 _TEMPLATE = re.compile(r"\{\{\s*(nonce|(?:prompt|context|result\.(\d+))(?:~(.*?))?)\s*\}\}", re.S)
 
 
@@ -96,6 +99,7 @@ class Results(list):
         self.context = context
         # Every user message's text, in order, with how many tool results came before it.
         self.prompts = prompts if prompts is not None else []
+        self.exec_exits: list[tuple[str, int]] = []
 
 
 def check_error(error: Any, where: str) -> None:
@@ -251,6 +255,7 @@ def openai_results(body: dict[str, Any]) -> Results:
     if not isinstance(items, list):
         return Results([], "", None, instructions)
     out, prompt, prompts, context = [], "", [], [instructions]
+    exits = []
     for it in items:
         if isinstance(it, dict) and it.get("role") == "user":
             content = it.get("content")
@@ -271,8 +276,17 @@ def openai_results(body: dict[str, Any]) -> Results:
                     parsed = None
                 if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
                     raw = parsed["output"]
-            out.append(_CODEX_EXEC_HEADER.sub("", _text_of(raw), count=1))
-    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
+            text = _text_of(raw)
+            header = _CODEX_EXEC_HEADER.match(text)
+            out.append(text[header.end():] if header else text)
+            call_id = it.get("call_id")
+            if header and isinstance(call_id, str) and _STUB_CALL_ID.fullmatch(call_id):
+                exit_code = _CODEX_EXEC_EXIT.search(header[0])
+                if exit_code:
+                    exits.append((call_id, int(exit_code[1])))
+    results = Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
+    results.exec_exits = exits
+    return results
 
 
 def tool_names(body: dict[str, Any]) -> list[str]:
@@ -556,13 +570,17 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
                     "action": {"type": "exec", "command": call["command"], "env": {}}}
 
         def openai(self, body: dict[str, Any], row: dict[str, Any]) -> None:
-            i, step, results, turn = stub.step(openai_results(body), row["tools"])
+            history = openai_results(body)
+            i, step, results, turn = stub.step(history, row["tools"])
             if step.get("pause"):
                 time.sleep(step["pause"])  # sleep-ok: the step's scripted pause before answering
             if self.scripted("/v1/responses", i, step, row, results):
                 return
             item = self.openai_item(i, step, row["tools"], results)
-            stub.log({"protocol": "openai", **row, "tool_results": len(results), "step": i, **({"side": True} if i < 0 else {}), **({"turn": turn} if turn is not None else {})})
+            stub.log({"protocol": "openai", **row, "tool_results": len(results), "step": i,
+                      **({"side": True} if i < 0 else {}), **({"turn": turn} if turn is not None else {}),
+                      **({"issued_call_id": item["call_id"]} if "call_id" in item else {}),
+                      **({"exec_exits": history.exec_exits} if history.exec_exits else {})})
             rid = f"resp_stub_{uuid.uuid4().hex[:12]}"
             usage = {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
                      "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 15}

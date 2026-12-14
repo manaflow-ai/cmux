@@ -252,3 +252,34 @@ fn a_text_value_compares_exactly() {
     assert!(value_matches("00501", "00501", None));
     assert!(value_matches("501", "00501", Some(0.0)), "a number value: 501");
 }
+
+/// Exclusive selection requires agreement between the row's own flag and
+/// the complete selected-row list. Missing or contradictory reads are unknown.
+#[test]
+fn exclusive_selection_requires_agreeing_evidence() {
+    let state = |flag, rows: Option<&[u32]>| exclusive_selection(flag, rows, |row| *row == 7);
+    assert_eq!(state(Some(true), Some(&[7])), Some(true));
+    assert_eq!(state(Some(true), Some(&[7, 8])), Some(false));
+    assert_eq!(state(Some(false), Some(&[8])), Some(false));
+    assert_eq!(state(Some(false), Some(&[])), Some(false));
+    assert_eq!(state(None, Some(&[7])), None);
+    assert_eq!(state(Some(false), None), None);
+    assert_eq!(state(Some(true), None), None);
+    assert_eq!(state(Some(true), Some(&[])), None);
+    assert_eq!(state(Some(true), Some(&[8])), None);
+    assert_eq!(state(Some(false), Some(&[7])), None);
+}
+
+/// An empty native array is a known empty selection. An unrelated value or
+/// array containing non-AX elements cannot establish a selection.
+#[test]
+fn selection_rows_distinguish_empty_from_malformed_native_arrays() {
+    use super::super::sys::Cf;
+
+    let empty = Cf::array(&[]).expect("empty CFArray");
+    assert!(selection_rows(&empty).is_some_and(|rows| rows.is_empty()));
+    let text = Cf::string("not an element").expect("CFString");
+    assert!(selection_rows(&text).is_none());
+    let malformed = Cf::array(&[text.ptr()]).expect("CFArray");
+    assert!(selection_rows(&malformed).is_none());
+}

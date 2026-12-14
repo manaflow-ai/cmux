@@ -45,6 +45,13 @@ nonisolated enum AgentPaneTabRowTools {
         } else {
             glass = false
         }
+        let popup: Bool
+        if let rawPopup = object["popup"] {
+            guard let parsed = rawPopup as? Bool else { return nil }
+            popup = parsed
+        } else {
+            popup = false
+        }
         let contextMenu: [PaneTabRowMenuItem]
         if let rawContextMenu = object["contextMenu"] {
             guard let parsed = menu(rawContextMenu, depth: 0, totalMenuItems: &totalMenuItems) else { return nil }
@@ -60,7 +67,8 @@ nonisolated enum AgentPaneTabRowTools {
             visibleText = nil
         }
         return PaneTabRowTool(id: id, symbol: symbol, label: label, enabled: enabled, toggled: toggled,
-                              badge: badge, menu: menuRows, text: visibleText, contextMenu: contextMenu, glass: glass)
+                              badge: badge, menu: menuRows, text: visibleText, contextMenu: contextMenu, glass: glass,
+                              popup: popup && !menuRows.isEmpty)
     }
 
     private nonisolated static func menu(_ raw: Any?, depth: Int, totalMenuItems: inout Int) -> [PaneTabRowMenuItem]? {

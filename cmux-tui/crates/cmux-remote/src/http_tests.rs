@@ -73,6 +73,49 @@ async fn workspace_http_refuses_plaintext_non_loopback_bind() {
 }
 
 #[tokio::test]
+async fn workspace_http_llms_requires_authentication_and_lists_the_manifest() {
+    let directory = tempdir().unwrap();
+    let server = serve_workspace_http(
+        WorkspaceService::new(),
+        "127.0.0.1:0".parse().unwrap(),
+        directory.path().join("token"),
+    )
+    .await
+    .unwrap();
+    let address = server.local_addr();
+    let token = read_workspace_http_token(server.token_file()).unwrap();
+
+    let mut unauthorized = TcpStream::connect(address).await.unwrap();
+    unauthorized
+        .write_all(
+            format!("GET /llms.txt HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let response = read_raw_http_response(&mut unauthorized).await;
+    assert!(String::from_utf8(response).unwrap().starts_with("HTTP/1.1 401 Unauthorized"));
+
+    let mut authorized = TcpStream::connect(address).await.unwrap();
+    authorized
+        .write_all(
+            format!(
+                "GET /llms.txt HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+                token.0.as_str()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let response = read_raw_http_response(&mut authorized).await;
+    let response = String::from_utf8(response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK"));
+    assert!(response.contains("content-type: text/plain; charset=utf-8"));
+    assert!(response.contains("- api-describe capability api-describe-v1"));
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn partial_headers_expire_and_raw_connection_admission_is_bounded() {
     let directory = tempdir().unwrap();
     let limits = WorkspaceHttpAdmissionLimits {

@@ -95,6 +95,19 @@ class Verdict(unittest.TestCase):
                 plan = {"layers": ["web"], "needs_build": True, "build": {"Swift, resources or manifests": [path]}}
                 self.assertFalse(hv.verdict(json.dumps(plan))["eligible"])
 
+    def test_a_bundled_helpers_source_looks_with_an_app_build(self) -> None:
+        # cmux#78616: only optchat-chief's inspector page, which the app's build compiles into the bundled helper.
+        build = {"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}
+        found = hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": build}))
+        self.assertEqual((found["eligible"], found["layers"]), (True, ["app"]))
+        script = {"Swift, resources or manifests": ["Native/OptChat/build.sh"]}
+        self.assertFalse(hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": script}))["eligible"])
+        # The engine's own answer decides when the plan carries it.
+        said = {"layers": [], "needs_build": True, "build": {"Swift": ["Package.swift"]}, "fleet_app": True}
+        self.assertTrue(hv.verdict(json.dumps(said))["eligible"])
+        said = {"layers": [], "needs_build": True, "build": build, "fleet_app": False}
+        self.assertFalse(hv.verdict(json.dumps(said))["eligible"])
+
     def test_other_builds_stay_build_required(self) -> None:
         for build in ({"Swift": ["Package.swift"]}, {"Swift": ["A.swift"], "web ABI": ["x"]},
                       {"strings": ["A.swift"]}, {}, {"Swift": []}):
@@ -802,7 +815,10 @@ class Workflow(unittest.TestCase):
                     "PLAN_MODE": mode, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": HEAD,
                     "MERGED": "true", "RUNNER_TEMP": str(scratch), "PATH": f"{tools}:{os.environ['PATH']}",
                 }, "Plan", cwd=scratch)
-                self.assertEqual(done.returncode, 0, done.stderr)
+                # A plan the engine could not make is red, not a green "no look" (cmux#82539: cmux/ui-proof sat
+                # pending 8 h behind a green skip); an output that is no plan is the verdict's to read.
+                failed = mode in ("timeout", "engine-error")
+                self.assertEqual(done.returncode, 1 if failed else 0, done.stderr)
                 self.assertIn(f"eligible={str(eligible).lower()}\n", out.read_text())
                 self.assertEqual((scratch / "attempts").read_text().splitlines(), attempts)
 

@@ -23,7 +23,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     }
 
     /// The menu (``ProfileMenuSpec``): New Workspace and New Window with their shortcuts, then Settings…, Cloud,
-    /// Appearance › and Help › (with Check for Updates… tucked inside). No placeholder
+    /// Usage (when available), Appearance › and Help › (with Check for Updates… tucked inside). No placeholder
     /// "Default" profile row is prepended when signed out. ``addAccountRows(to:who:avatar:)`` prepends the
     /// signed-in person's row (opening Settings > Accounts) and appends the session footer (`Switch Team ›` when
     /// teams exist + destructive red `Sign Out`, or plain `Sign In` when signed out).
@@ -34,6 +34,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let prefsAndHelp: [NSMenuItem] = [
             availableRow(spec.settings),
             availableRow(spec.cloud),
+            availableRow(spec.usage) ?? availableRow(spec.usageFallback),
             appearanceRow(spec.appearance),
             // Send Feedback, one click above Help (#76542 promoted it out of the Help submenu).
             row(spec.feedback),
@@ -57,14 +58,13 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// bound team management actions) above destructive red `Sign Out`. Signed out (`who` nil), plain `Sign In`
     /// ends the menu under a separator.
     ///
-    /// `signInBackend` is what Sign In signs in to ("Signs in to cmux.com"): Sign In's second line where
-    /// the system draws one (macOS 14.4), else a line of its own under it.
-    /// `accountFirst` (`sidebar.profileMenu.style: "account"`): the menu becomes ``makeAccount(who:avatar:spec:signInBackend:)``'s.
+    /// Sign In is one line on every backend. The profile menu does not show backend subtitles.
+    /// `accountFirst` (`sidebar.profileMenu.style: "account"`): the menu becomes ``makeAccount(who:avatar:spec:)``'s.
     public func addAccountRows(to menu: NSMenu, who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
-                               signInBackend: String? = nil, accountFirst: Bool = false) {
+                               accountFirst: Bool = false) {
         if accountFirst {
             menu.removeAllItems()
-            Self.takeRows(of: makeAccount(who: who, avatar: avatar, spec: spec, signInBackend: signInBackend)).forEach(menu.addItem)
+            Self.takeRows(of: makeAccount(who: who, avatar: avatar, spec: spec)).forEach(menu.addItem)
             return
         }
         defer { Self.keepOneTextColumn(menu) }
@@ -77,7 +77,6 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         if !footer.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             footer.forEach(menu.addItem)
-            if who == nil, let signInBackend, let auth { Self.addBackendLine(signInBackend, to: auth, in: menu) }
         }
         guard let who, let name = who.first else { return }
         if let first = menu.items.first, first.identifier?.rawValue == "profileMenu.currentProfile" {
@@ -98,11 +97,10 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// t3code, claude code app (everything)"): the person first, as the Claude Code and Codex apps' account menus.
     /// Signed in (`who` is the name, then the email), the first row is who it is: their picture, the name with the
     /// email under it, opening Accounts… (every signed-in account, add one, switch). Under it, every team the
-    /// account may work in, the active one checked, a click switching to it (`teamRows`). Then Settings…,
+    /// account may work in, the active one checked, a click switching to it (`teamRows`). Then Settings… and Usage,
     /// then Help ›, then Sign Out. Signed out, the first row is Accounts… and the menu ends with Sign In. The app
     /// rows (New Workspace, Extensions, History, Cloud, Check for Updates) stay in the app menu, the default.
-    public func makeAccount(who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
-                            signInBackend: String? = nil) -> NSMenu {
+    public func makeAccount(who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec()) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = true
         let person = row(spec.accounts)
@@ -116,16 +114,13 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let sections: [[NSMenuItem]] = [
             person.map { [$0] } ?? [],
             who == nil ? [] : teamRows(),
-            [spec.settings].compactMap(availableRow),
+            [availableRow(spec.settings), availableRow(spec.usage) ?? availableRow(spec.usageFallback)].compactMap(\.self),
             [row(spec.feedback), helpRow(spec.help)].compactMap { $0 },
             auth.map { [$0] } ?? [],
         ]
         for section in sections where !section.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             section.forEach(menu.addItem)
-        }
-        if who == nil, let signInBackend, let auth {
-            Self.addBackendLine(signInBackend, to: auth, in: menu)
         }
         Self.keepOneTextColumn(menu)
         return menu
@@ -144,23 +139,11 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         return item
     }
 
-    /// `row(_:)` for an action this build can run now: a feature the build lacks (Cloud where it is not offered) is
+    /// `row(_:)` for an action this build can run now: a feature the build lacks (Usage without a local Chief) is
     /// left out, not drawn disabled.
     private func availableRow(_ spec: ProfileMenuSpec.Row) -> NSMenuItem? {
         guard registry.unavailableReason(for: spec.action) == nil else { return nil }
         return row(spec)
-    }
-
-    /// Sign In's backend line: its subtitle on macOS 14.4, else a disabled row under it.
-    private static func addBackendLine(_ line: String, to item: NSMenuItem, in menu: NSMenu) {
-        if #available(macOS 14.4, *) {
-            item.subtitle = line
-            return
-        }
-        let row = NSMenuItem(title: line, action: nil, keyEquivalent: "")
-        row.isEnabled = false
-        row.identifier = NSUserInterfaceItemIdentifier("profileMenu.signInBackend")
-        menu.addItem(row)
     }
 
     /// Who is signed in: one row, their picture (or the account symbol), the name with the email under it where the

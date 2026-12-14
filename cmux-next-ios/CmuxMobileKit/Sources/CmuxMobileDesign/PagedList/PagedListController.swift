@@ -201,6 +201,15 @@ enum PagedListEnd: Sendable {
     case older, newer
 }
 
+/// The list pulled past its top edge (``PagedListController``'s `absorbsPastTop`).
+enum PagedListPastTop {
+    /// Whether a view that changed height is taken up by the offset: the list is past its top edge by
+    /// more than half a point and the view comes before the row being read.
+    static func absorbs(offset: CGFloat, insetTop: CGFloat, aboveReading: Bool) -> Bool {
+        aboveReading && offset + insetTop < -0.5
+    }
+}
+
 /// A list layout (UIKit's, for its swipe actions and native scrolling) that keeps what the reader
 /// sees in place when a row above them changes height: a row that came in with an estimated height
 /// and measured on its way into view, a reconfigure, a text-size change. UIKit's own layout moves
@@ -572,6 +581,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The previous sample's interval as the detail shows it (its source, trail and the correction
     /// UIKit still owed when it was taken): a shift can start in one interval and land in the next.
     private var previousInterval = ""
+    /// Who moved the offset in an `n` move (no list callback, pass, update, finger or correction of ours): the
+    /// UIKit frames under `scrollViewDidScroll`, with the size and insets then, for the probe's detail only.
+    private var unclassifiedMover = ""
+    private var lastContentHeight: CGFloat = 0
+    private var lastInsets = UIEdgeInsets.zero
     /// Depth of the controller's own reads of the layout outside a pass (an anchor, the measure):
     /// UIKit may apply layout work it deferred inside one.
     private var querying = 0
@@ -1496,12 +1510,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the update (``redrawChrome()``) sizes in that update's pass, and skipping every update left the
     /// change to UIKit (stress run 47314400972: still 88 pt, trail `m_-88.0`, no correction).
     private func absorbsAtTop(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
+        if absorbsPastTop(attributes) { return true }
         guard direction == .down, followsNewest, loaded, !placing, !spring.isRunning,
               !collectionView.isTracking, !collectionView.isDecelerating,
               attributes.representedElementCategory == .cell,
               dataSource.itemIdentifier(for: attributes.indexPath) == .listHeader else { return false }
         absorbedHeader = true
         return true
+    }
+
+    /// The person pulls the list past its top edge (the offset above the top inset, rubber-banding): the
+    /// reader's top is above every view, so none counts as above the reader, and a view above the row
+    /// being read that changes height moved that row by its change. The offset takes it up, as for a row
+    /// above the reader. Stress run 47393789191, up-fast-edits at offset -44.7: trail `m_+22.0` three
+    /// times with no offset move, the row read moved 66 pt; 47393777151, down-medium-sections at offset
+    /// -56.7: `m_+64.3` taken up by 64.0, 0.67 pt.
+    private func absorbsPastTop(_ attributes: UICollectionViewLayoutAttributes) -> Bool {
+        guard loaded, !passReadingFromBottom, let passReading,
+              let reading = dataSource.indexPath(for: passReading) else { return false }
+        let indexPath = attributes.indexPath
+        let before = attributes.representedElementCategory == .cell
+            ? indexPath < reading
+            : attributes.representedElementKind == UICollectionView.elementKindSectionHeader
+                ? indexPath.section <= reading.section : indexPath.section < reading.section
+        return PagedListPastTop.absorbs(offset: collectionView.contentOffset.y, insetTop: collectionView.adjustedContentInset.top,
+                                        aboveReading: before)
     }
 
     /// The layer's layout ended: a correction the layout made in UIKit's own work after the pass (its
@@ -1585,6 +1618,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
             ledger.reset()
             trail.removeAll(keepingCapacity: true)
+            unclassifiedMover = ""
         }
         guard let last = shiftSample, abs(last.width - width) < 0.5,
               let indexPath = dataSource.indexPath(for: last.id), let now = windowY(of: last.id, bottom: last.bottom) else { return }
@@ -1605,7 +1639,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 + "pending=\(ledger.pending) follows=\(followsNewest) tracking=\(collectionView.isTracking) "
                 + "decelerating=\(collectionView.isDecelerating) spring=\(spring.isRunning) arriving=\(arriving) "
                 + "insetTop=\(insets.top) insetBottom=\(insets.bottom) gap=\(bottomGap) rows=\(order.count) "
-                + "trail=\(trail.joined(separator: ",")) prev=\(previousInterval)")
+                + "trail=\(trail.joined(separator: ",")) prev=\(previousInterval)"
+                + (unclassifiedMover.isEmpty ? "" : " nby=\(unclassifiedMover)"))
         }
     }
 
@@ -1615,6 +1650,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard probe?.shiftDetail != nil, trail.count < 24 else { return }
         let nested = kind.hasPrefix("A") ? scrollDepth > 0 : scrollDepth > 1
         trail.append("\(kind)\(nested ? "^" : "")\(String(format: "%+.1f", delta))")
+    }
+
+    /// An offset move nothing of the list's explains (`n`): the UIKit frames that made it, and whether the content
+    /// size or the insets changed since the last move, to find who moves the offset under a resting reader
+    /// (stress run 47375821739, down-medium-inserts: `n+2.3` while the list slid to its newest row).
+    private func moverSample(_ delta: CGFloat) -> String {
+        let frames = Thread.callStackSymbols.dropFirst(2).compactMap { line -> String? in
+            guard let range = line.range(of: #"[-+]\[[^\]]+\]|\$s\S+|_?UI\w+"#, options: .regularExpression) else { return nil }
+            let name = String(line[range])
+            return name.contains("scrollViewDidScroll") || name.contains("moverSample") ? nil : name
+        }.prefix(8)
+        let insets = collectionView.adjustedContentInset
+        let size = collectionView.contentSize.height
+        return "\(String(format: "%+.2f", delta))"
+            + "{size\(String(format: "%+.1f", size - lastContentHeight))"
+            + ",insetTop\(String(format: "%+.1f", insets.top - lastInsets.top))"
+            + ",insetBottom\(String(format: "%+.1f", insets.bottom - lastInsets.bottom))"
+            + ",bounds=\(Int(collectionView.bounds.height)),offset=\(String(format: "%.2f", collectionView.contentOffset.y))}"
+            + "[\(frames.joined(separator: "<"))]"
     }
 
     /// The row being read as the last pass saw it (``passReading``), while it is in view, as the measure
@@ -1643,9 +1697,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let bottom = bottomEdgeY
         let starts = sectionStarts()
         var found: (CellID, Int, CGFloat)?
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted().reversed() {
-            guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                  attributes.frame.minY < bottom - 0.5,
+        for attributes in rowsInView().reversed() {
+            let indexPath = attributes.indexPath
+            guard attributes.frame.minY < bottom - 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
             if let first = found {
                 return (first.0, id, flat(indexPath, starts) - first.1, true, first.2)
@@ -1653,6 +1707,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             found = (id, flat(indexPath, starts), windowY(attributes, bottom: true))
         }
         return found.map { ($0.0, nil, nil, true, $0.2) }
+    }
+
+    /// The cells' layout attributes in view, in index order: one rect query of the layout per pass.
+    /// Asking the layout for each visible item on its own, as every layout pass notes the row being
+    /// read, held the main thread (stress run 47383419372 attempt 2, up-medium-sections: 185 of 501
+    /// main-thread samples in that per-item query during layout, and the UI test's query timed out).
+    private func rowsInView() -> [UICollectionViewLayoutAttributes] {
+        (collectionView.collectionViewLayout.layoutAttributesForElements(in: collectionView.bounds) ?? [])
+            .filter { $0.representedElementCategory == .cell }
+            .sorted { $0.indexPath < $1.indexPath }
     }
 
     /// The row being read: the first row whose top is in view. A row cut by the top edge counts as
@@ -1667,9 +1731,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let starts = sectionStarts()
         var cut: (CellID, Int, CGFloat)?
         var found: (CellID, Int, CGFloat)?
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                  attributes.frame.maxY > top + 0.5,
+        for attributes in rowsInView() {
+            let indexPath = attributes.indexPath
+            guard attributes.frame.maxY > top + 0.5,
                   let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
             if found == nil, attributes.frame.minY < top - 0.5 {
                 if cut == nil { cut = (id, flat(indexPath, starts), windowY(attributes)) }
@@ -1786,6 +1850,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         } else {
             note("n", delta)
+            if probe?.shiftDetail != nil, unclassifiedMover.isEmpty { unclassifiedMover = moverSample(delta) }
+        }
+        if probe?.shiftDetail != nil {
+            lastContentHeight = scrollView.contentSize.height
+            lastInsets = scrollView.adjustedContentInset
         }
         pullToRefresh?.scrolled()
         // Only the person's moves decide whether the list follows its newest row: the list's own

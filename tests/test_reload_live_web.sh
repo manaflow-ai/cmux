@@ -12,8 +12,9 @@ RELOAD="$ROOT_DIR/scripts/reload.sh"
 fail() { echo "FAIL: $*" >&2; printf 'last reload output:\n%s\n' "$(tail -n 30 <<<"$OUTPUT")" >&2; exit 1; }
 
 TMP_DIR="$(mktemp -d)"
-# reload.sh's tag lock and the live web log go in this private folder.
+# Keep shared temp paths and the account's log folder separate in the fixture.
 export TMPDIR="$TMP_DIR"
+USER_TEMP="$TMP_DIR/user-temp"
 TAG="live-web-probe-$$"
 RELOAD_LOGS=()
 cleanup() {
@@ -29,7 +30,11 @@ trap cleanup EXIT
 # live web step runs before it. The dev-live-web.sh stub records each call.
 CHECKOUT="$TMP_DIR/checkout"
 CALLS="$TMP_DIR/live-web-calls"
-mkdir -p "$CHECKOUT/scripts/lib" "$CHECKOUT/scripts/cmux-next" "$TMP_DIR/bin"
+mkdir -p "$CHECKOUT/scripts/lib" "$CHECKOUT/scripts/cmux-next" "$TMP_DIR/bin" "$USER_TEMP"
+REAL_GETCONF="$(command -v getconf)"
+printf '#!/bin/sh\n[ "$1" = DARWIN_USER_TEMP_DIR ] && { echo "%s/"; exit 0; }\nexec "%s" "$@"\n' "$USER_TEMP" "$REAL_GETCONF" \
+  > "$TMP_DIR/bin/getconf"
+chmod +x "$TMP_DIR/bin/getconf"
 ln -s "$ROOT_DIR/scripts/lib/dev-backend-origin.sh" "$CHECKOUT/scripts/lib/dev-backend-origin.sh"
 for stub in dev-backend.sh ensure-ghosttykit.sh; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$CHECKOUT/scripts/$stub"
@@ -37,8 +42,12 @@ for stub in dev-backend.sh ensure-ghosttykit.sh; do
 done
 cat > "$CHECKOUT/scripts/cmux-next/dev-live-web.sh" <<'STUB'
 #!/usr/bin/env bash
+if [[ "${1:-}" == port ]]; then
+  echo 4321
+else
+  echo "live web startup probe"
+fi
 echo "$*" >> "$LIVE_WEB_CALLS"
-[[ "${1:-}" == port ]] && echo 4321
 exit 0
 STUB
 chmod +x "$CHECKOUT/scripts/cmux-next/dev-live-web.sh"
@@ -68,7 +77,7 @@ run_reload() {
     PATH="$TMP_DIR/bin:$PATH" LIVE_WEB_CALLS="$CALLS" CMUX_SKIP_CMUX_TUI_CLIENT=1 \
     CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_TUI_MODE=pin \
     CMUX_NEXT_TUI_BIN="$TMP_DIR/cmux-tui" CMUX_NEXT_ACPMUX_BIN="$TMP_DIR/acpmux" \
-    ${RUN_ENV[@]+"${RUN_ENV[@]}"} "$RELOAD" --credentials-file "$CREDS" "$@" 2>&1)"
+    ${RUN_ENV[@]+"${RUN_ENV[@]}"} "$RELOAD" --raw --derived-data "$TMP_DIR/dd" --credentials-file "$CREDS" "$@" 2>&1)"
   set -e
   local log
   log="$(sed -n 's/^==> log: //p' <<<"$OUTPUT" | tail -n 1)"
@@ -80,9 +89,26 @@ run_reload() {
 
 started() { grep -qx 'start --port 4321' "$CALLS" 2>/dev/null; }
 
+live_web_log() { sed -n 's/^==> cmux-next: live web UI .*; log \(.*\))$/\1/p' <<<"$OUTPUT"; }
+
+# A directory at the former shared log name stands in for an unwritable file.
+SHARED_LOG="$TMP_DIR/cmux-dev-live-web-$TAG.log"
+ACCOUNT_LOG="$USER_TEMP/cmux-reload-logs-$(id -u)/$TAG.live-web.log"
+mkdir "$SHARED_LOG"
 run_reload --tag "$TAG" --launch
 started || fail "a tagged Debug --launch did not start the live web server (calls: $(cat "$CALLS" 2>/dev/null))"
 grep -q 'live web UI from http://127.0.0.1:4321/' <<<"$OUTPUT" || fail "reload.sh did not say where the live web UI comes from"
+[[ -d "$SHARED_LOG" && "$(live_web_log)" == "$ACCOUNT_LOG" ]] || fail "reload.sh did not use the account's live web log"
+grep -qx 'live web startup probe' "$ACCOUNT_LOG" || fail "startup output was missing from the account's live web log"
+
+# A blocked account log falls back to a fresh file without stopping live web startup.
+rm -f -- "$ACCOUNT_LOG"
+mkdir "$ACCOUNT_LOG"
+run_reload --tag "$TAG" --launch
+started || fail "a blocked account log stopped live web startup"
+FALLBACK_LOG="$(live_web_log)"
+[[ "$FALLBACK_LOG" == "$USER_TEMP/cmux-reload-$TAG.live-web."* ]] || fail "reload.sh did not disclose its fallback live web log"
+grep -qx 'live web startup probe' "$FALLBACK_LOG" || fail "startup output was missing from the fallback log"
 
 run_reload --tag "$TAG" --launch --no-live-web
 started && fail "--no-live-web still started the live web server"

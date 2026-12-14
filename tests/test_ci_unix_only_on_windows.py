@@ -231,6 +231,13 @@ class Quiet(unittest.TestCase):
                     _ => {}
                 }
                 gated::this_device();
+                // A turbofish comma past the `=` does not end the statement (startup_env.rs:84).
+                #[cfg(unix)]
+                if let Ok(args) =
+                    std::env::args_os().map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
+                {
+                    unsafe { std::os::unix::ffi::OsStrExt::as_bytes(&args) };
+                }
             }
             struct T {
                 #[cfg(unix)]
@@ -397,6 +404,25 @@ class Coverage(unittest.TestCase):
         step = steps.split("[step.unix-only-on-windows]", 1)[1].split("\n[step.", 1)[0]
         for crate_dir in uow.DEFAULT_CRATES:
             self.assertIn(f'"{crate_dir}/**"', step, "ci/steps.toml inputs miss this crate")
+
+    def test_computer_use_has_windows_source_preflight(self):
+        # The explicit scan is temporary until the canonical default crate set
+        # includes Computer Use. Require exactly one scan in either arrangement.
+        import tomllib
+
+        crate = "cmux-tui/crates/cmux-computer-use"
+        step = tomllib.loads((ROOT / "ci/steps.toml").read_text(encoding="utf-8"))["step"]["unix-only-on-windows"]
+        self.assertIn(f"{crate}/**", step["inputs"])
+        commands = [line.strip() for line in step["run"].splitlines()]
+        default = "python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1"
+        explicit = f"python3 -I scripts/ci/unix_only_on_windows.py --github --crate {crate} || rc=1"
+        self.assertEqual(commands.count(default), 1, "keep the default scanner invocation")
+        self.assertEqual(commands.count('exit "$rc"'), 1, "propagate scan failures")
+        self.assertEqual(
+            int(crate in uow.DEFAULT_CRATES) + commands.count(explicit),
+            1,
+            "Computer Use must be scanned exactly once, explicitly or in DEFAULT_CRATES",
+        )
 
     def test_real_cmux_host_is_clean(self):
         # The fixed red itself: agent_home_pull's spawn and tests sit behind cfg(unix).

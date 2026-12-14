@@ -138,21 +138,9 @@ struct ImportScannerTests {
         #expect(deck.cards().first?.primary?.title == ImportSuggestionStrings.importAgain)
     }
 
-    /// Conductor's workspaces are counted from its folders; its database alone is enough for a
-    /// card; nothing of Conductor's means no card.
-    @Test func conductorCountsItsWorkspaceFolders() throws {
-        let home = try Home(["conductor/workspaces/app/lima/README", "conductor/workspaces/app/oslo/README", "conductor/workspaces/web/kyiv/README"])
-        let found = Self.scanner(home) { _ in .missing }.scan().first { $0.kind == .conductor }
-        #expect(found?.id == "agents.conductor")
-        #expect(found?.count == 3)
-
-        // A file beside the workspace folders, at either level, is no workspace.
-        let files = try Home(["conductor/workspaces/app/lima/README", "conductor/workspaces/app/notes.txt", "conductor/workspaces/todo.md"])
-        #expect(Self.scanner(files) { _ in .missing }.scan().first { $0.kind == .conductor }?.count == 1)
-
-        let databaseOnly = try Home(["Library/Application Support/com.conductor.app/conductor.db"])
-        #expect(Self.scanner(databaseOnly) { _ in .missing }.scan().first { $0.kind == .conductor }?.count == 0)
-        #expect(Self.scanner(try Home()) { _ in .missing }.scan().allSatisfy { $0.kind != .conductor })
+    @Test func conductorWorkspacesAreNotOfferedForImport() throws {
+        let home = try Home(["conductor/workspaces/app/lima/README", "Library/Application Support/com.conductor.app/conductor.db"])
+        #expect(!Self.scanner(home) { _ in .missing }.scan().contains { $0.kind == .conductor })
     }
 
     @Test func iTermProfilesAndTheirColors() throws {

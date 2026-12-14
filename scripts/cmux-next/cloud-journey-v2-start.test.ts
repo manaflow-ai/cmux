@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FirstTextTiming } from "./cloud-journey";
-import { startV2First, V2_PREFIX, type V2Call, v2CallAs, v2CreateThread, v2FirstTextMarks, v2Prewarm, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
+import { startV2First, V2_PREFIX, type V2Call, v2CallAs, v2ClaimReady, v2CreateThread, v2FirstTextMarks, v2PhasesText, v2Prewarm, v2StartPhases, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
 
 // A platform API that answers v2 as production does after cmux-platform#3568: v2 served, v1 spare gone.
 function fakeApi(o: { v2?: boolean; standby?: string[] } = {}) {
@@ -50,6 +50,16 @@ describe("a v2 start calls as the install's minted token", () => {
 });
 
 describe("the journey's start goes through the v2 standby claim first", () => {
+  test("prewarm asks for the selected size", async () => {
+    const requests: unknown[] = [];
+    const call: V2Call = async (_method, _route, body) => {
+      requests.push(body);
+      return { status: 200, body: { state: "ready", machineId: "m_standby" } };
+    };
+    await v2Prewarm(call, { agent: "claude", size: "lg", waitMs: 30_000 });
+    expect(requests).toEqual([{ agent: "claude", size: "lg" }]);
+  });
+
   test("a v2 claim is tried first: prewarm, then the thread start, and no v1 machine create", async () => {
     const { call, calls } = fakeApi();
     const v1 = async () => call("POST", "/v1/ops", { op: "cloud.machine.create" });
@@ -146,5 +156,48 @@ describe("v2 marks on the journey's first-text clock", () => {
     timing.at("running", 5);
     timing.at("running", 9);
     expect(timing.fields().create_marks_ms).toEqual({ create: 0, running: 5 });
+  });
+});
+
+describe("v2ClaimReady", () => {
+  test("a claim POST that already answers machine_ready is not read back; one that does not is read until ready", async () => {
+    const asks: string[] = [];
+    const call: V2Call = async (method, route) => {
+      asks.push(`${method} ${route}`);
+      return { status: 200, body: { thread: { id: "t1", machineId: "m1", status: "running", marks: { machine_ready: 101 } } } };
+    };
+    const ready = { id: "t1", machineId: "m1", status: "running", marks: { machine_claimed: 40, machine_ready: 101 } };
+    expect(await v2ClaimReady(call, ready, { budgetMs: 1000 })).toEqual({ thread: ready, readback: false });
+    expect(asks).toEqual([]);
+    const placed = { id: "t1", machineId: null, status: "placing", marks: {} };
+    const got = await v2ClaimReady(call, placed, { budgetMs: 1000, pause: async () => {} });
+    expect([got.readback, got.thread.machineId, asks.length]).toEqual([true, "m1", 1]);
+  });
+});
+
+describe("thread two's server phases", () => {
+  test("names the before-session feature that held a ready-standby start (run 49153033631's shape)", () => {
+    const p = v2StartPhases({
+      machine_claimed: 0,
+      machine_ready: 0,
+      session_sent: 118_900,
+      prompt_sent: 118_900,
+      session_ready: 136_800,
+      first_text: 175_600,
+      path: "warm",
+      before_platform_environment_ms: 15_200,
+      before_cv2_prewarm_ms: 103_400,
+      before_model_route_ms: 12,
+      before_bad_ms: "x",
+    });
+    expect(p).toEqual({ link_ms: 0, before_ms: 118_900, harness_ms: 17_900, before: { platform_environment: 15_200, cv2_prewarm: 103_400, model_route: 12 }, slowest: "cv2_prewarm" });
+    expect(v2PhasesText(p)).toBe("link 0 ms, before session 118900 ms (cv2_prewarm 103400 ms, platform_environment 15200 ms, model_route 12 ms), harness 17900 ms");
+  });
+
+  test("missing marks are unknown, not zero", () => {
+    const p = v2StartPhases({ machine_ready: 20 });
+    expect(p).toEqual({ link_ms: null, before_ms: null, harness_ms: null, before: {}, slowest: null });
+    expect(v2PhasesText(p)).toBe("link ?, before session ?, harness ?");
+    expect(v2StartPhases(undefined).slowest).toBeNull();
   });
 });

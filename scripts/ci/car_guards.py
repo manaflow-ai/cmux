@@ -3,7 +3,7 @@
 
 A car is a squash-merged PR or one direct push: a commit range BASE..HEAD on feat-cmux-next.
 Its fast guards run on that range's own diff, in seconds to minutes, on a CI runner (never
-on cosmic-gray or air-blue). A car that fails one is quarantined before the candidate build.
+on the owner's own Macs). A car that fails one is quarantined before the candidate build.
 
     car_guards.py plan --base B --head H [--car ID]           # what would run, as JSON
     car_guards.py run  --base B --head H [--car ID] --where linux|mac [--prior P] [--receipt R]

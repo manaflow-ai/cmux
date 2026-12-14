@@ -38,7 +38,8 @@ import Testing
 
     /// The Harness popup reads this Mac's acpmux harnesses at each refresh (a harness added to
     /// acpmux shows the next time the card opens) for a Chief whose brain runs here, as Settings >
-    /// Chief's Backend menu lists them: only the set-up ones, then Connect other models….
+    /// Chief's Backend menu lists them: every harness the model picker lists that a Chief can run
+    /// on, with no Settings > Models connection needed (#79893), then Connect other models….
     @Test func theHarnessPopupIsSettingsBackendMenu() async throws {
         let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: RecordingChief(writes: continuation))
@@ -51,10 +52,14 @@ import Testing
         #expect(offered == ["claude", "gemini", "opencode", HomeChiefSettingsView.connectModels], "offered: \(offered)")
         #expect(view.harness.itemArray.dropLast().last?.isSeparatorItem == true)
         #expect(view.harness.itemArray.first?.title == "Claude Code")
-        view.setUpHarnesses = { ["claude", "codex"] }
+        // A harness the person added to acpmux shows at the next refresh, signed in to Models or not.
+        let added: CmuxNextSettings.JSONValue = ["defaultHarness": "claude", "harnesses": [
+            "claude": ["family": "claude"], "claude-sr2": ["family": "claude", "source": "user-file"], "unii": ["family": "unii"],
+        ]]
+        view.listHarnesses = { added }
         await view.refresh().value
         offered = view.harness.itemArray.compactMap { $0.representedObject as? String }
-        #expect(offered == ["claude", HomeChiefSettingsView.connectModels], "offered: \(offered)")
+        #expect(offered == ["claude", "claude-sr2", "unii", HomeChiefSettingsView.connectModels], "offered: \(offered)")
         #expect(view.harness.selectedItem?.representedObject as? String == "claude")
         // Connect other models… opens Settings > Models and keeps the harness shown.
         var connected = false

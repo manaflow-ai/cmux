@@ -37,6 +37,55 @@ fn usage(input: u64, write: u64, read: u64, output: u64) -> Value {
 }
 
 /// A Claude chat in `home` (its CLAUDE_CONFIG_DIR), and the path of its transcript.
+/// A finished subagent keeps no message ids: it is never read again, and its ids weighed on every
+/// save of the chat's tracker (a coordinator's hundreds of finished subagents were half of its
+/// tracker, rewritten whole once a minute). A tracker saved before this drops them on its next
+/// pass, and counts nothing twice.
+#[test]
+fn a_finished_subagent_keeps_no_message_ids_in_the_saved_tracker() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    let saved = home.path().join("usage-trackers/chat-1.json");
+    let now = crate::store::now_ms();
+    let ago = |minutes: u64| iso(now - minutes * MINUTE_MS);
+    append(&path, &[assistant("msg_1", &ago(60), usage(1, 0, 0, 1), false)]);
+    let dir = path.parent().unwrap().join(SID).join("subagents");
+    let agent = dir.join("agent-a1.jsonl");
+    append(
+        &agent,
+        &[
+            json!({"type": "user", "isSidechain": true, "timestamp": ago(20)}),
+            assistant("msg_a1", &ago(19), usage(100, 0, 0, 10), true),
+            assistant("msg_a2", &ago(18), usage(100, 0, 0, 10), true),
+        ],
+    );
+    std::fs::write(dir.join("agent-a1.meta.json"), r#"{"agentType":"Explore"}"#).unwrap();
+    let mut tracker = Tracker::default();
+    tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(tracker.subagents[&agent].tail.recent.len(), 2, "a running one keeps its ids");
+
+    std::fs::write(dir.join("agent-a1.meta.json"), r#"{"finished":true}"#).unwrap();
+    let stats = tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(stats.tokens24h, Some(2 + 220));
+    assert!(tracker.subagents[&agent].done);
+    assert!(tracker.subagents[&agent].tail.recent.is_empty(), "finished: no ids kept");
+    assert!(tracker.save_if_due(&saved, now));
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert!(!text.contains("msg_a1") && !text.contains("msg_a2"), "none saved: {text}");
+
+    // A tracker saved before this: its finished subagent still holds ids, dropped on the next
+    // pass with nothing counted twice.
+    let mut old: Value = serde_json::from_str(&text).unwrap();
+    let key = agent.display().to_string();
+    old["tracker"]["subagents"][&key]["tail"]["recent"] = json!(["msg_a1", "msg_a2"]);
+    std::fs::write(&saved, old.to_string()).unwrap();
+    let mut loaded = Tracker::load(&saved).unwrap();
+    assert_eq!(loaded.subagents[&agent].tail.recent.len(), 2);
+    let again = loaded.refresh(&source, now, &models()).unwrap();
+    assert_eq!(again.tokens24h, Some(2 + 220), "nothing counted twice");
+    assert!(loaded.subagents[&agent].tail.recent.is_empty());
+}
+
 fn claude(home: &Path) -> (Source, PathBuf) {
     let cwd = PathBuf::from("/work/repo.x");
     let mut env = BTreeMap::new();
@@ -272,7 +321,7 @@ fn claude_subagents_count_as_spawns_and_spend_and_live_until_finished() {
 }
 
 fn iso(at: u64) -> String {
-    crate::server::iso(at)
+    crate::clock_text::iso(at)
 }
 
 #[test]

@@ -30,8 +30,12 @@ run-name: cmux-next web bundle publish ${{ inputs.pr && format('#{0}', inputs.pr
 # it branched off feat-cmux-next, under
 #   cmux-next-web/ref/<slug>/latest.json and .../<head>-<base>.json
 # where <slug> is the ref with `/` as `--` (`cmux customize use branch:NAME`,
-# `sha:SHA`). A fork's code never runs here: a commit that no branch of this
-# repository has is refused, and a fork publishes its own layer
+# `sha:SHA`).
+#
+# A push also writes cmux-next-web/head/<sha>.json ({head, key}): the pushed
+# commit's key by its sha, for `cmux app try dir:` of a clean checkout of it.
+#
+# A fork's code never runs here: a commit that no branch of this repository has is refused, and a fork publishes its own layer
 # (cmux-web-layer-fork.yml, run in the fork).
 on:
   push:
@@ -71,6 +75,11 @@ on:
       - "schemas/type-scale/type-scale.json"
       # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
       - "schemas/design-scale/design-scale.json"
+      # What the build's generators declare they read (`// web-bundle-inputs:`, web-bundle-key.py
+      # build_generators): the GitHub references wasm's crate and toolchain, the design roles.
+      - "cmux-tui/crates/cmux-github-refs/**"
+      - "cmux-tui/rust-toolchain.toml"
+      - "schemas/design-roles/design-roles.json"
       # The motion scale gen-design-scale.mjs reads (web-bundle-key.py INPUTS).
       - "schemas/motion-scale/motion-scale.json"
       # The theme slots the slot registry imports (src/slots/registry.ts).
@@ -95,6 +104,7 @@ on:
       - "schemas/type-scale/scene-type.json"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift"
       - "schemas/composer-status/peek-pin.json"
+      - "schemas/theme/theme-sides.json"
   workflow_dispatch:
     inputs:
       pr:
@@ -125,8 +135,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The build runs third-party npm code (bun install, Vite), so it holds no
@@ -136,7 +146,7 @@ jobs:
   build:
     if: github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' && !inputs.pr && !inputs.ref)
     name: build the web bundles for this source key
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -165,9 +175,15 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /*
             !/*/
             /.github/actions/cache-restore/
+            # "Set up cmux-tui Rust for the GitHub references wasm" runs this action, which runs runner-cargo-home.sh.
+            /.github/actions/setup-cmux-tui-rust/
+            /.github/actions/runner-cargo-home/
             /webviews/
             /scripts/
             /schemas/
@@ -178,7 +194,7 @@ jobs:
             /Resources/markdown-viewer/
             /release-notes/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
-            /cmux-tui/crates/*/spec/
+            .github/actions/ci-infra-lay
       # Every input the key hashes, followed until none is left out (an input outside the dirs above can import
       # another). source_key skips a file the worktree lacks, so a missing input would publish under a key no app
       # asks for: a run with one still left out fails here instead.
@@ -213,11 +229,22 @@ jobs:
           echo "::error::the sparse checkout still lacks source key inputs; set vars.NEXT_WEB_BUNDLE_SPARSE=0 for the full tree"
           git ls-files -t -- "${inputs[@]}" | grep '^S ' | head -20
           exit 1
+      # build-web-bundles.sh builds githubRefsStore.ts's wasm with cargo from cmux-tui crate cmux-github-refs (#79065),
+      # and cargo loads every member and path dependency of the workspace: without them every push failed at "Build
+      # the web bundles" (run 48623994795). The generator reads the manifests, so a new path dependency needs no edit.
+      - name: Add the cmux-tui workspace cargo loads
+        if: ${{ !inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0' }}
+        run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
       - name: Check out the whole tree
         if: ${{ inputs.pr || inputs.ref || format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) == '0' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.pr || inputs.ref"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # A PR layer merges the PR head onto base, so it needs their history (no blobs): feat-cmux-next's alone,
       # not checkout's fetch-depth 0 of every branch and tag, which stalled and failed (job 137969522125).
       - name: Fetch feat-cmux-next's history without blobs
@@ -242,7 +269,9 @@ jobs:
             if info="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.head.repo.full_name, .head.sha, .base.ref, .title, .state] | @tsv')"; then
               IFS=$'\t' read -r head_repo head base_ref title state <<<"$info"
               [[ "$head_repo" == "$GITHUB_REPOSITORY" ]] || { echo "::error::#$PR comes from $head_repo; only same-repo PRs get a published layer"; exit 1; }
-              git fetch --no-recurse-submodules -q --filter=blob:none origin "+refs/pull/$PR/head:refs/remotes/pr/head"
+              # An open PR GitHub left with no refs/pull/N/head (5 of 9097 on 2026-12-09) is fetched by the head the API named.
+              git fetch --no-recurse-submodules -q --filter=blob:none origin "+refs/pull/$PR/head:refs/remotes/pr/head" \
+                || git fetch --no-recurse-submodules -q --filter=blob:none origin "+$head:refs/remotes/pr/head"
               [[ "$(git rev-parse refs/remotes/pr/head)" == "$head" ]] || head="$(git rev-parse refs/remotes/pr/head)"
             else
               # The API refused (13 of 18 failed layer runs on 2026-11-22 were "API rate limit
@@ -383,7 +412,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Give this job its own bun
         if: steps.key.outputs.published != 'true'
@@ -450,6 +479,13 @@ jobs:
           key: ${{ steps.compiler-cache.outputs.key }}
           restore-keys: ${{ steps.compiler-cache.outputs.seeds }}
 
+      # gen-github-refs-wasm.mjs builds cmux-tui crate cmux-github-refs for wasm32 (githubRefsStore.ts's wasm).
+      - name: Set up cmux-tui Rust for the GitHub references wasm
+        if: steps.key.outputs.published != 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: wasm32-unknown-unknown
+
       - name: Build the web bundles
         if: steps.key.outputs.published != 'true'
         env:
@@ -481,6 +517,19 @@ jobs:
                      "outputs": outputs or None}, open(path, "w"), indent=1, sort_keys=True)
           PY
           cat "$dir/manifest.json"
+
+      # The GitHub references wasm module the build generated (gen-github-refs-wasm.mjs), handed on at its own
+      # source key: a fresh tree's postinstall fetches it from files.cmux.com/cmux-next-web/github-refs-wasm/<key>.ts
+      # instead of compiling cmux-tui crate cmux-github-refs (probe run 48624142702: `cmux app try` hung 1800 s on it).
+      - name: Stage the GitHub references wasm module
+        if: steps.key.outputs.published != 'true'
+        run: |
+          set -euo pipefail
+          module=webviews/src/githubRefs.wasm.ts
+          [ -f "$module" ] || { echo "no $module to stage"; exit 0; }
+          wasm_key="$(sed -n '2s/^\/\/ source \([0-9a-f]\{16\}\)$/\1/p' "$module")"
+          [[ "$wasm_key" =~ ^[0-9a-f]{16}$ ]] || { echo "::warning::$module has no source key line"; exit 0; }
+          cp "$module" "$RUNNER_TEMP/web-bundles-publish/github-refs-wasm-$wasm_key.ts"
 
       - name: Hand the archive to the publish job
         if: steps.key.outputs.published != 'true'
@@ -528,7 +577,7 @@ jobs:
     needs: build
     if: needs.build.outputs.published != 'true' && !inputs.pr && !inputs.ref
     name: cut the web bundles into cas/1 objects
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     continue-on-error: true
     permissions:
@@ -556,9 +605,14 @@ jobs:
             /scripts/ci/cargo-mem-jobs.sh
             /scripts/ci/cargo-giant-lock.sh
             /.gitmodules
+            .github/actions/ci-infra-lay
 
       - uses: ./.github/actions/setup-cmux-tui-rust
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Build cas-publish
         working-directory: cmux-tui
         run: |
@@ -666,6 +720,7 @@ jobs:
             /webviews/src/web-abi.json
             /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
             /.gitmodules
+            .github/actions/ci-infra-lay
 
       - name: Download the archive
         if: needs.build.outputs.published != 'true'
@@ -674,6 +729,11 @@ jobs:
           name: cmux-next-web-bundles
           path: ${{ runner.temp }}/web-bundles-publish
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.build.outputs.published != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Upload to R2 (archive first, manifest last)
         if: needs.build.outputs.published != 'true'
         env:
@@ -693,6 +753,36 @@ jobs:
                    --cache-control "public, max-age=31536000, immutable" --file "$1" --key "cmux-next-web/$KEY/$2" --content-type "$3"; }
           up "$dir/$archive" "$archive" application/gzip
           up "$dir/manifest.json" manifest.json application/json || published b
+
+      # Content-keyed by the crate's sources, so another run may have written it already: the same bytes pass
+      # write-once, and other bytes (a build on another runner) keep the first copy (exit 3 is that conflict).
+      - name: Upload the GitHub references wasm module
+        if: needs.build.outputs.published != 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for module in "$RUNNER_TEMP"/web-bundles-publish/github-refs-wasm-*.ts; do
+            wasm_key="${module##*/github-refs-wasm-}"; wasm_key="${wasm_key%.ts}"
+            [[ "$wasm_key" =~ ^[0-9a-f]{16}$ ]] || { echo "::warning::skipping $module"; continue; }
+            # Data only, as gen-github-refs-wasm.mjs's valid() reads it: four lines, this key, base64.
+            [ "$(wc -l < "$module")" = 4 ] && sed -n 2p "$module" | grep -qx "// source $wasm_key" \
+              && sed -n 4p "$module" | grep -Eqx '  "[A-Za-z0-9+/]+={0,2}";' \
+              || { echo "::warning::$module is not a GitHub references wasm module; not uploading"; continue; }
+            status=0
+            python3 scripts/ci/upload-r2-object.py --write-once --conflict-exit-code 3 --endpoint-url "$R2_ENDPOINT" \
+              --bucket cmux-binaries --cache-control "public, max-age=31536000, immutable" --file "$module" \
+              --key "cmux-next-web/github-refs-wasm/$wasm_key.ts" --content-type "text/javascript; charset=utf-8" || status=$?
+            case "$status" in
+              0) echo "github-refs-wasm $wasm_key published" ;;
+              3) echo "github-refs-wasm $wasm_key already published by another run; keeping it" ;;
+              *) echo "::warning::github-refs-wasm $wasm_key upload failed ($status)" ;;
+            esac
+          done
 
       - name: Download the cas/1 objects
         if: needs.cas.result == 'success'
@@ -755,6 +845,27 @@ jobs:
           out="$(scripts/cmux-next/fetch-web-bundles.sh --key "$KEY" --out "$RUNNER_TEMP/web-bundles-fetched")"
           test -d "$out/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
           echo "published https://files.cmux.com/cmux-next-web/$KEY/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A pushed commit's key by its sha, written once its bundles are verified above: `cmux app try dir:` of a
+      # clean checkout of this commit (hot-verify.py head_web_key) reads it in one fetch instead of hashing the
+      # web inputs (6-11 s for a landed commit on a Mac, 2026-12-07, against a dev build's 5 s end to end).
+      # A push only: a pr or ref layer's tree is the change merged onto its base, a commit no checkout has.
+      - name: Upload the head's key pointer
+        if: github.event_name == 'push'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          KEY: ${{ needs.build.outputs.key }}
+        run: |
+          set -euo pipefail
+          [[ "$KEY" =~ ^[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf '{"head": "%s", "key": "%s", "schema": 1}\n' "$GITHUB_SHA" "$KEY" > "$RUNNER_TEMP/head-key.json"
+          python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --cache-control "public, max-age=31536000, immutable" --file "$RUNNER_TEMP/head-key.json" \
+            --key "cmux-next-web/head/$GITHUB_SHA.json" --content-type application/json
+          echo "head ${GITHUB_SHA:0:12} -> $KEY: https://files.cmux.com/cmux-next-web/head/$GITHUB_SHA.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.

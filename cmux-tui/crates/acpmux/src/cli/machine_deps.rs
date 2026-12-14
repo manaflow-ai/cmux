@@ -11,10 +11,10 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::cli::command_host::DepsCmd;
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
 use crate::deps::archive::Codec;
 use crate::deps::warm::{self, Options};
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 
 fn folder(dir: Option<PathBuf>) -> Result<PathBuf> {
     Ok(match dir {

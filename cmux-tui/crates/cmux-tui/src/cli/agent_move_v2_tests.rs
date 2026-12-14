@@ -46,6 +46,18 @@ fn the_words_carry_force_and_interrupt_only() {
     );
 }
 
+/// The matrix's both-edit bring-back (run 48716557019) asked `cmux move --to here --force` and
+/// the bridge got `--interrupt`: `--force` was folded into `--interrupt` before it, so the
+/// folder conflict never took the backup path.
+#[test]
+fn force_reaches_the_bridge_as_force() {
+    let options = ["--force".to_owned()];
+    assert_eq!(
+        bridge_words("s1", "local", &options),
+        ["move", "--session", "s1", "--on", "local", "--json", "--force"]
+    );
+}
+
 #[test]
 fn moved_and_already_are_placed() {
     let moved = read_answer(Some(0), "cloud", "{\"status\":\"moved\",\"place\":\"cloud\"}\n", "");
@@ -70,22 +82,42 @@ fn a_chat_never_in_cloud_is_already_here() {
 }
 
 #[test]
-fn a_refusal_keeps_its_code_and_message() {
+fn a_server_refusal_keeps_its_details_beside_the_timings() {
     let Answer::Failed(error) = read_answer(
         Some(1),
         "cloud",
-        "{\"error\":{\"code\":\"busy\",\"message\":\"a turn runs\"}}",
+        r#"{"error":{"code":"http_502","message":"Codex is not set up","details":{"reason":"team-unreachable","edge":{"addr":"none","curl":"6"}}},"steps":[],"totalMs":7}"#,
+        "",
+    ) else {
+        panic!("a refusal is a failure");
+    };
+    assert_eq!(error["details"]["reason"], "team-unreachable");
+    assert_eq!(error["details"]["edge"], json!({"addr": "none", "curl": "6"}));
+    assert_eq!(error["details"]["timings"]["bridge_ms"], 7);
+}
+
+#[test]
+fn a_refusal_keeps_its_code_message_and_stage_timings() {
+    let Answer::Failed(error) = read_answer(
+        Some(1),
+        "cloud",
+        r#"{"error":{"code":"busy","message":"a turn runs"},"steps":[{"step":"local_get","ms":3}],"totalMs":5}"#,
         "",
     ) else {
         panic!("a refusal is a failure");
     };
     assert_eq!(error["code"], "busy");
     assert_eq!(error["message"], "a turn runs");
+    assert_eq!(
+        error["details"]["timings"],
+        json!({"steps": [{"step": "local_get", "ms": 3}], "bridge_ms": 5})
+    );
     let Answer::Failed(error) = read_answer(Some(2), "cloud", "", "usage: x\nboom") else {
         panic!()
     };
     assert_eq!(error["code"], "move.cloud_v2_failed");
     assert_eq!(error["message"], "boom");
+    assert_eq!(error["details"], json!({}));
 }
 
 #[test]
@@ -103,4 +135,73 @@ fn the_bridge_is_found_only_beside_cmux() {
 fn a_person_reads_where_the_chat_is() {
     assert_eq!(human_line("s1", "moved", "cloud"), "moved s1 in Cloud");
     assert_eq!(human_line("s1", "already", "local"), "s1 is already on this computer");
+}
+
+fn minted(origin: &str) -> super::super::auth_token::AppToken {
+    super::super::auth_token::AppToken {
+        token: zeroize::Zeroizing::new("t".to_owned()),
+        team: "team".to_owned(),
+        api_origin: origin.to_owned(),
+    }
+}
+
+#[test]
+fn a_mint_that_passes_is_tried_again_and_never_called_signed_out() {
+    let answers = std::cell::RefCell::new(vec![
+        Ok(minted("https://cmux.example")),
+        Err("unavailable".to_owned()),
+    ]);
+    let waited = std::cell::RefCell::new(Vec::new());
+    let origin = app_origin(
+        |_| answers.borrow_mut().pop().unwrap(),
+        |pause| waited.borrow_mut().push(pause),
+    );
+    assert_eq!(origin.unwrap(), "https://cmux.example");
+    assert_eq!(waited.borrow().len(), 1);
+
+    let tries = std::cell::Cell::new(0);
+    let error = app_origin(
+        |_| {
+            tries.set(tries.get() + 1);
+            Err("unavailable".to_owned())
+        },
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(tries.get(), MINT_RETRY_WAITS.len() + 1);
+    assert_eq!(error["code"], "move.cloud_unreachable");
+    assert_eq!(error["retryable"], true);
+}
+
+#[test]
+fn signed_out_and_no_team_still_say_signed_out_at_once() {
+    for code in ["not_signed_in", "no_team"] {
+        let tries = std::cell::Cell::new(0);
+        let error = app_origin(
+            |_| {
+                tries.set(tries.get() + 1);
+                Err(code.to_owned())
+            },
+            |_| panic!("a signed-out app is not waited on"),
+        )
+        .unwrap_err();
+        assert_eq!(tries.get(), 1);
+        assert_eq!(error["code"], "move.cloud_signed_out");
+        assert_eq!(error["retryable"], false);
+    }
+}
+
+#[test]
+fn the_bridge_gets_the_minted_token_and_nothing_else_of_the_answer() {
+    let answer = json!({"access_token": "t", "expires_in": 600, "team": "team_a",
+                        "api_origin": "https://cmux.example", "user": {"email": "a@b.c"}});
+    let seed: Value = serde_json::from_str(&token_seed(&answer).unwrap()).unwrap();
+    assert_eq!(
+        seed,
+        json!({"access_token": "t", "expires_in": 600, "team": "team_a",
+               "api_origin": "https://cmux.example"})
+    );
+    assert_eq!(token_seed(&json!({"access_token": " "})), None);
+    assert_eq!(token_seed(&json!({"error": "not_signed_in"})), None);
+    assert!(DROPPED_ENV.contains(&"CMUX_CLOUD_V2_TOKEN_SEED"));
 }

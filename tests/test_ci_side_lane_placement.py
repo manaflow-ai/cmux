@@ -52,6 +52,32 @@ SESSION = "glaeda-session-std-xcode-26.6"
 SESSION_JOBS = ("daemon-test", "generated-files")
 
 
+# No test here reaches GitHub. Tests that call placement.main with ROUTE_TOKEN="t" and leave cascade.read
+# unpatched sent the fake token to GET /orgs/manaflow-ai/actions/runner-groups and waited out each read's budget
+# on its 401s: minutes of python-tests-reading-changes, which hit its 900 s limit with no test failing
+# (cmux#77571, run 48105426440, 2026-12-08). A real request now fails at once as the same 401, and a test
+# that patches urlopen itself still wins (its patch is the inner one).
+_OFFLINE = None
+
+
+def _refuse_network(request, *args, **kwargs):
+    import email.message
+    import urllib.error
+    url = getattr(request, "full_url", request)
+    raise urllib.error.HTTPError(url, 401, "unit tests make no network calls", email.message.Message(), io.BytesIO(b"{}"))
+
+
+def setUpModule() -> None:
+    global _OFFLINE
+    _OFFLINE = mock.patch("urllib.request.urlopen", side_effect=_refuse_network)
+    _OFFLINE.start()
+
+
+def tearDownModule() -> None:
+    if _OFFLINE is not None:
+        _OFFLINE.stop()
+
+
 def on(name: str, label: str) -> str:
     """The label a job takes where the compile jobs take an owned side or std label."""
     return GUI if name in GUI_JOBS and label in (SIDE, STD) else label
@@ -533,12 +559,12 @@ class Decide(unittest.TestCase):
             self.assertEqual(placement.decide(env(SIDE_LABEL=label), idle)[:2], ((), ()), label)
 
     def test_dedicated_nightly_runner_requires_online_idle_exact_labels(self):
-        dedicated = runner("cmux22", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
+        dedicated = runner("mini-n", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
         route = {"NIGHTLY_POOL": NIGHTLY_POOL, "NIGHTLY_RUNNER": NIGHTLY_RUNNER}
         self.assertTrue(placement.nightly_runner_ready(route, [dedicated]))
         self.assertFalse(placement.nightly_runner_ready(route, [{**dedicated, "busy": True}]))
         self.assertFalse(placement.nightly_runner_ready(
-            route, [runner("cmux22", labels=(NIGHTLY_POOL, "other-runner"))]))
+            route, [runner("mini-n", labels=(NIGHTLY_POOL, "other-runner"))]))
 
     def test_it_reuses_the_main_pickers_idle_placement(self):
         # One rule for both callers: pr_runner_pool.idle_placement().
@@ -644,6 +670,24 @@ class Decide(unittest.TestCase):
             self.assertEqual((lines["free_gui_runner"], lines["free_session_runner"]), (GUI, SESSION))
 
 
+class OvermacRoute(unittest.TestCase):
+    def test_gui_jobs_take_overmac_when_owned_gui_and_session_routes_have_no_room(self):
+        busy = [runner(f"mini-{host}-glaeda-4", busy=True, labels=(STD, SIDE)) for host in "abc"]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            with mock.patch.object(placement.pool, "GitHub") as github, \
+                    mock.patch.object(placement.cascade, "read", return_value=({}, {}, None)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                github.return_value.runners.return_value = busy
+                placement.main(env(OVERMAC_RUNNER=SIDE, ROUTE_TOKEN="t", GITHUB_REPOSITORY="manaflow-ai/cmux",
+                                   GITHUB_OUTPUT=str(output)))
+            lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(lines["overmac_runner"], SIDE)
+        self.assertEqual(lines["overmac_jobs"], " swift-test daemon-test generated-files ")
+        self.assertEqual(lines["gui_runner"], "")
+        self.assertEqual(lines["session_runner"], "")
+
+
 class AutofixActionExportsRoute(unittest.TestCase):
     """Review of #27201 at 8a5fe9af: action exports need a logged-in session. Attempt 1 and a person's re-run take
     the owned gui label only when their own idle read found a gui runner free (mac_runner), else Blacksmith macOS;
@@ -653,27 +697,28 @@ class AutofixActionExportsRoute(unittest.TestCase):
 
     READS = {"cmux-next-pr-autofix.yml": "action-areas", "cmux-next-base-autofix.yml": "pushed-exports"}
 
-    def context(self, name: str, attempt: str, actor: str, mac_runner: str = GUI) -> dict:
-        context = github_context("pull_request", ref="refs/pull/1/merge", CI_PR_POOL_OWNED="1",
+    def context(self, name: str, attempt: str, actor: str, owned: str = "1",
+                grant_jobs: str = "", grant_runner: str = "") -> dict:
+        context = github_context("pull_request", ref="refs/pull/1/merge", CI_PR_POOL_OWNED=owned,
                                  MACOS_RUNNER_26="glaeda-std-xcode-26.6")
         context["github"].update(repository="manaflow-ai/cmux", run_attempt=attempt, triggering_actor=actor,
                                  event={"pull_request": {"head": {"repo": {"full_name": "manaflow-ai/cmux"}}}})
-        context["needs"] = {self.READS[name]: {"outputs": {"mac_runner": mac_runner}}}
+        context["needs"] = {self.READS[name]: {"outputs": {"grant_jobs": grant_jobs, "grant_runner": grant_runner}}}
         return context
 
     def test_an_idle_gui_runner_on_attempt_1_and_a_persons_rerun_blacksmith_otherwise(self):
         for name in self.READS:
             runs_on = runs_on_route(yaml.safe_load((WORKFLOWS / name).read_text())["jobs"]["action-exports"], "action-exports")
             with self.subTest(workflow=name):
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), GUI)
-                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), GUI)
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo", mac_runner="")), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), "mac-gui")
+                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), "mac-gui")
+                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo", owned="0")), "glaeda-std-xcode-26.6")
                 for bot in RESCUE_BOTS:
                     for attempt in ("2", "3"):
                         self.assertEqual(evaluate(runs_on, self.context(name, attempt, bot)), FALLBACK, (bot, attempt))
                 session = self.context(name, "2", "teamleaderleo")
                 session["vars"]["CI_SESSION_LABEL"] = "1"
-                self.assertEqual(evaluate(runs_on, session), GUI)
+                self.assertEqual(evaluate(runs_on, session), "mac-gui")
                 self.assertNotIn(SESSION, runs_on)
 
 
@@ -2053,25 +2098,6 @@ class CmuxNextWiring(unittest.TestCase):
         self.assertTrue(marked(self.context()))
         self.assertTrue(marked(self.push("101", "workflow_dispatch")))
         self.assertFalse(marked(self.push("101")))
-
-
-class FeedReplyFullText(unittest.TestCase):
-    """The feed workflow's package tests need no secrets, so they take cmux-mac, the one own-branch Mac label
-    (docs/design/ci-v2.md, "Blacksmith is a switch, not a route"), instead of always queuing on Blacksmith.
-    cmux#75070 folded vars.CI_OVERFLOW_MAC and vars.CI_BLACKSMITH_MACOS (set nowhere) out of both routes."""
-
-    def runs_on(self, job: str) -> str:
-        workflow = yaml.safe_load((WORKFLOWS / "test-feed-reply-providers.yml").read_text(encoding="utf-8"))
-        return runs_on_route(workflow["jobs"][job], job)
-
-    def context(self, attempt: str = "1", owned: str = "1", owner: str = "manaflow-ai", overflow: str = "") -> dict:
-        context = github_context("workflow_dispatch", CI_PR_POOL_OWNED=owned, CI_SIDE_LANE_RUNNER=SIDE,
-                                 CI_OVERFLOW_MAC=overflow)
-        context["vars"].pop("MACOS_RUNNER_PR")
-        context["github"].update(run_attempt=attempt, repository_owner=owner)
-        return context
-
-
 
 
 class SmallMacChecks(unittest.TestCase):

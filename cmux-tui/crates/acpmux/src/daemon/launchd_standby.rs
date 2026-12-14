@@ -35,7 +35,7 @@ pub(super) fn stands_by(launchd_label: Option<&str>, parent_pid: u32, take_over:
 /// acpmux's own daemon job labels: `host setup`'s LaunchAgent and the per-home login-session
 /// job (`login_placement::LABEL_PREFIX`), which a fleet Mac may also run as a LaunchDaemon.
 fn is_daemon_job_label(label: &str) -> bool {
-    label == crate::cli::daemon_service::LAUNCHD_LABEL
+    label == crate::daemon_service::LAUNCHD_LABEL
         || label.starts_with(super::login_placement::LABEL_PREFIX)
 }
 

@@ -121,6 +121,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "ifNameTaken",
     "inlineParts",
     "interrupt",
+    "linkWaitMs",
     "localAppToken",
     // A peer link's own machine name (`caller_stats.rs` `PEER_MACHINE_FIELD`).
     "machine",
@@ -360,7 +361,7 @@ keyed! {
     /// `_acpmux/warm`.
     WarmParams: ["sessionIds", "limit"];
     /// `_acpmux/watch_take_over`.
-    WatchTakeOverParams: ["sessionId", "ifLive"];
+    WatchTakeOverParams: ["sessionId", "ifLive", "waitWhileLive", "endsTerminal", "endsOwner", "stopsWork"];
     /// `_acpmux/release_to_watch`.
     ReleaseToWatchParams: ["sessionId"];
 }

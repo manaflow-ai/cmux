@@ -131,6 +131,7 @@ enum EgressHosts {
         "raw.githubusercontent.com",
         "registry.npmjs.org",
         "release-assets.githubusercontent.com",
+        "releases.openai.com",
         "router.huggingface.co",
         "share-dev.cmux.dev",
         "share-staging.cmux.dev",

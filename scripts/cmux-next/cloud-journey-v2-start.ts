@@ -63,14 +63,14 @@ export type V2Standby = { machineId: string | null; state: string; waited_ms: nu
  * Asks for the standby and asks again (each ask also keeps it, STANDBY_MS) until it answers ready or the bound runs
  * out. Outside the create -> first text window, as the app's prewarm is: it is sent when a draft opens.
  */
-export async function v2Prewarm(call: V2Call, o: { agent: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
+export async function v2Prewarm(call: V2Call, o: { agent: string; size?: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
   const now = o.now ?? Date.now;
   const pause = o.pause ?? sleep;
   const t0 = now();
   let asks = 0;
   for (;;) {
     asks++;
-    const a = await call("POST", route("/v1/prewarm"), { size: V2_SIZE, agent: o.agent }, 30_000);
+    const a = await call("POST", route("/v1/prewarm"), { size: o.size ?? V2_SIZE, agent: o.agent }, 30_000);
     const no = refusedBy(a, "POST /v1/prewarm");
     if (no) throw no;
     const state = String(a.body?.state ?? "");
@@ -88,6 +88,17 @@ export async function v2CreateThread(call: V2Call, req: Record<string, unknown>)
   const t = a.body?.thread;
   if (!t?.id) throw new V2Refused(`POST /v1/threads: no thread in ${short(a.body)}`);
   return t as V2Thread;
+}
+
+/**
+ * The claimed thread with its machine ready: the POST's own answer when it already says so (a ready standby is placed
+ * before POST /v1/threads answers: run 48254714492's server marks read machine_ready 101 ms into a 579 ms POST), else
+ * read until it does. `readback` says which: the GET it skips was 350 ms of that run's first-text clock.
+ */
+export async function v2ClaimReady(call: V2Call, claim: V2Thread, o: { budgetMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<{ thread: V2Thread; readback: boolean }> {
+  const ready = (t: V2Thread) => Boolean(t.machineId) && t.marks?.machine_ready !== undefined;
+  if (ready(claim)) return { thread: claim, readback: false };
+  return { thread: await v2WaitThread(call, claim.id, ready, o), readback: true };
 }
 
 /** Reads the thread until `done` holds; an errored thread, or the bound, ends it. */
@@ -193,6 +204,62 @@ export function v2FirstTextMarks(o: { created: number; claim: V2Marks; claimed: 
   if (o.chat.first_text !== undefined) marks.first_text = at(o.startSent + o.chat.first_text);
   const first_token = o.chat.first_text !== undefined && o.chat.prompt_sent !== undefined ? Math.round(o.chat.first_text - o.chat.prompt_sent) : null;
   return { marks, first_token, stub_ms };
+}
+
+/** One v2 start's own split, from the server's marks of the thread that carried the prompt (ms since its POST). */
+export type V2StartPhases = {
+  /** machine_ready - machine_claimed: the wait for the machine's link. */
+  link_ms: number | null;
+  /** session_sent - machine_ready: every feature's work before the session (control.ts place, beforeSessionStart). */
+  before_ms: number | null;
+  /** session_ready - session_sent: the harness answering session.start on the machine. */
+  harness_ms: number | null;
+  /** Each feature's own time before the session (cmux-cloud-v2 startOrder.ts timedBefore, `before_<feature>_ms`). */
+  before: Record<string, number>;
+  /** The feature that took longest, when one took any time. */
+  slowest: string | null;
+};
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+const span = (a: unknown, b: unknown): number | null => {
+  const x = num(a);
+  const y = num(b);
+  return x === null || y === null ? null : Math.max(0, y - x);
+};
+
+/**
+ * Where thread two's time went before its first text. The journey kept only session_ready and first_text, so a pool
+ * start on a ready standby whose prompt went out 119 s after its POST (run 49153033631, 2026-12-13) named no phase:
+ * its machine was ready at 0 ms, so the time was the features' before the session, and the server's marks already
+ * say which one (`before_<feature>_ms`), but the journey dropped them.
+ */
+export function v2StartPhases(chat: Record<string, unknown> | null | undefined): V2StartPhases {
+  const m = chat ?? {};
+  const before: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m)) {
+    const hit = /^before_([A-Za-z0-9_]{1,64})_ms$/.exec(k);
+    const ms = num(v);
+    if (hit && ms !== null) before[hit[1]!] = ms;
+  }
+  let slowest: string | null = null;
+  for (const [k, v] of Object.entries(before)) if (slowest === null || v > before[slowest]!) slowest = k;
+  return {
+    link_ms: span(m.machine_claimed, m.machine_ready),
+    before_ms: span(m.machine_ready, m.session_sent),
+    harness_ms: span(m.session_sent, m.session_ready),
+    before,
+    slowest,
+  };
+}
+
+/** The phases in one line for the journey's step detail. */
+export function v2PhasesText(p: V2StartPhases): string {
+  const ms = (v: number | null) => (v === null ? "?" : `${v} ms`);
+  const hooks = Object.entries(p.before)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `${k} ${v} ms`)
+    .join(", ");
+  return `link ${ms(p.link_ms)}, before session ${ms(p.before_ms)}${hooks ? ` (${hooks})` : ""}, harness ${ms(p.harness_ms)}`;
 }
 
 /**

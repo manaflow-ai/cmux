@@ -854,7 +854,7 @@ fn setup_dir(checkout: &Checkout, reference: &Reference) -> PathBuf {
 }
 
 fn running_version() -> &'static str {
-    crate::distribution::DISTRIBUTION_VERSION
+    crate::distribution::distribution_version()
 }
 
 /// The scopes an extension asks for, as the App Store names them; `None`
@@ -925,12 +925,31 @@ fn extension_rows(apps: &dyn Apps, plan: &Plan) -> Vec<Value> {
             let info = apps.info(reference);
             json!({
                 "reference": reference,
+                "install_reference": pinned_install_reference(reference, info.as_ref()),
                 "app": info.as_ref().and_then(app_id),
                 "installed": info.as_ref().is_some_and(is_installed),
                 "scopes": info.as_ref().and_then(scopes),
             })
         })
         .collect()
+}
+
+/// The reference to install for a card row: the extension's repository at the
+/// commit the card showed (`apps info`), so a branch that moves between the
+/// card and the install cannot install a commit the person did not review. A
+/// listing with no commit (a store app) installs as it is. Setup extension
+/// references have no userinfo (`HOST/OWNER/REPO[/PATH]`), so the part before
+/// the first `@` is the repository.
+fn pinned_install_reference(reference: &str, info: Option<&Value>) -> String {
+    let Some(commit) = info.and_then(|info| info.get("commit")).and_then(Value::as_str) else {
+        return reference.to_owned();
+    };
+    let commit = commit.trim();
+    if !(7..=64).contains(&commit.len()) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return reference.to_owned();
+    }
+    let base = reference.split('@').next().unwrap_or(reference);
+    format!("{base}@{commit}")
 }
 
 /// Asks the person, on a terminal; `--yes` answers for them. Without a
@@ -1299,6 +1318,14 @@ fn install_extensions(
     let mut errors = Vec::new();
     for row in rows {
         let reference = row["reference"].as_str().unwrap_or_default().to_owned();
+        // The card showed this commit; install that, not whatever the ref
+        // names by the time the install runs. The receipt keeps the floating
+        // reference, so a later `setup update` still tracks the ref.
+        let install_reference = row["install_reference"]
+            .as_str()
+            .filter(|pinned| !pinned.is_empty())
+            .unwrap_or(reference.as_str())
+            .to_owned();
         if let Some(old) = kept.iter().find(|old| old.reference == reference) {
             receipts.push(old.clone());
             continue;
@@ -1311,13 +1338,17 @@ fn install_extensions(
             });
             continue;
         }
-        match apps.install(&reference) {
+        match apps.install(&install_reference) {
             Ok(answer) => receipts.push(ExtensionReceipt {
                 app: app_id(&answer).or_else(|| row["app"].as_str().map(str::to_owned)),
                 reference,
                 installed_by_setup: true,
             }),
-            Err(why) => errors.push(json!({"reference": reference, "error": why})),
+            Err(why) => errors.push(json!({
+                "reference": reference,
+                "install_reference": install_reference,
+                "error": why,
+            })),
         }
     }
     (receipts, errors)

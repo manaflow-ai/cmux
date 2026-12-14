@@ -107,7 +107,8 @@ import Testing
         let source = LayoutPaneID("agent-turn-chat")
         let turns = RightColumnTurns()
         tabs.seriallyScoped = { _, turn in turns.serially(beside: source, turn) }
-        tabs.rightColumnScoped = { _ in .init(sourceWidth: 1400) }
+        var columnReads = 0
+        tabs.rightColumnScoped = { _ in columnReads += 1; return .init(sourceWidth: 1400) }
         var mainPane: [String] = []
         // Main pane layout is asked first (nothing on the right) and refuses, so the turn ends at once.
         tabs.openInMainPaneScoped = { chat, _, _, _, _ in mainPane.append(chat.key); return false }
@@ -118,6 +119,7 @@ import Testing
         #expect(mainPane.isEmpty, "the agent open decided its place while another open was still moving in")
         underWay?()
         #expect(mainPane == ["chat-tab"])
+        #expect(columnReads == 1, "the right-column owner decides placement once after its turn starts")
         #expect(!turns.isBusy(beside: source), "a refused open kept its turn")
     }
 

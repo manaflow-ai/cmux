@@ -3,7 +3,9 @@
 # open, after Escape and a reopen, a second subagent and after a relaunch (Leo, 2026-12-08: "whats the deal with me not
 # being able to load in subagents in gui?" / "only parent chat"). Builds a tagged cmux-next app at this checkout (bench
 # configuration: the debug.* control methods kept), runs the proof, and with --before=SHA does the same for that commit
-# first (this checkout's proof for both), so one step shows before and after. Screenshots and JSON go to
+# first (this checkout's proof for both), so one step shows before and after. A reload build takes about 20 min on a
+# fleet mini, and the controller stops an exclusive step at 3x its class p90 (about 36 min): run --before as its own
+# step. Screenshots and JSON go to
 # artifacts/subagent-open-proof/ and artifacts/subagent-open-proof.tgz:
 # --after=SHA builds that commit instead of this checkout (a pull request's head, with this checkout's proof), so the
 # proof runs on a change before it lands:

@@ -60,6 +60,20 @@
 //! fleet M4 Pro, one to three of them on every create and close reply, and
 //! every other request that needed the lock waited behind them.
 //!
+//! A PASSIVE checkpoint alone can also lose the race to the writer: the WAL
+//! restarts only when a write transaction begins on a WAL the checkpoint
+//! copied entirely, and while commits keep landing (a run of tab opens and
+//! closes writes about 1.7 MB of frames each, many commits a second) every
+//! checkpoint ends a few commits behind. The file then grew past the limit
+//! with no reader pinning it (one bench day of tab cycles: 541 MB). So once
+//! the WAL holds more than [`GATED_CHECKPOINT_BYTES`] of frames, the syncer
+//! holds the registry's writer gate (its connection lock, at most
+//! [`WRITER_GATE_WAIT`] to get it) for the checkpoint: no commit lands while
+//! it copies, so it copies the whole WAL and the next commit restarts it. A
+//! held gate never makes a request's write fail: the request waits for the
+//! connection lock, as it waits behind another request, and SQLite's writer
+//! lock stays free.
+//!
 //! The thread sleeps on a condition variable while nothing is owed. It has
 //! no periodic timer: only while the WAL holds [`IDLE_CHECKPOINT_BYTES`] of
 //! frames that no checkpoint copied does it wait with a deadline, one wake
@@ -150,6 +164,19 @@ const WAL_FRAME_HEADER_BYTES: u64 = 24;
 /// (`journal_size_limit`).
 pub(crate) const WAL_SIZE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 
+/// WAL frames past which the syncer's checkpoint holds the writer gate (see
+/// the module docs): four ungated checkpoints in a row did not let the WAL
+/// restart. A gated checkpoint copies at most about this much.
+pub(crate) const GATED_CHECKPOINT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The longest the syncer waits for the writer gate; a busy gate leaves the
+/// checkpoint ungated this time and the next one tries again.
+const WRITER_GATE_WAIT: Duration = Duration::from_millis(50);
+
+/// Holds the database's writers off for as long as its result lives (`None`:
+/// not within the wait). The registry's is its connection lock.
+type WriterGate = Box<dyn Fn(Duration) -> Option<Box<dyn std::any::Any>> + Send + Sync>;
+
 /// Commit counters shared with the syncer thread.
 #[derive(Default)]
 struct SyncState {
@@ -181,6 +208,9 @@ struct SyncState {
     /// Checkpoints the syncer ran (by size or by the quiet rule).
     #[cfg(test)]
     checkpoints: u64,
+    /// Checkpoints that held the writer gate.
+    #[cfg(test)]
+    gated_checkpoints: u64,
     /// Checkpoints the quiet rule ran.
     #[cfg(test)]
     idle_checkpoints: u64,
@@ -211,6 +241,9 @@ struct Shared {
     commit_delay: Option<Duration>,
     /// Bytes of one WAL frame: its header and one page.
     frame_bytes: u64,
+    /// The writers' gate for a checkpoint of a WAL the writer outruns
+    /// ([`WalDurability::set_writer_gate`]); unset: every checkpoint is ungated.
+    writer_gate: std::sync::OnceLock<WriterGate>,
     /// When the syncer checkpoints.
     policy: CheckpointPolicy,
 }
@@ -335,6 +368,7 @@ impl WalDurability {
             flush_each_commit,
             commit_delay,
             frame_bytes: page_size + WAL_FRAME_HEADER_BYTES,
+            writer_gate: std::sync::OnceLock::new(),
             policy: attach_policy(),
         });
         let owner = SyncerOwner(shared.clone());
@@ -363,6 +397,23 @@ impl WalDurability {
             shared.state.lock().recover_poison().stopping = true;
         }
         Self { shared }
+    }
+
+    /// The gate that holds this database's writers off (the registry's
+    /// connection lock), for a checkpoint of a WAL the commits outrun (module
+    /// docs). `gate(wait)` returns a hold, or `None` when the wait passed. Set
+    /// once; a second call is ignored.
+    pub(crate) fn set_writer_gate(
+        &self,
+        gate: impl Fn(Duration) -> Option<Box<dyn std::any::Any>> + Send + Sync + 'static,
+    ) {
+        let _ = self.shared.writer_gate.set(Box::new(gate));
+    }
+
+    /// Checkpoints that held the writer gate since the database opened.
+    #[cfg(test)]
+    pub(crate) fn gated_checkpoints(&self) -> u64 {
+        self.shared.state.lock().recover_poison().gated_checkpoints
     }
 
     /// Wait until every commit made before this call is on disk.
@@ -610,10 +661,21 @@ fn checkpoint(shared: &Shared, checkpointer: &mut Option<Connection>) -> bool {
         .ok();
     }
     let Some(connection) = checkpointer.as_ref() else { return false };
+    // The writers outran the ungated checkpoints: hold them off for this one,
+    // so it copies the whole WAL and the next commit restarts it.
+    let pending = shared.pending_bytes(&shared.state.lock().recover_poison());
+    let gate = (pending > GATED_CHECKPOINT_BYTES)
+        .then(|| shared.writer_gate.get().and_then(|gate| gate(WRITER_GATE_WAIT)))
+        .flatten();
     // (frames in the WAL, frames copied into the database), -1 each when the database is not in WAL mode.
     let result = connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
         Ok((row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
     });
+    #[cfg(test)]
+    if gate.is_some() {
+        shared.state.lock().recover_poison().gated_checkpoints += 1;
+    }
+    drop(gate);
     match result {
         Ok((_, copied)) => {
             let copied = u64::try_from(copied).unwrap_or(0);
