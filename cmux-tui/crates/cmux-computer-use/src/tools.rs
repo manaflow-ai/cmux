@@ -122,7 +122,7 @@ impl Tool {
 }
 
 /// Advertise the standalone payloads accepted by the batch parser. Keep
-/// window identity, session settings, and guard controls on the outer call.
+/// window and machine identity scoped to the enclosing batch.
 fn add_batch_action_properties(schema: &mut Value) {
     let settle = schema.pointer("/properties/settle").cloned();
     let Some(fields) = schema
@@ -374,7 +374,7 @@ pub static TOOLS: &[Tool] = &[
                         "items": {
                             "type": "object",
                             "properties": {
-                                "action": {"type": "string", "enum": ["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait", "wait_for"]},
+                                "action": {"type": "string", "enum": crate::engine::BATCHABLE.iter().copied().chain(["wait_for"]).collect::<Vec<_>>()},
                                 "require": {"type": "string", "enum": ["confirmed", "not_no_effect", "no_error"], "description": "Acting steps: when this step stops the batch. confirmed: unless its outcome is confirmed. not_no_effect: when its outcome is no_effect. no_error (default): only on an error."},
                                 "target": target,
                                 "element_id": {"type": "string"},
