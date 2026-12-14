@@ -156,6 +156,9 @@ pub struct FakeDesktop {
     /// An effect delivered during observer registration, before its first signal.
     #[cfg(test)]
     pub(crate) tree_on_watch: Mutex<Option<Element>>,
+    /// A deterministic blocking watch for engine tests; consumed by the next watch.
+    #[cfg(test)]
+    pub(crate) watch_override: Mutex<Option<Box<dyn Watch>>>,
     /// The pasteboard's change count ([`Desktop::world`]).
     pub pasteboard: Mutex<i64>,
     /// The next input writes to the pasteboard.
@@ -280,6 +283,8 @@ impl FakeDesktop {
             watch_starts: Mutex::new(0),
             #[cfg(test)]
             tree_on_watch: Mutex::new(None),
+            #[cfg(test)]
+            watch_override: Mutex::new(None),
             pasteboard: Mutex::new(0),
             copies_on_input: Mutex::new(false),
             reads_back: Mutex::new(None),
@@ -572,6 +577,10 @@ impl Desktop for FakeDesktop {
             if let Some(tree) = lock(&self.tree_on_watch).take() {
                 *lock(&self.tree) = Some(tree);
             }
+        }
+        #[cfg(test)]
+        if let Some(watch) = lock(&self.watch_override).take() {
+            return Some(watch);
         }
         Some(Box::new(FakeWatch(self.signals.clone())))
     }
