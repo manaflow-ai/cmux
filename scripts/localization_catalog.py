@@ -711,7 +711,11 @@ def main() -> int:
     if raised:
         failed = True
         over = {line.split(": ", 1)[0] for line in raised}
-        shown = [d for d, (catalog, _) in zip(diagnostics, findings) if catalog in over]
+        # Only the kinds that fail the check (DEBT_ENFORCED): a catalog's thousands of needs_review lines
+        # crowded the listing, and a change that translated strings moved other catalogs' needs_review lines
+        # into the first --limit, which the fast gate's line diff read as findings the change added.
+        shown = [d for d, (catalog, error) in zip(diagnostics, findings)
+                 if catalog in over and debt_kind(error) in DEBT_ENFORCED]
         for diagnostic in shown[:args.limit or None]:
             print(diagnostic, file=sys.stderr)
         print(f"localization debt grew past {baseline_path.name}; translate the new strings:", file=sys.stderr)
