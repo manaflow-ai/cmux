@@ -147,7 +147,10 @@ Each failure prints a bounded diagnostic tail and an exact `--only` rerun comman
 `--only` runs the named subset and says which checks actually ran; it does not
 infer affected tests from a diff. `--repo` targets another checkout. Each check
 has a 60-second deadline, adjustable with `--timeout`; Ctrl-C stops the active
-process group and marks the remaining checks skipped.
+process group and marks the remaining checks skipped. Each before/after Git source
+observation has a separate 30-second total budget. An expired observation is unknown
+source, not evidence of source drift; the receipt identifies the timeout and the
+preflight exits nonzero.
 
 Exit 0 means the selected checks passed or only an empty Swift selection was
 skipped; inspect the receipt's status to distinguish them. Failure, missing tools,
