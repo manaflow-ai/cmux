@@ -942,6 +942,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         if pace != nil { surface.onPageShown = { [weak self] in self?.showAfterOffScreen() } }
         edgeSpinners.onDelay = { [weak self] in self?.placeEdgeSpinners() }
+        // The transcript's text size changed (the person's own, or the chat's zoom): the line and
+        // the room kept under the screen's top toast follow, at the sizes these traits say now.
+        collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (view: ChatTranscriptCollectionView, _: UITraitCollection) in
+            guard let self else { return }
+            let rows = view.traitCollection.preferredContentSizeCategory
+            // The screen's own size: the view over the list has it by now (a view's traits come after its parent's).
+            let system = view.superview?.traitCollection.preferredContentSizeCategory ?? self.textSizes?.system ?? rows
+            self.textSizeChanged(system: system, rows: rows)
+        }
         if source.pagesHistory { watchEdgeWaits() }
         collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
@@ -1324,12 +1333,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let first = layout.items.first?.gap ?? 0
         // Older turns the Mac cannot be asked for now: their line's room, not a spinner's.
         let lineRoomWas = quietTopRoom
+        let restWas = topRest
         quietTopRoom = older && !waitingAbove
             ? olderNote.map { edgeSpinners.noteRoom($0, width: collectionView.bounds.width, toast: topToast()) } : nil
         // The toast's height changed under the line (the person's text size): a reader resting at
         // the top stays at the top, so the line stays clear of the toast. Elsewhere rows are held.
-        if let was = lineRoomWas, let now = quietTopRoom, abs(was - now) > 0.5,
-           offset <= max(0, layout.room.before - was) - collectionView.adjustedContentInset.top + 0.5 {
+        // So does one whose line comes taller than the room there was (the spinner's block, at the
+        // larger text sizes): held by their row they rested under the top, the line's first words
+        // off screen above them (the fleet, 2026-12-14: 114 pt under it).
+        if let now = quietTopRoom, abs((lineRoomWas ?? layout.room.before) - now) > 0.5,
+           lineRoomWas != nil || now > layout.room.before,
+           offset <= restWas - collectionView.adjustedContentInset.top + 0.5 {
             restsAtTopAfterReload = true
         }
         // The line left with older turns still to come (the link is back): its room stays until a

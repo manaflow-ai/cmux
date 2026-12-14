@@ -101,15 +101,24 @@ final class ChatEdgeSpinners {
         Self.noteAbove(toast: toast) + noteHeight(text, width: width) + Self.noteBelow
     }
 
+    /// The line's height: its words in its type at the text size said (``setNoteSize(_:)``), not
+    /// the label's own measure. A label that follows the text size takes its type from its traits,
+    /// which UIKit updates only before its next layout: measured through it, the room came out
+    /// one text size behind (the fleet, 2026-12-14: the line 47 pt tall in room for 16).
     private func noteHeight(_ text: String, width: CGFloat) -> CGFloat {
         if note.text != text { note.text = text }
-        return note.sizeThatFits(CGSize(width: max(0, width - 2 * Self.noteMargin), height: .greatestFiniteMagnitude)).height.rounded(.up)
+        if note.font != noteFont { note.font = noteFont }
+        let box = CGSize(width: max(0, width - 2 * Self.noteMargin), height: .greatestFiniteMagnitude)
+        return (text as NSString).boundingRect(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                               attributes: [.font: noteFont], context: nil).height.rounded(.up)
     }
 
-    /// The line's type at text size `category`, set when the size changes: the label takes its own
-    /// from its traits only before its next layout, and its room is measured before then.
+    /// The line's type: the session line's, at the transcript's text size.
+    private var noteFont = UIFont.preferredFont(forTextStyle: .footnote)
+
+    /// The transcript's text size is `category`: the line is measured and drawn at it from now.
     func setNoteSize(_ category: UIContentSizeCategory) {
-        note.font = .preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        noteFont = .preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
     }
 
     /// The line's frame in the list's content, when drawn.
@@ -141,8 +150,9 @@ final class ChatEdgeSpinners {
             state.view.color = .tertiaryLabel
             state.view.layer.zPosition = 1
         }
-        note.font = .preferredFont(forTextStyle: .footnote)
-        note.adjustsFontForContentSizeCategory = true
+        // Its type is set with its room (`noteHeight`), not by the label from its own traits.
+        note.font = noteFont
+        note.adjustsFontForContentSizeCategory = false
         note.textColor = .tertiaryLabel
         note.textAlignment = .center
         note.numberOfLines = 0
