@@ -194,8 +194,7 @@ BUSY_PIN_MAX_S = 30 * 60
 # LONG_DRAIN_JOBS outlasts that bound, so such a host is no free signer: it ranks after every host the build can
 # queue behind (a busy signer runner queues the job in GitHub, with no hook wait). The pick reads the open runs of
 # nightly.yml off nightly-next only when some signer Mac must drain, so the usual pick makes no extra call.
-# build-nightly-app runs in nightly-build-app.yml, so the jobs API names it "build-nightly-app / build-nightly-app".
-LONG_DRAIN_JOBS = ("build-nightly-app", "build-nightly-app / build-nightly-app", "build-sign-notarize-nightly")
+LONG_DRAIN_JOBS = ("build-nightly-app", "build-sign-notarize-nightly")
 MAX_DRAIN_RUNS = 4
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
