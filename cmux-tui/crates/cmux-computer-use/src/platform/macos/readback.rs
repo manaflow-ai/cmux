@@ -17,6 +17,7 @@
 //! read from no value); a guard test refuses the lossy readers in this file.
 
 use std::collections::VecDeque;
+use std::sync::Mutex;
 
 use super::ax::Ax;
 use super::sys::{AXError, CFRange};
@@ -993,8 +994,17 @@ impl Checks {
     }
 
     /// The check for `token`, left in place (read again later).
-    pub(super) fn get(&self, token: u64) -> Option<&Check> {
+    fn get(&self, token: u64) -> Option<&Check> {
         self.pending.iter().find(|(t, _)| *t == token).map(|(_, c)| c)
+    }
+
+    pub(super) fn peek_with(
+        checks: &Mutex<Self>,
+        token: u64,
+        read: impl FnOnce(&Check) -> Option<bool>,
+    ) -> Option<bool> {
+        let guard = checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        read(guard.get(token)?)
     }
 }
 
