@@ -951,6 +951,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if followsNewest, !ListFollow.follows(newestHeld: newerEdge == .end) {
             followsNewest = false
             heldHeight = 0
+            // The slide follows the newest row too: it stops here, where the list stopped following.
+            // Left running, its target (the end of the rows shown) jumped by the height of every row
+            // the window brought back below the reader, and its next frame carried the reader there
+            // (PagedList stress, STRESS-up-fast-huge on the fleet simulator: `follows=false
+            // spring=true trail=o+1424.3,@n+0.0`, the row being read moved 1327 pt). Rows held for
+            // it count as new, as when a finger takes over the slide.
+            if spring.isRunning {
+                spring.stop()
+                if heldArrivals > 0 {
+                    newest.arrived += heldArrivals
+                    heldArrivals = 0
+                }
+            }
         }
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
