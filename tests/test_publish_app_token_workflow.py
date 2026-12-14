@@ -10,12 +10,14 @@ that sends github.token, and the uploaders get GH_APP_TOKEN with GH_TOKEN as the
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
-import workflow_jobs
-from nightly_workflow_text import nightly_text
-from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_source, nightly_text  # noqa: E402
+from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,  # noqa: E402
                                release_environment_jobs, unresolved_environment_jobs)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,8 +30,6 @@ APP_JOBS = {
     "generate-nightly-deltas": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one": "write",
-    # Mints the read token before its download of the published variant (#54859).
-    "nightly-next-pkg": "read",
 }
 # The retry dispatch needs actions: write instead of a release upload token.
 # Its exact mint and handoff are guarded separately below.
@@ -39,6 +39,10 @@ RETRY_DISPATCH_JOBS = {"retry-nightly-next"}
 # classified: in APP_JOBS, RETRY_DISPATCH_JOBS, or here with why it has a separate path.
 # test_every_release_app_job_is_classified fails on a new one.
 APP_TOKEN_EXEMPT = {
+    "nightly-next-pkg": (
+        "signs the pre-warming .pkg; it takes the published variant by actions/download-artifact (RFD 0217), "
+        "which writes nothing to a release, and runs no gh call"
+    ),
     "build-sign-notarize-nightly": (
         "signs and notarizes; its only github.token use is download-run-artifact.py reading the prepared "
         "app artifact, which writes nothing to a release"
@@ -51,14 +55,7 @@ APP_TOKEN_EXEMPT = {
         "the acked twin of promote-nightly-next: same own App token, same APP_TOKEN hand-off"
     ),
     "sign-live-code-variant": (
-        "signs and notarizes the live code variant; it writes nothing to a release and sends no github.token"
-    ),
-    "upload-live-code-modules": (
-        "uploads the live code module outputs to R2 with the nightly-next R2 keys; "
-        "it writes nothing to a release and sends no github.token"
-    ),
-    "publish-live-code-variant": (
-        "uploads the notarized live code variant to R2 with the nightly-next R2 keys; "
+        "signs and notarizes the live code variant and uploads it to R2 with the nightly-next R2 keys; "
         "it writes nothing to a release and sends no github.token"
     ),
     "restore-historical-notes": (
@@ -74,10 +71,6 @@ APP_TOKEN_EXEMPT = {
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
     ),
-    "nightly-next-deltas-publish": (
-        "uploads the deltas nightly-next-deltas signed and gives the live feed item its deltas with the nightly-next "
-        "R2 keys; it writes nothing to a release and sends no github.token"
-    ),
     "nightly-next-variant-from-r2": (
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"
@@ -89,15 +82,6 @@ APP_TOKEN_EXEMPT = {
     "release-unadopted-nightly-next-source": (
         "releases that R2 reservation with the nightly-next R2 keys when the signer did not adopt it; "
         "it writes nothing to a release"
-    ),
-    "admit-manual-nightly-next-source": (
-        "the manual twin of admit-nightly-next-source (#77825): same reserve step under release-next with the "
-        "nightly-next R2 keys, for a manual publish that signs and publishes in separate jobs; it writes nothing "
-        "to a release"
-    ),
-    "release-manual-nightly-next-source": (
-        "releases the manual reservation with the nightly-next R2 keys after split publication "
-        "(nightly_next_signer_admission.py release); it writes nothing to a release"
     ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
@@ -133,7 +117,7 @@ BUDGET_INSTALL = re.compile(r"bash (\.publish-tooling/)?scripts/ci/gh_budget_wai
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = workflow_jobs.jobs(NIGHTLY)
+        cls.jobs = workflow_jobs.jobs(workflow_jobs.document(nightly_source()))  # build-nightly-app put back
 
     def test_every_release_app_job_is_classified(self) -> None:
         classified = release_app_jobs(self.jobs)
@@ -287,6 +271,12 @@ class WorkflowTests(unittest.TestCase):
                 if mirrors:
                     self.assertLess(tooling.index(mirrors[0]), tooling.index(checkouts[0]), name)
                     self.assertEqual(checkouts[0].get("if"), f"steps.{mirrors[0]['id']}.outputs.served != 'true'", name)
+            elif any(s.get("id") == "signer-scripts" for s in steps):
+                # A signer job with no checkout (RFD 0217) admits scripts its pool producer packed at
+                # the workflow commit, by the digest that producer reported.
+                admit = next(s for s in steps if s.get("id") == "signer-scripts")
+                self.assertIn("WANT_SHA256", admit.get("env", {}), name)
+                self.assertIn("git archive", admit["run"], name)
             else:  # the job's own checkout is the workflow commit
                 checkout = next(s for s in steps if "actions/checkout" in str(s.get("uses", "")))
                 self.assertIn(checkout.get("with", {}).get("ref", "${{ github.sha }}"), ("${{ github.sha }}",), name)
