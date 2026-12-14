@@ -1712,6 +1712,12 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
     func lost(promptId: String, nowMs: UInt64) 
     
     /**
+     * The mailbox tracker was cancelled locally. The mailbox item may still be applied, so the
+     * returned outcome is `MaybeSent`; this never sends a Mac queue removal.
+     */
+    func mailboxCancelled(promptId: String)  -> ChatPromptDone?
+    
+    /**
      * The prompts to post to the mailbox now, in tap order (none goes before an earlier one).
      * Call `to_mailbox` for each as its post starts.
      */
@@ -2080,6 +2086,19 @@ open func lost(promptId: String, nowMs: UInt64)  {try! rustCall() {
         FfiConverterUInt64.lower(nowMs),$0
     )
 }
+}
+    
+    /**
+     * The mailbox tracker was cancelled locally. The mailbox item may still be applied, so the
+     * returned outcome is `MaybeSent`; this never sends a Mac queue removal.
+     */
+open func mailboxCancelled(promptId: String) -> ChatPromptDone?  {
+    return try!  FfiConverterOptionTypeChatPromptDone.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_mailbox_cancelled(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(promptId),$0
+    )
+})
 }
     
     /**
@@ -8741,6 +8760,11 @@ public enum ChatCancelStep: Equatable, Hashable {
      */
     case removeOnMac(promptId: String
     )
+    /**
+     * It is in the Mac's server mailbox: stop following it locally; never call queue removal.
+     */
+    case cancelMailbox(promptId: String
+    )
 
 
 
@@ -8768,6 +8792,9 @@ public struct FfiConverterTypeChatCancelStep: FfiConverterRustBuffer {
         case 2: return .removeOnMac(promptId: try FfiConverterString.read(from: &buf)
         )
         
+        case 3: return .cancelMailbox(promptId: try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -8783,6 +8810,11 @@ public struct FfiConverterTypeChatCancelStep: FfiConverterRustBuffer {
         
         case let .removeOnMac(promptId):
             writeInt(&buf, Int32(2))
+            FfiConverterString.write(promptId, into: &buf)
+            
+        
+        case let .cancelMailbox(promptId):
+            writeInt(&buf, Int32(3))
             FfiConverterString.write(promptId, into: &buf)
             
         }
@@ -12980,6 +13012,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_lost() != 13962) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_mailbox_cancelled() != 51000) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_mailbox_due() != 40785) {
