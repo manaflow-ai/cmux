@@ -58,6 +58,10 @@ use roam::{Control, Session};
 mod lane_wait;
 #[path = "wireguard_paths.rs"]
 mod paths;
+#[path = "wireguard_repair.rs"]
+mod repair;
+pub(crate) use repair::repair_of;
+pub use repair::{RepairFeed, RepairNote};
 pub use roam::{network_changed, rehome, roam_timeline};
 #[doc(hidden)]
 pub use roam::{
@@ -2405,14 +2409,6 @@ impl Drop for Guard {
     }
 }
 
-/// The loss repair counters of the tunnel a link's `transport` holds ([`Guard`]), for the link's
-/// path report ([`crate::link_proof`]): `None` for another transport, or once the tunnel is gone.
-pub(crate) fn repair_of(transport: &(dyn std::any::Any + Send)) -> Option<crate::link_proof::RepairCounts> {
-    let net = transport.downcast_ref::<Guard>()?.session.net().ok()?;
-    let stats = net.ultra_stats();
-    Some(crate::link_proof::RepairCounts { turned_on: stats.auto_on, rebuilt: stats.recovered })
-}
-
 struct Tunnel {
     session: Arc<Session>,
     path: watch::Receiver<LinkPath>,
@@ -2524,7 +2520,7 @@ fn start_tunnel(
     };
     let peer = underlay.peer.subscribe();
     let route = underlay.route_kinds.subscribe();
-    let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
+    let net = repair::log(WgNet::start_with_underlay(config, underlay)).map_err(transport_error)?;
     if stream_ranks_on() {
         // Not fatal: without ranks the streams share a slow path evenly, as before.
         for (port, rank) in STREAM_RANKS {

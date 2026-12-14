@@ -190,8 +190,10 @@ test("the page shows each harness's state on this Mac", async () => {
     DeepSeek: "notInstalled",
     OpenClaw: "notInstalled",
     Kiro: "notInstalled",
+    "Muse Code": "notInstalled",
     // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
-    "GitHub Copilot": "notInstalled",
+    "GitHub Copilot CLI": "notInstalled",
+    "GitHub Copilot (OpenCode)": "notInstalled",
     OpenRouter: "notInstalled",
   });
 });
@@ -210,6 +212,7 @@ test("Sign In runs the CLI's login in a terminal tab in the chat's folder", asyn
         cwd: "/Users/you/src/cmux",
         run: true,
         keep: true,
+        beside: true,
       },
     },
   ]);
@@ -397,6 +400,15 @@ test("Pi installs its CLI and adapter from the Harnesses page", async () => {
   await act(async () => row(container, "Pi")!.querySelector<HTMLButtonElement>("button")!.click());
   expect(calls.find((call) => call.method === "shell.run")?.params.command).toBe(INSTALL_COMMANDS.pi);
   expect(calls.some((call) => call.method === "tab.open")).toBe(false);
+});
+
+test("Vercel AI Gateway opens Models settings instead of installing a CLI", async () => {
+  const calls: Call[] = [];
+  const container = await renderPage(calls, []);
+  const button = row(container, "Vercel AI Gateway")?.querySelector<HTMLButtonElement>("button");
+  if (!button) return;
+  await act(async () => button.click());
+  expect(calls.some((call) => call.method === "shell.run")).toBe(false);
 });
 
 test("Install runs the install command in place, shows its progress, then checks the harness again", async () => {

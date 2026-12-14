@@ -285,7 +285,7 @@ fn agy_options() -> Vec<serde_json::Value> {
 fn antigravity_thinking_level_is_the_effort_option() {
     assert_eq!(effort_option_id(&agy_options()).as_deref(), Some("thinking_level"));
     assert_eq!(
-        option_efforts(&agy_options()),
+        option_efforts(&agy_options(), None),
         Some(("gemini-pro-agent".to_owned(), vec!["low".to_owned(), "high".to_owned()]))
     );
 }
