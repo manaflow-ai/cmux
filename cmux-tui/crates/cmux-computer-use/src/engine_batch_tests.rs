@@ -665,6 +665,42 @@ fn a_wait_on_a_clipped_value_says_it_is_clipped() {
     assert!(message.contains("read cut short"), "{message}");
 }
 
+/// The display ellipsis in a clipped value is not part of the document.
+#[test]
+fn clipped_value_waits_verify_only_observed_text() {
+    let mut tree = doc(false, "", "Save");
+    let clipped = format!("{}…", "x".repeat(2000));
+    tree.children[0].value = clipped.clone();
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_equals": clipped, "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "x…", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition, {"action": "press_key", "keys": "Return"}]));
+        assert_eq!(step(&out, 0)["code"], "wait_timeout", "{}", out.body);
+        assert_eq!(step(&out, 1)["status"], "not_run", "{}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+    let out = batch(
+        &e,
+        json!([{"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "xxx", "timeout_ms": 0}]),
+    );
+    assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+
+    // An actual ellipsis in a short, complete value remains meaningful.
+    let mut tree = doc(false, "", "Save");
+    tree.children[0].value = "Loading…".into();
+    *d.tree.lock().unwrap() = Some(tree);
+    for condition in [
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_equals": "Loading…", "timeout_ms": 0}),
+        json!({"action": "wait_for", "target": {"role": "text_area"}, "value_contains": "…", "timeout_ms": 0}),
+    ] {
+        let out = batch(&e, json!([condition]));
+        assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
+    }
+}
+
 /// A met value condition shows the value short, not a whole document.
 #[test]
 fn a_met_value_is_shown_short() {
