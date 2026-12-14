@@ -3,8 +3,7 @@ import AppKit
 extension ActionRegistry {
     // MARK: - Shortcuts
 
-    /// The shortcut `id` responds to: user override, else the bound action's
-    /// shortcut, else the catalog default. Nil when a chord replaces it.
+    /// The shortcut `id` responds to: user override, bound action, or catalog default; nil when replaced by a chord.
     public func effectiveShortcut(for id: ActionID) -> Shortcut? {
         let id = canonicalID(for: id)
         if chordOverrides[id] != nil { return nil }
@@ -12,23 +11,12 @@ extension ActionRegistry {
         return action(for: id)?.shortcut ?? descriptor(for: id)?.defaultShortcut
     }
 
-    /// Keycaps to render for `id`, or nil when it has no shortcut. Handles
-    /// labels (vim sequences), chords (`⌃B` then `C`) and numbered families
-    /// (`⌘1…9`).
+    /// Keycaps to render for `id` (labels, chords, digit families), or nil when unbound.
     public func shortcutKeycaps(for id: ActionID) -> [String]? { // perf-hot: 1us palette-key (each catalog action, each open)
-        let id = canonicalID(for: id)
-        // Kept in the shortcut index, which every binding change drops (overrides, chords, alternates, layers,
-        // disabled features, bind, unbind, seed): a read is a lookup until the next change.
-        // The Space key's word is localized live: read in the current language's bundle (this read also keeps an
-        // observation scope following the language, as the uncached read did).
-        let language = Bundle.localizedModule.bundlePath
-        if shortcutIndex?.keycapsBundle == language, let kept = shortcutIndex?.keycaps[id] { return kept }
+        let id = canonicalID(for: id), language = ObjectIdentifier(Bundle.localizedModule)
+        if shortcutIndex?.keycapsBundleID == language, let kept = shortcutIndex?.keycaps[id] { return kept }
         let caps = readKeycaps(id)
-        if shortcutIndex == nil { _ = currentShortcutIndex() }
-        if shortcutIndex?.keycapsBundle != language {
-            shortcutIndex?.keycaps = [:]
-            shortcutIndex?.keycapsBundle = language
-        }
+        prepareShortcutLanguageCache(language)
         shortcutIndex?.keycaps[id] = .some(caps)
         keycapsBuilds &+= 1
         return caps
@@ -43,25 +31,36 @@ extension ActionRegistry {
             return label.split(separator: " ").map(String.init)
         }
         guard let shortcut = effectiveShortcut(for: id) else { return nil }
-        if isDigitFamily(id, shortcut) {
-            return shortcut.modifierGlyphs + ["1…9"]
-        }
+        if isDigitFamily(id, shortcut) { return shortcut.modifierGlyphs + ["1…9"] }
         return shortcut.keycaps
     }
 
-    /// A numbered family (`⌘1…9`) keyed by its `1`, also when cmux.json
-    /// moves it (`cmd+opt+1`, or `["ctrl+b", "1"]`).
+    /// A numbered family (`⌘1…9`) keyed by its `1`, including custom overrides.
     func isDigitFamily(_ id: ActionID, _ shortcut: Shortcut) -> Bool {
         descriptor(for: id)?.shortcutFamily == .digits && shortcut.key == "1"
     }
 
     /// Compact text for `id`'s shortcut (`⇧⌘P`), or nil.
     public func shortcutDisplay(for id: ActionID) -> String? {
-        let id = canonicalID(for: id)
+        let id = canonicalID(for: id), language = ObjectIdentifier(Bundle.localizedModule)
+        _ = (shortcutOverrides.isEmpty, chordOverrides.isEmpty, alternateShortcuts.isEmpty, descriptors.isEmpty)
+        if shortcutIndex?.keycapsBundleID == language, let kept = shortcutIndex?.displays[id] { return kept }
+        let text = readShortcutDisplay(id)
+        prepareShortcutLanguageCache(language)
+        shortcutIndex?.displays[id] = .some(text)
+        return text
+    }
+
+    private func readShortcutDisplay(_ id: ActionID) -> String? {
         if let chord = chordOverrides[id] ?? LeaderLayer(registry: self).shownDefaultChord(for: id) { return shortcutDisplay(chord, for: id) }
         guard let caps = shortcutKeycaps(for: id) else { return nil }
         let isSequence = shortcutOverrides[id] == nil && descriptor(for: id)?.shortcutLabel != nil
         return caps.joined(separator: isSequence ? " " : "")
+    }
+
+    private func prepareShortcutLanguageCache(_ language: ObjectIdentifier) {
+        if shortcutIndex == nil { _ = currentShortcutIndex() }
+        if shortcutIndex?.keycapsBundleID != language { shortcutIndex?.keycaps = [:]; shortcutIndex?.displays = [:]; shortcutIndex?.keycapsBundleID = language }
     }
 
     /// The keys of `id`'s shortcut in the order they are pressed: one entry (`⇧⌘P`), or two for a
@@ -75,8 +74,7 @@ extension ActionRegistry {
         return shortcutDisplay(for: id).map { [$0] }
     }
 
-    /// How `shortcut` reads as `id`'s shortcut: `⌥⌘1…9` for a numbered
-    /// family.
+    /// How `shortcut` reads as `id`'s shortcut (`⌥⌘1…9` for a digit family).
     public func shortcutDisplay(_ shortcut: Shortcut, for id: ActionID) -> String {
         guard isDigitFamily(canonicalID(for: id), shortcut) else { return shortcut.displayString }
         return (shortcut.modifierGlyphs + ["1…9"]).joined()
