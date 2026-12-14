@@ -111,6 +111,26 @@ public final class RemoteLayerHelper {
 
     /// Runs the helper until cmux ends it (a launched helper) or forever (a listening one). Never returns.
     public func run() -> Never {
+        guard start() else {
+            FileHandle.standardError.write(Data("\(name): start me from cmux (CMUX_REMOTE_LAYER_FD), or pass --listen PATH\n".utf8))
+            exit(64)
+        }
+        NSApplication.shared.run()
+        exit(0)
+    }
+
+    /// Starts the helper in an app that runs its own event loop (an app that is also cmux's helper, such as another
+    /// cmux): ``run()`` without the loop. It listens at `listen` when given, else connects as ``run()`` does: to cmux
+    /// by `CMUX_REMOTE_LAYER_FD`, or it listens at `CMUX_REMOTE_LAYER_LISTEN` or `--listen PATH`. False, and nothing
+    /// started, when there is neither. Call once, on the main thread.
+    @discardableResult
+    public func start(listen listenPath: String? = nil) -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        let arguments = CommandLine.arguments
+        let fd = listenPath == nil ? environment["CMUX_REMOTE_LAYER_FD"].flatMap { Int32($0) } : nil
+        let path = listenPath ?? environment["CMUX_REMOTE_LAYER_LISTEN"]
+            ?? arguments.firstIndex(of: "--listen").flatMap({ arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
+        guard fd != nil || path != nil else { return false }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         // Entering and leaving a tracking loop updates the text state, so cmux sends keys raw while a menu is open.
@@ -128,19 +148,12 @@ public final class RemoteLayerHelper {
             guard let self, self.channel != nil else { return }
             self.send(.frame)
         }
-        let environment = ProcessInfo.processInfo.environment
-        let arguments = CommandLine.arguments
-        if let fdText = environment["CMUX_REMOTE_LAYER_FD"], let fd = Int32(fdText) {
+        if let fd {
             connect(fd: fd, exitWhenClosed: true)
-        } else if let path = environment["CMUX_REMOTE_LAYER_LISTEN"]
-            ?? arguments.firstIndex(of: "--listen").flatMap({ arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }) {
+        } else if let path {
             listen(at: path)
-        } else {
-            FileHandle.standardError.write(Data("\(name): start me from cmux (CMUX_REMOTE_LAYER_FD), or pass --listen PATH\n".utf8))
-            exit(64)
         }
-        app.run()
-        exit(0)
+        return true
     }
 
     /// Sets the tab's title.

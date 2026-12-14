@@ -25,6 +25,8 @@ public final class RemoteLayerPanes {
     public let prompt = RemoteLayerApprovalPrompt()
     /// cmux's own helpers (a DEV build's sample), part of cmux and never added.
     nonisolated let ownCode: Set<String>
+    /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``).
+    public let embedded = RemoteLayerEmbeddedApp()
     /// Each tab's helper icon, read off the main thread once its helper is known (one image per tab: the strip
     /// compares icons by identity).
     private(set) var icons: [String: TabImage] = [:]

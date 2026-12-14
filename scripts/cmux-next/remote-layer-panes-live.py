@@ -285,11 +285,13 @@ def case(run, name):
         run.record(name, ok, f"{len(run.nodes())} mirrored nodes; VoiceOver press reached the helper")
     elif name == "click":
         press = run.press_button()
-        # The sample counts presses in its log and its tab title: one more than before this click.
+        # The sample counts presses in its log: one more than before this click. The tab's title stays as it was: a
+        # press never renames the tab (the strip rolls a tab's title on each change; the sample renamed it per press).
         count = run.log_text().count("button: pressed (") + 1
+        title = run.state().get("title")
         run.input("click", **run.center(press))
-        ok = run.logged(f"button: pressed ({count})") and wait(lambda: str(run.state().get("title")).endswith(f"· {count}"), 5)
-        run.record(name, bool(ok), f"tab title {run.state().get('title')!r}")
+        ok = run.logged(f"button: pressed ({count})") and run.state().get("title") == title
+        run.record(name, bool(ok), f"tab title {run.state().get('title')!r}, as before the click")
     elif name == "checkbox":
         box = run.node(role="AXCheckBox")
         run.input("click", **run.center(box))

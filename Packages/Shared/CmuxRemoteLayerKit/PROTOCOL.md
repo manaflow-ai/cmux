@@ -430,11 +430,19 @@ Hooks and calls:
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
+| `start(listen:)` | `run()` without the event loop, for an app that runs its own: it connects as `run()` does, or listens at the path given. False when there is nothing to reach. |
 
 `RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
 application. The helper runs as an accessory app and is never really active, so `RemoteLayerApplication` reports
 cmux's activation instead: AppKit then draws selections and controls active, blinks carets, and delivers a first
 click without `acceptsFirstMouse`, as in one of cmux's own windows. Don't create another `NSApplication` first.
+
+An app that already has its own `NSApplication` keeps it (its views then draw as in an inactive app) and calls
+`start(listen:)` instead of `run()`. cmux itself is one: started with `--remote-layer-listen PATH`, a cmux moves its
+main window's content into a helper listening at `PATH` and leaves the screen, and another cmux shows it with
+`cmux helper open --socket PATH`. That cmux runs cmux's own code, so it needs no adding; give it its own state,
+settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`). cmux never launches
+itself as a helper: launched, it would start as a whole second cmux.
 
 ## Writing a helper in another language
 
@@ -464,7 +472,7 @@ copy.
 `cmux-remote-layer-sample` puts every kind of forwarded input on a control and lists each event in a log, so a
 screenshot shows what arrived. It has a text field (input methods work), a button, a checkbox, a slider, a pop-up
 menu, a gesture canvas, a drop zone, a hover zone, a scrolling text view, and the event log. It sets the tab title
-from the text field.
+from the text field when you press Return in it, and at no other time: cmux rolls a tab's title each time it changes.
 
 It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
 the other controls:

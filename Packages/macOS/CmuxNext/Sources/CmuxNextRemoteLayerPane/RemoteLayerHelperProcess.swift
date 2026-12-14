@@ -93,6 +93,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         case notSigned(RemoteLayerSignatureProblem)
         /// The person has not added this helper (PROTOCOL.md, "Which helpers cmux shows").
         case notAdded(RemoteLayerHelperSigner)
+        /// This cmux itself: another cmux is a helper only by its socket (``RemoteLayerEmbeddedApp``).
+        case thisApp(String)
 
         public var description: String {
             switch self {
@@ -104,6 +106,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             case .disclaimUnavailable: "could not start the helper apart from cmux's privacy permissions"
             case .notSigned(let problem): problem.description
             case .notAdded(let signer): "\(signer.path) is not a helper you added to cmux"
+            case .thisApp(let path): "\(path) is this cmux: start another cmux with \(RemoteLayerEmbeddedApp.listenArgument) PATH, then open it by --socket"
             }
         }
     }
@@ -165,6 +168,8 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
 
     private func launch(path: String, arguments: [String]) throws -> RemoteLayerHelperHandle {
         guard let executable = Self.executable(for: path) else { throw Failure.notExecutable(path) }
+        // A launched cmux would start as a whole second cmux beside this one, never as its helper.
+        guard executable != Bundle.main.executablePath else { throw Failure.thisApp(path) }
         try admit(file: path)
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
@@ -234,7 +239,10 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         var preview: RemoteLayerHelperSigner?
         if let approvals {
             do {
-                preview = try Self.admit(Self.listenerCode(fd), approvals: approvals)
+                let code = Self.listenerCode(fd)
+                // cmux's own code, such as another cmux as this one's helper (``RemoteLayerEmbeddedApp``), needs no adding.
+                if case .success(let read) = code, ownCode.contains(read.signer.path) { return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: nil) }
+                preview = try Self.admit(code, approvals: approvals)
             } catch {
                 Darwin.close(fd)
                 throw error

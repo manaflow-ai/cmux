@@ -9,9 +9,7 @@ extension InternalPageID {
     nonisolated static let remoteLayer = InternalPageID(rawValue: "remote-layer")
 }
 
-extension RemoteLayerPaneView: InternalPageFocusing {
-    var focusTarget: NSView { self }
-}
+extension RemoteLayerPaneView: InternalPageFocusing { var focusTarget: NSView { self } }
 
 /// Any-content page tabs, the App's side (where tabs open and retitle); the panes are ``RemoteLayerPanes``.
 final class RemoteLayerPageService: InternalPageProvider {
@@ -24,10 +22,11 @@ final class RemoteLayerPageService: InternalPageProvider {
     init(services: AppServices) {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
-                                 ownCode: [RemoteLayerPanes.sample(in: Bundle.main.bundleURL).path])
+                                 ownCode: RemoteLayerPanes.ownCode(in: .main))
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
+        panes.embedded.startIfAsked(whenShown: { services.launchReveal.whenReady(.tabs, orAfter: .seconds(10), $0) }) { [weak services] in services?.windows.controllers.first?.window }
     }
 
     var page: InternalPageID { .remoteLayer }

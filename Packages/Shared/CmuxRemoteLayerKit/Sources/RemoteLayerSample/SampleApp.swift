@@ -45,6 +45,8 @@ enum SampleMain {
 
 @MainActor
 final class SampleView: NSView, NSTextFieldDelegate {
+    /// The tab's title: the text field's, when the person presses Return in it (empty: the helper's name). Never on a
+    /// press of another control: the tab strip rolls a tab's title each time it changes.
     var onTitle: ((String) -> Void)?
     /// The log changed (a new line), so cmux's copy of the helper's accessibility tree shows it.
     var onContent: (() -> Void)?
@@ -76,6 +78,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
         subtitle.textColor = .secondaryLabelColor
         field.placeholderString = "Type here (IME works)"
         field.delegate = self
+        field.target = self
+        field.action = #selector(named)
         field.setAccessibilityLabel("Sample text field")
         button.bezelStyle = .push
         button.target = self
@@ -233,7 +237,11 @@ final class SampleView: NSView, NSTextFieldDelegate {
         presses += 1
         button.title = "Pressed \(presses)"
         log("button: pressed (\(presses))")
-        onTitle?("Sample Helper · \(presses)")
+    }
+
+    @objc private func named() {
+        log("title: \(field.stringValue)")
+        onTitle?(field.stringValue)
     }
 
     @objc private func toggled() { log("checkbox: \(checkbox.state == .on ? "on" : "off")") }
