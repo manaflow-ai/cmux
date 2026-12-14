@@ -1,3 +1,5 @@
+use base64::Engine as _;
+
 use super::*;
 
 fn frame(w: u32, h: u32, scale: f64) -> RawFrame {
@@ -139,18 +141,24 @@ fn profile_frame_stages() {
             let start = Instant::now();
             let b64 = black_box(base64::engine::general_purpose::STANDARD.encode(&png));
             timings[5][run] = start.elapsed().as_secs_f64() * 1000.0;
-            drop((pixels, png, b64, raw));
+            drop(pixels);
+            drop((png, b64, raw));
 
             let input = source.clone();
             let start = Instant::now();
-            let unchanged = black_box(process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap());
+            let unchanged = black_box(
+                process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap(),
+            );
             timings[6][run] = start.elapsed().as_secs_f64() * 1000.0;
             assert!(unchanged.unchanged && unchanged.png_base64.is_none());
         }
         let names = ["clone", "redact", "resize", "hash", "png", "base64", "unchanged_pipeline"];
         for (name, samples) in names.into_iter().zip(&mut timings) {
             samples.sort_by(f64::total_cmp);
-            eprintln!("frame_stage {width}x{height} {name} median_ms={:.4} max_ms={:.4}", samples[3], samples[6]);
+            eprintln!(
+                "frame_stage {width}x{height} {name} median_ms={:.4} max_ms={:.4}",
+                samples[3], samples[6]
+            );
         }
     }
 }
