@@ -5,9 +5,8 @@ import CmuxNextDesign
 import CmuxNextSidebar
 import Testing
 
-/// The compact workspace list is discoverable in the sidebar view menu as a checkable,
-/// toggle in every build (Leo 2026-10-21: "They're just toggles in the app store area"); it writes
-/// `sidebar.workspacesAsTabs`. Density choices remain available through their cards.
+/// Compact Workspace List is a checkable sidebar background action in every build.
+/// It writes `sidebar.workspacesAsTabs`. Density choices are available through their cards.
 @MainActor
 @Suite(.serialized)
 struct SidebarCompactListMenuTests {
