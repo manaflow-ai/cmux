@@ -20,12 +20,7 @@ import { userMessage } from "../../shared/userMessage";
 import { useSettingsState, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
-import {
-  SETTINGS_SENTENCES,
-  type HarnessesRun,
-  type ModelsState,
-  type ProviderAccount,
-} from "../ops";
+import { SETTINGS_SENTENCES, type HarnessesRun, type ModelsState, type ProviderAccount } from "../ops";
 import { MAC_GOOGLE_SIGN_IN_HARNESS, providerById } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
@@ -384,7 +379,8 @@ export function ModelProviderStack({
           />
         ) : (
           stack.methods.length > 0 && (
-            <button
+            <Button
+              bare
               ref={addTrigger}
               type="button"
               className="models-stack-add-link"
@@ -405,7 +401,7 @@ export function ModelProviderStack({
             >
               <Icon name="plus" />
               <span>Add another {stack.name} account</span>
-            </button>
+            </Button>
           )
         )}
       </div>
@@ -1011,7 +1007,8 @@ export function InlineAddAccountDrawer({
       {stack.methods.length > 1 && (
         <div className="models-method-grid" role="group" aria-label="Sign-in method">
           {stack.methods.map((method) => (
-            <button
+            <Button
+              bare
               key={method.id}
               type="button"
               className="models-method-card"
@@ -1027,7 +1024,7 @@ export function InlineAddAccountDrawer({
                 <span>{method.label}</span>
               </span>
               <span className="models-method-card-desc">{method.desc}</span>
-            </button>
+            </Button>
           ))}
         </div>
       )}

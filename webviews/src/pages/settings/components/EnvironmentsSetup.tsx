@@ -929,7 +929,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         )}
         {listing.kind === "listed" && addMode === null && !normalizedQuery && (
           <>
-            <button
+            <Button
+              bare
               ref={addPickerTriggerRef}
               type="button"
               className="row project-setup-list-row project-setup-list-action"
@@ -944,7 +945,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               <span className="project-setup-list-main">
                 <span className="project-setup-list-name">Add project…</span>
               </span>
-            </button>
+            </Button>
             <Popover
               open={addPickerOpen}
               onOpenChange={(open) => {
@@ -972,7 +973,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                   />
                 </div>
                 <div className="project-setup-picker-actions">
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="project-setup-picker-item"
                     data-value="pick-folder"
@@ -983,8 +985,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <Icon name="plus" className="project-setup-menu-icon" />
                     </span>
                     <span className="project-setup-menu-name">Add folder…</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    bare
                     type="button"
                     className="project-setup-picker-item"
                     data-value="connect-github-app"
@@ -1007,11 +1010,12 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       {gitHubConnected ? "Add GitHub repositories…" : "Connect GitHub repositories…"}
                     </span>
                     {canConnectGitHub && <Icon name="arrow.up.right" className="project-setup-picker-ext" />}
-                  </button>
+                  </Button>
                 </div>
                 <div className="project-setup-picker-list">
                   {pickerShowNoFolder && defaultEnv && (
-                    <button
+                    <Button
+                      bare
                       type="button"
                       className="project-setup-picker-item"
                       data-value="add-no-folder"
@@ -1024,11 +1028,12 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <SettingsProjectIcon fallback="folder" variant="menu" />
                       <span className="project-setup-menu-name">No folder</span>
                       <span className="project-setup-menu-detail">{t("settingsPage.cloudEnvironments.default")}</span>
-                    </button>
+                    </Button>
                   )}
                   {/* visible-only-ok: capped scrollable picker list (<= 40 items) */}
                   {pickerEnvRows.slice(0, 20).map(({ env, project }) => (
-                    <button
+                    <Button
+                      bare
                       key={env.id}
                       type="button"
                       className="project-setup-picker-item"
@@ -1049,13 +1054,14 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <span className="project-setup-menu-detail project-setup-mono">
                         {env.repo ?? project?.repo?.github ?? (project ? parentFolderPath(project.path) : "")}
                       </span>
-                    </button>
+                    </Button>
                   ))}
                   {/* visible-only-ok: capped scrollable picker list (<= 40 connected GitHub repos) */}
                   {pickerGitHubRepos.slice(0, 40).map((repo) => {
                     const leaf = repo.fullName.split("/").at(-1) ?? repo.fullName;
                     return (
-                      <button
+                      <Button
+                        bare
                         key={repo.fullName}
                         type="button"
                         className="project-setup-picker-item"
@@ -1074,12 +1080,13 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                           </span>
                         )}
                         <span className="project-setup-menu-detail project-setup-mono">{repo.fullName}</span>
-                      </button>
+                      </Button>
                     );
                   })}
                   {/* visible-only-ok: capped scrollable picker list (<= 40 local projects) */}
                   {pickerProjects.slice(0, 40).map((project) => (
-                    <button
+                    <Button
+                      bare
                       key={project.path}
                       type="button"
                       className="project-setup-picker-item"
@@ -1100,10 +1107,11 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <span className="project-setup-menu-detail project-setup-mono">
                         {project.repo?.github ?? parentFolderPath(project.path)}
                       </span>
-                    </button>
+                    </Button>
                   ))}
                   {pickerCanCreateTyped && (
-                    <button
+                    <Button
+                      bare
                       type="button"
                       className="project-setup-picker-item"
                       data-value="add-typed"
@@ -1120,7 +1128,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <span className="project-setup-menu-name">
                         {t("settingsPage.cloudEnvironments.create")} “{pickerQuery.trim()}”
                       </span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -1128,7 +1136,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           </>
         )}
         {listing.kind === "listed" && showNoFolder && defaultEnv && (
-          <button
+          <Button
+            bare
             key={defaultEnv.id}
             type="button"
             className="row project-setup-list-row"
@@ -1149,7 +1158,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               <span className="project-setup-list-meta">{compactEnvironmentMeta(defaultEnv)}</span>
             )}
             <Icon name="chevron.forward" className="project-setup-list-chevron" />
-          </button>
+          </Button>
         )}
         {addMode !== null && (
           <form
@@ -1216,7 +1225,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             const linkedRepo = env.repo ?? project?.repo?.github ?? null;
             const detail = linkedRepo ?? (project ? parentFolderPath(project.path) : null);
             return (
-              <button
+              <Button
+                bare
                 key={env.id}
                 type="button"
                 className="row project-setup-list-row"
@@ -1238,7 +1248,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 </span>
                 {meta && <span className="project-setup-list-meta">{meta}</span>}
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />
-              </button>
+              </Button>
             );
           })}
         {listing.kind === "listed" &&
@@ -1246,7 +1256,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             const linkedRepo = env.repo ?? project?.repo?.github ?? null;
             const detail = linkedRepo ?? (project ? parentFolderPath(project.path) : null);
             return (
-              <button
+              <Button
+                bare
                 key={env.id}
                 type="button"
                 className="row project-setup-list-row"
@@ -1268,14 +1279,15 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 </span>
                 <span className="project-setup-list-meta">Set up</span>
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />
-              </button>
+              </Button>
             );
           })}
         {listing.kind === "listed" &&
           filteredSearchGitHubRepos.map((repo) => {
             const leaf = repo.fullName.split("/").at(-1) ?? repo.fullName;
             return (
-              <button
+              <Button
+                bare
                 key={repo.fullName}
                 type="button"
                 className="row project-setup-list-row"
@@ -1293,12 +1305,13 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 </span>
                 <span className="project-setup-list-meta">Set up</span>
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />
-              </button>
+              </Button>
             );
           })}
         {listing.kind === "listed" &&
           filteredUnconfiguredProjects.map((project) => (
-            <button
+            <Button
+              bare
               key={project.path}
               type="button"
               className="row project-setup-list-row"
@@ -1323,10 +1336,11 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               </span>
               <span className="project-setup-list-meta">Set up</span>
               <Icon name="chevron.forward" className="project-setup-list-chevron" />
-            </button>
+            </Button>
           ))}
         {canQuickCreate && (
-          <button
+          <Button
+            bare
             type="button"
             className="row project-setup-list-row"
             data-environments="quick-create"
@@ -1346,7 +1360,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               </span>
             </span>
             <Icon name="chevron.forward" className="project-setup-list-chevron" />
-          </button>
+          </Button>
         )}
       </div>
     </section>
@@ -1824,7 +1838,8 @@ function ProjectSecretsCard({
             </div>
           </>
         )}
-        <button
+        <Button
+          bare
           type="button"
           className="project-setup-kv-footer-add env-add"
           data-secret-rows={rows.length}
@@ -1832,7 +1847,7 @@ function ProjectSecretsCard({
         >
           <Icon name="plus" className="project-setup-kv-footer-icon" />
           <span>{t(L.envAdd)}</span>
-        </button>
+        </Button>
         {routes && rows.length > 0 && (
           <div className="project-setup-secret-routes">
             {/* visible-only-ok: one Cloud environment's secret delivery routes (small bounded table) */}
@@ -1909,7 +1924,8 @@ function ProjectSecretRouteRow({
           onBlur={() => setEditingHosts(false)}
           onChange={(event) => onChange({ hosts: event.target.value })}
         />
-        <button
+        <Button
+          bare
           type="button"
           className="project-setup-secret-header-toggle"
           aria-expanded={headerOpen}
@@ -1923,7 +1939,7 @@ function ProjectSecretRouteRow({
           <span className="project-setup-mono project-setup-secret-header-preview">
             {header.name}: {header.format}
           </span>
-        </button>
+        </Button>
       </div>
       {headerOpen && (
         <div className="project-setup-secret-header-fields">
@@ -2176,7 +2192,8 @@ function DirectoryEnvironmentValues({
                       <span>{dir || "/"}</span>
                     </button>
                     {!isRoot && (
-                      <button
+                      <Button
+                        bare
                         type="button"
                         className="project-setup-dir-close"
                         aria-label={`${t(L.envRemove)} ${dir}`}
@@ -2184,7 +2201,7 @@ function DirectoryEnvironmentValues({
                         onClick={() => removeDirectory(dir)}
                       >
                         <Icon name="xmark" />
-                      </button>
+                      </Button>
                     )}
                   </>
                 )}
@@ -2221,7 +2238,8 @@ function DirectoryEnvironmentValues({
               onChange={(event) => setDirInput(event.target.value)}
             />
           ) : (
-            <button
+            <Button
+              bare
               type="button"
               className="project-setup-dir-add"
               aria-label={t(L.envAdd)}
@@ -2230,7 +2248,7 @@ function DirectoryEnvironmentValues({
             >
               <Icon name="plus" />
               <span>{directories.length === 1 ? "Add folder" : t(L.envAdd)}</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -2346,9 +2364,9 @@ function DirectoryEnvironmentValues({
                 {looksSecret && (
                   <small className="project-setup-kv-secret-tip">
                     {t(L.envLooksSecret)}{" "}
-                    <button type="button" className="project-setup-inline-link" onClick={() => moveToSecrets(row)}>
+                    <Button bare type="button" className="project-setup-inline-link" onClick={() => moveToSecrets(row)}>
                       {t(L.envMoveToSecrets)}
-                    </button>
+                    </Button>
                   </small>
                 )}
               </div>

@@ -292,24 +292,24 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <div>
             <p className="ad-kicker">Other ways</p>
             <div className="ad-list">
-              <button type="button" className="ad-row" onClick={() => void navigate("enterCode")}>
+              <Button bare type="button" className="ad-row" onClick={() => void navigate("enterCode")}>
                 <span>Enter a pairing code</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
-              </button>
-              <button type="button" className="ad-row" onClick={() => void navigate("installNewDevice")}>
+              </Button>
+              <Button bare type="button" className="ad-row" onClick={() => void navigate("installNewDevice")}>
                 <span>Install on a new device</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
-              </button>
-              <button type="button" className="ad-row" onClick={() => void navigate("network")}>
+              </Button>
+              <Button bare type="button" className="ad-row" onClick={() => void navigate("network")}>
                 <span>Connect over SSH</span>
                 <span className="ad-row__meta">
                   <Icon name="nav.forward" size={12} />
                 </span>
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -381,7 +381,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <div className="ad-card__head">
                 <span className="ad-card__label">Run in terminal on the other machine</span>
                 <div className="ad-seg" role="group" aria-label="Command mode">
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="ad-seg__btn"
                     aria-pressed={!installMode}
@@ -391,8 +392,9 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                     }}
                   >
                     Has cmux
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    bare
                     type="button"
                     className="ad-seg__btn"
                     aria-pressed={installMode}
@@ -402,7 +404,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                     }}
                   >
                     Install
-                  </button>
+                  </Button>
                 </div>
               </div>
 
@@ -418,7 +420,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             </div>
 
             <div className="ad-list">
-              <button
+              <Button
+                bare
                 type="button"
                 className="ad-row"
                 aria-expanded={showQr}
@@ -432,7 +435,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   <span className="ad-mono">{invite.code}</span>
                   <Icon name={showQr ? "nav.down" : "nav.forward"} size={12} />
                 </span>
-              </button>
+              </Button>
             </div>
 
             {showQr && (
@@ -738,7 +741,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <div className="ad-body">
           <div className="ad-seg ad-seg--full" role="group" aria-label="Platform">
             {PLATFORM_OPTIONS.map((option) => (
-              <button
+              <Button
+                bare
                 key={option.id}
                 type="button"
                 className="ad-seg__btn"
@@ -749,7 +753,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                 }}
               >
                 {option.label}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -824,7 +828,8 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               </div>
             ) : (
               snap.hosts.map((host) => (
-                <button
+                <Button
+                  bare
                   key={host.id}
                   type="button"
                   className="ad-row"
@@ -844,7 +849,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   <span className="ad-row__meta">
                     <Icon name="nav.forward" size={12} />
                   </span>
-                </button>
+                </Button>
               ))
             )}
           </div>

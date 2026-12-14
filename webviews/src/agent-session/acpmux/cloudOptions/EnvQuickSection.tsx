@@ -606,7 +606,8 @@ export function EnvQuickSection({
                             <span className="cloud-options-envq-dir-tab-label">{dir || "/"}</span>
                           </button>
                           {!isRoot && !readOnly && (
-                            <button
+                            <Button
+                              bare
                               type="button"
                               className="cloud-options-envq-dir-close"
                               aria-label={t("cloudOptions.envQuick.remove", { name: dir })}
@@ -614,7 +615,7 @@ export function EnvQuickSection({
                               onClick={() => dirRemove(dir)}
                             >
                               <Icon name="action.close" size={12} />
-                            </button>
+                            </Button>
                           )}
                         </>
                       )}
@@ -663,7 +664,8 @@ export function EnvQuickSection({
                     onChange={(event) => setDirInput(event.target.value)}
                   />
                 ) : (
-                  <button
+                  <Button
+                    bare
                     type="button"
                     className="cloud-options-envq-dir-add"
                     aria-label={t("cloudOptions.envQuick.addDirectory")}
@@ -673,7 +675,7 @@ export function EnvQuickSection({
                   >
                     <Icon name="action.add" size={12} />
                     {directories.length === 1 && <span>{t("cloudOptions.envQuick.addDirectory")}</span>}
-                  </button>
+                  </Button>
                 ))}
             </div>
 
