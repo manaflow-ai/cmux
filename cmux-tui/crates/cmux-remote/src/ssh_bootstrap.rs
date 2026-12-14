@@ -337,17 +337,29 @@ impl SshBootstrapper {
         source: &Path,
         remote: &Platform,
     ) -> Result<Option<crate::ssh_artifacts::Payload>, BootstrapError> {
-        crate::ssh_artifacts::payload(
-            source,
-            &self.config.build_identity,
-            &remote.os,
-            &remote.arch,
-            &crate::ssh_artifacts::PayloadSource {
-                base_url: &self.config.payload_base_url,
-                cache: self.config.payload_cache.as_deref(),
-                proxy_pac: self.config.payload_proxy_pac.as_deref(),
-            },
-        )
+        let source = source.to_path_buf();
+        let remote = remote.clone();
+        let build_identity = self.config.build_identity.clone();
+        let base_url = self.config.payload_base_url.clone();
+        let cache = self.config.payload_cache.clone();
+        let proxy_pac = self.config.payload_proxy_pac.clone();
+        // A bundled executable can be tens of megabytes. Its synchronous
+        // checksum read must not occupy an async executor worker.
+        tokio::task::spawn_blocking(move || {
+            crate::ssh_artifacts::payload(
+                &source,
+                &build_identity,
+                &remote.os,
+                &remote.arch,
+                &crate::ssh_artifacts::PayloadSource {
+                    base_url: &base_url,
+                    cache: cache.as_deref(),
+                    proxy_pac: proxy_pac.as_deref(),
+                },
+            )
+        })
+        .await
+        .map_err(|error| BootstrapError::Io(std::io::Error::other(error.to_string())))?
     }
 
     async fn install_local_binary(&self) -> Result<BootstrapOutcome, BootstrapError> {
