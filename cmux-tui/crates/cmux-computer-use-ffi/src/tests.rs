@@ -141,7 +141,7 @@ fn display_level_look_clears_and_omits_previous_window_id() {
 
     let events: Mutex<Vec<Value>> = Mutex::new(Vec::new());
     let host = Host::new(CmuxCuHost {
-        struct_size: std::mem::size_of::<CmuxCuHost>() as u32,
+        struct_size: size_of::<CmuxCuHost>() as u32,
         context: (&raw const events) as *mut c_void,
         capture: None,
         release_frame: None,
@@ -158,7 +158,7 @@ fn display_level_look_clears_and_omits_previous_window_id() {
     host.show(CursorEvent::Move {
         session: "s1".into(),
         label: "Codex".into(),
-        at: cmux_computer_use::desktop::Point { x: 10.0, y: 20.0 },
+        at: Point { x: 10.0, y: 20.0 },
     });
     host.show(CursorEvent::Look {
         session: "s1".into(),

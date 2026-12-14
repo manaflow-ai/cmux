@@ -709,6 +709,40 @@ def test_pinned_manifest_digest_matches_the_collector() -> None:
     assert digest == collector.PINNED_MANIFEST_SHA256, digest
 
 
+def test_license_walk_preserves_inventory() -> None:
+    spec = importlib.util.spec_from_file_location("ghostty_collector_walk", COLLECTOR)
+    assert spec is not None and spec.loader is not None
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+
+    with tempfile.TemporaryDirectory(prefix="cmux-ghostty-license-walk-") as raw:
+        work = Path(raw)
+        root = work / "source"
+        for directory in ("nested", ".git", "nested/.git", "LICENSE.directory"):
+            (root / directory).mkdir(parents=True, exist_ok=True)
+        for name in ("LICENSE", "nested/notice.txt", "nested/AUTHORS", ".git/LICENSE",
+                     "nested/.git/COPYING", "nested/file.c", "LICENSE.directory/LICENCE"):
+            (root / name).write_text("fixture")
+        (root / "COPYING.large").write_bytes(b"x" * (collector.MAX_LICENSE_BYTES + 1))
+        expected = ["LICENSE", "LICENSE.directory/LICENCE", "nested/AUTHORS", "nested/notice.txt"]
+        if sys.platform != "win32":
+            (root / "NOTICE").symlink_to(root / "LICENSE")
+            (root / "LICENSE.broken").symlink_to(root / "missing")
+            (root / "LICENSE.link").symlink_to(root / "nested", target_is_directory=True)
+            expected.append("NOTICE")
+        original = sorted(
+            (p for p in root.rglob("*") if collector.LICENSE_NAME.match(p.name)
+             and ".git" not in p.parts and p.is_file()
+             and p.stat().st_size <= collector.MAX_LICENSE_BYTES),
+            key=lambda p: p.relative_to(root).as_posix(),
+        )
+        found = collector.license_files(root)
+        assert found == original
+        assert [p.relative_to(root).as_posix() for p in found] == sorted(expected)
+        assert collector.license_files(root / ".git") == []
+        assert collector.license_files(root / "missing") == []
+
+
 def test_collector_requires_a_release_source_offer() -> None:
     with tempfile.TemporaryDirectory(prefix="cmux-ghostty-path-budget-") as raw:
         work = Path(raw)
@@ -725,6 +759,7 @@ def test_collector_requires_a_release_source_offer() -> None:
 
 def main() -> int:
     test_pinned_manifest_digest_matches_the_collector()
+    test_license_walk_preserves_inventory()
     test_collector_requires_a_release_source_offer()
     test_bounded_round_trip()
     test_zig_package_index()

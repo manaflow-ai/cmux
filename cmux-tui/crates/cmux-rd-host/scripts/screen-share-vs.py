@@ -649,6 +649,35 @@ def pane_brief(row):
     return {k: (v[:200] if isinstance(v, str) else v) for k, v in row.items() if k in PANE_BRIEF_FIELDS}
 
 
+def nsrect(text):
+    """(x, y, width, height) of an NSStringFromRect string ("{{410, 93}, {1100, 720}}"), or None."""
+    nums = re.findall(r"-?\d+(?:\.\d+)?", text) if isinstance(text, str) else []
+    return tuple(float(n) for n in nums) if len(nums) == 4 else None
+
+
+def ends(text, limit):
+    """TEXT cut to about LIMIT chars keeping both ends: an error's head says what failed and its
+    tail the detail, so a cut that kept only the tail dropped what the failure was."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    head = max(limit // 2, 1)
+    return f"{text[:head]} ...[{len(text) - limit} chars cut]... {text[-(limit - head):]}"
+
+
+LISTED_IDS_SHOWN = 12  # ids a share_blocker message names of the viewer's list (an account can list thousands)
+
+
+def viewer_list_state(row):
+    """Whether hub row ROW's device list is the hub's latest answer, from the fields the app reports
+    (devices_listed, devices_list_error, push_count; absent in older builds): '' when none is there."""
+    row = row if isinstance(row, dict) else {}
+    parts = [f"{k}={json.dumps(row[k])[:200]}" for k in ("devices_listed", "devices_list_error", "push_count",
+                                                          "status", "connection", "last_error")
+             if k in row]
+    return " ".join(parts)
+
+
 def share_blocker(host_row, viewer_row, device):
     """Why the app viewer cannot view hub device DEVICE yet, or None once it can. The host app's
     hub row HOST_ROW must not say sharing is off (a row without `sharing` is not read), and the
@@ -663,8 +692,12 @@ def share_blocker(host_row, viewer_row, device):
     devices = (viewer_row if isinstance(viewer_row, dict) else {}).get("devices") or []
     row = next((d for d in devices if isinstance(d, dict) and d.get("id") == device), None)
     if row is None:
-        listed = sorted(str(d.get("id")) for d in devices if isinstance(d, dict))
-        return f"the viewer's hub does not list the host device {device} (it lists {listed})"
+        rows = [d for d in devices if isinstance(d, dict)]
+        online = sorted(str(d.get("id")) for d in rows if d.get("online"))
+        shown = online[:LISTED_IDS_SHOWN]
+        more = f" and {len(online) - len(shown)} more" if len(online) > len(shown) else ""
+        return (f"the viewer's hub does not list the host device {device} (it lists {len(rows)} devices, "
+                f"{len(online)} online: {shown}{more})")
     if not row.get("online"):
         return f"the viewer's hub lists the host device {device} offline"
     if not row.get("shared"):
@@ -2482,7 +2515,7 @@ def cmd_rfb_bench(args):
             report.update({"marker_changes": changes, "marker_fps": changes / secs, "seconds": secs})
     except RfbStalled as e:
         # The stream is out of step: keep what was measured, read nothing more.
-        report["stalled"] = str(e)[-200:]
+        report["stalled"] = ends(str(e), 200)
         if args.mode == "key":
             report.update({"key_to_frame_ms": g2g, "lost": lost + 1})
     client.close()
@@ -2952,6 +2985,8 @@ def readline(proc, deadline):
 
 class Orchestrator:
     HUB_WAIT = 120  # s for the app viewer's device hub to run with this device registered
+    HUB_REFRESH_S = 10  # s between the viewer list re-reads wait_viewable asks for
+    WINDOW_FIT = 0.9  # a viewer window under this share of the main display's width is zoomed
 
     def __init__(self, args):
         self.a = args
@@ -3213,7 +3248,7 @@ class Orchestrator:
             out = self.viewer.run(f"{self.py} {self.me} localnet-probe --to {shlex.quote(self.a.host_ip)}", timeout=30)
             rec["viewer"] = json.loads(out.strip().splitlines()[-1])
         except Exception as e:  # noqa: BLE001 - an older peer or a broken probe: unknown, not denied
-            rec["viewer"] = {"localnet": "unknown", "error": repr(e)[-200:]}
+            rec["viewer"] = {"localnet": "unknown", "error": ends(repr(e), 200)}
         try:
             if self.synthetic:
                 out = self.host.run(f"{self.py} {self.me} localnet-probe --to {shlex.quote(viewer_ip)}", timeout=30)
@@ -3221,7 +3256,7 @@ class Orchestrator:
             else:
                 rec["host"] = self.rig({"cmd": "localnet", "to": viewer_ip}).get("localnet") or {}
         except Exception as e:  # noqa: BLE001
-            rec["host"] = {"localnet": "unknown", "error": repr(e)[-200:]}
+            rec["host"] = {"localnet": "unknown", "error": ends(repr(e), 200)}
         self.log({"localnet": rec})
         denied = [side for side in ("viewer", "host") if rec[side].get("localnet") == "denied"]
         if denied:
@@ -3671,7 +3706,7 @@ class Orchestrator:
         try:
             geo = motion_geometry(self.host.run(f"cat {self.root}/state/marker.log", timeout=30))
         except Exception as e:  # noqa: BLE001 - quality is null, the run goes on
-            self.quality_null = f"could not read the marker's log: {repr(e)[-200:]}"
+            self.quality_null = f"could not read the marker's log: {ends(repr(e), 200)}"
             return None
         if not geo:
             self.quality_null = ("the marker on the shared Mac predates motion-geometry "
@@ -3685,7 +3720,7 @@ class Orchestrator:
         try:
             return json.loads(self.viewer.run(cmd, timeout=120).strip().splitlines()[-1])
         except Exception as e:  # noqa: BLE001
-            return {"frame_null": f"frame-score failed: {repr(e)[-200:]}"}
+            return {"frame_null": f"frame-score failed: {ends(repr(e), 200)}"}
 
     def app(self, remote, app, action, *extra, timeout=None):
         """`screen-share-vs.py app ACTION` on REMOTE for the app bundle APP: its JSON reply."""
@@ -3739,18 +3774,29 @@ class Orchestrator:
     def wait_viewable(self, device, rec):
         """Waits up to HUB_WAIT for the host app to share and the viewer's hub to list DEVICE
         online and shared (share_blocker), so the connect asks for a Mac the viewer knows as the
-        person's own. Raises naming what was still missing."""
-        why = [None]
+        person's own. A viewer whose list lacks DEVICE reads it again (`debug.device_hub refresh`,
+        DEV builds; a Release app has no such call and re-reads on its own after a failed read)
+        every HUB_REFRESH_S. Raises naming what was still missing and the viewer list's own state."""
+        why, last = [None], [{}]
+        refreshed = [time.monotonic()]
 
         def viewable():
             host = self.host_hub() if self.a.app_host_app else {}
             rec["host_sharing"] = {k: host.get(k) for k in ("sharing", "sharing_state", "served_by_cmux_remote")
                                    if k in host}
-            why[0] = share_blocker(host, self.viewer_hub(), device)
+            viewer = last[0] = self.viewer_hub()
+            why[0] = share_blocker(host, viewer, device)
+            if why[0] and "does not list" in why[0] and time.monotonic() - refreshed[0] >= self.HUB_REFRESH_S:
+                refreshed[0] = time.monotonic()
+                rec["viewer_refreshes"] = rec.get("viewer_refreshes", 0) + 1
+                if not getattr(self, "app_release", False):
+                    self.app_rpc(self.viewer, self.a.app_viewer, "debug.device_hub", {"action": "refresh"})
             return why[0] is None
 
         if not self.until(self.HUB_WAIT, viewable, 2):
-            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}")
+            lst = viewer_list_state(last[0])
+            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}"
+                               + (f" (the viewer's list: {lst})" if lst else ""))
 
     def open_app_pane(self, rec):
         """Launch the app viewer, open a full-control Mac Screen pane to the host through the
@@ -3783,6 +3829,60 @@ class Orchestrator:
         device, rec["host_device_via"] = self.host_device()
         rec["host_device"] = device
         self.wait_viewable(device, rec)
+        tab, row = self.connect_pane(device, rec)
+        if self.fit_window(tab, row, rec):
+            # The stream size is fixed at the connect from the pane's width: a pane that grew
+            # keeps its first stream (1280x720 from a 1100 pt window). A second connect asks
+            # again from the wide pane; its open replaces the first session, whose tab is closed.
+            first = tab
+            rec["window_fit"]["first"] = {"tab": first, "connect": rec.pop("connect", None),
+                                          "tab_focus": rec.pop("tab_focus", None)}
+            tab, row = self.connect_pane(device, rec)
+            rec["window_fit"]["stream_after"] = row.get("frame")
+            rec["window_fit"]["close_first"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                "action": "closeTab", "origin": "cli", "target": {"kind": "tab", "id": first}})
+        if row.get("session_scope") != "full":
+            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
+        if row.get("window_on_primary_display") is False:
+            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
+        rec["tab"] = tab
+        return row
+
+    def fit_window(self, tab, row, rec):
+        """Fills the main display with the viewer's window when it is narrower than WINDOW_FIT of
+        it: the app's zoomWindow (the window's standard frame, the screen's visible frame). A
+        launched app's window opens 1100x720 (its test frame env needs CMUX_NEXT_NO_ACTIVATE),
+        and a pane under 1280 px asks for a 1280x720 stream, so the host's marker shows at a
+        fraction of its size and marker-locate misses it. True when the window grew. Records
+        rec["window_fit"]: both frames, the stream size and the zoom."""
+        win, screen = nsrect(row.get("window_frame_points")), nsrect(row.get("primary_screen_frame_points"))
+        fit = rec["window_fit"] = {"window_before": row.get("window_frame_points"),
+                                   "screen": row.get("primary_screen_frame_points"),
+                                   "stream_before": row.get("frame")}
+        if not win or not screen:
+            fit["null"] = "the pane row has no window or screen frame (an app before its window fields)"
+            return False
+        if win[2] >= self.WINDOW_FIT * screen[2]:
+            fit["zoomed"] = False
+            return False
+        a = self.a
+        fit["zoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {"action": "zoomWindow", "origin": "cli"})
+        last = [row]
+
+        def grown():
+            got = (self.pane_rows(tab) or [{}])[0]
+            last[0] = got
+            frame = nsrect(got.get("window_frame_points"))
+            return got if frame and frame[2] >= self.WINDOW_FIT * screen[2] else None
+
+        fit["zoomed"] = bool(self.until(15, grown, 1))
+        fit["window_after"] = last[0].get("window_frame_points")
+        return fit["zoomed"]
+
+    def connect_pane(self, device, rec):
+        """One connect to DEVICE and the wait for its tab's first frame in a window: (tab, row).
+        Raises naming what the pane lacked."""
+        a = self.a
 
         def tabs():
             return {t["tab"] for t in self.pane_rows()}
@@ -3846,12 +3946,7 @@ class Orchestrator:
             raise RuntimeError("the app's Mac Screen pane showed no frame of the host in "
                                f"{a.timeout:g} s (approve it on the host{hint}); the pane: "
                                f"{json.dumps(rec['pane'], sort_keys=True)}")
-        if row.get("session_scope") != "full":
-            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
-        if row.get("window_on_primary_display") is False:
-            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
-        rec["tab"] = tab
-        return row
+        return tab, row
 
     def viewer_hub(self):
         """The viewer app's device hub: `debug.device_hub state` (DEV), or a Release app's
@@ -3911,7 +4006,7 @@ class Orchestrator:
             try:
                 out["host_hub"] = self.host_hub()
             except Exception as e:  # noqa: BLE001
-                out["host_hub"] = {"null": repr(e)[-200:]}
+                out["host_hub"] = {"null": ends(repr(e), 200)}
         for side, remote, app in (("viewer", self.viewer, a.app_viewer), ("host", self.host, host_app)):
             if not app:
                 out[f"{side}_log"] = {"null": "no --app-host-app: no app on the host to read"}
@@ -3919,7 +4014,7 @@ class Orchestrator:
             try:
                 out[f"{side}_log"] = self.app(remote, app, "logs", "--since", f"{since:.0f}", timeout=150)
             except Exception as e:  # noqa: BLE001
-                out[f"{side}_log"] = {"null": repr(e)[-200:]}
+                out[f"{side}_log"] = {"null": ends(repr(e), 200)}
         return out
 
     def close_app_pane(self, rec):
@@ -3933,8 +4028,12 @@ class Orchestrator:
                 # Only the app this run launched; a reused one keeps running.
                 rec["quit"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
                                            {"id": "quitEndSessions"}, timeout=60)
+            elif (rec.get("window_fit") or {}).get("zoomed"):
+                # A reused app gets its window's own size back: a second zoom restores it.
+                rec["window_fit"]["unzoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
+                                                           {"action": "zoomWindow", "origin": "cli"})
         except Exception as e:  # noqa: BLE001
-            rec["close_error"] = repr(e)[-300:]
+            rec["close_error"] = ends(repr(e), 300)
 
     def run_presented(self):
         """Key press to the presented frame through a visible viewer pane on the viewing Mac
@@ -4012,16 +4111,16 @@ class Orchestrator:
                                    {"null": led.get("error") or "the app logged no stage ledger"})
                 rec["app_ledger_lines"] = led.get("lines")
         except Exception as e:  # noqa: BLE001
-            rec.update({"ok": False, "error": repr(e)[-400:]})
+            rec.update({"ok": False, "error": ends(repr(e), 800)})
             if app_mode:
                 rec["evidence"] = self.app_failure_evidence(started)
             if self.presented_source is None:
-                self.presented_source = {"null": f"{rec.get('source', 'presented-flags')}: {repr(e)[-200:]}"}
+                self.presented_source = {"null": f"{rec.get('source', 'presented-flags')}: {ends(repr(e), 800)}"}
         finally:
             try:
                 self.rig({"cmd": "stop"})  # the marker this leg started
             except Exception as e:  # noqa: BLE001
-                rec["stop_error"] = repr(e)[-200:]
+                rec["stop_error"] = ends(repr(e), 200)
             if app_mode:
                 self.close_app_pane(rec)
         self.log(rec)
@@ -4094,7 +4193,7 @@ class Orchestrator:
                         "close", "--pid", win["pid"], *(["--launched"] if win.get("launched") else []),
                         "--state", f"{self.root}/state")})
                 except Exception as e:  # noqa: BLE001
-                    self.log({"stack": "apple", "close_error": repr(e)[-200:]})
+                    self.log({"stack": "apple", "close_error": ends(repr(e), 200)})
 
     def observe(self, stack, pid, window, origin, cell, at):
         """cmux-rd observe on the viewing Mac against one visible viewer window: key press posted
@@ -4115,12 +4214,12 @@ class Orchestrator:
             rec.update({k: rep.get(k) for k in ("p50_ms", "p95_ms", "n", "method", "error")
                         if rep.get(k) is not None})
         except Exception as e:  # noqa: BLE001
-            rec.update({"ok": False, "error": repr(e)[-400:]})
+            rec.update({"ok": False, "error": ends(repr(e), 800)})
         finally:
             try:
                 self.rig({"cmd": "stop"})  # the marker this leg started
             except Exception as e:  # noqa: BLE001
-                rec["stop_error"] = repr(e)[-200:]
+                rec["stop_error"] = ends(repr(e), 200)
         self.log(rec)
         return rec["presented_ms"] if rec.get("ok") else None
 
@@ -4150,7 +4249,7 @@ class Orchestrator:
                     rec.update(rep)
                     rec["ok"] = "error" not in rep
                 except Exception as e:  # noqa: BLE001
-                    rec.update({"ok": False, "error": repr(e)[-400:]})
+                    rec.update({"ok": False, "error": ends(repr(e), 800)})
                 if n < 1:
                     rec["warmup"] = True
                 self.log(rec)
@@ -4206,12 +4305,12 @@ class Orchestrator:
             holds = self.shape_run("holds")
             rec["holds"] = [json.loads(x) for x in holds.splitlines() if x.startswith("{")]
         except Exception as e:  # noqa: BLE001 - the holds log is evidence; the clear still runs
-            rec["holds_error"] = repr(e)[-200:]
+            rec["holds_error"] = ends(repr(e), 200)
         try:
             self.shape_run("clear")
             self.shaped = False
         except Exception as e:  # noqa: BLE001
-            rec["clear_error"] = repr(e)[-400:] + " (the watchdog clears it after --shape-max-s)"
+            rec["clear_error"] = ends(repr(e), 800) + " (the watchdog clears it after --shape-max-s)"
         self.log(rec)
 
     def shape_run(self, verb):
@@ -4257,7 +4356,7 @@ class Orchestrator:
             self.log({"clock_end": clock1,
                       "drift_ms": (clock1["offset_ns"] - clock0["offset_ns"]) / 1e6})
         except Exception as e:  # noqa: BLE001 - the drift check never costs the table
-            self.log({"clock_end_error": repr(e)[-400:]})
+            self.log({"clock_end_error": ends(repr(e), 800)})
         self.table(results, clock0, rows)
         return self.budget(stacks, rows, clock0)
 
@@ -4381,7 +4480,7 @@ def cmd_run(args):
             # and its cause instead of only missing its table (a wifi-away leg whose `sudo -n` asked for a password).
             if getattr(args, "out", None):
                 with open(args.out, "a") as out:
-                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": repr(e)[-400:]}) + "\n")
+                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": ends(repr(e), 800)}) + "\n")
     budgets = [b for b in budgets if b]
     if budgets:  # every leg failed: no table, so the failure below is the last line
         print()

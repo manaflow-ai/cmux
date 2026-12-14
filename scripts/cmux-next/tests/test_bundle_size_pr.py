@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -10,6 +11,12 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+# tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): git's auto maintenance
+# off in the temp repos, so a detached `git maintenance run --auto` never writes into a .git being removed.
+_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(git_fixture_env)
+GIT_ENV = git_fixture_env.fixture_env()
 TOOL = ROOT / "scripts/cmux-next/bundle-size-pr.py"
 REAL_BUDGET = ROOT / "scripts/cmux-next/bundle-size-budget.json"
 
@@ -22,7 +29,8 @@ RULES = {
 
 
 def sh(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True,
+                          env=GIT_ENV).stdout.strip()
 
 
 def lock(*packages: tuple[str, str, list[str], bool]) -> str:
@@ -50,7 +58,7 @@ def make_repo(tmp: Path) -> tuple[Path, str]:
     (repo / "rs/Cargo.toml").write_text(APP_TOML)
     (repo / "rs/Cargo.lock").write_text(BASE_LOCK)
     (repo / "budget.json").write_text(json.dumps({"schema": 1, "variants": {}, "pull_request": RULES}))
-    sh(repo.parent, "init", "-q", "-b", "main", str(repo))
+    git_fixture_env.init_repo(repo, "-b", "main", env=GIT_ENV)
     sh(repo, "config", "user.email", "t@example.com")
     sh(repo, "config", "user.name", "t")
     sh(repo, "add", "-A")
