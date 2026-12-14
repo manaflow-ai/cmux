@@ -82,17 +82,23 @@ test("the machine row's choices alone keep Remote Control's row", () => {
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: the row says where the chat runs and moves nothing, for now.
-test("the machine row is no dropdown: no place choices, no chip menu, no Runs On, no gate line", () => {
+// https://github.com/manaflow-ai/cmux/issues/76198: no Cloud move and no place choices on the row. Moves between the
+// person's own Macs are its menu (Leo, 2026-12-13: "toss the thing in session info"), as the page builds them.
+test("the machine row offers only the page's Mac moves: no place choices, no Runs On, no gate line", () => {
   const all = rows({
     cloud: cloud({ blocked: { why: "no-plan" } }),
-    machineMenu: [{ id: "move", label: "Move to Cloud", run: () => undefined }],
+    machineMenu: [
+      { id: "device:here", label: "Studio Mac", checked: true, disabled: true, run: () => undefined },
+      { id: "device:huge-blue", label: "huge-blue · Connected", run: () => undefined },
+    ],
   });
   const machine = all.find((row) => row.id === "machine");
-  expect(machine?.menu).toBeUndefined();
-  expect(machine?.menuLabel).toBeUndefined();
+  expect(machine?.menu?.map((item) => item.label)).toEqual(["Studio Mac", "huge-blue · Connected"]);
+  expect(machine?.menu?.[0]).toMatchObject({ disabled: true, symbol: "checkmark" });
   expect(all.some((row) => row.id === "runsOn")).toBe(false);
   expect(all.some((row) => row.id === "place-gate")).toBe(false);
+  const plain = rows({ cloud: cloud({ blocked: { why: "no-plan" } }) }).find((row) => row.id === "machine");
+  expect(plain?.menu ?? []).toEqual([]);
 });
 
 test("the machine row names the machine and says This Mac or Cloud at its end", () => {
