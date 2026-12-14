@@ -1,6 +1,6 @@
 {
   "workflow": "nightly.yml",
-  "job": "sign-live-code-variant",
+  "job": "nightly-next-deltas-prebuild",
   "step": "Select the SDK of the selected Xcode",
   "plumbing": true
 }

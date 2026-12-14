@@ -731,6 +731,25 @@ class NightlyGateTest(unittest.TestCase):
         self.assertIn("new_red_only.sh", run)
         self.assertIn("scripts/ci/new_red_only.sh", t.steps["persisted-formats"].inputs)
 
+    def test_view_rows_unit_gate_routes_its_crate_and_build_inputs(self) -> None:
+        table = ci_steps.load()
+        name = "cmux-view-rows-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo test --locked -p cmux-view-rows --lib", step.run)
+        for path in ("cmux-tui/crates/cmux-view-rows/src/lib.rs",
+                     "cmux-tui/crates/cmux-view-rows/tests/nested/case.rs",
+                     "cmux-tui/crates/cmux-view-rows/Cargo.toml",
+                     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     ".cargo/config.toml", "ci/steps.d/cmux-view-rows-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
     def test_a_landing_head_runs_only_the_nightly_steps_it_routes(self) -> None:
         start, why, (jobs, only) = self.landing(["cmux-tui/Cargo.lock", "web/app/page.tsx"])
         self.assertIn("pr-pipeline.yml", start)
@@ -744,7 +763,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -877,7 +896,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)

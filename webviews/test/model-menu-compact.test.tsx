@@ -120,7 +120,7 @@ async function mount(
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { ChatAccountsContext, readChatAccounts } = await import("../src/agent-session/acpmux/chatAccounts");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   const acpmux: Snapshot["catalog"] = [
@@ -484,7 +484,7 @@ test("with no routes, Account offers only the CLI login until a family is known"
 });
 
 test("the rail lists Starred, then each harness; a harness's tab lists its models in place", async () => {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const claude = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "claude")!;
   const starred = claude.models.find((model) => /haiku/i.test(model.id))!.id;
   dom.window.localStorage.setItem("cmux.model-picker.favorites", JSON.stringify([starred]));
