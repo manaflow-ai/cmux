@@ -836,6 +836,56 @@ fn the_batch_state_compares_with_the_agents_last_screenshot() {
     assert!(out.png_base64.is_some());
 }
 
+/// Every batch step still observes its pixels, but the agent receives at
+/// most the final image. None of the internal frames needs a PNG.
+#[test]
+fn batch_encodes_only_the_image_it_returns() {
+    for mode in ["openai", "anthropic", "adaptive"] {
+        for observe in [true, false] {
+            let mut d = FakeDesktop::standard();
+            d.scale = 1.0;
+            *d.tree.lock().unwrap() = Some(doc(false, "", "Save"));
+            *d.signals.lock().unwrap() = Some(Signals::default());
+            let d = Arc::new(d);
+            let e = rig(d.clone());
+            let first = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+            assert!(first.png_base64.is_some());
+            *d.repaint_from.lock().unwrap() = Some((2, 9));
+            let before = crate::frame::png_encodes();
+            let out = e.call(
+                &ctx(),
+                "batch",
+                &json!({
+                    "window_id": "1", "settle": mode, "observe": observe,
+                    "actions": [
+                        {"action": "press_key", "keys": "Return"},
+                        {"action": "press_key", "keys": "Return"}
+                    ]
+                }),
+            );
+            assert!(!out.is_error, "{mode}, observe={observe}: {}", out.body);
+            assert_eq!(out.body["completed"], 2, "{}", out.body);
+            assert!(
+                step(&out, 0)["changes"].as_str().unwrap().contains("its pixels changed"),
+                "{}",
+                out.body
+            );
+            assert!(
+                step(&out, 1)["changes"].as_str().unwrap().contains("its pixels stayed the same"),
+                "{}",
+                out.body
+            );
+            assert_eq!(*d.captures.lock().unwrap(), if observe { 4 } else { 3 });
+            assert_eq!(out.png_base64.is_some(), observe);
+            assert_eq!(crate::frame::png_encodes() - before, usize::from(observe));
+            // Internal captures never replace the agent's visible baseline.
+            let next = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+            assert_eq!(next.body["unchanged"], observe);
+            assert_eq!(next.png_base64.is_some(), !observe);
+        }
+    }
+}
+
 /// Another session's call context: its looks are not this session's.
 fn other_ctx() -> CallContext {
     CallContext { session: "s2".into(), ..ctx() }
