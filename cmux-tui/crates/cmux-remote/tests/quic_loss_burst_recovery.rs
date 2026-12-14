@@ -240,6 +240,7 @@ fn pct(sorted: &[Duration], q: f64) -> Duration {
 /// Completed samples and failure diagnostics overlap when a transfer stalls.
 #[derive(Default)]
 struct LossyResults {
+    attempted: usize,
     totals: Vec<Duration>,
     recoveries: Vec<Duration>,
     failures: Vec<String>,
@@ -247,7 +248,7 @@ struct LossyResults {
 
 impl LossyResults {
     fn attempts(&self) -> usize {
-        self.totals.len() + self.failures.len()
+        self.attempted
     }
 
     fn record(
@@ -256,6 +257,7 @@ impl LossyResults {
         result: Result<(Duration, Duration), String>,
         stall_bound: Duration,
     ) {
+        self.attempted += 1;
         match result {
             Ok((total, rec)) => {
                 if rec > stall_bound {
@@ -273,9 +275,8 @@ impl LossyResults {
 
 /// Percentiles of sorted samples, if any.
 fn sample_stats(sorted: &[Duration]) -> Option<(Duration, Duration, Duration)> {
-    let p50 = pct(sorted, 0.5);
-    let p99 = pct(sorted, 0.99);
-    sorted.last().copied().map(|max| (p50, p99, max))
+    let max = *sorted.last()?;
+    Some((pct(sorted, 0.5), pct(sorted, 0.99), max))
 }
 
 #[test]
