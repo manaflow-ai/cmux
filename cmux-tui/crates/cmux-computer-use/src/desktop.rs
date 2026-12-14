@@ -466,10 +466,36 @@ pub(crate) fn window_id_delta<'a>(
     before: &'a [String],
     after: &'a [String],
 ) -> (Vec<&'a str>, Vec<&'a str>) {
-    let missing = |ids: &'a [String], other: &[String]| {
-        ids.iter().filter(|id| !other.contains(id)).map(String::as_str).collect()
-    };
-    (missing(after, before), missing(before, after))
+    // Most actions leave the window list unchanged. In that case no sets,
+    // sorting or membership searches are needed.
+    if before == after {
+        return (Vec::new(), Vec::new());
+    }
+    if before.is_sorted() && after.is_sorted() {
+        return (missing_sorted(after, before), missing_sorted(before, after));
+    }
+    // Other desktop implementations may return IDs in arbitrary order.
+    // Preserve their original output ordering and duplicate semantics.
+    (missing_unordered(after, before), missing_unordered(before, after))
+}
+
+fn missing_sorted<'a>(ids: &'a [String], other: &[String]) -> Vec<&'a str> {
+    let mut candidates = other.iter().map(String::as_str).peekable();
+    let mut missing = Vec::new();
+    for id in ids.iter().map(String::as_str) {
+        while candidates.peek().is_some_and(|candidate| *candidate < id) {
+            candidates.next();
+        }
+        if candidates.peek().is_none_or(|candidate| *candidate != id) {
+            missing.push(id);
+        }
+    }
+    missing
+}
+
+fn missing_unordered<'a>(ids: &'a [String], other: &[String]) -> Vec<&'a str> {
+    let other: std::collections::HashSet<&str> = other.iter().map(String::as_str).collect();
+    ids.iter().map(String::as_str).filter(|id| !other.contains(*id)).collect()
 }
 
 impl World {
