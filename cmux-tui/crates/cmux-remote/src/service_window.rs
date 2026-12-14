@@ -6,10 +6,18 @@
 //! replays twice changes nothing. A peer that sends past its window broke the contract: its
 //! stream is reset.
 //!
+//! The window is the only bound on what a resumable tunnel stream holds on the receiving side:
+//! its bytes never take the session's shared receive budget, so a reader that stops (a browser
+//! tab that stops reading a forwarded event stream) stalls only its own stream and never resets
+//! or holds a terminal, a control stream or a chat. The bytes the window admitted wait in one
+//! buffer per stream ([`StreamWindow::arrive`]), not as one queued chunk per frame, so a peer
+//! that sends many small frames holds no more than the window's bytes either.
+//!
 //! [`FrameFlags::WINDOW`]: cmux_remote_protocol::FrameFlags::WINDOW
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use bytes::{Bytes, BytesMut};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 
@@ -29,15 +37,49 @@ struct Counts {
     granted: u64,
 }
 
+/// Bytes the window admitted that the stream's reader has not taken yet.
+#[derive(Default)]
+struct Arrived {
+    bytes: BytesMut,
+    /// A notice for these bytes waits in the reader's queue (or is being read).
+    noticed: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct StreamWindow {
     counts: Mutex<Counts>,
     credit: Notify,
+    arrived: Mutex<Arrived>,
 }
 
 impl StreamWindow {
     fn counts(&self) -> MutexGuard<'_, Counts> {
         self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn arrived(&self) -> MutexGuard<'_, Arrived> {
+        self.arrived.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps the bytes of a data frame that [`Self::admit`] took. `true` when the reader needs a
+    /// notice for them: none waits for it yet. At most the window's bytes wait here.
+    pub(crate) fn arrive(&self, payload: &[u8]) -> bool {
+        let mut arrived = self.arrived();
+        arrived.bytes.extend_from_slice(payload);
+        !std::mem::replace(&mut arrived.noticed, true)
+    }
+
+    /// Every byte that arrived since the last take, in order; the reader took its notice.
+    pub(crate) fn take_arrived(&self) -> Bytes {
+        let mut arrived = self.arrived();
+        arrived.noticed = false;
+        std::mem::take(&mut arrived.bytes).freeze()
+    }
+
+    /// The stream failed: what it held is dropped with it.
+    pub(crate) fn discard_arrived(&self) {
+        let mut arrived = self.arrived();
+        arrived.bytes = BytesMut::new();
     }
 
     /// A future that completes on the next grant; create it before [`Self::try_send`] so a

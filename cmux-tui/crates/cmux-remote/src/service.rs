@@ -21,10 +21,15 @@ const REPLAY_FRAMES_PER_LANE: usize = 4_096;
 // budget on every lane, including generation-scoped Tunnel, preserving the
 // protocol's bounded aggregate replay window while allowing delayed frames.
 const TOMBSTONES_PER_LANE: usize = REPLAY_FRAMES_PER_LANE;
+// The shared receive budget of the Interactive, Control and Bulk lanes. Tunnel-lane frames never
+// take it: a stream of one forwarded connection must not reset or hold a terminal.
 const MAX_BUFFERED_STREAM_BYTES: usize = 32 * 1024 * 1024;
 const MAX_BUFFERED_NON_INTERACTIVE_BYTES: usize = 28 * 1024 * 1024;
-const MAX_BUFFERED_BULK_TUNNEL_BYTES: usize = 24 * 1024 * 1024;
 const MAX_BUFFERED_BULK_BYTES: usize = 20 * 1024 * 1024;
+// The Tunnel lane's own budget, for the tunnel streams of a session without
+// `tunnel-resume-v1` (a peer from before it): those streams have no window. A resumable tunnel
+// stream takes no shared budget; its window bounds it (`crate::service_window`).
+const MAX_BUFFERED_TUNNEL_BYTES: usize = 24 * 1024 * 1024;
 const MIN_BUFFERED_FRAME_ACCOUNTING_BYTES: usize = 1024;
 // Keep the queue bounded even when frames are smaller than the accounting
 // floor.  The byte budget remains the primary limit; this cap prevents a
@@ -32,7 +37,7 @@ const MIN_BUFFERED_FRAME_ACCOUNTING_BYTES: usize = 1024;
 const STREAM_CHUNK_CHANNEL_CAPACITY: usize =
     MAX_BUFFERED_STREAM_BYTES / MIN_BUFFERED_FRAME_ACCOUNTING_BYTES;
 const _: () = assert!(MAX_BUFFERED_NON_INTERACTIVE_BYTES == MAX_BUFFERED_STREAM_BYTES * 7 / 8);
-const _: () = assert!(MAX_BUFFERED_BULK_TUNNEL_BYTES == MAX_BUFFERED_STREAM_BYTES * 3 / 4);
+const _: () = assert!(MAX_BUFFERED_TUNNEL_BYTES == MAX_BUFFERED_STREAM_BYTES * 3 / 4);
 const _: () = assert!(MAX_BUFFERED_BULK_BYTES == MAX_BUFFERED_STREAM_BYTES * 5 / 8);
 const STREAM_LOCAL_FIN: u8 = 1 << 0;
 const STREAM_REMOTE_FIN: u8 = 1 << 1;
@@ -334,11 +339,14 @@ struct ReaderLoop {
     tunnel_resume: bool,
 }
 
+/// The receive budgets of frames that wait for their stream's reader. Interactive, Control and
+/// Bulk share `total` in tiers (each higher-priority lane keeps a part no lower lane can take);
+/// the Tunnel lane has its own `tunnel`, which no other lane shares.
 struct IncomingBudget {
     total: Arc<Semaphore>,
     non_interactive: Arc<Semaphore>,
-    bulk_tunnel: Arc<Semaphore>,
     bulk: Arc<Semaphore>,
+    tunnel: Arc<Semaphore>,
 }
 
 impl IncomingBudget {
@@ -346,8 +354,8 @@ impl IncomingBudget {
         Self {
             total: Arc::new(Semaphore::new(total_bytes)),
             non_interactive: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 7))),
-            bulk_tunnel: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 6))),
             bulk: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 5))),
+            tunnel: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 6))),
         }
     }
 
@@ -357,28 +365,22 @@ impl IncomingBudget {
     }
 
     fn try_acquire(&self, lane: Lane, bytes: u32) -> Option<StreamBudget> {
+        if lane == Lane::Tunnel {
+            let tunnel = self.tunnel.clone().try_acquire_many_owned(bytes).ok()?;
+            return Some(StreamBudget { _pool: tunnel, _non_interactive: None, _bulk: None });
+        }
         let total = self.total.clone().try_acquire_many_owned(bytes).ok()?;
         let non_interactive = if lane == Lane::Interactive {
             None
         } else {
             Some(self.non_interactive.clone().try_acquire_many_owned(bytes).ok()?)
         };
-        let bulk_tunnel = if matches!(lane, Lane::Bulk | Lane::Tunnel) {
-            Some(self.bulk_tunnel.clone().try_acquire_many_owned(bytes).ok()?)
-        } else {
-            None
-        };
         let bulk = if lane == Lane::Bulk {
             Some(self.bulk.clone().try_acquire_many_owned(bytes).ok()?)
         } else {
             None
         };
-        Some(StreamBudget {
-            _total: total,
-            _non_interactive: non_interactive,
-            _bulk_tunnel: bulk_tunnel,
-            _bulk: bulk,
-        })
+        Some(StreamBudget { _pool: total, _non_interactive: non_interactive, _bulk: bulk })
     }
 }
 
@@ -841,10 +843,29 @@ impl ServiceStream {
 
     pub async fn receive(&self) -> Result<Option<StreamChunk>, ServiceError> {
         let mut receiver = self.receiver.lock().await;
+        loop {
+            let chunk = self.receive_one(&mut receiver).await?;
+            // A notice whose bytes an earlier one took: nothing to deliver.
+            if let Some(chunk) = &chunk
+                && self.window.is_some()
+                && chunk.payload.is_empty()
+                && !chunk.finished
+                && !chunk.reset
+            {
+                continue;
+            }
+            return Ok(chunk);
+        }
+    }
+
+    async fn receive_one(
+        &self,
+        receiver: &mut StreamReceiver,
+    ) -> Result<Option<StreamChunk>, ServiceError> {
         let initial_failure = receiver.failure_changed.borrow().clone();
         if let Some(failure) = initial_failure {
             let error = self.failure_error(failure);
-            drain_failed_receiver(&mut receiver);
+            drain_failed_receiver(receiver);
             return Err(error);
         }
         if receiver.remote_finished_delivered {
@@ -867,7 +888,7 @@ impl ServiceStream {
         let chunk = match received {
             Ok(chunk) => chunk,
             Err(error) => {
-                drain_failed_receiver(&mut receiver);
+                drain_failed_receiver(receiver);
                 return Err(error);
             }
         };
@@ -875,7 +896,7 @@ impl ServiceStream {
             let terminal_failure = receiver.failure_changed.borrow().clone();
             if let Some(failure) = terminal_failure {
                 let error = self.failure_error(failure);
-                drain_failed_receiver(&mut receiver);
+                drain_failed_receiver(receiver);
                 return Err(error);
             }
             let state = self.state.load(Ordering::Acquire);
@@ -889,17 +910,17 @@ impl ServiceStream {
                 "service stream delivery ended without FIN or RESET".into(),
             ));
         }
+        let mut chunk = chunk;
+        if let (Some(window), Some(chunk)) = (&self.window, &mut chunk) {
+            // Its notice or its end: every byte that arrived before it.
+            chunk.payload = window.take_arrived();
+        }
         if let (Some(window), Some(chunk)) = (&self.window, &chunk)
             && !chunk.payload.is_empty()
             && let Some(consumed) = window.consume(chunk.payload.len() as u64)
             && self.state.load(Ordering::Acquire) & STREAM_RESET == 0
         {
-            // A grant that cannot be sent belongs to a session that is closing.
-            let grant = Bytes::copy_from_slice(&crate::tunnel_resume::encode_window(consumed));
-            let _ = self
-                .endpoint
-                .send_frame(self.generation, Lane::Tunnel, self.id, grant, FrameFlags::WINDOW)
-                .await;
+            self.send_grant(consumed);
         }
         if let Some(chunk) = &chunk
             && (chunk.finished || chunk.reset)
@@ -917,6 +938,22 @@ impl ServiceStream {
             }
         }
         Ok(chunk)
+    }
+
+    /// Sends the grant for `consumed` from its own task, so the bytes already taken reach the
+    /// reader at once and a dropped `receive` cannot lose a grant it had counted: a lost grant
+    /// would stop the sender at a full window for good. The counts are cumulative, so grants
+    /// that arrive out of order are safe. A send fails only when the session closed or the
+    /// daemon no longer holds it (a resumable stream is bound to no generation, and its lane
+    /// replays across a carrier change); the stream then fails as well.
+    fn send_grant(&self, consumed: u64) {
+        let endpoint = self.endpoint.clone();
+        let (generation, id) = (self.generation, self.id);
+        let grant = Bytes::copy_from_slice(&crate::tunnel_resume::encode_window(consumed));
+        tokio::spawn(async move {
+            let _ =
+                endpoint.send_frame(generation, Lane::Tunnel, id, grant, FrameFlags::WINDOW).await;
+        });
     }
 
     pub async fn close(&self) -> Result<(), ServiceError> {
@@ -1067,9 +1104,9 @@ impl Drop for ServiceStream {
 
 #[derive(Debug)]
 pub(crate) struct StreamBudget {
-    _total: OwnedSemaphorePermit,
+    /// The lane's pool: `total`, or the Tunnel lane's own.
+    _pool: OwnedSemaphorePermit,
     _non_interactive: Option<OwnedSemaphorePermit>,
-    _bulk_tunnel: Option<OwnedSemaphorePermit>,
     _bulk: Option<OwnedSemaphorePermit>,
 }
 
@@ -1369,31 +1406,43 @@ async fn reader_loop(reader: ReaderLoop) {
         if lane_finished && !finished && frame.payload.is_empty() {
             continue;
         }
-        let accounted_bytes = frame.payload.len().max(MIN_BUFFERED_FRAME_ACCOUNTING_BYTES);
-        let Ok(accounted_bytes) = u32::try_from(accounted_bytes) else {
-            reset_registered_stream(
-                &streams,
-                &closed,
-                frame.stream,
-                frame.lane,
-                "incoming frame length exceeded the stream budget representation",
-            )
-            .await;
-            continue;
-        };
-        let budget = match incoming_budget.try_acquire(frame.lane, accounted_bytes) {
-            Some(budget) => budget,
-            None => {
+        // A resumable tunnel stream is bounded by its window alone; every other stream by the
+        // lane's shared budget.
+        let budget = if window.is_some() {
+            None
+        } else {
+            let accounted_bytes = frame.payload.len().max(MIN_BUFFERED_FRAME_ACCOUNTING_BYTES);
+            let Ok(accounted_bytes) = u32::try_from(accounted_bytes) else {
                 reset_registered_stream(
                     &streams,
                     &closed,
                     frame.stream,
                     frame.lane,
-                    "incoming stream byte budget was exhausted",
+                    "incoming frame length exceeded the stream budget representation",
                 )
                 .await;
-                cleanup.spawn(endpoint.clone(), stream_generation, frame.lane, frame.stream, None);
                 continue;
+            };
+            match incoming_budget.try_acquire(frame.lane, accounted_bytes) {
+                Some(budget) => Some(budget),
+                None => {
+                    reset_registered_stream(
+                        &streams,
+                        &closed,
+                        frame.stream,
+                        frame.lane,
+                        "incoming stream byte budget was exhausted",
+                    )
+                    .await;
+                    cleanup.spawn(
+                        endpoint.clone(),
+                        stream_generation,
+                        frame.lane,
+                        frame.stream,
+                        None,
+                    );
+                    continue;
+                }
             }
         };
         if let Some(window) = &window
@@ -1410,13 +1459,25 @@ async fn reader_loop(reader: ReaderLoop) {
             cleanup.spawn(endpoint.clone(), stream_generation, frame.lane, frame.stream, None);
             continue;
         }
+        // A windowed stream's bytes wait in its window's buffer; its queue holds only a notice
+        // per batch of them and its end, so small frames cannot fill the queue.
+        let payload = match &window {
+            Some(window) => {
+                let notice = !frame.payload.is_empty() && window.arrive(&frame.payload);
+                if !finished && !notice {
+                    continue;
+                }
+                Bytes::new()
+            }
+            None => frame.payload,
+        };
         let chunk = StreamChunk {
             lane: frame.lane,
             sequence: frame.sequence,
-            payload: frame.payload,
+            payload,
             finished,
             reset,
-            budget: Some(budget),
+            budget,
         };
         let prior_state = if finished {
             state.fetch_or(STREAM_REMOTE_FIN, Ordering::AcqRel)
@@ -1499,6 +1560,7 @@ async fn fail_all_streams(
 fn fail_registration(registration: StreamRegistration, failure: StreamFailure) {
     if let Some(window) = &registration.window {
         window.wake();
+        window.discard_arrived();
     }
     registration.terminal.closing.store(true, Ordering::Release);
     registration.terminal.local.store(u8::MAX, Ordering::Release);
@@ -1809,3 +1871,7 @@ impl From<serde_json::Error> for ServiceError {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "service_window_tests.rs"]
+mod window_tests;
