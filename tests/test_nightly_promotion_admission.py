@@ -894,6 +894,52 @@ def test_a_dry_run_request_is_not_recovered() -> None:
     assert out["decision"]["sha"] == SHA, out["decision"]
 
 
+PROMOTE_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def promotion_title_failures(run_name: str) -> list[str]:
+    """What keeps guard.evictedPromotions() from reading a promotion's commit out of its title."""
+    failures = []
+    if not run_name.startswith("${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', "
+                               "inputs.promote_nightly_next_sha)"):
+        failures.append("the promotion clause is not first")
+    if "github.event_name == 'schedule'" not in run_name:
+        failures.append("no schedule title")
+    return failures
+
+
+def run_name_with(first_clause: str) -> str:
+    """nightly.yml's run-name with first_clause put ahead of its first clause."""
+    import yaml
+
+    run_name = yaml.safe_load(WORKFLOW)["run-name"]
+    assert run_name.startswith("${{ "), run_name
+    return "${{ " + first_clause + " || " + run_name[len("${{ "):]
+
+
+def test_the_request_title_rule_reads_the_run_name_not_its_text() -> None:
+    import yaml
+
+    assert promotion_title_failures(yaml.safe_load(WORKFLOW)["run-name"]) == []
+    # A clause a promotion dispatch never sets may come first (#80173 put rc_dry=intel there): no test edit.
+    assert promotion_title_failures(run_name_with("inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'")) == []
+    assert promotion_title_failures(run_name_with("inputs.nightly_next_loop_retry && format('Retry ({0})', "
+                                                  "inputs.nightly_next_loop_retry)")) == []
+
+
+def test_a_title_that_hides_the_promotion_fails() -> None:
+    # A clause a promotion dispatch also meets, ahead of the promotion clause.
+    assert promotion_title_failures(run_name_with("github.event_name == 'workflow_dispatch' && 'Manual nightly'")) != []
+    # A promotion title the guard cannot parse.
+    import yaml
+
+    run_name = yaml.safe_load(WORKFLOW)["run-name"].replace("'Promote nightly-next to {0}'", "'Promote {0}'")
+    assert promotion_title_failures(run_name) != []
+    # Another dispatch titled as a promotion: the guard would evict a promotion that never ran.
+    assert promotion_title_failures(run_name_with(
+        "inputs.nightly_next_loop_retry && format('Promote nightly-next to {0}', '" + PROMOTE_SHA + "')")) != []
+
+
 def test_the_request_title_names_its_commit() -> None:
     import yaml
 

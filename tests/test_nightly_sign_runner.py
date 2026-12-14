@@ -155,6 +155,22 @@ def unpicked_signing_mac_jobs(jobs: dict) -> set[str]:
     """Mac jobs holding signing material that neither a sign picker places nor SIGNING_MATERIAL_UNPICKED names."""
     return {name for name, job in jobs.items() if is_mac(job) and holds_signing_material(job)} - set(
         signing_jobs(jobs)) - set(SIGNING_MATERIAL_UNPICKED)
+
+
+ROUTING_KEY = "GLAEDA_ROUTE_APP_KEY"
+
+
+def routing_key_failures(jobs: dict) -> dict[str, str]:
+    """Each job that reads the routing App key against the rule, with the reason."""
+    keyed = {name for name, job in jobs.items() if workflow_jobs.reads_secret(job, ROUTING_KEY)}
+    failures = {name: "reads the routing App key but KEYED_JOBS does not name it"
+                for name in keyed - SnapshotReadToken.KEYED_JOBS}
+    failures.update({name: "KEYED_JOBS names it but it does not read the key"
+                     for name in SnapshotReadToken.KEYED_JOBS - keyed})
+    for name, job in jobs.items():
+        if name not in SnapshotReadToken.KEYED_JOBS and "snapshot-read-token" in yaml.safe_dump(job):
+            failures[name] = "reads a snapshot-read-token it does not mint"
+    return failures
 # macOS jobs that still read vars.MACOS_RUNNER_26 directly: they build (no signing material)
 # and have owned-pool routes of their own.
 BUILD_JOBS = {"build-nightly-app", "prepare-nightly-variant-primary"}
@@ -675,6 +691,72 @@ class Workflow(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertNotIn("environment", (workflow_jobs.resolve(WORKFLOW["jobs"][name]).environment or {}).get("name") or "")
 
+
+
+class DerivedFromTheWorkflow(unittest.TestCase):
+    """The workflow guards read their job lists from nightly.yml: a compliant new job needs no test edit, and a job
+    that breaks the rule still fails."""
+
+    @staticmethod
+    def keyed_fixture(**changes) -> dict:
+        import copy
+        source = WORKFLOW["jobs"]["resolve-nightly-cmux-tui-client"]["steps"]
+        mint = copy.deepcopy(next(step for step in source if step.get("id") == "choose-read-token-mint"))
+        mint["id"] = "fixture-token-mint"
+        for key, value in changes.items():
+            if value is None:
+                mint.pop(key, None)
+            else:
+                mint[key] = value
+        return {"runs-on": "ubuntu-24.04", "permissions": {"contents": "read"},
+                "steps": [mint, {"run": "./choose.sh", "env": {"T": "${{ steps.fixture-token-mint.outputs.token }}"}}]}
+
+    @staticmethod
+    def with_job(name: str, job: dict) -> dict:
+        import copy
+        jobs = copy.deepcopy(WORKFLOW["jobs"])
+        jobs[name] = job
+        return jobs
+
+    def test_a_new_read_only_routing_mint_needs_no_test_edit(self) -> None:
+        self.assertEqual(routing_key_failures(self.with_job("choose-fixture-nightly", self.keyed_fixture())), {})
+
+    def test_a_routing_key_read_that_breaks_the_rule_fails(self) -> None:
+        import copy
+        base = self.keyed_fixture()
+        mint = base["steps"][0]
+        unscoped = {k: v for k, v in mint["with"].items() if not k.startswith("permission-")}
+        leaked = copy.deepcopy(base)
+        leaked["steps"][1]["env"]["K"] = "${{ secrets.GLAEDA_ROUTE_APP_KEY }}"
+        job_env = copy.deepcopy(base)
+        job_env["env"] = {"K": "${{ secrets['GLAEDA_ROUTE_APP_KEY'] }}"}
+        for label, job in (("write scope", self.keyed_fixture(**{"with": {**unscoped, "permission-contents": "write"}})),
+                           ("the App's whole scope", self.keyed_fixture(**{"with": unscoped})),
+                           ("a mint that can fail the job", self.keyed_fixture(**{"continue-on-error": None})),
+                           ("an unbounded mint", self.keyed_fixture(**{"timeout-minutes": 30})),
+                           ("the key in a run step", leaked),
+                           ("the key in the job env", job_env)):
+            with self.subTest(case=label):
+                self.assertEqual(set(routing_key_failures(self.with_job("choose-fixture-nightly", job))),
+                                 {"choose-fixture-nightly"})
+
+    def test_a_new_signing_job_on_the_signer_label_needs_no_test_edit(self) -> None:
+        job = {"runs-on": "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}",
+               "needs": ["decide"],
+               "steps": [{"run": "codesign --sign x y", "env": {"P": "${{ secrets.APPLE_CERTIFICATE_PASSWORD }}"}}]}
+        self.assertEqual(unpicked_signing_mac_jobs(self.with_job("sign-fixture-nightly", job)), set())
+
+    def test_a_new_signing_job_off_the_signer_label_fails(self) -> None:
+        steps = [{"run": "codesign --sign x y", "env": {"P": "${{ secrets.APPLE_CERTIFICATE_PASSWORD }}"}}]
+        for label, runs_on in (
+                ("the nightly slot", "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-nightly' }}"),
+                ("a Blacksmith variable ending on the signer",
+                 "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || "
+                 "'glaeda-trusted-next-signing' }}"),
+                ("a variable ending on the signer", "${{ vars.CI_NIGHTLY_SIGN_RUNNER || 'glaeda-trusted-next-signing' }}")):
+            with self.subTest(case=label):
+                jobs = self.with_job("sign-fixture-nightly", {"runs-on": runs_on, "needs": ["decide"], "steps": steps})
+                self.assertEqual(unpicked_signing_mac_jobs(jobs), {"sign-fixture-nightly"})
 
 
 class SnapshotReadToken(unittest.TestCase):

@@ -83,6 +83,74 @@ PUBLISH_CHECK = "Stop when the run can no longer publish (before the compile)"
 INPUTS_JOB = "build-nightly-inputs"
 
 
+def publish_window_failures(steps: list) -> list[str]:
+    """What breaks the run of steps from the web bundle build to the Release build, read from the steps themselves."""
+    names = [step.get("name", "") for step in steps]
+    for name in (WEB_BUILD, CEF_JOIN, ACPMUX_JOIN, PUBLISH_CHECK, RELEASE):
+        if name not in names:
+            return [f"no step named {name!r}"]
+    failures = []
+    if [names.index(n) for n in (WEB_BUILD, CEF_JOIN, ACPMUX_JOIN, PUBLISH_CHECK)] != list(
+            range(names.index(WEB_BUILD), names.index(WEB_BUILD) + 4)):
+        failures.append("the joins and the publish check do not follow the web bundle build one after another")
+    between = steps[names.index(PUBLISH_CHECK) + 1:names.index(RELEASE)]
+    if [s.get("id") for s in between] not in ([], [GOLDEN_SHADOW_TOKEN],
+                                              [GOLDEN_SHADOW_TOKEN_POOL, GOLDEN_SHADOW_TOKEN_MINT, GOLDEN_SHADOW_TOKEN]):
+        failures.append(f"between the publish check and the Release build: {[s.get('id') for s in between]}")
+    return failures
+
+
+class PublishWindowDerived(unittest.TestCase):
+    """The window rule is read from the steps: a new cheap step needs no test edit, a slow one still fails."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.steps = yaml.safe_load(nightly_text())["jobs"]["build-nightly-app"]["steps"]
+
+    def insert_before_release(self, step: dict) -> list:
+        import copy
+        steps = copy.deepcopy(self.steps)
+        names = [s.get("name", "") for s in steps]
+        steps.insert(names.index(RELEASE), step)
+        return steps
+
+    def test_the_workflow_passes(self):
+        self.assertEqual(publish_window_failures(self.steps), [])
+
+    def test_a_new_bounded_mint_after_the_check_needs_no_test_edit(self):
+        mint = next(s for s in self.steps if s.get("id") == GOLDEN_SHADOW_TOKEN_MINT)
+        fixture = {**mint, "id": "fixture-token-mint", "name": "Mint a fixture token"}
+        self.assertEqual(publish_window_failures(self.insert_before_release(fixture)), [])
+        self.assertEqual(publish_window_failures(self.insert_before_release(
+            {"name": "Hand on the fixture token", "id": "fixture-token",
+             "run": 'echo "token=${MINT}" >> "$GITHUB_OUTPUT"'})), [])
+
+    def test_a_step_that_can_hold_the_compile_back_fails(self):
+        import copy
+        mint = next(s for s in self.steps if s.get("id") == GOLDEN_SHADOW_TOKEN_MINT)
+        for label, step in (("a script", {"name": "Fixture slow step", "run": "bash scripts/ci/slow.sh"}),
+                            ("an unbounded mint", {**{k: v for k, v in mint.items() if k != "timeout-minutes"},
+                                                   "id": "fixture-token-mint"}),
+                            ("a mint that can fail the job", {**{k: v for k, v in mint.items() if k != "continue-on-error"},
+                                                              "id": "fixture-token-mint"}),
+                            ("an output computed by a command",
+                             {"name": "Fixture", "run": 'echo "x=$(bash scripts/ci/slow.sh)" >> "$GITHUB_OUTPUT"'})):
+            with self.subTest(case=label):
+                self.assertNotEqual(publish_window_failures(self.insert_before_release(step)), [])
+        # The token steps moved ahead of the publish check (#82642's red): the check no longer follows the joins.
+        steps = copy.deepcopy(self.steps)
+        names = [s.get("name", "") for s in steps]
+        check = steps.pop(names.index(PUBLISH_CHECK))
+        names = [s.get("name", "") for s in steps]
+        steps.insert(names.index(RELEASE), check)
+        self.assertNotEqual(publish_window_failures(steps), [])
+        # A step that is not a join between the web bundle build and the check.
+        steps = copy.deepcopy(self.steps)
+        names = [s.get("name", "") for s in steps]
+        steps.insert(names.index(PUBLISH_CHECK), {"name": "Fixture", "run": "bash scripts/ci/slow.sh"})
+        self.assertNotEqual(publish_window_failures(steps), [])
+
+
 class WorkflowStructureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
