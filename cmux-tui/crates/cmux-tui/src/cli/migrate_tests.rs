@@ -224,7 +224,7 @@ fn the_move_card_json_matches_its_golden() {
     let golden = json!({
         "preview": preview_answer(&Preview::of(&plan, &before)),
         "apply_event": event,
-        "apply_answer": finish_answer(&[event.clone()], 0, Some(9000), Some(Applied::of(&plan, &before, &after))),
+        "apply_answer": finish_answer(&[event], 0, Some(9000), Some(Applied::of(&plan, &before, &after))),
         "apply_failed": finish_answer(&[failed], 1, None, Some(Applied::of(&plan, &before, &before))),
     });
     let text = format!("{}\n", serde_json::to_string_pretty(&golden).unwrap());

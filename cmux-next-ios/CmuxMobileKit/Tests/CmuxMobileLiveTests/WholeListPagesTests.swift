@@ -118,7 +118,7 @@ import Testing
         let reply = try await WorkspaceSync.wholeList(params: Self.json(["known": [String: Any]()]), pages: false) { daemon.answer($0) }
         #expect(Self.rows(reply).count == 295)
         #expect(daemon.requests.count == 1)
-        #expect(daemon.requests[0]["limit"] == nil)
+        #expect(daemon.requests.first?["limit"] == nil)
         #expect(Self.data(reply)["tree_revision"] as? String == "whole")
     }
 
