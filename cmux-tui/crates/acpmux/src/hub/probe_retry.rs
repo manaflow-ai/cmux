@@ -632,32 +632,6 @@ impl Hub {
     pub fn seed_probe_error(&self, harness: &str, error: &str) {
         self.probe_state().record(harness, error);
     }
-
-    #[cfg(all(test, acpmux_tests_hub))]
-    /// Test only: `kind`'s pending retry of `harness` runs (as its timer would) and fails.
-    pub(crate) async fn retry_failed_after(
-        self: &Arc<Self>,
-        harness: &str,
-        reason: String,
-        kind: ProbeKind,
-        delays: [Duration; 2],
-    ) {
-        self.probe_state().fire_pending(harness, kind);
-        let generation = self.probe_state().episode(harness, kind).generation;
-        self.probe_failed_after(harness, reason, kind, generation, delays).await;
-    }
-
-    #[cfg(all(test, acpmux_tests_hub))]
-    /// Whether `harness`'s `probeError` is a confirmed chat-start refusal (`probeErrorConfirmed`).
-    pub(crate) fn probe_error_confirmed(&self, harness: &str) -> bool {
-        self.probe_view(harness).1
-    }
-
-    #[cfg(all(test, acpmux_tests_hub))]
-    /// Whether `harness` is between a failed probe and its retry (`probeChecking`).
-    pub(crate) fn probe_checking(&self, harness: &str) -> bool {
-        self.probe_view(harness).2
-    }
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
