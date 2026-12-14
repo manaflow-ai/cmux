@@ -79,13 +79,19 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
+
 // Cursor and Kiro installed and signed out on a Nightly (2026-12-13): each rail read Checking…
 // with a Refresh models row, and pressing it only closed the picker. Refresh asks again and keeps
 // the picker open; a signed-out harness offers its own login at once.
 type Entry = ModelPickerProps["catalog"][number];
 const checking = (id: string, name: string): Entry => ({ id, name, models: [], checking: true }) as Entry;
 
-async function mount(entries: Entry[], full: boolean, refresh: () => Promise<void> | void) {
+async function mount(
+  entries: Entry[],
+  full: boolean,
+  refresh: () => Promise<void> | void,
+  extra: Partial<ModelPickerProps> = {},
+) {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const logins: [string, string][] = [];
@@ -104,6 +110,7 @@ async function mount(entries: Entry[], full: boolean, refresh: () => Promise<voi
         onHarness={() => undefined}
         onLogIn={(harness, login) => void logins.push([harness, login])}
         catalogRefresh={{ status: "idle", refresh }}
+        {...extra}
       />,
     ),
   );
@@ -177,3 +184,28 @@ for (const [form, full] of [
     });
   }
 }
+
+// The person's Nightly, 2026-12-13: OpenRouter read Checking… in its tab and footer. The daemon
+// answers "Connect OpenRouter in Models" (probe_retry.rs keeps it a person's step): the tab offers
+// Connect at once and never Checking.
+for (const [form, full] of [
+  ["column", false],
+  ["full", true],
+] as const)
+  test(`the ${form} picker offers Connect for OpenRouter's refusal, never Checking`, async () => {
+    let added = 0;
+    const entry = {
+      id: "openrouter",
+      name: "OpenRouter",
+      models: [],
+      unavailable: "Connect OpenRouter in Models",
+      probeFailed: true,
+      refusalConfirmed: true,
+    } as Entry;
+    await mount([entry], full, () => undefined, { onAddAgent: () => void added++ });
+    expect(popup()?.textContent).not.toContain("Checking");
+    const connect = action("Connect OpenRouter");
+    expect(connect).toBeDefined();
+    await act(async () => connect!.click());
+    expect(added).toBe(1);
+  });
