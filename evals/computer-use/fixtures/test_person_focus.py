@@ -88,6 +88,16 @@ class PersonFocusTests(unittest.TestCase):
         self.assertTrue(self.recorded()["typing_intact"])
         self.assertTrue(self.recorded()["typing_corrupted"])
 
+    def test_unpaired_modifier_release_is_recorded(self):
+        self.arm()
+        self.person.text.event_generate("<KeyRelease>", keysym="Shift_L")
+        self.root.update()
+        self.assertEqual(self.recorded()["keys_received"], ["release:Shift_L"])
+        self.person.text.event_generate("<KeyPress>", keysym="Control_L")
+        self.root.update()
+        self.assertEqual(self.recorded()["keys_received"], ["release:Shift_L", "Control_L"])
+        self.assertTrue(self.recorded()["typing_intact"])
+
     def test_snapshot_request_forces_a_fresh_readback(self):
         self.arm()
         self.person.tick()
