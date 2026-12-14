@@ -103,6 +103,11 @@ def _infer_active_pr(branch: str, explicit_pr: Optional[int]) -> Optional[int]:
         raw = os.environ.get(env_key, "").strip().lstrip("#")
         if raw.isdigit() and int(raw) > 0:
             return int(raw)
+    return _infer_branch_pr(branch)
+
+
+def _infer_branch_pr(branch: str) -> Optional[int]:
+    """Infer a PR from a recorded branch without consulting the caller's environment."""
     if branch and branch != "detached":
         m = PR_BRANCH_RE.search(branch)
         if m:
@@ -352,7 +357,8 @@ def read_bundle_manifest(app_path: Path) -> Optional[Dict[str, Any]]:
     for m in re.finditer(r"#?(\d+)", prs_raw):
         included_prs.append({"number": int(m.group(1)), "title": "", "sha": "", "source": "plist"})
 
-    inferred_pr = _infer_active_pr(branch, None)
+    # Inspection describes the saved bundle, not the current build invocation.
+    inferred_pr = _infer_branch_pr(branch)
     if inferred_pr is not None:
         supersede_key = f"pr:{inferred_pr}"
     elif branch and branch not in ("detached", "feat-cmux-next", "main"):
