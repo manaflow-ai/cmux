@@ -92,8 +92,7 @@ public nonisolated struct AnimatedFrame: Hashable, Sendable {
 
     /// Every edge and extent is within a quarter point of its target and moves at most 2 pt/s. The
     /// far edge combines the start and extent, so checking only the four components can settle too early.
-    /// These preserve the component limits of
-    /// ``advance(_:parameters:alphaParameters:)`` would snap it.
+    /// The existing component limits remain in force alongside the far-edge limits.
     public var geometryNearRest: Bool {
         func axisNearRest(_ start: SpringValue, _ extent: SpringValue) -> Bool {
             let near = start.value - start.target
