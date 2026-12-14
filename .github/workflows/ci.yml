@@ -689,7 +689,9 @@ jobs:
               mkdir -p "$trusted_root"
               trusted_ok=true
               for trusted_path in \
+                scripts/ci/ci_package_closure.py \
                 scripts/ci/ci_process_tree.py \
+                scripts/ci/ci_source_refs.py \
                 scripts/ci/detect_ci_change_areas.py \
                 scripts/ci/select_package_tests.py \
                 scripts/ci/workloads/ci-guard.sh \
