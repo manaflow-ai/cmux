@@ -1608,8 +1608,10 @@ class Video:
         ffmpeg = shutil.which("ffmpeg")
         tries = []
         if ffmpeg:
-            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-movflags", "+faststart",
-                          str(mp4)])
+            # record-window's frames come on a 120 Hz clock (its --fps default): a 1/120 s track timescale keeps
+            # each one and makes the file read 120 fps (r_frame_rate 120/1) instead of the movie's 1/19200 ticks.
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-video_track_timescale",
+                          "120", "-movflags", "+faststart", str(mp4)])
         if shutil.which("avconvert"):
             tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
                           "PresetPassthrough", "--replace"])
@@ -3450,7 +3452,7 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     if shutil.which("ffmpeg"):
         return look_flow.make_gif(mp4, gif)
     why = "no GIF made"
-    for fps, width in ((look_flow.GIF_FPS, look_flow.GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+    for fps, width in look_flow.GIF_STEPS:
         try:
             tool = swift_tool(HERE / "media/make-gif.swift")
             done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
