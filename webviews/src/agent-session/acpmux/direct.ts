@@ -1079,6 +1079,7 @@ const CHAT_OPEN_METHODS = new Set([
   "_acpmux/detach",
   "_acpmux/view",
   "_acpmux/events",
+  "_acpmux/permission_groups",
 ]);
 const CHAT_OPEN_PROGRESS_MS = 10_000;
 /// Chat whose kept tail drew then connect failed: retries redraw only once acpmux answers
