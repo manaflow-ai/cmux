@@ -56,8 +56,21 @@ export function createAwsRdsIamPool(
 
 type CancellablePostgresQuery = {
   cancel(): unknown;
+  /** postgres.js's own cancel for this query; `cancel()` clears it after one use. */
+  canceller?: ((query: unknown) => unknown) | null;
   then: Promise<unknown>["then"];
 };
+
+/**
+ * PostgreSQL drops a cancel request that reaches the backend while it is
+ * still reading the query off the socket (it only cancels a running
+ * statement), and the cancel travels on its own new connection, so it can
+ * overtake the query it is meant to stop. Until the query settles, the
+ * cancel is sent again at this interval.
+ */
+export const POSTGRES_JS_CANCEL_RESEND_MS = 100;
+/** Resends after the first cancel, ~3 s in all; past that the query runs. */
+export const POSTGRES_JS_CANCEL_RESENDS = 30;
 
 function installPostgresJsQueryCancellation(sql: Sql): void {
   const originalUnsafe = sql.unsafe;
@@ -89,27 +102,42 @@ function installPostgresJsQueryCancellation(sql: Sql): void {
  * Cancels a query when its signal aborts. postgres.js wedges the pooled
  * connection when a query is cancelled before it is sent (every later query
  * on that connection hangs), so an abort that arrives first is held until
- * postgres.js sends the query, and only then cancels it.
+ * postgres.js sends the query, and only then cancels it. The cancel is sent
+ * again until the query settles (see POSTGRES_JS_CANCEL_RESEND_MS).
+ * Exported for tests.
  */
-function watchPostgresJsQuery(
+export function watchPostgresJsQuery(
   query: CancellablePostgresQuery,
   signal: AbortSignal,
 ): void {
   let settled = false;
   let sent = false;
   let abortPending = false;
+  let resends = 0;
+  let resendTimer: ReturnType<typeof setTimeout> | undefined;
+  // Captured now: `query.cancel()` clears it, and a resend needs it again.
+  const canceller = typeof query.canceller === "function" ? query.canceller : undefined;
   const cleanup = () => {
     if (settled) return;
     settled = true;
+    if (resendTimer) clearTimeout(resendTimer);
     signal.removeEventListener("abort", abort);
   };
   const cancel = () => {
+    resendTimer = undefined;
     if (settled) return;
     try {
-      void Promise.resolve(query.cancel()).catch(() => undefined);
+      const sentCancel = canceller ? canceller(query) : query.cancel();
+      void Promise.resolve(sentCancel).catch(() => undefined);
     } catch {
       // The query may settle between the abort and cancellation call.
     }
+    // A cancel that reached the backend before the statement started is
+    // dropped by PostgreSQL: send it again until the query settles.
+    if (!canceller || resends >= POSTGRES_JS_CANCEL_RESENDS) return;
+    resends += 1;
+    resendTimer = setTimeout(cancel, POSTGRES_JS_CANCEL_RESEND_MS);
+    (resendTimer as { unref?: () => void }).unref?.();
   };
   const abort = () => {
     if (settled) return;
