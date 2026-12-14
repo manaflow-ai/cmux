@@ -10,9 +10,6 @@ extension PageFactory {
     @concurrent private static func json<Value: Encodable & Sendable>(_ value: Value) async throws -> CmuxNextSettings.JSONValue {
         try CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(value))
     }
-    private nonisolated static func synchronousJSON<Value: Encodable>(_ value: Value) -> CmuxNextSettings.JSONValue {
-        (try? CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(value))) ?? .null
-    }
 
     func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {
         guard let settings = services.settings else { return nil }; let native = AppPageNativeProvider(services: services, page: .settings)
@@ -94,7 +91,8 @@ extension PageFactory {
         devices.cloudHubDeviceIDs = { [weak services] in services?.devices.listing?.cloudHubDeviceIDs ?? [] }
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
-        provider.devicesState = { Self.synchronousJSON(devices.state) }
+        provider.devicesState = { (try? await Self.json(devices.state)) ?? .null }
+        provider.devicesWatch = { onEvent in SettingsPageProvider.watch({ devices.state }, encode: { (try? await Self.json($0)) ?? .null }, onEvent: onEvent) }
         provider.devicesRun = { params in
             let run: MacScreenDevicesSettings.Run
             do {
