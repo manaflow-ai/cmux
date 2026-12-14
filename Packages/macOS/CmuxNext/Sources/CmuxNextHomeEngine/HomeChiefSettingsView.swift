@@ -120,7 +120,10 @@ public final class HomeChiefSettingsView: NSView {
     /// What ``listHarnesses`` last returned.
     var listedAnswer: CmuxNextSettings.JSONValue?
     /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
-    var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0).map(\.id) } ?? [] }
+    var listedHarnesses: [String] {
+        let particleOpen = DesignSettings.shared.releaseGate("particleInferenceRelease")
+        return listedAnswer.map { HomeChiefBackendList.parse($0, particleOpen: particleOpen).map(\.id) } ?? []
+    }
     /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
     package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
     /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
