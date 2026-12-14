@@ -75,3 +75,42 @@ fn the_batch_schema_lists_its_step_fields() {
     assert_eq!(step["require"]["enum"], json!(["confirmed", "not_no_effect", "no_error"]));
     assert_eq!(step["target"]["additionalProperties"], false);
 }
+
+/// All catalog descriptions, including repeated schema properties and the
+/// platform-specific recorder, contribute to the model's context. Budget
+/// the guidance independently of protocol keys so new arguments remain possible.
+#[test]
+fn tool_description_budget_includes_repeated_arguments() {
+    fn description_bytes(v: &Value) -> usize {
+        match v {
+            Value::Object(map) => map.iter().map(|(key, value)| {
+                if key == "description" {
+                    value.as_str().map_or(0, str::len)
+                } else {
+                    description_bytes(value)
+                }
+            }).sum(),
+            Value::Array(items) => items.iter().map(description_bytes).sum(),
+            _ => 0,
+        }
+    }
+    let bytes: usize = TOOLS.iter().map(|tool| {
+        tool.description.len() + description_bytes(&tool.schema())
+    }).sum();
+    eprintln!("Computer Use description bytes (all platforms): {bytes}");
+    eprintln!("Computer Use compact tools/list bytes: {}", mcp_list().to_string().len());
+    assert!(bytes <= 18_500, "description budget exceeded: {bytes} bytes");
+}
+
+/// Immediate capture is the default on NEXT; an absent visual delta can
+/// be an asynchronous or invisible effect, so it must not imply a retry.
+#[test]
+fn guidance_distinguishes_uncertain_from_no_effect() {
+    let schema = find("click").unwrap().schema();
+    let settle = schema["properties"]["settle"]["description"].as_str().unwrap();
+    assert!(settle.contains("openai (default)"));
+    assert!(settle.contains("adaptive"));
+    assert!(INSTRUCTIONS.contains("uncertain or unchanged alone requires checking"));
+    assert!(INSTRUCTIONS.contains("before retrying"));
+    assert!(!INSTRUCTIONS.contains("means it did nothing"));
+}
