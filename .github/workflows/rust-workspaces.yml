@@ -429,7 +429,7 @@ jobs:
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
-          pin: ${ vars.CI_INFRA_PIN }
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -699,7 +699,7 @@ jobs:
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
-          pin: ${ vars.CI_INFRA_PIN }
+          pin: ${{ vars.CI_INFRA_PIN }}
       # head_tier.py, the router's own tier decision (pr-router.yml, ci.yml, cmux-tui-spec.yml), with the same
       # switches. A head it gives `none` (an idle or green-head base merge, a same patch, or a base merge onto a
       # red head where this workflow's own run was green) plans no workspace: its previous head proved the change.
@@ -925,7 +925,7 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${ vars.CI_INFRA_PIN }
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Install Linux build dependencies
         env:
           EXTRA_APT: ${{ matrix.apt }}
