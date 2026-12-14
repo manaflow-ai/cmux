@@ -662,10 +662,18 @@ const IN_PLACE: &str = "ACPMUX_IN_PLACE=";
 /// with the default SIGABRT's core dump of a large heap; one that does not
 /// stop is killed after `TimeoutStopSec`.
 ///
-/// `CPUWeight=1000` and `IOWeight=1000`: ten times systemd's default for the unit's `app.slice`
-/// siblings and twenty or more times a session scope's (`session_scope.rs`), so under load the
-/// daemon still answers (`daemon_priority.rs`). Unprivileged: a user manager without the `cpu` or
-/// `io` controller (stock systemd delegates `cpu memory pids`) ignores the key and starts the unit.
+/// `CPUWeight=1000` and `IOWeight=1000`: ten times systemd's default for the unit's siblings and
+/// twenty or more times a session scope's (`session_scope.rs`), so under load the daemon still
+/// answers (`daemon_priority.rs`). Unprivileged: a user manager without the `cpu` or `io`
+/// controller (stock systemd delegates `cpu memory pids`) ignores the key and starts the unit.
+///
+/// `Slice=acpmuxdaemon.slice`: a weight counts only against siblings, and in `app.slice` the
+/// daemon's 1000 met its sessions only one level up, where `app.slice` weighs 100 against
+/// `acpmuxsessions.slice`'s 100 (400 under CPU classes, `session_budget.rs`), `acpmuxhosts.slice`
+/// and `acpmuxhelpers.slice`: the daemon's whole share was `app.slice`'s. In its own top-level
+/// slice, which the daemon raises to the same 1000 at start
+/// (`daemon_priority::raise_slice_at_runtime`), it outranks every slice of its work where they
+/// meet (RFD 0124 R3).
 pub(crate) const SYSTEMD_UNIT: &str = "[Unit]
 Description=acpmux daemon
 After=default.target
@@ -687,6 +695,7 @@ NotifyAccess=main
 WatchdogSignal=SIGTERM
 CPUWeight=1000
 IOWeight=1000
+Slice=acpmuxdaemon.slice
 
 [Install]
 WantedBy=default.target
@@ -696,7 +705,7 @@ WantedBy=default.target
 /// replaces one of them with [`SYSTEMD_UNIT`] ([`unit_refresh`]). A unit
 /// with any other text was written or edited by someone else and is left
 /// as it is.
-pub(crate) const OLD_SYSTEMD_UNITS: [&str; 5] = [
+pub(crate) const OLD_SYSTEMD_UNITS: [&str; 6] = [
     // #22899 (2026-10-21): gave up after 5 failed starts in 60 s.
     "[Unit]
 Description=acpmux daemon
@@ -806,6 +815,33 @@ KillMode=process
 TimeoutStopSec=30
 NotifyAccess=main
 WatchdogSignal=SIGTERM
+
+[Install]
+WantedBy=default.target
+",
+    // Weighted, in `app.slice` (2026-11-22 to 2026-12-08): its 1000 ranked it only among
+    // `app.slice`'s units, and `app.slice` weighed no more than the sessions' slice.
+    "[Unit]
+Description=acpmux daemon
+After=default.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:%h/.bun/bin:%h/.cargo/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/acpmux daemon run --take-over
+WorkingDirectory=%h
+Restart=always
+RestartPreventExitStatus=75
+RestartSec=3
+RestartSteps=5
+RestartMaxDelaySec=60
+KillMode=process
+TimeoutStopSec=30
+NotifyAccess=main
+WatchdogSignal=SIGTERM
+CPUWeight=1000
+IOWeight=1000
 
 [Install]
 WantedBy=default.target

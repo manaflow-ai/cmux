@@ -10,7 +10,7 @@
 //! | Knob | Linux | macOS |
 //! |---|---|---|
 //! | nice | asks [`DAEMON_NICE`], then 0 when it inherited a positive one ([`raise`], before the runtime starts its threads, so they inherit it); refused without `CAP_SYS_NICE` or an `RLIMIT_NICE` that allows it | the same ask; refused without root |
-//! | cgroup CPU weight | `CPUWeight=` in `acpmux.service` (`cli/hosts.rs`): ten times its `app.slice` siblings; only where the user manager has the `cpu` controller. A unit acpmux did not write asks for it at start ([`raise_weight_at_runtime`], `systemctl --user set-property --runtime`) | not applicable |
+//! | cgroup CPU weight | `CPUWeight=` in `acpmux.service` (`cli/hosts.rs`), and the unit in its own top-level [`DAEMON_SLICE`], which the daemon raises to the same weight at start ([`raise_slice_at_runtime`]): ten times its sessions' slices where they meet; only where the user manager has the `cpu` controller. A unit acpmux did not write asks for its own weight at start ([`raise_weight_at_runtime`], `systemctl --user set-property --runtime`) | not applicable |
 //! | cgroup I/O weight | `IOWeight=` in the unit; only where the user manager has the `io` controller (stock systemd delegates `cpu memory pids`) | not applicable |
 //! | OOM order | `oom_rank.rs` (unchanged) | not applicable |
 //! | thread QoS | not applicable | every runtime thread and the main thread at `QOS_CLASS_USER_INITIATED` ([`thread_start`]); launchd starts the job at `ProcessType` `Interactive` |
@@ -28,10 +28,17 @@
 //!
 //! Not reached: a CLI call (`acpmux ls` from an agent's hook) inherits the agent's lowered nice and
 //! cannot undo it without the same privilege; it does little work of its own, the daemon does the
-//! work. A `CPUWeight` competes only with the unit's siblings in `app.slice`: a build in an ssh
+//! work. A `CPUWeight` competes only with its siblings, so the unit's 1000 in `app.slice` met
+//! `acpmuxsessions.slice`, `acpmuxhosts.slice` and `acpmuxhelpers.slice` only as `app.slice`'s 100
+//! (2026-12-08, RFD 0124 R3): [`DAEMON_SLICE`] is the daemon's own level there. A build in an ssh
 //! login's `session-N.scope` sits beside the whole user manager, where only nice reaches.
 
 use std::sync::OnceLock;
+
+/// The top-level slice of the user manager `acpmux.service` runs in (`Slice=` in `cli/hosts.rs`),
+/// beside `app.slice` and the slices of the daemon's work (`acpmuxsessions.slice`,
+/// `acpmuxhosts.slice`, `acpmuxhelpers.slice`). Dash-free: systemd reads a dash as nesting.
+pub const DAEMON_SLICE: &str = "acpmuxdaemon.slice";
 
 /// The nice value the daemon asks for first.
 pub const DAEMON_NICE: i32 = -5;
@@ -139,6 +146,21 @@ pub fn raise_weight_at_runtime(cgroup: &str, cpu_weight: Option<&str>) -> bool {
     in_unit && below
 }
 
+/// Whether the daemon asks the user manager for [`UNIT_WEIGHT`] on its slice at start: its unit
+/// (`acpmux.service`, or the duress bench's scope) runs directly in [`DAEMON_SLICE`], whose
+/// cgroup reads below it. A slice systemd makes for `Slice=` without a unit file weighs systemd's
+/// 100, the same as `app.slice` and the sessions' slice it must outrank; the runtime property
+/// lasts until the user manager stops, and each start asks again.
+pub fn raise_slice_at_runtime(cgroup: &str, slice_weight: Option<&str>) -> bool {
+    let mut parts = cgroup.rsplit('/');
+    let leaf = parts.next().unwrap_or("");
+    let unit = leaf.ends_with(".service") || leaf.ends_with(".scope");
+    let in_slice = unit && parts.next() == Some(DAEMON_SLICE);
+    let below =
+        slice_weight.and_then(|w| w.trim().parse::<u32>().ok()).is_some_and(|w| w < UNIT_WEIGHT);
+    in_slice && below
+}
+
 /// The cpu.weight knob after asking for [`UNIT_WEIGHT`]: what it reads now, and from what.
 pub fn raised_knob(before: Option<&str>, after: Option<&str>) -> Knob {
     let before = before.map(str::trim).unwrap_or("?");
@@ -224,13 +246,13 @@ mod imp {
 
     pub(super) fn thread_start() {}
 
-    /// `systemctl --user set-property --runtime acpmux.service CPUWeight=… IOWeight=…`, within
-    /// [`super::SET_PROPERTY_BOUND`]: the user manager applies it to the running cgroup, restarts
+    /// `systemctl --user set-property --runtime UNIT CPUWeight=… IOWeight=…` (the daemon's unit or
+    /// its slice), within [`super::SET_PROPERTY_BOUND`]: the user manager applies it to the running cgroup, restarts
     /// nothing and keeps it until the user manager stops (a reboot), so each start asks again.
-    fn set_unit_weight() -> bool {
+    fn set_unit_weight(unit: &str) -> bool {
         let weight = super::UNIT_WEIGHT;
         let Ok(mut child) = cmux_process::Command::new("systemctl")
-            .args(["--user", "set-property", "--runtime", super::UNIT])
+            .args(["--user", "set-property", "--runtime", unit])
             .arg(format!("CPUWeight={weight}"))
             .arg(format!("IOWeight={weight}"))
             .stdin(cmux_process::Stdio::null())
@@ -259,11 +281,23 @@ mod imp {
         let before = read("cpu.weight");
         let mut cpu = super::weight_knob(before.as_deref(), "cpu");
         if super::raise_weight_at_runtime(&path, before.as_deref()) {
-            let after = set_unit_weight().then(|| read("cpu.weight")).flatten();
+            let after = set_unit_weight(super::UNIT).then(|| read("cpu.weight")).flatten();
             cpu = super::raised_knob(before.as_deref(), after.as_deref());
         }
+        let slice = path.rsplit_once('/').map_or("", |(parent, _)| parent).to_owned();
+        let read_slice =
+            |file: &str| std::fs::read_to_string(format!("/sys/fs/cgroup{slice}/{file}")).ok();
+        let slice_before = read_slice("cpu.weight");
+        let slice_cpu = if super::raise_slice_at_runtime(&path, slice_before.as_deref()) {
+            let after =
+                set_unit_weight(super::DAEMON_SLICE).then(|| read_slice("cpu.weight")).flatten();
+            super::raised_knob(slice_before.as_deref(), after.as_deref())
+        } else {
+            super::weight_knob(slice_before.as_deref(), "cpu")
+        };
         vec![
             ("cpu.weight", cpu),
+            ("slice cpu.weight", slice_cpu),
             ("io.weight", super::weight_knob(read("io.weight").as_deref(), "io")),
             ("cgroup", Knob::Took(path)),
         ]
