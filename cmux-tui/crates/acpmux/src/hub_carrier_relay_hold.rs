@@ -58,10 +58,10 @@ impl RelayHold {
     pub(crate) fn carried(&self, relay: &str) {
         let now = Instant::now();
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((until, _)) = held.get_mut(relay) {
-            if *until > now {
-                *until = now;
-            }
+        if let Some((until, _)) = held.get_mut(relay)
+            && *until > now
+        {
+            *until = now;
         }
     }
 
