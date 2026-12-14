@@ -205,6 +205,53 @@ fn checks_are_taken_once_and_bounded() {
     assert!(checks.take(last.token).is_none());
 }
 
+/// A slow probe must leave the pending-check registry free for another
+/// action. Exercise the actual peek path with a reentrant registry operation
+/// instead of depending on a slow app or a wall-clock threshold.
+#[test]
+fn peek_readback_does_not_hold_the_registry_lock() {
+    let checks = Mutex::new(Checks::default());
+    let scroll = || Check::Scroll { bars: vec![], wanted: None };
+    let first = checks.lock().unwrap().add(scroll());
+    let result = Checks::peek_with(&checks, first.token, |check| {
+        let mut guard = checks.try_lock().expect("the probe must run outside the registry lock");
+        let other = guard.add(scroll());
+        assert!(guard.take(other.token).is_some());
+        assert_eq!(check.what(), "scroll");
+        Some(true)
+    });
+    assert_eq!(result, Some(true));
+    let mut guard = checks.lock().unwrap();
+    assert!(guard.take(first.token).is_some(), "peek does not consume the token");
+    assert!(guard.take(first.token).is_none(), "final read still consumes it once");
+}
+
+/// An in-flight peek owns its snapshot through eviction, but eviction must
+/// still make the final token unavailable. The read must never reinsert it.
+#[test]
+fn peek_readback_does_not_resurrect_an_evicted_token() {
+    let checks = Mutex::new(Checks::default());
+    let scroll = || Check::Scroll { bars: vec![], wanted: None };
+    let first = checks.lock().unwrap().add(scroll());
+    assert_eq!(
+        Checks::peek_with(&checks, first.token, |check| {
+            let mut guard = checks.try_lock().expect("the probe must run outside the registry lock");
+            for _ in 0..KEPT {
+                guard.add(scroll());
+            }
+            assert!(guard.take(first.token).is_none());
+            assert_eq!(check.what(), "scroll");
+            Some(true)
+        }),
+        Some(true)
+    );
+    assert_eq!(
+        Checks::peek_with(&checks, first.token, |_| panic!("evicted check must not be read")),
+        None
+    );
+    assert!(checks.lock().unwrap().take(first.token).is_none());
+}
+
 /// Review of 02ca109 (1): a stepper asked for 10 that stopped at 7 has
 /// not reached what was wanted (one step of tolerance); a direction is
 /// reached only by moving that way; a toggle only by a different value.

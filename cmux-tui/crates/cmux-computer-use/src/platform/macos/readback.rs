@@ -17,6 +17,7 @@
 //! read from no value); a guard test refuses the lossy readers in this file.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 use super::ax::Ax;
 use super::sys::{AXError, CFRange};
@@ -992,7 +993,7 @@ impl Check {
 #[derive(Default)]
 pub(super) struct Checks {
     next: u64,
-    pending: VecDeque<(u64, Check)>,
+    pending: VecDeque<(u64, Arc<Check>)>,
 }
 
 impl Checks {
@@ -1002,21 +1003,33 @@ impl Checks {
         self.next += 1;
         let (before, wanted) = check.change();
         let what = check.what();
-        self.pending.push_back((self.next, check));
+        self.pending.push_back((self.next, Arc::new(check)));
         while self.pending.len() > KEPT {
             self.pending.pop_front();
         }
         Expect { token: self.next, what: what.into(), already: before == wanted, before, wanted }
     }
 
-    pub(super) fn take(&mut self, token: u64) -> Option<Check> {
+    pub(super) fn take(&mut self, token: u64) -> Option<Arc<Check>> {
         let i = self.pending.iter().position(|(t, _)| *t == token)?;
         self.pending.remove(i).map(|(_, c)| c)
     }
 
-    /// The check for `token`, left in place (read again later).
-    pub(super) fn get(&self, token: u64) -> Option<&Check> {
-        self.pending.iter().find(|(t, _)| *t == token).map(|(_, c)| c)
+    /// A retained check for `token`, left in place for the final read.
+    fn get(&self, token: u64) -> Option<Arc<Check>> {
+        self.pending.iter().find(|(t, _)| *t == token).map(|(_, c)| Arc::clone(c))
+    }
+
+    pub(super) fn peek_with(
+        checks: &Mutex<Self>,
+        token: u64,
+        read: impl FnOnce(&Check) -> Option<bool>,
+    ) -> Option<bool> {
+        // The check can issue several blocking AX requests. Retain it
+        // under the registry lock, then release the lock before probing so
+        // other windows and apps can register or consume their own checks.
+        let check = checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(token)?;
+        read(&check)
     }
 }
 
