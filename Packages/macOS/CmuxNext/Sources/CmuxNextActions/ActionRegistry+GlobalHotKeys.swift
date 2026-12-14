@@ -3,8 +3,7 @@ extension ActionRegistry {
     /// each takes now (user overrides, else the default). Chords and numbered
     /// families cannot be system-wide hot keys. An action with no single-key
     /// bindings is left out, as is one whose binding's
-    /// `isEnabled` is false (Message the Chief from Any App while the Chief
-    /// pet is off), which leaves its key to other apps. A global action bound
+    /// `isEnabled` is false, which leaves its key to other apps. A global action bound
     /// with `requires:` or `unavailable:` would release its key the same way
     /// while unavailable, so its predicate must read observed state.
     public func globalHotKeys() -> [ActionID: [Shortcut]] {

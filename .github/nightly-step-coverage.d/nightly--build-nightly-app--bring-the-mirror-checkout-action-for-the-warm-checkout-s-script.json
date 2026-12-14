@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Bring the mirror-checkout action for the warm checkout's script",
+  "plumbing": true,
+  "note": "archives the local mirror-checkout action from the host's git mirror so the warm checkout's script can run (#70344); continue-on-error, no product check"
+}

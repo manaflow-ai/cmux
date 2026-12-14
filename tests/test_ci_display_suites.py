@@ -24,6 +24,10 @@ class DerivedNeverCommittedTest(unittest.TestCase):
     stale on every pull request that added a display test (generated_files_guard.py refuses a new committed
     generated file, so the PR autofix could not write it) and stayed stale until the post-merge base autofix."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls.derived_rows = display_suites.display_suites(ROOT)
+
     def test_no_committed_list(self):
         self.assertFalse((ROOT / "scripts/ci/display-suites.txt").exists(),
                          "scripts/ci/display-suites.txt is committed: derive it with scripts/ci/display_suites.py")
@@ -57,11 +61,11 @@ class DerivedNeverCommittedTest(unittest.TestCase):
         done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/display_suites.py")],
                               capture_output=True, text=True, check=True)
         rows = [line for line in done.stdout.splitlines() if line and not line.startswith("#")]
-        self.assertEqual(rows, display_suites.display_suites(ROOT))
+        self.assertEqual(rows, self.derived_rows)
         self.assertTrue(all(len(row.split()) == 2 and "." in row.split()[1] for row in rows), rows)
 
     def test_the_list_names_the_known_display_suites(self):
-        rows = display_suites.display_suites(ROOT)
+        rows = self.derived_rows
         for row in ("Packages/macOS/CmuxNext CmuxNextAppTests.SidebarMultiViewHomeTests",
                     "Packages/macOS/CmuxNext CmuxNextAppTests.SidebarRowsMoveOnRenderServerTests"):
             self.assertIn(row, rows)

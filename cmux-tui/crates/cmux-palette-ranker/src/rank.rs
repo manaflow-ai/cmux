@@ -356,18 +356,28 @@ fn frecency_boost(store: Option<&Frecency>, key: Option<&str>, now: f64) -> i64 
 }
 
 fn top_frecency_keys(store: Option<&Frecency>, limit: usize, now: f64) -> Vec<String> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let Some(entries) = store.and_then(|store| store.entries.as_ref()) else { return Vec::new() };
     let mut scored: Vec<(&String, f64)> = entries
         .keys()
         .map(|key| (key, frecency_score(store, Some(key), now)))
         .filter(|(_, score)| *score >= 0.05)
         .collect();
-    scored.sort_by(|a, b| {
+    let order = |a: &(&String, f64), b: &(&String, f64)| {
         b.1.partial_cmp(&a.1)
             .filter(|order| order.is_ne())
             .unwrap_or_else(|| js_string_cmp(a.0, b.0))
-    });
-    scored.into_iter().take(limit).map(|(key, _)| key.clone()).collect()
+    };
+    // The score filter excludes NaN, and distinct keys have a unique UTF-16 order.
+    // Select the same prefix as a full sort, then sort only the retained keys.
+    if scored.len() > limit {
+        scored.select_nth_unstable_by(limit, order);
+        scored.truncate(limit);
+    }
+    scored.sort_unstable_by(order);
+    scored.into_iter().map(|(key, _)| key.clone()).collect()
 }
 
 /// The rows that may lift for `raw`, strongest first.
@@ -673,7 +683,7 @@ pub(crate) fn rank(
             prepared.shortcuts[index].as_deref().is_some_and(|row| shortcut::matches(chord, row))
         })
     };
-    let mut scored: Vec<Scored> = Vec::new();
+    let mut scored: Vec<Scored> = Vec::with_capacity(entries.len());
     // Scores `rows`; with `keep`, also collects the rows a query extending this one may match in
     // this pass (see `Narrowing`).
     let rank_pass = |allows_typo: bool,
@@ -1000,3 +1010,7 @@ pub(crate) fn rank(
     }
     RankAnswer { sections: sections_of(order, rows_by_section), strict_matches }
 }
+
+#[cfg(test)]
+#[path = "rank_tests.rs"]
+mod tests;

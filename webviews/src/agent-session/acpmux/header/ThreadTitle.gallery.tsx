@@ -12,8 +12,8 @@ const menuRows = (move: "local" | "cloud", targets: readonly string[]): ChatMenu
   menuGroups(
     [{ key: "rename", label: "Rename", icon: "action.edit", accelerator: "R", onSelect: () => undefined }],
     [
-      { key: "newTerminal", label: "New terminal", icon: "terminal", onSelect: () => undefined },
-      { key: "newBrowser", label: "New browser", icon: "browser", onSelect: () => undefined },
+      { key: "newTerminal", label: "New Terminal", icon: "terminal", onSelect: () => undefined },
+      { key: "newBrowser", label: "New Browser", icon: "browser", onSelect: () => undefined },
       { key: "fork", label: "Fork", icon: FORK_ICON, accelerator: "F", onSelect: () => undefined },
     ],
     [

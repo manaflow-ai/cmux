@@ -5,7 +5,8 @@ import Foundation
 /// (Documents protected without Full Disk Access; `~/.ssh` and Library open, T45), and this iPhone's grant on
 /// each Mac as hostd records it. Launch arguments pick the Mac's side: `-cmux-mobile-folders-off`
 /// (Let iPhones Browse Folders is off), `-cmux-mobile-folders-older` (a Mac from before folder
-/// browsing), `-cmux-mobile-folders-full-disk` (cmux has Full Disk Access). Its refusals carry only
+/// browsing), `-cmux-mobile-folders-full-disk` (cmux has Full Disk Access), `-cmux-mobile-folders-slow`
+/// (each answer takes 5 s, so the browser's loading state can be seen). Its refusals carry only
 /// the Mac's close code; ``MacFolderBrowsing`` words them with the Mac's name.
 public final class MockMacFolderHost {
     public static let home = "/Users/aziz"
@@ -17,6 +18,9 @@ public final class MockMacFolderHost {
     public private(set) var revokes: [String] = []
     public var support: MacFolderSupport
     public var fullDisk: Bool
+    /// How long the Mac takes to answer each request: a moment, or long enough to see the loading
+    /// state (`-cmux-mobile-folders-slow`).
+    public var latency: Duration
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         if arguments.contains("-cmux-mobile-folders-off") {
@@ -27,6 +31,7 @@ public final class MockMacFolderHost {
             support = .serves
         }
         fullDisk = arguments.contains("-cmux-mobile-folders-full-disk")
+        latency = arguments.contains("-cmux-mobile-folders-slow") ? .seconds(5) : .milliseconds(150)
     }
 
     /// The Mac forgot every grant (its switch turned off and on).
@@ -163,7 +168,7 @@ extension MockWorkspaceCreationBackend: MacFolderBackend {
 
     /// A short wait, as a Mac's answer takes, so the loading state shows in captures.
     private func folderLatency() async throws {
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: folderHost.latency)
     }
 }
 #endif

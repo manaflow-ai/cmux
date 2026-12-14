@@ -19,7 +19,10 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-import workload_entrypoints
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+import workload_entrypoints  # noqa: E402
 
 
 GUARD_WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci-guards.yml"
@@ -67,6 +70,9 @@ PATH_OWNERS = {
     # test_runner_routing_table.py imports the routing check and reads every
     # workflow's runs-on against .github/runners.json.
     "scripts/ci/runner_routing_table.py": frozenset(("ci",)),
+    # hosted_light_policy.py (the light-job credential guard, out of the routing table for RFD 0106 R3)
+    # reads every workflow against .github/runners.json too.
+    "scripts/ci/hosted_light_policy.py": frozenset(("ci",)),
 
     # test_ci_upload_artifact_retention.py reads its allowlist.
     "tests/upload_artifact_retention_allowlist.json": frozenset(("ci",)),
@@ -74,7 +80,6 @@ PATH_OWNERS = {
     ".github/artifact-retention.json": frozenset(("ci",)),
     "scripts/ci/artifact_retention.py": frozenset(("ci",)),
     ".github/workflows/ci-health-report.yml": frozenset(("ci",)),
-    ".github/workflows/ci-queue-janitor.yml": frozenset(("ci",)),
     ".github/workflows/required-checks-drift.yml": frozenset(("ci",)),
     # Many groups load the two reusable workflows with yaml.safe_load rather
     # than naming them in a `run:`, so every group observes an edit to them.
@@ -153,9 +158,6 @@ PATH_OWNERS = {
     "scripts/ci/nightly-sparkle-key.sh": frozenset(("release-notary",)),
     "scripts/ci/product_input_identity.py": frozenset(("preflight",)),
     "scripts/ci/ci_health_report.py": frozenset(("ci",)),
-    "scripts/ci/queue_janitor.py": frozenset(("ci",)),
-    # test_ci_starved_labels.py (ci) loads it by path; queue_janitor.py imports it.
-    "scripts/ci/starved_labels.py": frozenset(("ci",)),
     "scripts/ci/required_status_checks.py": frozenset(("ci",)),
     "scripts/ci/relocate_package_framework_rpaths.py": frozenset(("preflight",)),
     "scripts/ci/restore-app-host-test-product.sh": frozenset(("preflight",)),
@@ -194,8 +196,6 @@ PATH_OWNERS = {
     # route, so the ci group's router tests observe an edit to it even though
     # no guard step names it in a `run:`.
     "scripts/ci/select_package_tests.py": frozenset(("ci",)),
-    # test_ci_delta_since_green.py imports it; ci.yml runs the base copy.
-    "scripts/ci/delta_since_green.py": frozenset(("ci",)),
     # test_ci_package_interface_fingerprint.py imports it; the package lane runs it.
     "scripts/ci/package_interface_fingerprint.py": frozenset(("ci",)),
     "scripts/ci/swift_incremental_diagnostics.py": frozenset(("preflight",)),
@@ -215,12 +215,14 @@ ROUTING_POLICY_PATHS = frozenset({
     ".github/workflows/ci.yml",
     ".github/workflows/ci-guards.yml",
     "scripts/ci/detect_ci_change_areas.py",
+    "scripts/ci/ci_source_refs.py",
+    "scripts/ci/ci_package_closure.py",
     "scripts/ci/detect_linux_guard_changes.py",
     "scripts/ci/workflow_guard_groups.py",
     "scripts/ci/workload_entrypoints.py",
     "scripts/ci/cmux-workload-profiles.json",
     "tests/test_ci_change_areas.py",
-    "tests/test_ci_fork_runner_routing.py",
+    "tests/fork_runner_routing.py",
     "tests/test_ci_linux_guard_routing.py",
     "tests/test_ci_guard_workflow_structure.py",
 })

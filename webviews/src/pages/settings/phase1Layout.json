@@ -25,7 +25,7 @@
     {
       "id": "system",
       "label": "System",
-      "categories": ["notifications", "keyboard", "import", "developer", "development", "updates"]
+      "categories": ["notifications", "keyboard", "import", "developer", "updates"]
     }
   ],
   "conditionals": {
@@ -377,6 +377,11 @@
               "summary": "Language used for menus, settings and system messages."
             },
             {
+              "key": "updates.showFeatureTips",
+              "title": "Show feature tips",
+              "summary": "Show short inline tips highlighting features you have not tried."
+            },
+            {
               "key": "general.storage",
               "title": "Local storage",
               "summary": "Manage archived workspaces, worktree cleanup and build caches."
@@ -419,6 +424,11 @@
           "leadWidget": "updateHero",
           "rows": [
             {
+              "key": "updates.showWhatsNew",
+              "title": "Show What's New after updates",
+              "summary": "Open release notes once after cmux installs a new version."
+            },
+            {
               "key": "updates.channel",
               "title": "Update channel",
               "summary": "Choose how early you receive new builds and features."
@@ -427,21 +437,6 @@
               "key": "updates.automatic",
               "title": "Automatic updates",
               "summary": "Download updates in the background and install them on restart."
-            },
-            {
-              "key": "updates.changelog",
-              "title": "Changelog",
-              "summary": "Read what changed in recent cmux releases."
-            },
-            {
-              "key": "updates.showWhatsNew",
-              "title": "Show What's New after updates",
-              "summary": "Open release notes once after cmux installs a new version."
-            },
-            {
-              "key": "updates.showFeatureTips",
-              "title": "Show feature tips",
-              "summary": "Show short inline tips highlighting features you have not tried."
             }
           ]
         }
@@ -469,11 +464,6 @@
               "key": "appearance.fontSmoothing",
               "title": "Text smoothing",
               "summary": "Adjust macOS font antialiasing weight across dark and light surfaces."
-            },
-            {
-              "key": "appearance.borders",
-              "title": "Borders",
-              "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
             }
           ]
         },
@@ -487,7 +477,7 @@
               "summary": "Follow macOS appearance or lock cmux to Light or Dark."
             },
             {
-              "key": "appearance.appTheme",
+              "key": "appearance.theme",
               "title": "Color scheme",
               "summary": "Palette applied to windows, panels and terminals."
             },
@@ -498,8 +488,8 @@
             },
             {
               "key": "appearance.themeFile",
-              "title": "Theme file",
-              "summary": "Edit your custom Ghostty or cmux theme file directly."
+              "title": "Ghostty config",
+              "summary": "Edit your Ghostty config file directly."
             }
           ]
         },
@@ -634,7 +624,7 @@
         "appearance.surfaces.agentPane.opacity",
         "appearance.inactiveWindowDim",
         "appearance.wallpaperTint",
-        "appearance.theme",
+        "appearance.appTheme",
         "appearance.rotateFavoriteThemes",
         "customize.doctorNotice"
       ]
@@ -853,6 +843,11 @@
           "title": "Panes and Splits",
           "rows": [
             {
+              "key": "appearance.chromeStyle",
+              "title": "Window style",
+              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
+            },
+            {
               "key": "layout.newPanePlacement",
               "title": "New panes",
               "summary": "Choose whether new terminals and browsers open as tabs or automatic splits."
@@ -881,6 +876,11 @@
               "key": "layout.dockColumnEdge",
               "title": "Docked column side",
               "summary": "Choose which edge pinned columns dock to."
+            },
+            {
+              "key": "appearance.borders",
+              "title": "Borders",
+              "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
             }
           ]
         },
@@ -931,7 +931,6 @@
         "layout.scrollAreas",
         "layout.scrollModifier",
         "layout.pagesHandleCommandScroll",
-        "appearance.chromeStyle",
         "appearance.toolbarButtonStyle",
         "appearance.homeCardStyle",
         "appearance.titleAreaTone",
@@ -1352,11 +1351,6 @@
               "summary": "Adjust the display scale for agent chat panes; reset with ⌘0."
             },
             {
-              "key": "agentPane.display.layout.messages",
-              "title": "Message layout",
-              "summary": "Choose bubbles on the right or flat rows with an accent bar on the left."
-            },
-            {
               "key": "agentPane.display.layout.composer",
               "title": "Message box shape",
               "summary": "Choose rounded, pill, or docked square styling for the composer."
@@ -1594,59 +1588,7 @@
       "cut": []
     },
     "cloud": {
-      "sections": [
-        {
-          "id": "cloud-workspaces",
-          "title": "Cloud Workspaces",
-          "rows": [
-            {
-              "key": "cloud.newWorkspacesInCloud",
-              "title": "Run new workspaces in Cloud",
-              "summary": "Give each new workspace its own Cloud machine where its chats run."
-            },
-            {
-              "key": "cloud.autoCloud",
-              "title": "Auto-place chats in Cloud",
-              "summary": "Run new chats locally when room is available, otherwise on a Cloud machine."
-            },
-            {
-              "key": "cloud.useMyGitHubLogin",
-              "title": "Share GitHub login",
-              "summary": "Reuse this Mac's GitHub CLI credentials on Cloud machines for git and gh."
-            },
-            {
-              "key": "cloud.defaultImage",
-              "title": "Default image",
-              "summary": "Base Cloud environment used for new Cloud chats; Auto matches the repository."
-            },
-            {
-              "key": "cloud.agentsStartWithoutAsking",
-              "title": "Let agents start Cloud machines",
-              "summary": "Allow agents, CLI commands, and scripts to create Cloud machines without prompting."
-            },
-            {
-              "key": "cloud.turnCheckpoints",
-              "title": "Save turn checkpoints",
-              "summary": "Snapshot the Cloud machine before each turn so you can revert in seconds."
-            },
-            {
-              "key": "cloud.addFolderLive",
-              "title": "Add folders to running chats",
-              "summary": "Allow adding read-only local folders to active Cloud chats."
-            },
-            {
-              "key": "cloud.agentMemory.follow",
-              "title": "Sync agent memory to Cloud",
-              "summary": "Carry CLAUDE.md, AGENTS.md, skills, and memory notes to Cloud machines."
-            },
-            {
-              "key": "cloud.newWorkspaceFolder",
-              "title": "New Cloud Workspaces Start In",
-              "summary": "Current Folder copies your git working copy to the new machine."
-            }
-          ]
-        }
-      ],
+      "sections": [],
       "cut": []
     },
     "models": {
@@ -1805,6 +1747,11 @@
           "title": "Shortcuts and Layout",
           "rows": [
             {
+              "key": "keyboard.shortcuts",
+              "title": "Keyboard shortcuts",
+              "summary": "View and customize shortcuts for every cmux command."
+            },
+            {
               "key": "app.keyStyle",
               "title": "Navigation key style",
               "summary": "Use standard, Vim (j/k), or Emacs (⌃N/⌃P) bindings in lists."
@@ -1930,9 +1877,34 @@
               "summary": "Enable Inspect Element and ⌥⌘I in chats, Home, Markdown, and Settings."
             },
             {
+              "key": "developerTools.pointAtElement",
+              "title": "Point at Element in Menus",
+              "summary": "Show Point at Element… in right-click menus."
+            },
+            {
               "key": "app.internalDeveloperMode",
               "title": "Internal Developer Mode",
               "summary": "Show Debug commands in the Command Palette."
+            }
+          ]
+        },
+        {
+          "id": "internal",
+          "title": "Internal",
+          "visibleWhen": {
+            "parent": "app.internalDeveloperMode",
+            "equals": true
+          },
+          "rows": [
+            {
+              "key": "macScreen.debug.relayOnly",
+              "title": "Relay Only",
+              "summary": "Screen Sharing streams only through the TURN relay, skipping direct paths. DEV builds only."
+            },
+            {
+              "key": "deviceHub.url",
+              "title": "Device Hub Address",
+              "summary": "The hub Screen Sharing and Your Devices connect through. Empty uses cmux's. DEV builds only."
             }
           ]
         }

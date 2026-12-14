@@ -35,6 +35,7 @@ import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inline
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { entranceAllowed } from "../../shared/pageReveal";
+import { watchStalledEntrances } from "./entranceClock";
 
 import { type MdBlock, parseMarkdown, footnoteOrder, MAX_REPLY_DATA_URLS, dataUrlsOverBudget } from "./markdownModel";
 import { ReplyScan } from "./replyScan";
@@ -123,7 +124,7 @@ function Block({
         );
       // Only images (a before/after pair, a screenshot alone on its line): a row of thumbnails, once
       // the paragraph has finished arriving (a half-written line may still turn into prose).
-      const images = tail || opts.thumbnails === false ? undefined : imageOnlyItems(block.text);
+      const images = tail ? undefined : shownMedia(imageOnlyItems(block.text), opts, true);
       if (images)
         return (
           <p className={`cv-p cv-p--images${motion}`}>
@@ -134,7 +135,7 @@ function Block({
         );
       // An image path in a sentence stays its chip there; its thumbnail draws under the paragraph,
       // once the paragraph has finished arriving.
-      const named = tail || opts.thumbnails === false ? [] : proseImages(block.text);
+      const named = tail ? [] : (shownMedia(proseImages(block.text), opts) ?? []);
       return (
         <>
           <p className={`cv-p${motion}`}>{inline(block.text)}</p>
@@ -298,9 +299,20 @@ function Block({
   }
 }
 
+/// The images and videos a block draws. A sent prompt (`thumbnails: false`) draws no image thumbnails, as
+/// the images it sent show above its bubble (UserBubble.tsx), but a web video it links has no other place
+/// to play, so it plays as a reply's does (Lawrence, 2026-12-04: every place a chat names a video). `whole`
+/// (a paragraph of only media) keeps the row only when every item is such a video, else it reads as prose.
+function shownMedia(items: ThumbItem[] | undefined, opts: InlineOptions, whole = false): ThumbItem[] | undefined {
+  if (!items || opts.thumbnails !== false) return items;
+  const videos = items.filter((item) => isRemoteMedia(item.src));
+  if (whole) return videos.length && videos.length === items.length ? videos : undefined;
+  return videos;
+}
+
 /// A list item's image paths, as thumbnails under its text (a last item still arriving has none yet).
 function ItemThumbs({ text, opts, streaming }: { text: string; opts: InlineOptions; streaming: boolean }) {
-  const named = streaming || opts.thumbnails === false ? [] : proseImages(text);
+  const named = streaming ? [] : (shownMedia(proseImages(text), opts) ?? []);
   return named.length ? (
     <span className="cv-li__images">
       <Thumbs items={named} opts={opts} />
@@ -460,6 +472,10 @@ export type MarkdownProps = InlineOptions & {
   messageAt?: number;
 };
 
+const EMPTY_KEYED_BLOCKS: readonly KeyedBlock[] = [];
+const EMPTY_NOTES: readonly { entry: KeyedBlock; index: number }[] = [];
+const EMPTY_NODES: ReactNode[] = [];
+
 function noteRank(block: MdBlock, opts: InlineOptions): number {
   return block.type === "footnote" ? (opts.notes?.numbers.get(block.id) ?? Number.MAX_SAFE_INTEGER) : 0;
 }
@@ -501,13 +517,22 @@ export function Markdown({
         : undefined,
     [commonmark, children, messageAt],
   );
-  const blocks =
-    whole ?? acpmuxPerf.timed("markdown.parse", () => parser.current!.update(children, { streaming, messageAt }));
+  if (!whole) {
+    acpmuxPerf.timed("markdown.parse", () => parser.current!.advance(children, { streaming, messageAt }));
+  }
+  const closedBlocks: readonly KeyedBlock[] = whole ? EMPTY_KEYED_BLOCKS : parser.current!.closedBlocks;
+  const tailBlocks: readonly KeyedBlock[] = whole ?? parser.current!.tailBlocks;
+  const totalBlocks = closedBlocks.length + tailBlocks.length;
   // While streaming, the blocks before the parser's last safe boundary are closed (BlockView).
-  const closedCount = streaming && !whole ? parser.current!.closedCount : 0;
+  const closedCount = streaming && !whole ? closedBlocks.length : 0;
   // Blocks there at the first render (history, a row scrolled into view) never animate.
   const atMount = useRef<Set<string> | null>(null);
-  atMount.current ??= new Set(blocks.map((entry) => entry.key));
+  if (atMount.current === null) {
+    const keys = new Set<string>();
+    for (const entry of closedBlocks) keys.add(entry.key);
+    for (const entry of tailBlocks) keys.add(entry.key);
+    atMount.current = keys;
+  }
   // Blocks first drawn while entrances wait (the page hidden or just shown again).
   const awayBlocks = useRef(new Set<string>());
   // A streaming reply's closed text is read once, as it closes, and only the text after it on each
@@ -570,6 +595,8 @@ export function Markdown({
   const streamedFences = useRef(new Set<string>());
   // A later token must not invalidate every completed code block's memoized props.
   const artifactRevisions = useRef(new WeakMap<MdBlock, number | undefined>());
+  const artifactRevisionRef = useRef(artifactRevision);
+  artifactRevisionRef.current = artifactRevision;
   const freshChars = fresh?.reduce((sum, step) => sum + step.count, 0) ?? 0;
   // Only a revealed reply (RevealedMarkdown passes `fresh`) fades its newest text in.
   const freshTail: FreshTail | undefined =
@@ -580,15 +607,52 @@ export function Markdown({
   // came while the user was away: it never enters (WebKit would play its suspended entrance on
   // return, shared/pageReveal.ts). It still hands its code over like any live block.
   const away = streaming && !entranceAllowed();
-  const draw = (entry: KeyedBlock, index: number) => {
-    if (!artifactRevisions.current.has(entry.block)) artifactRevisions.current.set(entry.block, artifactRevision);
+  // A streamed block's entrance (`.cv-enter`) that WebKit never plays is finished, not left at
+  // opacity 0 (entranceClock.ts). One timer per page, armed only while a reply streams.
+  useLayoutEffect(() => {
+    if (streaming) watchStalledEntrances();
+  });
+  // Footnote definitions draw as the reply's notes, under a rule, in reference order (an
+  // unreferenced note last). Cache closed footnotes so streaming tail tokens do O(1) work when
+  // there are no footnotes.
+  const closedNotes = useMemo(() => {
+    let found: { entry: KeyedBlock; index: number }[] | undefined;
+    for (let index = 0; index < closedBlocks.length; index += 1) {
+      const entry = closedBlocks[index]!;
+      if (entry.block.type === "footnote") {
+        found ??= [];
+        found.push({ entry, index });
+      }
+    }
+    return found ?? EMPTY_NOTES;
+  }, [closedBlocks]);
+  let tailNotes: { entry: KeyedBlock; index: number }[] | undefined;
+  for (let i = 0; i < tailBlocks.length; i += 1) {
+    const entry = tailBlocks[i]!;
+    if (entry.block.type === "footnote") {
+      tailNotes ??= [];
+      tailNotes.push({ entry, index: closedBlocks.length + i });
+    }
+  }
+  const notes =
+    closedNotes.length === 0 && !tailNotes
+      ? EMPTY_NOTES
+      : [...closedNotes, ...(tailNotes ?? [])].sort(
+          (a, b) => noteRank(a.entry.block, opts) - noteRank(b.entry.block, opts),
+        );
+  // Notes are displayed in reference order, which may differ from their source order.
+  const trailingIndex = notes.at(-1)?.index ?? totalBlocks - 1;
+  const draw = (entry: KeyedBlock, index: number, blockTrailing: ReactNode) => {
+    if (!artifactRevisions.current.has(entry.block)) {
+      artifactRevisions.current.set(entry.block, artifactRevisionRef.current);
+    }
     const live = !atMount.current!.has(entry.key);
     if (live && away) awayBlocks.current.add(entry.key);
     // The last block is a fence still arriving. Read from the parsed (safe) tail, not the raw
     // fence count: a closer still being typed is held back (safeTail.ts), so the card stays open
     // until the closed one draws the same lines, and an opener held back after a closed fence does
     // not turn that fence back into an open one.
-    const open = streaming && index === blocks.length - 1 && entry.block.type === "code" && entry.block.open === true;
+    const open = streaming && index === totalBlocks - 1 && entry.block.type === "code" && entry.block.open === true;
     if (open) streamedFences.current.add(entry.key);
     return (
       <BlockView
@@ -600,28 +664,74 @@ export function Markdown({
         enter={streaming && live && !awayBlocks.current.has(entry.key)}
         code={open ? "open" : plainCode ? "plain" : live || streamedFences.current.has(entry.key) ? "handoff" : "final"}
         // Only the open block fades its newest text in: a closed block is drawn once and never again.
-        tail={index === blocks.length - 1 && index >= closedCount ? freshTail : undefined}
-        trailing={index === trailingIndex ? trailing : undefined}
+        tail={index === totalBlocks - 1 && index >= closedCount ? freshTail : undefined}
+        trailing={blockTrailing}
         artifactIdentity={artifactIdentity ? `${artifactIdentity}\u0000${entry.key}` : undefined}
         artifactRevision={artifactRevisions.current.get(entry.block)}
       />
     );
   };
-  // Footnote definitions draw as the reply's notes, under a rule, in reference order (an
-  // unreferenced note last).
-  const notes = blocks
-    .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => entry.block.type === "footnote")
-    .sort((a, b) => noteRank(a.entry.block, opts) - noteRank(b.entry.block, opts));
-  // Notes are displayed in reference order, which may differ from their source order.
-  const trailingIndex = notes.at(-1)?.index ?? blocks.length - 1;
+  // Memoize closed-block ReactElements so streaming tail tokens reuse exact element & props object
+  // references for every closed block while keeping all blocks in one flat sibling array (so a
+  // block moving from tail -> closed keeps its key and never unmounts/remounts).
+  const trailingInClosed = trailingIndex < closedBlocks.length && notes.length === 0 ? trailing : undefined;
+  const closedElements = useMemo<ReactNode[]>(() => {
+    if (closedBlocks.length === 0) return EMPTY_NODES;
+    const out: ReactNode[] = [];
+    for (let index = 0; index < closedBlocks.length; index += 1) {
+      const entry = closedBlocks[index]!;
+      if (entry.block.type === "footnote") {
+        out.push(null);
+        continue;
+      }
+      if (!artifactRevisions.current.has(entry.block)) {
+        artifactRevisions.current.set(entry.block, artifactRevisionRef.current);
+      }
+      const live = !atMount.current!.has(entry.key);
+      if (live && away) awayBlocks.current.add(entry.key);
+      out.push(
+        <BlockView
+          key={entry.key}
+          closed={index < closedCount}
+          block={entry.block}
+          opts={opts}
+          depth={0}
+          enter={streaming && live && !awayBlocks.current.has(entry.key)}
+          code={plainCode ? "plain" : live || streamedFences.current.has(entry.key) ? "handoff" : "final"}
+          tail={undefined}
+          trailing={index === closedBlocks.length - 1 ? trailingInClosed : undefined}
+          artifactIdentity={artifactIdentity ? `${artifactIdentity}\u0000${entry.key}` : undefined}
+          artifactRevision={artifactRevisions.current.get(entry.block)}
+        />,
+      );
+    }
+    return out;
+  }, [closedBlocks, closedCount, opts, streaming, plainCode, away, artifactIdentity, trailingInClosed]);
+  const childrenNodes: ReactNode[] =
+    tailBlocks.length === 0
+      ? closedElements
+      : closedElements.length === 0
+        ? tailBlocks.map((entry, i) =>
+            entry.block.type === "footnote" ? null : draw(entry, i, i === trailingIndex ? trailing : undefined),
+          )
+        : [
+            ...closedElements,
+            ...tailBlocks.map((entry, i) => {
+              const index = closedBlocks.length + i;
+              return entry.block.type === "footnote"
+                ? null
+                : draw(entry, index, index === trailingIndex ? trailing : undefined);
+            }),
+          ];
   return (
     <ReplyFoldersContext.Provider value={folders}>
       <div className={`cv-md selectable ${className}`}>
-        {blocks.map((entry, index) => (entry.block.type === "footnote" ? null : draw(entry, index)))}
+        {childrenNodes}
         {notes.length > 0 && (
           <section className="cv-footnotes" role="doc-endnotes">
-            <ol>{notes.map(({ entry, index }) => draw(entry, index))}</ol>
+            <ol>
+              {notes.map(({ entry, index }) => draw(entry, index, index === trailingIndex ? trailing : undefined))}
+            </ol>
           </section>
         )}
       </div>

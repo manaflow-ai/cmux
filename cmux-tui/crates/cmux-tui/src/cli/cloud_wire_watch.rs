@@ -17,58 +17,21 @@
 //! header is `cmux-build-space`'s, on the ticket and the upgrade alike: a
 //! misconfigured dev build mints no ticket and opens no socket.
 
-use std::io::{Read as _, Write as _};
 use std::time::Duration;
 
-use futures_util::{SinkExt as _, StreamExt as _};
+use futures_util::SinkExt as _;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::cloud_client_session::secure_origin;
-use super::cloud_pair_invite_watch::closed;
+use super::cloud_watch::{self, Socket, closed};
 
-// timeout: a ticket request or an upgrade that never answers fails this connection (the app backs off and retries).
-const TIMEOUT: Duration = Duration::from_secs(20);
-/// A wire frame (a snapshot of the team's machines) stays well under this.
-const MAX_MESSAGE: usize = 8 << 20;
+// timeout: a ticket request that never answers fails this connection (the app backs off and retries).
+const TICKET_TIMEOUT: Duration = Duration::from_secs(20);
 /// The wire socket's protocol.
 pub(crate) const SUBPROTOCOL: &str = "cmux.wire.v1";
-
-/// `Some(exit code)` when `args` is `cloud wire-watch`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (_global, command_args) = super::parse_globals(args).ok()?;
-    let [cloud, noun, rest @ ..] = command_args.as_slice() else { return None };
-    if cloud != "cloud" || noun != "wire-watch" {
-        return None;
-    }
-    let mut stdout = std::io::stdout().lock();
-    let mut emit = |line: &Value| {
-        let _ = writeln!(stdout, "{line}").and_then(|()| stdout.flush());
-    };
-    if !rest.is_empty() {
-        emit(&closed(None, Some("cmux cloud wire-watch takes its request as JSON on stdin")));
-        return Some(1);
-    }
-    let mut input = Vec::new();
-    if std::io::stdin().read_to_end(&mut input).is_err() {
-        emit(&closed(None, Some("the request could not be read")));
-        return Some(1);
-    }
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            emit(&closed(None, Some(&error.to_string())));
-            return Some(1);
-        }
-    };
-    let last = runtime.block_on(watch(&input, &mut emit));
-    emit(&last);
-    Some(0)
-}
 
 /// One wire request from stdin.
 #[derive(Debug, PartialEq, Eq)]
@@ -116,7 +79,7 @@ pub(crate) fn protocols(ticket: &str, team: Option<&str>) -> String {
 async fn mint_ticket(wire: &Wire) -> Result<String, String> {
     let user_agent = concat!("cmux/", env!("CARGO_PKG_VERSION"));
     let (_base, http) =
-        cmux_cloud_client::http(&wire.origin, Some(&wire.access), None, user_agent, TIMEOUT)
+        cmux_cloud_client::http(&wire.origin, Some(&wire.access), None, user_agent, TICKET_TIMEOUT)
             .map_err(|error| error.to_string())?;
     let response = http
         .post(format!("{}/v1/wire/ticket", wire.origin))
@@ -151,22 +114,10 @@ pub(crate) async fn watch(input: &[u8], emit: &mut impl FnMut(&Value)) -> Value 
         Ok(stream) => stream,
         Err(last) => return last,
     };
-    while let Some(message) = stream.next().await {
-        let bytes = match message {
-            Ok(Message::Text(text)) => text.as_str().as_bytes().to_vec(),
-            Ok(Message::Binary(bytes)) => bytes.to_vec(),
-            Ok(Message::Ping(_)) => {
-                // tungstenite queues the pong for a ping; flush sends it.
-                let _ = stream.flush().await;
-                continue;
-            }
-            Ok(Message::Close(frame)) => return closed(frame.map(|f| u16::from(f.code)), None),
-            Ok(_) => continue,
-            Err(error) => return closed(None, Some(&error.to_string())),
-        };
-        // One JSON object per line, as the Worker sent it; anything else is skipped.
-        let Ok(frame @ Value::Object(_)) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
+    loop {
+        let frame = match cloud_watch::next_frame(&mut stream).await {
+            Ok(frame) => frame,
+            Err(last) => return last,
         };
         if frame.get("t").and_then(Value::as_str) == Some("welcome") {
             let subscribe = json!({"t": "subscribe"}).to_string();
@@ -176,11 +127,7 @@ pub(crate) async fn watch(input: &[u8], emit: &mut impl FnMut(&Value)) -> Value 
         }
         emit(&frame);
     }
-    closed(None, None)
 }
-
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// Opens the wire socket with `ticket`: the ticket and the team ride in the
 /// subprotocol, the access token never does. `Err` is the closing line.
@@ -198,23 +145,7 @@ pub(crate) async fn open(wire: &Wire, ticket: &str) -> Result<Socket, Value> {
     if let Some(version) = wire.version.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
         headers.insert("x-cmux-client-version", version);
     }
-    if let Err(error) = cmux_build_space::insert(headers) {
-        return Err(closed(None, Some(&error.to_string())));
-    }
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_MESSAGE))
-        .max_frame_size(Some(MAX_MESSAGE));
-    let connect = cmux_egress::ws::connect_async_with_config(
-        request,
-        Some(config),
-        false,
-        "cmux_tui::cli::cloud_wire_watch",
-    );
-    match tokio::time::timeout(TIMEOUT, connect).await {
-        Err(_) => Err(closed(None, Some("handshake timed out"))),
-        Ok(Err(error)) => Err(closed(None, Some(&error.to_string()))),
-        Ok(Ok((stream, _))) => Ok(stream),
-    }
+    cloud_watch::connect(request, cloud_watch::Kind::Wire).await
 }
 
 #[cfg(test)]

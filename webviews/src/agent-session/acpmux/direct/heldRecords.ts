@@ -4,17 +4,24 @@ import { type EventRecord, startsTurn, mergeEventRecords } from "./records";
 /// Records one older page asks for at most (`limit`), with OLDER_PAGE_BYTES.
 export const OLDER_PAGE_RECORDS = 4_000;
 
-/// The most held records a rebuild folds again (`rebuild`).
-export const REBUILD_WINDOW = 10_000;
-/// How many records a chat left open keeps when it lets go of its oldest (`shedOlderHeld`).
-/// With Pretext removed and TanStack Virtual mounting only the visible DOM rows, holding 4,000-8,000
-/// records keeps dozens of full turns in memory so scrolling up and down does not evict and reload
-/// chunks of prompts.
-export const HELD_KEPT = 4_000;
-/// How many records a chat left open holds before its oldest are let go (`shedOlderHeld`).
+/// The most held records a rebuild folds again (`rebuild`): a pane open on a busy chat holds every
+/// record streamed since it opened, and a lag read or a repaired turn refolded all of them.
+export const REBUILD_WINDOW = 5_000;
+/// How many records a chat left open keeps when it lets go of its oldest (`shedOlderHeld`). It sets what every
+/// open chat holds, whatever draws the rows: the records, their folded rows and their indexes stay in the heap
+/// even when the list mounts only the rows on screen. At 500, one chat grown live to 100k rows drew 1.16x an
+/// empty chat's renderer memory; at 4,000 (#75544), 5.61x, with 3.73x its streaming CPU
+/// (bench/chat-100k-flat.bench.ts grown_x1; Leo, 2026-11-14: "memory and cpu staying flat on infinite chats").
+/// Scrolling up past the cut reads one older page (`OLDER_PAGE_RECORDS`) to have them back; rows on screen are
+/// held back from a cut by `HELD_IN_VIEW`, so a shed never takes rows away while the reader watches.
+export const HELD_KEPT = 500;
+/// How many records a chat left open holds before its oldest are let go (`shedOlderHeld`): twice what a cut
+/// keeps, so it sheds at most once per `HELD_KEPT` records, each time dropping what leaves in place (`dropHeldRun`).
 export const HELD_RECORDS = 2 * HELD_KEPT;
-/// How many records past a shed's count cut the rows on screen may hold back (`shedOlderHeld`, `setKeepFrom`).
-export const HELD_IN_VIEW = 3 * OLDER_PAGE_RECORDS;
+/// How many records past a shed's count cut the rows on screen may hold back (`shedOlderHeld`, `setKeepFrom`): a
+/// cut through them took rows away while the reader watched (Leo, 2026-11-30: the stack of messages above "keeps
+/// reloading, keeps re-rendering"). One older page: only the chat on screen holds them, and only while they are on screen.
+export const HELD_IN_VIEW = OLDER_PAGE_RECORDS;
 /// How many more records a chat that could not shed past `HELD_RECORDS` takes before it tries again.
 export const HELD_RETRY = HELD_KEPT / 4;
 

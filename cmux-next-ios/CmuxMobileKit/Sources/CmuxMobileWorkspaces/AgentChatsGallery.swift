@@ -109,7 +109,7 @@ final class GalleryChatsBackend: AgentChatsBackend {
     static func held(for scenario: String) -> AgentChatsMemory? {
         guard statusScenarios.contains(scenario), scenario != "offlinenone" else { return nil }
         let memory = AgentChatsMemory()
-        memory.keep(AgentChatPage(chats: page(start: 0, count: 20), nextCursor: "20"), for: "gallery")
+        memory.keep(AgentChatPage(chats: page(start: 0, count: 20), nextCursor: "20"), for: "gallery", readIn: memory.generation)
         return memory
     }
 

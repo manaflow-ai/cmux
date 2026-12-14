@@ -95,12 +95,15 @@ runs:
         if ! g cat-file -e "$sha^{commit}"; then echo "the host mirror lacks $sha"; exit 0; fi
         dest="$GITHUB_WORKSPACE/${MC_PATH#./}"; [ "$MC_PATH" = "." ] && dest="$GITHUB_WORKSPACE"
         selfdir="$GITHUB_WORKSPACE/.github/actions/mirror-checkout"
+        stage=""
+        cleanup_stage() { if [ -n "${stage:-}" ] && [ -d "$stage" ]; then rm -rf -- "$stage" || true; fi; }
+        trap cleanup_stage EXIT
         clear() { if [ "$dest" = "$GITHUB_WORKSPACE" ]; then find "$dest" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; else rm -rf -- "$dest"; fi; }
         # After a failure the job's later calls of this action must still find it: put its file back from the mirror.
-        fail() { echo "mirror checkout failed: $1; falling back"; clear; mkdir -p "$selfdir" && g archive "$MC_SELF_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x -O > "$selfdir/action.yml" || true; exit 0; }
-        clear || fail "clear"
-        mkdir -p "$dest" || fail "mkdir"
+        fail() { echo "mirror checkout failed: $1; falling back"; cleanup_stage; stage=""; clear; mkdir -p "$selfdir" && g archive "$MC_SELF_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x -O > "$selfdir/action.yml" || true; exit 0; }
         if [ -n "$MC_SPARSE" ] && [ "$MC_KEEP_GIT" != "true" ]; then
+          clear || fail "clear"
+          mkdir -p "$dest" || fail "mkdir"
           paths=()
           while IFS= read -r p; do
             p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"; p="${p#/}"; p="${p%/}"
@@ -116,18 +119,59 @@ runs:
           [ "${#paths[@]}" -gt 0 ] || fail "none of the sparse paths are in $sha"
           g archive "$sha" -- "${paths[@]}" | tar -x -C "$dest" || fail "archive"
         else
-          git init -q "$dest" || fail "init"
-          echo "$m/objects" > "$dest/.git/objects/info/alternates" || fail "alternates"
-          git -C "$dest" remote add origin "https://github.com/$GITHUB_REPOSITORY" || fail "remote"
+          # Atomic clone/borrow: build and verify .git (objects/alternates, HEAD^{tree}, .git/index) in a sibling
+          # staging dir before swapping into $dest, so a timeout or SIGKILL mid-serve never leaves a partial .git.
+          stage="${dest}.mirror-tmp.$$"
+          rm -rf -- "$stage"
+          mkdir -p "$stage" || fail "mkdir-stage"
+          git init -q "$stage" || fail "init"
+          echo "$m/objects" > "$stage/.git/objects/info/alternates" || fail "alternates"
+          git -C "$stage" remote add origin "https://github.com/$GITHUB_REPOSITORY" || fail "remote"
           # Branch and tag names, for later rev-parse and merge-base calls, read from the mirror (no fetch).
           g for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags \
-            | sed -e 's# refs/heads/# refs/remotes/origin/#' > "$dest/.git/packed-refs" || fail "refs"
+            | sed -e 's# refs/heads/# refs/remotes/origin/#' > "$stage/.git/packed-refs" || fail "refs"
           if [ -n "$MC_SPARSE" ]; then
-            # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
-            sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
-              | git -C "$dest" sparse-checkout set --cone --stdin || fail "sparse-checkout"
+            if grep -qE '^[[:space:]]*[!/]?[*]|^[[:space:]]*!' <<<"$MC_SPARSE"; then
+              # Patterns (a `/*` or a `!/dir/` line), as actions/checkout with sparse-checkout-cone-mode: false
+              # (.github/checkout-lean.json). Cone mode reads `/*` as a directory named `*` and the tree comes
+              # out with no scripts/ (nightly-next train, run 48034302120: nightly_next_train_drive.py missing).
+              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' <<<"$MC_SPARSE" \
+                | git -C "$stage" sparse-checkout set --no-cone --stdin || fail "sparse-checkout"
+            else
+              # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
+              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
+                | git -C "$stage" sparse-checkout set --cone --stdin || fail "sparse-checkout"
+            fi
           fi
-          git -C "$dest" -c advice.detachedHead=false checkout -q --detach "$sha" || fail "checkout"
+          # An owned host may fill the checkout faster than git can (a content store of recent commits): its hook
+          # leaves the work tree, index and detached HEAD at $sha in this .git, or exits nonzero and changes nothing.
+          hook=/opt/cmux/fast-checkout t0=$(date +%s.%N)
+          if [ -z "$MC_SPARSE" ] && [ -x "$hook" ] && "$hook" "$sha" "$stage" "$m"; then :; else
+            git -C "$stage" -c advice.detachedHead=false checkout -q --detach "$sha" || fail "checkout"
+            # The hook's log keeps both arms, so the host's p50 checkout time compares like for like.
+            [ -z "$MC_SPARSE" ] && [ -x "$hook" ] && "$hook" note "$sha" "$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.3f", b - a }')" || true
+          fi
+          # Verify commit, tree, and .git/index before moving into place.
+          git -C "$stage" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1 || fail "verify-head"
+          git -C "$stage" cat-file -e 'HEAD^{tree}' 2>/dev/null || fail "verify-tree"
+          [ -f "$stage/.git/index" ] || fail "verify-index"
+          if [ "$dest" = "$GITHUB_WORKSPACE" ]; then
+            clear || fail "clear"
+            mkdir -p "$dest" || fail "mkdir"
+            # Move working tree entries first and .git last so a partial move never exposes .git without its tree.
+            while IFS= read -r entry; do
+              [ "$entry" = ".git" ] && continue
+              mv "$stage/$entry" "$dest/$entry" || fail "promote-entry"
+            done < <(ls -A "$stage")
+            mv "$stage/.git" "$dest/.git" || fail "promote-git"
+            rmdir "$stage" 2>/dev/null || rm -rf -- "$stage"
+            stage=""
+          else
+            rm -rf -- "$dest" || fail "clear"
+            mkdir -p "$(dirname "$dest")" || fail "mkdir-parent"
+            mv "$stage" "$dest" || fail "promote-dir"
+            stage=""
+          fi
         fi
         if [ "$MC_PERSIST" = "true" ]; then
           # A later git push or fetch to origin needs the credential actions/checkout would have stored.

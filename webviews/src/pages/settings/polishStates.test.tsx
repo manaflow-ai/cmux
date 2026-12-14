@@ -47,7 +47,7 @@ test("Harnesses says it is checking while the first look finds nothing yet", asy
 
 test("a theme search that matches nothing says so", async () => {
   page = await renderPage({ path: "/settings/appearance" });
-  await click(page.container.querySelector('[data-row-key="appearance.appTheme"] [data-theme-picker]')!);
+  await click(page.container.querySelector('[data-row-key="appearance.theme"] [data-theme-picker]')!);
   await changeValue(document.querySelector<HTMLInputElement>(".theme-search")!, "no such theme anywhere");
   expect(document.querySelector(".theme-popover")?.textContent).toContain("No themes match.");
 });

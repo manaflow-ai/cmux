@@ -91,7 +91,7 @@ fn the_refusal_names_the_holder_and_the_way_out() {
 fn a_second_session_is_refused_on_the_first_ones_window_in_the_engine() {
     use crate::desktop::fake::FakeDesktop;
     use crate::engine::{CallContext, Engine, EngineParts, Origin};
-    let d = std::sync::Arc::new(FakeDesktop::standard());
+    let d = Arc::new(FakeDesktop::standard());
     let e = Engine::new(EngineParts::new(d));
     let ctx = |s: &str| CallContext {
         session: s.into(),
@@ -99,6 +99,7 @@ fn a_second_session_is_refused_on_the_first_ones_window_in_the_engine() {
         call_id: None,
         origin: Origin::Local,
         tag: None,
+        scope: None,
     };
     let click = json!({"window_id": "1", "element_id": "e1", "observe": false});
     let first = e.call(&ctx("a"), "click", &click);

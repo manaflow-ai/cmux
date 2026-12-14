@@ -279,7 +279,7 @@ fn placed_terminal(owner: &Owner, app: &mut Client) -> (PathBuf, TerminalHostRec
 
 /// One module, so `owner_keepers` names every test of the stage (with the
 /// core's `server::owner_keepers` unit tests) in one fleet filter.
-mod owner_keepers {
+mod tests {
     use super::*;
 
     #[test]
@@ -324,7 +324,7 @@ mod owner_keepers {
         // owners outlived their app by 2 to 34 days. The owner held a stream
         // to each host, so no host's no-client grace ever started, and the
         // live hosts kept the owner. Here the day is 2 s and the hosts'
-        // orphan grace 2 s (a normal install's is a week): the owner stops,
+        // orphan grace 2 s (a normal install's is 10 minutes): the owner stops,
         // and each host with no peer left ends by itself.
         let owner = Owner::ensure_with(
             "unattended",

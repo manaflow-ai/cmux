@@ -97,7 +97,7 @@ impl LocalStore {
         }
         // A sealed store writes nothing: the next daemon finishes it.
         let Ok(_open) = self.writable() else { return Ok(segments) };
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         self.finish_cut_locked(id, &mut writers)?;
         drop(writers);
         Ok(self.list_segments(id)?.0)

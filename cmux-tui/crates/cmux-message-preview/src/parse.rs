@@ -3,6 +3,8 @@
 //! as CmuxHomeCore's `PreviewParser` (Swift), read for read; only checked reads
 //! (`get`), so no input can panic it.
 
+use std::borrow::Cow;
+
 use crate::{Image, Piece, Table, folded};
 
 /// Bytes that may start Markdown syntax; a text with none of them is plain.
@@ -15,7 +17,11 @@ pub(crate) fn parse(markdown: &str) -> (Vec<Piece>, Vec<Image>) {
         p.flush();
         return (p.pieces, p.images);
     }
-    let normalized = markdown.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = if markdown.contains('\r') {
+        Cow::Owned(markdown.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(markdown)
+    };
     let lines: Vec<&str> = normalized.split('\n').collect();
     let mut fence: Option<&str> = None;
     let mut i = 0usize;
@@ -73,7 +79,7 @@ pub(crate) fn parse(markdown: &str) -> (Vec<Piece>, Vec<Image>) {
             }
         }
         let body = block_body(trimmed);
-        let words = p.inline(&body);
+        let words = p.inline(body);
         p.append(&words);
         i = i.saturating_add(1);
     }
@@ -221,24 +227,25 @@ fn run_of(chars: &[char], i: usize, ch: char) -> usize {
 /// A line without its block markers: quote marks, a heading's hashes, a
 /// bullet and a task box (a numbered item keeps its number, which says
 /// something). A rule or a setext underline has no words.
-fn block_body(line: &str) -> String {
+fn block_body(line: &str) -> &str {
     let mut s = line;
     while let Some(rest) = s.strip_prefix('>') {
         s = rest.trim_start_matches(' ');
     }
-    let bare: Vec<char> = s.chars().filter(|&c| c != ' ').collect();
-    if bare.len() >= 3
-        && let Some(&c) = bare.first()
+    let mut bare = s.chars().filter(|&c| c != ' ');
+    if let Some(c) = bare.next()
         && "-*_=".contains(c)
-        && bare.iter().all(|&x| x == c)
+        && bare.next() == Some(c)
+        && bare.next() == Some(c)
+        && bare.all(|x| x == c)
     {
-        return String::new();
+        return "";
     }
     let hashes = s.chars().take_while(|&c| c == '#').count();
     if (1..=6).contains(&hashes) {
         let rest = s.trim_start_matches('#');
         if rest.starts_with(' ') || rest.is_empty() {
-            return rest.trim_start_matches(' ').trim_end_matches(['#', ' ']).to_string();
+            return rest.trim_start_matches(' ').trim_end_matches(['#', ' ']);
         }
     }
     for bullet in ["- ", "* ", "+ "] {
@@ -252,7 +259,7 @@ fn block_body(line: &str) -> String {
             s = rest;
         }
     }
-    s.to_string()
+    s
 }
 
 /// The column count of a table's delimiter row (`| --- | :-: |`), or None.

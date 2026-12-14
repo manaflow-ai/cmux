@@ -20,7 +20,9 @@ struct InspectElementScopeTests {
 
     @Test func theCatalogPlacesPointAtElementOnTheChatPageAndTheNativeObjects() throws {
         let contexts = try placed
-        #expect(contexts == Self.webMenus || contexts == Self.webMenus.union(Self.nativeMenus), "\(contexts)")
+        // The chat page's own menu has its Point at Element row (AgentPaneContextMenu), so the catalog no
+        // longer places it on agentChat; an app FFI pinned before that still does.
+        #expect(contexts == Self.nativeMenus || contexts == Self.webMenus.union(Self.nativeMenus), "\(contexts)")
     }
 
     @Test func noOtherMenuOffersPointAtElement() throws {
