@@ -122,9 +122,14 @@ public struct CloudBackendOverride: Sendable, Equatable {
     }
 
     /// The allowed origin `value` names, or nil (refused).
-    public static func allowed(_ value: String, tailnetSuffix: String? = nil) -> URL? {
-        let teamTailnetSuffix = Self.teamTailnetSuffix(explicit: tailnetSuffix,
-                                                       environment: ProcessInfo.processInfo.environment)
+    public static func allowed(_ value: String) -> URL? {
+        allowed(value, tailnetSuffix: configuredTeamTailnetSuffix())
+    }
+
+    /// The allowed origin `value` names using the caller's suffix decision. An explicit nil refuses
+    /// tailnet origins without consulting the process environment.
+    public static func allowed(_ value: String, tailnetSuffix: String?) -> URL? {
+        let teamTailnetSuffix = Self.teamTailnetSuffix(explicit: tailnetSuffix, environment: [:])
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         switch value.lowercased() {
         case "dev", "development": return developmentAPI

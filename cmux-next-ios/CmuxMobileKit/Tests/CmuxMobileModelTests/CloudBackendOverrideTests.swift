@@ -71,6 +71,20 @@ import Testing
         #expect(allowed(stack)?.absoluteString == stack)
     }
 
+    @Test func aMalformedExplicitSuffixCannotReenableAStoredTailnetOrigin() throws {
+        let defaults = try defaults()
+        defaults.set(stack, forKey: CloudBackendOverride.storedKey)
+
+        let chosen = CloudBackendOverride.resolve(
+            environment: [CloudBackendOverride.environmentKey: stack],
+            defaults: defaults,
+            tailnetSuffix: ".malformed.ts.net."
+        )
+
+        #expect(chosen == nil)
+        #expect(defaults.string(forKey: CloudBackendOverride.storedKey) == stack)
+    }
+
     @Test func theLaunchWinsThenTheRigThenTheKeptOneThenTheBuild() throws {
         let defaults = try defaults()
         #expect(service([:], defaults) == CloudBackendOverride(url: URL(string: build)!, source: .build))

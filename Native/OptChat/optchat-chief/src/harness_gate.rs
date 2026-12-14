@@ -70,8 +70,17 @@ impl Admitted {
     }
 }
 
-/// The team subrouter's addresses used by the Native route adapter.
-pub use cmux_chief::policy::harness::TEAM_SUBROUTER_URLS;
+/// Recognize existing profiles by the full origin, including scheme and port.
+/// Keep both DNS aliases and the numeric endpoint out of shared policy.
+pub(crate) fn is_team_subrouter(origin: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    const LEGACY_ORIGINS: [&str; 3] = [
+        "8ce293b70eceb8cb733cd635079234cf98c5576aec4c6d575241646fda18c899",
+        "87f003ff3f9b9e312c9d6b61c8077517ba041b8232532e1026c3742bf6662ce8",
+        "600a537888c1442c5e40fce70644f7e9b2c2483d68147096ca752097b88cf061",
+    ];
+    LEGACY_ORIGINS.contains(&format!("{:x}", Sha256::digest(origin)).as_str())
+}
 
 fn routed_to_team_subrouter(profile: &Value) -> bool {
     let argv = profile
@@ -88,7 +97,7 @@ fn routed_to_team_subrouter(profile: &Value) -> bool {
         .map(|value| value.trim().trim_end_matches('/'));
     argv.len() == 1
         && argv[0].rsplit('/').next() == Some("claude")
-        && url.is_some_and(|value| TEAM_SUBROUTER_URLS.contains(&value))
+        && url.is_some_and(is_team_subrouter)
 }
 
 fn team_subrouter_admission(answer: &Value, requested: &str) -> Option<Admitted> {
