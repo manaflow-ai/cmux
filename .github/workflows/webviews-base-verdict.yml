@@ -38,7 +38,7 @@ env:
 jobs:
   plan:
     if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: cmux-lane-host-linux
+    runs-on: ${{ vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -336,7 +336,7 @@ jobs:
   publish:
     needs: [plan, replay]
     if: ${{ !cancelled() && needs.plan.outputs.count != '0' && needs.plan.outputs.count != '' }}
-    runs-on: cmux-lane-host-linux
+    runs-on: ${{ vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
