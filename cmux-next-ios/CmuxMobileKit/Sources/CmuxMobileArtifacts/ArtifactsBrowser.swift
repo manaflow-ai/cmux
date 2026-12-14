@@ -110,9 +110,10 @@ public struct ArtifactsBrowser: View {
                     .listStyle(.plain)
                 }
             }
-            // One chip row above both layouts, so it sits at the same y in list and grid.
-            .safeAreaInset(edge: .top, spacing: 0) {
-                chips(filters, counts: counts).padding(.horizontal, 20).background(.bar)
+            // One chip row above both layouts, so it sits at the same y in list and grid: the list's
+            // top bar, so the rows under it take the system's scroll edge (no material strip).
+            .safeAreaBar(edge: .top, spacing: 0) {
+                chips(filters, counts: counts).padding(.horizontal, 20)
             }
             .overlay {
                 if shown.isEmpty {

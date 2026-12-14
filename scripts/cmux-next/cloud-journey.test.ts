@@ -13,7 +13,7 @@ import { saveSendTrace, SEND_TRACE_SETTLE_MS } from "./cloud-journey";
 import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, stubBesideLogin, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
   journeyTextPrompt,
   journeyTextReply, MODEL_STUB_PY, newReds, capacityOnly, probeRow, readEnvFile, readyMs, resolveBackend, scrub, summaryMarkdown, swiftRawString, agentReady, milestoneLines, spareTaken } from "./cloud-journey";
-import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, CODEX_STUB_CONFIG, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
+import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, codexStubConfig, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
 import { directExec, settleBackground, keyProbeCommand, keyProbeDetail, keyProbeStatus, parseKeyProbe, KEY_PROBE_PY } from "./cloud-journey";
 import { deleteJourneyMachines, journeyMachineEligible, leakProof, machineLine, parseDeleteEntries, provenLeak, type MachineScope } from "./cloud-journey";
 import { desktopLinkDial, desktopLinkVerdict, maskAddresses, rdFrame, teamIdsIn, RD_FEEDBACK } from "./cloud-journey";
@@ -480,6 +480,20 @@ describe("cloud journey", () => {
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(404) as never)).rejects.toThrow("has no POST /v1/auth/github-actions yet");
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(401) as never)).rejects.toThrow("no valid CI_SESSION_TRUST row matches it");
   });
+  test("--sign-in oidc retries a transient GitHub token endpoint failure", async () => {
+    const statuses = [504, 502, 200];
+    let calls = 0;
+    const fake = async (_method: string, url: string) => {
+      calls++;
+      if (url.startsWith("https://gh.example/")) return { status: statuses.shift()!, body: calls < 3 ? {} : { value: "gh-jwt" } };
+      return { status: 200, body: { access_token: "stack-token", user: "user", session_expires_at: "later" } };
+    };
+    await expect(oidcSignIn("https://cloud-api.cmux.dev", {
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.example/token",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer",
+    }, [], fake as never)).resolves.toMatchObject({ token: "stack-token" });
+    expect(calls).toBe(4);
+  });
   test("backend names map to the cmux API Worker of each environment", () => {
     expect(resolveBackend("staging").api).toBe("https://cloud-api-staging.cmux.dev");
     expect(resolveBackend("prod")).toEqual({ name: "prod", api: "https://cloud-api.cmux.dev", stack: "prod" });
@@ -691,13 +705,13 @@ server.shutdown()
   });
   test("Codex: the stub config pins the stub's model and keeps the made-up sign-in off chatgpt.com", () => {
     const dir = mkdtempSync(join(tmpdir(), "journey-codex-config-"));
-    // Runs CODEX_STUB_CONFIG on a config.toml, then reads it back with Python's own TOML parser.
+    // Runs codexStubConfig() on a config.toml, then reads it back with Python's own TOML parser.
     const point = (before: string | null) => {
       const file = join(dir, "config.toml");
       rmSync(file, { force: true });
       if (before !== null) writeFileSync(file, before);
       const run = (args: string[], input: string) => spawnSync("python3", args, { input, encoding: "utf8" });
-      const r = run(["-", "4711", file], CODEX_STUB_CONFIG);
+      const r = run(["-", "4711", file], codexStubConfig());
       expect(r.stderr).toBe("");
       expect(r.stdout.trim()).toBe("stub-ready");
       const read = run(["-c", "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))", file], "");

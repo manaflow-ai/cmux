@@ -51,7 +51,8 @@ def status_pid(conn: socket.socket, buf: bytearray, n: int):
 class Probe(threading.Thread):
     def __init__(self, sock: str):
         super().__init__(daemon=True)
-        self.sock, self.stop, self.failed, self.answers = sock, threading.Event(), 0, []
+        self.sock, self.stop, self.failed, self.answers, self.fails = sock, threading.Event(), 0, [], []
+        self.kinds: dict[str, int] = {}
 
     def run(self):
         conn, buf, n = None, bytearray(), 0
@@ -65,10 +66,19 @@ class Probe(threading.Thread):
                     buf = bytearray()
                 n += 1
                 pid = status_pid(conn, buf, n)
-            except OSError:
-                pid = None
+                kind = "no-answer"
+            except ConnectionRefusedError:
+                pid, kind = None, "refused"
+            except FileNotFoundError:
+                pid, kind = None, "no-socket"
+            except socket.timeout:
+                pid, kind = None, "timeout"
+            except OSError as e:
+                pid, kind = None, type(e).__name__
             if pid is None:
                 self.failed += 1
+                self.fails.append(time.monotonic())
+                self.kinds[kind] = self.kinds.get(kind, 0) + 1
                 if conn:
                     conn.close()
                 conn = None
@@ -85,11 +95,21 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--acpmux", required=True)
     ap.add_argument("--swaps", type=int, default=10)
+    ap.add_argument("--start", choices=("run", "start"), default="run",
+                    help="run: `daemon run` as this script's child; start: `daemon start`, detached as owners start it")
     a = ap.parse_args()
     home = tempfile.mkdtemp(prefix="hgap8-")
     sock = os.path.join(home, "s")
     env = dict(os.environ, ACPMUX_HOME=home, ACPMUX_SOCKET=sock)
-    daemon = subprocess.Popen([a.acpmux, "daemon", "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if a.start == "start":
+        subprocess.run([a.acpmux, "daemon", "start"], env=env, capture_output=True, timeout=60)
+        daemon = None
+    else:
+        daemon = subprocess.Popen([a.acpmux, "daemon", "run"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Reap it the moment it exits, as a supervisor does: an unreaped child stays a zombie that
+        # answers kill(pid, 0), and the next daemon's start then waits its whole START_BUDGET (8 s)
+        # for an owner that is gone (run 48066012058: the first swap of every `run` pass, 797 failed).
+        threading.Thread(target=daemon.wait, daemon=True).start()
     try:
         for _ in range(300):
             if os.path.exists(sock):
@@ -98,11 +118,14 @@ def main() -> int:
         probe = Probe(sock)
         probe.start()
         time.sleep(0.3)
+        windows = []
         for i in range(a.swaps):
+            t0 = time.monotonic()
             r = subprocess.run([a.acpmux, "daemon", "restart"], env=env, capture_output=True, text=True, timeout=60)
             if r.returncode != 0:
                 print(f"swap {i}: daemon restart failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
             time.sleep(0.4)
+            windows.append((t0, time.monotonic(), round((time.monotonic() - t0) * 1000)))
         probe.stop.set()
         probe.join()
         pids = []
@@ -120,11 +143,15 @@ def main() -> int:
         s = sorted(gaps)
         print(f"handoff-gap-path8: p95_ms={pct(s, 95)} failed={probe.failed}")
         print(json.dumps({"path": "acpmux-daemon-restart", "n": len(gaps), "p50_ms": pct(s, 50), "p95_ms": pct(s, 95),
-                          "max_ms": s[-1], "failed_requests": probe.failed, "gaps_ms": gaps}))
+                          "max_ms": s[-1], "failed_requests": probe.failed, "gaps_ms": gaps, "start": a.start,
+                          "failed_per_swap": [sum(t0 <= t < t1 for t in probe.fails) for t0, t1, _ in windows],
+                          "swap_ms": [ms for _, _, ms in windows],
+                          "failed_kinds": probe.kinds, "home": home}))
         return 0
     finally:
         subprocess.run([a.acpmux, "daemon", "stop"], env=env, capture_output=True, timeout=30)
-        daemon.kill()
+        if daemon:
+            daemon.kill()
 
 
 if __name__ == "__main__":

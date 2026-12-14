@@ -289,6 +289,20 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "worktree add",
+        &[
+            (
+                "Make a worktree on its own branch, dependencies shared",
+                "acpmux worktree add fix-27310",
+            ),
+            ("Start the branch at another ref", "acpmux worktree add fix-27310 --base origin/main"),
+            (
+                "Make a bare checkout that shares nothing",
+                "acpmux worktree add fix-27310 --no-share",
+            ),
+        ],
+    ),
+    (
         "worktree list",
         &[
             ("List worktrees a cleanup would touch", "acpmux worktree list"),
@@ -545,6 +559,51 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "forum ack",
         &[("From the agent session that read it, mark a rule read", "acpmux forum ack post-3f9a")],
+    ),
+    (
+        "hooks",
+        &[
+            ("List the hook providers every new chat gets", "acpmux hooks provider ls"),
+            ("Probe each provider once", "acpmux hooks provider check"),
+        ],
+    ),
+    (
+        "hooks provider",
+        &[(
+            "Serve PreToolUse from your endpoint to every chat",
+            "acpmux hooks provider add guards --url http://127.0.0.1:8080/hook --events PreToolUse",
+        )],
+    ),
+    (
+        "hooks provider add",
+        &[
+            (
+                "Serve tool and prompt hooks, blocking a call when it cannot answer",
+                "acpmux hooks provider add guards --url http://127.0.0.1:8080/hook --events PreToolUse,UserPromptSubmit --on-error deny",
+            ),
+            (
+                "Send a token from the chat's env as a header",
+                "acpmux hooks provider add audit --url http://127.0.0.1:8080/hook --events PostToolUse --header 'X-Token=${AUDIT_TOKEN}' --env AUDIT_TOKEN",
+            ),
+        ],
+    ),
+    (
+        "hooks provider ls",
+        &[
+            ("The providers new chats get", "acpmux hooks provider ls"),
+            ("The same as JSON", "acpmux --json hooks provider ls"),
+        ],
+    ),
+    (
+        "hooks provider rm",
+        &[("Stop serving a provider to new chats", "acpmux hooks provider rm guards")],
+    ),
+    (
+        "hooks provider check",
+        &[
+            ("Probe every provider", "acpmux hooks provider check"),
+            ("Probe one", "acpmux hooks provider check guards"),
+        ],
     ),
     (
         "trigger",

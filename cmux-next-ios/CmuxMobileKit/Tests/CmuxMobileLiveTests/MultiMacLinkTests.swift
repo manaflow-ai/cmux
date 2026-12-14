@@ -23,6 +23,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     /// Macs whose dials fail the way an unreachable host's do (presence online, nothing answers),
     /// after a wait as a real dial's timeout. `setUnreachable` fails a Mac's dials at once instead.
     let timesOut: Set<String>
+    /// Whether no `daemon` channel answers a `ping` request, as on a link whose data waits
+    /// behind an upload. The link's own ping (a control frame) still answers.
+    var daemonPingsUnanswered = false
 
     init(screens: [String: String] = [:], acpmux: (@Sendable (String, Data) -> [Data])? = nil, silentNotifications: Bool = false,
          refused: Set<String> = [], unreachable: Set<String> = []) {
@@ -50,6 +53,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         let screen = screens[mac] ?? mac
         let acpmux = acpmux
         let silentNotifications = silentNotifications
+        let pingsUnanswered = daemonPingsUnanswered
         return MockMacLink(transport: transport) { service, data in
             if service == "acpmux", let acpmux { return acpmux(mac, data) }
             guard service == "daemon" else { return [] }
@@ -57,6 +61,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
                 guard let object = try? JSONSerialization.jsonObject(with: Data(request)) as? [String: Any],
                       let id = object["id"] as? String else { return nil }
                 if silentNotifications, object["cmd"] as? String == "list-notifications" { return nil }
+                if pingsUnanswered, object["cmd"] as? String == "ping" { return nil }
                 let line: String
                 switch object["cmd"] as? String ?? "" {
                 case "list-workspaces":

@@ -216,6 +216,7 @@ export type PaneComposerDeps = {
   harnessHealth: HarnessHealth | undefined;
   healthHarness: string | undefined;
   recheckHealth: () => void;
+  harnessUpdated: () => void;
   setUpdateOffer: React.Dispatch<React.SetStateAction<UpdateOffer | undefined>>;
   setSignInNoticeVisible: React.Dispatch<React.SetStateAction<boolean>>;
   rulesLocal: boolean;
@@ -293,6 +294,7 @@ export type PaneComposerDeps = {
   /// Return during a Cloud start queues the message for the started chat; false: it waits.
   onCloudStartQueue?: (text: string) => boolean;
   composerDrawn: AcpmuxSnapshot;
+  queueTranscriptTarget?: HTMLElement | null;
   guestsHere: boolean;
   composerSnapshot: AcpmuxSnapshot;
   isSideSession: boolean;
@@ -496,6 +498,7 @@ export function drawPaneComposer({
   harnessHealth,
   healthHarness,
   recheckHealth,
+  harnessUpdated,
   setUpdateOffer,
   setSignInNoticeVisible,
   rulesLocal,
@@ -559,6 +562,7 @@ export function drawPaneComposer({
   cloudStarting,
   onCloudStartQueue,
   composerDrawn,
+  queueTranscriptTarget,
   guestsHere,
   composerSnapshot,
   isSideSession,
@@ -854,7 +858,12 @@ export function drawPaneComposer({
             )}
             {!harnessCard && (
               <HarnessHealthNotice
-                health={targetSignInHealth ?? harnessHealth}
+                // Keep CLI update offers in HarnessHealthNotice while sign-in prompts live in the fused composer top strip.
+                health={
+                  (targetSignInHealth ?? harnessHealth)
+                    ? { ...(targetSignInHealth ?? harnessHealth)!, auth: undefined, login: undefined }
+                    : undefined
+                }
                 harness={healthHarness}
                 name={catalog.find((entry) => entry.id === healthHarness)?.name ?? healthHarness ?? ""}
                 {...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {})}
@@ -865,7 +874,7 @@ export function drawPaneComposer({
                 native={callNative}
                 {...(chatSignIns.healthSignIn && { signIn: chatSignIns.healthSignIn })}
                 turnRunning={snapshot.isWorking}
-                onUpdated={recheckHealth}
+                onUpdated={harnessUpdated}
                 onOffer={setUpdateOffer}
                 onSignInVisible={setSignInNoticeVisible}
               />
@@ -1100,6 +1109,7 @@ export function drawPaneComposer({
             cloudStarting={cloudStarting}
             {...(onCloudStartQueue ? { onCloudStartQueue } : {})}
             snapshot={composerDrawn}
+            queueTranscriptTarget={queueTranscriptTarget}
             guestHarnesses={guestsHere ? composerSnapshot.catalog : undefined}
             headerCwd={snapshot.summary?.cwd ?? ""}
             turnQueue={composerTurnQueue}
@@ -1561,13 +1571,14 @@ export function drawPaneComposer({
                 // While the pane reconnects, the start and prompt wait for the link: the prompt is already
                 // drawn (startingSends.ts) and nothing is refused for the link (offlineSends.ts).
                 await untilLinked();
-                // Replying to a View Only chat takes it over first (`takeOver`); while the app running it
-                // still does, the pane asks how and the composer keeps the message. A Claude or Codex desktop
+                // Replying to a watched chat takes it over first (`takeOver`); while the app running it still
+                // does, acpmux holds the take over until it lets go (`waitWhileLive`, `hub/take_over_wait.rs`)
+                // and the composer keeps the message meanwhile, asking nothing. A Claude or Codex desktop
                 // session acpmux delivers into takes the reply where it runs (`bridgedWatch`).
                 if (
                   snapshot.summary?.watching &&
                   !snapshot.summary.bridged &&
-                  !(await directClient.current?.takeOver())
+                  !(await directClient.current?.takeOver(undefined, { waitWhileLive: true }))
                 ) {
                   throw new Error("watch.notTakenOver");
                 }
@@ -1621,7 +1632,11 @@ export function drawPaneComposer({
                 const sentTo = snapshot.sessionId;
                 const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
                 return deliver().catch(async (error: unknown) => {
-                  if (bridgeGone(error) && stillShown() && (await sender?.takeOver())) {
+                  if (
+                    bridgeGone(error) &&
+                    stillShown() &&
+                    (await sender?.takeOver(undefined, { waitWhileLive: true }))
+                  ) {
                     throw new Error("watch.notTakenOver");
                   }
                   throw error;
@@ -1682,6 +1697,10 @@ export function drawPaneComposer({
                 ? Promise.resolve(startingSends.remove(promptId))
                 : removeQueued(promptId);
             }}
+            readLocalQueueDraft={(promptId) =>
+              trustHeld.get(promptId) ?? startingSends.rows.find((row) => row.id === promptId)
+            }
+            onQueueRestoreUnavailable={(message) => directClient.current?.notice(message)}
             onQueueCancelEdit={async (promptId, text, attachments) => {
               const own = trustHeld.get(promptId);
               if (own) {
@@ -1689,9 +1708,14 @@ export function drawPaneComposer({
                 restoreComposerDraft(composerHandle, heldBack, own.text, own.attachments);
                 return true;
               }
-              const removed = startingSends.owns(promptId)
-                ? startingSends.remove(promptId)
-                : await removeQueued(promptId);
+              if (startingSends.owns(promptId)) {
+                const row = startingSends.rows.find((each) => each.id === promptId);
+                const removed = startingSends.remove(promptId);
+                if (removed)
+                  restoreComposerDraft(composerHandle, heldBack, row?.text ?? text, row?.attachments ?? attachments);
+                return removed;
+              }
+              const removed = await removeQueued(promptId);
               if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
               return removed;
             }}

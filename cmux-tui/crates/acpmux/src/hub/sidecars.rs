@@ -26,7 +26,7 @@ use std::sync::{LazyLock, Mutex as StdMutex};
 use std::time::Duration;
 
 pub(super) const FEATURE: &str = "sidecars";
-/// Runs of one wait-shaped command before the rule fires. A shared waiter (`glaeda-gh wait`,
+/// Runs of one wait-shaped command before the rule fires. A shared waiter (`cmux-gh wait`,
 /// `cmux-gh wait`) is not wait-shaped: it is the fix, and a different `sleep N` each time is
 /// not a repeat (a turn-wide sleep count fired on a `git push`, in the replay).
 const REPEATS: u32 = 3;

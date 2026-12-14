@@ -4,6 +4,10 @@
 //! they were; a file that needs its own process policy or is run by name stays its own binary.
 //! A file that touches process-wide state (environment, cwd, exit, signals) stays its own binary.
 
+// Files that were their own binaries each load the shared helpers they use (`support/app_ws.rs`,
+// `durable_watch_lifecycle/*.rs`) as their own module, kept so each file still reads alone.
+#![allow(clippy::duplicate_mod)]
+
 #[path = "../support/daemon_env.rs"]
 mod daemon_env;
 const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
@@ -91,6 +95,7 @@ mod no_keychain;
 mod one_command;
 mod opencode_policy;
 mod opencode_task_subagents;
+mod owner_phone_deferred;
 mod owner_phone_is_the_app;
 mod pairing;
 mod peer_briefs_origin;
@@ -105,7 +110,6 @@ mod peer_send_filtered_attach;
 mod peer_session_resume;
 mod peer_warm_copy;
 mod permission_json_cli;
-mod permission_matrix;
 mod person_auto_start;
 mod person_policy_grant;
 mod person_prompt_activity;
@@ -159,6 +163,7 @@ mod suggestion_gate_per_person;
 mod supervisor_faults;
 mod time_watch_wake;
 mod tools_mcp;
+mod trust_set_home_rule;
 mod typed_errors;
 mod unattended_presets;
 mod unseen_page_harness_notes;

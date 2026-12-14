@@ -6,6 +6,7 @@
 
 use super::checkpoint::{Checkpoint, FoldInputs, Folds, UNSTARTED};
 use super::*;
+use crate::hub::{stalled_turn::TurnProgress, tap};
 use crate::store::RecordHead;
 use crate::subagents::SubagentTree;
 use std::collections::{HashMap, HashSet};
@@ -22,23 +23,49 @@ impl Hub {
         // the append lock to take.
         self.catch_up(session);
         let settled = self.settled_seq(session);
-        // A withdrawal either precedes this snapshot in the log or waits
-        // on this lock until its recovered request has been admitted.
-        let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        // The fold reads the log from the adoption checkpoint (the whole log when there is none)
+        // with no lock held. It ran under the chat's permissions lock, which every row of the
+        // chat reads (`Session::pending_permissions` in `waiting_cut`): after a restart every
+        // runtime worker parked on it, delivering rows, for as long as one log's fold took, and
+        // the fold itself waited on the store's shared lock behind a writer (four stall samples of
+        // a daemon with ~45 chats, 2026-12-07: 14 or 15 of 15 workers there, 5 to 7 s, no task).
+        // A withdrawal, a handler's end or a cancel of every pending ask that lands while the
+        // fold runs is kept by the lock's state (`PermissionState::recovering`) and applied below,
+        // under the lock, as it would have been had it waited for the lock: a withdrawal either
+        // precedes this snapshot in the log or is applied once its recovered request is admitted.
+        let epoch = session.permission_epoch.load(Ordering::SeqCst);
+        let recovering = RecoveryFold::begin(session);
         let (mut work, checkpoint) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
+        #[cfg(test)]
+        AFTER_RECOVERY_FOLD.with(|hook| hook.take().map(|hook| hook()));
         // Requests after the resume point were replayed into the live
         // inbound loop and are handled there; only earlier ones were the
         // previous daemon's to answer.
         work.requests.retain(|(_, _, _, h)| h.is_none_or(|h| h <= resume_after));
+        let mut state = recovering.end();
+        // A cancel of every pending ask (`cancel_pending_permissions`, which bumps the epoch)
+        // during the fold would have cleared these after they were admitted.
+        let cleared = session.permission_epoch.load(Ordering::SeqCst) != epoch;
         for (id, kind, _, _) in &work.requests {
-            if kind == method::SESSION_REQUEST_PERMISSION
-                || kind == super::super::elicitation::METHOD
+            if !cleared
+                && (kind == method::SESSION_REQUEST_PERMISSION
+                    || kind == super::super::elicitation::METHOD)
             {
-                state.active_requests.insert(
-                    super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id),
-                );
+                let key =
+                    super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id);
+                if state.unseen_finished.contains(&key) {
+                    continue;
+                }
+                if state.unseen_withdrawn.contains(&key) {
+                    state.cancelled_requests.insert(key.clone());
+                }
+                state.active_requests.insert(key);
             }
+        }
+        if state.recovering == 0 {
+            state.unseen_withdrawn.clear();
+            state.unseen_finished.clear();
         }
         drop(state);
         // The next adoption of this host reads only what follows it. The table it keeps is
@@ -795,7 +822,7 @@ impl WorkFold {
                 let field =
                     |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
                 // A carried turn raised to Web before its start was logged keeps it.
-                let raised = work.carry_next.as_ref().is_some_and(|(_, next)| {
+                let raised = work.carry_next.as_ref().is_some_and(|(_, next, _)| {
                     next.get("turnId") == e.msg.get("turnId")
                         && next.get("control").and_then(Value::as_str) == Some("web")
                 });
@@ -822,7 +849,7 @@ impl WorkFold {
                 work.turn_carried = e.msg.get("carried").is_some_and(|c| !c.is_null());
                 work.carry_next = None;
                 work.next_raised = false;
-                work.heard_at = 0;
+                work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -841,7 +868,7 @@ impl WorkFold {
                     }
                 }
                 // A Web steer into a carried turn not started yet (`carried_turn.rs`).
-                if let Some((_, next)) = work.carry_next.as_mut()
+                if let Some((_, next, _)) = work.carry_next.as_mut()
                     && e.msg.get("turnId") == next.get("turnId")
                 {
                     next.set("control", json!(Control::Web.as_str()));
@@ -852,7 +879,7 @@ impl WorkFold {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from
                         .or_else(|| e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned));
-                    (from.unwrap_or_default(), c.clone())
+                    (from.unwrap_or_default(), c.clone(), e.at)
                 });
                 work.turn = None;
                 work.turn_device = None;
@@ -863,7 +890,7 @@ impl WorkFold {
                 work.compacting = false;
                 // No turn, no turn state: an ended turn's records are not read
                 // (`open_work_reads`), so none of them may outlive it here.
-                work.heard_at = 0;
+                work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -1007,23 +1034,33 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
-        // The signs the live hub heard that its log keeps only as its own records: `turn_heard`
-        // (after a silence), `turn_alive` (every `ALIVE_EVERY` it hears the model) and a retry
-        // the model API answered (`turn_retry.rs`). Read back, an adopted turn's stalled count
-        // starts where the live one was, not at its last logged chunk.
-        let mux_sign = e.dir == "mux"
-            && (matches!(e.kind.as_str(), "turn_heard" | "turn_alive")
-                || (e.kind == "turn_retrying"
-                    && e.msg.get("errorStatus").and_then(Value::as_u64).is_some()));
-        if work.turn.is_some() && mux_sign {
-            work.heard_at = work.heard_at.max(e.at);
+        let Some((_, turn_id, ..)) = work.turn.as_ref() else { return };
+        if e.dir == "mux"
+            && e.msg.get("turnId").and_then(Value::as_str).is_some_and(|id| id != turn_id)
+        {
+            return;
         }
-        if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
-            work.heard_at = e.at;
-            if let Some(update) = e.msg.pointer("/params/update") {
-                super::super::stalled_turn::track_tool(&mut work.open_tools, update);
+        // Old heartbeats carry no answer marker. Keep their request window unless the log
+        // independently proves a model answer. New heartbeats preserve the live deadline class.
+        let progress = match (e.dir.as_str(), e.kind.as_str()) {
+            ("mux", "turn_heard") => TurnProgress::ModelAnswered,
+            ("mux", "turn_alive") => e
+                .msg
+                .get("progress")
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or(TurnProgress::RequestStarted),
+            _ if tap::logged_harness_beat(&e) => TurnProgress::RequestStarted,
+            _ if tap::logged_from_the_model(&e) => {
+                if let Some(update) = e.msg.pointer("/params/update") {
+                    super::super::stalled_turn::track_tool(&mut work.open_tools, update);
+                }
+                TurnProgress::ModelAnswered
             }
-        }
+            _ => return,
+        };
+        work.turn_activity.at = work.turn_activity.at.max(e.at);
+        work.turn_activity.progress = work.turn_activity.progress.max(progress);
     }
 
     /// The work recovered, once every record is folded (`scan_failed`: the log could not be read
@@ -1076,7 +1113,7 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
     match head.dir {
         "mux" => {
             OPEN_WORK_MUX_KINDS.contains(&head.kind)
-                // An open turn's signs the hub logged for it (`open_work`'s `mux_sign`).
+                // An open turn's signs the hub logged for it.
                 || (turn_open && OPEN_TURN_SIGN_KINDS.contains(&head.kind))
         }
         "out" => {
@@ -1103,3 +1140,51 @@ static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
 static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"method\":"));
+
+/// A recovery's fold of a chat's log under way with the permissions lock let go
+/// ([`Hub::recovery_work`]): while one runs, the lock's state keeps the withdrawals and handler
+/// ends of requests not yet active (`PermissionState::recovering`). Dropped without
+/// [`Self::end`] (a fold that panicked), it still lets go of its count.
+struct RecoveryFold<'a> {
+    session: &'a Session,
+    ended: bool,
+}
+
+impl<'a> RecoveryFold<'a> {
+    fn begin(session: &'a Session) -> Self {
+        session.permissions.lock().unwrap_or_else(|e| e.into_inner()).recovering += 1;
+        Self { session, ended: false }
+    }
+
+    /// The permissions lock, this fold no longer counted: what it kept is still there for the
+    /// caller to apply, and cleared by the caller once no fold runs.
+    fn end(
+        mut self,
+    ) -> std::sync::MutexGuard<'a, super::super::permission_groups::PermissionState> {
+        self.ended = true;
+        let mut state = self.session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        state.recovering = state.recovering.saturating_sub(1);
+        state
+    }
+}
+
+impl Drop for RecoveryFold<'_> {
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        let mut state = self.session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        state.recovering = state.recovering.saturating_sub(1);
+        if state.recovering == 0 {
+            state.unseen_withdrawn.clear();
+            state.unseen_finished.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: run on the recovering thread after its fold, before it takes the permissions lock.
+    pub(super) static AFTER_RECOVERY_FOLD: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}

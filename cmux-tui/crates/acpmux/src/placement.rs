@@ -84,20 +84,18 @@ pub fn auto_cloud_on() -> bool {
     matches!(user_settings::read(), Settings::Parsed(doc) if auto_cloud_in(&doc))
 }
 
-/// The Labs feature flag over all of AutoCloud (default off; `cmux_tui_util::user_settings`).
+/// Legacy Labs helpers retained for compatibility with older settings payloads and tests.
 pub use cmux_tui_util::user_settings::LABS_AUTO_CLOUD_KEY;
 
-/// Whether a parsed settings document turns the `labs.autoCloud` flag on (`true` only). Every
-/// AutoCloud reader in this crate goes through it: AutoCloud is not ready for launch, so with the
-/// flag off `cloud.autoCloud` and `cloud.autoCloudEnroll` read as off.
+/// Whether a parsed settings document turns the legacy `labs.autoCloud` flag on (`true` only).
+/// Kept for older settings readers and compatibility tests.
 /// `CMUX_LABS_AUTOCLOUD` (`cmux_tui_util::user_settings::LABS_AUTO_CLOUD_ENV`) wins when set.
 pub fn labs_auto_cloud_in(doc: &Value) -> bool {
     use cmux_tui_util::user_settings as us;
     us::labs_auto_cloud_env().unwrap_or_else(|| us::labs_auto_cloud_in(doc))
 }
 
-/// Whether the `labs.autoCloud` flag is on in the settings file now; a missing or unreadable
-/// file is off.
+/// Whether the legacy `labs.autoCloud` flag is on in the settings file now.
 pub fn labs_auto_cloud_on() -> bool {
     use crate::user_settings::{self, Settings};
     if let Some(on) = cmux_tui_util::user_settings::labs_auto_cloud_env() {
@@ -106,14 +104,12 @@ pub fn labs_auto_cloud_on() -> bool {
     matches!(user_settings::read(), Settings::Parsed(doc) if labs_auto_cloud_in(&doc))
 }
 
-/// What a request for AutoCloud gets while the `labs.autoCloud` flag is off.
+/// Legacy refusal text retained for older callers.
 pub const LABS_AUTO_CLOUD_OFF: &str = "AutoCloud is not available yet (labs.autoCloud is off)";
 
-/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string),
-/// behind the `labs.autoCloud` flag ([`labs_auto_cloud_in`]).
+/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string).
 pub fn auto_cloud_in(doc: &Value) -> bool {
-    labs_auto_cloud_in(doc)
-        && crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
+    crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
 }
 
 use crate::host_drain_hold as hold;
@@ -539,6 +535,17 @@ fn held_at(registry: &Value, machine: &Value, names: &[String], now_ms: u64) -> 
         None | Some(Value::Null) | Some(Value::Bool(false)) => {}
         Some(Value::String(s)) if !s.trim().is_empty() => return Some(format!("retired: {s}")),
         Some(_) => return Some("retired".into()),
+    }
+    // A server runs no agent session: its entry's `agent_sessions` false refuses every pick,
+    // `--machine auto`, a move or resume onto it, and a start on it (leo-workspace
+    // tools/agent_hosts.py reads the same flag). Leo, 2026-12-04: "we can only do ssh and such,
+    // and we cant start and resume claude sessions there".
+    if machine.get("agent_sessions") == Some(&Value::Bool(false)) {
+        let why = machine.get("agent_sessions_why").and_then(Value::as_str);
+        return Some(match why.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(why) => format!("no agent sessions: {why}"),
+            None => "no agent sessions (agent_sessions false)".into(),
+        });
     }
     if let Some(why) = stopped(machine) {
         return Some(why);

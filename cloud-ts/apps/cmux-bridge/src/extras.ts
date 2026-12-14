@@ -7,7 +7,7 @@ import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
 import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
-import { type GithubPicker, GithubLogin, githubPicker, useMyGitHubLogin } from "./github.ts";
+import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
@@ -319,11 +319,24 @@ export class Extras {
       },
       (e) => this.host.log(`catalog: ${(e as Error).message}`),
     );
-    if (!useMyGitHubLogin(this.env)) return;
+    if (!useMyGitHubLogin(this.env)) {
+      // Announce immediately with ZERO gh/token reads so older webviews waiting on `cloudV2Told`
+      // do not block for 12 seconds waiting for a picker message that will never arrive.
+      say({ accounts: [], carried: false, repos: [], truncated: false, query: null });
+      return;
+    }
     void (async () => {
-      const kept = await githubPicker(this.env, null, path, true, false);
+      const preloadedAccounts = (await ghAccountsSoon(this.env)) ?? [];
+      const kept = await githubPicker(this.env, null, path, true, false, { preloadedAccounts });
       if (kept.repos.length || !kept.pending) say(kept);
-      if (kept.pending) say(await githubPicker(this.env, null, path, false, false));
+      if (kept.pending) {
+        say(
+          await githubPicker(this.env, null, path, false, false, {
+            preloadedAccounts,
+            onPartial: !kept.repos.length ? say : undefined,
+          }),
+        );
+      }
     })().catch((e) => this.host.log(`github picker: ${(e as Error).message}`));
   }
 

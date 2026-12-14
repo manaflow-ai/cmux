@@ -115,6 +115,7 @@ mark {
    the padding at either end; the scrollbar's strip on the right stays unmasked. */
 .content {
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   --content-fade-top: var(--page-size-18);
   --content-fade-bottom: var(--page-size-28);
@@ -1394,6 +1395,110 @@ mark {
   margin-left: auto;
 }
 
+/* Teams: one list, the active team the checked row. The whole left side (check, name, role) is the
+   radio's label, so a click anywhere on it picks the team; the check column keeps every name on one edge. */
+.accounts-team-help {
+  margin: 0 0 var(--ds-space-2);
+}
+
+.accounts-team-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  cursor: default;
+}
+
+.accounts-team-pick > .row-label {
+  display: flex;
+  flex-direction: column;
+}
+
+.accounts-team-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-5);
+  height: var(--ds-space-5);
+  color: var(--accent);
+}
+
+.accounts-team-radio:focus-visible + .accounts-team-check {
+  border-radius: var(--ds-radius-sm);
+  outline: 2px solid var(--accent);
+}
+
+.accounts-team-radio:disabled:not(:checked) ~ .row-label {
+  opacity: 0.6;
+}
+
+/* An open team's details start under its name, past the check column. */
+.accounts-team-row > .accounts-team-body {
+  padding-left: calc(var(--ds-space-5) + var(--ds-space-3));
+}
+
+.accounts-team-members {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.accounts-team-member {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+
+.accounts-team-member-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.accounts-team-member-name {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.accounts-team-member-who > .row-help {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.accounts-team-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-8);
+  height: var(--ds-space-8);
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ds-color-on-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.accounts-team-avatar[data-member-avatar="photo"] {
+  background: transparent;
+}
+
+.accounts-team-avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* Settings > Integrations (IntegrationsHubCard): one card of sections. A row with no control on its
    right (an approval, Link Stripe) lets its text run the card's width; its buttons sit one step under
    the text, not on it. Notes and the pause card keep a step from the Refresh line above them. */
@@ -2405,12 +2510,8 @@ mark {
   gap: var(--page-size-6);
 }
 
-/* Agents > Chiefs (ChiefsCard.tsx): one row per Chief, a button that opens its editor. */
+/* Chief > Chiefs (ChiefsCard.tsx): one row per Chief, a button that opens its editor, followed by New Chief. */
 .chiefs-row {
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--page-size-10);
   width: 100%;
   border: 0;
   background: transparent;
@@ -2422,9 +2523,9 @@ mark {
 .chiefs-row:hover {
   background: var(--input-bg);
 }
-.chiefs-row .row-main {
-  flex: 1;
-  min-width: 0;
+.chiefs-row > .row-main {
+  width: 100%;
+  align-items: center;
 }
 .chiefs-row .row-label {
   display: flex;
@@ -2436,36 +2537,56 @@ mark {
   place-items: center;
   width: var(--page-size-28);
   height: var(--page-size-28);
-  border-radius: var(--page-size-7);
+  border: 0;
+  border-radius: 50%;
   overflow: hidden;
-  background: var(--input-bg);
+  /* Matches Swift MonogramAvatar.swift: iMessage grey top-to-bottom gradient disc. */
+  background: linear-gradient(
+    180deg,
+    light-dark(#a9adb9, #8d909b),
+    light-dark(#868a97, #686b75)
+  ); /* colour-allow: MonogramAvatar iMessage grey gradient */
 }
 .chiefs-picture img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-/* Pixel-art mascots stay crisp and uncropped, as in the pet card. */
-.chiefs-picture img[data-mascot] {
-  object-fit: contain;
-  image-rendering: pixelated;
+/* No picture: white medium initials on the MonogramAvatar grey gradient disc. */
+.chiefs-initial {
+  color: #ffffff; /* colour-allow: MonogramAvatar white initials */
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1;
+}
+.chiefs-row-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  flex: none;
+  max-width: 48%;
 }
 .chiefs-backend {
-  flex: none;
-  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.chiefs-row .badge {
+  flex: none;
+  padding: calc(var(--ds-space-1) / 2) var(--ds-space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-sm);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+}
+.chiefs-row-chevron {
+  flex: none;
+  width: var(--ds-icon-14);
+  height: var(--ds-icon-14);
+  color: var(--soft-text);
+}
 .chiefs-card.editing .chief-editor {
   min-height: 0;
-}
-.chiefs-card.editing .ce-head {
-  padding-left: 0;
-}
-.chiefs-card.editing .ce-body {
-  overflow: visible;
-  padding-left: var(--page-size-36);
 }
 
 /* Settings > Appearance > Density (DensityCard): tiles that draw each density at its own sizes.
@@ -4452,15 +4573,13 @@ button.menu-disclosure {
   font-size: var(--text-caption);
 }
 
-/* Two columns: Plans, and API keys as a two-column grid. Each column scrolls on its own under its caption, and
-   fades at an edge with more rows past it. A search that leaves one group gives it the whole width. */
+/* Plans and their keys move together, including when the picker opens near a screen edge. */
 .models-picker-scroll.models-picker-columns {
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: 13rem minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-content: start;
   column-gap: var(--ds-space-1);
-  overflow: hidden;
 }
 
 .models-picker-columns:not(:has(> .models-picker-column + .models-picker-column)) {
@@ -4475,10 +4594,8 @@ button.menu-disclosure {
 }
 
 .models-picker-column-scroll {
-  flex: 1 1 auto;
-  min-block-size: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
 }
 
@@ -5971,3 +6088,25 @@ button.menu-disclosure {
   white-space: nowrap;
 }
 
+
+/* A sign-in dialog's quiet other way in (ChatGPT's "Use a code instead"): a link at the footer's
+   end, under the buttons: never a second button beside the primary. */
+.models-footer-secondary {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-start: 6px;
+}
+
+.models-link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, currentColor 62%, transparent);
+  font: inherit;
+  font-size: var(--text-detail);
+}
+
+.models-link-button:hover:not(:disabled) {
+  color: inherit;
+  text-decoration: underline;
+}

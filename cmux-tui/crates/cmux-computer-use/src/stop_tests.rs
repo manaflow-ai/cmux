@@ -27,6 +27,7 @@ fn ctx(session: &str, call: &str) -> CallContext {
         call_id: Some(call.into()),
         origin: Origin::Local,
         tag: None,
+        scope: None,
     }
 }
 

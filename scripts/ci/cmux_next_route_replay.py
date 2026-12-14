@@ -34,7 +34,7 @@ NO_FAST_TIER_REASON = "(no Mac fast tier)"
 # The router imports these from scripts/ci; the old router gets its own copies.
 ROUTER_FILES = ("cmux_next_route.py", "select_package_tests.py")
 # Read by the router when the ref has them (the daemon tier's map, cmux#45464); an older base has none.
-OPTIONAL_ROUTER_FILES = ("affected-jobs.json",)
+OPTIONAL_ROUTER_FILES = ("affected-jobs.json", "cmux_next_rust_inputs.py")  # the second: split out 2026-12-13
 
 Router = Callable[[list[str]], tuple[dict[str, str], list[str]]]
 
@@ -123,6 +123,7 @@ def _load(directory: Path, name: str):
     sys.path.insert(0, str(directory))
     try:
         sys.modules.pop("select_package_tests", None)
+        sys.modules.pop("cmux_next_rust_inputs", None)
         spec.loader.exec_module(module)
     finally:
         sys.path.remove(str(directory))

@@ -231,6 +231,6 @@ fn write_file_safely(project_root: &Path, rel: &str, content: &[u8]) -> std::io:
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "machine_env_files_tests.rs"]
 mod tests;

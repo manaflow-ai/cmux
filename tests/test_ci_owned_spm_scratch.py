@@ -63,13 +63,24 @@ class OwnedRunner(unittest.TestCase):
 
     def test_the_swift_link_steps_take_scheduler_runners(self):
         lines = NEXT_WORKFLOW.read_text().splitlines()
+        # The link runs inline or from a scripts/ci/cmux-next-steps/*.sh step script the workflow runs.
+        steps = ROOT / "scripts/ci/cmux-next-steps"
+        linkers = {p.name for p in steps.glob("*.sh") if "owned_spm_scratch.py link " in p.read_text(encoding="utf-8")}
         link_ifs = []
         for i, line in enumerate(lines):
-            if "owned_spm_scratch.py link " in line:
+            if "owned_spm_scratch.py link " in line or any(f"cmux-next-steps/{name}" in line for name in linkers):
                 link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
         self.assertGreaterEqual(len(link_ifs), 2)
         for cond in link_ifs:
             self.assertIn("contains(runner.name, '-cv2-')", cond)
+
+    def test_kept_seed_steps_require_a_seed_root(self):
+        jobs = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]
+        kept = [step for job in jobs.values() for step in job.get("steps", [])
+                if "owned_spm_scratch.py seed-kept " in step_run(step)]
+        self.assertGreaterEqual(len(kept), 2)
+        for step in kept:
+            self.assertIn("steps.spm-root.outputs.seed == '1'", step["if"])
 
 
 class Scratch(unittest.TestCase):
@@ -1248,6 +1259,19 @@ class SeedRoot(unittest.TestCase):
                       job)
         self.assertIn("owned_spm_scratch.py seeded", job)
 
+    def test_daemon_tests_reuse_a_compatible_kept_seed(self):
+        steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["daemon-test"]["steps"]
+        steps_by_id = {step["id"]: step for step in steps if "id" in step}
+        kept = steps_by_id["seed-kept"]
+        restore = steps_by_id["seed-restore"]
+        self.assertLess(steps.index(kept), steps.index(restore))
+        self.assertIn("steps.spm-root.outputs.seed == '1'", kept["if"])
+        self.assertIn("steps.seed-key.outputs.swift-prefix", kept["env"]["PREFIX"])
+        self.assertIn('seed-kept "$ROOT" "$PREFIX"', kept["run"])
+        self.assertIn("steps.seed-kept.outputs.kept != '1'", restore["if"])
+        replay = next(step for step in steps if step.get("name") == "Replay the seed's input times")
+        self.assertIn("steps.seed-restore.outputs.cache-matched-key", replay["env"]["MATCHED"])
+        self.assertIn('seeded "$ROOT" "$MATCHED"', step_run(replay))
 
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and

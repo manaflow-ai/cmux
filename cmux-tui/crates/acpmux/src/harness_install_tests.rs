@@ -5,18 +5,19 @@ fn only_the_known_agents_install() {
     assert_eq!(agent("claude").unwrap().0, "Claude Code");
     assert_eq!(agent("codex").unwrap().0, "Codex");
     assert_eq!(agent("antigravity").unwrap().0, "Antigravity CLI");
+    assert_eq!(agent("muse").unwrap().0, "Muse Code");
     assert_eq!(agent("kiro").unwrap().0, "Kiro");
     let err = agent("gemini").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, opencode, pi, kiro"), "{err}");
+    assert!(err.contains("installs claude, codex, antigravity, muse, opencode, pi, kiro"), "{err}");
     let err = agent("aider").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, opencode, pi, kiro"), "{err}");
+    assert!(err.contains("installs claude, codex, antigravity, muse, opencode, pi, kiro"), "{err}");
 }
 
 /// Every supported harness the model picker offers an Install for has one here (lifecycle audit
 /// part 1: opencode and pi had none, so `acpmux harness install` refused them).
 #[test]
 fn every_picker_harness_installs() {
-    for id in ["claude", "codex", "antigravity", "opencode", "pi", "kiro"] {
+    for id in ["claude", "codex", "antigravity", "muse", "opencode", "pi", "kiro"] {
         assert!(agent(id).is_ok(), "{id}");
     }
 }
@@ -38,7 +39,7 @@ fn npm_installs_end_on_the_program_discovery_runs() {
 fn only_an_executable_file_counts_as_installed() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("claude");
+    let file = dir.path().join("opencode");
     std::fs::write(&file, "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!is_executable(&file));
@@ -96,5 +97,26 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
             Verdict::Listed,
             "{host} is not in docs/privacy.md's connects table"
         );
+    }
+}
+
+#[test]
+fn pi_installs_the_maintained_cli_and_adapter() {
+    assert_eq!(
+        npm_packages("pi"),
+        &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unusable_launcher_is_not_an_install() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode");
+    std::fs::write(&path, "#!/bin/sh\nexit 126\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for id in ["opencode", "muse"] {
+        assert!(result_line(id, &path).is_err(), "{id}");
     }
 }

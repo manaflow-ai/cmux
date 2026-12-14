@@ -35,7 +35,7 @@ fn task() -> OwnedFd {
 }
 
 fn nspid() -> String {
-    std::fs::read_to_string("/proc/self/status")
+    fs::read_to_string("/proc/self/status")
         .expect("status")
         .lines()
         .find_map(|line| line.strip_prefix("NSpid:").and_then(|p| p.split_whitespace().last()))
