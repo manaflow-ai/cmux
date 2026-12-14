@@ -1202,6 +1202,9 @@ public final class ConversationStore {
             older = (pages.last ?? newest).hasMore ? .idle : .exhausted
         }
         hasLoadedNewest = true
+        // The server's rows show: a look for the device's history still on its way is not
+        // waited for.
+        if transcriptCache != nil, transcriptCacheKey != nil { hasCheckedKeptTranscript = true }
         isShowingKeptTranscript = false
         recoveryBaseline = nil
         liveDuringRecovery = []
