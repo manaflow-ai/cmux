@@ -60,9 +60,11 @@ state readbacks and logs, with no personal data. Include a reason for every inco
 For the detach_reattach and child_crash cases also include a readback object with before
 and after snapshots. Each snapshot has parent and child records, each with an instance_id
 (the stable logical instance identifier), generation (the observed process-launch identity,
-including enough start identity to distinguish PID reuse), and commit (the full installed
+encoded consistently across roles on the test host, for example PID and process start
+identity to distinguish PID reuse), and commit (the full installed
 build SHA). Attach the underlying identity readbacks to the case's artifacts. Parent and
-child identifiers must be distinct, and the parent identity and pinned commit must remain
+child identifiers and process-launch identities must be distinct within each snapshot.
+The parent identity and pinned commit must remain
 unchanged. Detach and reattach must retain the child's logical identity, commit and generation.
 Crash and recovery must retain its logical identity and commit while observing a new generation.
 Earlier receipts missing these fields are incomplete for these two cases. These checks
