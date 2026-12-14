@@ -65,6 +65,46 @@ fn rect() -> Rect {
 }
 
 #[test]
+fn native_size_preview_passes_original_pixels_to_encoder() {
+    for (width, height, max_edge) in [(40, 20, 40), (20, 40, 40), (40, 20, 960)] {
+        let frame = RawFrame {
+            width,
+            height,
+            rgba: vec![90; (width * height * 4) as usize],
+            scale: 1.0,
+            origin: Point { x: 0.0, y: 0.0 },
+        };
+        let (hash, _) = super::encode_with(&frame, max_edge, None, |w, h, rgba| {
+            assert_eq!((u32::from(w), u32::from(h)), (width, height));
+            assert_eq!(rgba, frame.rgba.as_slice());
+            assert_eq!(rgba.as_ptr(), frame.rgba.as_ptr(), "preview must borrow native-size pixels");
+            Some(vec![1])
+        })
+        .unwrap();
+        assert_eq!(hash, super::digest(width as u16, height as u16, &frame.rgba));
+    }
+}
+
+#[test]
+fn resized_preview_preserves_owned_downscale_pixels_and_digest() {
+    let frame = RawFrame {
+        width: 40,
+        height: 20,
+        rgba: (0..40 * 20 * 4).map(|i| (i % 251) as u8).collect(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+    };
+    let (width, height, expected) = crate::frame::downscale(&frame, 20);
+    let (hash, _) = super::encode_with(&frame, 20, None, |w, h, rgba| {
+        assert_eq!((u32::from(w), u32::from(h)), (width, height));
+        assert_eq!(rgba, expected.as_slice());
+        Some(vec![1])
+    })
+    .unwrap();
+    assert_eq!(hash, super::digest(width as u16, height as u16, &expected));
+}
+
+#[test]
 fn a_running_card_gets_a_jpeg_frame_and_a_still_window_sends_no_more() {
     let (hub, frames, lines) = rig();
     frames.windows.lock().unwrap().insert("7".into(), Some(90));
