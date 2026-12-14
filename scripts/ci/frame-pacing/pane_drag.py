@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import struct
@@ -267,6 +268,30 @@ def tab_drop_ownership(what: str, before: dict | None, after: dict | None,
     return "matched" if expected == after else "mismatch"
 
 
+def pane_swap_outcome(before: dict | None, after: dict | None,
+                      before_owners: dict | None, after_owners: dict | None,
+                      source: str | None, target: str | None) -> str:
+    """Check the fixed-viewport swap fixture: exchange two pane rectangles, keep their tabs.
+
+    The pane IDs, not tab IDs, exchange layout slots. This does not certify a
+    swap when a camera move or other layout edit changes the viewport geometry.
+    """
+    if (not before or not after or before_owners is None or after_owners is None
+            or source == target or source not in before or target not in before
+            or not before.keys() <= before_owners.keys() or not after.keys() <= after_owners.keys()):
+        return "unverified"
+    for rect in (*before.values(), *after.values()):
+        if len(rect) < 4 or not all(math.isfinite(v) for v in rect[:4]) or min(rect[2:4]) <= 0:
+            return "unverified"
+    if not _moved(before[source], before[target]):
+        return "unverified"
+    if before_owners != after_owners or before.keys() != after.keys():
+        return "mismatch"
+    expected = dict(before)
+    expected[source], expected[target] = expected[target], expected[source]
+    return "mismatch" if _layout_differs(expected, after) else "matched"
+
+
 def judge_drop(drop: dict) -> dict:
     """One drop's numbers from its trace (`samples`, `t0_s`, `refresh_ms`), its input times (`press_s`,
     `first_move_s`, `up_s`, host seconds), `frames` (debug.frames raw) and optional `scan` ((head, frames, scale))."""
@@ -295,7 +320,8 @@ def judge_drop(drop: dict) -> dict:
         result["lift_ms"] = round((at[lifted] - first_move) * 1000, 2) if lifted is not None and at[lifted] < up + 0.5 else None
 
     # The commit: the first frame after that whose layout differs; it shows at the next vsync (`at + refresh`). A pane
-    # swap keeps every layout pane's rect and moves the tabs between them: its commit is the strips' change.
+    # swap exchanges pane IDs at fixed slots. Strip changes can also mark motion onset; the
+    # independent settled-state oracle in Driver.measure decides whether the requested swap succeeded.
     swap = drop.get("gesture") == "pane"
     def changed(i: int, j: int) -> bool:
         return _layout_differs(maps[i], maps[j]) or (swap and _tabs_key(samples[i]) != _tabs_key(samples[j]))
@@ -675,7 +701,9 @@ class Driver:
 
     def measure(self, start: tuple, end: tuple, modifiers: list, meta: dict, name: str) -> dict:
         """One drop: recorder, trace and frame probe around the drag, then the judge's input."""
-        check_ownership = meta.get("gesture") == "tab" and meta.get("what") in ("split", "join")
+        check_swap = meta.get("gesture") == "pane" and meta.get("what") in ("swap", "swap back")
+        check_ownership = check_swap or (meta.get("gesture") == "tab" and meta.get("what") in ("split", "join"))
+        before_rects = self.panes() if check_swap else None
         workspace, before_owners = None, None
         if check_ownership:
             snapshot = self.rpc("snapshot.get")
@@ -727,22 +755,30 @@ class Driver:
         verdict["winner_before_up"] = self.last_winner
         verdict["stalls"] = stall_stacks(hangs)
         settled = self.settle(f"the window after {name}")  # outside the measured trace
+        rest_after = self.panes()
         if check_ownership:
             after_owners = workspace_tab_ownership(self.rpc("snapshot.get"), workspace) if settled else None
-            ownership = tab_drop_ownership(meta["what"], before_owners, after_owners,
-                                           meta.get("source_pane"), meta.get("target_pane"))
-            verdict["ownership"] = ownership
-            verdict["source_pane"] = meta.get("source_pane")
-            verdict["target_pane"] = meta.get("target_pane")
-            if ownership != "matched":
-                verdict["landed"] = False
-                verdict.setdefault("note", "tab ownership " + ownership)
-            elif meta["what"] == "split":
-                verdict["created_pane"] = next(iter(after_owners.keys() - before_owners.keys()))
-        verdict["panes_rest_after"] = len(self.panes())
+            source, target = meta.get("source_pane"), meta.get("target_pane")
+            verdict["source_pane"], verdict["target_pane"] = source, target
+            if check_swap:
+                outcome = pane_swap_outcome(before_rects, rest_after if settled else None,
+                                            before_owners, after_owners, source, target)
+                verdict["swap_outcome"] = outcome
+                if outcome != "matched":
+                    verdict["landed"] = False
+                    verdict.setdefault("note", "pane swap " + outcome)
+            else:
+                ownership = tab_drop_ownership(meta["what"], before_owners, after_owners, source, target)
+                verdict["ownership"] = ownership
+                if ownership != "matched":
+                    verdict["landed"] = False
+                    verdict.setdefault("note", "tab ownership " + ownership)
+                elif meta["what"] == "split":
+                    verdict["created_pane"] = next(iter(after_owners.keys() - before_owners.keys()))
+        verdict["panes_rest_after"] = len(rest_after)
         print("PANE-DRAG drop " + json.dumps({k: verdict.get(k) for k in (
             "gesture", "kind", "drop", "landed", "note", "error", "panes_before", "panes_after", "drop_ms", "lift_ms",
-            "blank_frames", "jumps", "up_from", "samples", "pixel_measured", "ownership", "source_pane", "target_pane",
+            "blank_frames", "jumps", "up_from", "samples", "pixel_measured", "ownership", "swap_outcome", "source_pane", "target_pane",
             "created_pane", "winner_before_up", "panes_rest_after")})[:900], flush=True)
         for stall in verdict["stalls"][:3]:
             print(f"PANE-DRAG stall {stall['ms']} ms ({stall['kind']}): " + " < ".join(stall["frames"]), flush=True)
@@ -836,8 +872,12 @@ class Driver:
                 break
             tr = target[1]
             name = f"pane-{len(panes)}-{pair}"
-            out.append(self.measure(point, (tr[0] + tr[2] / 2, tr[1] + tr[3] / 2), ["option"],
-                                    {"gesture": "pane", "kind": kind, "what": "swap"}, name + "-swap"))
+            swapped = self.measure(point, (tr[0] + tr[2] / 2, tr[1] + tr[3] / 2), ["option"],
+                                   {"gesture": "pane", "kind": kind, "what": "swap",
+                                    "source_pane": pane, "target_pane": target[0]}, name + "-swap")
+            out.append(swapped)
+            if swapped.get("swap_outcome") != "matched":
+                continue
             after = self.panes()
             if pane not in after or target[0] not in after:
                 continue
@@ -847,7 +887,8 @@ class Driver:
                 continue
             home = after[target[0]]
             out.append(self.measure(back, (home[0] + home[2] / 2, home[1] + home[3] / 2), ["option"],
-                                    {"gesture": "pane", "kind": kind, "what": "swap back"}, name + "-back"))
+                                    {"gesture": "pane", "kind": kind, "what": "swap back",
+                                     "source_pane": pane, "target_pane": target[0]}, name + "-back"))
         return out
 
 
