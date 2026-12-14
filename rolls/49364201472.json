@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49364201472",
+  "recorded_at": "2026-12-14T18:57:22Z",
+  "reason": "cmux-tui d24c5d599ba3 changes the image's cmux-tui (pinned 6ca324fc663a)",
+  "dry_run": false,
+  "cmux_tui": "d24c5d599ba3b0cf61376751e03870a5349abbe5",
+  "fixes": [
+    {
+      "sha": "d24c5d599ba3b0cf61376751e03870a5349abbe5",
+      "mergedAt": "2026-12-14T18:01:43Z",
+      "subject": "perf(computer-use): compare window outcome IDs in linear passes (#83538)"
+    },
+    {
+      "sha": "671ef88bae10cea2ad989694475f7db7ecff04ff",
+      "mergedAt": "2026-12-14T17:58:31Z",
+      "subject": "perf(acpmux): clone only selected outbox status deliveries (#83483)"
+    },
+    {
+      "sha": "35595df52923d7e775ce00af8140b87fea1425d0",
+      "mergedAt": "2026-12-14T17:54:53Z",
+      "subject": "perf(computer-use): decode only window IDs needed for action outcomes (#83525)"
+    },
+    {
+      "sha": "17f019665c8ef3b030b79c8c3b78e3a5874eec5e",
+      "mergedAt": "2026-12-14T17:54:14Z",
+      "subject": "Give the CLI resource journey independent layout and terminal checks (#83441)"
+    },
+    {
+      "sha": "5e0be976ad31fe73a6133b78e29007a7942c5b48",
+      "mergedAt": "2026-12-14T17:51:23Z",
+      "subject": "Computer Use: fail closed when an action receipt is unavailable (#83284)"
+    },
+    {
+      "sha": "e62700179f83eb82d21bffe378b3895329b5a709",
+      "mergedAt": "2026-12-14T17:50:57Z",
+      "subject": "Require explicit text values before Computer Use field edits (#83337)"
+    },
+    {
+      "sha": "5794e3803c32ade23a9026224280935c09485093",
+      "mergedAt": "2026-12-14T17:50:46Z",
+      "subject": "computer-use: minimize request and endpoint debug diagnostics (#83384)"
+    },
+    {
+      "sha": "c11a42a260957ae488d764f5fa8d7d0442faae1c",
+      "mergedAt": "2026-12-14T17:50:44Z",
+      "subject": "cli: bound shell completion help subprocesses (#83434)"
+    },
+    {
+      "sha": "485f377e60b24e3ea230bc425f4e5d2dbe96c419",
+      "mergedAt": "2026-12-14T17:47:19Z",
+      "subject": "cmux-tui: worktree-care and acpmux prefetch read slices with get(), back under their panic-ratchet rows (#83391)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T18:57:22Z",
+    "smoke_failure": "Failed checks:\n- tmp-empty: /tmp/cursor-agent-logs-1000\nruntime: /tmp/cmux-image-paste-1000 /tmp/cmux-hd-1000 /tmp/cmux-th-1000 /tmp/cmux-tui-1000\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49364201472#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
