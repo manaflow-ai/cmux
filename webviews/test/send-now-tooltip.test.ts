@@ -4,11 +4,11 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { warmViteServer } from "./support/warmDevServer";
+import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 
 await requireBrowserLane("send-now-tooltip.test.ts", async () => {
   setDefaultTimeout(300_000);
-  const frame = "/src/gallery/frame.html";
+  const entry = "agent-pane.queued-user-footer";
   const { createServer } = await import("vite");
   let vite: Awaited<ReturnType<typeof createServer>>;
   let browser: Browser;
@@ -21,7 +21,7 @@ await requireBrowserLane("send-now-tooltip.test.ts", async () => {
       logLevel: "error",
     });
     await vite.listen();
-    await warmViteServer(vite, frame);
+    await warmGalleryFrame(vite, entry);
     browser = await chromium.launch({ headless: true });
   });
   afterAll(async () => {
@@ -36,13 +36,12 @@ await requireBrowserLane("send-now-tooltip.test.ts", async () => {
           const page = await browser.newPage({ viewport: { width, height: 700 } });
           try {
             const port = (vite.httpServer!.address() as { port: number }).port;
-            const params = new URLSearchParams({
-              entry: "agent-pane.queued-user-footer",
+            const frame = galleryFrame(entry, {
               variant: "rest",
               locale,
               width: String(width),
             });
-            await page.goto(`http://127.0.0.1:${port}${frame}?${params}`);
+            await page.goto(`http://127.0.0.1:${port}${frame}`);
             const button = page.locator(".cv-user__send-now").last();
             await button.waitFor({ state: "visible" });
             // Native disabled buttons suppress some mouse events. Exercise the real
@@ -69,6 +68,7 @@ await requireBrowserLane("send-now-tooltip.test.ts", async () => {
               };
             });
             expect(geometry.text!.length).toBeGreaterThan(50);
+            if (locale === "en-XA") expect(geometry.text).toMatch(/^\[.*·\]$/);
             expect(geometry.whiteSpace).not.toBe("nowrap");
             expect(geometry.textOverflow).not.toBe("ellipsis");
             expect(geometry.lines).toBeGreaterThan(1);
