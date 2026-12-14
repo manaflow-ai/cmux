@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "build": "4917663405401",
+  "notes": "notes/4917663405401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 82599,
+      "title": "ci: every local action is on disk before its use (Team-signed tree publish-helper base red) + lint",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82511,
+      "title": "web lint: gate the type-aware pre-push lint on free memory when CMUX_LOCAL_HEAVY_CHECKS is unset",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82615,
+      "title": "screen-share-vs: a presented pane with no picture keeps both Macs' Mac Screen logs",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82539,
+      "title": "ci: make empty UI proof runs terminal and fail closed",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69084,
+      "title": "next web: tighten comments (8/n)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69084/hv-47956397ff14-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 79042,
+      "title": "test(acpmux): align relay CLI fixture and stall output",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82610,
+      "title": "fix(transcript): a row whose gap below changes moves the rows under it at once (TanStack list)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82576,
+      "title": "acpmux: the ranked window test waits on an idle barrier, not 300 ms",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82576/hv-f6b98b4c0af8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 82591,
+      "title": "ci: test that nightly-sim judges a feat-cmux-next push against the commit before it",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82614,
+      "title": "fix(warm-loop): read swift_patch live-code.log from byte offset for UTF-8 and rotation",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82602,
+      "title": "changed-tests: a stale staged copy fails loudly (\"staged copy stale, restage\") instead of running ci-stable's copy",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82582,
+      "title": "ci: make Team-signed tree mirror checkouts carry the local lay action",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82590,
+      "title": "acpmux: shared host daemons start with the real home, not a lane HOME",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
