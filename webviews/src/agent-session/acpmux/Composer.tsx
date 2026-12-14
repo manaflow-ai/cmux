@@ -772,10 +772,9 @@ const CALL_TIME_PROPS = ["holdsSend"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
-  // The pane builds the place control inline (pane/PaneComposer.tsx: PlaceChip, HybridChip with their
-  // own `claims`), a new element each render, which redrew the composer on every replayed record.
-  // Same element with same parts is returned (stableProps.ts); `claims` and `say` call the newest,
-  // read only at a pick. Kept per chat.
+  // The pane builds the optional place/status control inline (pane/PaneComposer.tsx), a new element each
+  // render, which redrew the composer on every replayed record. Same element with same parts is returned
+  // (stableProps.ts); `claims` and `say` call the newest, read only at an action. Kept per chat.
   const place = useStableProps(
     { placeControl: stable.placeControl },
     undefined,
@@ -3882,10 +3881,8 @@ function ComposerFrame({
         chips={
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
-            {/* A started chat's Local, Cloud, Auto control beside its model and mode switches (App.tsx
-                `placeControl`). The location strip that also takes it shows only before the first send, so
-                without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
-                be able to toggle a chat on and off of autocloud"). */}
+            {/* A started chat's transient computer status (App.tsx `placeControl`) beside its model and mode
+                switches. Machine and placement choices are opened from Session Info. */}
             {!locationVisible && placeControl}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}

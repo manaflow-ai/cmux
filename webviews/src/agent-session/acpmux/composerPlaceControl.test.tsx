@@ -1,7 +1,6 @@
-// The place control (App.tsx `placeControl`: Local, Cloud, Auto) in a started chat's composer, beside its
-// model and mode switches. It used to reach only the location strip, which shows before the first send,
-// so a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to be able to toggle a
-// chat on and off of autocloud"; leo-workspace#15226 readback, 1 of 7).
+// The optional place/status control in a started chat's composer, beside its model and mode switches.
+// Machine and placement choices are opened from Session Info; this test keeps the composer's prop contract
+// covered for the transient status line and the pre-send location context.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -78,7 +77,7 @@ async function draw(snapshot: ReturnType<typeof chat>): Promise<HTMLElement> {
   return container;
 }
 
-test("a started chat draws its place control once, after its model and mode chips", async () => {
+test("a started chat draws its supplied status control once, after its model and mode chips", async () => {
   const page = await draw(chat([user("Add retries", 2), assistant("Done.", 1)]));
   const places = page.querySelectorAll("[data-test-place]");
   expect(places.length).toBe(1);
@@ -86,7 +85,7 @@ test("a started chat draws its place control once, after its model and mode chip
   expect(chips.compareDocumentPosition(places[0]!) & 4).toBe(4);
 });
 
-test("a new chat does not draw the started chat's place control", async () => {
+test("a new chat does not draw the started chat's supplied status control", async () => {
   const page = await draw(chat([]));
   expect(page.querySelectorAll("[data-test-place]").length).toBe(0);
 });
