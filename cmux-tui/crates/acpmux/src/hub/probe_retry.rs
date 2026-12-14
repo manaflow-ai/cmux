@@ -948,7 +948,10 @@ mod tests {
                 "{harness}: its reason shows while its run ends, never Checking"
             );
             state.ended(harness, ProbeKind::Acp);
-            assert!(state.reprobe_soon().contains_key(harness), "{harness}: a read probes it again");
+            assert!(
+                state.reprobe_soon().contains_key(harness),
+                "{harness}: a read probes it again"
+            );
             // A picker open's re-probe runs: the sign-in still shows meanwhile.
             state.started(harness, ProbeKind::Acp, ProbeOrigin::Fresh);
             assert_eq!(state.view(harness), (Some(reason.into()), true, false), "{harness}");

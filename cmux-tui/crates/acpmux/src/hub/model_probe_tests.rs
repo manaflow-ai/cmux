@@ -1229,10 +1229,8 @@ async fn a_signed_out_grok_whose_probe_failed_is_probed_again_after_its_login() 
     let hub = hub_with_harnesses(json!({
         "grok": {"argv": [bin, "agent", "stdio"], "env": {"GROK_HOME": home}},
     }));
-    let env = std::collections::BTreeMap::from([(
-        "GROK_HOME".to_owned(),
-        home.display().to_string(),
-    )]);
+    let env =
+        std::collections::BTreeMap::from([("GROK_HOME".to_owned(), home.display().to_string())]);
     let signed_out = crate::harness_health::agent_files::auth_fingerprint("grok", &env).unwrap();
     hub.probed_binaries
         .lock()
