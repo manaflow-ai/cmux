@@ -108,5 +108,42 @@ printf '%s\\n' 'test policy::one ... ok' 'test policy::two ... ok' 'test result:
                 BENCH.ingest(self.ctx, receipt)
 
 
+    def test_receipt_comparison_keeps_measured_identity(self):
+        with patch.dict(os.environ, self.env):
+            BENCH.run(self.ctx)
+        receipt = self.work / "rust-leaf-rebuild.json"
+        doc = json.loads(receipt.read_text())
+        measured = doc["host"]
+        self.assertEqual(measured, self.ctx.host)
+
+        def imported(value, args=None):
+            receipt.write_text(json.dumps(value))
+            ctx = Context(bench=BENCH, build=self.ctx.build, host_role="anywhere",
+                          host={"name": "importer", "role": "anywhere", "os": "Other", "chip": "other"},
+                          args=args or {}, workdir=self.work)
+            BENCH.ingest(ctx, receipt)
+            return ctx
+
+        ctx = imported(doc)
+        self.assertEqual(ctx.host, measured)
+        self.assertTrue(all(row["host"] == measured for row in ctx.rows))
+        labels = ctx.rows[0]["labels"]
+        for changes in ({"test_names": ["different::one", "different::two"]},
+                        {"rustc": "different compiler"}, {"cargo": "different Cargo"},
+                        {"host": {**measured, "name": measured["name"] + "-other"}}):
+            with self.subTest(changes=changes):
+                self.assertNotEqual(labels, imported({**doc, **changes}).rows[0]["labels"])
+        self.assertEqual(labels, imported({**doc, "test_names": list(reversed(doc["test_names"]))}).rows[0]["labels"])
+
+        for changes in ({"test_names": "ab"}, {"test_names": ["one", "two", "one"]},
+                        {"test_names": ["one", "one"]}, {"test_names": ["one", 3]},
+                        {"test_names": ["one", ""]}, {"host": {}},
+                        {"host": {**measured, "role": "fleet"}}, {"rustc": ""}, {"cargo": ""}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(BenchError, "invalid receipt"):
+                imported({**doc, **changes})
+        with self.assertRaisesRegex(BenchError, "capture host disagrees"):
+            imported(doc, {"capture_host": measured["name"] + "-other"})
+
+
 if __name__ == "__main__":
     unittest.main()
