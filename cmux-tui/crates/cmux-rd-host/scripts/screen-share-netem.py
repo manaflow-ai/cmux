@@ -28,6 +28,7 @@ Each attempt is one fresh session (new keys, new link). Per attempt it records:
   first_frame_ms  the viewer's own clock: answer read -> first decoded marker
   g2g_ms          key press -> decoded marker, p50/p95 (input to photon)
   g2g_samples_ms  individual shown key-to-marker durations when the viewer reports complete samples
+  g2g_with_lost_ms viewer latency aggregate including lost presses at its reported wait bound
   frames_per_s, mbit_per_s
   stalls_ms       with --blip-at: 100 % loss both ways for the selected drop duration, then the time from
                   the first lost key press to the next one that showed
@@ -487,6 +488,7 @@ def attempt(args, n, drop_s=None):
         if rep:
             rec["first_frame_ms"] = rep.get("first_frame_ms")
             rec["g2g_ms"] = rep.get("g2g_ms")
+            rec["g2g_with_lost_ms"] = rep.get("g2g_with_lost_ms")
             durations = input_latencies_ms(rep)
             if durations is not None:
                 rec["g2g_samples_ms"] = durations
