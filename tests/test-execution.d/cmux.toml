@@ -27,6 +27,10 @@ path = "tests/test_cmux_dev_manifest.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_diagnostics_skill.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_duress_workflow.py"
 lane = "linux-guard"
 
