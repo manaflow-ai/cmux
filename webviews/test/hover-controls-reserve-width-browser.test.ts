@@ -42,8 +42,8 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
   const CASES: Case[] = [
     {
       name: "queued prompt",
-      entry: "agent-pane.composer-buttons-visible",
-      variant: "off",
+      entry: "agent-pane.queue-system-notes",
+      variant: "band",
       row: ".acpmux-queued[data-reveal-host]",
       text: ".acpmux-queued-clamp",
       controls: ".acpmux-queued-actions",
