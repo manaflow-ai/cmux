@@ -135,7 +135,6 @@ await requireBrowserLane("send-stream-motion.test.ts", async () => {
       // The reader's own prompt landing (the `send` step, and a steer's `steer` step) is the one move
       // that lands at once (Leo, 2026-11-11: "that slow settle animation is just so bad. Like, just
       // do it."): the motion scale's send step is 0. Every other step keeps the bound.
-      console.log("maxPx PHASES " + scenario + " " + Object.entries(report.byPhase).map(([k, v]) => k + "=" + v.maxPx).join(" "));
       const sendSteps = new Set(["send", "steer"]);
       const steps = Object.entries(report.byPhase).filter(([phase]) => !sendSteps.has(phase));
       expect(steps.length).toBeGreaterThan(0);
