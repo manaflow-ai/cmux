@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
-import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import {
   classicEditionHref,
@@ -10,7 +9,8 @@ import {
   withNextEditionName,
 } from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
-import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
+import { buildAlternates, nextOpenGraphDefaults, nextTwitterSummary } from "@/i18n/seo";
+import { crossEditionHref } from "@/app/[locale]/components/site-hrefs";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
@@ -43,20 +43,12 @@ export async function generateMetadata({
     description,
     alternates,
     openGraph: {
-      ...openGraphDefaults(locale, "website"),
+      ...nextOpenGraphDefaults(title, "website"),
       title,
       description,
       url: alternates.canonical,
-      images: [
-        {
-          url: "/next/hero-dark.webp",
-          width: 1100,
-          height: 720,
-          alt: withNextEditionName(t("landing.heroAlt")),
-        },
-      ],
     },
-    twitter: twitterSummary(locale, title, description),
+    twitter: nextTwitterSummary(title, description, title),
     // The cmux NEXT copy of the site stays out of search until it ships
     // (app/lib/next-edition.ts).
     ...(nextEditionLaunched ? {} : { robots: { index: false, follow: true } }),
@@ -185,8 +177,8 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
         <img
           src="/next/live/ghostty-icon.png"
           alt=""
-          width={24}
-          height={24}
+          width={18}
+          height={18}
           className="next-chip-ghostty-img"
           draggable={false}
         />
@@ -283,7 +275,7 @@ export default function NextLandingPage() {
 
   const downloads = (location: string) => (
     <div className="flex flex-wrap items-center gap-3">
-      <DownloadButton location={location} macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+      <DownloadButton location={location} edition="next" />
       <GitHubButton location="next" />
     </div>
   );
@@ -340,15 +332,17 @@ export default function NextLandingPage() {
           {/* The way back to classic cmux, mirroring the home page's "New: try cmux NEXT" line. */}
           {t.rich("landing.classicCallout", {
             link: (chunks) => (
-              <Link href={classicEditionHref("/")} className={linkClass}>
+              // A full page load: classic cmux is a different route tree, and a client
+              // navigation across the two keeps the NEXT page mounted.
+              <a href={crossEditionHref(locale, classicEditionHref("/"))} className={linkClass}>
                 {chunks}
-              </Link>
+              </a>
             ),
           })}
         </p>
 
         {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
-        <div className="next-hero-stage mt-6 overflow-hidden">
+        <div className="next-hero-stage mt-6 dark:overflow-hidden">
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>
@@ -384,7 +378,7 @@ export default function NextLandingPage() {
 
         {/* Bottom CTA, as on the home page. */}
         <div id="download" className="mt-12 flex flex-wrap items-center justify-center gap-3">
-          <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+          <DownloadButton location="next-bottom" edition="next" />
           <GitHubButton />
         </div>
         <div className="mt-3 flex justify-center">

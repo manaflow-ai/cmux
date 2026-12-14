@@ -233,11 +233,11 @@ export function ChiefPane({
         </span>
         <span className="cm-chief-head-pill">
           <span>Chief</span>
-          <svg width="8" height="8" viewBox="0 0 10 10" fill="none" aria-hidden="true" className="cm-chief-head-chev">
+          <svg width="5.5" height="9.5" viewBox="0 0 6 10" fill="none" aria-hidden="true" className="cm-chief-head-chev">
             <path
-              d="M3.5 1.8 6.9 5 3.5 8.2"
-              stroke="rgba(255, 255, 255, 0.42)"
-              strokeWidth="1.6"
+              d="M1.2 1.5 4.6 5 1.2 8.5"
+              stroke="rgba(255, 255, 255, 0.44)"
+              strokeWidth="1.25"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -423,11 +423,11 @@ export function ChiefPane({
           </button>
         ) : (
           <span className="cm-chief-emoji" aria-hidden="true">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55">
               <circle cx="12" cy="12" r="9" />
-              <path d="M8.5 14.4c1 1.6 2.2 2.2 3.5 2.2s2.5-.6 3.5-2.2" strokeLinecap="round" />
-              <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none" />
-              <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none" />
+              <path d="M8.5 14.3c1 1.5 2.2 2.1 3.5 2.1s2.5-.6 3.5-2.1" strokeLinecap="round" />
+              <circle cx="9" cy="10" r="1.05" fill="currentColor" stroke="none" />
+              <circle cx="15" cy="10" r="1.05" fill="currentColor" stroke="none" />
             </svg>
           </span>
         )}

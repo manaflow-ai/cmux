@@ -50,7 +50,10 @@ concurrency:
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
   # The one cmux NIGHTLY feed (#36287). The /next/ appcast froze on 2026-11-05; verdicts stay in /next/.
   NIGHTLY_NEXT_FEED: https://files-next.cmux.com/nightly-next/appcast-arm64.xml
   # Bumping it canaries every feed build again.
@@ -65,6 +68,7 @@ jobs:
     # owned Linux pool (cmux-linux, re-runs included); only the canary job takes the nightly slot, a Mac. No secrets
     # here, so no one-job VM label: Leo 2026-12-05, "we have servers".
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -291,9 +295,20 @@ jobs:
           # Run what a person runs: the app copied out of the DMG. Launched from the read-only,
           # compressed mount, a cold start pages the bundle through hdiutil: the control socket
           # took over 45 s to appear on hosted runners, and every good build failed (#22648).
-          installed="$RUNNER_TEMP/canary-app/$(basename "$app")"
-          mkdir -p "$RUNNER_TEMP/canary-app"
-          ditto "$app" "$installed"
+          # A previous signed copy can leave protected resources on a reused
+          # runner. Each attempt owns a new directory; never overwrite that copy.
+          if ! install_root="$(mktemp -d "$RUNNER_TEMP/canary-app.XXXXXX")"; then
+            echo "copy_failed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=nightly-next canary::could not allocate an isolated install directory"
+            exit 1
+          fi
+          echo "install_root=$install_root" >> "$GITHUB_OUTPUT"
+          installed="$install_root/$(basename "$app")"
+          if ! ditto "$app" "$installed"; then
+            echo "copy_failed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=nightly-next canary::could not copy the verified DMG app on this runner; no artifact verdict"
+            exit 1
+          fi
           codesign --verify --deep --strict "$installed"
           spctl -a -vv --type execute "$installed"
           echo "app=$installed" >> "$GITHUB_OUTPUT"
@@ -365,7 +380,7 @@ jobs:
 
       - name: Record a broken DMG
         id: broken
-        if: failure() && steps.app.outcome == 'failure'
+        if: failure() && steps.app.outcome == 'failure' && steps.app.outputs.copy_failed != 'true'
         run: |
           echo "verdict=fail" >> "$GITHUB_OUTPUT"
           echo "::error title=nightly-next canary::the feed's DMG for build $BUILD failed its Gatekeeper, ticket or build-number check"
@@ -377,14 +392,23 @@ jobs:
       # The job takes back its own records, by path, nested apps included, before the copies go.
       - name: Detach the DMG and unregister the app copies
         if: always() && steps.app.outcome != 'skipped'
+        env:
+          INSTALL_ROOT: ${{ steps.app.outputs.install_root }}
         run: |
           lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-          for root in "$RUNNER_TEMP/canary-app" "$RUNNER_TEMP/canary-mount"; do
+          # The only local copy we own is the directory created by this attempt.
+          case "$INSTALL_ROOT" in
+            "$RUNNER_TEMP"/canary-app.*) ;;
+            *) INSTALL_ROOT='' ;;
+          esac
+          for root in "$INSTALL_ROOT" "$RUNNER_TEMP/canary-mount"; do
             [ -d "$root" ] || continue
             find "$root" -type d -name '*.app' -print0 2>/dev/null \
               | while IFS= read -r -d '' bundle; do "$lsregister" -u "$bundle" >/dev/null 2>&1 || true; done
           done
-          rm -rf "$RUNNER_TEMP/canary-app"
+          if [ -n "$INSTALL_ROOT" ]; then
+            rm -rf "$INSTALL_ROOT"
+          fi
           if [ -d "$RUNNER_TEMP/canary-mount" ]; then
             hdiutil detach "$RUNNER_TEMP/canary-mount" -force >/dev/null 2>&1 || true
           fi
@@ -491,6 +515,7 @@ jobs:
     if: always() && github.event_name == 'schedule' && needs.canary.outputs.verdict != ''
     # A scheduled run's only: the pick's one-job VM (cmux-need-secret-nightly).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && 'cmux-need-secret-nightly' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 20
     env:
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
@@ -557,6 +582,7 @@ jobs:
           # without turning a permission or workflow error into a retry storm.
           request=(workflow run nightly-next-verdict.yml -R "$GITHUB_REPOSITORY" --ref nightly-next
             -f build="$BUILD" -f verdict="$VERDICT" -f canary_run="$GITHUB_RUN_ID")
+          waited=0
           for attempt in 1 2 3; do
             error="$(mktemp)"
             if gh "${request[@]}" >"$error" 2>&1; then
@@ -575,6 +601,19 @@ jobs:
             fi
             if (( attempt < 3 )); then
               delay=$((attempt * 15))
+              # The api_call_log gh shim holds a routine call while this token's hour is under its reserve floor and
+              # names the reset ("held for NIGHTLY attest and publish until <epoch>"). It answers before the GitHub
+              # API wait's gh, so that wait never sees the hold, and a 15 or 30 s retry meets the same hold: run
+              # 49169137580's canary passed build 4916458164301 and left it unchecked, 169 s before the reset. Wait
+              # for the reset the hold names while this job's GH_BUDGET_WAIT_MAX_SECONDS allows.
+              reset_at="$(grep -Eo 'held for .* until [0-9]+' <<<"$output" | grep -Eo '[0-9]+$' | tail -n 1 || true)"
+              if [[ -n "$reset_at" ]]; then
+                until_reset=$(( reset_at - $(date +%s) + 5 ))
+                if (( until_reset > delay && waited + until_reset <= ${GH_BUDGET_WAIT_MAX_SECONDS:-900} )); then
+                  delay=$until_reset
+                fi
+              fi
+              waited=$(( waited + delay ))
               echo "::warning title=nightly-next verdict::dispatch was rate limited; retrying in ${delay}s (attempt $((attempt + 1))/3)"
               sleep "$delay"
             fi

@@ -51,6 +51,39 @@ class NotRunTests(unittest.TestCase):
         ):
             self.assertIn("continue-on-error: true", step(self.job, marker), marker)
 
+    def test_scheduled_probe_checks_for_a_published_binary_before_any_build_work(self):
+        published = step(self.job, "id: published-tui\n")
+        self.assertIn("if: env.SELECTED == 'true' && github.event_name == 'schedule'", published)
+        self.assertIn("continue-on-error: true", published)
+        self.assertIn("timeout-minutes:", published)
+        self.assertIn('cloud-journey-prebuilt-tui.py --commit "$COMMIT"', published)
+        self.assertIn("COMMIT: ${{ steps.journey-checkout.outputs.commit }}", published)
+        for marker in (
+            "name: Install Linux cmux-tui build dependencies",
+            "name: Set up cmux-tui Rust",
+            "id: ghostty-zig-version",
+            "uses: mlugg/setup-zig@",
+            "id: zig-cache\n",
+            "id: rust-cache\n",
+            "name: Free cmux-tui target disk before build",
+            "id: build-cmux-tui\n",
+        ):
+            build_step = step(self.job, marker)
+            self.assertLess(self.job.index(published), self.job.index(build_step))
+            self.assertIn("if: env.SELECTED == 'true' && steps.published-tui.outputs.path == ''", build_step)
+        tui = step(self.job, "id: tui\n")
+        self.assertIn("PUBLISHED: ${{ steps.published-tui.outputs.path }}", tui)
+        self.assertLess(tui.index('if [ -n "$PUBLISHED" ]'), tui.index('if [ -n "$BUILT" ]'))
+        self.assertIn('cat "$RUNNER_TEMP/published-tui.out" >> "$GITHUB_OUTPUT"', tui)
+
+    def test_a_slow_build_is_bounded_so_the_journey_still_runs(self):
+        # 2026-12-09: cold cmux-tui builds ran 34 to 58+ min of the job's 75, and the job timed out before the journey.
+        build = step(self.job, "id: build-cmux-tui\n")
+        m = re.search(r"timeout-minutes: (\d+)", build)
+        self.assertIsNotNone(m, "the cmux-tui build has no timeout-minutes")
+        self.assertLessEqual(int(m.group(1)), 25)
+        self.assertIn("continue-on-error: true", build)
+
     def test_a_failed_build_takes_a_published_build(self):
         tui = step(self.job, "id: tui\n")
         self.assertIn("steps.build-cmux-tui.outcome == 'success'", tui)

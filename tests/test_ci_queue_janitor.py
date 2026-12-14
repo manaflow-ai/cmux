@@ -236,6 +236,30 @@ class OwnedIdleTests(unittest.TestCase):
         self.assertEqual(snapshot["pools"][self.LABEL]["online"], 700)
         self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 200)
 
+    def test_skips_the_runner_groups_blacksmith_manages(self) -> None:
+        # 2026-12-14: 33 of the 48 group pages a sweep read (1,708 of 2,811 runners) were Blacksmith scale sets, whose
+        # runners carry only their scale set's label and never an owned one: about 50 reads a sweep on the routing
+        # App's 5,000-an-hour budget, 46 of the 66 logged on it in one window.
+        owned = [self.runner(busy=False) for _ in range(3)]
+        read: list[str] = []
+
+        def fetch(path: str):
+            read.append(path)
+            if "runner-groups?" in path:
+                return {"runner_groups": [{"id": 7, "name": "Blacksmith scale sets - blacksmith-4vcpu-ubuntu-2404"},
+                                          {"id": 4, "name": "Blacksmith runners 01KS"},
+                                          {"id": 31, "name": "cmux-fleet-linux"}]}
+            if "runner-groups/31/runners" in path:
+                return {"runners": owned}
+            if "runner-groups/" in path:
+                return {"runners": [self.runner(busy=False, labels=("blacksmith-4vcpu-ubuntu-2404",))] * 100}
+            return {"runners": []}
+
+        snapshot = {"pools": {self.LABEL: {"queued": 1, "running": 0, "oldest_queued_minutes": 1}}}
+        janitor.attach_owned_idle(snapshot, None, "manaflow-ai/cmux", now=NOW, fetch=fetch)
+        self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 3)
+        self.assertEqual([p for p in read if "runner-groups/" in p], [p for p in read if "runner-groups/31/" in p])
+
     def test_an_unread_roster_leaves_no_idle_reading(self) -> None:
         for token, fetch in ((None, None), ("t", mock.Mock(side_effect=RuntimeError("HTTP 500")))):
             with self.subTest(token=token):

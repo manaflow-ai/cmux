@@ -3364,9 +3364,9 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("Blacksmith:", rescue.next_attempt(off))
         self.assertEqual(rescue.sweep_target({**run, "run_attempt": 4}, "manaflow-ai/cmux", late=False),
                          "attempt 4")
-        # ci.yml's placement moves only github-actions[bot]'s attempt 3 to Blacksmith (pr_runner_pool), so a
-        # cmux-bot re-run of a pull request's CI still goes back to the minis and is still watched.
-        for actor, watched in ((CMUX_BOT, True), (ACTIONS_BOT, False)):
+        # ci.yml's placement moves either bot's attempt 3 to Blacksmith (pr_runner_pool.RESCUE_ACTORS, cmux#82171),
+        # so neither bot's re-run of a pull request's CI goes back to the minis to be watched; a person's does.
+        for actor, watched in ((CMUX_BOT, False), (ACTIONS_BOT, False), ("teamleaderleo", True)):
             self.assertEqual(rescue.owned_rerun({"path": rescue.CI_WORKFLOW_PATH, "event": "pull_request",
                                                  "run_attempt": 3, "triggering_actor": {"login": actor}}),
                              watched, actor)

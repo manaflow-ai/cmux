@@ -131,7 +131,7 @@ function BrowserToolbar({
 
       <div className="cm-omnibar">
         <button type="button" className="cm-bar-btn cm-omni-chip" aria-label="Page info">
-          <PackIcon name="pageInfo" size={16.5} />
+          <PackIcon name="pageInfo" size={19.5} />
         </button>
         <Omnibar key={url} url={url} onNavigate={nav?.onNavigate} />
         <div className="cm-omni-right">
@@ -141,7 +141,7 @@ function BrowserToolbar({
             aria-label="Computer Use"
             onClick={() => onTrail("browserUse")}
           >
-            <PackIcon name="annotate" size={19.5} />
+            <PackIcon name="annotate" size={21.5} />
           </button>
           <button
             type="button"
@@ -149,7 +149,7 @@ function BrowserToolbar({
             aria-label="Bookmark page"
             onClick={() => onTrail("bookmarks")}
           >
-            <PackIcon name="star" size={28} />
+            <PackIcon name="star" size={25.5} />
           </button>
         </div>
       </div>
@@ -161,7 +161,7 @@ function BrowserToolbar({
           aria-label="Extensions"
           onClick={() => onTrail("extensions")}
         >
-          <PackIcon name="extensions" size={28} />
+          <PackIcon name="extensions" size={24} />
         </button>
         <button
           type="button"

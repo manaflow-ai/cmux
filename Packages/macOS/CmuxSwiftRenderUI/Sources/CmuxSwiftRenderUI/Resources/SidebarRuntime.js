@@ -172,8 +172,19 @@
   // emits a single-prop update op when its value changes.
   function setProp(id, key, value) {
     if (typeof value === "function") {
+      // Only emit when the normalized value differs from the last one this
+      // binding sent. Data updates rerun every effect that read a changed
+      // signal, and most of them produce the same value again (a selection
+      // change reruns every row's color binding); re-sending those turned one
+      // click into hundreds of no-op ops for the host to decode.
+      let emitted = false;
+      let last;
       createEffect(() => {
-        pushOp({ op: "update", id, key, value: normalizeProp(value()) });
+        const next = normalizeProp(value());
+        if (emitted && last === next) return;
+        emitted = true;
+        last = next;
+        pushOp({ op: "update", id, key, value: next });
       });
     } else {
       pushOp({ op: "update", id, key, value: normalizeProp(value) });
@@ -396,6 +407,10 @@
     const rows = new Map(); // key -> {scope, rootId, setItem, serialized}
     const owner = currentScope;
 
+    // Last children/itemKeys sent, so a rerun that keeps the same rows in the
+    // same order (an item's content changed) sends no list op.
+    let lastOrder = null;
+    let lastKeys = null;
     createEffect(() => {
       const list = typeof items === "function" ? items() : items;
       const arr = Array.isArray(list) ? list : [];
@@ -429,12 +444,20 @@
           rows.delete(key);
         }
       }
-      pushOp({ op: "children", id, children: order });
+      const orderJSON = JSON.stringify(order);
+      if (orderJSON !== lastOrder) {
+        lastOrder = orderJSON;
+        pushOp({ op: "children", id, children: order });
+      }
       // Reorderable rows carry their item keys (JSON array, parallel to
       // children) so the host can report moves by item id. Keys were
       // collected during the reconcile loop; no second scan.
       if (type === "reorderable") {
-        pushOp({ op: "update", id, key: "itemKeys", value: JSON.stringify(orderedKeys) });
+        const keysJSON = JSON.stringify(orderedKeys);
+        if (keysJSON !== lastKeys) {
+          lastKeys = keysJSON;
+          pushOp({ op: "update", id, key: "itemKeys", value: keysJSON });
+        }
       }
     });
     return node;
