@@ -114,7 +114,9 @@ test("a running turn folds no run, before a steer, after it and after more calls
   const text = drawn(runsOf(live(going)).find((entry) => entry.id === "t-1")!);
   // Check the stable command arguments and locations without coupling this test to a locale's
   // translated labels.
-  for (const step of ["foldRun", "src/turns.ts", "codexRuns", "src/toolGroups.ts"]) expect(text).toContain(step);
+  for (const step of ["foldRun", "src/turns.ts", "codexRuns", "src/toolGroups.ts"]) {
+    expect(text).toContain(step);
+  }
 });
 
 test("a steer changes nothing drawn above it", () => {
