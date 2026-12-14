@@ -674,6 +674,44 @@ class SwiftSelectionTests(unittest.TestCase):
 
 
 class AffectedChecksTests(unittest.TestCase):
+    def test_selected_input_hashes_preserve_states_without_full_file_buffering(self):
+        with repo_fixture() as repo:
+            root = repo.resolve()
+            data = bytes(range(256)) * 4096
+            source = root / "Large.swift"
+            source.write_bytes(data)
+            (root / "Directory").mkdir()
+            (root / "Alias.swift").symlink_to(source.name)
+            names = ["Large.swift", "Alias.swift", "Missing.swift", "Directory"]
+            digest = verify.receipt.digest(data)
+            expected = [
+                {"path": "Large.swift", "sha256": digest, "state": "file"},
+                {"path": "Alias.swift", "sha256": digest, "state": "file"},
+                {"path": "Missing.swift", "sha256": None, "state": "absent"},
+                {"path": "Directory", "sha256": None, "state": "directory"},
+            ]
+            with patch.object(Path, "read_bytes", side_effect=AssertionError("full file buffered")):
+                self.assertEqual(verify.affected_inputs(root, names), expected)
+                self.assertEqual(verify.observe_swift_inputs(root, [source, root / "Missing.swift"]), [
+                    {"path": "Large.swift", "sha256": digest},
+                    {"path": "Missing.swift", "sha256": None},
+                ])
+
+            real_open = Path.open
+
+            def denied(path, *args, **kwargs):
+                if path == source:
+                    raise PermissionError("fixture")
+                return real_open(path, *args, **kwargs)
+
+            with patch.object(Path, "open", denied):
+                self.assertEqual(verify.affected_inputs(root, [source.name]), [
+                    {"path": source.name, "sha256": None, "state": "unreadable"},
+                ])
+                self.assertEqual(verify.observe_swift_inputs(root, [source]), [
+                    {"path": source.name, "sha256": None},
+                ])
+
     def commit(self, repo):
         subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
         subprocess.run(["git", "-C", str(repo), "-c", "user.name=fixture",
