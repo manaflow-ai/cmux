@@ -91,7 +91,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// V9: Chief's picture on Bulk in both arms). Off, or a Mac without the lane: the main
     /// stream, as before.
     public static func bytesChannel(on link: any MacLink, routed: Bool = BodyRouting.isOn) -> BytesChannel {
-        { _ = routed; return client(on: try await link.openChannel(service: service, args: channelArgs)) }
+        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs, routed: routed)) }
     }
 
     /// The client of a channel opened with ``channelArgs``.
