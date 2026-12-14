@@ -81,6 +81,37 @@ fn on_removes_build_output_and_stale_cache_and_keeps_the_rest() {
 }
 
 #[test]
+fn apply_keeps_incomplete_cache_trees_and_later_entries() {
+    let dir = checkout();
+    let initial = crate::paused_clean::plan(dir.path(), &Options::default());
+    let cache = tempfile::tempdir().unwrap();
+    let stale = cache.path().join("a-old");
+    let mixed = cache.path().join("b-old-folder");
+    let later = cache.path().join("c-fresh");
+    write(&stale, 16);
+    old(&stale);
+    write(&mixed.join("fresh"), 32);
+    let t = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    fs::File::open(&mixed).unwrap().set_modified(t).unwrap();
+    write(&later, 64);
+
+    // Sorted cache entries. Only the stale file and the old folder's own
+    // timestamp fit. Its fresh child and the last entry lie beyond the limit.
+    let opts = Options {
+        cache_roots: vec![cache.path().to_path_buf()],
+        max_entries: initial.entries + 2,
+        ..Options::default()
+    };
+    let out = apply(dir.path(), &opts, &on(dir.path()));
+    assert!(out.plan.partial);
+    assert!(!stale.exists(), "the completed stale entry remains eligible");
+    assert_eq!(fs::read(mixed.join("fresh")).unwrap(), vec![b'x'; 32]);
+    assert_eq!(fs::read(&later).unwrap(), vec![b'x'; 64]);
+    assert_eq!(out.freed_bytes, initial.reclaim_bytes + 16);
+    assert_eq!(out.plan.reclaim_bytes, out.freed_bytes);
+}
+
+#[test]
 fn never_delete_keeps_a_planned_item() {
     let dir = checkout();
     let mut options = on(dir.path());

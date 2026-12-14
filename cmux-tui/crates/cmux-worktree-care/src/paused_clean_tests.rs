@@ -153,6 +153,29 @@ fn caches_older_than_a_week_are_planned_fresh_ones_stay() {
 }
 
 #[test]
+fn a_cache_after_an_exhausted_checkout_stays() {
+    let dir = repo("");
+    let cache = tempfile::tempdir().unwrap();
+    write(&cache.path().join("new"), 7);
+    let root = cache.path().to_path_buf();
+    let opts = Options { cache_roots: vec![root], max_entries: 0, ..options() };
+    let result = plan(dir.path(), &opts);
+    assert!(result.partial);
+    assert!(result.items.is_empty(), "{result:?}");
+}
+
+#[test]
+fn a_cache_root_that_cannot_be_listed_marks_the_plan_partial() {
+    let dir = repo("");
+    let cache = tempfile::tempdir().unwrap();
+    let file = cache.path().join("file");
+    write(&file, 7);
+    let result = plan(dir.path(), &Options { cache_roots: vec![file], ..options() });
+    assert!(result.partial);
+    assert!(result.items.is_empty(), "{result:?}");
+}
+
+#[test]
 fn limits_are_rfd_0144s() {
     let dir = repo("target/\n");
     let plan = plan(dir.path(), &options());
