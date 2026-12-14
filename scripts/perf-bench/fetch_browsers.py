@@ -88,12 +88,34 @@ def source(name: str) -> tuple[str, str]:
     raise SystemExit(f"fetch_browsers: unknown browser {name}")
 
 
+def download_nightly(url: str, dmg: str):
+    # curl's built-in retries can discard bytes saved during a failed attempt.
+    # Restart curl so -C - reads the current offset. Six attempts plus five
+    # delays fit the existing 30-minute download budget even if curl hangs.
+    for attempt in range(1, 7):
+        try:
+            subprocess.run(["curl", "-fsSL", "-A", UA["User-Agent"], "--connect-timeout", "20",
+                            "--speed-limit", "1024", "--speed-time", "30", "--max-time", "290",
+                            "-C", "-", "-o", dmg, url], check=True, timeout=295)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 6:
+                raise
+            saved = os.path.getsize(dmg) if os.path.exists(dmg) else 0
+            print(f"cmux-nightly: download attempt {attempt} failed, retrying from byte {saved}", file=sys.stderr)
+            time.sleep(5)
+
+
 def install(name: str, url: str, dest: str):
     work = tempfile.mkdtemp(prefix=f"xbench-{name}-")
     try:
         dmg = os.path.join(work, "app.dmg")
-        subprocess.run(["curl", "-fsSL", "-A", UA["User-Agent"], "--connect-timeout", "20", "--retry", "5", "--retry-all-errors", "--retry-delay", "5",
-                        "-C", "-", "-o", dmg, url], check=True, timeout=1800)
+        if name == "cmux-nightly":
+            download_nightly(url, dmg)
+        else:
+            subprocess.run(["curl", "-fsSL", "-A", UA["User-Agent"], "--connect-timeout", "20",
+                            "--retry", "5", "--retry-all-errors", "--retry-delay", "5",
+                            "-C", "-", "-o", dmg, url], check=True, timeout=1800)
         with open(dmg, "rb") as handle:
             magic = handle.read(4)
         if magic == b"xar!":  # Edge ships a flat installer package, not a disk image

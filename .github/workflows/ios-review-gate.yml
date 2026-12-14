@@ -616,6 +616,7 @@ jobs:
     steps:
       - name: Checkout the app's gate files
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.sha }}
           path: app
@@ -627,6 +628,7 @@ jobs:
             .gitmodules
       - name: Checkout the gate's files
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.gate_sha }}
           path: gate
@@ -641,6 +643,7 @@ jobs:
       # last, so no later checkout cleans it away.
       - name: Check out the fleet client action
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           path: .fleet-client
           persist-credentials: false
@@ -742,11 +745,13 @@ jobs:
       # all xcodegen reads).
       - name: Checkout the app source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Checkout the gate
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.gate_sha }}
           path: .review-gate
@@ -1427,9 +1432,12 @@ jobs:
             echo "| variant | key | files | outcome |"
             echo "|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
+          # The Rust the app links is keyed by what CmuxMobileLinkFFI reaches, not all of cmux-tui/crates.
+          ffi="$(python3 -I .github/scripts/ios_link_ffi_key.py --repo . --rev "$GATE_SHA" | sed -n 's/^key=//p')"
+          [[ -n "$ffi" ]] || { echo "::warning::no CmuxMobileLinkFFI input key at $GATE_SHA; no goldens filed"; exit 0; }
           for family in $FAMILIES; do
             keyjson="$("$CMUX_SHOTDIFF" key --inputs .github/golden-inputs.json --family ios-gate \
-              --variant "$family" --rev "$GATE_SHA")" || { echo "::warning::$family: no input key"; continue; }
+              --variant "$family" --rev "$GATE_SHA" --extra "ffi=$ffi")" || { echo "::warning::$family: no input key"; continue; }
             key="$(jq -r .key <<<"$keyjson")"
             files="$(jq -r .files <<<"$keyjson")"
             name="golden-ios-gate-$family-$key"

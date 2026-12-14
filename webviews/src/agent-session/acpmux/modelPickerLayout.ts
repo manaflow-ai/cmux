@@ -79,7 +79,9 @@ export type ModelPickerProps = {
   addAgentLabel?: string;
   /// A pick of a model whose harness needs setup here (not installed or signed out): the composer installs, signs in, then starts the chat (harnessSetup.ts). With it, search finds those models too; without it their rows are inert and the tab offers Install… or Log In.
   onSetUpPick?(pick: SetupRequest): void;
-  setup?: QuickSetup;
+  /// Each harness being set up (harnessSetup.ts), keyed by acpmux harness id: its progress shows
+  /// under its own tab only, so another tab shows its own state while it installs.
+  setups?: Readonly<Record<string, QuickSetup>>;
   /// The chat has started, so its harness is fixed, as in Claude Code (Leo 2026-10-19): the menu lists `harness`'s models only, with search and More models, no rail, Starred tab or Add harness…. A New Tab or a chat with no message yet leaves it unset.
   harnessFixed?: boolean;
   /// With `harnessFixed`, a started chat can fork to another harness (Leo 2026-10-22: "need to be
@@ -119,7 +121,14 @@ export type CatalogRefreshState = {
   status?: "idle" | "fetching" | "updated" | "error";
   date?: string;
   refresh(): void | Promise<void>;
+  /** How long a Refresh models may run before the button reads failed and can be pressed again
+   *  (default `CATALOG_REFRESH_BOUND_MS`). */
+  boundMs?: number;
 };
+
+/** Refresh models re-probes every agent (each probe is bounded at 60 s by acpmux, after its
+ *  start waits): an answer later than this reads as failed, so Refresh is never stuck disabled. */
+export const CATALOG_REFRESH_BOUND_MS = 120_000;
 
 /// Fallback until the anchor measures its room; once measured, the picker uses all available height.
 const MODEL_PICKER_INITIAL_HEIGHT = 480;

@@ -11,12 +11,12 @@ use crate::{Image, Piece, Table, folded};
 const MARKERS: &[u8] = b"*_`#>[]!|<\\~-+=";
 
 pub(crate) fn parse(markdown: &str) -> (Vec<Piece>, Vec<Image>) {
-    let mut p = Parser::default();
     if !markdown.bytes().any(|b| MARKERS.contains(&b)) {
-        p.words.push_str(markdown);
-        p.flush();
-        return (p.pieces, p.images);
+        let text = folded(markdown);
+        let pieces = if text.is_empty() { Vec::new() } else { vec![Piece::Words(text)] };
+        return (pieces, Vec::new());
     }
+    let mut p = Parser::default();
     let normalized = if markdown.contains('\r') {
         Cow::Owned(markdown.replace("\r\n", "\n").replace('\r', "\n"))
     } else {
