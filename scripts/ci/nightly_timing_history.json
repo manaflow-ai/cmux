@@ -6281,7 +6281,7 @@
 "Adopt the Nightly build source reservation": 17,
 "Build nightly app (Release)": 21,
 "Build the web bundles (cmux-next)": 5,
-"Claim the whole Mac for signing": 7,
+"Claim the signing slot": 7,
 "Set up runner": 10
 },
 "ran": 213,
@@ -11310,7 +11310,7 @@
 "republish-nightly-deltas": {
 "fail": 8,
 "failed_step": {
-"Claim the whole Mac for signing": 8
+"Claim the signing slot": 8
 },
 "ran": 56,
 "real_ok": 48,

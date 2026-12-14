@@ -375,6 +375,17 @@ def release_lease(home: Path) -> bool:
     return True
 
 
+def release_if_detached(workspace: Path, home: Path) -> bool:
+    """Release the one-job (or one-job-overlap) lease once build-universal is no longer a symlink into the
+    kept tree (finish_host already cloned Products into the workspace). Fallback symlink builds keep the
+    lease until prebuild-pack finishes or the job exits."""
+    if not flagged():
+        return False
+    if (workspace / 'build-universal').is_symlink():
+        return False
+    return release_lease(home)
+
+
 def git(workspace: Path, *args: str) -> str:
     return subprocess.run(['git', '-C', str(workspace), *args], check=True, capture_output=True, text=True).stdout
 
@@ -1055,6 +1066,8 @@ def main(argv: list[str]) -> int:
     if len(argv) == 4 and argv[1] == 'fail-host':
         if fail_host(Path(argv[2]), int(argv[3]) if argv[3].isdigit() else -1):
             print('NEXT Release build failed in xcodebuild; the next build may build on what it finished')
+        if flagged() and release_lease(Path.home()):
+            print('nightly-next-one released its kept tree after build failure')
         return 0
     if len(argv) == 2 and argv[1] == 'mark-built':
         if mark_built(workspace, Path.home(), os.environ.get('RUNNER_NAME', '')):
@@ -1064,8 +1077,12 @@ def main(argv: list[str]) -> int:
         if release_lease(Path.home()):
             print('nightly-next-one released its kept tree')
         return 0
-    print('usage: nightly_build_state.py prepare TRACK | mark-built | release | prepare-host ROOT | finish-host ROOT'
-          ' | fail-host ROOT STATUS',
+    if len(argv) == 2 and argv[1] == 'release-after-build':
+        if release_if_detached(workspace, Path.home()):
+            print('nightly-next-one released its kept tree after build')
+        return 0
+    print('usage: nightly_build_state.py prepare TRACK | mark-built | release | release-after-build'
+          ' | prepare-host ROOT | finish-host ROOT | fail-host ROOT STATUS',
           file=sys.stderr)
     return 2
 

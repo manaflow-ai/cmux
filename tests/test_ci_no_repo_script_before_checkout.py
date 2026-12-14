@@ -19,7 +19,7 @@ relative script resolves against each step's working-directory) is still a repos
 
 A checkout gated `runner.environment != 'self-hosted'` is skipped on an owned Mac, so it does not end the scan: the
 owned Mac's path goes on to its own checkout (an actions/checkout without that gate, or the warm checkout script). On
-2026-12-10 cmux#78155 put "Claim the whole Mac for signing" (`bash scripts/ci/signing-runner-claim.sh`) right after
+2026-12-10 cmux#78155 put "Claim the signing slot" (`bash scripts/ci/signing-runner-claim.sh`) right after
 such a GitHub-hosted-only checkout in nightly.yml's nightly-next-one; every owned-Mac nightly-next then failed there
 with exit 127 (runs 48451980253 and 48460581581) and no nightly published. A run that first tests the same path with
 `[ -f PATH ]` (cmux#79019's fix) is not flagged.
@@ -161,12 +161,12 @@ class NoRepoScriptBeforeCheckout(unittest.TestCase):
     def test_a_github_hosted_only_checkout_does_not_cover_an_owned_mac(self) -> None:
         # The 2026-12-10 #78155 order: the checkout is skipped on an owned Mac, then the claim runs a repo script.
         hosted = {"uses": "actions/checkout@v4", "if": "inputs.x == '' && runner.environment != 'self-hosted'"}
-        claim = {"name": "Claim the whole Mac for signing", "run": "bash scripts/ci/signing-runner-claim.sh"}
+        claim = {"name": "Claim the signing slot", "run": "bash scripts/ci/signing-runner-claim.sh"}
         warm = {"name": "Checkout build ref (warm)", "if": "runner.environment == 'self-hosted'",
                 "run": "bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh"}
         later = {"name": "Select Xcode", "run": "./scripts/select-ci-xcode.sh"}
         self.assertEqual(scan("j", [hosted, claim, warm, later]),
-                         ["j: step 'Claim the whole Mac for signing' runs 'bash scripts/ci/signing-runner-claim.sh' "
+                         ["j: step 'Claim the signing slot' runs 'bash scripts/ci/signing-runner-claim.sh' "
                           "before checkout on an owned Mac (the checkout before it is GitHub-hosted only)"])
         self.assertEqual(scan("j", [hosted, warm, later]), [])
         self.assertEqual(scan("j", [{"uses": "actions/checkout@v4"}, claim]), [])
