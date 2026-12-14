@@ -154,9 +154,13 @@ function forgetInside(
   let changed = false;
   for (const [id, session] of load()) {
     if (id !== sessionId && !(views && id.startsWith(`${sessionId}#`))) continue;
+    let changedView = false;
     for (const [key, value] of session) {
       if (!value || keep.has(key) || level(key) >= below || level(key) < from || !namesOne(key, ids)) continue;
       session.delete(key);
+      changedView = true;
+    }
+    if (changedView) {
       invalidateNamed(id);
       changed = true;
     }
