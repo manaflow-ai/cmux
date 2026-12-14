@@ -857,8 +857,8 @@ impl Engine {
         outline::build(&tree.root, tree.truncated, opts)
     }
 
-    /// The window read for a match, whole where one read can cover it: a
-    /// read cut short at the default limit is read again wider.
+    /// The window read for a match, whole where one read can cover it.
+    /// Widen a truncated read only when the effective limit can increase.
     fn read_for_match(
         &self,
         ctx: &CallContext,
@@ -866,15 +866,19 @@ impl Engine {
         menus: bool,
     ) -> Result<crate::desktop::UiTree, ToolOutput> {
         let read = |max_nodes| {
-            self.walk_tree_for(
+            self.walk_tree_with_limit(
                 Some(&ctx.session),
                 window_id,
                 TreeOptions { max_nodes, menus, ..TreeOptions::default() },
             )
             .map_err(|e| ToolOutput::desktop(&e))
         };
-        let tree = read(TreeOptions::default().max_nodes)?;
-        if tree.truncated { read(WIDE_READ) } else { Ok(tree) }
+        let (tree, limit) = read(TreeOptions::default().max_nodes)?;
+        if tree.truncated && limit < WIDE_READ {
+            read(WIDE_READ).map(|(tree, _)| tree)
+        } else {
+            Ok(tree)
+        }
     }
 
     /// A `wait_for` step: reads the window until its condition holds, again

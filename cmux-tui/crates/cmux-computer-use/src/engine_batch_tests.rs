@@ -551,6 +551,35 @@ fn adaptive_settle_uses_an_already_quiet_action_signal() {
     assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
 }
 
+/// A large window remains truncated even after widening. The first probe
+/// widens once; later probes use the remembered limit without a second
+/// identical walk. An incomplete tree still cannot prove disappearance.
+#[test]
+fn a_truncated_wide_wait_walks_once_per_subsequent_probe() {
+    let mut tree = doc(false, "", "Save");
+    tree.children
+        .extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    identify(&mut tree, 1);
+    let d = desktop_with(tree);
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([{
+            "action": "wait_for",
+            "target": {"role": "sheet"},
+            "until": "disappears",
+            "timeout_ms": 300
+        }]),
+    );
+    let result = step(&out, 0);
+    assert_eq!(result["code"], "wait_timeout", "{}", out.body);
+    let message = result["message"].as_str().unwrap();
+    assert!(message.contains("reading the window 3 times"), "{message}");
+    assert!(message.contains("could not be read as gone"), "{message}");
+    assert_eq!(*d.last_max_nodes.lock().unwrap(), 5000);
+    assert_eq!(walks(&d), 4, "two initial walks, one per later probe");
+}
+
 #[test]
 fn a_wait_for_that_times_out_stops_the_batch() {
     let d = desktop_with(doc(false, "", "Save"));
