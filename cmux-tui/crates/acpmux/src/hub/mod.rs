@@ -538,6 +538,7 @@ mod transfer_cut;
 mod transfer_guard;
 mod transfer_hub_precopy;
 mod transfer_in;
+pub mod transfer_move_out;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
@@ -1702,4 +1703,6 @@ pub(super) struct SummaryStamp {
     children: u64,
 }
 
+// Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+// Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;
