@@ -1722,6 +1722,10 @@ path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_cold_resave.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_clippy_pool_r2_save.py"
 lane = "linux-guard"
 
