@@ -17,23 +17,9 @@ extension CloudHandlers {
         let services = context.services
         // Files dropped or pasted into a chat of an ssh peer's acpmux go to that peer (``AgentPeerUploads``);
         // in a chat on this Mac, files the composer can't attach are saved here (``AgentChatUploads``).
-        services.agentTabs.uploader = { [weak services] tab in
-            services.flatMap {
-                AgentPeerUploads.uploader(tab: tab, services: $0)
-                    ?? AgentChatUploads.uploader(tab: tab, services: $0)
-            }
-        }
-        services.agentTabs.uploadStager = { [weak services] tab in
-            services.flatMap {
-                AgentPeerUploads.stager(tab: tab, services: $0)
-                    ?? AgentChatUploads.stager(tab: tab, services: $0)
-            }
-        }
-        services.agentTabs.localPaths = { [weak services] tab in
-            guard let services else { return false }
-            return AgentPeerUploads.target(tab: tab, services: services) == nil
-                && services.agentTabs.gitLink?(tab)?.isLocal == true
-        }
+        services.agentTabs.uploader = { [weak services] tab in services.flatMap { AgentPeerUploads.uploader(tab: tab, services: $0) ?? AgentChatUploads.uploader(tab: tab, services: $0) } }
+        services.agentTabs.uploadStager = { [weak services] tab in services.flatMap { AgentPeerUploads.stager(tab: tab, services: $0) ?? AgentChatUploads.stager(tab: tab, services: $0) } }
+        services.agentTabs.localPaths = { [weak services] tab in services.map { AgentPeerUploads.target(tab: tab, services: $0) == nil && $0.agentTabs.gitLink?(tab)?.isLocal == true } ?? false }
         bindSSHMove(into: registry, context: context)
     }
 
@@ -84,13 +70,8 @@ extension CloudHandlers {
                 }
                 guard case .moved(let moved) = outcome else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }
                 if options.dryRun { return nil }
-                // The view stays where it was (Leo, 2026-12-13: "the view of it should be able to still stay on one mac"): the
-                // moved chat opens as a tab at the old tab's place in the same pane, so its sidebar row and pane do not change;
-                // only without that pane does it open in a workspace of its own.
-                let inPlace = await openMovedInPlace(moved, replacing: tab, services: services)
-                if !inPlace {
-                    guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
-                }
+                // The tab stays put (Leo, 2026-12-13: "the view of it should be able to still stay on one mac"); a workspace only without its pane.
+                guard await openMovedInPlace(moved, replacing: tab, services: services) || (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
                 try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
                 return nil
             }
@@ -99,14 +80,12 @@ extension CloudHandlers {
 }
 
 extension CloudHandlers {
-    /// Opens moved chat `session` as a tab in `tab`'s pane at `tab`'s index, selected when `tab` was the shown one. False
-    /// when the pane is gone or the tab could not be made; the caller then opens it in a workspace of its own.
+    /// Opens moved chat `session` as a tab at `tab`'s index in its pane, selected if `tab` was shown; false without that pane.
     @MainActor static func openMovedInPlace(_ session: String, replacing tab: TabModel, services: AppServices) async -> Bool {
         let daemon = services.machines.daemon(forTab: tab)
         guard let pane = daemon.store.pane(holding: tab), let index = pane.tabs.firstIndex(where: { $0 === tab }) else { return false }
         let shown = pane.defaultTabIndex == index
-        guard let pending = try? services.agentTabs.open(in: pane.handle, of: daemon, session: session),
-              let created = try? await pending.value() else { return false }
+        guard let pending = try? services.agentTabs.open(in: pane.handle, of: daemon, session: session), let created = try? await pending.value() else { return false }
         _ = try? await daemon.connection?.moveTab(created.surface, to: pane.handle, index: index)
         if shown { services.agentTabs.selectInPaneScoped(AgentTabKey(machine: daemon.machineID, key: created.key)) }
         return true

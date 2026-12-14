@@ -1270,13 +1270,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
     }
 
     @discardableResult func press() -> Bool {
-        // A row with a menu and no action of its own opens the menu: the machine row is clicked, not only its
-        // ellipsis (Leo, 2026-12-13: "where we can click this").
-        guard let action = line.action else {
-            guard !line.menu.isEmpty else { return false }
-            showMenu()
-            return true
-        }
+        guard let action = line.action else { if !line.menu.isEmpty { showMenu() }; return !line.menu.isEmpty } // a menu-only row (the machine row) opens its menu on click
         ink.act(action, ink.rect(self))
         return true
     }
