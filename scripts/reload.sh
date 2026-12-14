@@ -3146,3 +3146,26 @@ fi
 if [[ -n "${TAG_SLUG:-}" ]]; then
   print_tag_cleanup_reminder "$TAG_SLUG" "$DERIVED_DATA"
 fi
+
+# Best-effort, detached post-build disk housekeeping on developer Macs:
+# prunes expired idle dev bundles/DerivedData older than CMUX_DEV_BUILD_TTL_HOURS
+# (default 72h, keeping CMUX_DEV_BUILD_KEEP_NEWEST newest, default 3) and
+# APFS clone-deduplicates remaining idle dev bundles against NIGHTLY and each
+# other. Never runs in CI or --build-only mode; set CMUX_DEV_BUILD_AUTO_CLEANUP=0
+# to disable.
+if [[ "$BUILD_ONLY" -ne 1 && -z "${CI:-}" && -z "${CI_SHARED_CACHE_DIR:-}" && "${CMUX_DEV_BUILD_AUTO_CLEANUP:-1}" != "0" ]]; then
+  if [[ -f "$SCRIPT_DIR/dev-build-dedup.py" ]]; then
+    _hk_args=(
+      housekeep --apply --detach
+      --ttl-hours "${CMUX_DEV_BUILD_TTL_HOURS:-72}"
+      --keep-newest "${CMUX_DEV_BUILD_KEEP_NEWEST:-3}"
+    )
+    if [[ -n "${TAG_SLUG:-}" ]]; then
+      _hk_args+=(--keep "$TAG_SLUG")
+    fi
+    if [[ -n "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS:-}" ]]; then
+      _hk_args+=(--compress-cold-hours "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS}")
+    fi
+    python3 "$SCRIPT_DIR/dev-build-dedup.py" "${_hk_args[@]}" </dev/null >/dev/null 2>&1 || true
+  fi
+fi
