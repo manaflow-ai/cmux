@@ -1754,7 +1754,6 @@ pub(crate) mod handover;
 mod incoming;
 #[path = "hub_carrier_kept.rs"]
 mod kept;
-use kept::UNANSWERED_FRESH;
 #[path = "hub_carrier_serve_reason.rs"]
 mod serve_reason;
 #[path = "hub_carrier_serving.rs"]
