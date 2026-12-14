@@ -17,8 +17,9 @@
 //! the same two steps a hybrid start's driver runs
 //! (`place_move::cloud_new_words`, `cloud_move_words`): the machine starts at once, even
 //! mid-turn, and the chat moves once it is up and the chat is between turns; a fresh machine the
-//! chat did not move to is paused. A chat between turns moves now; a running one waits for its
-//! turn to end here and then moves (`after_turn`). The move line (transcript kind `moved`) is
+//! chat did not move to is paused. A chat between turns moves now; to Cloud a running one waits
+//! for its turn to end here and then moves (`after_turn`), and to a machine it moves now, its turn
+//! paused after the tool call in flight and continued there. The move line (transcript kind `moved`) is
 //! written as the move starts, by design: it must travel with the chat, and the chat's Undo
 //! reads it there. A move that fails writes one more with `failed: true` and the same `moveId`,
 //! and Undo passes over that pair. The pick is stored as the chat's pin as the move starts (so
@@ -429,8 +430,13 @@ async fn run_move(
     };
     match p.to.clone() {
         PlaceMode::Machine { id: machine } => {
+            // No wait for the turn: the move pauses a running one at its next tool-call boundary
+            // and it goes on on the machine (`place_move::plan`). A move taken up again after a
+            // restart that was waiting (`wait`) still waits, as it promised.
             cancel.stop()?;
-            between_turns(&session, &id, wait, cancel).await?;
+            if wait {
+                between_turns(&session, &id, wait, cancel).await?;
+            }
             begin(hub, &session, p, &machine, None)?;
             let began = std::time::Instant::now();
             let outcome =

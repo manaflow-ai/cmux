@@ -292,7 +292,14 @@ fn same_user_allows_only_the_hub_stamped_person_this_machine_recorded() {
     let entry: MeshControlFrom = serde_json::from_value(json!({"sameUser": true})).unwrap();
     // What a join wrote before `maxPolicy`: the same grant, held to `ask`.
     assert!(entry.is_unmarked_join_entry());
-    assert_eq!(entry, MeshControlFrom { max_policy: None, ..MeshControlFrom::same_user() });
+    assert_eq!(
+        entry,
+        MeshControlFrom {
+            max_policy: None,
+            ops: vec!["start".into(), "resume".into(), "stop".into()],
+            ..MeshControlFrom::same_user()
+        }
+    );
     // Same person, any of its daemons: allowed for every lifecycle op.
     for op in ["start", "resume", "stop"] {
         assert!(entry.allows(&from(Some("d9"), Some("u1")), Some("u1"), op), "{op}");
@@ -322,7 +329,7 @@ fn same_user_allows_only_the_hub_stamped_person_this_machine_recorded() {
     assert!(!off.allows(&from(Some("d9"), Some("u1")), Some("u1"), "start"));
     assert_eq!(
         serde_json::to_value(MeshControlFrom::same_user()).unwrap(),
-        json!({"sameUser": true, "ops": ["start", "resume", "stop"], "maxPolicy": "approve-all"})
+        json!({"sameUser": true, "ops": ["start", "resume", "stop", "move"], "maxPolicy": "approve-all"})
     );
 }
 

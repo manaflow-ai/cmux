@@ -32,17 +32,6 @@ public struct AgentPaneMoveTarget: Equatable, Sendable {
         return shown == requested
     }
 
-    /// Move to… filters out legacy Cloud v1 machine rows; SSH machines stay.
-    public nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget]) -> [AgentPaneMoveTarget] {
-        targets.filter { $0.kind != "cloud" }
-    }
-
-    /// Whether the title menu may list Cloud move targets: signed in, with the machine list loaded
-    /// for the account signed in now (the App's `CloudService.hasLoadedCurrentMachines`).
-    public nonisolated static func offered(signedIn: Bool, loadedCurrent: Bool) -> Bool {
-        signedIn && loadedCurrent
-    }
-
     var reply: [String: Any] {
         var value: [String: Any] = ["id": id, "label": label, "kind": kind]
         if !status.isEmpty { value["status"] = status }

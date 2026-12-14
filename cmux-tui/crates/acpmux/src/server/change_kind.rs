@@ -15,6 +15,9 @@ pub(crate) fn session_change_kind(record_kind: &str) -> Option<&str> {
         | "imported"
         // The chat moved to another machine: the row's `movedTo` (`hub/transfer_out.rs`).
         | "transferred"
+        // A chat moved in from another machine (`hub/transfer_in.rs`): the app on this machine shows it
+        // in its sidebar, so the person can work in it or move it back from here.
+        | "transferred_in"
         | "permission_request"
         | "permission_decision"
         | "permission_group"

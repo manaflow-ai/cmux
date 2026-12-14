@@ -24,9 +24,12 @@ fn raw_peer_names_and_auto_use_the_existing_session_move() {
     assert_eq!(auto.args, ["--json", "session", "move", "chat-1", "--machine", "auto"]);
     assert_eq!(auto.destination, "auto");
     assert!(auto.moved.is_empty(), "Auto cannot invent a destination route");
-    for target in ["missing", "relay", "local"] {
+    for target in ["relay", "local"] {
         assert_eq!(ssh_move(&request(target)).unwrap_err(), "not_offered");
     }
+    // A name no peer link has is a hub machine: acpmux resolves it, or refuses an unknown name.
+    let hub = ssh_move(&request("other-mac")).unwrap();
+    assert_eq!(hub.args, ["--json", "session", "move", "chat-1", "--machine", "other-mac"]);
 }
 
 #[test]
