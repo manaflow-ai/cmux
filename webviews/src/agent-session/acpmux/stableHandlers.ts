@@ -3,7 +3,7 @@
 // handed the composer new functions that do the same thing and drew it again for nothing. Each `on*`
 // function prop is replaced by one function per prop name that calls the latest one passed, so a
 // `memo` around the component sees the same handler until the prop comes or goes.
-import { useEffect, useRef } from "react";
+import { useEffect, useInsertionEffect, useRef } from "react";
 
 type Handler = (...args: unknown[]) => unknown;
 
@@ -11,12 +11,16 @@ type Handler = (...args: unknown[]) => unknown;
 const isHandlerKey = (key: string) => /^on[A-Z]/.test(key);
 
 /// `props` with each `on*` function replaced by a stable one that calls the latest `props[key]`.
-/// The handlers are for events: they read the props of the parent's last render. `callTime` names
+/// The handlers are for events: they read the props of the parent's last committed render. `callTime` names
 /// other function props that are only called from an event (a send's `holdsSend`), held the same way;
 /// a prop read while drawing must not be named there, or the memo would draw with its stale result.
 export function useStableHandlers<P extends object>(props: P, callTime: readonly (keyof P & string)[] = []): P {
   const latest = useRef(props);
-  latest.current = props;
+  // An interrupted or suspended render must not retarget the handlers of the still-visible
+  // composer. Publish the new callbacks during commit, before layout effects can call them.
+  useInsertionEffect(() => {
+    latest.current = props;
+  });
   const handlers = useRef(new Map<string, Handler>());
   const stable = { ...props } as Record<string, unknown>;
   for (const [key, value] of Object.entries(props)) {
