@@ -62,14 +62,34 @@ public final class TerminalTabHost {
     /// Puts the page's views in (or out of) accessibility and hit-testing.
     /// SwiftUI's bridge reads a hosted view's `accessibilityElements`, so an
     /// empty list is set as well as the hidden flag.
-    static func expose(_ view: UIView, _ exposed: Bool) {
+    ///
+    /// `inPass`: called from inside SwiftUI's update of the page (`updateUIViewController`). UIKit
+    /// ends the editing of a first responder inside a view whose user interaction is turned off,
+    /// and a first responder that goes inside the pass asks the hosting view, mid-update, whether
+    /// it takes the keyboard next: the graph reads itself and the app hangs at 100 % CPU (the tab
+    /// drawer opened over a terminal holding the keyboard, 2026-12-14). So in the pass a page
+    /// holding the keyboard keeps its hit-testing; `pageStoppedTakingInput` takes both after it.
+    static func expose(_ view: UIView, _ exposed: Bool, inPass: Bool = false) {
         if view.accessibilityElementsHidden == exposed { view.accessibilityElementsHidden = !exposed }
         if exposed {
             if view.accessibilityElements != nil { view.accessibilityElements = nil }
         } else if (view.accessibilityElements?.isEmpty ?? false) == false {
             view.accessibilityElements = []
         }
-        if view.isUserInteractionEnabled != exposed { view.isUserInteractionEnabled = exposed }
+        guard view.isUserInteractionEnabled != exposed else { return }
+        _ = inPass
+        view.isUserInteractionEnabled = exposed
+    }
+
+    /// The page stopped taking input (a zoom to the grid, a swipe, the page menu or the tab drawer
+    /// took it), heard after SwiftUI's pass (`TerminalTabPage`'s `onChange`): its keyboard goes, as
+    /// in Safari, and its views leave hit-testing. Only the keyboard its own composer or terminal
+    /// holds (`hideKeyboard`), and only while the page that shows the controller is still not
+    /// taking input: a page being replaced stops while the one that took its controller goes on.
+    func pageStoppedTakingInput() {
+        guard controllerMade, (controller.parent as? TerminalPageHome)?.takesInput == false else { return }
+        if controller.view.holdsFirstResponder { controller.hideKeyboard() }
+        Self.expose(controller.view, false)
     }
 
     public func prepareCard() {
@@ -126,7 +146,13 @@ public struct TerminalTabPage: View {
             }
             .onChange(of: isNeighbour) { _, neighbour in host.model.setPageNeighbour(neighbour) }
             .onChange(of: isCovered) { _, covered in host.model.setCoveredByWorkspace(covered) }
-            .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
+            .onChange(of: isInteractive) { wasInteractive, interactive in
+                host.model.setPageShown(interactive)
+                // After the pass, never in it (`TerminalTabHost.expose`).
+                if TerminalTabPage.stopsTakingInput(wasInteractive: wasInteractive, isInteractive: interactive) {
+                    host.pageStoppedTakingInput()
+                }
+            }
             .onDisappear { host.model.setPageShown(false) }
             // No `.ignoresSafeArea()`: TabsKit lays the page out full screen and its insets
             // (`insets`) place the rows. SwiftUI measures a view's safe area on screen, through
@@ -320,27 +346,18 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
         // taps and VoiceOver focus inside the card (V3-4, T-TABS-14).
-        TerminalTabHost.expose(controller.view, isInteractive)
-        // A zoom to the grid, a swipe or the page menu takes the page: its
-        // keyboard goes, as in Safari. Only on the update the page stops taking
-        // input, and only a keyboard its own composer or terminal holds: every
-        // live page hears every keyboard, so the page sliding out took down the
-        // keyboard of the tab New Tab slid in, and that tab's own page, not yet
-        // taking input mid-slide, took down the keyboard its composer raised as
-        // it reached the window (I24: the keyboard rose and fell during the slide).
-        let wasInteractive = context.coordinator.wasInteractive
-        context.coordinator.wasInteractive = isInteractive
-        if TerminalTabPage.stopsTakingInput(wasInteractive: wasInteractive, isInteractive: isInteractive),
-           host.model.keyboardVisible, controller.view.holdsFirstResponder {
-            controller.hideKeyboard()
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    /// Whether the page took input on its last update (nil before its first).
-    final class Coordinator {
-        var wasInteractive: Bool?
+        //
+        // Never a first responder change in here: this runs inside SwiftUI's update, and a
+        // keyboard let go in it hangs the app (`TerminalTabHost.expose`). A zoom to the grid, a
+        // swipe, the page menu or the tab drawer takes the page and its keyboard goes, as in
+        // Safari, after the pass (`TerminalTabPage`'s `onChange`, `pageStoppedTakingInput`). Only
+        // when the page stops taking input, and only a keyboard its own composer or terminal
+        // holds: every live page hears every keyboard, so the page sliding out took down the
+        // keyboard of the tab New Tab slid in, and that tab's own page, not yet taking input
+        // mid-slide, took down the keyboard its composer raised as it reached the window (I24:
+        // the keyboard rose and fell during the slide).
+        home.takesInput = isInteractive
+        TerminalTabHost.expose(controller.view, isInteractive, inPass: true)
     }
 
     static func dismantleUIViewController(_ home: TerminalPageHome, coordinator: Coordinator) {
@@ -351,6 +368,8 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
 /// One page's place for its tab's terminal controller (see `TerminalTabHost.claimPage`).
 final class TerminalPageHome: UIViewController {
     private(set) weak var host: TerminalTabHost?
+    /// Whether the page took input on its last update (nil before its first).
+    var takesInput: Bool?
 
     init(host: TerminalTabHost) {
         self.host = host
