@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49384489514",
+  "recorded_at": "2026-12-14T20:38:44Z",
+  "reason": "cmux-tui aca1e5216a93 changes the image's cmux-tui (pinned c0ac14991591)",
+  "dry_run": false,
+  "cmux_tui": "aca1e5216a934a04e630d4a317deab2271b9a47e",
+  "fixes": [
+    {
+      "sha": "aca1e5216a934a04e630d4a317deab2271b9a47e",
+      "mergedAt": "2026-12-14T19:45:44Z",
+      "subject": "look flow: the test agent echoes cmux message ids fixed for a seed (#83635)"
+    },
+    {
+      "sha": "c1f80ce1cea7883b3b178aeb5b0eaeae4976dc39",
+      "mergedAt": "2026-12-14T19:38:06Z",
+      "subject": "Bind Computer Use Save verification to the original document (#83464)"
+    },
+    {
+      "sha": "f8f287ebcb4967455762a15e8951353aacae4009",
+      "mergedAt": "2026-12-14T19:38:01Z",
+      "subject": "Computer Use: exercise consent revocation and recording readback privacy (#83354)"
+    },
+    {
+      "sha": "51b9f9cc7d8ad0b065bab434edb602c40f2efa95",
+      "mergedAt": "2026-12-14T19:37:54Z",
+      "subject": "computer-use: discard session observation history on revocation (#83463)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T20:38:44Z",
+    "snapshot_id": "sh-1549eea4928a46d48db0f51101708bd7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49384489514): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4923897fe17430a422c11d0201283ee6a06964e8",
+    "image": "cloud-native-auto-aca1e521-49384489514-1",
+    "revision": "ci-49384489514-1",
+    "at": "2026-12-14T20:38:44Z"
+  },
+  "rolled_back": false
+}
