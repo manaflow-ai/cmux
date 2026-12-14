@@ -106,8 +106,8 @@ public final class ActionRegistry {
     /// the window (browser focus mode, text fields). Nil allows everything.
     @ObservationIgnored public var menuKeyEquivalentGate: (@MainActor (ActionID) -> Bool)?
     /// Whether the binding table holds the workspaces-as-tabs keys (`KeyBindingDefaults.workspacesAsTabs`).
-    /// The App reads its Debug tunable here; off (the default), the table, the shortcut list and its
-    /// conflicts are the shipped ones.
+    /// The App reads its Debug tunable here. It remains off by default, so the
+    /// keyboard table, shortcut list and conflicts stay unchanged unless enabled.
     @ObservationIgnored public var includesWorkspaceTabKeys: @MainActor () -> Bool = { false }
     /// True while AppKit dispatches a key-down (a menu key equivalent), not
     /// a click in an open menu. The App installs it from its input dispatch context (`InputDispatchContext`), as
