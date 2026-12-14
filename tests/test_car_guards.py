@@ -10,6 +10,7 @@ repository, so no real test, build or network runs.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
@@ -60,14 +61,34 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def ci_helpers(seeds: tuple[str, ...]) -> list[str]:
+    """SEEDS and every scripts/ci module they import, at any depth (top-level or inside a function)."""
+    found: list[str] = []
+    todo = list(seeds)
+    while todo:
+        name = todo.pop()
+        path = ROOT / "scripts/ci" / name
+        if name in found or not path.is_file():
+            continue
+        found.append(name)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                todo += [f"{alias.name.split('.')[0]}.py" for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                todo.append(f"{node.module.split('.')[0]}.py")
+    return sorted(found)
+
+
 def repo(tmp: str, files: dict[str, str]) -> Path:
     root = Path(tmp) / "repo"
     root.mkdir()
-    # The helpers the map imports, from this checkout.
-    for helper in ("select_package_tests.py", "focused_tests.py", "car_guards.py", "cmux_next_route.py", "cargo_affected.py",
-                   "ci_process_tree.py", "gh_expressions.py", "nightly-next-car-guard.sh", "car-guard-python.sh",
-                   # The crate-graph map cmux_next_route.py routes the daemon tier from (#45464).
-                   "affected-jobs.json"):
+    # The tools under test, the scripts/ci modules they import (followed, so a new import is never missing here:
+    # cmux_next_route.py's cmux_next_rust_inputs was, and every car test went red), and their data.
+    for helper in ci_helpers(("select_package_tests.py", "focused_tests.py", "car_guards.py", "cmux_next_route.py",
+                              "cargo_affected.py", "ci_process_tree.py", "gh_expressions.py")) + [
+            "nightly-next-car-guard.sh", "car-guard-python.sh",
+            # The crate-graph map cmux_next_route.py routes the daemon tier from (#45464).
+            "affected-jobs.json"]:
         write(root, {f"scripts/ci/{helper}": (ROOT / "scripts/ci" / helper).read_text(encoding="utf-8")})
     write(root, files)
     git(root, "init", "-q")
