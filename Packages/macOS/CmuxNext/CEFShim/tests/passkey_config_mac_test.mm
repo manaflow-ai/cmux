@@ -12,6 +12,7 @@
 // real-raw            this Mac's own agent, nothing installed: prints the answer and its time.
 // real-cached         this Mac's own agent, through the cache: prints the answer and its time.
 #import <Foundation/Foundation.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <unistd.h>
 
