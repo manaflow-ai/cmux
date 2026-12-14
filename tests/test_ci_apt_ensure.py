@@ -127,10 +127,65 @@ class AptEnsureTest(unittest.TestCase):
             for caller, output in zip(callers, outputs):
                 self.assertEqual(caller.returncode, 0, output)
             log = calls.read_text(encoding="utf-8").splitlines()
-            installs = [call for call in log if call.startswith("apt-get install ")]
+            installs = [call for call in log if call.startswith("apt-get install ") and "--download-only" not in call]
             self.assertEqual(len(installs), 1, log)
             self.assertTrue(installs[0].endswith(" -y zsh"), log)
             self.assertTrue(any("already installed: zsh" in output for output in outputs), outputs)
+
+    def run_with_dpkg_interrupted(self, broken_at_start: bool) -> tuple[subprocess.CompletedProcess, list[str], list[str]]:
+        # Job 151484925016 (2026-12-14): the per-attempt timeout killed dpkg mid-unpack, and attempt 2 failed at once on
+        # "dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'", leaving the runner broken.
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = Path(tmp) / "bin"
+            stubs.mkdir()
+            calls = Path(tmp) / "calls"
+            state = Path(tmp) / "installed"
+            state.write_text("", encoding="utf-8")
+            interrupted = Path(tmp) / "interrupted"
+            first = Path(tmp) / "first-unpack-done"
+            if broken_at_start:
+                interrupted.touch()
+                first.touch()
+            write_stub(stubs, "dpkg-query",
+                       f'grep -qx -- "${{@: -1}}" {state} && printf installed || exit 1\n')
+            # The first unpack dies half done and leaves dpkg interrupted; apt-get then refuses until dpkg is finished.
+            write_stub(stubs, "apt-get",
+                       STRIP_APT_OPTIONS +
+                       f'echo "apt-get $*" >> {calls}\n'
+                       f'[ "$1" = install ] || exit 0\n'
+                       f'if [ -e {interrupted} ]; then echo "E: dpkg was interrupted" >&2; exit 100; fi\n'
+                       f'[ "$2" = --download-only ] && exit 0\n'
+                       f'if [ ! -e {first} ]; then touch {first} {interrupted}; exit 137; fi\n'
+                       f'shift 3; printf "%s\\n" "$@" >> {state}\n')
+            write_stub(stubs, "dpkg",
+                       f'echo "dpkg $*" >> {calls}\n'
+                       f'[ "$1 $2" = "--configure -a" ] && rm -f {interrupted}\n')
+            write_stub(stubs, "sudo", '[ "$1" = -n ] && shift; [ "$1" = true ] && exit 0; exec "$@"\n')
+            write_stub(stubs, "id", '[ "$1" = -u ] && echo 1010 || echo ghrun\n')
+            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "RUNNER_NAME": "scw-1"}
+            result = subprocess.run(["bash", str(SCRIPT), "clang", "libclang-dev"], env=env, text=True,
+                                    capture_output=True, check=False, stdin=subprocess.DEVNULL)
+            log = calls.read_text(encoding="utf-8").splitlines()
+            return result, log, state.read_text(encoding="utf-8").split()
+
+    def test_an_install_killed_mid_unpack_is_finished_and_retried(self) -> None:
+        result, log, installed = self.run_with_dpkg_interrupted(broken_at_start=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr + "\n".join(log))
+        self.assertIn("dpkg --configure -a", log)
+        self.assertEqual(installed, ["clang", "libclang-dev"])
+
+    def test_a_runner_an_earlier_job_left_interrupted_recovers(self) -> None:
+        result, log, installed = self.run_with_dpkg_interrupted(broken_at_start=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr + "\n".join(log))
+        self.assertEqual(installed, ["clang", "libclang-dev"])
+
+    def test_only_the_download_runs_under_the_timeout(self) -> None:
+        # Killing apt-get while dpkg unpacks breaks the runner; only the network part may be bounded.
+        text = SCRIPT.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if re.search(r"\bapt-get\b.*\binstall\b", line) and not line.lstrip().startswith("#"):
+                with self.subTest(line=line):
+                    self.assertEqual("bounded" in line, "--download-only" in line)
 
     def test_the_tree_workflows_never_run_apt_get_under_sudo(self) -> None:
         for name in TREE_WORKFLOWS:

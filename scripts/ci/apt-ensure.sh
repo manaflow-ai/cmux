@@ -90,10 +90,20 @@ for attempt in 1 2; do
   echo "apt-ensure: apt-get update attempt $attempt failed or timed out" >&2
 done
 [ "$updated" -eq 1 ] || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
+# Only the download is bounded. The 80 s bound used to cover the whole install, and a 261 MB clang download took
+# 76 s, so `timeout` killed dpkg mid-unpack: attempt 2 then read "dpkg was interrupted, you must manually run
+# 'sudo dpkg --configure -a'", and the runner stayed broken for every later apt job on it (nightly rust helpers on
+# feat-cmux-next 52171bd, job 151484925016, 2026-12-14). Unpacking reads no network (--no-download), so nothing can
+# stall it, and it is never killed. After a failed attempt, `dpkg --configure -a` finishes an unpack this run or an
+# earlier job left half done (apt-get refuses even a download until it is finished), and the retry starts clean.
 installed=0
 for attempt in 1 2; do
-  if bounded 80 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" install -y "${missing[@]}" 9>&-; then installed=1; break; fi
-  echo "apt-ensure: apt-get install attempt $attempt failed or timed out" >&2
+  if bounded 120 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" install --download-only -y "${missing[@]}" 9>&- &&
+    ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" install --no-download -y "${missing[@]}" 9>&-; then
+    installed=1; break
+  fi
+  echo "apt-ensure: apt-get install attempt $attempt failed or timed out; finishing any interrupted dpkg run" >&2
+  ${as_root[@]+"${as_root[@]}"} dpkg --configure -a 9>&- || echo "apt-ensure: dpkg --configure -a failed" >&2
 done
 [ "$installed" -eq 1 ] || true
 
