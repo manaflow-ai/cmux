@@ -15,7 +15,11 @@ import { homePath } from "../../sessionList";
 import { chatProject } from "../chatFolders";
 import { machineHue } from "../../machineColor";
 import type { ProjectRowLook } from "../EnvironmentSection";
-import { SESSION_INFO_MACHINE_MOVES, SESSION_INFO_MACHINE_WORDS } from "../environmentSectionModel";
+import {
+  SESSION_INFO_DEVICE_MOVES,
+  SESSION_INFO_MACHINE_MOVES,
+  SESSION_INFO_MACHINE_WORDS,
+} from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
 import type { NativeInfoRect } from "./model";
@@ -228,12 +232,13 @@ export function environmentSection(
       : undefined;
   // The composer chip's menu on the row, when the page built it; else the place choices alone.
   const machineMenu =
-    moves && input.machineMenu?.length
+    (moves || SESSION_INFO_DEVICE_MOVES) && input.machineMenu?.length
       ? {
           menu: input.machineMenu.map((entry) => ({
             label: entry.label,
             action: actions.add(`environment.machine:${entry.id}`, entry.run),
             ...(entry.disabled ? { disabled: true } : {}),
+            ...(entry.checked ? { symbol: "checkmark" } : {}),
           })),
           menuLabel: t("place.label"),
         }

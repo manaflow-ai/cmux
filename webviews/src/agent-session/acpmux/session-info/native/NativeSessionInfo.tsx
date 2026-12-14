@@ -71,7 +71,7 @@ import { useLiveSummary } from "../../liveSummary";
 import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
 import { useMachineRefresh } from "../../environmentPickerModel";
-import { SESSION_INFO_MACHINE_MOVES } from "../environmentSectionModel";
+import { SESSION_INFO_DEVICE_MOVES, SESSION_INFO_MACHINE_MOVES } from "../environmentSectionModel";
 import { useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
@@ -392,16 +392,18 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
-    // The row offers no move for now (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
-    if (!sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return undefined;
+    // Cloud moves stay off (`SESSION_INFO_MACHINE_MOVES`); moves between the person's Macs are on
+    // (`SESSION_INFO_DEVICE_MOVES`).
+    if (!sessionForMenu || !(SESSION_INFO_MACHINE_MOVES || SESSION_INFO_DEVICE_MOVES)) return undefined;
     const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
-    const offloads = offloadsOf(header.moves);
+    const offloads = SESSION_INFO_MACHINE_MOVES ? offloadsOf(header.moves) : [];
     const cloud = props.cloud;
     // A refused move, Cancel or Retry is said in the pane, as the web row's (MachineRowMenu.tsx), never dropped.
     const say = cloud?.say ? (text: string) => cloud.say?.(text) : undefined;
     const moves = sessionMachineMoves(sessionForMenu, say);
     const where = machineWhere(place, { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) });
-    return machineMenuEntries(
+    const shownName = machineTitle || (where.kind === "local" ? props.machineName : where.name) || t("place.thisMac");
+    const entries = machineMenuEntries(
       {
         onCloud: where.kind === "cloud",
         place,
@@ -409,17 +411,21 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
         offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
         actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
         ...(props.machineName ? { localName: props.machineName } : {}),
-        ...(cloud?.modes?.length
+        ...(SESSION_INFO_DEVICE_MOVES ? { devices: { targets: header.moveTargets, where, name: shownName } } : {}),
+        ...(SESSION_INFO_MACHINE_MOVES && cloud?.modes?.length
           ? { choices: { modes: cloud.modes, pin: cloud.view.pin, blocked: cloud.blocked, setPin: cloud.setPin } }
           : {}),
       },
       t,
     );
+    return entries.length ? entries : undefined;
   }, [
     sessionForMenu,
     v2Place,
     header.moves,
     header.moveReasons,
+    header.moveTargets,
+    machineTitle,
     props.cloud,
     machineNow.kind,
     machineNow.name,

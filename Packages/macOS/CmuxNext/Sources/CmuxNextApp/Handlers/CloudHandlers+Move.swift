@@ -84,10 +84,31 @@ extension CloudHandlers {
                 }
                 guard case .moved(let moved) = outcome else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }
                 if options.dryRun { return nil }
-                guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
+                // The view stays where it was (Leo, 2026-12-13: "the view of it should be able to still stay on one mac"): the
+                // moved chat opens as a tab at the old tab's place in the same pane, so its sidebar row and pane do not change;
+                // only without that pane does it open in a workspace of its own.
+                let inPlace = await openMovedInPlace(moved, replacing: tab, services: services)
+                if !inPlace {
+                    guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
+                }
                 try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
                 return nil
             }
         }
+    }
+}
+
+extension CloudHandlers {
+    /// Opens moved chat `session` as a tab in `tab`'s pane at `tab`'s index, selected when `tab` was the shown one. False
+    /// when the pane is gone or the tab could not be made; the caller then opens it in a workspace of its own.
+    @MainActor static func openMovedInPlace(_ session: String, replacing tab: TabModel, services: AppServices) async -> Bool {
+        let daemon = services.machines.daemon(forTab: tab)
+        guard let pane = daemon.store.pane(holding: tab), let index = pane.tabs.firstIndex(where: { $0 === tab }) else { return false }
+        let shown = pane.defaultTabIndex == index
+        guard let pending = try? services.agentTabs.open(in: pane.handle, of: daemon, session: session),
+              let created = try? await pending.value() else { return false }
+        _ = try? await daemon.connection?.moveTab(created.surface, to: pane.handle, index: index)
+        if shown { services.agentTabs.selectInPaneScoped(AgentTabKey(machine: daemon.machineID, key: created.key)) }
+        return true
     }
 }

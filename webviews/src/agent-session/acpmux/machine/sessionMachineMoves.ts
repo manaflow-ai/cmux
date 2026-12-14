@@ -11,7 +11,9 @@ import { machinePlaceModes, machinePlaceOpen, MACHINE_PLACE_KEYS } from "../hybr
 import type { PlaceState } from "../place/placeModel";
 import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
-import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
+import { failedText, moveDestinationName, otherMoveTargets, shownMachineName } from "./machineChipModel";
+import type { MachineChipWhere } from "./machineChipModel";
+import type { HeaderMoveTarget } from "../header/headerState";
 import type { OffloadReasons } from "../environments";
 import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
@@ -56,7 +58,7 @@ export function sessionMachineMoves(
 }
 
 /// One entry of the machine menu as a flat list, for the native Session Info row's menu.
-export type MachineMenuEntry = { id: string; label: string; disabled?: boolean; run(): void };
+export type MachineMenuEntry = { id: string; label: string; disabled?: boolean; checked?: boolean; run(): void };
 
 /// The machine menu (MachineChip.tsx) as the flat list a native row's menu shows, in the same order and on the same
 /// conditions: Cancel while a move runs; Move to Cloud on this Mac; Bring Back on Cloud; Retry after a failure; then the
@@ -70,6 +72,7 @@ export function machineMenuEntries(
     actions,
     choices,
     localName,
+    devices,
   }: {
     onCloud: boolean;
     place: PlaceState | undefined;
@@ -79,6 +82,8 @@ export function machineMenuEntries(
     choices?: MachineChoices | undefined;
     /// This Mac's name, for the Cancel row of a move coming back.
     localName?: string | undefined;
+    /// The person's Macs the chat can move to (`pane.tabState` `moveTargets`); Cloud rows are not offered here.
+    devices?: { targets: readonly HeaderMoveTarget[]; where: MachineChipWhere; name: string } | undefined;
   },
   t: Translate,
 ): MachineMenuEntry[] {
@@ -117,6 +122,7 @@ export function machineMenuEntries(
       run: () => undefined,
     });
   if (stopped && move.canRetry) out.push({ id: "retry", label: t("place.move.retry"), run: actions.retry });
+  if (devices) out.push(...deviceEntries(devices, actions, moving, localName, t));
   if (choices)
     for (const mode of machinePlaceModes(choices.modes))
       out.push({
@@ -126,4 +132,30 @@ export function machineMenuEntries(
         run: () => choices.setPin(mode),
       });
   return out;
+}
+
+/// The device rows: where the chat runs now, checked, then every other connected Mac (Rust lists only connected ones),
+/// This Mac among them when the chat runs elsewhere. A pick is `pane.moveToMachine`; "move back" is the same list.
+/// None when there is nowhere to go, so the row stays plain.
+export function deviceEntries(
+  { targets, where, name }: { targets: readonly HeaderMoveTarget[]; where: MachineChipWhere; name: string },
+  actions: Pick<MachineChipActions, "moveTo">,
+  moving: boolean,
+  localName: string | undefined,
+  t: Translate,
+): MachineMenuEntry[] {
+  const thisMac = shownMachineName(localName) ?? t("place.thisMac");
+  const home = where.kind !== "local" ? targets.filter((target) => target.kind === "local") : [];
+  const others = [...home, ...otherMoveTargets(targets, where, name).filter((target) => target.kind === "ssh")];
+  if (!others.length) return [];
+  const connected = t("composer.envConnected");
+  return [
+    { id: "device:here", label: name, checked: true, disabled: true, run: () => undefined },
+    ...others.map((target) => ({
+      id: `device:${target.id}`,
+      label: `${target.kind === "local" ? thisMac : target.label} · ${target.status || connected}`,
+      ...(moving || target.reason ? { disabled: true } : {}),
+      run: () => actions.moveTo(target.id),
+    })),
+  ];
 }

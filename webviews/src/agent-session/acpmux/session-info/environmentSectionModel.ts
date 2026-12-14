@@ -35,6 +35,12 @@ export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "clou
 /// dropdown. A move already under way still shows its line, Cancel and Retry under the row.
 export const SESSION_INFO_MACHINE_MOVES: boolean = false;
 
+/// Whether Session Info's machine row opens a menu of the person's other Macs, a pick moving the chat there and back
+/// (Leo, 2026-12-13: "go help build the move to mac and back thing (we can just toss the thing in session info) where
+/// we can click this"). Only Macs: Cloud and the Local / AutoCloud / Cloud choices stay off (#76198). Without another
+/// connected Mac the row stays plain, never "No other device to move to".
+export const SESSION_INFO_DEVICE_MOVES: boolean = true;
+
 /// What Save keeps of the chat's environment (environments.ts, the New Tab page's saved
 /// environments): this Mac or the SSH machine, and the chat's folder, named after its project. Only
 /// a chat in a project has one: a chat in a temporary or internal folder (chatFolders.ts) saves
