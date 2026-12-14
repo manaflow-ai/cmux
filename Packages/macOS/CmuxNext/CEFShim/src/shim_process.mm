@@ -12,6 +12,7 @@
 #include "include/cef_application_mac.h"
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "passkey_config_install.h"
 #include "shim_internal.h"
 
 namespace cmux_shim {
@@ -413,6 +414,10 @@ int cmux_shim_load(const char* framework_binary, char* err, size_t err_len) {
   }
   loaded = true;
   BindForkApi(framework_binary);
+  // Chromium reads isDeviceConfiguredForPasskeys on the main thread during CefInitialize and on each
+  // WebAuthn request; from here on that read is a cache filled off the main thread, so a wedged
+  // AuthenticationServicesAgent can no longer hang the launch (shim_passkey_config.mm, cmux#83085).
+  InstallPasskeyConfigurationCache();
   return 1;
 }
 
