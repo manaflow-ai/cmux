@@ -21,7 +21,7 @@ extension AgentPaneView {
     /// Measured in the view that shows the chat (``chatCSSGeometry``), never ``webView``: on a chat Chromium shows, that
     /// built a WebKit view no window holds, so every Chromium chat drew the native menu while a WebKit one drew the
     /// page's (Leo 2026-12-10: "there is swift on one pane and react on the other for some reason").
-    func openTabRowToolPopup(_ id: String, windowRect: CGRect) -> Bool {
+    func openTabRowToolPopup(_ id: String, windowRect: CGRect, folded: [String] = []) -> Bool {
         guard model.tabRow.nativeToolsEnabled, let pageEvents else { return false }
         let (shown, pageZoom) = chatCSSGeometry
         guard shown.window != nil else { return false }
@@ -33,7 +33,7 @@ extension AgentPaneView {
         // The page that draws the popup takes the keyboard (``focusTarget``: Chromium's view when the chat shows there,
         // never the hidden WebKit view, which the window refuses as unseen).
         focusChat()
-        pageEvents.publish(.tabRowToolPopup(id: id, rect: css))
+        pageEvents.publish(.tabRowToolPopup(id: id, rect: css, folded: folded))
         return true
     }
 
@@ -47,7 +47,7 @@ extension AgentPaneView {
     }
 
     func bindTabRowPopups() {
-        model.tabRowPopups.open = { [weak self] id, rect in self?.openTabRowToolPopup(id, windowRect: rect) ?? false }
+        model.tabRowPopups.open = { [weak self] id, rect, folded in self?.openTabRowToolPopup(id, windowRect: rect, folded: folded) ?? false }
         model.tabRowPopups.close = { [weak self] id in self?.closeTabRowToolPopup(id) }
     }
 

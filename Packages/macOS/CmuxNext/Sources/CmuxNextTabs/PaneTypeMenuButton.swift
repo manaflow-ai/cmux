@@ -42,6 +42,10 @@ final class PaneTypeMenuButton: NSView {
             updateColors()
         }
     }
+    /// Drawn inside the +'s box (``TabStripView/chooserInsidePlus``): the bare ⌄, centered, the + painting the hover.
+    var inline = false {
+        didSet { if oldValue != inline { needsLayout = true } }
+    }
     /// Whether the pointer is over it (the shared hover owner, ``PointerHover``).
     var isHovered: Bool { pointer.isHovering }
 
@@ -82,12 +86,12 @@ final class PaneTypeMenuButton: NSView {
             addSubview(made)
             glyph = made
         }
-        glyph?.isHidden = !plates
+        glyph?.isHidden = !plates || inline
         glyph?.frame = bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        chevronLayer.isHidden = plates
-        fillLayer.isHidden = plates
+        chevronLayer.isHidden = plates && !inline
+        fillLayer.isHidden = plates || inline
         let scale = window?.backingScaleFactor ?? 2
         chevronLayer.contentsScale = scale
         chevronLayer.frame = bounds
@@ -105,7 +109,7 @@ final class PaneTypeMenuButton: NSView {
             fillLayer.maskedCorners = PlusButtonLook.allCorners
         }
         // The split look's ⌄ leans half a step toward its + (NewTabButtonView leans the + back).
-        let lean = style == .split ? Metrics.space1 / 2 : 0
+        let lean = style == .split && !inline ? Metrics.space1 / 2 : 0
         let center = CGPoint(x: ((bounds.midX - lean) * scale).rounded() / scale, y: (bounds.midY * scale).rounded() / scale)
         let half = PlusButtonLook.chevronHalfWidth, rise = PlusButtonLook.chevronRise
         let path = CGMutablePath()

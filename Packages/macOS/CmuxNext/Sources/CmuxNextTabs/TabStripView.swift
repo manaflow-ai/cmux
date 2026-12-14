@@ -79,8 +79,22 @@ public final class TabStripView: NSView {
     /// strip's leading gap, at every density; the slot's trailing inset and the button's own leading inset (a
     /// `tabBackgroundInset` each) count toward it, so this can be negative where a density spaces its tabs wider.
     var newTabLeadingGap: CGFloat { metrics.endGap(scale: window?.backingScaleFactor ?? 2) - 2 * metrics.tabBackgroundInset }
+    /// The ⌄ shows only on hover (`tabs.chevronOnHover`, the default) and then inside the +'s own box, so the strip
+    /// keeps no room for a hidden ⌄ (Leo 2026-12-14: "there's this gap? i know the gap is for the chevron and stuff,
+    /// but like... i feel like it's really awkward at narrower widths").
+    var chooserInsidePlus: Bool { showsTypeChooser && TabTunables.chevronOnHover.value }
+    /// The ⌄'s part of the + box while it shows inside it (``chooserInsidePlus``): the box's trailing part.
+    var insideChooserWidth: CGFloat { (metrics.newTabButtonWidth * 0.45).rounded() }
+    /// The ⌄'s frame beside (or, ``chooserInsidePlus``, inside) the + at `buttonFrame`.
+    func newTabMenuFrame(beside buttonFrame: CGRect) -> CGRect {
+        guard chooserInsidePlus else {
+            return CGRect(x: buttonFrame.maxX, y: buttonFrame.minY, width: newTabControlsWidth - buttonFrame.width, height: buttonFrame.height)
+        }
+        let width = insideChooserWidth
+        return CGRect(x: buttonFrame.maxX - width, y: buttonFrame.minY, width: width, height: buttonFrame.height)
+    }
     var newTabControlsWidth: CGFloat {
-        guard showsTypeChooser else { return metrics.newTabButtonWidth }
+        guard showsTypeChooser, !chooserInsidePlus else { return metrics.newTabButtonWidth }
         // Circles: the ⌄ takes the +'s square, so both circles are one diameter. Split: classic's narrower segment.
         switch trailingButtons {
         case .circles: return metrics.newTabButtonWidth * 2
@@ -563,8 +577,11 @@ public final class TabStripView: NSView {
     }
 
     /// Debug `tabs.chevronOnHover` (on by default, Lucas 2026-11-12): the ⌄ shows only while the + or the ⌄ is under
-    /// the pointer or a new-tab menu is open. It keeps its slot (alpha, not hidden), so nothing moves as it shows.
+    /// the pointer or a new-tab menu is open. It shows inside the +'s box (``chooserInsidePlus``): the + leans to the
+    /// box's leading side while it shows, and no tab or button moves.
     func updateChooserReveal() {
+        newTabMenuButton.inline = chooserInsidePlus
+        defer { newTabButton.glyphLean = chooserInsidePlus && newTabMenuButton.alphaValue > 0 ? (insideChooserWidth / 2).rounded() : 0 }
         // A ⌄ in the strip's reveal fades with the + (`tabs.chevronOnHover` off, `tabs.plusButton` hover): its alpha is
         // the reveal's, so setting it here would show it at rest beside a hidden +.
         guard HoverReveal.owner(of: newTabMenuButton) == nil else { return }
@@ -586,7 +603,7 @@ public final class TabStripView: NSView {
         if opensNewTabMenuOnPress { metrics.newTabButtonWidth += Metrics.space4 }
         trailingButtons = TabTunables.effectiveTrailingButtons
         newTabButton.hoverStyle = trailingButtons.hoverStyle
-        newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split
+        newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split && !chooserInsidePlus
         newTabMenuButton.style = trailingButtons
         syncNewTabControlsVisibility()
         updateChooserReveal()

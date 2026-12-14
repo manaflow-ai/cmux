@@ -63,7 +63,8 @@ public final class PaneToolbarView: NSView {
     public var onNativeTool: ((String, String?) -> Void)?
     /// Owner-checked URL selection, paired with the tab-row event publication.
     public var onNativeToolURL: ((String, String?, URL) -> Void)?
-    public var onNativeToolPopup: ((String, NSRect) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
+    /// Opens a tool's page popup at the button's window frame; the chat's "..." also gets the tools folded into it.
+    public var onNativeToolPopup: ((String, NSRect, [String]) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
     var pagePopup: (id: String, hold: HoverReveal.Hold?)?
     /// Opens a validated native menu URL. Injectable for tests; production uses AppKit's workspace.
     public var openURL: (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }
@@ -291,10 +292,11 @@ public final class PaneToolbarView: NSView {
             menu.addItem(menuItem(item, tool: tool, ancestorsEnabled: tool.enabled, invoke: invoke, invokeURL: invokeURL))
         }
         if tool.id == "chat-menu", menuItemID == nil {
+            // Folded tools lead the menu, as in the page's "..." (Leo 2026-12-14).
             let overflow = nativeOverflowItems()
             if !overflow.isEmpty {
-                if !menu.items.isEmpty { menu.addItem(.separator()) }
-                overflow.forEach { menu.addItem($0) }
+                if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+                overflow.reversed().forEach { menu.insertItem($0, at: 0) }
             }
         }
         return menu
@@ -335,9 +337,10 @@ public final class PaneToolbarView: NSView {
     public func nativeOverflowItems() -> [NSMenuItem] {
         let invoke = onNativeTool
         let invokeURL = onNativeToolURL
-        layoutSubtreeIfNeeded()
-        return zip(nativeItems, nativeButtons).compactMap { tool, button in button.isHidden ? tool : nil }.map { tool in
+        let folded = Set(foldedNativeToolIDs)
+        return nativeItems.filter { folded.contains($0.id) }.map { tool in
             let row = NSMenuItem(title: tool.text ?? tool.label, action: nil, keyEquivalent: "")
+            row.image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil) ?? Self.packGlyph(tool.symbol, Metrics.smallIconSize)
             row.isEnabled = tool.enabled
             row.state = tool.toggled ? .on : .off
             let invoker = NativeMenuInvoker(enabled: { [weak self] in
@@ -359,6 +362,17 @@ public final class PaneToolbarView: NSView {
                 row.submenu = submenu
             }
             return row
+        }
+    }
+
+    /// The page's tools a narrow bar folded into the chat's "...", in the row's order: every hidden button, and the
+    /// one at the fold's edge once less than half of it shows (``FoldPlan/shrinking``), so a sliver is never the only
+    /// way to it.
+    public var foldedNativeToolIDs: [String] {
+        layoutSubtreeIfNeeded()
+        let edge = shrinkLeft.flatMap { $0.left < 0.5 ? $0.index - buttons.count : nil }
+        return zip(nativeItems, nativeButtons).enumerated().compactMap { offset, pair in
+            pair.1.isHidden || offset == edge ? pair.0.id : nil
         }
     }
 
@@ -420,7 +434,33 @@ public final class PaneToolbarView: NSView {
     /// The bar's width in a pane `width` wide, which gives it at most half: `sharing`, beside a chat's tools in the row
     /// (``tabRowWidth(fitting:)``, only the buttons that still show), else what the strip keeps for it (``fittedWidth(cap:)``).
     public func paneWidth(in width: CGFloat, sharing: Bool) -> CGFloat {
-        sharing ? tabRowWidth(fitting: width / 2) : fittedWidth(cap: width / 2)
+        let cap = cap(in: width)
+        return sharing ? tabRowWidth(fitting: cap) : fittedWidth(cap: cap)
+    }
+
+    /// The most the bar takes in a pane `width` wide (``cap(width:tabsFloor:keep:)``), beside its strip's tabs at their
+    /// readable floor (``TabStripView/readableFloor``; none while the strip hides).
+    func cap(in width: CGFloat) -> CGFloat {
+        let tabs = strip.map { $0.isHidden ? 0 : $0.readableFloor } ?? 0
+        return Self.cap(width: width, tabsFloor: tabs, keep: unfoldableWidth)
+    }
+
+    /// Half the pane at most, and no more than the tabs leave at their readable floor, so the trailing buttons fold
+    /// into the chat's "..." (``foldOrder``: Browser, then Terminal, then Session Info) before a tab's title is cut;
+    /// never less than `keep`, what never folds (the "..." itself), while half the pane holds it.
+    static func cap(width: CGFloat, tabsFloor: CGFloat, keep: CGFloat) -> CGFloat {
+        let half = max(0, width / 2)
+        return max(min(keep, half), min(half, width - tabsFloor))
+    }
+
+    /// The buttons that never fold (the chat's "...", Exit Zoom) with their gaps and the trailing gap; 0 with none.
+    var unfoldableWidth: CGFloat {
+        let all = buttons + nativeButtons, foldable = Set(foldOrder)
+        let kept = all.indices.filter { !foldable.contains($0) }
+        let count = kept.count + (zoomed ? 1 : 0)
+        guard count > 0 else { return 0 }
+        return kept.reduce(CGFloat.zero) { $0 + all[$1].preferredWidth } + (zoomed ? Metrics.tabBarControlSide : 0)
+            + CGFloat(count - 1) * Self.toolGap + Self.trailingGap
     }
 
     /// The bar's width beside its tab alone in a pane that gives it at most `cap`: its intrinsic width (with the room kept
@@ -444,7 +484,7 @@ public final class PaneToolbarView: NSView {
     /// resize's hold), so its need is kept: this bar as it is now, and `sharer`'s tools.
     public func stripSlot(_ tools: CGFloat, in width: CGFloat, of model: TabStripModel, recording: Bool, sharer: PaneTabRowSharing?) -> CGFloat {
         if recording, let selected = model.selectedID {
-            trailingSlots.record(.init(intrinsic: fittedWidth(cap: width / 2), shared: sharer == nil ? nil : tabRowWidth,
+            trailingSlots.record(.init(intrinsic: fittedWidth(cap: cap(in: width)), shared: sharer == nil ? nil : tabRowWidth,
                                        tools: sharer?.tabRowToolsNeed), for: selected, live: model.tabs)
         }
         return max(tools, trailingSlots.reserve(in: width, besides: model.selectedID))

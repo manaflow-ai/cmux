@@ -42,6 +42,24 @@ extension TabStripView {
         return edges.leading + edges.trailing + titlebarTrailingRoom + windowControlsInset + tabs + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
     }
 
+    /// The narrowest strip at which its first ``readableTabCount`` unpinned tabs still read a title
+    /// (``readableTabWidth``, or their full width when that is less): the pane's toolbar folds its buttons into the
+    /// chat's "..." before it takes the tabs below this (Leo 2026-12-14, tabs cut to "Kun" and "Bisc" beside a full row
+    /// of icons: "what if we had the terminal/browser icon, maybe even session info, gradually shrink into the
+    /// ellipsis at narrower widths?"). It reads the tab count and metrics, never a laid-out width, so the toolbar it
+    /// caps cannot move it.
+    public var readableFloor: CGFloat {
+        let scale = window?.backingScaleFactor ?? 2
+        let edges = PaneEdgeLineCover.stripEdges(for: self, isPaneTabRow: isPaneTabRow, endGap: metrics.endGap(scale: scale), scale: scale)
+        let tabs = result.reservedWidth + CGFloat(min(result.flexibleCount, Self.readableTabCount)) * min(metrics.maxTabWidth, Self.readableTabWidth)
+        return edges.leading + edges.trailing + windowControlsInset + tabs + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
+    }
+
+    /// A tab wide enough for its icon and about ten characters of title.
+    public static let readableTabWidth: CGFloat = 112
+    /// The tabs ``readableFloor`` keeps readable; more share the strip as before (they shrink, then scroll).
+    public static let readableTabCount = 3
+
     /// Lays the superview (the pane) out again when the layout just made changed ``naturalWidth`` (a tab opened or
     /// closed, a group collapsed, Full Width Tab): the room a chat's summary gets in the row follows it (#53314). Only
     /// then, never on a title or a badge.

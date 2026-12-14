@@ -43,7 +43,8 @@ extension TabStripView {
     }
 
     func isInNewTabMenuButton(_ point: CGPoint) -> Bool {
-        !newTabMenuButton.isHidden && newTabMenuButton.frame.contains(convert(point, to: contentView))
+        !newTabMenuButton.isHidden && (!chooserInsidePlus || newTabMenuButton.alphaValue > 0)
+            && newTabMenuButton.frame.contains(convert(point, to: contentView))
     }
 
     // MARK: - Hover
