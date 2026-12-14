@@ -1,0 +1,25 @@
+ci-step updater-close-853-release-push-v2: scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext ReleasePushListenerTests at 40550d47e389ba6b9b243ed87297815bc0b76e81: exit 0
+==> same-tree cmux-tui: source=local-set fallback_seconds=621 total_seconds=621
+[0;36m442 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m456 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m515 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m442 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m456 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m515 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m143 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m143 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m82 |[0;0m     private static func reason(_ error: any Error) -> String {
+✔ Test run with 14 tests in 1 suite passed after 0.837 seconds.
+ReleasePushListenerTests                         passed                       19s
+All 1 suites passed.
+ci-step updater-close-853-release-push-v2 exited 0
