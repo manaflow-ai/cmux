@@ -149,3 +149,59 @@ test("interleaved chats with finished documents retain separate output lists", (
   expect(aOutputs.map((item) => item.title)).toEqual(["Page 17"]);
   expect(bOutputs.map((item) => item.title)).toEqual(["Page 23"]);
 });
+
+test("an unrelated token reads no historical artifact bodies in an already-open version group", () => {
+  const history = Array.from({ length: 1000 }, (_, n) => reply(n));
+  const docs = finishedReplyDocuments([...history, streaming(1000, "Working")]);
+  const opened = { ...docs[999]!, code: docs[999]!.code + "\n", identity: "live" };
+  let reads = 0;
+  for (const artifact of docs) {
+    const code = artifact.code;
+    Object.defineProperty(artifact, "code", {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return code;
+      },
+    });
+  }
+  const first = artifactVersions(docs, opened);
+  expect(first).toHaveLength(2);
+  expect(reads).toBeGreaterThanOrEqual(history.length);
+  const updated = finishedReplyDocuments([...history, streaming(1000, "Working on it")]);
+  expect(updated).toBe(docs);
+  reads = 0;
+  const second = artifactVersions(updated, opened);
+  expect(reads).toBe(0);
+  expect(second).toEqual(first);
+  second.pop();
+  expect(artifactVersions(updated, opened)).toEqual(first);
+});
+
+test("cached version grouping matches direct scans and invalidates for changed document lists", () => {
+  const history = [
+    reply(1, "\x60\x60\x60html\n<title>Report</title><p>First</p>\n\x60\x60\x60"),
+    reply(2, "\x60\x60\x60html\n<title>Report</title><p>First</p>\n\x60\x60\x60"),
+    reply(3, "\x60\x60\x60svg\n<svg><title>Report</title></svg>\n\x60\x60\x60"),
+    reply(4, "\x60\x60\x60html\n<title>Report</title><p>Second</p>\n\x60\x60\x60"),
+  ];
+  const docs = finishedReplyDocuments(history);
+  const live = { ...docs[0]!, code: "<title>Report</title><p>Live</p>", identity: "live" };
+  for (const opened of [docs[0]!, docs[2]!, live, { ...live, identity: undefined }, { ...live, code: "<p>Untitled</p>" }]) {
+    expect(artifactVersions(docs, opened)).toEqual(artifactVersions([...docs], opened));
+    expect(artifactVersions(docs, opened)).toEqual(artifactVersions([...docs], opened));
+  }
+  expect(artifactVersions(docs, live)).toHaveLength(3);
+  const updated = finishedReplyDocuments([
+    ...history,
+    reply(5, "\x60\x60\x60html\n<title>Report</title><p>Third</p>\n\x60\x60\x60"),
+  ]);
+  expect(artifactVersions(updated, live)).toHaveLength(4);
+  expect(artifactVersions(docs, live)).toHaveLength(3);
+
+  const direct = [...docs];
+  expect(artifactVersions(direct, live)).toHaveLength(3);
+  direct.push(updated.at(-1)!);
+  expect(artifactVersions(direct, live)).toHaveLength(4);
+});
