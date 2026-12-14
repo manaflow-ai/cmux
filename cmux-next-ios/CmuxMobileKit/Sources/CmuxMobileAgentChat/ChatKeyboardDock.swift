@@ -790,10 +790,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // A rubber band past either end, with the stack still: the bounce owns the offset.
             // Clamped into range here, on every layout pass a streamed token brings, the pull past
             // the top snapped back with no bounce (Aziz, 2026-12-04).
+            // The reader's range ends where the list's content ends now, never before it. The list
+            // puts an older page in above the reader and moves the offset by the page's height
+            // inside its own update; this controller hears the new height in the layout pass
+            // after (`contentHeight`). A pass in between kept the offset inside the old height:
+            // a page taller than what the chat held under the reader left them short of their
+            // rows by the difference, looking at the page's own turns (verdict V2b on #81164,
+            // 2026-12-13: MSG 0621 at the top before the page, 0617 and 0618 after, no touch).
+            let end = max(bottomOffset.y, list.layout.liveContentHeight + pinnedBottom - view.bounds.height)
             let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
-                && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
+                && (y < -top - 0.5 || y > max(-top, end) + 0.5)
             if !bouncing {
-                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: end)
             }
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)

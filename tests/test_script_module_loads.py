@@ -106,16 +106,16 @@ ALLOWED: dict[tuple[str, str], str] = {
 }
 
 
-OVERLAY = ".github/workflows/ci-infra-overlay.yml"
+OVERLAY = ".github/actions/ci-infra-lay/action.yml"
 OVERLAY_DIR = "scripts/ci/"
 
 
 def carried(root: Path = ROOT):
     """A predicate on a repository-relative path: is this file one cmux-infra carries (and so this check's to hold)?
-    In a cmux checkout (it has the overlay workflow, RFD 0284) that is scripts/ci/**, which each CI job lays from
+    In a cmux checkout (it has the ci-infra-lay action, RFD 0284) that is scripts/ci/**, which each CI job lays from
     ci-stable, plus any file the overlay added that cmux does not track yet. A file cmux tracks outside scripts/ci is
     cmux's own (scripts/cmux-next/tests/*, tests/*): cmux edits it, so a finding there must never fail this
-    repository's check. With no overlay workflow (cmux-infra's own tree) every file is carried."""
+    repository's check. With no lay action (cmux-infra's own tree) every file is carried."""
     if not (root / OVERLAY).is_file():
         return lambda rel: True
     # A git that fails (or answers nothing) must fail this check loudly. Read as "nothing tracked", it held every
@@ -132,7 +132,7 @@ def carried(root: Path = ROOT):
     tracked = {rel for rel in done.stdout.split("\0") if rel}
     if not tracked:
         raise RuntimeError(f"carried(): `{' '.join(command)}` lists no tracked file under tests or scripts in a "
-                           "checkout with the overlay workflow: git read the wrong repository or an empty index")
+                           "checkout with the ci-infra-lay action: git read the wrong repository or an empty index")
     return lambda rel: rel.startswith(OVERLAY_DIR) or rel not in tracked
 
 
@@ -631,8 +631,8 @@ class ScriptModuleLoadTests(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / OVERLAY).write_text("name: overlay\n")
+            (root / OVERLAY).parent.mkdir(parents=True)
+            (root / OVERLAY).write_text("name: lay\n")
             (root / "tests").mkdir()
             (root / "tests/test_user.py").write_text("import ring\n")
             (root / "tests/test_owned.py").write_text(
@@ -675,8 +675,8 @@ class ScriptModuleLoadTests(unittest.TestCase):
             (root / "tests/test_user.py").write_text("import ring\n")
             for name in ("test_owned", "test_new"):
                 (root / f"tests/{name}.py").write_text(load)
-            (root / ".github/workflows").mkdir()
-            (root / OVERLAY).write_text("name: overlay\n")
+            (root / OVERLAY).parent.mkdir(parents=True)
+            (root / OVERLAY).write_text("name: lay\n")
             git_fixture_env.init_repo(root)
             env = git_fixture_env.fixture_env()
             subprocess.run(["git", "add", "tests/test_owned.py", "tests/test_user.py", "scripts/ci/ring.py"],

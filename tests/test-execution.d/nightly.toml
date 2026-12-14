@@ -152,6 +152,10 @@ path = "tests/test_nightly_lint_fix_forward.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_live_code_signer.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_live_code_variant.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_live_code_variant.py"
@@ -444,8 +448,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_rc_dry_publishes_nothing.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 2026-12-12 (runner-preflight and 10 other jobs can land on a nightly-only runner on rc-dry/**); wire it into ci-guards.yml Validate the workflow guards no step ran (2026-12-12) once it passes. Run it: python3 tests/test_nightly_rc_dry_publishes_nothing.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_release_downloads.py"
@@ -501,6 +504,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_signing_on_cmux15.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_sim_push_baseline.py"
 lane = "linux-guard"
 
 [[test]]

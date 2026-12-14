@@ -421,6 +421,8 @@ jobs:
             scripts/**/*.bash
             .github/workflows/ci-guards.yml
             scripts/ci/ci_steps.py
+            scripts/ci/result_key.py
+            scripts/ci/git_tree.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py
             scripts/ci/pr_size_exclusions.json
@@ -448,6 +450,7 @@ jobs:
             scripts/ci/app_ffi_pin.py
             scripts/ci/cargo_affected.py
             scripts/ci/cmux_next_route.py
+            scripts/ci/cmux_next_rust_inputs.py
             scripts/ci/gh_expressions.py
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py

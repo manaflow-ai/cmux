@@ -30,9 +30,9 @@ pub const TAIL_LINES: usize = 5;
 const LINE_MAX: usize = 300;
 
 /// A watch command that polls GitHub for a PR's merge, said as one wait on
-/// glaeda's daemon (the host's only GitHub poller), or None to keep it as is.
+/// cmux's daemon (the host's only GitHub poller), or None to keep it as is.
 /// `gh pr view N -R OWNER/REPO ...` (or a PR URL) with `until` naming MERGED
-/// becomes `glaeda-gh wait pr OWNER/REPO#N --until merged` that prints
+/// becomes `cmux-gh wait pr OWNER/REPO#N --until merged` that prints
 /// MERGED, so the watch matches the same line (Leo, 2026-11-02: one PR-merge
 /// watch re-ran `gh pr view` every 15 s for 13 h on the shared quota).
 pub fn quota_safe(command: &str, until: Option<&str>, timeout_seconds: u64) -> Option<String> {
@@ -79,14 +79,24 @@ pub fn quota_safe(command: &str, until: Option<&str>, timeout_seconds: u64) -> O
         return None;
     }
     Some(format!(
-        "glaeda-gh wait pr {repo}#{number} --until merged --timeout {timeout_seconds} >/dev/null && echo MERGED"
+        "{} wait pr {repo}#{number} --until merged --timeout {timeout_seconds} >/dev/null && echo MERGED",
+        wait_program().unwrap_or("cmux-gh")
     ))
 }
 
-/// Whether `glaeda-gh` is on this host's PATH.
-pub fn glaeda_available() -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("glaeda-gh").is_file()))
+/// The GitHub waiter installed on this host. New hosts use `cmux-gh`; the
+/// legacy name remains a fallback until those hosts receive the alias.
+pub fn wait_program() -> Option<&'static str> {
+    let path = std::env::var_os("PATH")?;
+    let dirs: Vec<_> = std::env::split_paths(&path).collect();
+    ["cmux-gh", "glaeda-gh"]
+        .into_iter()
+        .find(|name| dirs.iter().any(|dir| dir.join(*name).is_file()))
+}
+
+/// Whether the current host has either the new waiter or its legacy alias.
+pub fn cmux_gh_available() -> bool {
+    wait_program().is_some()
 }
 
 /// How a watch ended.

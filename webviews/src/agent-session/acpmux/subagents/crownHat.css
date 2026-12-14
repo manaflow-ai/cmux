@@ -214,7 +214,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: var(--acpmux-tray-gap);
   box-sizing: border-box;
   min-height: var(--acpmux-crown-head-min);
   padding: 0 var(--acpmux-tray-inset);
@@ -396,14 +396,14 @@
   color: var(--agent-muted);
 }
 
-/* ---------- Fixed 24px state/Stop slot (zero layout shift on hover) ---------- */
+/* ---------- State/Stop slot on the composer control column (zero layout shift on hover) ---------- */
 .acpmux-crown__state-slot {
   position: relative;
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   color: var(--agent-muted);
   /* Let clicks pass through to the stretched bar/row button when no Stop button is active. */
   pointer-events: none;
@@ -457,8 +457,8 @@
   opacity: 1;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   margin: 0;
   padding: 0;
   border: 0;
@@ -534,14 +534,17 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--grid-half-step);
+  gap: var(--acpmux-tray-gap);
 }
 
+/* Equal gap on both sides: .acpmux-crown__bar and .acpmux-crown__tools both use --acpmux-tray-gap,
+   and the state slot and tool buttons share --acpmux-tray-control so the hairline centers between
+   their icons while the trailing tools center directly over the composer action buttons below. */
 .acpmux-crown__vdiv {
   flex: none;
   width: var(--cmux-hairline, 0.5px);
   height: calc(3.25 * var(--grid-base));
-  margin-inline: var(--ds-space-1);
+  margin-inline: 0;
   background: var(--acpmux-crown-vdiv);
 }
 
@@ -550,8 +553,8 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   margin: 0;
   padding: 0;
   border: 0;
@@ -592,8 +595,8 @@
   top: auto;
   right: auto;
   left: auto;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   opacity: 1;
   pointer-events: auto;
   transform: none;
@@ -622,8 +625,8 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--acpmux-tray-control);
+  height: var(--acpmux-tray-control);
   border-radius: var(--ds-radius-control, 6px);
   color: var(--acpmux-crown-faint);
   pointer-events: none;
@@ -678,10 +681,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-1);
+  gap: var(--acpmux-tray-gap);
   box-sizing: border-box;
   min-height: var(--acpmux-crown-row-min);
-  padding: 0 var(--ds-space-1);
+  padding: 0 max(0px, calc(var(--acpmux-tray-inset) - var(--ds-space-1)));
   border-radius: var(--ds-radius-control, 6px);
   user-select: none;
   transition: background-color var(--acpmux-crown-fade);
@@ -780,12 +783,21 @@
   color: var(--agent-muted);
 }
 
-/* Fixed 24px trailing navigation arrow: zero translateX, zero shift when Stop reveals. */
+/* Keep row Stop/state slots cleanly inset inside the 30px row while matching the control width. */
+.acpmux-crown__row > .acpmux-crown__state-slot,
+.acpmux-running-tray[data-crown]
+  .acpmux-crown__row
+  .acpmux-crown__stop-wrap
+  :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume) {
+  height: 24px;
+}
+
+/* Trailing navigation arrow on the composer control column: zero translateX, zero shift when Stop reveals. */
 .acpmux-crown__nav-arrow {
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
+  width: var(--acpmux-tray-control);
   height: 24px;
   color: var(--acpmux-crown-faint);
   pointer-events: none;
