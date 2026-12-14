@@ -4,6 +4,7 @@
 import argparse
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -139,6 +140,29 @@ def require_discovery_filters(output: str, requested: list[str]) -> None:
             raise ValueError(f"no discovered test matches {requested_filter!r}")
 
 
+
+def require_selected_inventory(full: str, selected: str, targets: list[str]) -> None:
+    """Require exactly the full inventory's tests in the selected test modules."""
+    requested = set(targets)
+    if (not requested or len(requested) != len(targets)
+            or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", target) for target in targets)):
+        raise ValueError("selected target names must be distinct Swift module identifiers")
+    discovery_filters(full)
+    discovery_filters(selected)
+    full_ids = Counter(line.strip() for line in full.splitlines() if line.strip())
+    selected_ids = Counter(line.strip() for line in selected.splitlines() if line.strip())
+    available = {identifier.split(".", 1)[0] for identifier in full_ids}
+    if requested - available:
+        raise ValueError(f"no full-inventory tests for selected targets: {', '.join(sorted(requested - available))}")
+    expected = Counter({identifier: count for identifier, count in full_ids.items()
+                        if identifier.split(".", 1)[0] in requested})
+    missing, extra = expected - selected_ids, selected_ids - expected
+    if missing or extra:
+        raise ValueError(f"selected test inventory mismatch: missing {sum(missing.values())} "
+                         f"({', '.join(sorted(missing)[:3])}); unexpected {sum(extra.values())} "
+                         f"({', '.join(sorted(extra)[:3])})")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -147,7 +171,13 @@ def main() -> int:
     parser.add_argument("--require-filter", action="append", default=[])
     parser.add_argument("--skip-report", type=Path,
                         help="with --log: write 'RAN SKIPPED', then the skipped suites and the skips by reason")
+    parser.add_argument("--full-discovery", type=Path,
+                        help="with --list-filters: full-package discovery for selected-product parity")
+    parser.add_argument("--selected-target", action="append", default=[],
+                        help="with --full-discovery: expected Swift test module, repeatable")
     args = parser.parse_args()
+    if bool(args.full_discovery) != bool(args.selected_target) or (args.full_discovery and not args.list_filters):
+        parser.error("--full-discovery and --selected-target require each other and --list-filters")
     try:
         if args.log:
             output = args.log.read_text(encoding="utf-8", errors="replace")
@@ -161,6 +191,9 @@ def main() -> int:
         else:
             output = args.list_filters.read_text(encoding="utf-8")
             require_discovery_filters(output, args.require_filter)
+            if args.full_discovery:
+                require_selected_inventory(args.full_discovery.read_text(encoding="utf-8"),
+                                           output, args.selected_target)
             print("\n".join(discovery_filters(output)))
     except (OSError, ValueError) as error:
         print(f"Swift test execution guard: {error}", file=sys.stderr)
