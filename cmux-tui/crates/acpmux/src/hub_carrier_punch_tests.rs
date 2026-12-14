@@ -792,3 +792,28 @@ async fn live_punched_links_do_not_hold_the_answer_slots() {
         serving.abort();
     }
 }
+
+/// A machine whose acpmux restarts on each self-update closes every punched circuit to it each
+/// time. The punch asked for again after one counted as churn, the hold doubled, and its
+/// dialers rode the relay, several times slower than the direct path.
+#[test]
+fn a_punched_link_the_far_machine_closed_is_not_churn() {
+    let punches = Punches::default();
+    let t0 = Instant::now();
+    punches.connected_at("far", CircuitLane::Cheap, t0);
+    // The far machine restarted a minute later and closed the circuit: a new punch, no hold.
+    punches.far_closed("far", CircuitLane::Cheap);
+    let t1 = t0 + Duration::from_secs(60);
+    assert!(punches.may_start("far", CircuitLane::Cheap, t1));
+    assert!(!punches.held_off_at("far", t1));
+    assert!(punches.hold("far").is_none());
+    // A link that failed (no far close) a minute after its punch is still churn.
+    punches.connected_at("far", CircuitLane::Cheap, t1);
+    let t2 = t1 + Duration::from_secs(60);
+    assert!(!punches.may_start("far", CircuitLane::Cheap, t2));
+    assert_eq!(punches.hold("far").map(|h| h.misses), Some(1));
+    // Only that lane's punch is forgotten.
+    punches.connected_at("far", CircuitLane::Bulk, t2);
+    punches.far_closed("far", CircuitLane::Cheap);
+    assert!(!punches.may_start("far", CircuitLane::Bulk, t2 + Duration::from_secs(60)));
+}
