@@ -649,6 +649,21 @@ def pane_brief(row):
     return {k: (v[:200] if isinstance(v, str) else v) for k, v in row.items() if k in PANE_BRIEF_FIELDS}
 
 
+def nsrect(text):
+    """(x, y, width, height) of an NSStringFromRect string ("{{410, 93}, {1100, 720}}"), or None."""
+    nums = re.findall(r"-?\d+(?:\.\d+)?", text) if isinstance(text, str) else []
+    return tuple(float(n) for n in nums) if len(nums) == 4 else None
+
+
+def viewer_list_state(row):
+    """Whether hub row ROW's device list is the hub's latest answer, from the fields the app reports
+    (devices_listed, devices_list_error, push_count; absent in older builds): '' when none is there."""
+    row = row if isinstance(row, dict) else {}
+    parts = [f"{k}={json.dumps(row[k])[:200]}" for k in ("devices_listed", "devices_list_error", "push_count")
+             if k in row]
+    return " ".join(parts)
+
+
 def share_blocker(host_row, viewer_row, device):
     """Why the app viewer cannot view hub device DEVICE yet, or None once it can. The host app's
     hub row HOST_ROW must not say sharing is off (a row without `sharing` is not read), and the
@@ -2151,6 +2166,24 @@ def cmd_apple(args):
     print(json.dumps(out), flush=True)
 
 
+APP_PROFILE_SETTING = "remote.screenSharingProfile"
+APP_PROFILE_DEFAULT = "balanced"  # RemoteSettings.screenSharingProfileDefault: the value when unset
+
+
+def app_profile_check(paths, wanted, written):
+    """Whether the app offers profile WANTED: its own settings.get of remote.screenSharingProfile
+    (the loaded value the viewer puts in its offer as a=cmux-rd-encode-profile), so a reused app
+    (a pair job's side copy, its profile in the copy's own cmux-next.json) proves it too. Unset
+    reads as the default. WRITTEN (the launch wrote the config file) stands only when the read fails."""
+    got = app_call(paths, "settings.get", {"path": APP_PROFILE_SETTING}, timeout=10)
+    if "error" in got:
+        return {"encode_profile_setting": {"null": f"settings.get: {str(got['error'])[:200]}"},
+                "encode_profile_applied": bool(written)}
+    value = got.get("value") if got.get("exists") else None
+    effective = value if isinstance(value, str) and value else APP_PROFILE_DEFAULT
+    return {"encode_profile_setting": effective, "encode_profile_applied": effective == wanted}
+
+
 def cmd_app(args):
     """On the viewing Mac: launch the app (`open -n`), call its control socket, locate the marker
     on the main display, or read its stage ledger or Mac Screen log lines. Prints one JSON line."""
@@ -2163,7 +2196,9 @@ def cmd_app(args):
         alive = "error" not in app_call(paths, "system.ping", timeout=10)
         out = {"socket": paths[0], "reused": alive}
         if alive:
-            # An app that already runs keeps its own settings: the profile is whatever it has.
+            # An app that already runs keeps its own settings: nothing is written here, and
+            # app_profile_check below reads the profile it offers (a pair job writes it into
+            # the side copy's own config before it launches the copy).
             out["encode_profile_applied"] = False
         else:
             state = os.path.expanduser(args.state)
@@ -2205,6 +2240,8 @@ def cmd_app(args):
             if out["release"] and "error" in app_call(paths, APP_STATE_METHOD, {}, timeout=10):
                 out["error"] = (f"{app} is a Release build without {APP_STATE_METHOD} (before cmux#43923): "
                                 "--app-viewer cannot open or read its Mac Screen pane")
+        if not out.get("error") and args.encode_profile:
+            out.update(app_profile_check(paths, args.encode_profile, out.get("encode_profile_applied")))
     elif args.action == "locate":
         out = locate_marker(args.state, args.locate, args.wait)
     elif args.action == "ledger":
@@ -2930,6 +2967,8 @@ def readline(proc, deadline):
 
 class Orchestrator:
     HUB_WAIT = 120  # s for the app viewer's device hub to run with this device registered
+    HUB_REFRESH_S = 10  # s between the viewer list re-reads wait_viewable asks for
+    WINDOW_FIT = 0.9  # a viewer window under this share of the main display's width is zoomed
 
     def __init__(self, args):
         self.a = args
@@ -3717,18 +3756,29 @@ class Orchestrator:
     def wait_viewable(self, device, rec):
         """Waits up to HUB_WAIT for the host app to share and the viewer's hub to list DEVICE
         online and shared (share_blocker), so the connect asks for a Mac the viewer knows as the
-        person's own. Raises naming what was still missing."""
-        why = [None]
+        person's own. A viewer whose list lacks DEVICE reads it again (`debug.device_hub refresh`,
+        DEV builds; a Release app has no such call and re-reads on its own after a failed read)
+        every HUB_REFRESH_S. Raises naming what was still missing and the viewer list's own state."""
+        why, last = [None], [{}]
+        refreshed = [time.monotonic()]
 
         def viewable():
             host = self.host_hub() if self.a.app_host_app else {}
             rec["host_sharing"] = {k: host.get(k) for k in ("sharing", "sharing_state", "served_by_cmux_remote")
                                    if k in host}
-            why[0] = share_blocker(host, self.viewer_hub(), device)
+            viewer = last[0] = self.viewer_hub()
+            why[0] = share_blocker(host, viewer, device)
+            if why[0] and "does not list" in why[0] and time.monotonic() - refreshed[0] >= self.HUB_REFRESH_S:
+                refreshed[0] = time.monotonic()
+                rec["viewer_refreshes"] = rec.get("viewer_refreshes", 0) + 1
+                if not getattr(self, "app_release", False):
+                    self.app_rpc(self.viewer, self.a.app_viewer, "debug.device_hub", {"action": "refresh"})
             return why[0] is None
 
         if not self.until(self.HUB_WAIT, viewable, 2):
-            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}")
+            lst = viewer_list_state(last[0])
+            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}"
+                               + (f" (the viewer's list: {lst})" if lst else ""))
 
     def open_app_pane(self, rec):
         """Launch the app viewer, open a full-control Mac Screen pane to the host through the
@@ -3761,6 +3811,60 @@ class Orchestrator:
         device, rec["host_device_via"] = self.host_device()
         rec["host_device"] = device
         self.wait_viewable(device, rec)
+        tab, row = self.connect_pane(device, rec)
+        if self.fit_window(tab, row, rec):
+            # The stream size is fixed at the connect from the pane's width: a pane that grew
+            # keeps its first stream (1280x720 from a 1100 pt window). A second connect asks
+            # again from the wide pane; its open replaces the first session, whose tab is closed.
+            first = tab
+            rec["window_fit"]["first"] = {"tab": first, "connect": rec.pop("connect", None),
+                                          "tab_focus": rec.pop("tab_focus", None)}
+            tab, row = self.connect_pane(device, rec)
+            rec["window_fit"]["stream_after"] = row.get("frame")
+            rec["window_fit"]["close_first"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                "action": "closeTab", "origin": "cli", "target": {"kind": "tab", "id": first}})
+        if row.get("session_scope") != "full":
+            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
+        if row.get("window_on_primary_display") is False:
+            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
+        rec["tab"] = tab
+        return row
+
+    def fit_window(self, tab, row, rec):
+        """Fills the main display with the viewer's window when it is narrower than WINDOW_FIT of
+        it: the app's zoomWindow (the window's standard frame, the screen's visible frame). A
+        launched app's window opens 1100x720 (its test frame env needs CMUX_NEXT_NO_ACTIVATE),
+        and a pane under 1280 px asks for a 1280x720 stream, so the host's marker shows at a
+        fraction of its size and marker-locate misses it. True when the window grew. Records
+        rec["window_fit"]: both frames, the stream size and the zoom."""
+        win, screen = nsrect(row.get("window_frame_points")), nsrect(row.get("primary_screen_frame_points"))
+        fit = rec["window_fit"] = {"window_before": row.get("window_frame_points"),
+                                   "screen": row.get("primary_screen_frame_points"),
+                                   "stream_before": row.get("frame")}
+        if not win or not screen:
+            fit["null"] = "the pane row has no window or screen frame (an app before its window fields)"
+            return False
+        if win[2] >= self.WINDOW_FIT * screen[2]:
+            fit["zoomed"] = False
+            return False
+        a = self.a
+        fit["zoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {"action": "zoomWindow", "origin": "cli"})
+        last = [row]
+
+        def grown():
+            got = (self.pane_rows(tab) or [{}])[0]
+            last[0] = got
+            frame = nsrect(got.get("window_frame_points"))
+            return got if frame and frame[2] >= self.WINDOW_FIT * screen[2] else None
+
+        fit["zoomed"] = bool(self.until(15, grown, 1))
+        fit["window_after"] = last[0].get("window_frame_points")
+        return fit["zoomed"]
+
+    def connect_pane(self, device, rec):
+        """One connect to DEVICE and the wait for its tab's first frame in a window: (tab, row).
+        Raises naming what the pane lacked."""
+        a = self.a
 
         def tabs():
             return {t["tab"] for t in self.pane_rows()}
@@ -3770,9 +3874,11 @@ class Orchestrator:
         # would open a second tab that replaces the first session. The new tab is followed.
         if self.app_release:
             # Every build's open: an automation open of the person's own device asks for the
-            # scope at once (MacScreenActions.record); autoconnect starts it with the tab unseen.
+            # scope at once (MacScreenActions.record). Without focus a "cli" open is not a view
+            # change (ActionInvocation.allowsViewChange), so the tab opens unselected: it connects
+            # and decodes, but its pane is in no window and window_id stays null. focus selects it.
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
-                "action": "macScreen.open", "origin": "cli",
+                "action": "macScreen.open", "origin": "cli", "focus": True,
                 "args": {"device": device, "scope": "full", "autoconnect": True}})
         else:
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "debug.device_hub",
@@ -3796,6 +3902,11 @@ class Orchestrator:
                                  {"action": "decide", "session": req["id"], "choice": "always_full"})
             row = (self.pane_rows(tab) or [{}])[0]
             last[0] = row
+            if row.get("has_frame") and "window_id" in row and not row["window_id"] and "tab_focus" not in rec:
+                # A frame, but the pane is in no window: its tab is not the one shown. Select it once.
+                rec["tab_focus"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                    "action": "tab.focus", "origin": "cli", "focus": True,
+                    "target": {"kind": "tab", "id": tab}})
             ok = row.get("phase") == "connected" and row.get("has_frame") and row.get("window_id")
             return row if ok else None
 
@@ -3804,18 +3915,20 @@ class Orchestrator:
         if not row and self.app_release and last[0].get("has_frame") and "window_id" not in last[0]:
             raise RuntimeError("the Release app's mac_screen.state has no window_id (a NIGHTLY before "
                                "the pane's window fields): observe cannot find its window")
+        if not row and last[0].get("has_frame") and "window_id" in last[0] and not last[0]["window_id"]:
+            rec["pane"] = pane_brief(last[0])
+            # The reason leads with the details: the leg's null keeps only the error's tail.
+            raise RuntimeError(f"tab.focus: {json.dumps(rec.get('tab_focus'), sort_keys=True)}; the pane: "
+                               f"{json.dumps(rec['pane'], sort_keys=True)}; the app's Mac Screen pane has "
+                               "frames of the host, but the pane has no on-screen window (window_id null) "
+                               "after its tab was selected, so observe cannot time it")
         if not row:
             rec["pane"] = pane_brief(last[0])
             hint = "" if a.app_host_app else ", or pass --app-host-app"
             raise RuntimeError("the app's Mac Screen pane showed no frame of the host in "
                                f"{a.timeout:g} s (approve it on the host{hint}); the pane: "
                                f"{json.dumps(rec['pane'], sort_keys=True)}")
-        if row.get("session_scope") != "full":
-            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
-        if row.get("window_on_primary_display") is False:
-            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
-        rec["tab"] = tab
-        return row
+        return tab, row
 
     def viewer_hub(self):
         """The viewer app's device hub: `debug.device_hub state` (DEV), or a Release app's
@@ -3897,6 +4010,10 @@ class Orchestrator:
                 # Only the app this run launched; a reused one keeps running.
                 rec["quit"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
                                            {"id": "quitEndSessions"}, timeout=60)
+            elif (rec.get("window_fit") or {}).get("zoomed"):
+                # A reused app gets its window's own size back: a second zoom restores it.
+                rec["window_fit"]["unzoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
+                                                           {"action": "zoomWindow", "origin": "cli"})
         except Exception as e:  # noqa: BLE001
             rec["close_error"] = repr(e)[-300:]
 
@@ -3950,7 +4067,8 @@ class Orchestrator:
                 **({"app": a.app_viewer, "tab": rec.get("tab"), "host_device": rec.get("host_device"),
                     "transport": row.get("transport"), "path": row.get("path"),
                     "encode_profile": a.encode_profile,
-                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied")}
+                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied"),
+                    "encode_profile_setting": (rec.get("launch") or {}).get("encode_profile_setting")}
                    if app_mode else {}))
             rec["presented_source"] = self.presented_source
             cmd = (f"{self.root}/bin/cmux-rd observe --pid {int(pid)} "

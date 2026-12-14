@@ -1,3 +1,4 @@
+import { isEffortOption } from "./heldOptions";
 import { HOOK_RUN, hookRunOf } from "./conversation/hookRun";
 import type { InspectorHistory } from "./InspectorTiming";
 import type { BrowserWorkspaces } from "./browser/workspaces";
@@ -206,7 +207,7 @@ import { startedCardsShown } from "./started/startedSessions";
 import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
 import { OfferChildren } from "./offer/offerChildren";
-import type { OfferPicks } from "./offer/offerChoice";
+import { resolveOfferStart, type OfferPicks } from "./offer/offerChoice";
 import { errorMessage, startCancelled, knownRefusalText, switchFailedText } from "./transportErrors";
 import { failedSendText, heldSendNotice, retryHelps, sendCause, sendRetriesItself } from "./sendFailure";
 import {
@@ -12441,7 +12442,7 @@ export class AcpmuxDirectClient {
           model: text(summary.model),
           // From Claude Code's last init line.
           ...(start ? { sessionStart: start } : {}),
-          effort: effort?.currentValue,
+          effort: effort?.currentValue ?? (!summary.configOptions ? text(summary.effort) : undefined),
           pendingEffort: text(summary.pendingEffort),
           // `audio` iff takesAudio.
           promptCapabilities: summary.agentCapabilities?.promptCapabilities && {
@@ -12605,9 +12606,7 @@ export class AcpmuxDirectClient {
     this.observeWorking(working);
     // Not working: no Stop pending, event or not.
     if (!working && this.replayThrough === undefined) this.stoppingEnded();
-    const effort = (summary?.configOptions ?? []).find(
-      (option: any) => option.category === "thought_level" || option.id === "reasoning_effort",
-    );
+    const effort = (summary?.configOptions ?? []).find((option: any) => !!option && isEffortOption(option));
     this.placeScrolledSince();
     this.placeSince();
     // Store chats: rows/chatSource.ts.
@@ -14676,8 +14675,9 @@ export class AcpmuxDirectClient {
   }
   /// Start on an offer's chip: starts the chat in `cwd` hidden, answers the offer (acpmux parents
   /// it to `sessionId`), then sends the prompt; a refused answer ends it. Returns the new chat.
-  /// `picks` (offer/offerChoice.ts): agent is the offer's, else the picks', else default; a picked
-  /// effort or mode goes under its own gesture ticket first, and a refusal ends the start.
+  /// `picks` (offer/offerChoice.ts): agent and model follow the person's Options picks, else the
+  /// offer's, else this chat's own agent and active model; a picked effort or mode goes under its
+  /// own gesture ticket first, and a refusal ends the start.
   /// A repo tour's first task (repoTour/TourCard.tsx Start) starts the same with no offer; with
   /// `side`, acpmux tags it a side chat and `opened` shows it first. Trust restarts a trust question.
   async startTask(
@@ -14697,10 +14697,18 @@ export class AcpmuxDirectClient {
     void this.promptUnseen(sessionId, prompt);
     return sessionId;
   }
-  async startOffer(sessionId: string, offer: AcpmuxSessionOffer, cwd: string, picks: OfferPicks = {}): Promise<string> {
-    const params = newSessionParams({ cwd }, offer.harness ?? picks.harness, false, picks.model ?? offer.model);
+  async startOffer(
+    sessionId: string,
+    offer: AcpmuxSessionOffer,
+    cwd: string,
+    picks: OfferPicks = {},
+    opened?: (sessionId: string) => unknown,
+  ): Promise<string> {
+    const suggesting = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const target = resolveOfferStart(offer, picks, suggesting);
+    const params = newSessionParams({ cwd }, target.harness, false, target.model);
     // Trust starts the offer again.
-    const again = () => void this.startOffer(sessionId, offer, cwd, picks).catch(() => undefined);
+    const again = () => void this.startOffer(sessionId, offer, cwd, picks, opened).catch(() => undefined);
     const started = await this.newSession(params, again);
     const child = started?.sessionId;
     if (!child) throw new Error(translate("offer.failed"));
@@ -14747,6 +14755,7 @@ export class AcpmuxDirectClient {
       this.discard(String(child));
       throw error;
     }
+    await Promise.resolve(opened?.(String(child))).catch(() => undefined);
     void this.promptUnseen(String(child), offer.prompt);
     return String(child);
   }
@@ -15036,13 +15045,49 @@ export class AcpmuxDirectClient {
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
   /// next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
+  /// When a non-steering harness's `steer` or `interrupt` will stop the running turn, enters the
+  /// same optimistic stopping state as Stop immediately so the UI responds before the cancel RPC
+  /// finishes (rolling back if acpmux refuses or the call fails).
   async editQueued(promptId: string, edit: QueueEdit): Promise<{ ok: boolean }> {
-    if (!this.actingSessionId) return { ok: false };
-    return this.request("_acpmux/queue_edit", {
-      sessionId: this.actingSessionId,
-      promptId,
-      ...edit,
-    });
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return { ok: false };
+    const optimisticStop =
+      sessionId === this.selectedSessionId &&
+      this.turnOpen &&
+      !this.stopAffectsRunningTurn() &&
+      this.stoppingAfterSeq === undefined &&
+      (edit.op === "interrupt" || (edit.op === "steer" && this.summary?.steering === false));
+    const stopSeq = optimisticStop ? this.lastSeq : undefined;
+    if (optimisticStop) {
+      this.interrupting = promptId;
+      this.stoppingAfterSeq = stopSeq;
+      this.emit();
+    }
+    const rollbackStop = () => {
+      if (!optimisticStop || this.selectedSessionId !== sessionId) return;
+      let changed = false;
+      if (this.stoppingAfterSeq === stopSeq) {
+        this.stoppingAfterSeq = undefined;
+        changed = true;
+      }
+      if (this.interrupting === promptId) {
+        this.interrupting = undefined;
+        changed = true;
+      }
+      if (changed) this.emit();
+    };
+    try {
+      const result = await this.request("_acpmux/queue_edit", {
+        sessionId,
+        promptId,
+        ...edit,
+      });
+      if ((result as { ok?: boolean } | null)?.ok !== true) rollbackStop();
+      return result as { ok: boolean };
+    } catch (error) {
+      rollbackStop();
+      throw error;
+    }
   }
   /// Answers a permission: `optionId` picks an option (absent cancels), `answers` carries a
   /// question's harness-shaped answers (question/model.ts `reply`). An option pick or answer first
@@ -15998,6 +16043,10 @@ export class AcpmuxDirectClient {
     const wanted = sessionIds.filter((sessionId) => {
       if (!sessionId || sessionId === this.selectedSessionId || this.readingAhead.has(sessionId)) return false;
       if (this.listedCold(sessionId)) return false;
+      // A chat this page opened keeps its own tail, which `rememberReadAhead` never replaces. One read
+      // ahead before it was opened still had `readAheadAt`, so each transcript move re-read its whole
+      // newest page (up to 256 KiB, `readAheadOn` has no read-ahead tail to add to) and dropped it.
+      if (keptTail(sessionId) && !readAheadTail(sessionId)) return false;
       const nothingAt = this.readAheadNothing.get(sessionId);
       if (nothingAt !== undefined && nothingAt === transcriptSeq(this.sessions.find((s) => s.sessionId === sessionId)))
         return false;

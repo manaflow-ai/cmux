@@ -24,8 +24,7 @@ const STATUS: &str = "_acpmux/file_put_status";
 const CHUNK: usize = 512 << 10;
 
 fn hub() -> Arc<Hub> {
-    let home = std::env::temp_dir().join(format!("acpmux-upload-resume-{}", std::process::id()));
-    acpmux::config::set_home_override(home);
+    crate::daemon_env::process_home();
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE], "family": "codex"}},
         "defaultHarness": "fake",

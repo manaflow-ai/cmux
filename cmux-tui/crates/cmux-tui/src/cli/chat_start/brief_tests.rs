@@ -94,7 +94,7 @@ fn refusals_start_nothing_and_say_why() {
         refused(&["--brief", "b"], Err("no such file".into())).contains("--brief b: no such file")
     );
     assert!(refused(&["--brief", "b"], Ok(" \n".into())).contains("empty"));
-    assert!(refused(&["--done-merged", "x"], ok.clone()).contains("give the work too"));
+    assert!(refused(&["--done-merged", "x"], ok).contains("give the work too"));
     let typed = Ok("Do.\n## Done when (schema brief/v1)\n- merged: y\n".to_owned());
     assert!(refused(&["--brief", "b", "--done-merged", "x"], typed).contains("drop --done-*"));
 }

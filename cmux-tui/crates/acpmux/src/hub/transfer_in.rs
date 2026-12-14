@@ -408,12 +408,7 @@ impl Hub {
         if let Some(name) = as_harness {
             answer.set("landsOn", json!(name));
         }
-        // The recorded env a start here would lack, said before the source freezes anything
-        // (`transfer_env_ask.rs`): a statement, never a refusal.
-        let lacking = self.env_lacking_here(&manifest, as_harness).await;
-        if !lacking.is_empty() {
-            answer.set("envLacking", json!(lacking));
-        }
+        self.preflight_check_env_and_auth(&manifest, as_harness, &mut answer).await?;
         Ok(answer)
     }
 
