@@ -1429,6 +1429,11 @@ impl Brain {
             return;
         }
         let stale = now.saturating_sub(sub.active_ms.max(sub.run_ms)) >= 3600 * 1000;
+        // Idle with no reply is done only once it had its task: a brief its
+        // session never showed goes again instead (`confirm_brief`).
+        if !self.confirm_brief(id, false) {
+            return;
+        }
         if stale
             && let Some(s) = self.state.sub_mut(id)
             && let Some(dropped) = s.after_stop.take()
