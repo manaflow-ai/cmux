@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { NextDocView } from "../../../docs/next/next-doc-view";
 import { nextDocPage, nextDocPages } from "@/data/next-docs/pages";
 import { nextEditionDocHref } from "@/data/next-docs/sections";
-import { buildAlternates } from "@/i18n/seo";
+import { buildAlternates, nextOpenGraphDefaults, nextTwitterSummary } from "@/i18n/seo";
 
 type Params = Promise<{ locale: string; slug: string }>;
 
@@ -20,10 +20,19 @@ export async function generateMetadata({ params }: { params: Params }) {
   const { locale, slug } = await params;
   const page = nextDocPage(slug);
   if (!page) notFound();
+  const fullTitle = `${page.title} — cmux docs`;
+  const alternates = buildAlternates(locale, nextEditionDocHref(slug));
   return {
     title: page.title,
     description: page.description,
-    alternates: buildAlternates(locale, nextEditionDocHref(slug)),
+    alternates,
+    openGraph: {
+      ...nextOpenGraphDefaults(fullTitle, "website"),
+      title: fullTitle,
+      description: page.description,
+      url: alternates.canonical,
+    },
+    twitter: nextTwitterSummary(fullTitle, page.description, fullTitle),
   };
 }
 

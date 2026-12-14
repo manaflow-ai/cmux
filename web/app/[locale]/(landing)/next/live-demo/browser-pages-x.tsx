@@ -466,7 +466,7 @@ export function XHomePage() {
             <div className="x-post-head">
               <button type="button" className="x-author-link">cmux</button>
               <VerifiedBadge size={12.5} />
-              <span className="x-handle">@cmux · 4h</span>
+              <span className="x-handle">@cmux · 2h</span>
               <span className="x-head-right">
                 <button type="button" className="x-head-ic-btn" aria-label="Explain with Grok">
                   <GrokSlashIcon size={12.5} />
@@ -477,66 +477,27 @@ export function XHomePage() {
               </span>
             </div>
             <div className="x-post-text">
-              <p>This is us.</p>
               <p>
-                We built one native Mac workspace for Ghostty terminals, full Chromium tabs, and
-                parallel coding agents.
-              </p>
-              <p>
-                Zero window juggling across 6 active branches.{" "}
-                <button type="button" className="x-show-more">Show more</button>
+                Native Ghostty terminals, parallel agent chats (Codex, Claude Code, Gemini), and
+                built-in Chromium tabs side by side in one Mac workspace, with Chief coordinating
+                across branches.
               </p>
             </div>
 
             <div className="x-quote-card">
               <div className="x-quote-head">
                 <PortraitAvatar size={15} bgTop="#384457" bgBottom="#171d28" skin="#e4ba99" hair="#1c1917" shirt="#334155" />
-                <button type="button" className="x-author-link">max</button>
+                <button type="button" className="x-author-link">Peter Steinberger</button>
                 <VerifiedBadge size={11} />
-                <span className="x-handle">@maxhirsch · Dec 5</span>
+                <span className="x-handle">@steipete</span>
               </div>
               <div className="x-quote-text">
-                New native workspace &ldquo;cmux NEXT&rdquo; just hit #1 on developer tools...
-              </div>
-              <div className="x-appstore-preview">
-                <div className="x-as-top">
-                  <span className="x-as-icon">
-                    <img src="/next/icon-96.webp" alt="" width={26} height={26} />
-                  </span>
-                  <div className="x-as-title-col">
-                    <b>cmux NEXT</b>
-                    <span>Terminals, Browser &amp; Agents</span>
-                  </div>
-                  <button type="button" className="x-as-get">Get</button>
-                </div>
-                <div className="x-as-stats">
-                  <div>
-                    <i>12K RATINGS</i>
-                    <span>4.9 ★★★★★</span>
-                  </div>
-                  <div>
-                    <i>CHART</i>
-                    <span>#1 Dev Tools</span>
-                  </div>
-                  <div>
-                    <i>PLATFORM</i>
-                    <span>macOS Native</span>
-                  </div>
-                </div>
-                <div className="x-as-tiles">
-                  <div className="x-as-tile rose">
-                    <b>SPLIT EVERYTHING</b>
-                    <span>Ghostty + Chromium + Opus</span>
-                  </div>
-                  <div className="x-as-tile dark">
-                    <b>CHIEF AGENTS</b>
-                    <span>Spawn workspaces in 1 message</span>
-                  </div>
-                </div>
+                I&apos;m late to the party, but cmux is great. Current split: Codex Mac app for
+                knowledge work, learning, reading; cmux + Codex CLI for coding.
               </div>
             </div>
 
-            <XEngagementRow replies={84} reposts={42} likes={1400} views="98K" />
+            <XEngagementRow replies={34} reposts={68} likes={940} views="74K" />
           </div>
         </article>
 
@@ -558,7 +519,7 @@ export function XHomePage() {
             </div>
             <div className="x-post-text">
               <p>
-                Asking Chief to spin up a read-only Opus agent while reviewing PRs right beside my
+                Asking Chief to spin up a read-only Astra agent while reviewing PRs right beside my
                 terminal diff is genuinely hard to go back from.
               </p>
             </div>

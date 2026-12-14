@@ -187,6 +187,15 @@ SERVED_KEY = "_served"
 # load a probe can wait out its PROBE_MINUTES on a size that keeps starting jobs: at 02:00:26Z on 2026-11-18
 # RUNNER_POOLS marked blacksmith-4vcpu-ubuntu-2404 dead while it had completed 11 jobs and ran 6 since 01:05Z.
 RECENT_START = dt.timedelta(minutes=15)
+# A controller need-class label (cmux-need-<words>) a job asks for literally, as CMUX_CHANNEL_X86_64_RUNNER's value
+# does: its runners register per job from one controller, so while that controller's host is down the label starts
+# nothing and every job on it waits for good (2026-12-11..14, the x86_64 channel's fat runner). The janitor writes
+# each such label's queue under NEED_KEY (queue_janitor.need_queues()); one that started no job in NEED_STALL while a
+# job waited, and runs none, is marked dead (label_evidence()), so a reader that checks `_dead`
+# (cmux-machine-channel.yml's linux_fat_runner) takes its fallback. A pattern, never a name: every need label alike.
+NEED_LABEL = re.compile(r"^cmux-need-[a-z0-9]+(?:-[a-z0-9]+)*$")
+NEED_KEY = "need"
+NEED_STALL = RECENT_START
 LINUX_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+(?:-arm)?)$")
 # A dead mark lasts this long unless seen again. The probe runs every 10 minutes and the janitor
 # sweeps about as often, so a label that is still dead is marked again before its mark expires,
@@ -847,6 +856,12 @@ OWNED_IDLE_HEADROOM = 4
 # CI_FLEET_GATES reading (gates_queues(), its "labels" rows) clears a mark the older snapshot set, so a wait the
 # snapshot saw that already drained does not hold a pool on Blacksmith.
 OWNED_STALL_MINUTES = 2
+# Owned labels whose queue is read as their lead's (gates_queues(), a "queues" row cmuxterm-hq's ci_dash writes for each,
+# FLEET_GATES_QUEUE_LABELS): the lead's pools name the lead, the jobs name the sibling. linux_32 names
+# cmux-fleet-linux-x64 and cmux-tui-artifacts.yml's `linux_fat_runner` turns that into cmux-owned-build-x64, which no
+# pool names, so a queue there never moved the pool and every cmux-tui tree waited (docs/handbook/
+# owned-job-waits-unrescued.md, 2026-12-09, NIGHTLY unpublished from 11:53Z).
+LEAD_SIBLINGS = {"cmux-fleet-linux-x64": ("cmux-owned-build-x64",)}
 
 
 def owned_stalled(label: str, queued: int, oldest: float) -> bool:
@@ -892,6 +907,21 @@ def gates_queues(gates: Mapping[str, Any] | None, *, now: dt.datetime
                     found[label] = (0, 0.0)
             except (TypeError, ValueError):
                 continue
+    # A sibling's wait is its lead's wait (LEAD_SIBLINGS): the fat legs name a label the pools do not, so judging the
+    # lead alone read a full fleet as free (2026-12-09: 3 cmux-tui legs queued 100+ min on cmux-owned-build-x64 while
+    # linux_32 kept naming cmux-fleet-linux-x64).
+    for lead, siblings in LEAD_SIBLINGS.items():
+        for sibling in siblings:
+            row = queues.get(sibling)
+            if not isinstance(row, Mapping):
+                continue
+            try:
+                waiting, oldest = int(row.get("queued") or 0), float(row.get("oldest_queued_s") or 0) / 60
+            except (TypeError, ValueError):
+                continue
+            if waiting > 0:
+                before = found.get(lead, (0, 0.0))
+                found[lead] = (before[0] + waiting, max(before[1], oldest))
     return as_of, found
 
 
@@ -1094,6 +1124,22 @@ def label_evidence(health: Mapping[str, Any] | None, snapshot: Mapping[str, Any]
                 # Positive evidence: it runs a job or started one while its oldest job waited, so a
                 # dead mark an older rule wrote from the wait alone is cleared now, not at DEAD_TTL.
                 started.add(label)
+        for label, load in (snapshot.get(NEED_KEY) or {}).items():
+            # A need label (NEED_LABEL): dead once a job waited NEED_STALL there with nothing started or running.
+            if not (isinstance(label, str) and NEED_LABEL.fullmatch(label) and isinstance(load, Mapping)):
+                continue
+            try:
+                queued = int(load.get("queued") or 0)
+                oldest = float(load.get("oldest_queued_minutes") or 0)
+            except (TypeError, ValueError):
+                continue
+            if queued <= 0 or oldest + age < NEED_STALL.total_seconds() / 60:
+                continue
+            if started_nothing_while_queued(snapshot, label, load, oldest, generated):
+                dead.add(label)
+                notes.append(f"{label}: {queued} queued, oldest {oldest:g} min, nothing started or running; dead")
+            elif isinstance(snapshot.get(LABEL_STARTED_KEY), Mapping):
+                started.add(label)
         for entry in snapshot.get("dead_labels") or ():
             if isinstance(entry, Mapping):
                 dead |= _labels(entry.get("label"))
@@ -1270,7 +1316,9 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         seen = parse_time(since)
         if seen is not None and now - seen < DEAD_TTL:
             marks[label] = since
-        elif seen is not None and known_now is not None and label not in known_now:
+        elif seen is not None and known_now is not None and label not in known_now \
+                and not NEED_LABEL.fullmatch(label):
+            # A need label's mark is judged again each pass (label_evidence()), so it expires at DEAD_TTL.
             # No fresh evidence about this label: it stays dead rather than taking jobs again on a guess.
             marks[label] = since
             lines.append(f"{label}: dead mark past {DEAD_TTL} kept; no fresh evidence about it this pass")
@@ -1286,7 +1334,7 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
             lines.append(f"{label}: dead (no job started there while one waited)")
         marks[label] = iso(now)
     known = {label for spec in pools.values() for label in members(spec)}
-    marks = {label: since for label, since in marks.items() if label in known}
+    marks = {label: since for label, since in marks.items() if label in known or NEED_LABEL.fullmatch(label)}
     served = {label: since for label, since in (current.get(SERVED_KEY) or {}).items() if label in known}
     for label in sorted(set(served_now)):
         if owned_ephemeral(label) and label in known and label not in served:
@@ -1491,16 +1539,11 @@ def fast_watch_deadline(start: dt.datetime) -> dt.datetime:
 
 
 def run_full_pass(env: Mapping[str, str], pools_raw: str | None) -> int:
-    """One full pass as the watch's pools step runs it: the spill entry point when checked out, else this policy
-    alone, planning from the live RUNNER_POOLS (the job-start value predates this job's own writes)."""
+    """One full pass as the watch's pools step runs it: this policy alone, planning from the live RUNNER_POOLS (the
+    job-start value predates this job's own writes). No pinned spill runs beside it (cmux#75635 deleted the pickers;
+    RFD 0106)."""
     import subprocess  # noqa: PLC0415 - only the fast watch starts passes
     child = {**env, VARIABLE: pools_raw or env.get(VARIABLE) or ""}
-    spill = (env.get("SPILL_TOOLING") or "").strip()
-    if spill and Path(spill).is_file():
-        code = subprocess.run([sys.executable, spill, "--policy-root", str(ROOT)], env=child, check=False).returncode
-        if code == 0:
-            return 0
-        print("::warning title=Runner pools::the linux pool spill failed; main's runner_pools.py runs alone")
     return subprocess.run([sys.executable, str(Path(__file__).resolve())], env=child, check=False).returncode
 
 

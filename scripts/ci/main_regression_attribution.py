@@ -70,7 +70,7 @@ from merge_receipt import LABEL as UNVERIFIED_LABEL  # noqa: E402
 from app_host_test_rerun import OUTSIDE_THE_APP, TEST_ROOT  # noqa: E402
 from app_host_result_accounting import RESTART_MARKER  # noqa: E402
 
-APP_HOST_JOB_RE = re.compile(r"app-host unit tests \((\d+)/\d+\)")
+APP_HOST_JOB_RE = re.compile(r"app-host unit tests \((\d+)/(\d+)\)")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 # One ratchet verdict per line.
@@ -453,9 +453,21 @@ def app_host_jobs(jobs: Iterable[Mapping[str, object]]) -> list[Mapping[str, obj
 
 
 def app_host_ran(jobs: Iterable[Mapping[str, object]]) -> bool:
-    """True when every app-host shard finished, so its failures are a full picture."""
+    """True only for a complete, consistently numbered matrix of finished app-host shards."""
     shards = app_host_jobs(jobs)
-    return bool(shards) and all(job.get("conclusion") in RAN_CONCLUSIONS for job in shards)
+    seen: set[int] = set()
+    expected = None
+    for job in shards:
+        match = APP_HOST_JOB_RE.search(str(job.get("name") or ""))
+        if match is None or job.get("conclusion") not in RAN_CONCLUSIONS:
+            return False
+        index, total = map(int, match.groups())
+        if expected is None:
+            expected = total
+        if total != expected or not 1 <= index <= total or index in seen:
+            return False
+        seen.add(index)
+    return expected is not None and len(seen) == expected
 
 
 def earlier_tested_runs(

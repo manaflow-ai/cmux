@@ -429,15 +429,16 @@ LIGHT_CLASS = "light"
 # to another mini; a pinned runner (admission's) is never reused across attempts (ci-macos.yml). Its later
 # attempts are the rescue moving a job that was stuck or refused on attempt 2, and every runs-on sends
 # them to retry_runner (Blacksmith), which ends the loop. Anyone else's re-run follows a code or test
-# failure and goes back to the owned pool on any attempt.
-RESCUE_ACTOR = "github-actions[bot]"
+# failure and goes back to the owned pool on any attempt. The bot is the workflow token's and cmux-bot's, the App
+# owned_pool_rescue.py re-runs with: owned_pool_rescue.RESCUE_ACTORS, the same set (tests/test_ci_rerun_bot_actors.py).
+RESCUE_ACTORS = frozenset({"github-actions[bot]", "cmux-bot[bot]"})
 # The last attempt of the bot's re-runs that may take an owned pool (owned_pool_rescue.LAST_OWNED_ATTEMPT).
 LAST_OWNED_ATTEMPT = 2
 
 
 def host_fault_retry(run_attempt: int, triggering_actor: str | None) -> bool:
-    """The bot's re-run past LAST_OWNED_ATTEMPT (see RESCUE_ACTOR): it goes to Blacksmith."""
-    return run_attempt > LAST_OWNED_ATTEMPT and (triggering_actor or "").strip() == RESCUE_ACTOR
+    """The bot's re-run past LAST_OWNED_ATTEMPT (see RESCUE_ACTORS): it goes to Blacksmith."""
+    return run_attempt > LAST_OWNED_ATTEMPT and (triggering_actor or "").strip() in RESCUE_ACTORS
 MAIN_RESERVE_VARIABLE = "CI_OWNED_MAIN_RESERVE"
 # Machines and root runners main's full suite leaves free for pull requests.
 # 0: main takes the minis like a pull request. Its run holds 9 root runners

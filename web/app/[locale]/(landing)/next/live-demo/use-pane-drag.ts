@@ -301,6 +301,24 @@ export function usePaneDrag({
       const x = (e.clientX - stageRect.left) / s;
       const y = (e.clientY - stageRect.top) / s;
 
+      // Outside the window the tab goes back to its own slot; letting go
+      // there drops nothing, and coming back in picks the drag up again.
+      const frame = stage.querySelector<HTMLElement>(".cm-window") ?? stage;
+      const bounds = frame.getBoundingClientRect();
+      if (
+        e.clientX < bounds.left ||
+        e.clientX > bounds.right ||
+        e.clientY < bounds.top ||
+        e.clientY > bounds.bottom
+      ) {
+        sess.wasInRail = true;
+        sess.railPaneId = "";
+        dropRef.current = null;
+        setDropTarget(null);
+        setActiveDrag(null);
+        return;
+      }
+
       const railHit = findHoveredRailPane(stage, e.clientX, e.clientY, s, sess.wasInRail);
       if (railHit) {
         sess.wasInRail = true;

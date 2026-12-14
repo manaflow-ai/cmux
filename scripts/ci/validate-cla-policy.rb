@@ -105,6 +105,33 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
     ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
   ].freeze,
+  # The lanes-bot allowlist successor of the lander-bot allowlist cla.yml
+  # (2026-12-10, cmux#75674 failed CLA as opened by cmux-agents-lanes[bot]):
+  # the same action, steps, runner guard and runs-on; the only change is
+  # allowlist-ids gaining 358218799, cmux-agents-lanes[bot], the sibling of
+  # cmux-agents-lander[bot], plus the comment that names it. Moving main to
+  # these bytes still needs a trusted exact-head review. Listed before the
+  # owned one-job pin so the transition matrix keeps reading the last two
+  # entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    06d79e3aaa7c3eef2b76af46b02a9c6709fa4a60f662c1433f01a2bfcb2b94cb
+  ].freeze,
+  # The cmux-need-gate successor of the lander-bot allowlist cla.yml
+  # (2026-12-09; Leo: "i thought we were getting rid of the gcp labels. we
+  # have proper ones now that are provider agnostic and can simply add them to
+  # the pool's mappings"): the same action, steps, comments and runner guard;
+  # only CLAAssistant.runs-on's fleet operand moves from
+  # cmux-gcp-gate-jit-x64 to cmux-need-gate, which the owned pool maps to the
+  # same one-job gate class. Moving main to these bytes still needs a trusted
+  # exact-head review. Listed before the owned one-job pin so the transition
+  # matrix keeps reading the last two entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    331a20a1d9e6a587e1484c1069c305b48624e8e1ecfbe461cf0d1e4ddcbb57f1
+  ].freeze,
   # The owned one-job successor of the variable-free gate cla.yml
   # (2026-12-04: GCP CI is at zero, so cmux-gcp-gate-jit-x64 has no one-job VM
   # left; owned elastic one-job runners (<box>-el-<n>) took the label and the
@@ -177,6 +204,22 @@ CLA_ACTION_PINNED_SUCCESSORS = [
     6ef80bb2ccae3cc83aef8dc345ae7a5774ea2b81e4c941397ceaba244508e391
     manaflow-ai/cla-github-action@0e326dccffce7a67ee8ed2bf6e78edea34167ab0
     a6bbe50d018907d223beef3ee830e9812cdbdff713bd2567c313eb3b1562e6c2
+  ].freeze,
+  # The comment-write-quota successor of the lander-bot allowlist cla.yml
+  # (2026-12-09): action 699ae41 (manaflow-ai/cla-github-action#29)
+  # takes the signed verdict from reads, so when every author has signed and
+  # only the PR comment write is refused by GITHUB_TOKEN's spent budget, it
+  # warns and passes instead of failing (cmux#78517 run 48293107810 and
+  # #78518 run 48293135998: "Error occured when creating a pull request
+  # comment", reset 1564 s away). Unsigned authors and other write failures
+  # still fail. Only the action pin changes. Listed between the read-token and
+  # rate-limit-wait entries so the transition matrix keeps reading the first
+  # and the last.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    manaflow-ai/cla-github-action@699ae41df2aa47a9780c4e05b31bf3305b70a726
+    b33bf5e31fd6e0b4c7524834e67c446319febad626461b8b4158a1c915d7a6f2
   ].freeze,
   # The rate-limit-wait successor (2026-11-25): action 3b78ca2 waits for
   # GitHub's retry-after or x-ratelimit-reset (capped at 420 s, inside the
@@ -380,17 +423,18 @@ CLA_SIGNATURES_PATH_PATTERN = %r{\Asignatures/version[0-9]+(?:\.[0-9]+)?/cla\.js
 # script. Its candidate structure is checked as data, and every policy change
 # requires trusted review without a fragile follow-up hash bump.
 # The App-token guard (the GUARD_APP_TOKEN_STEP layout below) with the owned
-# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04). The
-# previous pins were 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
+# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04), runs-on on the
+# provider-agnostic cmux-need-gate (2026-12-09). The previous pins were
+# e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4 (cmux-gcp-gate-jit-x64), 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
 # (the gate triple) and 9ffdce443e15c05f7771cd548686f913e2f3b78a59491da4d5004805c53f0a41
 # (the #13871 guard); any other bytes, earlier ones included, need a trusted
 # review. tests/test_cla_guard_metadata_routing.py keeps this equal to the
 # workflow's digest.
-EXPECTED_GUARD_WORKFLOW_DIGEST = "e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4"
+EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536bb7a5c6851608ecbcb"
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "cdac16d07dd772429b4d084bbe1ea3aace1b1767bb3db29587265418463bebbb"
+EXPECTED_GUARD_SCRIPT_DIGEST = "fd909445bf50d25bb545690a5fc793646e04a228e6598f3806b2a9569295c11d"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
@@ -1628,6 +1672,7 @@ def run_action_transition_regression_matrix!
   successor_ref, successor_from, successor_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(0)
   read_from_ref, read_from, read_to_ref, read_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(0)
   wait_from_ref, wait_from, wait_to_ref, wait_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(-1)
+  quota_from_ref, quota_from, quota_to_ref, quota_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(1)
   gate_ref, gate_from, gate_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(-1)
   need_ref, need_from, need_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(-2)
   final = CLA_ACTION_FINAL
@@ -1679,6 +1724,14 @@ def run_action_transition_regression_matrix!
     ["rate-limit wait action with unpinned bytes", wait_from_ref, wait_to_ref, true, wait_from, nil, nil, false, "0" * 64],
     ["rate-limit wait with helper", wait_from_ref, wait_to_ref, true, wait_from, "1" * 64, LEGACY_CLA_HELPER_PATH, false, wait_to],
     ["rate-limit wait to variable-free gate", gate_ref, gate_ref, true, gate_from, nil, nil, true, gate_to],
+    ["lander allowlist to comment-write quota", quota_from_ref, quota_to_ref, true, quota_from, nil, nil, true, quota_to],
+    ["comment-write quota no-op", quota_to_ref, quota_to_ref, false, quota_to, nil, nil, true],
+    ["comment-write quota to final", quota_to_ref, final, true, quota_to, nil, nil, true],
+    ["comment-write quota reverted", quota_to_ref, quota_from_ref, true, quota_to, nil, nil, false, quota_from],
+    ["comment-write quota bytes under the old action", quota_from_ref, quota_from_ref, true, quota_from, nil, nil, false, quota_to],
+    ["comment-write quota action with unpinned bytes", quota_from_ref, quota_to_ref, true, quota_from, nil, nil, false, "0" * 64],
+    ["comment-write quota from unreviewed base", quota_from_ref, quota_to_ref, true, "0" * 64, nil, nil, false, quota_to],
+    ["comment-write quota with helper", quota_from_ref, quota_to_ref, true, quota_from, "1" * 64, LEGACY_CLA_HELPER_PATH, false, quota_to],
     ["variable-free gate no-op", gate_ref, gate_ref, false, gate_to, nil, nil, true],
     ["variable-free gate to final", gate_ref, final, true, gate_to, nil, nil, true],
     ["variable-free gate reverted", gate_ref, gate_ref, true, gate_to, nil, nil, false, gate_from],
