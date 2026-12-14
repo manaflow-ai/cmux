@@ -1000,8 +1000,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
               aria-label={labels.note}
               placeholder={labels.placeholder}
               onInput={(event) => {
-                valueRef.current = event.target.value;
-                setValue(event.target.value);
+                valueRef.current = event.currentTarget.value;
+                setValue(event.currentTarget.value);
               }}
               onBlur={() => setCommandHeld(false)}
               onPaste={(event) => {
