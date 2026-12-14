@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createLanes, type Lanes, type LanesEnv } from "../schedule";
 import { SessionListHost } from "./host";
 import { listenForSessionList, receiveSessionList, resetSessionListReceiver } from "./receiver";
-import { LIST_MAX_QUESTIONS, SessionListStore } from "./store";
+import { LIST_MAX_QUESTIONS, SessionListStore, type SessionListChange, type SessionListSnapshot } from "./store";
 
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -244,4 +244,69 @@ test("page refuses unknown caller fields before posting wire-shaped data", async
   );
   await host.open();
   expect(await host.page("s.request", { cursor: "wire" }, "family")).toEqual({ ok: false, code: "list.request" });
+});
+
+test("session list publications preserve unchanged collection snapshots", () => {
+  const store = new SessionListStore();
+  const sid = "s.stable";
+  store.open(sid);
+  const publish = (change: SessionListChange) => {
+    for (const touched of store.apply(change)) store.commit(touched);
+    return store.snapshot(sid)!;
+  };
+  publish({ ...rowsChange(sid, ["a", "b"]), kind: "rows" });
+  store.questionAsked(sid, "q", "family");
+  publish(pageChange(sid, "q"));
+  const initial = publish({ kind: "origin", sid, origin: "local", state: "ready" });
+  const seen: SessionListSnapshot[] = [];
+  const stop = store.subscribe(sid, (snapshot) => seen.push(snapshot));
+  try {
+    for (let i = 0; i < 20; i += 1) {
+      const next = publish({ kind: "origin", sid, origin: "local", state: "ready" });
+      expect(next.slots).toBe(initial.slots);
+      expect(next.slotComplete).toBe(initial.slotComplete);
+      expect(next.questions).toBe(initial.questions);
+      expect(next.origins).toBe(initial.origins);
+    }
+    // Preserve the existing publication contract even when every collection is unchanged.
+    expect(seen).toHaveLength(21);
+    const lost = publish({ kind: "off", sid, code: "lost" });
+    expect(lost.off).toBe("lost");
+    expect(lost.slots).toBe(initial.slots);
+    expect(lost.slotComplete).toBe(initial.slotComplete);
+    expect(lost.questions).toBe(initial.questions);
+    expect(lost.origins).toBe(initial.origins);
+    const recovered = publish({ kind: "on", sid });
+    expect(recovered.off).toBeUndefined();
+    expect(recovered.slots).toBe(initial.slots);
+    expect(recovered.slotComplete).toBe(initial.slotComplete);
+    expect(recovered.questions).toBe(initial.questions);
+    expect(recovered.origins).toBe(initial.origins);
+
+    const origin = publish({ kind: "origin", sid, origin: "local", state: "offline" });
+    expect(origin.origins).not.toBe(initial.origins);
+    expect(origin.origins.get("local")?.state).toBe("offline");
+    expect(origin.slots).toBe(initial.slots);
+    expect(origin.slotComplete).toBe(initial.slotComplete);
+    expect(origin.questions).toBe(initial.questions);
+    expect(initial.origins.get("local")?.state).toBe("ready");
+
+    const rows = publish({ ...rowsChange(sid, ["c"]), kind: "rows" });
+    expect(rows.slots).not.toBe(initial.slots);
+    expect(rows.slots.get("all")?.map((item) => item.sessionId)).toEqual(["a", "b", "c"]);
+    expect(rows.questions).toBe(initial.questions);
+    expect(rows.origins).toBe(origin.origins);
+    expect(initial.slots.get("all")?.map((item) => item.sessionId)).toEqual(["a", "b"]);
+
+    const page = publish({ ...pageChange(sid, "q"), rows: [row("new-page")] });
+    expect(page.questions).not.toBe(initial.questions);
+    expect(page.questions.get("q")?.rows.map((item) => item.sessionId)).toEqual(["new-page"]);
+    expect(page.slots).toBe(rows.slots);
+    expect(page.slotComplete).toBe(rows.slotComplete);
+    expect(page.origins).toBe(origin.origins);
+    expect(initial.questions.get("q")?.rows.map((item) => item.sessionId)).toEqual(["page-row"]);
+  } finally {
+    stop();
+    store.close(sid);
+  }
 });
