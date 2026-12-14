@@ -100,6 +100,9 @@ impl Tool {
                 );
             }
         }
+        if self.name == "batch" {
+            add_batch_action_properties(&mut schema);
+        }
         schema
     }
 
@@ -115,6 +118,35 @@ impl Tool {
     /// Whether the tool may change something (for retries and look-only).
     pub fn acts(&self) -> bool {
         self.access == Access::Act
+    }
+}
+
+/// Advertise the standalone payloads accepted by the batch parser. Keep
+/// window identity, session settings, and guard controls on the outer call.
+fn add_batch_action_properties(schema: &mut Value) {
+    let settle = schema.pointer("/properties/settle").cloned();
+    let Some(fields) = schema
+        .pointer_mut("/properties/actions/items/properties")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for &name in crate::engine::BATCHABLE {
+        let Some(tool) = find(name) else {
+            continue;
+        };
+        let raw = (tool.schema)();
+        if let Some(properties) = raw.get("properties").and_then(Value::as_object) {
+            for (key, value) in properties {
+                if matches!(key.as_str(), "window_id" | "action" | "full" | "format") {
+                    continue;
+                }
+                fields.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    if let Some(settle) = settle {
+        fields.insert("settle".into(), settle);
     }
 }
 
