@@ -160,26 +160,28 @@ extension TabStripView {
         reportCornerLead()
         if !dragCompanions.isEmpty { return endMultiDrag(drag) }
         // The release settles into the slot on a 200 ms ease-out from where it is (Chrome): `relayout`'s tabMove.
-        let regrouped = drag.targetGroup != drag.originalGroup
-        // The model may have changed during the drag (tabs closed by the
-        // daemon); indexes captured at the start no longer hold.
-        guard displayed.contains(where: { $0.id == drag.id }) else {
+        // Compare the preview with the live order: another client can open,
+        // close or regroup tabs after mouse-down. Escape preserves that order.
+        guard let from = displayed.firstIndex(where: { $0.id == drag.id }) else {
             sync(fromModel: true)
             return
         }
-        if drag.currentIndex != drag.originalIndex || regrouped {
+        guard !drag.cancelled else { return relayout(animated: !reduceMotion) }
+        let to = min(max(drag.currentIndex, 0), displayed.count - 1)
+        let regrouped = drag.targetGroup != displayed[from].groupID
+        if from != to || regrouped {
             var ids = displayed.map(\.id)
-            ids.removeAll { $0 == drag.id }
-            ids.insert(drag.id, at: min(max(drag.currentIndex, 0), ids.count))
+            ids.remove(at: from)
+            ids.insert(drag.id, at: to)
             orderOverride = ids
             if regrouped { groups.membershipOverride.updateValue(drag.targetGroup, forKey: drag.id) }
             sync(fromModel: false)
             if !regrouped {
-                model.send(.reorder(drag.id, from: drag.originalIndex, to: drag.currentIndex))
+                model.send(.reorder(drag.id, from: from, to: to))
             } else if let group = drag.targetGroup {
-                model.send(.addToGroup(drag.id, group, index: drag.currentIndex))
+                model.send(.addToGroup(drag.id, group, index: to))
             } else {
-                model.send(.removeFromGroup(drag.id, index: drag.currentIndex))
+                model.send(.removeFromGroup(drag.id, index: to))
             }
         } else {
             relayout(animated: !reduceMotion)

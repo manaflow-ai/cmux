@@ -315,8 +315,6 @@ jobs:
         run: |
           case "$GITHUB_JOB:$GITHUB_REF" in
             runner-preflight:*) [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] || exit 0 ;;
-            pick-nightly-build-runner:refs/heads/nightly-next|pick-nightly-build-runner:refs/heads/rc/*) cd .publish-tooling ;;
-            pick-nightly-build-runner:*) exit 0 ;; # no checkout on this ref
           esac
           bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
       - name: Every routing label has an online runner
@@ -481,7 +479,6 @@ jobs:
           sparse-checkout: |
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
-            /scripts/ci/result_key.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
@@ -1229,7 +1226,14 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci
-      - *ci-infra-scripts-local
+      - name: Use local cmux-infra scripts/ci (zero network)
+        if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
+        timeout-minutes: 2
+        working-directory: .publish-tooling
+        shell: bash
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
       - name: Mint the owned-pool routing token
         id: route-token
         if: &shared-if-6 github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))

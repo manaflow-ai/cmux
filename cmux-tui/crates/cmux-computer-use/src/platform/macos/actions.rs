@@ -1180,7 +1180,7 @@ fn select_check(row: &Ax) -> Option<readback::Check> {
 /// `confirmed` when the row reads back as the only selected one (and again
 /// after the settle, through `check`, built before the selection).
 fn select_outcome(d: &MacDesktop, row: &Ax, check: Option<readback::Check>) -> ActionOutcome {
-    let mut out = if row.bool("AXSelected") == Some(true) && only_selected(row) {
+    let mut out = if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
         ActionOutcome::confirmed("ax_select")
     } else {
         ActionOutcome::delivered("ax_select")
@@ -3806,12 +3806,10 @@ fn shortcut_match_of(d: &MacDesktop, node: &Ax) -> (roles::ShortcutMatch, bool) 
     (roles::ShortcutMatch { title, enabled, blocked, checked, unknown, unplaced }, read_all)
 }
 
-/// Whether `row` is its table's only selected row (true when the table does
-/// not say).
+/// Whether the row and its table both report exclusive selection.
 pub(super) fn only_selected(row: &Ax) -> bool {
-    let Some(table) = row.element("AXParent") else { return true };
-    let selected = table.elements("AXSelectedRows");
-    selected.is_empty() || (selected.len() == 1 && selected[0].same(row))
+    let Some(table) = row.try_element("AXParent").ok().flatten() else { return false };
+    readback::only_selected(row, &table) == Some(true)
 }
 
 /// Selects `row` alone, as a plain click does: the table's AXSelectedRows set

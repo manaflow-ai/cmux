@@ -365,6 +365,17 @@ class SidList {
     this.changed = false;
   }
 
+  /// Compute each row's order once for this projection, retaining the original row objects.
+  private projectRows(keys: Iterable<string>): readonly SessionListRow[] {
+    const entries: { row: SessionListRow; order: ReturnType<typeof sessionListOrder> }[] = [];
+    for (const key of keys) {
+      const row = this.rows.get(key);
+      if (row) entries.push({ row, order: sessionListOrder(row) });
+    }
+    entries.sort((a, b) => compareOrder(a.order, b.order));
+    return Object.freeze(entries.map(({ row }) => row));
+  }
+
   private build(): SessionListSnapshot {
     const slots = this.dirtyAll ? new Map<string, readonly SessionListRow[]>() : new Map(this.snapshot.slots);
     const slotComplete = this.dirtyAll ? new Map<string, boolean>() : new Map(this.snapshot.slotComplete);
@@ -376,13 +387,7 @@ class SidList {
         slotComplete.delete(name);
         continue;
       }
-      const values = [...keys.keys()]
-        .flatMap((key) => {
-          const row = this.rows.get(key);
-          return row ? [row] : [];
-        })
-        .sort((a, b) => compareOrder(sessionListOrder(a), sessionListOrder(b)));
-      slots.set(name, Object.freeze(values) as readonly SessionListRow[]);
+      slots.set(name, this.projectRows(keys.keys()));
       slotComplete.set(name, this.slotComplete.get(name) ?? false);
     }
     const questions = this.dirtyAll ? new Map<string, SessionListQuestion>() : new Map(this.snapshot.questions);
@@ -395,14 +400,7 @@ class SidList {
       }
       questions.set(id, {
         ...question,
-        rows: Object.freeze(
-          [...(this.questionRows.get(id) ?? [])]
-            .flatMap((key) => {
-              const row = this.rows.get(key);
-              return row ? [row] : [];
-            })
-            .sort((a, b) => compareOrder(sessionListOrder(a), sessionListOrder(b))),
-        ),
+        rows: this.projectRows(this.questionRows.get(id) ?? []),
       });
     }
     this.dirtyAll = false;
