@@ -35,7 +35,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(io: S, send: Vec<u8>) -> Ve
 }
 
 /// A pipe host on a socket in a fresh directory.
-fn host(idle: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<()>) {
+fn host(idle: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<Option<PathBuf>>) {
     let dir = tempfile::tempdir().unwrap();
     let socket = socket_path(dir.path());
     let listener = bind(&socket).unwrap().expect("a fresh socket was taken");
@@ -136,6 +136,114 @@ async fn the_host_refuses_a_stream_without_a_header() {
     let read = tokio::time::timeout(BOUND, conn.read_to_end(&mut got)).await.unwrap();
     assert!(read.is_err() || got.is_empty(), "the host answered a stream with no header");
     serving.abort();
+}
+
+/// Echo one message through a held pipe's app end.
+async fn ping(app: &mut DuplexStream, msg: &[u8]) {
+    app.write_all(msg).await.unwrap();
+    let mut got = vec![0u8; msg.len()];
+    tokio::time::timeout(BOUND, app.read_exact(&mut got)).await.expect("no echo in time").unwrap();
+    assert_eq!(got, msg, "the echo lost or changed bytes");
+}
+
+/// A held pipe through `socket` to `target`, on daemons of its own.
+fn held_pipe(
+    socket: &Path,
+    target: std::net::SocketAddr,
+) -> (DuplexStream, Arc<Daemons>, JoinHandle<Held>) {
+    let daemons = Arc::new(Daemons {
+        socket: socket.to_owned(),
+        header: header("dialer", target),
+        hops: StdMutex::new(Vec::new()),
+    });
+    let (app, local) = tokio::io::duplex(8 * 1024);
+    let held = {
+        let daemons = daemons.clone();
+        tokio::spawn(async move { hold(local, || daemons.connect(), RESUME_GRACE).await })
+    };
+    (app, daemons, held)
+}
+
+/// 2026-12-14: an update replaced acpmux under a busy pipe host; the host kept the old
+/// build, kept the socket (so no host on the new build could start) and one of two streams
+/// through it ended. Now the dial after the update finds the binary replaced: the old host
+/// gives up the socket and drains, the next dial starts a host on the new build, a pipe the
+/// old host holds still resumes through the new one, and the old host ends once it is empty.
+#[tokio::test]
+async fn a_host_whose_binary_was_replaced_hands_over_and_drains() {
+    // sshd: echoes every connection.
+    let sshd = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = sshd.local_addr().unwrap();
+    let sshd_task = tokio::spawn(async move {
+        loop {
+            let (mut conn, _) = sshd.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut read, mut write) = conn.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("acpmux");
+    std::fs::write(&exe, b"build one").unwrap();
+    let socket = socket_path(dir.path());
+    let old = tokio::spawn(serve_watching(
+        bind(&socket).unwrap().expect("a fresh socket"),
+        Parking::new(RESUME_GRACE),
+        IDLE_EXIT,
+        Some(ExeWatch::new(exe.clone())),
+    ));
+
+    // Stream one, on the old build.
+    let (mut one, one_daemons, one_held) = held_pipe(&socket, target);
+    ping(&mut one, b"one before the update").await;
+
+    // The update: a new build renamed over the old one, as self-update installs it.
+    let staged = dir.path().join("acpmux.new");
+    std::fs::write(&staged, b"build two, a longer file").unwrap();
+    std::fs::rename(&staged, &exe).unwrap();
+
+    // Stream two: the first dial after the update.
+    let (mut two, _two_daemons, two_held) = held_pipe(&socket, target);
+    ping(&mut two, b"two after the update").await;
+
+    // The old build gave up the socket: the next dial starts a host on the new build.
+    let fresh = bind(&socket)
+        .unwrap()
+        .expect("the old build kept the socket after its binary was replaced");
+    let fresh_parking = Parking::new(RESUME_GRACE);
+    let fresh_host = tokio::spawn(serve_watching(
+        fresh,
+        fresh_parking.clone(),
+        IDLE_EXIT,
+        Some(ExeWatch::new(exe.clone())),
+    ));
+    let (mut three, _three_daemons, three_held) = held_pipe(&socket, target);
+    ping(&mut three, b"three on the new build").await;
+    assert_eq!(fresh_parking.len(), 1, "a new stream did not land on the new build's host");
+
+    // Stream one's daemon restarts: its resume reaches the new host, which hands it to the old.
+    one_daemons.restart();
+    ping(&mut one, b"one after its daemon restarted").await;
+    ping(&mut two, b"two still up").await;
+    assert_eq!(fresh_parking.len(), 1, "the new host took a pipe the old one holds");
+
+    // Both streams the old build held finish whole; then it ends.
+    for (name, mut app, held) in [("one", one, one_held), ("two", two, two_held)] {
+        app.shutdown().await.unwrap();
+        let mut rest = Vec::new();
+        tokio::time::timeout(BOUND, app.read_to_end(&mut rest)).await.unwrap().unwrap();
+        let held = tokio::time::timeout(BOUND, held).await.expect("a pipe hung").unwrap();
+        assert_eq!(held, Held::Finished, "stream {name} was cut");
+    }
+    let ended = tokio::time::timeout(BOUND, old).await.expect("the old build did not drain");
+    let ended = ended.unwrap().expect("the old host's socket path");
+    assert_ne!(ended, socket, "the old host ended on the live socket path");
+    assert!(socket.exists(), "the new build's socket went with the old host");
+    drop(three);
+    let _ = tokio::time::timeout(BOUND, three_held).await;
+    fresh_host.abort();
+    sshd_task.abort();
 }
 
 #[tokio::test]
