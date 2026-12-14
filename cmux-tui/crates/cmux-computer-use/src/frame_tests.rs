@@ -47,3 +47,110 @@ fn rejects_short_buffers() {
     f.rgba.truncate(10);
     assert!(process(f, &[], 100, None, false).is_err());
 }
+
+#[test]
+fn native_size_pixels_are_borrowed_after_redaction() {
+    let mut raw = frame(40, 30, 2.0);
+    let rect = Rect { x: 101.0, y: 51.0, width: 2.0, height: 2.0 };
+    assert_eq!(redact(&mut raw, &[rect]), 1);
+    let (w, h, pixels) = downscale_pixels(&raw, 40);
+    assert_eq!((w, h), (40, 30));
+    assert!(matches!(&pixels, Cow::Borrowed(_)));
+    assert_eq!(pixels.as_ptr(), raw.rgba.as_ptr());
+    assert_eq!(&pixels[(2 * 40 + 2) * 4..(2 * 40 + 3) * 4], &[24, 24, 28, 255]);
+
+    // The public owned-buffer API remains identical for recording callers.
+    assert_eq!(downscale(&raw, 40), (w, h, raw.rgba.clone()));
+    let (_, _, smaller) = downscale_pixels(&raw, 20);
+    assert!(matches!(smaller, Cow::Owned(_)));
+}
+
+#[test]
+fn native_size_encoded_png_preserves_pixels_and_geometry() {
+    let raw = frame(40, 30, 2.0);
+    let rects = [Rect { x: 99.5, y: 49.5, width: 3.0, height: 3.0 }];
+    let mut expected = raw.clone();
+    redact(&mut expected, &rects);
+    let encoded = process(raw, &rects, 40, None, false).unwrap();
+    assert_eq!(encoded.geometry.width, 40);
+    assert_eq!(encoded.geometry.height, 30);
+    assert_eq!(encoded.geometry.points_per_pixel, 0.5);
+    assert_eq!(encoded.digest, fnv(&expected.rgba));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.png_base64.unwrap())
+        .unwrap();
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut reader = decoder.read_info().unwrap();
+    let mut decoded = vec![0; expected.rgba.len()];
+    let info = reader.next_frame(&mut decoded).unwrap();
+    assert_eq!((info.width, info.height), (40, 30));
+    assert_eq!(&decoded[..info.buffer_size()], expected.rgba.as_slice());
+}
+
+#[test]
+#[ignore = "release-mode stage timing; run explicitly with --ignored --nocapture"]
+fn profile_frame_stages() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    // Synthetic desktop-like edges and gradients, no real screenshot data.
+    for (width, height) in [(1456, 910), (2912, 1820), (3840, 2160)] {
+        let mut source = frame(width, height, 2.0);
+        for (i, pixel) in source.rgba.chunks_exact_mut(4).enumerate() {
+            let x = i % width as usize;
+            let y = i / width as usize;
+            pixel.copy_from_slice(&[
+                ((x / 8 + y / 4) % 256) as u8,
+                ((x / 3 + y / 16) % 256) as u8,
+                if (x / 12 + y / 20) % 2 == 0 { 32 } else { 224 },
+                255,
+            ]);
+        }
+        let rects = [Rect {
+            x: 120.0,
+            y: 70.0,
+            width: f64::from(width) / 8.0,
+            height: f64::from(height) / 8.0,
+        }];
+        let mut timings = [[0.0_f64; 7]; 7];
+        for run in 0..7 {
+            let mut raw = source.clone();
+            let start = Instant::now();
+            let cloned = black_box(raw.rgba.clone());
+            timings[0][run] = start.elapsed().as_secs_f64() * 1000.0;
+            drop(cloned);
+
+            let start = Instant::now();
+            black_box(redact(&mut raw, &rects));
+            timings[1][run] = start.elapsed().as_secs_f64() * 1000.0;
+
+            let start = Instant::now();
+            let (w, h, pixels) = black_box(downscale_pixels(&raw, DEFAULT_MAX_EDGE));
+            timings[2][run] = start.elapsed().as_secs_f64() * 1000.0;
+
+            let start = Instant::now();
+            let digest = black_box(fnv(&pixels));
+            timings[3][run] = start.elapsed().as_secs_f64() * 1000.0;
+
+            let start = Instant::now();
+            let png = black_box(encode_png(w, h, &pixels).unwrap());
+            timings[4][run] = start.elapsed().as_secs_f64() * 1000.0;
+
+            let start = Instant::now();
+            let b64 = black_box(base64::engine::general_purpose::STANDARD.encode(&png));
+            timings[5][run] = start.elapsed().as_secs_f64() * 1000.0;
+            drop((pixels, png, b64, raw));
+
+            let input = source.clone();
+            let start = Instant::now();
+            let unchanged = black_box(process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap());
+            timings[6][run] = start.elapsed().as_secs_f64() * 1000.0;
+            assert!(unchanged.unchanged && unchanged.png_base64.is_none());
+        }
+        let names = ["clone", "redact", "resize", "hash", "png", "base64", "unchanged_pipeline"];
+        for (name, samples) in names.into_iter().zip(&mut timings) {
+            samples.sort_by(f64::total_cmp);
+            eprintln!("frame_stage {width}x{height} {name} median_ms={:.4} max_ms={:.4}", samples[3], samples[6]);
+        }
+    }
+}
