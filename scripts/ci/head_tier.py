@@ -241,7 +241,10 @@ LAND_BASE = "feat-cmux-next"
 ASK_ID = re.compile(r"\bask-[0-9a-f]{10}\b")
 # The pull_request actions whose head the ask rule hands off: the head at open or at ready, never a later push.
 ASK_ACTIONS = frozenset({"opened", "reopened", "ready_for_review"})
-# The small-fix rule: a pull request of at most this many changed lines is handed off to land from its first head.
+# The small-fix rule: a pull request of at most this many changed lines is handed off to land from its first head,
+# and at every later push (SMALL_FIX_ACTIONS). Leo, 2026-12-14, on cmux#82704: "shouldn't take THIS FUCKING LONG".
+# A fix pushed after open (a review fix, a rebase) fell back to the cheap tier and waited on the ready-to-land label.
+SMALL_FIX_ACTIONS = ASK_ACTIONS | {"synchronize"}
 SMALL_FIX_LINES = 300
 SMALL_FIX_VAR = "CI_SMALL_FIX_LINES"  # 0: the small-fix rule is off
 LAND_STATUS = "cmux/land-tier"  # the commit status the land rule's heads carry (pr-router.yml posts it)
@@ -591,7 +594,7 @@ def labels_of(event: dict) -> set[str]:
 
 
 def small_fix(event: dict, switch: str | None = None) -> bool:
-    """Small-fix rule: whether EVENT is the head at open or ready (ASK_ACTIONS) of a pull request whose payload counts
+    """Small-fix rule: whether EVENT is a head at open, ready or a push (SMALL_FIX_ACTIONS) of a pull request whose payload counts
     at most $CI_SMALL_FIX_LINES changed lines (additions plus deletions, SMALL_FIX_LINES by default; 0 turns it off),
     with at least one. Such a head is handed off to land from its first head, as the ask rule's is."""
     raw = (os.environ.get(SMALL_FIX_VAR, str(SMALL_FIX_LINES)) if switch is None else switch) or ""
@@ -599,7 +602,7 @@ def small_fix(event: dict, switch: str | None = None) -> bool:
         limit = int(raw.strip())
     except ValueError:
         limit = SMALL_FIX_LINES
-    if limit <= 0 or event.get("action") not in ASK_ACTIONS:
+    if limit <= 0 or event.get("action") not in SMALL_FIX_ACTIONS:
         return False
     pr = event.get("pull_request") or {}
     adds, dels = pr.get("additions"), pr.get("deletions")

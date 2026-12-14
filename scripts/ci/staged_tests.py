@@ -256,6 +256,7 @@ def replaced(root: Path, read, changed: list[str], matches: set[str]) -> list[tu
     excluded = {line for raw in private.read_text().splitlines()
                 if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
     out = []
+    copies = None
     for rel in sorted(set(changed)):
         if not (rel.startswith("tests/") or rel.startswith("scripts/ci/")) or rel in excluded or rel in matches:
             continue
@@ -263,8 +264,15 @@ def replaced(root: Path, read, changed: list[str], matches: set[str]) -> list[tu
         mine = read(rel)
         if mine is None or not src.is_file() or src.is_symlink() or src.read_bytes() == mine:
             continue
-        out.append((rel, ("restage" if staged_copies(root / STAGED).get(rel) else "stage")
-                     if rel.startswith("tests/") else "infra"))
+        if rel.startswith("tests/"):
+            # Only diagnostics need this inventory. Read it once per pass,
+            # and skip the scan entirely when there are no rejected tests.
+            if copies is None:
+                copies = staged_copies(root / STAGED)
+            reason = "restage" if copies.get(rel) else "stage"
+        else:
+            reason = "infra"
+        out.append((rel, reason))
     return out
 
 
