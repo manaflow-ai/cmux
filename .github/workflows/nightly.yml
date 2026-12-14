@@ -5478,18 +5478,16 @@ jobs:
       - *legacy-route-shared-3
       - *checkout-the-gh-token-wrapper
       - *claim-publication-mac
-      - *gh-app-token-read
-      - *gh-app-install-tooling
-      - *wait-through-github-api-rate-l
-      - *select-xcode
-      - *select-xcode-sdk
+      # Why: 2026-12-14-nightly-next-pkg-off-the-signer.md
       - name: Download published variant
         continue-on-error: true
         timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          SOURCE_RUN: *same-run-id-5
-        run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out nightly-pkg/input --connections 32
+        uses: *a-download
+        with:
+          name: cmux-nightly-variant-${{ matrix.variant }}
+          path: nightly-pkg/input
+          run-id: *same-run-id-5
+          github-token: ${{ github.token }}
       # Why: 2026-11-28-nightly-next-pkg-comments.md
       - name: Import signing cert for the .pkg
         env: *nightly-env-dup-1
@@ -6110,7 +6108,7 @@ jobs:
       - &x46-mint
         name: Mint dispatch token
         id: tree-dispatch-token
-        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
+        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
