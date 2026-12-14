@@ -5,6 +5,12 @@ import UIKit
 
 @MainActor
 struct ScrollMomentumTests {
+    @Test func activeMomentumForcesAnImmediateJump() {
+        #expect(!ScrollMomentum.allowsAnimatedJump(requested: true, wasMoving: true))
+        #expect(ScrollMomentum.allowsAnimatedJump(requested: true, wasMoving: false))
+        #expect(!ScrollMomentum.allowsAnimatedJump(requested: false, wasMoving: false))
+    }
+
     final class MovingScrollView: UIScrollView {
         var fakeDecelerating = false
         var fakeTracking = false

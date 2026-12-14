@@ -5,6 +5,13 @@ public import UIKit
 /// Every transcript surface uses the same stop so a jump cannot fight a flick.
 public struct ScrollMomentum {
     public init() {}
+
+    /// An active drag or deceleration must take the direct jump path. An
+    /// animated move can otherwise hand control back to the old fling.
+    public static func allowsAnimatedJump(requested: Bool, wasMoving: Bool) -> Bool {
+        requested && !wasMoving
+    }
+
     @MainActor @discardableResult
     public static func halt(_ scrollView: UIScrollView) -> Bool {
         var moving = false
