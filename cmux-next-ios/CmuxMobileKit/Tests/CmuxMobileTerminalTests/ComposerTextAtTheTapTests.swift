@@ -79,5 +79,31 @@ import Testing
         #expect(model.composerText == "look at this", "nothing was sent: the draft is the person's again")
         #expect(model.attachments.count == 1)
     }
+
+    @Test func aFailedUploadPutsTheTextBackAheadOfWhatWasTypedSince() async {
+        let gate = Gate()
+        let model = model(gate)
+        model.composerText = "look at this"
+        model.send()
+        await started(gate)
+        model.composerText = "x"
+        gate.fail()
+        await settle(model)
+        #expect(model.composerText == "look at thisx", "neither the draft nor the key typed since is lost")
+    }
+
+    @Test func theTextOnItsWayIsStillTheDraftOnDisk() async {
+        let gate = Gate()
+        let model = model(gate)
+        model.composerText = "look at this"
+        model.send()
+        await started(gate)
+        #expect(model.draftToKeep == "look at this", "an app closed under the upload keeps the text")
+        model.composerText = "x"
+        #expect(model.draftToKeep == "look at thisx")
+        gate.open()
+        await settle(model)
+        #expect(model.draftToKeep == "x")
+    }
 }
 #endif
