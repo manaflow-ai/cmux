@@ -741,7 +741,8 @@ async fn offer_to(
     let (ours, theirs) = tokio::io::duplex(MAX_OFFER_BYTES);
     let serving = tokio::spawn(carrier.clone().serve_offer(theirs));
     let (read, mut write) = tokio::io::split(ours);
-    write_offer(&mut write, &Offer { candidates: vec![toward], claim: None }).await.unwrap();
+    // A refusing answerer may close before this lands; its refusal is still read below.
+    let _ = write_offer(&mut write, &Offer { candidates: vec![toward], claim: None }).await;
     let mut read = tokio::io::BufReader::new(read);
     let answer = tokio::time::timeout(Duration::from_secs(5), read_offer(&mut read))
         .await
@@ -791,6 +792,71 @@ async fn live_punched_links_do_not_hold_the_answer_slots() {
     for (serving, _, _) in live {
         serving.abort();
     }
+}
+
+/// A carrier with no peers whose punch listener is up (or not, with `listen` false).
+fn answerer(listen: bool) -> (Arc<HubCarrier>, Option<tokio::net::TcpListener>) {
+    let carrier = HubCarrier::new(Arc::new(NoPeers), [7u8; 32], Default::default());
+    if !listen {
+        return (carrier, None);
+    }
+    let listener = punch_listener(0).unwrap();
+    carrier.set_punch_port(listener.local_addr().unwrap().port());
+    carrier.set_punch_addresses(vec!["127.0.0.1".parse().unwrap()]);
+    (carrier, Some(listener))
+}
+
+/// 2026-12-13: an answerer at its cap closed the offer stream with nothing written, and every
+/// dialer logged "offer: EOF while parsing a value at line 1 column 0", naming no cause. An offer
+/// is never answered empty: a refusal comes back as an error that says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_offer_at_the_cap_is_refused_with_why_never_empty() {
+    let (carrier, _listener) = answerer(true);
+    let held: Vec<_> =
+        (0..MAX_ANSWERS_AT_ONCE).map(|_| carrier.direct.punch.answer_slot().unwrap()).collect();
+    let dialer = punch_listener(0).unwrap();
+    let (serving, answer) = offer_to(&carrier, loopback(&dialer)).await;
+    let why = answer.expect_err("a capped answerer refuses");
+    assert!(why.starts_with(REFUSED) && why.contains("busy"), "{why}");
+    assert!(!why.contains("EOF"), "{why}");
+    tokio::time::timeout(Duration::from_secs(5), serving).await.unwrap().unwrap();
+    drop(held);
+    let (_, answer) = offer_to(&carrier, loopback(&dialer)).await;
+    assert!(answer.is_ok(), "a freed slot answers again: {answer:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_offer_to_a_machine_without_a_punch_port_is_refused_with_why() {
+    let (carrier, _) = answerer(false);
+    let dialer = punch_listener(0).unwrap();
+    let (_, answer) = offer_to(&carrier, loopback(&dialer)).await;
+    let why = answer.expect_err("no punch port refuses");
+    assert!(why.starts_with(REFUSED) && why.contains("no punch port"), "{why}");
+}
+
+#[tokio::test]
+async fn an_unreadable_offer_is_refused_and_a_closed_stream_reads_as_unanswered() {
+    let (carrier, _listener) = answerer(true);
+    let (ours, theirs) = tokio::io::duplex(MAX_OFFER_BYTES);
+    let serving = tokio::spawn(carrier.clone().serve_offer(theirs));
+    let (read, mut write) = tokio::io::split(ours);
+    write.write_all(b"not json\n").await.unwrap();
+    let mut read = tokio::io::BufReader::new(read);
+    let why = read_offer(&mut read).await.expect_err("garbage is refused");
+    assert!(why.starts_with(REFUSED) && why.contains("unreadable offer"), "{why}");
+    serving.await.unwrap();
+
+    let mut empty: &[u8] = b"";
+    let why = read_offer(&mut empty).await.expect_err("nothing is no answer");
+    assert!(why.contains("closed the offer stream unanswered"), "{why}");
+}
+
+/// A dialer from before refusals parses a refusal as a malformed offer (and pauses, as on EOF),
+/// never as an offer with no candidates (which would count a miss and grow its hold).
+#[test]
+fn a_refusal_is_no_offer_to_a_dialer_from_before_it() {
+    let line = serde_json::json!({ "error": "busy" }).to_string();
+    assert!(serde_json::from_str::<Offer>(&line).is_err());
 }
 
 /// A machine whose acpmux restarts on each self-update closes every punched circuit to it each

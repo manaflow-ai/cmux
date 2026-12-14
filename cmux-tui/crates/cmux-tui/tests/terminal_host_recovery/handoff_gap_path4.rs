@@ -372,7 +372,7 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let follower = {
         let (socket, watched, stop, seen) =
-            (harness.socket.clone(), watched.clone(), stop.clone(), seen.clone());
+            (harness.socket.clone(), watched, stop.clone(), seen.clone());
         std::thread::spawn(move || reader(socket, watched, stop, seen))
     };
     std::thread::sleep(Duration::from_millis(500));

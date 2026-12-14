@@ -235,7 +235,7 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
             if timeout_ms == 0 || timeout_ms > EXEC_TIMEOUT_MAX_MS {
                 return Err(UsageError::new("--timeout-ms is at most 300000 (five minutes)"));
             }
-            Verb::Exec { command: command_line(&words), timeout_ms }
+            Verb::Exec { command: command_line(words), timeout_ms }
         }
         _ => return Err(usage()),
     };
