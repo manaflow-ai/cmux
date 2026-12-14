@@ -16,6 +16,12 @@
 //! last try is [`FAILED_REPROBE_AGE`] old, not 15 min. Any answer, from a probe or a chat that
 //! started on it, ends the streak.
 //!
+//! A probe that fails for a sign-in or a missing provider key (`recovery::probe_needs_person`:
+//! Kiro's and Grok's "Authentication required", "Connect OpenRouter in Models") is no transient
+//! failure either: the agent answers every try the same way at once. It stands at once, so the
+//! picker offers Sign In instead of Checking…, and a picker read probes it again after
+//! [`FAILED_REPROBE_AGE`] without reading Checking meanwhile.
+//!
 //! A sign-in failure of a chat's start (`lifecycle_cold_start.rs`) is no probe: it is recorded at
 //! once, as before, so new chats stop routing to a signed-out harness. It is confirmed, not
 //! transient: a later probe that fails or times out leaves it standing (no checking), and only an
@@ -119,6 +125,11 @@ pub(crate) struct ProbeState {
     errors: HashMap<String, String>,
     /// Harnesses whose chat start was refused (sign-in, auth) since their last answer.
     confirmed: std::collections::HashSet<String>,
+    /// Harnesses whose latest probe failure needs the person (`recovery::probe_needs_person`: a
+    /// sign-in, a provider key): no retry and never Checking, like a confirmed refusal, but a
+    /// picker read still probes them again after [`FAILED_REPROBE_AGE`], so a sign-in in the
+    /// terminal shows within a minute.
+    needs_person: std::collections::HashSet<String>,
     /// Test only: runs inside `failed`, between its decision and its write, lock held.
     #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) hook: Option<TestHook>,
@@ -147,6 +158,13 @@ impl ProbeState {
             Stand,
         }
         let before = self.view(harness);
+        // Kiro, Grok and OpenRouter answer every probe this way until the person acts: retried,
+        // they read Checking with no Sign In (2026-12-13). Any other failure is transient again.
+        if crate::recovery::probe_needs_person(reason) {
+            self.needs_person.insert(harness.to_owned());
+        } else {
+            self.needs_person.remove(harness);
+        }
         let key = (harness.to_owned(), kind);
         let episode = self.episodes.get(&key).copied().unwrap_or_default();
         let running = episode.running;
@@ -193,7 +211,14 @@ impl ProbeState {
                 );
                 AfterFailure::Stands { changed: before != self.view(harness) }
             }
-            Next::Stand => AfterFailure::Stands { changed: before != self.view(harness) },
+            Next::Stand => {
+                // A retry still waiting from an earlier transient failure would only repeat it.
+                if let Some(episode) = self.episodes.get_mut(&key) {
+                    episode.pending = None;
+                    episode.fired = false;
+                }
+                AfterFailure::Stands { changed: before != self.view(harness) }
+            }
         }
     }
 
@@ -299,6 +324,7 @@ impl ProbeState {
             self.reset(harness, k);
         }
         self.confirmed.remove(harness);
+        self.needs_person.remove(harness);
         self.errors.remove(harness);
         before != self.view(harness)
     }
@@ -347,7 +373,8 @@ impl ProbeState {
     pub(crate) fn view(&self, harness: &str) -> (Option<String>, bool, bool) {
         let checking = self.checking(harness);
         let reason = if checking { None } else { self.errors.get(harness).cloned() };
-        (reason, self.confirmed.contains(harness), checking)
+        let settled = self.confirmed.contains(harness) || self.needs_person.contains(harness);
+        (reason, settled, checking)
     }
 
     /// The picker's reasons: the base's, but a harness whose retry is pending.
@@ -364,7 +391,9 @@ impl ProbeState {
     pub(crate) fn reprobe_soon(&self) -> HashMap<String, String> {
         self.errors
             .iter()
-            .filter(|(h, _)| self.transient(h) && !self.checking(h))
+            .filter(|(h, _)| {
+                (self.transient(h) || self.needs_person.contains(*h)) && !self.checking(h)
+            })
             .map(|(h, e)| (h.clone(), e.clone()))
             .collect()
     }
@@ -376,9 +405,10 @@ impl ProbeState {
 
     /// The one predicate every retry path asks (the 10 s/30 s retries, the 60 s re-probe on read,
     /// the checking state): whether `harness`'s failure may be transient. A confirmed chat-start
-    /// refusal (sign-in) is not: it keeps the base's handling until an answer.
+    /// refusal (sign-in) is not: it keeps the base's handling until an answer. Nor is a probe's
+    /// own sign-in or provider-key refusal (`needs_person`), which a picker read re-probes sooner.
     pub(crate) fn transient(&self, harness: &str) -> bool {
-        !self.confirmed.contains(harness)
+        !self.confirmed.contains(harness) && !self.needs_person.contains(harness)
     }
 
     /// A retry of some kind is pending or a probe runs, and the latest answer of any kind was a

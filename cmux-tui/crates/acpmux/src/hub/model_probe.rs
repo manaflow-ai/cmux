@@ -807,7 +807,8 @@ impl Hub {
                         // No list: its last probe failed or listed nothing (an `agy` older than
                         // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
                         // that probe ran is the one an update replaces.
-                        None => (Some(self.probed_binary(name)?), None),
+                        // The auth files it saw stand in too: a sign-in after it is seen at once.
+                        None => (self.probed_binary(name), self.probed_auth(name)),
                     };
                     if read_binary.is_none() && read_auth.is_none() {
                         return None;
@@ -854,6 +855,19 @@ impl Hub {
                         if let Some(current) = current_binary {
                             probed.insert(harness.clone(), current);
                         }
+                        changed.insert(harness.clone());
+                    }
+                }
+                // And a sign-in (its auth files changed), once per change.
+                if read_auth.is_some() && current_auth != read_auth {
+                    let mut probed =
+                        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner);
+                    if probed.get(&harness) == read_auth.as_ref() {
+                        if let Some(current) = current_auth {
+                            probed.insert(harness.clone(), current);
+                        } else {
+                            probed.remove(&harness);
+                        }
                         changed.insert(harness);
                     }
                 }
@@ -870,6 +884,14 @@ impl Hub {
             }
         }
         changed
+    }
+
+    /// The auth files the last probe of `name` saw (`probed_auths`).
+    fn probed_auth(
+        &self,
+        name: &str,
+    ) -> Option<crate::harness_health::agent_files::AuthFingerprint> {
+        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
     }
 
     /// The binary the last probe of `name` ran (`probed_binaries`).

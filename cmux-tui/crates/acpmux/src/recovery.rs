@@ -240,6 +240,24 @@ pub fn auth_kind(message: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a model probe's failure `message` is a refusal only the person can clear: the agent
+/// is signed out ("Authentication required", Kiro's "Not logged in … run `kiro-cli login`") or
+/// its provider has no key yet ("Connect OpenRouter in Models", `agent/command.rs`). Such an
+/// agent answers every probe the same way at once, so the probe retry (`hub/probe_retry.rs`)
+/// does not retry it as a transient failure (which read Checking with no Sign In); a provider
+/// that was unreachable is never this.
+pub fn probe_needs_person(message: &str) -> bool {
+    if crate::turn_errors::says_unreachable(message) {
+        return false;
+    }
+    let lower = message.to_ascii_lowercase();
+    auth_kind(message).is_some()
+        || lower.contains("authentication required")
+        || lower.contains("api key missing")
+        || lower.contains("api key is missing")
+        || (lower.starts_with("connect ") && lower.ends_with(" in models"))
+}
+
 /// Whether a sign-in failure's `message` is about an API key a provider issued, not the agent's
 /// own login: it names an API key ("This API key has expired", `api_key_expired`, "Invalid API
 /// key · Fix external API key") and does not send the person to a login ("Invalid API key ·

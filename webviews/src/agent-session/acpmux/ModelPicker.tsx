@@ -41,7 +41,12 @@ import { fastModeIsOn, nextFastModeValue } from "./fastModeState";
 import { useUpdateOffer } from "./harnessHealthNoticeModel";
 import { useHarnessUpdates } from "./harnessUpdateList";
 import { HarnessUpdatesSection, HarnessUpdateButton } from "./HarnessUpdates";
-import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./modelPickerLayout";
+import {
+  CHAT_COLUMN,
+  MODEL_PICKER_MIN_HEIGHT,
+  type ModelPickerProps,
+  CATALOG_REFRESH_BOUND_MS,
+} from "./modelPickerLayout";
 import { curatedSections, modelSections } from "./modelSections";
 import { FUZZY_TIER, ModelSearchIndex, type SearchOptions } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
@@ -1142,13 +1147,22 @@ export function ModelPicker(given: ModelPickerProps) {
   const refreshCatalog = useCallback(() => {
     if (!catalogRefresh || refreshStatus === "fetching") return;
     setLocalRefreshStatus("fetching");
+    // A refresh that never answers ends as failed, so the button can be pressed again.
+    let settled = false;
+    const settle = (status: "updated" | "error") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(bound);
+      setLocalRefreshStatus(status);
+    };
+    const bound = setTimeout(() => settle("error"), catalogRefresh.boundMs ?? CATALOG_REFRESH_BOUND_MS);
     try {
       Promise.resolve(catalogRefresh.refresh()).then(
-        () => setLocalRefreshStatus("updated"),
-        () => setLocalRefreshStatus("error"),
+        () => settle("updated"),
+        () => settle("error"),
       );
     } catch {
-      setLocalRefreshStatus("error");
+      settle("error");
     }
   }, [catalogRefresh, refreshStatus]);
   const refreshDate = catalogRefresh?.date;

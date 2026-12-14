@@ -119,7 +119,14 @@ export type CatalogRefreshState = {
   status?: "idle" | "fetching" | "updated" | "error";
   date?: string;
   refresh(): void | Promise<void>;
+  /** How long a Refresh models may run before the button reads failed and can be pressed again
+   *  (default `CATALOG_REFRESH_BOUND_MS`). */
+  boundMs?: number;
 };
+
+/** Refresh models re-probes every agent (each probe is bounded at 60 s by acpmux, after its
+ *  start waits): an answer later than this reads as failed, so Refresh is never stuck disabled. */
+export const CATALOG_REFRESH_BOUND_MS = 120_000;
 
 /// Fallback until the anchor measures its room; once measured, the picker uses all available height.
 const MODEL_PICKER_INITIAL_HEIGHT = 480;
