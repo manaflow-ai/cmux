@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-reel",
+  "step": "Mint a read token for clip discovery",
+  "plumbing": true,
+  "note": "a read-only App token for clip discovery; continue-on-error"
+}

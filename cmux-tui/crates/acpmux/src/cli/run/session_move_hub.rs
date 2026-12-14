@@ -34,10 +34,15 @@ pub(super) async fn holder(
     key: &str,
     here: &str,
     peers: &Value,
+    resolved: Option<&(String, Value)>,
 ) -> Result<Option<(String, String)>> {
     let Some((host, session)) = key.split_once('/') else { return Ok(None) };
     if session.is_empty() || names_here(host, here) || peer_ssh(peers, host).is_some() {
         return Ok(None);
+    }
+    // `--from MACHINE`'s machine, resolved once for the run (`session_move::run`).
+    if let Some((_, machine)) = resolved.filter(|(name, _)| name == host) {
+        return Ok(Some((machine_id(machine)?.to_owned(), session.to_owned())));
     }
     match resolve(src, host).await {
         Ok(machine) => Ok(Some((machine_id(&machine)?.to_owned(), session.to_owned()))),
@@ -795,7 +800,7 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
 #[path = "session_move_hub_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod keep_named_tests {
     use super::*;
 

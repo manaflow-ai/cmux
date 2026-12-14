@@ -122,7 +122,7 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "manager": self.manager,
             "path": self.path.display().to_string(),
@@ -133,7 +133,7 @@ impl Report {
         })
     }
 
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         let what = match self.manager {
             "launchd" => format!("the {LAUNCHD_LABEL} LaunchAgent"),
             "task" => format!("the {TASK_NAME} logon task"),
@@ -751,6 +751,34 @@ fn install_systemd(m: &dyn Machine) -> Result<Report> {
         }
         None => Err(anyhow!("systemd did not start {SYSTEMD_SERVICE} in time")),
     }
+}
+
+/// `daemon restart` on Linux, before it stops anything: a daemon that runs while no
+/// `acpmux.service` exists was started some other way (a detached start, a sync tool's or an
+/// update unit's restart), so it lives in its starter's cgroup and under that unit's memory limit,
+/// and every in-place restart keeps it there. When the unit is absent (no file, and the user
+/// manager says `not-found`), this home is the default one and a daemon answers, the restart
+/// installs the unit instead: the install hands the daemon over into it, keeping its agents.
+/// A masked unit is someone's decision to keep the daemon unsupervised there, so it is left as
+/// it is, as is a unit the manager knows from anywhere else. None when the restart goes on as
+/// before; Some with the install's result when the install was the restart.
+pub(crate) fn adopt_into_unit(m: &dyn Machine, default_home: bool) -> Option<Result<Report>> {
+    if !m.linux() || !default_home || unit_path(&m.home()).symlink_metadata().is_ok() {
+        return None;
+    }
+    let (_, out, err) =
+        m.run("systemctl", &["--user", "is-enabled", SYSTEMD_SERVICE], CALL_WAIT)?;
+    if !unit_absent(&out, &err) || !m.daemon_running() {
+        return None;
+    }
+    Some(install(m))
+}
+
+/// Whether `systemctl --user is-enabled` says the unit does not exist: `not-found` on current
+/// systemd, a "No such file" error on older ones. Masked, disabled or any other answer is a unit.
+fn unit_absent(out: &str, err: &str) -> bool {
+    let word = out.trim();
+    word == "not-found" || (word.is_empty() && err.contains("No such file"))
 }
 
 pub(crate) fn uninstall(m: &dyn Machine) -> Result<Report> {
