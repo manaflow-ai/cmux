@@ -202,14 +202,16 @@ struct DockSidebarConfigTests {
             applicationSupport: root.appending(path: "support", directoryHint: .isDirectory),
             caches: root.appending(path: "caches", directoryHint: .isDirectory)
         )
-        let sessions = paths.classicSessionsDirectory()
+        let sessions = paths.classicSessionsDirectory() // CMUX_NEXT_CLASSIC_IMPORT_DIR, when set, wins as in the seed
         try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let session = sessions.appending(path: "session-com.cmuxterm.app.json")
+        defer { try? FileManager.default.removeItem(at: session) }
         try Data("""
         {"version":1,"windows":[{"windowId":"w1","dock":{
           "layout":{"type":"pane","pane":{"panelIds":["p1"]}},
           "panels":[{"id":"p1","type":"browser","title":"Example Domain","browser":{"urlString":"https://example.org/"}}]
         }}]}
-        """.utf8).write(to: sessions.appending(path: "session-com.cmuxterm.app.json"))
+        """.utf8).write(to: session)
         let work = BackgroundWork()
         try #require(await ClassicDockSnapshot.hasSavedSession(in: sessions, work: work), "the classic session is not where the seed looks")
 
