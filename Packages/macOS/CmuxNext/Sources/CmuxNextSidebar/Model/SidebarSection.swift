@@ -250,8 +250,16 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
         for section in sections {
             for node in section.nodes {
                 switch node {
-                case let .workspace(ws): if among.contains(ws.id.rawValue) { listed.insert(ws.id.rawValue) }
-                case let .group(group): for ws in group.workspaces where among.contains(ws.id.rawValue) { listed.insert(ws.id.rawValue) }
+                case let .workspace(ws):
+                    if among.contains(ws.id.rawValue) {
+                        listed.insert(ws.id.rawValue)
+                        if listed.count == among.count { return listed }
+                    }
+                case let .group(group):
+                    for ws in group.workspaces where among.contains(ws.id.rawValue) {
+                        listed.insert(ws.id.rawValue)
+                        if listed.count == among.count { return listed }
+                    }
                 case .item: break
                 }
             }
