@@ -1253,6 +1253,7 @@ impl Engine {
                 width: window.frame.width as u32,
                 height: window.frame.height as u32,
                 points_per_pixel: 1.0,
+                points_per_pixel_y: 1.0,
                 origin: Point { x: window.frame.x, y: window.frame.y },
             })
     }
@@ -1276,7 +1277,8 @@ impl Engine {
                 ),
             ));
         };
-        let (w, h) = (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel);
+        let (w, h) =
+            (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel_y);
         if (w - window.frame.width).abs() > 2.0 || (h - window.frame.height).abs() > 2.0 {
             return Err(ToolOutput::error(
                 "window_resized",

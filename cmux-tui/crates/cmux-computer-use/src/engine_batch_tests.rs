@@ -590,6 +590,15 @@ fn a_malformed_step_runs_nothing() {
             json!({"action": "wait_for", "target": {"role": "x"}, "require": "confirmed"}),
             "require is for acting steps",
         ),
+        (
+            json!({"action": "wait", "target": {"role": "sheet"}}),
+            "use wait_for",
+        ),
+        (json!({"action": "wait", "until": "disappears"}), "use wait_for"),
+        (json!({"action": "wait", "timeout_ms": 50}), "use wait_for"),
+        (json!({"action": "wait", "value_equals": "Ready"}), "use wait_for"),
+        (json!({"action": "wait", "element_id": "o"}), "use wait_for"),
+        (json!({"action": "wait", "ms": 5, "duration": 1}), "not both"),
         (json!({"action": "launch_app", "app_id": "x"}), "cannot run in a batch"),
     ] {
         let out = batch(&e, json!([{"action": "press_key", "keys": "Return"}, bad]));
@@ -603,6 +612,23 @@ fn a_malformed_step_runs_nothing() {
             "{bad}: {message}"
         );
     }
+    assert!(d.events().is_empty());
+}
+
+#[test]
+fn a_plain_wait_accepts_milliseconds_or_seconds() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    let out = batch(
+        &e,
+        json!([
+            {"action": "wait", "ms": 25},
+            {"action": "wait", "duration": 0.05}
+        ]),
+    );
+    assert_eq!(out.body["completed"], 2, "{}", out.body);
+    assert_eq!(step(&out, 0)["waited_ms"], 25);
+    assert_eq!(step(&out, 1)["waited_ms"], 50);
     assert!(d.events().is_empty());
 }
 

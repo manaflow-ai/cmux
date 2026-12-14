@@ -24,6 +24,8 @@ link is cmux-rd-link over UDP between the namespaces. Only the capture differs: 
 `cmux-rd testapp` drawing the marker, not ScreenCaptureKit.
 
 Each attempt is one fresh session (new keys, new link). Per attempt it records:
+  benchmark_profile  workload, display size, effective sample budget, topology, trigger and timeout
+                     (use distinct build labels when custom host arguments differ)
   connect_ms      answer handed to the viewer -> host prints {"connected":true}
   first_frame_ms  the viewer's own clock: answer read -> first decoded marker
   g2g_ms          key press -> decoded marker, p50/p95 (input to photon)
@@ -390,6 +392,13 @@ def stage_table(rows):
     return "\n".join(lines)
 
 
+def benchmark_profile(args, budget, row):
+    """Record the effective workload and sampling configuration for comparisons."""
+    return {"workload": args.workload, "size": args.size, "sample_budget": budget,
+            "one_ns": args.one_ns, "trigger_s": (args.blip_at or 0) if row is not None else None,
+            "timeout_s": args.timeout}
+
+
 def attempt(args, n, drop_s=None):
     """One fresh session. DROP_S is the row: None (baseline), a full-drop duration, or SWITCH."""
     switch = drop_s == SWITCH
@@ -401,6 +410,7 @@ def attempt(args, n, drop_s=None):
         rec["drop_s"] = drop_s
     session = "netem-" + os.urandom(8).hex()
     budget = sample_budget(args.samples, SWITCH_WINDOW_S if switch else drop_s, args.blip_at or 0)
+    rec["benchmark_profile"] = benchmark_profile(args, budget, SWITCH if switch else drop_s)
     bench_args = [args.bin, "bench", "--link", "1", "--samples", str(budget),
                   "--input", "key"]
     viewer = subprocess.Popen(["ip", "netns", "exec", HOST_NS if args.one_ns else VIEW_NS, *bench_args], stdin=subprocess.PIPE,

@@ -16,6 +16,8 @@ import math
 import re
 import struct
 
+from .routing_metrics import route_summary
+
 ACTING = {"click", "type_text", "press_key", "hotkey", "scroll", "drag", "set_value",
           "perform_action", "invoke_menu", "move_cursor", "move_pointer", "launch_app", "set_window_frame",
           "dismiss_alert", "batch"}
@@ -127,6 +129,7 @@ def trial_summary(calls: list[dict], turn_usage: list[dict]) -> dict:
     names = [base_name(c.get("name", "")) for c in calls]
     relooks = sum(1 for a, b in zip(names, names[1:]) if a in ACTING and b in looks)
     return {
+        **route_summary(calls),
         "tool_time_s": round(sum(lat), 2), "think_time_s": round(sum(think), 2),
         "images": len(imgs), "image_b64_bytes": sum(i["b64_bytes"] for i in imgs),
         "image_est_tokens": img_tokens,
