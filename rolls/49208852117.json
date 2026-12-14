@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49208852117",
+  "recorded_at": "2026-12-14T04:12:57Z",
+  "reason": "cmux-tui 999f832540ef changes the image's cmux-tui (pinned bc9af5c3204c)",
+  "dry_run": false,
+  "cmux_tui": "999f832540ef2581f7a3e0bfd4dc24667141a1f7",
+  "fixes": [
+    {
+      "sha": "424db09860b576253a497f205bacf34c9e59b931",
+      "mergedAt": "2026-12-14T03:26:52Z",
+      "subject": "cmux-tui: a shell's server ensure/daemon restart starts the app's session in the app's state dir (#82775)"
+    },
+    {
+      "sha": "25e4eae45aef9967ec42409c01e1b17253ea1149",
+      "mergedAt": "2026-12-13T19:25:34-08:00",
+      "subject": "fix(acpmux): spare Antigravity on main-only stop and give fallback session/cancel full grace (#82792)"
+    },
+    {
+      "sha": "4ed822a489cb24055d94177dd31d9bfae1390996",
+      "mergedAt": "2026-12-14T03:13:57Z",
+      "subject": "acpmux: a sign-in in another team never joins or moves a machine pinned to its team (#78542)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T04:12:57Z",
+    "snapshot_id": "sh-d432e63a793e4b3f98ab8fbcdd642f8f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49208852117): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bf1d237ee2663abc105d1d46369bf6a21f3277a5",
+    "image": "cloud-native-auto-999f8325-49208852117-1",
+    "revision": "ci-49208852117-1",
+    "at": "2026-12-14T04:12:57Z"
+  },
+  "rolled_back": false
+}
