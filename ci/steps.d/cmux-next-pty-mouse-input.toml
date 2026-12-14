@@ -1,0 +1,34 @@
+[step.cmux-next-pty-mouse-input]
+job = "linux"
+tier = "push"
+land_gate = true
+timeout = 300
+title = "PTY mouse input classification tests"
+about = "verify lossy mouse report classification without compiling the daemon"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/crates/cmux-pty/*",
+  "cmux-tui/crates/cmux-pty/src/*",
+  "cmux-tui/crates/cmux-tui-core/src/pty_input_room.rs",
+  "cmux-tui/crates/cmux-tui-core/src/pty_input_room_tests.rs",
+  "cmux-tui/rust-toolchain.toml",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+# On an older base, the implementation and both classifier tests still live in core.
+if [ ! -e crates/cmux-pty/src/mouse_input.rs ] && [ ! -e crates/cmux-pty/src/mouse_input_tests.rs ]; then
+  grep -Fq 'fn is_lossy_mouse_input(' crates/cmux-tui-core/src/pty_input_room.rs
+  grep -Fq 'fn wheel_and_motion_reports_are_lossy_in_every_encoding(' crates/cmux-tui-core/src/pty_input_room_tests.rs
+  grep -Fq 'fn clicks_keys_text_and_mixed_input_are_never_lossy(' crates/cmux-tui-core/src/pty_input_room_tests.rs
+  echo "Mouse input classifier is still in core on this base"
+  exit 0
+fi
+test -f crates/cmux-pty/src/mouse_input.rs
+test -f crates/cmux-pty/src/mouse_input_tests.rs
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+cargo test --locked -p cmux-pty --lib mouse_input::tests:: 2>&1 | tee "$log"
+grep -F 'test mouse_input::tests::wheel_and_motion_reports_are_lossy_in_every_encoding ... ok' "$log"
+grep -F 'test mouse_input::tests::clicks_keys_text_and_mixed_input_are_never_lossy ... ok' "$log"
+'''

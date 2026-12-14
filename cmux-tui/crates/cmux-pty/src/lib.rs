@@ -40,6 +40,8 @@ mod env_tests;
 mod input_queue;
 #[cfg(unix)]
 mod macos;
+mod mouse_input;
+pub use mouse_input::is_lossy_mouse_input;
 #[cfg(unix)]
 mod open_files;
 #[cfg(unix)]
