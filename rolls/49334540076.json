@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49334540076",
+  "recorded_at": "2026-12-14T16:42:59Z",
+  "reason": "cmux-tui 801043e1f0fc changes the image's cmux-tui (pinned 50fb9ad3fa16)",
+  "dry_run": false,
+  "cmux_tui": "801043e1f0fc6a0b248e8229d9f42eaf188985f5",
+  "fixes": [
+    {
+      "sha": "801043e1f0fc6a0b248e8229d9f42eaf188985f5",
+      "mergedAt": "2026-12-14T15:46:52Z",
+      "subject": "Keep network benchmark workload and configuration cohorts separate (#83445)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T16:42:59Z",
+    "snapshot_id": "sh-738b8937ed0249949490bec4773a0134",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49334540076): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8e4f7cea6cb2ce39f8f0b04c6d716bc5310801fe",
+    "image": "cloud-native-auto-801043e1-49334540076-1",
+    "revision": "ci-49334540076-1",
+    "at": "2026-12-14T16:42:59Z"
+  },
+  "rolled_back": false
+}
