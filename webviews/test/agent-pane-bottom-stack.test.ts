@@ -59,7 +59,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
           toolCallId: id,
           status: "completed",
           content: [
-            { type: "content", content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` } },
+            {
+              type: "content",
+              content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` },
+            },
           ],
           rawOutput: { exit_code: 0 },
         }),
@@ -75,7 +78,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     [
       "in",
       "agent_message_chunk",
-      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Three PRs open." } }),
+      update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Three PRs open." },
+      }),
     ],
     [
       "in",
@@ -135,7 +141,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
   function answer(method: string): unknown {
     switch (method) {
       case "initialize":
-        return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
+        return {
+          protocolVersion: 1,
+          _meta: { acpmux: { origin: "local", extensions: [], operations: [] } },
+        };
       case "_acpmux/watch":
         return { sessions: [session] };
       case "_acpmux/attach":
@@ -218,17 +227,13 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
           main: box("main", ".acpmux-main")!,
           transcript: box("transcript", ".acpmux-main .acpmux-scroll")!,
           stack: box("stack", MAIN_DOCK)!,
+          queueInTranscript: !!document.querySelector(".acpmux-scroll .acpmux-transcript-queue"),
+          queueInDock: !!document.querySelector(`${MAIN_DOCK} .acpmux-queued`),
           parts: [
             box("ask", ".acpmux-asks-stack"),
-            box("queue", ".acpmux-composer-queue"),
-            box("fold", ".acpmux-queue-foldbar"),
             box("strip", ".acpmux-composer-strip"),
             box("card", ".acpmux-composer-box"),
           ].filter((part) => part !== undefined),
-          queueScrolls: (() => {
-            const queue = document.querySelector<HTMLElement>(".acpmux-composer-queue");
-            return queue ? queue.scrollHeight > queue.clientHeight + 1 : false;
-          })(),
         };
       },
       { MAIN_DOCK },
@@ -237,15 +242,16 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
   /// Every part drawn, inside the chat column, in the stack over the transcript's foot, and over no other part.
   function expectStacked({ main, stack, parts }: { main: Box; stack: Box; parts: Box[] }) {
     // The stack ends at the pane's bottom.
-    expect({ stackToBottom: Math.abs(main.bottom - stack.bottom) <= 0.5 }).toEqual({ stackToBottom: true });
+    expect({ stackToBottom: Math.abs(main.bottom - stack.bottom) <= 0.5 }).toEqual({
+      stackToBottom: true,
+    });
     // The chat has started: no location strip, and nothing left where it stood.
-    // Six queued prompts fold: the fold's bar closes the queue, right on the card.
-    expect(parts.map((part) => part.name)).toEqual(["ask", "queue", "fold", "card"]);
-    const [queue, fold, card] = parts.slice(-3) as [Box, Box, Box];
-    expect({ queueToFold: Math.abs(fold.top - queue.bottom) <= 0.5 }).toEqual({ queueToFold: true });
-    expect({ foldToCard: Math.abs(card.top - fold.bottom) <= 0.5 }).toEqual({ foldToCard: true });
+    expect(parts.map((part) => part.name)).toEqual(["ask", "card"]);
     for (const part of parts) {
-      expect({ part: part.name, clipped: part.top < main.top - 0.5 || part.bottom > main.bottom + 0.5 }).toEqual({
+      expect({
+        part: part.name,
+        clipped: part.top < main.top - 0.5 || part.bottom > main.bottom + 0.5,
+      }).toEqual({
         part: part.name,
         clipped: false,
       });
@@ -255,7 +261,10 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
       });
     }
     for (const [upper, lower] of parts.slice(0, -1).map((part, index) => [part, parts[index + 1]!] as const))
-      expect({ pair: `${upper.name}/${lower.name}`, overlap: upper.bottom > lower.top + 0.5 }).toEqual({
+      expect({
+        pair: `${upper.name}/${lower.name}`,
+        overlap: upper.bottom > lower.top + 0.5,
+      }).toEqual({
         pair: `${upper.name}/${lower.name}`,
         overlap: false,
       });
@@ -267,21 +276,21 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     await drawn(page).waitFor();
     // The permission comes after the history: the question's part of the stack is drawn too.
     await page.locator(".acpmux-asks-stack").waitFor();
-    // Six queued prompts fold behind "4 more queued"; open it so the whole queue draws.
-    await page.locator(".acpmux-queue-fold").click();
     await page.locator(".acpmux-queued", { hasText: "sixth" }).waitFor();
     return page;
   }
 
-  test("the question, the queue and the card stack without overlapping or a gap where the strip was", async () => {
+  test("the question and card stack without overlapping while queued prompts stay in the transcript", async () => {
     const page = await open(760);
     const drawn = await layout(page);
 
     expectStacked(drawn);
+    expect(drawn.queueInTranscript).toBe(true);
+    expect(drawn.queueInDock).toBe(false);
     await page.close();
   });
 
-  test("in a short pane the transcript keeps room and the queue scrolls inside its height", async () => {
+  test("in a short pane the transcript and its pending prompts keep room", async () => {
     const page = await open(480);
     const drawn = await layout(page);
     expectStacked(drawn);
@@ -289,7 +298,8 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     // under the card takes from it (bottomStack.css), never under 64.
     const split = await page.locator(".acpmux-composer-foot").count();
     expect(drawn.stack.top - drawn.transcript.top).toBeGreaterThanOrEqual(split ? 64 : 96);
-    expect(drawn.queueScrolls).toBe(true);
+    expect(drawn.queueInTranscript).toBe(true);
+    expect(drawn.queueInDock).toBe(false);
     await page.close();
   });
   // Leo 2026-10-22: "how did the bottom overflow!? maybe not overflow... the access to the composer

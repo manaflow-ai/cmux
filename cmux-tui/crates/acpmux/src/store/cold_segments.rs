@@ -49,6 +49,36 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+/// How long a segment whose archive failed is left out of later passes: one bad segment (a
+/// line no archive takes, a file no longer owner-only) holds back none of the newer ones, and is
+/// not read again on every pass.
+const SKIP_FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// The segments whose archive failed, by chat folder, and when ([`SKIP_FAILED_FOR`]).
+static FAILED: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<PathBuf, HashMap<u32, std::time::Instant>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The segments of `session` a pass leaves out now; forgets the ones past their wait.
+fn failed_lately(session: &Path) -> std::collections::HashSet<u32> {
+    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    failed.retain(|_, segments| {
+        segments.retain(|_, at| at.elapsed() < SKIP_FAILED_FOR);
+        !segments.is_empty()
+    });
+    failed.get(session).map(|s| s.keys().copied().collect()).unwrap_or_default()
+}
+
+/// An archive failure that is not its segment's own (a full disk, a failed sync): every other
+/// segment would fail the same way, so the pass stops and the next one tries them all again.
+fn fails_every_segment(e: &anyhow::Error) -> bool {
+    e.is::<SyncFailed>()
+        || e.chain().any(|c| {
+            c.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull)
+        })
+}
+
 /// The folder beside `events/` that holds the archives.
 pub(crate) const COLD_DIR: &str = "cold-segments";
 /// An index's name after its segment's index (`NNNNNN.cold.idx`, in `events/`).
@@ -194,17 +224,18 @@ pub(crate) fn read_index(session: &Path, index: u32) -> Result<Index> {
 }
 
 mod segment_file;
-use segment_file::decode_chunk;
+use segment_file::{ChunkDecoder, ChunkEncoder};
 pub(crate) use segment_file::{SegmentFile, open_segment};
 
 /// Whether the archive at `zst` decodes to `index`'s bytes (its SHA-256 and length).
 fn archive_holds(zst: &Path, index: &Index) -> Result<()> {
     let mut file = crate::config::private_state_file(zst)?;
+    let (mut decoder, mut bytes) = (ChunkDecoder::new(&file)?, Vec::with_capacity(CHUNK_RAW));
     let mut hash = Sha256::new();
     let mut raw = 0u64;
     for (i, chunk) in index.chunks.iter().enumerate() {
         anyhow::ensure!(chunk[0] == raw, "chunk {i} starts at {} where {raw} was due", chunk[0]);
-        let bytes = decode_chunk(&mut file, chunk).with_context(|| format!("chunk {i}"))?;
+        decoder.decode_into(&mut file, chunk, &mut bytes).with_context(|| format!("chunk {i}"))?;
         raw += bytes.len() as u64;
         hash.update(&bytes);
     }
@@ -468,6 +499,7 @@ fn write_archive(
         };
         let mut hash = Sha256::new();
         let (mut chunks, mut raw_off, mut comp_off) = (Vec::new(), 0u64, 0u64);
+        let mut encoder = ChunkEncoder::new(level)?;
         let mut chunk = Vec::with_capacity(CHUNK_RAW + 64 * 1024);
         let mut line = Vec::new();
         let mut first: Option<u64> = None;
@@ -476,11 +508,8 @@ fn write_archive(
                 if chunk.is_empty() {
                     return Ok(());
                 }
-                let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), level)?;
-                encoder.include_checksum(true)?;
-                encoder.write_all(chunk)?;
-                let comp = encoder.finish()?;
-                out.write_all(&comp)?;
+                let comp = encoder.encode(chunk)?;
+                out.write_all(comp)?;
                 chunks.push([
                     raw_off,
                     chunk.len() as u64,
@@ -600,6 +629,8 @@ fn write_warm(session: &Path, index: u32, tag: &str) -> Result<(PathBuf, Index)>
             #[cfg(test)]
             left: DISK_FULL_AFTER.with(std::cell::Cell::get),
         };
+        let (mut decoder, mut bytes) =
+            (ChunkDecoder::new(&archive)?, Vec::with_capacity(CHUNK_RAW));
         let mut hash = Sha256::new();
         let mut raw = 0u64;
         for (i, chunk) in doc.chunks.iter().enumerate() {
@@ -608,7 +639,7 @@ fn write_warm(session: &Path, index: u32, tag: &str) -> Result<(PathBuf, Index)>
                 "chunk {i} starts at {} where {raw} was due",
                 chunk[0]
             );
-            let bytes = decode_chunk(&mut archive, chunk).with_context(|| {
+            decoder.decode_into(&mut archive, chunk, &mut bytes).with_context(|| {
                 format!("cold segment {} is damaged at chunk {i}", zst.display())
             })?;
             hash.update(&bytes);
@@ -664,14 +695,20 @@ impl LocalStore {
             return Ok(None);
         }
         let newest = segments.last().map_or(0, |(i, _)| *i);
+        let session = self.dir(id);
+        let failed = failed_lately(&session);
         let todo = segments
             .into_iter()
-            .filter(|(i, path)| (*i > 0 || history_goes_cold()) && *i < newest && !is_cold(path))
+            .filter(|(i, path)| {
+                (*i > 0 || history_goes_cold())
+                    && *i < newest
+                    && !is_cold(path)
+                    && !failed.contains(i)
+            })
             .collect::<Vec<_>>();
         if todo.is_empty() {
             return Ok(None);
         }
-        let session = self.dir(id);
         crate::config::private_state_dir(&session.join(COLD_DIR))?;
         let mut staged = StagedColdSegments {
             session: session.clone(),
@@ -680,38 +717,48 @@ impl LocalStore {
             lsn: None,
             crashed: false,
         };
-        // A segment whose archive does not read back stays plain and the next one is tried, so
-        // one segment never holds back every newer one (the budget pass moves oldest first). Any
-        // other error (a full disk, a failed sync) stops the move, as before.
-        let mut refused = None;
+        let mut skipped = None;
         let mut todo = todo.into_iter();
         for (index, src) in todo.by_ref() {
-            if staged.segments.len() == max {
-                staged.more = true;
-                break;
-            }
             let dst = zst_path(&session, index);
-            let (tmp, doc, len, file) = match write_archive(&src, &dst, level, &self.cold_tag) {
-                Ok(written) => written,
-                Err(e) if e.downcast_ref::<ReadBack>().is_some() && !e.is::<Crash>() => {
-                    tracing::warn!(session = %id, index, "a cold segment does not read back ({e:#}): it stays plain, the next one goes");
-                    refused.get_or_insert(e);
-                    continue;
+            match write_archive(&src, &dst, level, &self.cold_tag) {
+                Ok((tmp, doc, len, file)) => {
+                    staged.segments.push(StagedSegment {
+                        index,
+                        src,
+                        len,
+                        file,
+                        doc,
+                        tmp: Some(tmp),
+                    });
+                    if staged.segments.len() >= max {
+                        break;
+                    }
                 }
-                Err(e) => {
+                Err(e) if e.is::<Crash>() || fails_every_segment(&e) => {
                     staged.crashed = e.is::<Crash>();
                     return Err(e);
                 }
-            };
-            staged.segments.push(StagedSegment { index, src, len, file, doc, tmp: Some(tmp) });
+                // This segment's own failure: it stays hot, as it is, and the newer ones go on.
+                Err(e) => {
+                    tracing::warn!(segment = %src.display(), "cold segments: left hot: {e:#}");
+                    FAILED
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .entry(session.clone())
+                        .or_default()
+                        .insert(index, std::time::Instant::now());
+                    skipped = Some(e);
+                }
+            }
         }
-        if staged.segments.is_empty() {
-            return match refused {
-                Some(e) => Err(e),
-                None => Ok(None),
-            };
+        staged.more = todo.len() > 0;
+        match skipped {
+            // Every segment it tried failed: the last failure, as a pass that moved none.
+            Some(e) if staged.segments.is_empty() => Err(e),
+            _ if staged.segments.is_empty() => Ok(None),
+            _ => Ok(Some(staged)),
         }
-        Ok(Some(staged))
     }
 
     /// Puts staged archives in place (module docs, steps 2-4), each segment its own commit, oldest
@@ -781,7 +828,7 @@ impl LocalStore {
             // 4: under the writers' lock and the chat's cold lock, only for the segment as it
             // was read.
             let committed = {
-                let _writers = self.writers.lock_or_recover();
+                let _writers = self.lock_writers();
                 let _cold = self.cold.lock(id);
                 let (now, cut_pending, _) = self.listed_files(id)?;
                 let newest = now.last().map_or(0, |(i, _)| *i);
@@ -861,9 +908,21 @@ impl LocalStore {
         }
     }
 
-    /// Finishes what a crash left of a move (module docs). Nothing for a chat with no
-    /// `cold-segments/`. Refused once the store is sealed.
+    /// Finishes what a crash left of a move (module docs), then compresses the plain kind copies
+    /// of its cold segments, a bounded number each time (`store/kind_index_sealed.rs`). Nothing
+    /// for a chat with no `cold-segments/`. Refused once the store is sealed.
     pub(super) fn settle_cold_segments(&self, id: &str) -> Result<()> {
+        self.settle_cold_files(id)?;
+        if crate::home_fs::try_exists_nofollow(self.dir(id).join(COLD_DIR))?
+            && let Err(e) = self.seal_cold_copies(id, super::kind_index::SEAL_PER_PASS)
+        {
+            tracing::debug!(session = %id, "compressing cold segments' kind copies failed: {e:#}");
+        }
+        Ok(())
+    }
+
+    /// [`Self::settle_cold_segments`] of the archives, indexes and segments.
+    fn settle_cold_files(&self, id: &str) -> Result<()> {
         plain_chat_id(id)?;
         let session = self.dir(id);
         let cold_dir = session.join(COLD_DIR);
@@ -1033,7 +1092,7 @@ impl LocalStore {
                 // between the rename and the index's removal would take the `.ndjson` for a
                 // crash's leftover beside its committed archive and remove it, and the warm then
                 // the index and the archive (#43562 review F1).
-                let _writers = self.writers.lock_or_recover();
+                let _writers = self.lock_writers();
                 let _cold = self.cold.lock(id);
                 let placeable = crate::home_fs::try_exists_nofollow(&idx)?
                     && !crate::home_fs::try_exists_nofollow(&src)?;
@@ -1092,9 +1151,11 @@ fn keep_for_bench(session: &Path, index: u32, doc: &Index) {
         let dir = Path::new(&keep).join(session.file_name().unwrap_or_default());
         crate::home_fs::create_dirs(&dir)?;
         let mut file = crate::config::private_state_file(&zst_path(session, index))?;
+        let (mut decoder, mut bytes) = (ChunkDecoder::new(&file)?, Vec::with_capacity(CHUNK_RAW));
         let mut out = crate::home_fs::create_file(dir.join(format!("{index:06}.ndjson")))?;
         for chunk in &doc.chunks {
-            out.write_all(&decode_chunk(&mut file, chunk)?)?;
+            decoder.decode_into(&mut file, chunk, &mut bytes)?;
+            out.write_all(&bytes)?;
         }
         Ok(())
     })();

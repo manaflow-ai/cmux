@@ -387,11 +387,16 @@ class Notice(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     JOBS = yaml.safe_load(expand((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")))["jobs"]
+    CLASSIC_HANDOFF_JOBS = yaml.safe_load(
+        (ROOT / ".github/workflows/nightly-classic-handoff.yml").read_text(encoding="utf-8")
+    )["jobs"]
 
     def test_the_handoff_gate_outlasts_runner_setup(self) -> None:
         # Run 48768275204 (rc/v2.0.0): setup plus the sparse checkout took 1m46s, and the 2-minute job limit cancelled
         # the whole nightly before the gate's check ran. The limit leaves room for a slow self-hosted setup.
-        self.assertGreaterEqual(int(self.JOBS["nightly-handoff-gate"]["timeout-minutes"]), 10)
+        caller = self.JOBS["nightly-handoff-gate"]
+        self.assertNotIn("timeout-minutes", caller)
+        self.assertGreaterEqual(int(self.CLASSIC_HANDOFF_JOBS["nightly-handoff-gate"]["timeout-minutes"]), 10)
 
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
@@ -404,17 +409,15 @@ class Wiring(unittest.TestCase):
         else:
             # In parallel with the preflight, still behind the classic NIGHTLY handoff gate.
             self.assertEqual(decide.get("needs"), "nightly-handoff-gate")
-            self.assertEqual(runs_on,
-                             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}")
+            # Same owned route as decide, never cmux-need-xl (RFD 0021 step 2).
+            self.assertEqual(runs_on, workflow_jobs.single_runs_on(decide))
+        self.assertNotIn("cmux-need-xl", runs_on)
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
-        # 6 minutes (#75070 folded the one-mini mode out of the expression; the bound grew to 6 since).
-        self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
-        # No secret at all: the cmux-infra overlay after the preflight checkout reads public ci-infra/stable, so this
-        # dispatchable job needs no environment (test_supplychain_security).
-        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
-        self.assertEqual(len(overlay), 1)
+        # 10 minutes leaves room for a slow self-hosted setup before the preflight runs.
+        self.assertEqual(job["timeout-minutes"], "${{ 10 }}")
+        # This dispatchable job runs the checked-in scripts/ci tree and needs no environment.
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
@@ -448,10 +451,8 @@ class Wiring(unittest.TestCase):
         decide = self.JOBS["decide"]
         route = workflow_jobs.single_runs_on(decide)
         classic_and_rc = f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'"
-        if decide.get("needs") == "runner-preflight":
-            self.assertIn(classic_and_rc, route)
-        else:
-            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || {classic_and_rc}", route)
+        self.assertIn(classic_and_rc, route)
+        self.assertNotIn("cmux-need-xl", route)
         self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 

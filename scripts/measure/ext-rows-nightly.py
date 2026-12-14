@@ -815,8 +815,10 @@ def row_widget(ctx: Ctx) -> dict:
         "skipped": "no daemon session folder: none under builds/<key>/tui, and no apps.json naming the customize app "
                    "written this row under ~/Library/Application Support/{cmux-next,cmux,cmux-tui}"}
     placed = {place: listed(place) for place in tiles}
-    # A New Tab page shows the New Tab widget grid.
-    opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
+    # A New Tab page shows the New Tab widget grid. Workspace creation over the control socket starts a terminal,
+    # not a New Tab page (b8c9fc7a, NIGHTLY 4905109567701: the sidebar drew the tile, New Tab never mounted), so
+    # open the page itself, as row_newtab does.
+    opened = ctx.rpc("action.run", {"action": "newTab.page", "focus": True}, timeout=30)
     drawn = {}
     for place in tiles:
         text = f"{word} {place}"
@@ -887,7 +889,9 @@ def row_newtab_widget(ctx: Ctx) -> dict:
     placed = store_op(ctx, "apps.widgets.list", {"place": "newtab"})
     on_disk = {str(d): (d / "apps-widgets-layout.json").read_text()[:400]
                if (d / "apps-widgets-layout.json").is_file() else None for d in dirs}
-    opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
+    # The New Tab page itself: a new workspace starts a terminal, and drew this grid only when the relaunch
+    # restored a New Tab page.
+    opened = ctx.rpc("action.run", {"action": "newTab.page", "focus": True}, timeout=30)
     drawn = logs_with(ctx, f"{word} newtab {NEWTAB_TILE}", wait=30)
     return {"checks": {"scaffolded": made.get("exit") == 0, "built": True, "installed": install["installed"],
                        "offered_for_newtab": any(w.get("app") == CUSTOMIZE_APP

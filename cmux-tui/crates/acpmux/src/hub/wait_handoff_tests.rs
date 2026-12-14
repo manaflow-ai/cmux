@@ -24,7 +24,7 @@ fn the_waits_agents_run_are_handed_over() {
             .as_deref(),
         Some("timeout 3000s tail --pid=1465811 -f /dev/null ; echo done")
     );
-    assert!(plan("glaeda-gh wait pr manaflow-ai/cmux#54153 --sha abc123", 5_000).is_some());
+    assert!(plan("cmux-gh wait pr o/r#54153 --sha abc123", 5_000).is_some());
     assert!(plan("/home/u/bin/glaeda-gh wait pr o/r#1 2>&1 | tail -20", 5_000).is_some());
     assert!(plan("acpmux pr-wait o/r#1", 0).is_some());
     assert!(plan("gh run watch 123 --exit-status", 0).is_some());
@@ -40,6 +40,7 @@ fn anything_but_one_wait_keeps_the_harness_up() {
         "cargo test -p acpmux",
         "gh pr checks 12",
         "tail -f server.log",
+        "cmux-gh land o/r#1",
         "glaeda-gh land o/r#1",
         // Expansion, groups and backgrounding: not run again.
         "sleep $DELAY",
@@ -76,6 +77,7 @@ fn the_census_lets_the_waits_own_processes_by() {
     assert!(covers("/bin/bash -c source /x/snapshot.sh && eval 'sleep 600' < /dev/null"));
     assert!(covers("sleep 600"));
     assert!(covers("timeout 3700 tail --pid=1 -f /dev/null"));
+    assert!(covers("/home/u/bin/cmux-gh wait run o/r/1"));
     assert!(covers("/usr/bin/python3 /home/u/bin/glaeda-gh wait pr o/r#1"));
     assert!(covers("gh api repos/o/r/pulls/1"));
     assert!(!covers("node /x/vite.js --port 5173"));

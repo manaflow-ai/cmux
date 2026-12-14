@@ -175,3 +175,46 @@ test("pointing opens the contents and leaving closes them; a pinned panel stays"
   expect(nav.dataset.open).toBe("pinned");
   await unmount();
 });
+
+test("leaving the hover outline while dragging (buttons held) keeps it open until pointerup outside", async () => {
+  const { host, unmount } = await mount(HEADINGS);
+  const nav = host.querySelector<HTMLElement>(".md-outline")!;
+  const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
+  await act(async () => {
+    rail.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+  });
+  expect(isOpen(host)).toBe(true);
+  await act(async () => {
+    nav.dispatchEvent(
+      new dom.window.MouseEvent("pointerout", { bubbles: true, buttons: 1, relatedTarget: document.body }),
+    );
+  });
+  // Still open while the drag continues outside the outline panel (e.g. dragging the scrollbar thumb).
+  expect(isOpen(host)).toBe(true);
+  await act(async () => {
+    document.body.dispatchEvent(new dom.window.MouseEvent("pointerup", { bubbles: true }));
+  });
+  expect(isOpen(host)).toBe(false);
+  await unmount();
+});
+
+test("releasing inside the hover outline after dragging outside keeps it open", async () => {
+  const { host, unmount } = await mount(HEADINGS);
+  const nav = host.querySelector<HTMLElement>(".md-outline")!;
+  const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
+  const item = host.querySelector<HTMLButtonElement>(".md-outline-item")!;
+  await act(async () => {
+    rail.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+  });
+  await act(async () => {
+    nav.dispatchEvent(
+      new dom.window.MouseEvent("pointerout", { bubbles: true, buttons: 1, relatedTarget: document.body }),
+    );
+  });
+  expect(isOpen(host)).toBe(true);
+  await act(async () => {
+    item.dispatchEvent(new dom.window.MouseEvent("pointerup", { bubbles: true }));
+  });
+  expect(isOpen(host)).toBe(true);
+  await unmount();
+});

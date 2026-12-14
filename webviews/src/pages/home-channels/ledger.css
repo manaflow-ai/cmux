@@ -919,10 +919,6 @@
   padding-inline-start: calc(var(--lg-pad) + 3 * (var(--lg-mark) + var(--ds-space-2)));
   background-position: calc(var(--lg-pad) + 2 * (var(--lg-mark) + var(--ds-space-2)) + var(--lg-mark) / 2 - 0.5px) 0;
 }
-.lg-sheet .hc-thread-replying {
-  padding: 0 0 var(--ds-space-1);
-}
-
 /* ---------- Empty ---------- */
 .lg-empty {
   display: flex;

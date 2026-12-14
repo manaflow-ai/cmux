@@ -5,9 +5,8 @@ import CmuxNextDesign
 import CmuxNextSidebar
 import Testing
 
-/// The compact workspace list is discoverable in the sidebar view menu as a checkable,
-/// toggle in every build (Leo 2026-10-21: "They're just toggles in the app store area"); it writes
-/// `sidebar.workspacesAsTabs`. Density choices remain visible beside it.
+/// Compact Workspace List is a checkable sidebar background action in every build.
+/// It writes `sidebar.workspacesAsTabs`. Density choices are available through their cards.
 @MainActor
 @Suite(.serialized)
 struct SidebarCompactListMenuTests {
@@ -18,9 +17,14 @@ struct SidebarCompactListMenuTests {
         #expect(descriptor.surfacePlan.contextMenus.contains { $0.context == .sidebarBackground && $0.folder == .options })
     }
 
-    @Test func sidebarViewKeepsAllDensityChoicesAlongsideCompactList() {
+    @Test func sidebarViewKeepsCompactListSeparateFromDensityCards() {
         let ids = Set(ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: .sidebarBackground)).map(\.rawValue))
-        #expect(ids.isSuperset(of: ["sidebar.compactList.toggle", "sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]))
+        #expect(ids.contains("sidebar.compactList.toggle"))
+        #expect(ids.isDisjoint(with: [
+            "sidebar.density.compact",
+            "sidebar.density.comfortable",
+            "sidebar.density.expanded"
+        ]))
     }
 
     @Test func compactListToggleIsOnByDefault() {

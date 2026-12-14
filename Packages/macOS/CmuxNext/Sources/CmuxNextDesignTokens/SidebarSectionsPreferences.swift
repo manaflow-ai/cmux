@@ -98,13 +98,9 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// workspace titlebar dropdowns at all, i just want to have linear list of workspaces"): the +
     /// stands alone, and its right-click menu still holds the same chooser.
     public var showNewWorkspaceChooser = false
-    /// The sidebar prototypes Leo asked for as first-class toggles instead of palette or Debug
-    /// switches (2026-10-21: "They're just toggles in the app store area"), each on when its key or
-    /// its Debug tunable is (`SidebarFeatures`):
-    /// `sidebar.workspacesAsTabs`, one line per workspace and Cmd-Shift-[ / ] step workspaces. On by
-    /// default (Leo 2026-10-27: "what we want is that this is not the default" about showing every
-    /// tab and pane directly under each workspace).
-    /// Settings > Sidebar > Sidebar Layout exposes the same toggle for restoring the expanded rows.
+    /// `sidebar.workspacesAsTabs` shows one line per workspace and makes Cmd-Shift-[ / ]
+    /// step through workspaces. Turn it off in Settings > Sidebar > Sidebar Layout to restore
+    /// row details and cycle the focused pane's tabs instead.
     public var workspacesAsTabs = true
     /// `sidebar.chromeGroups`, a group's chip joined to a thicker rail with a clipped join and a rounded end;
     public var chromeGroups = false
@@ -152,9 +148,10 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// `cmux-layout-reducer` `settle`). Off by default; the Studio look turns it on.
     public var settleFinished = false
     /// `sidebar.showAgentSessions`: sessions another session's agent started list in the sidebar, each nested under
-    /// the row of the session that started it. On by default: an explicit opt-out keeps them in the parent chat's
-    /// list, except one that waits on the person (a permission or a question) and one the person opened (selected).
-    public var showAgentSessions = true
+    /// the row of the session that started it. Off by default: they draw no row (Leo 2026-11-25 about the nested
+    /// helper sessions: "idk who asked for those in teh sidebar. it's weird"), except one that waits on the person
+    /// (a permission or a question) and one the person opened (selected); the parent chat lists them all.
+    public var showAgentSessions = false
     /// `sidebar.showColors`: the sidebar draws workspace and group colors. Off draws none (a
     /// workspace's swatch goes, its symbol or emoji stays; a group draws as one with no color)
     /// and keeps every stored color (Lawrence 2026-10-22: "need to be able to remove all

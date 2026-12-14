@@ -49,7 +49,10 @@ import {
   openOutputFile,
   inlines,
 } from "./sessionInfoModel";
-import { MemoSessionInfoPanel, MemoSessionInfoSections } from "./SessionInfo";
+import {
+  LazySessionInfoPanel as MemoSessionInfoPanel,
+  LazySessionInfoSections as MemoSessionInfoSections,
+} from "./LazySessionInfo";
 import type { ResumeActions } from "../subagents/ResumeControl";
 import { useCountedRender } from "../perfRender";
 import { useChangeCounts, type ReadChanges } from "./changeCounts";

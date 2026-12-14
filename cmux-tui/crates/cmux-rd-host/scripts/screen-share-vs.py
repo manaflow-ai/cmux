@@ -621,6 +621,114 @@ APP_TIMING_WINDOW = 120
 # The pane-timings read every build registers (Release too: `cmux app mac-screens`,
 # MacScreenStateControl.releaseMethods); debug.mac_screen is DEV only.
 APP_STATE_METHOD = "mac_screen.state"
+# The typed readiness fields of a device hub row (mac_screen.state `hub`, debug.device_hub state)
+# a failure keeps: no device list, no account, no RPC error body beyond a bounded string.
+HUB_BRIEF_FIELDS = ("signed_in", "configured", "running", "startup_error", "restoring", "connecting",
+                    "status", "connection", "connection_detail", "registered", "last_error")
+
+
+def hub_brief(st):
+    """The readiness fields of hub row ST, strings cut to 200 chars (a failure's evidence)."""
+    st = st if isinstance(st, dict) else {}
+    out = {k: (v[:200] if isinstance(v, str) else v) for k, v in st.items() if k in HUB_BRIEF_FIELDS}
+    err = st.get("error")
+    if err:
+        out["rpc_error"] = (err.get("code") if isinstance(err, dict) else None) or str(err)[:200]
+    return out
+
+
+# Where a Mac Screen pane's connect stopped (mac_screen.state, debug.mac_screen tab rows).
+PANE_BRIEF_FIELDS = ("state", "phase", "connected", "has_frame", "hub_phase", "hub_reason", "error",
+                     "connect_stage", "waits_to_show", "scope", "session_scope", "hub_approval", "path",
+                     "transport", "window_id")
+
+
+def pane_brief(row):
+    """The connect fields of pane row ROW, strings cut to 200 chars (the no-frame failure's evidence)."""
+    row = row if isinstance(row, dict) else {}
+    return {k: (v[:200] if isinstance(v, str) else v) for k, v in row.items() if k in PANE_BRIEF_FIELDS}
+
+
+def nsrect(text):
+    """(x, y, width, height) of an NSStringFromRect string ("{{410, 93}, {1100, 720}}"), or None."""
+    nums = re.findall(r"-?\d+(?:\.\d+)?", text) if isinstance(text, str) else []
+    return tuple(float(n) for n in nums) if len(nums) == 4 else None
+
+
+def ends(text, limit):
+    """TEXT cut to about LIMIT chars keeping both ends: an error's head says what failed and its
+    tail the detail, so a cut that kept only the tail dropped what the failure was."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    head = max(limit // 2, 1)
+    return f"{text[:head]} ...[{len(text) - limit} chars cut]... {text[-(limit - head):]}"
+
+
+LISTED_IDS_SHOWN = 12  # ids a share_blocker message names of the viewer's list (an account can list thousands)
+
+
+def viewer_list_state(row):
+    """Whether hub row ROW's device list is the hub's latest answer, from the fields the app reports
+    (devices_listed, devices_list_error, push_count; absent in older builds): '' when none is there."""
+    row = row if isinstance(row, dict) else {}
+    parts = [f"{k}={json.dumps(row[k])[:200]}" for k in ("devices_listed", "devices_list_error", "push_count",
+                                                          "status", "connection", "last_error")
+             if k in row]
+    return " ".join(parts)
+
+
+def share_blocker(host_row, viewer_row, device):
+    """Why the app viewer cannot view hub device DEVICE yet, or None once it can. The host app's
+    hub row HOST_ROW must not say sharing is off (a row without `sharing` is not read), and the
+    viewer's hub row VIEWER_ROW must list DEVICE online and shared: a viewer that opens before
+    its own list has the host does not know it as the person's own Mac, so macScreen.open asks
+    for less than full control or stops at the Connect card, and no frame comes."""
+    host_row = host_row if isinstance(host_row, dict) else {}
+    if host_row.get("sharing") is False:
+        why = {k: host_row.get(k) for k in ("sharing", "sharing_state", "served_by_cmux_remote", "last_error")
+               if k in host_row}
+        return f"the host app does not share its screen {json.dumps(why, sort_keys=True)}"
+    devices = (viewer_row if isinstance(viewer_row, dict) else {}).get("devices") or []
+    row = next((d for d in devices if isinstance(d, dict) and d.get("id") == device), None)
+    if row is None:
+        rows = [d for d in devices if isinstance(d, dict)]
+        online = sorted(str(d.get("id")) for d in rows if d.get("online"))
+        shown = online[:LISTED_IDS_SHOWN]
+        more = f" and {len(online) - len(shown)} more" if len(online) > len(shown) else ""
+        return (f"the viewer's hub does not list the host device {device} (it lists {len(rows)} devices, "
+                f"{len(online)} online: {shown}{more})")
+    if not row.get("online"):
+        return f"the viewer's hub lists the host device {device} offline"
+    if not row.get("shared"):
+        return f"the viewer's hub lists the host device {device} as not shared"
+    return None
+
+
+def hub_not_ready(st, release):
+    """Why the app viewer's hub row ST never ran with this device registered, naming the step
+    that stopped. A Release viewer (NIGHTLY, a side copy) is signed in through its own token
+    store: its hub row says whether the account, the hub's start (device identity) or the
+    registration is missing. Only a DEV viewer takes --app-viewer-env CMUX_AUTH_CREDENTIALS_FILE."""
+    b = hub_brief(st)
+    fields = " ".join(f"{k}={json.dumps(v)}" for k, v in b.items())
+    if b.get("rpc_error"):
+        why = "its hub state call failed"
+    elif not release:
+        why = ("it is not signed in to the hub "
+               "(pass --app-viewer-env CMUX_AUTH_CREDENTIALS_FILE=...)")
+    elif b.get("startup_error"):
+        why = "its device hub did not start (device identity or hub startup failed)"
+    elif not b.get("running") and b.get("configured") is False:
+        why = "it has no hub address (deviceHub.url, or the cloud backend's)"
+    elif not b.get("running") and b.get("restoring"):
+        why = "its account sign-in is still restoring"
+    elif not b.get("running"):
+        why = ("its device hub never started (the hub starts once a signed-in account reaches it "
+               "and the device identity loads)")
+    else:
+        why = "its device hub runs but this device never registered"
+    return f"the app viewer is not ready on the hub: {why} [{fields}]"
 
 
 def presented_source(kind, **fields):
@@ -1790,6 +1898,16 @@ APP_PROFILE = {"standard": "balanced", "ultra": "ultra"}  # --encode-profile -> 
 RIG_APPS = {"cmux-next": "/Applications/cmux NEXT.app"}  # --rig-launch -> the app the rig starts in
 APP_LOG_SUBSYSTEM = "com.cmuxterm.app.next"  # RemoteRdStreamTransport's Logger
 APP_LOG_CATEGORY = "remote-view-rd"
+# The app's Mac Screen path, both ends: the viewer pane and its hub session (mac-screen*), the
+# host's hub serve (mac-screen-hub-host, "screen host failed: ...") and capture helper, the hub
+# itself and the staged signed helper. A presented leg with no picture keeps these lines from
+# both Macs, since the pane's own row says only stream_failed when the host sends no reason.
+APP_DIAG_CATEGORIES = ("mac-screen", "mac-screen-session", "mac-screen-stream", "mac-screen-rd",
+                       "mac-screen-hub-host", "mac-screen-rd-host", "mac-screen-helper",
+                       "mac-display-capture", "device-hub", "share-host-device", "signed-helper",
+                       APP_LOG_CATEGORY)
+APP_DIAG_MAX_LINES = 150
+APP_DIAG_LINE_CHARS = 400
 
 
 def app_slug(raw):
@@ -1812,16 +1930,31 @@ def app_socket_paths(bundle_id, home):
         old = f"/tmp/cmux-debug-{app_slug(bundle[len(APP_DEBUG_BUNDLE) + 1:])}.sock"
     if old is None and bundle == APP_DEBUG_BUNDLE:
         old = "/tmp/cmux-debug.sock"
-    if old is None:
-        return [os.path.join(home, ".local/state/cmux/cmux.sock")]
-    moved = os.path.join(home, ".local/state/cmux", old[len("/tmp/"):])
-    return [moved, old] if len(moved.encode()) <= 103 else [old]
+    # NEXT's own state folder (since 11-24), then the /tmp link, then classic's folder, where an app
+    # from before the move put it (ControlSocketPath.stateDirectoryBefore). A stale socket left in
+    # the classic folder must not come first: the app-viewer leg waited 120 s on one (12-11).
+    fits = lambda path: len(path.encode()) <= 103  # sun_path
+    name = "cmux.sock" if old is None else old[len("/tmp/"):]
+    next_, before = (os.path.join(home, ".local/state", d, name) for d in ("cmux-next", "cmux"))
+    return [path for path in (next_, old, before) if path and (path == old or fits(path))]
 
 
 def app_bundle_id(app):
     import plistlib
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
         return plistlib.load(f).get("CFBundleIdentifier")
+
+
+def app_named_socket(app):
+    """The control socket APP's own LSEnvironment names (CMUX_NEXT_SOCKET_PATH, which LaunchIdentity reads):
+    a side copy (scripts/cmux-next/side-instance.sh) listens there, not at its bundle id's path. [] when none."""
+    import plistlib
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            path = (plistlib.load(f).get("LSEnvironment") or {}).get("CMUX_NEXT_SOCKET_PATH")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return []
+    return [path] if isinstance(path, str) and path else []
 
 
 def app_call(paths, method, params=None, timeout=60):
@@ -1874,6 +2007,20 @@ def app_ledger_from_log(ndjson):
         found += 1
         last = ledger
     return last, found
+
+
+def app_diag_predicate(categories=APP_DIAG_CATEGORIES):
+    """The `log show` predicate for the app's Mac Screen categories (APP_DIAG_CATEGORIES)."""
+    cats = ", ".join(f'"{c}"' for c in categories)
+    return f'subsystem == "{APP_LOG_SUBSYSTEM}" AND category IN {{{cats}}}'
+
+
+def app_diag_lines(text, max_lines=APP_DIAG_MAX_LINES, line_chars=APP_DIAG_LINE_CHARS):
+    """The newest MAX_LINES log lines of `log show --style compact` TEXT, each cut to LINE_CHARS,
+    and how many there were (its header line and blank lines are not counted)."""
+    lines = [ln[:line_chars] for ln in (text or "").splitlines()
+             if ln.strip() and not ln.startswith(("Timestamp", "Filtering the log data"))]
+    return lines[-max_lines:], len(lines)
 
 
 # The on-screen windows of the viewing Mac as JSON (CGWindowListCopyWindowInfo; titles need the
@@ -2037,11 +2184,29 @@ def cmd_apple(args):
     print(json.dumps(out), flush=True)
 
 
+APP_PROFILE_SETTING = "remote.screenSharingProfile"
+APP_PROFILE_DEFAULT = "balanced"  # RemoteSettings.screenSharingProfileDefault: the value when unset
+
+
+def app_profile_check(paths, wanted, written):
+    """Whether the app offers profile WANTED: its own settings.get of remote.screenSharingProfile
+    (the loaded value the viewer puts in its offer as a=cmux-rd-encode-profile), so a reused app
+    (a pair job's side copy, its profile in the copy's own cmux-next.json) proves it too. Unset
+    reads as the default. WRITTEN (the launch wrote the config file) stands only when the read fails."""
+    got = app_call(paths, "settings.get", {"path": APP_PROFILE_SETTING}, timeout=10)
+    if "error" in got:
+        return {"encode_profile_setting": {"null": f"settings.get: {str(got['error'])[:200]}"},
+                "encode_profile_applied": bool(written)}
+    value = got.get("value") if got.get("exists") else None
+    effective = value if isinstance(value, str) and value else APP_PROFILE_DEFAULT
+    return {"encode_profile_setting": effective, "encode_profile_applied": effective == wanted}
+
+
 def cmd_app(args):
     """On the viewing Mac: launch the app (`open -n`), call its control socket, locate the marker
-    on the main display, or read its stage ledger log. Prints one JSON line."""
+    on the main display, or read its stage ledger or Mac Screen log lines. Prints one JSON line."""
     app = os.path.expanduser(args.app)
-    paths = app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
+    paths = app_named_socket(app) + app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
     out = {}
     if args.action == "rpc":
         out = app_call(paths, args.method, json.loads(args.params or "{}"))
@@ -2049,7 +2214,9 @@ def cmd_app(args):
         alive = "error" not in app_call(paths, "system.ping", timeout=10)
         out = {"socket": paths[0], "reused": alive}
         if alive:
-            # An app that already runs keeps its own settings: the profile is whatever it has.
+            # An app that already runs keeps its own settings: nothing is written here, and
+            # app_profile_check below reads the profile it offers (a pair job writes it into
+            # the side copy's own config before it launches the copy).
             out["encode_profile_applied"] = False
         else:
             state = os.path.expanduser(args.state)
@@ -2091,6 +2258,8 @@ def cmd_app(args):
             if out["release"] and "error" in app_call(paths, APP_STATE_METHOD, {}, timeout=10):
                 out["error"] = (f"{app} is a Release build without {APP_STATE_METHOD} (before cmux#43923): "
                                 "--app-viewer cannot open or read its Mac Screen pane")
+        if not out.get("error") and args.encode_profile:
+            out.update(app_profile_check(paths, args.encode_profile, out.get("encode_profile_applied")))
     elif args.action == "locate":
         out = locate_marker(args.state, args.locate, args.wait)
     elif args.action == "ledger":
@@ -2101,6 +2270,16 @@ def cmd_app(args):
                             "--predicate", pred], capture_output=True, text=True, timeout=120)
         ledger, n = app_ledger_from_log(p.stdout)
         out = {"ledger": ledger, "lines": n}
+        if p.returncode != 0:
+            out["error"] = f"log show: exit {p.returncode}: {p.stderr.strip()[-300:]}"
+    elif args.action == "logs":
+        # Every process: the host's helper and a side copy log under the app's subsystem too.
+        start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(args.since))
+        p = subprocess.run(["log", "show", "--style", "compact", "--info", "--start", start,
+                            "--predicate", app_diag_predicate()], capture_output=True, text=True,
+                           timeout=120)
+        lines, n = app_diag_lines(p.stdout)
+        out = {"lines": lines, "count": n}
         if p.returncode != 0:
             out["error"] = f"log show: exit {p.returncode}: {p.stderr.strip()[-300:]}"
     print(json.dumps(out))
@@ -2336,7 +2515,7 @@ def cmd_rfb_bench(args):
             report.update({"marker_changes": changes, "marker_fps": changes / secs, "seconds": secs})
     except RfbStalled as e:
         # The stream is out of step: keep what was measured, read nothing more.
-        report["stalled"] = str(e)[-200:]
+        report["stalled"] = ends(str(e), 200)
         if args.mode == "key":
             report.update({"key_to_frame_ms": g2g, "lost": lost + 1})
     client.close()
@@ -2405,13 +2584,21 @@ class Remote:
     def put(self, local, remote_path, mode="0755"):
         with open(local, "rb") as f:
             data = f.read()
-        p = subprocess.run(self.argv(f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && "
-                                     f"cat > {shlex.quote(remote_path)}.tmp && chmod {mode} "
-                                     f"{shlex.quote(remote_path)}.tmp && mv {shlex.quote(remote_path)}.tmp "
-                                     f"{shlex.quote(remote_path)}"),
-                           input=data, capture_output=True, timeout=300 + self.admit_s)
-        if p.returncode != 0:
-            raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+        q = shlex.quote(remote_path)
+        # The relay has dropped stdin (12-11): `cat` wrote 0 bytes and exited 0, and the run
+        # later failed far from the cause. The copy only lands at its full size; short ones retry.
+        cmd = (f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && cat > {q}.tmp && "
+               f"n=$(wc -c < {q}.tmp) && {{ [ $n -eq {len(data)} ] || "
+               f"{{ echo \"short copy: $((n)) of {len(data)} bytes\" >&2; rm -f {q}.tmp; exit 75; }}; }} && "
+               f"chmod {mode} {q}.tmp && mv {q}.tmp {q}")
+        for attempt in range(3):
+            p = subprocess.run(self.argv(cmd), input=data, capture_output=True,
+                               timeout=300 + self.admit_s)
+            if p.returncode == 0:
+                return
+            if p.returncode != 75 or attempt == 2:
+                raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+            time.sleep(2 * (attempt + 1))
 
 
 # The remote half of SpoolRemote.popen: runs CMD in its own process group with stdin fed from
@@ -2797,6 +2984,10 @@ def readline(proc, deadline):
 
 
 class Orchestrator:
+    HUB_WAIT = 120  # s for the app viewer's device hub to run with this device registered
+    HUB_REFRESH_S = 10  # s between the viewer list re-reads wait_viewable asks for
+    WINDOW_FIT = 0.9  # a viewer window under this share of the main display's width is zoomed
+
     def __init__(self, args):
         self.a = args
         self.ff_rows = []
@@ -3057,7 +3248,7 @@ class Orchestrator:
             out = self.viewer.run(f"{self.py} {self.me} localnet-probe --to {shlex.quote(self.a.host_ip)}", timeout=30)
             rec["viewer"] = json.loads(out.strip().splitlines()[-1])
         except Exception as e:  # noqa: BLE001 - an older peer or a broken probe: unknown, not denied
-            rec["viewer"] = {"localnet": "unknown", "error": repr(e)[-200:]}
+            rec["viewer"] = {"localnet": "unknown", "error": ends(repr(e), 200)}
         try:
             if self.synthetic:
                 out = self.host.run(f"{self.py} {self.me} localnet-probe --to {shlex.quote(viewer_ip)}", timeout=30)
@@ -3065,7 +3256,7 @@ class Orchestrator:
             else:
                 rec["host"] = self.rig({"cmd": "localnet", "to": viewer_ip}).get("localnet") or {}
         except Exception as e:  # noqa: BLE001
-            rec["host"] = {"localnet": "unknown", "error": repr(e)[-200:]}
+            rec["host"] = {"localnet": "unknown", "error": ends(repr(e), 200)}
         self.log({"localnet": rec})
         denied = [side for side in ("viewer", "host") if rec[side].get("localnet") == "denied"]
         if denied:
@@ -3515,7 +3706,7 @@ class Orchestrator:
         try:
             geo = motion_geometry(self.host.run(f"cat {self.root}/state/marker.log", timeout=30))
         except Exception as e:  # noqa: BLE001 - quality is null, the run goes on
-            self.quality_null = f"could not read the marker's log: {repr(e)[-200:]}"
+            self.quality_null = f"could not read the marker's log: {ends(repr(e), 200)}"
             return None
         if not geo:
             self.quality_null = ("the marker on the shared Mac predates motion-geometry "
@@ -3529,7 +3720,7 @@ class Orchestrator:
         try:
             return json.loads(self.viewer.run(cmd, timeout=120).strip().splitlines()[-1])
         except Exception as e:  # noqa: BLE001
-            return {"frame_null": f"frame-score failed: {repr(e)[-200:]}"}
+            return {"frame_null": f"frame-score failed: {ends(repr(e), 200)}"}
 
     def app(self, remote, app, action, *extra, timeout=None):
         """`screen-share-vs.py app ACTION` on REMOTE for the app bundle APP: its JSON reply."""
@@ -3558,9 +3749,7 @@ class Orchestrator:
         if a.app_host_device:
             return a.app_host_device, "--app-host-device"
         if a.app_host_app:
-            st = self.app_rpc(self.host, a.app_host_app, "debug.device_hub", {"action": "state"})
-            if "method_not_found" in str(st.get("error") or ""):  # a Release host: every build's hub row
-                st = self.app_rpc(self.host, a.app_host_app, APP_STATE_METHOD, {}).get("hub") or {}
+            st = self.host_hub()
             if st.get("this_device"):
                 return st["this_device"], "--app-host-app this_device"
             raise RuntimeError(f"the host app has no hub device id: {st}")
@@ -3572,6 +3761,42 @@ class Orchestrator:
             raise RuntimeError(f"no single online shared hub device named {name!r} "
                                f"(pass --app-host-device): {st.get('devices')}")
         return hits[0]["id"], f"hub device named {name!r}"
+
+    def host_hub(self):
+        """The host app's (--app-host-app) device hub row: `debug.device_hub state` (DEV), or a
+        Release app's `mac_screen.state` hub row (this_device, registered, sharing, ...)."""
+        a = self.a
+        st = self.app_rpc(self.host, a.app_host_app, "debug.device_hub", {"action": "state"})
+        if "method_not_found" in str(st.get("error") or ""):  # a Release host: every build's hub row
+            st = self.app_rpc(self.host, a.app_host_app, APP_STATE_METHOD, {}).get("hub") or {}
+        return st if isinstance(st, dict) else {}
+
+    def wait_viewable(self, device, rec):
+        """Waits up to HUB_WAIT for the host app to share and the viewer's hub to list DEVICE
+        online and shared (share_blocker), so the connect asks for a Mac the viewer knows as the
+        person's own. A viewer whose list lacks DEVICE reads it again (`debug.device_hub refresh`,
+        DEV builds; a Release app has no such call and re-reads on its own after a failed read)
+        every HUB_REFRESH_S. Raises naming what was still missing and the viewer list's own state."""
+        why, last = [None], [{}]
+        refreshed = [time.monotonic()]
+
+        def viewable():
+            host = self.host_hub() if self.a.app_host_app else {}
+            rec["host_sharing"] = {k: host.get(k) for k in ("sharing", "sharing_state", "served_by_cmux_remote")
+                                   if k in host}
+            viewer = last[0] = self.viewer_hub()
+            why[0] = share_blocker(host, viewer, device)
+            if why[0] and "does not list" in why[0] and time.monotonic() - refreshed[0] >= self.HUB_REFRESH_S:
+                refreshed[0] = time.monotonic()
+                rec["viewer_refreshes"] = rec.get("viewer_refreshes", 0) + 1
+                if not getattr(self, "app_release", False):
+                    self.app_rpc(self.viewer, self.a.app_viewer, "debug.device_hub", {"action": "refresh"})
+            return why[0] is None
+
+        if not self.until(self.HUB_WAIT, viewable, 2):
+            lst = viewer_list_state(last[0])
+            raise RuntimeError(f"the host is not viewable from the app viewer after {self.HUB_WAIT:g} s: {why[0]}"
+                               + (f" (the viewer's list: {lst})" if lst else ""))
 
     def open_app_pane(self, rec):
         """Launch the app viewer, open a full-control Mac Screen pane to the host through the
@@ -3591,12 +3816,73 @@ class Orchestrator:
             raise RuntimeError(launch["error"])
         self.app_launched = not launch.get("reused")
         self.app_release = rec["release"] = bool(launch.get("release"))
-        hub = self.until(120, lambda: (lambda st: st if st.get("signed_in") else None)(self.viewer_hub()), 2)
+        seen = [{}]
+
+        def signed_in():
+            st = seen[0] = self.viewer_hub()
+            return st if st.get("signed_in") else None
+
+        hub = self.until(self.HUB_WAIT, signed_in, 2)
         if not hub:
-            raise RuntimeError("the app viewer is not signed in to the hub "
-                               "(pass --app-viewer-env CMUX_AUTH_CREDENTIALS_FILE=...)")
+            rec["viewer_hub"] = hub_brief(seen[0])
+            raise RuntimeError(hub_not_ready(seen[0], self.app_release))
         device, rec["host_device_via"] = self.host_device()
         rec["host_device"] = device
+        self.wait_viewable(device, rec)
+        tab, row = self.connect_pane(device, rec)
+        if self.fit_window(tab, row, rec):
+            # The stream size is fixed at the connect from the pane's width: a pane that grew
+            # keeps its first stream (1280x720 from a 1100 pt window). A second connect asks
+            # again from the wide pane; its open replaces the first session, whose tab is closed.
+            first = tab
+            rec["window_fit"]["first"] = {"tab": first, "connect": rec.pop("connect", None),
+                                          "tab_focus": rec.pop("tab_focus", None)}
+            tab, row = self.connect_pane(device, rec)
+            rec["window_fit"]["stream_after"] = row.get("frame")
+            rec["window_fit"]["close_first"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                "action": "closeTab", "origin": "cli", "target": {"kind": "tab", "id": first}})
+        if row.get("session_scope") != "full":
+            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
+        if row.get("window_on_primary_display") is False:
+            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
+        rec["tab"] = tab
+        return row
+
+    def fit_window(self, tab, row, rec):
+        """Fills the main display with the viewer's window when it is narrower than WINDOW_FIT of
+        it: the app's zoomWindow (the window's standard frame, the screen's visible frame). A
+        launched app's window opens 1100x720 (its test frame env needs CMUX_NEXT_NO_ACTIVATE),
+        and a pane under 1280 px asks for a 1280x720 stream, so the host's marker shows at a
+        fraction of its size and marker-locate misses it. True when the window grew. Records
+        rec["window_fit"]: both frames, the stream size and the zoom."""
+        win, screen = nsrect(row.get("window_frame_points")), nsrect(row.get("primary_screen_frame_points"))
+        fit = rec["window_fit"] = {"window_before": row.get("window_frame_points"),
+                                   "screen": row.get("primary_screen_frame_points"),
+                                   "stream_before": row.get("frame")}
+        if not win or not screen:
+            fit["null"] = "the pane row has no window or screen frame (an app before its window fields)"
+            return False
+        if win[2] >= self.WINDOW_FIT * screen[2]:
+            fit["zoomed"] = False
+            return False
+        a = self.a
+        fit["zoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {"action": "zoomWindow", "origin": "cli"})
+        last = [row]
+
+        def grown():
+            got = (self.pane_rows(tab) or [{}])[0]
+            last[0] = got
+            frame = nsrect(got.get("window_frame_points"))
+            return got if frame and frame[2] >= self.WINDOW_FIT * screen[2] else None
+
+        fit["zoomed"] = bool(self.until(15, grown, 1))
+        fit["window_after"] = last[0].get("window_frame_points")
+        return fit["zoomed"]
+
+    def connect_pane(self, device, rec):
+        """One connect to DEVICE and the wait for its tab's first frame in a window: (tab, row).
+        Raises naming what the pane lacked."""
+        a = self.a
 
         def tabs():
             return {t["tab"] for t in self.pane_rows()}
@@ -3606,9 +3892,11 @@ class Orchestrator:
         # would open a second tab that replaces the first session. The new tab is followed.
         if self.app_release:
             # Every build's open: an automation open of the person's own device asks for the
-            # scope at once (MacScreenActions.record); autoconnect starts it with the tab unseen.
+            # scope at once (MacScreenActions.record). Without focus a "cli" open is not a view
+            # change (ActionInvocation.allowsViewChange), so the tab opens unselected: it connects
+            # and decodes, but its pane is in no window and window_id stays null. focus selects it.
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
-                "action": "macScreen.open", "origin": "cli",
+                "action": "macScreen.open", "origin": "cli", "focus": True,
                 "args": {"device": device, "scope": "full", "autoconnect": True}})
         else:
             rec["connect"] = self.app_rpc(self.viewer, a.app_viewer, "debug.device_hub",
@@ -3632,6 +3920,11 @@ class Orchestrator:
                                  {"action": "decide", "session": req["id"], "choice": "always_full"})
             row = (self.pane_rows(tab) or [{}])[0]
             last[0] = row
+            if row.get("has_frame") and "window_id" in row and not row["window_id"] and "tab_focus" not in rec:
+                # A frame, but the pane is in no window: its tab is not the one shown. Select it once.
+                rec["tab_focus"] = self.app_rpc(self.viewer, a.app_viewer, "action.run", {
+                    "action": "tab.focus", "origin": "cli", "focus": True,
+                    "target": {"kind": "tab", "id": tab}})
             ok = row.get("phase") == "connected" and row.get("has_frame") and row.get("window_id")
             return row if ok else None
 
@@ -3640,15 +3933,20 @@ class Orchestrator:
         if not row and self.app_release and last[0].get("has_frame") and "window_id" not in last[0]:
             raise RuntimeError("the Release app's mac_screen.state has no window_id (a NIGHTLY before "
                                "the pane's window fields): observe cannot find its window")
+        if not row and last[0].get("has_frame") and "window_id" in last[0] and not last[0]["window_id"]:
+            rec["pane"] = pane_brief(last[0])
+            # The reason leads with the details: the leg's null keeps only the error's tail.
+            raise RuntimeError(f"tab.focus: {json.dumps(rec.get('tab_focus'), sort_keys=True)}; the pane: "
+                               f"{json.dumps(rec['pane'], sort_keys=True)}; the app's Mac Screen pane has "
+                               "frames of the host, but the pane has no on-screen window (window_id null) "
+                               "after its tab was selected, so observe cannot time it")
         if not row:
+            rec["pane"] = pane_brief(last[0])
+            hint = "" if a.app_host_app else ", or pass --app-host-app"
             raise RuntimeError("the app's Mac Screen pane showed no frame of the host in "
-                               f"{a.timeout:g} s (approve it on the host, or pass --app-host-app)")
-        if row.get("session_scope") != "full":
-            raise RuntimeError(f"the pane's session is {row.get('session_scope')!r}, not full control")
-        if row.get("window_on_primary_display") is False:
-            raise RuntimeError("the app's window is not on the main display (marker-locate reads -D 1)")
-        rec["tab"] = tab
-        return row
+                               f"{a.timeout:g} s (approve it on the host{hint}); the pane: "
+                               f"{json.dumps(rec['pane'], sort_keys=True)}")
+        return tab, row
 
     def viewer_hub(self):
         """The viewer app's device hub: `debug.device_hub state` (DEV), or a Release app's
@@ -3656,7 +3954,10 @@ class Orchestrator:
         a = self.a
         if not getattr(self, "app_release", False):
             return self.app_rpc(self.viewer, a.app_viewer, "debug.device_hub", {"action": "state"})
-        hub = self.app_rpc(self.viewer, a.app_viewer, APP_STATE_METHOD, {}).get("hub") or {}
+        reply = self.app_rpc(self.viewer, a.app_viewer, APP_STATE_METHOD, {})
+        if reply.get("error"):  # kept for the failure's reason (hub_not_ready)
+            return {"error": reply["error"], "signed_in": False}
+        hub = reply.get("hub") or {}
         return dict(hub, signed_in=bool(hub.get("running") and hub.get("registered")))
 
     def pane_rows(self, tab=None):
@@ -3694,6 +3995,28 @@ class Orchestrator:
             timings["short_window"] = n
         return timings
 
+    def app_failure_evidence(self, since):
+        """Why the app pane showed no picture, from both Macs: the host app's whole hub row and
+        each app's Mac Screen log lines since SINCE (APP_DIAG_CATEGORIES). The pane row's
+        hub_phase stream_failed with no hub_reason names neither end; these do. Never raises."""
+        a = self.a
+        out = {}
+        host_app = getattr(a, "app_host_app", None)
+        if host_app:
+            try:
+                out["host_hub"] = self.host_hub()
+            except Exception as e:  # noqa: BLE001
+                out["host_hub"] = {"null": ends(repr(e), 200)}
+        for side, remote, app in (("viewer", self.viewer, a.app_viewer), ("host", self.host, host_app)):
+            if not app:
+                out[f"{side}_log"] = {"null": "no --app-host-app: no app on the host to read"}
+                continue
+            try:
+                out[f"{side}_log"] = self.app(remote, app, "logs", "--since", f"{since:.0f}", timeout=150)
+            except Exception as e:  # noqa: BLE001
+                out[f"{side}_log"] = {"null": ends(repr(e), 200)}
+        return out
+
     def close_app_pane(self, rec):
         a = self.a
         row = rec.get("pane") or {}
@@ -3705,8 +4028,12 @@ class Orchestrator:
                 # Only the app this run launched; a reused one keeps running.
                 rec["quit"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
                                            {"id": "quitEndSessions"}, timeout=60)
+            elif (rec.get("window_fit") or {}).get("zoomed"):
+                # A reused app gets its window's own size back: a second zoom restores it.
+                rec["window_fit"]["unzoom"] = self.app_rpc(self.viewer, a.app_viewer, "action.run",
+                                                           {"action": "zoomWindow", "origin": "cli"})
         except Exception as e:  # noqa: BLE001
-            rec["close_error"] = repr(e)[-300:]
+            rec["close_error"] = ends(repr(e), 300)
 
     def run_presented(self):
         """Key press to the presented frame through a visible viewer pane on the viewing Mac
@@ -3758,7 +4085,8 @@ class Orchestrator:
                 **({"app": a.app_viewer, "tab": rec.get("tab"), "host_device": rec.get("host_device"),
                     "transport": row.get("transport"), "path": row.get("path"),
                     "encode_profile": a.encode_profile,
-                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied")}
+                    "encode_profile_applied": (rec.get("launch") or {}).get("encode_profile_applied"),
+                    "encode_profile_setting": (rec.get("launch") or {}).get("encode_profile_setting")}
                    if app_mode else {}))
             rec["presented_source"] = self.presented_source
             cmd = (f"{self.root}/bin/cmux-rd observe --pid {int(pid)} "
@@ -3783,14 +4111,16 @@ class Orchestrator:
                                    {"null": led.get("error") or "the app logged no stage ledger"})
                 rec["app_ledger_lines"] = led.get("lines")
         except Exception as e:  # noqa: BLE001
-            rec.update({"ok": False, "error": repr(e)[-400:]})
+            rec.update({"ok": False, "error": ends(repr(e), 800)})
+            if app_mode:
+                rec["evidence"] = self.app_failure_evidence(started)
             if self.presented_source is None:
-                self.presented_source = {"null": f"{rec.get('source', 'presented-flags')}: {repr(e)[-200:]}"}
+                self.presented_source = {"null": f"{rec.get('source', 'presented-flags')}: {ends(repr(e), 800)}"}
         finally:
             try:
                 self.rig({"cmd": "stop"})  # the marker this leg started
             except Exception as e:  # noqa: BLE001
-                rec["stop_error"] = repr(e)[-200:]
+                rec["stop_error"] = ends(repr(e), 200)
             if app_mode:
                 self.close_app_pane(rec)
         self.log(rec)
@@ -3863,7 +4193,7 @@ class Orchestrator:
                         "close", "--pid", win["pid"], *(["--launched"] if win.get("launched") else []),
                         "--state", f"{self.root}/state")})
                 except Exception as e:  # noqa: BLE001
-                    self.log({"stack": "apple", "close_error": repr(e)[-200:]})
+                    self.log({"stack": "apple", "close_error": ends(repr(e), 200)})
 
     def observe(self, stack, pid, window, origin, cell, at):
         """cmux-rd observe on the viewing Mac against one visible viewer window: key press posted
@@ -3884,12 +4214,12 @@ class Orchestrator:
             rec.update({k: rep.get(k) for k in ("p50_ms", "p95_ms", "n", "method", "error")
                         if rep.get(k) is not None})
         except Exception as e:  # noqa: BLE001
-            rec.update({"ok": False, "error": repr(e)[-400:]})
+            rec.update({"ok": False, "error": ends(repr(e), 800)})
         finally:
             try:
                 self.rig({"cmd": "stop"})  # the marker this leg started
             except Exception as e:  # noqa: BLE001
-                rec["stop_error"] = repr(e)[-200:]
+                rec["stop_error"] = ends(repr(e), 200)
         self.log(rec)
         return rec["presented_ms"] if rec.get("ok") else None
 
@@ -3919,7 +4249,7 @@ class Orchestrator:
                     rec.update(rep)
                     rec["ok"] = "error" not in rep
                 except Exception as e:  # noqa: BLE001
-                    rec.update({"ok": False, "error": repr(e)[-400:]})
+                    rec.update({"ok": False, "error": ends(repr(e), 800)})
                 if n < 1:
                     rec["warmup"] = True
                 self.log(rec)
@@ -3975,12 +4305,12 @@ class Orchestrator:
             holds = self.shape_run("holds")
             rec["holds"] = [json.loads(x) for x in holds.splitlines() if x.startswith("{")]
         except Exception as e:  # noqa: BLE001 - the holds log is evidence; the clear still runs
-            rec["holds_error"] = repr(e)[-200:]
+            rec["holds_error"] = ends(repr(e), 200)
         try:
             self.shape_run("clear")
             self.shaped = False
         except Exception as e:  # noqa: BLE001
-            rec["clear_error"] = repr(e)[-400:] + " (the watchdog clears it after --shape-max-s)"
+            rec["clear_error"] = ends(repr(e), 800) + " (the watchdog clears it after --shape-max-s)"
         self.log(rec)
 
     def shape_run(self, verb):
@@ -4026,7 +4356,7 @@ class Orchestrator:
             self.log({"clock_end": clock1,
                       "drift_ms": (clock1["offset_ns"] - clock0["offset_ns"]) / 1e6})
         except Exception as e:  # noqa: BLE001 - the drift check never costs the table
-            self.log({"clock_end_error": repr(e)[-400:]})
+            self.log({"clock_end_error": ends(repr(e), 800)})
         self.table(results, clock0, rows)
         return self.budget(stacks, rows, clock0)
 
@@ -4150,7 +4480,7 @@ def cmd_run(args):
             # and its cause instead of only missing its table (a wifi-away leg whose `sudo -n` asked for a password).
             if getattr(args, "out", None):
                 with open(args.out, "a") as out:
-                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": repr(e)[-400:]}) + "\n")
+                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": ends(repr(e), 800)}) + "\n")
     budgets = [b for b in budgets if b]
     if budgets:  # every leg failed: no table, so the failure below is the last line
         print()
@@ -4304,7 +4634,7 @@ def build_parser():
                    "its device id, and it approves the viewer's request (always full)")
     r.set_defaults(fn=cmd_run)
     ap_ = sub.add_parser("app", help="on the viewing Mac: drive a cmux NEXT app (--app-viewer)")
-    ap_.add_argument("action", choices=("rpc", "launch", "locate", "ledger"))
+    ap_.add_argument("action", choices=("rpc", "launch", "locate", "ledger", "logs"))
     ap_.add_argument("method", nargs="?", help="rpc: the control socket method")
     ap_.add_argument("params", nargs="?", help="rpc: its params as JSON")
     ap_.add_argument("--app", required=True, help="the app bundle")
@@ -4317,7 +4647,7 @@ def build_parser():
     ap_.add_argument("--wait", type=float, default=120, help="launch/locate: seconds")
     ap_.add_argument("--locate", help="locate: the screen-eval-marker-locate binary")
     ap_.add_argument("--pid", type=int, help="ledger: the app's process")
-    ap_.add_argument("--since", type=float, help="ledger: epoch seconds")
+    ap_.add_argument("--since", type=float, help="ledger/logs: epoch seconds")
     ap_.set_defaults(fn=cmd_app)
     sa = sub.add_parser("apple", help="on the viewing Mac: open or close Screen Sharing.app (--apple-viewer)")
     sa.add_argument("action", choices=("open", "close"))

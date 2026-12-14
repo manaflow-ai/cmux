@@ -46,7 +46,7 @@ import Testing
         #expect(previous.scope == SidebarNavigation.workspacesScope)
     }
 
-    /// Off (the default), the keys cycle the focused pane's tabs, as they ship.
+    /// With Workspaces as Tabs off, the keys cycle the focused pane's tabs.
     @Test(arguments: ["terminal", "page", "agent"])
     func offTheKeysStillCycleTabs(_ surface: String) {
         #expect(Self.winner("cmd+shift+rightbracket", in: surface, tabs: false).command == "nextSurface")
@@ -77,9 +77,7 @@ import Testing
         return rows.compactMap { if case .object(let entry) = $0 { entry } else { nil } }
     }
 
-    /// Off (the default, Release builds too), the shortcut list is the shipped one: no workspaces-as-tabs
-    /// row, so no new conflict badge on Cmd-Shift-[ / ], whose rows list only the pane tab actions.
-    /// On, the two rows appear.
+    /// Turning off Workspaces as Tabs removes its two rows from the shortcut list.
     @Test func offTheShortcutListIsTheShippedOne() {
         let off = Self.rows(Self.off), on = Self.rows(Self.on)
         // Closures stay outside #expect: the fleet toolchain refuses a rethrows call inside it.
