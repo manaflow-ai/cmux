@@ -133,6 +133,22 @@ class RequestWalkBoundTests(unittest.TestCase):
         result = subprocess.run(["bash", str(self.script)], cwd=self.repo, env=full, capture_output=True, text=True, timeout=40)
         return result, time.monotonic() - started
 
+    def test_admitted_source_and_same_sha_fallback_use_the_workflow_scanner(self):
+        source = self.repo
+        self.repo = self.tmp / "workspace"
+        self.repo.mkdir()
+        (source / ".tick-tooling").rename(self.repo / ".tick-tooling")
+        # Only the scanner in the sibling checkout can skip the newest candidate.
+        scan = self.repo / ".tick-tooling/scripts/ci/nightly_next_precheck_scan.py"
+        scan.write_text(f'print("{self.shas[0]} skip fixture")\n')
+        self.behave("broken", "request")
+        for name in (".tick-history", ".tick-source"):
+            with self.subTest(name=name):
+                shutil.copytree(source, self.repo / name)
+                result, _ = self.run_step(TICK_SOURCE_DIR=name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
+
     def test_a_commit_that_never_answers_is_a_refusal_and_the_walk_goes_on(self) -> None:
         self.behave("hang", "request")
         result, took = self.run_step(TICK_COMMIT_SECONDS="1")
