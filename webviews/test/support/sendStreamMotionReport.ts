@@ -140,16 +140,13 @@ export function analyze(samples: Sample[], frameMs: number[], dropped: number, t
   let liveGapMaxPx = 0;
   samples.forEach((sample, index) => {
     const before = samples[index - 1];
-    if (
-      sample.phase !== "send" &&
-      sample.phase !== "steer" &&
-      sample.phase !== "prompt" &&
-      Number.isFinite(sample.liveGap)
-    )
-      liveGapMaxPx = Math.max(liveGapMaxPx, sample.liveGap);
+    const gap = sample.liveGap ?? Number.NaN;
+    const gapBefore = before?.liveGap ?? Number.NaN;
+    if (sample.phase !== "send" && sample.phase !== "steer" && sample.phase !== "prompt" && Number.isFinite(gap))
+      liveGapMaxPx = Math.max(liveGapMaxPx, gap);
     if (!before || sample.phase === "send" || sample.phase === "steer" || sample.phase === "prompt") return;
-    if (!Number.isFinite(sample.liveGap) || !Number.isFinite(before.liveGap)) return;
-    liveGapJumpPx = Math.max(liveGapJumpPx, Math.abs(sample.liveGap - before.liveGap));
+    if (!Number.isFinite(gap) || !Number.isFinite(gapBefore)) return;
+    liveGapJumpPx = Math.max(liveGapJumpPx, Math.abs(gap - gapBefore));
   });
   const streaming = samples.filter((sample) => sample.phase === "stream" || sample.phase === "segment");
   const lags = streaming.map((sample) => sample.lag);
