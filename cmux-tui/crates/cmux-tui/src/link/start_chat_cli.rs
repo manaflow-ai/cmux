@@ -310,9 +310,6 @@ pub(super) fn valid_workspace(workspace: &str) -> bool {
 struct PlanRequest {
     key: String,
     account: String,
-    /// Who is signed in (the server's user id): only a machine they made is reused.
-    #[serde(default)]
-    user: Option<String>,
     /// The Mac workspace of the tab that sent; None for a send from no workspace.
     #[serde(default)]
     workspace: Option<String>,
@@ -1356,6 +1353,7 @@ pub(super) fn with_handling(
 /// workspace's own machine pinned elsewhere, moves the workspace with it
 /// (Leo, 2026-10-31: "picked zesty-indigo-lemur in the machine picker, but the
 /// chat stayed on sr2-tunnel-probe"), unless another workspace has the pick.
+#[cfg(test)]
 pub(super) fn pin(
     ledger: &Path,
     key: &str,
@@ -1395,6 +1393,7 @@ fn pin_with_provider(
     }
 }
 
+#[cfg(test)]
 fn create_begin(ledger: &Path, key: &str, account: &str, name: &str, create_key: &str) -> Value {
     create_begin_with_provider(ledger, key, account, name, create_key, None)
 }

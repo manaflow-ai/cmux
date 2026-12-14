@@ -33,9 +33,12 @@ EOF
 base="$(python3 "$tmp/root/scripts/ci/nightly_version.py" next-base --root "$tmp/root")"
 [ "$base" = "3.4.5" ] || { echo "next-base printed '$base', want 3.4.5 from [workspace.package]" >&2; exit 1; }
 
-# The real tree's cmux-next version is 1.0.0.
+# The real tree's cmux-next version is its [workspace.package] version, whatever release it names (a literal here went
+# red when d3f96578 moved it to 2.0.0).
+want="$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["version"])' \
+  "$root_dir/cmux-tui/Cargo.toml")"
 real="$(python3 "$root_dir/scripts/ci/nightly_version.py" next-base --root "$root_dir")"
-[ "$real" = "1.0.0" ] || { echo "cmux-next version is '$real', want 1.0.0" >&2; exit 1; }
+[ -n "$want" ] && [ "$real" = "$want" ] || { echo "cmux-next version is '$real', want '$want' ([workspace.package])" >&2; exit 1; }
 
 # The nightly marketing version derives from the same base.
 marketing="$(python3 "$tmp/root/scripts/ci/nightly_version.py" marketing --track nightly-next \

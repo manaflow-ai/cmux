@@ -26,6 +26,7 @@ fn conn(id: &str, kind: &'static str, signed_in: bool, default_for: &[&str]) -> 
         launch_harness: None,
         account: None,
         merged_ids: Vec::new(),
+        particle: false,
     }
 }
 

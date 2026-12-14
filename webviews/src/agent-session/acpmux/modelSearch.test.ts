@@ -233,3 +233,30 @@ test("the index lists each harness's bigger versions first, harnesses in catalog
     "Claude Code: Fable 5.1",
   ]);
 });
+
+test("SearchIndex filterWithHolds matches holdsWords across typed, fuzzy, typo, and narrowed passes, and search lazily scores identically", async () => {
+  const { SearchIndex } = await import("../../search/engine");
+  const items = [
+    { id: "claude-opus-5-5", name: "Opus 5.5", group: "Claude Code" },
+    { id: "claude-sonnet-4-5", name: "Sonnet 4.5", group: "Claude Code" },
+    { id: "gpt-5-mini", name: "GPT-5 Mini", group: "Codex" },
+    { id: "openrouter/nemotron-4", name: "Nemotron 4", group: "OpenRouter" },
+  ];
+  const config = {
+    key: (item: (typeof items)[number]) => item.id,
+    fields: (item: (typeof items)[number]) => [item.name, item.id, item.group],
+    weights: [1, 0.85, 0.5],
+  };
+  const filteredFirst = SearchIndex.build(items, config);
+  const directSearch = SearchIndex.build(items, config);
+  for (const q of ["o", "op", "opu", "opus", "opus 5", "opus 5.", "opus 5.5", "snt", "gpm", "gpt5", "opsu"]) {
+    const { items: matched, held } = filteredFirst.filterWithHolds(q);
+    expect(matched.length).toBe(filteredFirst.filter(q).length);
+    for (let i = 0; i < matched.length; i += 1) {
+      const idx = items.indexOf(matched[i]!);
+      const expectedHeld = filteredFirst.holdsWords(idx, q);
+      expect(held === undefined ? true : held[i] === 1).toBe(expectedHeld);
+    }
+    expect(filteredFirst.search(q)).toEqual(directSearch.search(q));
+  }
+});

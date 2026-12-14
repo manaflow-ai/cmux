@@ -165,7 +165,9 @@ pub(crate) fn encode_marker(out: &mut Vec<u8>, synced_through: Lsn) {
 }
 
 /// Appends one encoded record to `out`. `payload_crc` is the CRC-32 state of the payload alone,
-/// computed by the caller off any lock ([`payload_crc`]).
+/// computed by the caller off any lock ([`payload_crc`]). Tests only: an appender makes its record
+/// with [`unsealed_record`] off the journal's lock and seals it under it.
+#[cfg(test)]
 pub(crate) fn encode_record(
     out: &mut Vec<u8>,
     lsn: Lsn,
@@ -174,24 +176,42 @@ pub(crate) fn encode_record(
     payload: &[u8],
     payload_crc: &crc32fast::Hasher,
 ) {
+    let mut record = unsealed_record(kind, class, payload);
+    seal_record(&mut record, lsn, payload_crc);
+    out.extend_from_slice(&record);
+}
+
+/// One encoded record of `payload` without its LSN and checksum, which [`seal_record`] sets: an
+/// appender copies the payload here before it takes the journal's lock.
+pub(crate) fn unsealed_record(kind: u16, class: Class, payload: &[u8]) -> Vec<u8> {
     let mut head = [0u8; RECORD_HEADER_LEN];
     let mut at = Cursor::new(&mut head);
     at.put(&0u32.to_le_bytes());
     at.put(&u32_len(payload.len()).to_le_bytes());
-    at.put(&lsn.to_le_bytes());
+    at.put(&Lsn::default().to_le_bytes());
     at.put(&kind.to_le_bytes());
     at.put(&[class.code(), 0]);
-    let mut crc = crc32fast::Hasher::new();
-    crc.update(head.get(4..).unwrap_or_default());
-    crc.combine(payload_crc);
-    if let Some(field) = head.get_mut(..4) {
-        field.copy_from_slice(&crc.finalize().to_le_bytes());
-    }
-    out.extend_from_slice(&head);
-    out.extend_from_slice(payload);
+    let mut record = Vec::with_capacity(record_len(payload.len()));
+    record.extend_from_slice(&head);
+    record.extend_from_slice(payload);
+    record
 }
 
-/// The CRC-32 state of `payload`, for [`encode_record`].
+/// Sets the LSN of a record [`unsealed_record`] made, and its checksum. `payload_crc` is the
+/// CRC-32 state of the payload alone ([`payload_crc`]).
+pub(crate) fn seal_record(record: &mut [u8], lsn: Lsn, payload_crc: &crc32fast::Hasher) {
+    if let Some(field) = record.get_mut(8..16) {
+        field.copy_from_slice(&lsn.to_le_bytes());
+    }
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(record.get(4..RECORD_HEADER_LEN).unwrap_or_default());
+    crc.combine(payload_crc);
+    if let Some(field) = record.get_mut(..4) {
+        field.copy_from_slice(&crc.finalize().to_le_bytes());
+    }
+}
+
+/// The CRC-32 state of `payload`, for [`seal_record`].
 pub(crate) fn payload_crc(payload: &[u8]) -> crc32fast::Hasher {
     let mut crc = crc32fast::Hasher::new();
     crc.update(payload);

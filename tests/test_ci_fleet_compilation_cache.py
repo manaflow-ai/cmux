@@ -164,6 +164,11 @@ class FleetCacheTests(unittest.TestCase):
         for step in (warmer, release):
             self.assertIn("bash scripts/ci/fleet-compilation-cache.sh", step)
             self.assertIn('"${fleet_cache_settings[@]}"', step)
+        self.assertIn(
+            'CMUX_FLEET_CAS_DERIVED_DATA="$PWD/build-universal" '
+            'bash scripts/ci/fleet-compilation-cache.sh',
+            release,
+        )
 
     def _run_nightly_release_stub(self, diagnostic, **extra_env):
         self._stage_nightly_release_scripts()

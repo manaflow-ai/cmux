@@ -11,6 +11,9 @@
 //
 // The default IR is webviews/src/protocol/ir/pane-protocol.json, committed beside this generator;
 // --ir reads another (the Rust crate's emit is cmux-tui/crates/cmux-pane-protocol/spec/pane-protocol.json).
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: none
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import path from "node:path";

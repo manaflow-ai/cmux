@@ -394,6 +394,11 @@
       "after_minutes": 10,
       "served_by": "The packed controller slot serves thin fleet clients; its fallback keeps a stalled nightly job from holding the queue."
     },
+    "cmux-linux": {
+      "fallback": "another runner in the same persistent pool; queued jobs take the first available runner",
+      "after_minutes": 10,
+      "served_by": "The owned Linux runner pool also serves cmux-fleet-linux-x64. The fleet's single-host-fallbacks.json records the runner pool reconciler and its recovery behavior."
+    },
     "cmux-linux-nightly": {
       "fallback": "another runner pool",
       "after_minutes": 2,

@@ -147,6 +147,10 @@ pub(super) struct Connection {
     /// list order: their routes stay, as this row's fallbacks.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub merged_ids: Vec<String>,
+    /// An endpoint that runs Particle's inference (`byo_endpoint::is_particle`): the app lists it
+    /// only while Particle's release gate is open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub particle: bool,
 }
 
 /// An API-key provider: its label, the families it serves and its base URLs.
@@ -431,6 +435,7 @@ fn connection(route: &Route, facts: Facts, b: &Bindings) -> Connection {
         }),
         account: facts.account,
         merged_ids: Vec::new(),
+        particle: false,
     }
 }
 
@@ -522,6 +527,7 @@ fn endpoint_connection(
         launch_harness: can_serve_cloud.then(|| kind.harness()),
         account: None,
         merged_ids: Vec::new(),
+        particle: byo_endpoint::is_particle(id, profile),
     })
 }
 
@@ -1227,6 +1233,7 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         launch_harness: None,
         account: None,
         merged_ids: Vec::new(),
+        particle: false,
     })
 }
 

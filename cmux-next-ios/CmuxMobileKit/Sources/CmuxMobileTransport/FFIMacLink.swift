@@ -123,10 +123,16 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     private let handle: LinkHandle
     private let observer: StateObserver
     private let tags: LinkTimelineTags
+    /// Writes the tunnel's repair notes to this phone's log (`LinkRepairLog`).
+    private let repairLog: Task<Void, Never>?
+    /// The link's bandwidth windows on the session timeline, for as long as this link lives.
+    private let bandwidth: LinkBandwidthTimeline
 
     init(handle: LinkHandle, transport: TransportKind, observer: StateObserver, tags: LinkTimelineTags) {
         self.handle = handle
+        self.repairLog = LinkRepairLog.follow(handle)
         self.tags = tags
+        self.bandwidth = LinkBandwidthTimeline(handle: handle, tags: tags)
         self.transport = transport
         self.observer = observer
         self.states = observer.stream
@@ -159,7 +165,45 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
         }
     }
 
+    func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openListChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
+    func openChatsChannel(args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFISplitChannel(handle: try await handle.openAcpmuxSplit(argsJson: json, secondOnMain: true))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
+    func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openChatChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
+    func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openBodyChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
     var hasInputLane: Bool { true }
+
+    var hasChatLane: Bool { handle.hasChatLane() }
 
     var connectedPath: LinkPathKind? { handle.path().kind }
 
@@ -186,6 +230,7 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     }
 
     func close() async {
+        repairLog?.cancel()
         handle.close()
     }
 }
@@ -347,6 +392,41 @@ final class FFIChannel: LinkChannel, TimelineTagged, @unchecked Sendable {
         codes["reason"] = .reason(reason)
         SessionTimeline.shared.emit(.channel, "close", codes: codes, numbers: ["channel": Double(id)])
         await handle.close(code: code, reason: reason)
+    }
+}
+
+/// The chats' channel as the Rust link splits it (cmux-mobile-link-ffi `chat_split.rs`).
+final class FFISplitChannel: LinkChannel, OnScreenChats, @unchecked Sendable {
+    private let handle: AcpmuxSplitHandle
+    let id: UInt32
+    private let closeLock = NSLock()
+    private var closeInfo: LinkError?
+    var closedBy: LinkError? { closeLock.withLock { closeInfo } }
+
+    init(handle: AcpmuxSplitHandle) {
+        self.handle = handle
+        self.id = handle.id()
+    }
+
+    func send(_ data: Data) async throws {
+        do { try await handle.send(data: data) } catch let error as CmuxMobileError { throw error.linkError }
+    }
+
+    func receive() async throws -> Data? {
+        switch await handle.recv() {
+        case .data(let bytes): return bytes
+        case .closed(let code, let reason):
+            closeLock.withLock { closeInfo = LinkError(code: code, message: reason) }
+            return nil
+        }
+    }
+
+    func close(code: String, reason: String) async {
+        await handle.close(code: code, reason: reason)
+    }
+
+    func chatsToMove() async -> [String] {
+        await handle.chatsToMove()
     }
 }
 

@@ -105,3 +105,47 @@ async fn the_wait_between_tries_doubles_up_to_its_bound() {
     }
     assert!(!circuit.rehome_due());
 }
+
+#[derive(Default)]
+struct CountsConnects {
+    connects: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl Tickets for CountsConnects {
+    async fn register(&self) -> Result<CarrierAnswer, String> {
+        Err("no register here".into())
+    }
+
+    async fn connect(&self, _peer: &str) -> Result<CarrierAnswer, String> {
+        self.connects.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err("no connect here".into())
+    }
+
+    fn shown(&self) -> String {
+        "https://hub.example".into()
+    }
+}
+
+// 2026-12-14: the nearest placed relay took no socket within the 2 s bound, and every kept
+// circuit that fell back was moved back onto it 30 s later, died there and fell back again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_circuit_is_moved_back_while_a_relay_that_took_no_socket_is_held_down() {
+    let tickets = Arc::new(CountsConnects::default());
+    let carrier = HubCarrier::new(tickets.clone(), [7u8; 32], Timings::default());
+    let fallback = keep(&carrier, "on-fallback").await;
+    fallback.fell_back(Duration::ZERO);
+    carrier.relay_hold.failed("relay+wss://placed.example.test");
+
+    let slot = carrier.kept.slot("on-fallback", CircuitLane::Cheap);
+    assert!(!carrier.rehome("on-fallback", CircuitLane::Cheap, &slot).await);
+    assert_eq!(
+        tickets.connects.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a kept circuit was dialed back while the relay that took no socket was held down"
+    );
+    // The circuit on the fallback relay stays, uncut, and its next try waits.
+    assert!(!fallback.is_closed());
+    assert!(slot.lock().await.live.as_ref().is_some_and(|live| Arc::ptr_eq(live, &fallback)));
+    assert!(!fallback.rehome_due());
+}
