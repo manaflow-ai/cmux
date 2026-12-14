@@ -198,6 +198,7 @@ jobs:
     steps:
       # Check out the fleet client bootstrap. The display worker checks out the harness and builds the head.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Its own path, so a sparse tree never turns a reused full checkout in the workspace sparse

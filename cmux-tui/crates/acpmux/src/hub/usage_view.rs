@@ -220,6 +220,10 @@ pub(crate) struct UsageCache {
     /// How long each pass's read takes on top of its own (a slow reader's stub).
     #[cfg(test)]
     read_delay_ms: std::sync::atomic::AtomicU64,
+    /// The pass clock's fixed time, none (0) for the wall clock: a test that injects stats
+    /// keeps a pass from coming due however slow its host runs ([`Hub::usage_pass_now`]).
+    #[cfg(test)]
+    pass_clock_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Default for UsageCache {
@@ -245,6 +249,8 @@ impl Default for UsageCache {
             sources_read: Default::default(),
             #[cfg(test)]
             read_delay_ms: Default::default(),
+            #[cfg(test)]
+            pass_clock_ms: Default::default(),
         }
     }
 }
@@ -539,11 +545,23 @@ impl Hub {
         }
     }
 
+    /// When a pass would start now: the wall clock, or a test's fixed one.
+    fn usage_pass_now(&self) -> u64 {
+        #[cfg(test)]
+        {
+            let fixed = self.usage_stats.pass_clock_ms.load(Ordering::SeqCst);
+            if fixed != 0 {
+                return fixed;
+            }
+        }
+        crate::store::now_ms()
+    }
+
     /// Reads every chat's usage, after the pass that runs if one does, unless one started in
     /// the last few seconds and no turn ended since.
     pub(crate) async fn refresh_usage_stats(&self) {
         let mut last = self.usage_stats.pass.lock().await;
-        let now = crate::store::now_ms();
+        let now = self.usage_pass_now();
         let dirty = self.usage_stats.dirty.swap(false, Ordering::SeqCst);
         if !dirty && now.saturating_sub(*last) < REFRESH_EVERY_MS {
             return;
@@ -987,6 +1005,13 @@ impl Hub {
 
 #[cfg(test)]
 impl Hub {
+    /// Fixes the pass clock at now: after the first pass, no pass comes due by time alone,
+    /// however long the test's host takes; a turn's end ([`Self::usage_pass_due_for_test`])
+    /// still runs one.
+    pub(crate) fn fix_usage_pass_clock_for_test(&self) {
+        self.usage_stats.pass_clock_ms.store(crate::store::now_ms(), Ordering::SeqCst);
+    }
+
     /// The next read runs a pass however soon, as after a turn's end.
     pub(crate) fn usage_pass_due_for_test(&self) {
         self.usage_stats.dirty.store(true, Ordering::SeqCst);
