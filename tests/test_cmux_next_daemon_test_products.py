@@ -66,7 +66,7 @@ class DaemonTestProducts(unittest.TestCase):
 
     def test_build_names_products_not_every_test(self) -> None:
         self.assertIn('--product "$product"', self.block)
-        self.assertRegex(self.block, r'CMUX_NEXT_FOLD_GENERATED" == true \]\]; then\n\s+build "" --build-tests',
+        self.assertRegex(self.block, r'CMUX_NEXT_FOLD_GENERATED" == true \]\]; then\n[^\n]*-- swift build --build-tests\n\s+else',
                          "--build-tests only for the folded generated-files checks")
 
     def test_every_run_names_one_built_product(self) -> None:
