@@ -499,3 +499,36 @@ fn a_peer_url_matches_its_user_exactly_and_its_host_in_any_case() {
     assert!(!same_ssh_url("ssh://alice@host.example", "ssh://host.example"));
     assert!(!same_ssh_url("ssh://alice@host.example:2222", "ssh://alice@host.example"));
 }
+
+/// Two peers named port 47811 while their daemons
+/// listened on 49254 and 56580, and `machine doctor --fix` named the mismatch and changed
+/// nothing. The check without --fix still changes nothing; with it the peer is repointed.
+#[tokio::test]
+async fn doctor_fix_repoints_a_peer_at_the_port_its_daemon_listens_on() {
+    let listening = PeerTarget { port: 49254, ..target(None) };
+    let fake = Fake::default();
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://huge-blue:47900", "connected": false}));
+    let r = peer_with(&fake, &listening, false).await;
+    assert_eq!(r.state, StepState::Fail, "{r:?}");
+    assert!(r.fix.as_deref().unwrap_or("").contains("--fix"), "{r:?}");
+    assert!(!fake.mutated_here());
+    let r = peer_with(&fake, &listening, true).await;
+    assert_eq!(r.state, StepState::Fixed, "{r:?}");
+    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://huge-blue:49254");
+    // A peer whose URL names no port follows the machine's listener record: nothing to move.
+    let fake = Fake::default();
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://huge-blue", "connected": true}));
+    assert_eq!(peer_with(&fake, &listening, false).await.state, StepState::Ok);
+    assert!(!fake.mutated_here());
+    // Another machine under that name is still never overwritten.
+    let fake = Fake::default();
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://other-box:47900", "connected": true}));
+    assert_eq!(peer_with(&fake, &listening, true).await.state, StepState::Fail);
+    assert!(!fake.mutated_here());
+}
