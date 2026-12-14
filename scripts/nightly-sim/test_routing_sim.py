@@ -114,6 +114,67 @@ class PublicationOracleInterleavings(unittest.TestCase):
                 self.assertEqual([v["rule"] for v in result], expected)
 
 
+class VirtualTimeBoundaries(unittest.TestCase):
+    def test_horizon_never_claims_to_reach_an_unprocessed_event(self):
+        from itertools import product
+        import sim
+
+        workflow = {"jobs": {"nightly-next-one": {"runs-on": "cmux-linux"}}}
+        for arrival, duration, horizon in product(
+                (0, 3, 10), (0, 1, 5, 20), (0, 1, 5, 10, 20)):
+            with self.subTest(arrival=arrival, duration=duration, horizon=horizon):
+                scenario = {
+                    "name": "virtual-boundary",
+                    "runs": [{"id": "release", "event": "push",
+                              "sha": "a" * 40, "at": arrival}],
+                    "jobs": {"nightly-next-one": {
+                        "result": "success", "duration": duration,
+                        "outputs": {"feed_written": "true"}}},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1], horizon=horizon)
+                replay.simulate()
+                report = replay.report()
+                completed = arrival + duration <= horizon
+                self.assertEqual(report["end_time"], min(horizon, arrival + duration))
+                self.assertEqual(report["stop_reason"],
+                                 "quiescent" if completed else "horizon")
+                self.assertEqual(len(report["publishes"]), int(completed))
+                self.assertEqual(report["runs"][0]["conclusion"],
+                                 "success" if completed else "in_progress")
+
+    def test_tick_budget_exhaustion_is_explicit(self):
+        from unittest.mock import patch
+        import sim
+
+        replay = sim.Sim({"jobs": {}}, {"name": "loop", "runs": []}, HERE.parents[1])
+        for cap in (1, 2, 5, 100):
+            with self.subTest(cap=cap), patch.object(replay, "_tick", return_value=True) as tick:
+                with self.assertRaisesRegex(RuntimeError, "tick budget"):
+                    replay.simulate(max_ticks=cap)
+                self.assertEqual(tick.call_count, cap)
+                self.assertEqual(replay.stop_reason, "tick_budget")
+
+    def test_malformed_time_inputs_are_rejected(self):
+        import sim
+
+        for horizon in (-1, float("nan"), float("inf")):
+            replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1], horizon=horizon)
+            with self.subTest(horizon=horizon), self.assertRaisesRegex(ValueError, "horizon"):
+                replay.simulate()
+        for duration in (-1, float("nan"), float("inf")):
+            replay = sim.Sim(
+                {"jobs": {"build": {"runs-on": "cmux-linux"}}},
+                {"runs": [{"id": "build", "event": "push", "sha": "a" * 40}],
+                 "jobs": {"build": {"result": "success", "duration": duration}}},
+                HERE.parents[1])
+            with self.subTest(duration=duration), self.assertRaisesRegex(ValueError, "duration"):
+                replay.simulate()
+        for budget in (0, -1, False, 1.5):
+            replay = sim.Sim({"jobs": {}}, {"runs": []}, HERE.parents[1])
+            with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, "budget"):
+                replay.simulate(max_ticks=budget)
+
+
 class RoutingSimTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

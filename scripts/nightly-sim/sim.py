@@ -306,9 +306,13 @@ class Sim:
             self.groups[group]["holder"] = None
 
     # --- the loop
-    def simulate(self) -> None:
+    def simulate(self, *, max_ticks: int = 100000) -> None:
+        if not math.isfinite(self.horizon) or self.horizon < 0:
+            raise ValueError("simulation horizon must be finite and nonnegative")
+        if type(max_ticks) is not int or max_ticks <= 0:
+            raise ValueError("simulation tick budget must be a positive integer")
         t = 0.0
-        for _ in range(100000):
+        for _ in range(max_ticks):
             progressed = self._tick(t)
             if progressed:
                 continue
@@ -320,10 +324,18 @@ class Sim:
                    for r in self.runs if not r.cancelled for j in r.jobs.values()):
                 nxt += [h["available_at"] for h in self.runner_hosts or [] if h["available_at"] > t]
             if not nxt:
+                self.stop_reason = "quiescent"
                 break
-            t = min(nxt)
-            if t > self.horizon:
+            next_t = min(nxt)
+            if next_t > self.horizon:
+                t = self.horizon
+                self.stop_reason = "horizon"
                 break
+            t = next_t
+        else:
+            self.end_time = t
+            self.stop_reason = "tick_budget"
+            raise RuntimeError(f"simulation tick budget {max_ticks} exhausted at minute {t:g}")
         self.end_time = t
 
     def _tick(self, t: float) -> bool:
@@ -499,6 +511,8 @@ class Sim:
             self.runner_claims[id(js)] = host
         js.state, js.start = "running", t
         duration = float(over.get("duration", self.sc.get("durations", {}).get(name, 1)))
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError(f"invalid simulation duration for job {name}: {duration}")
         js.end = t + duration
         if "result" in over and "steps" not in over:
             js.result = over["result"]
@@ -1159,7 +1173,9 @@ class Sim:
             entry["why_no_publish"] = [] if pub else self.why_no_publish(run)
             runs.append(entry)
         result = {"scenario": self.sc["name"], "runs": runs, "publishes": self.world.publishes,
-                  "feed_sha": self.world.feed_sha}
+                  "feed_sha": self.world.feed_sha,
+                  "end_time": getattr(self, "end_time", None),
+                  "stop_reason": getattr(self, "stop_reason", "not_started")}
         result["violations"] = invariants(result, self)
         return result
 
