@@ -196,6 +196,7 @@ BASE_REF = re.compile(
 PR_REF = re.compile(r"github\.(base_ref|head_ref)\s*==")
 PER_REF_SAVERS = SAVES + ("Swatinem/rust-cache@",)
 PER_REF_BASELINE_FILE = ROOT / "tests" / "ci_per_ref_cache_saves_baseline.txt"
+PR_RED_CHECKS_SOURCE_KEY = "pr-red-checks-src-${{ github.event.pull_request.base.sha }}"
 UNRESTRICTED_EVENTS = {
     "pull_request", "pull_request_target", "workflow_call", "workflow_dispatch", "merge_group",
     "workflow_run", "repository_dispatch",
@@ -265,6 +266,12 @@ def per_ref_saves() -> list[str]:
                 if not uses.startswith(PER_REF_SAVERS):
                     continue
                 inputs = step.get("with") or {}
+                # The comment workflow has three callers on one pull request. Its base-SHA source cache is reused by
+                # those callers in that pull request, so it avoids repeating the 30 MB checkout while never
+                # pretending that one PR's cache is a shared branch cache.
+                if (path.name == "pr-red-checks-comment.yml" and step.get("name") == "Save the base comment source"
+                        and str(inputs.get("key", "")) == PR_RED_CHECKS_SOURCE_KEY):
+                    continue
                 condition = f"{step.get('if', '')} {job_if}"
                 if uses.startswith("Swatinem/rust-cache@"):
                     save_if = str(inputs.get("save-if", ""))
@@ -274,7 +281,8 @@ def per_ref_saves() -> list[str]:
                 # A same-tree receipt (scripts/ci/same_tree_reuse.py) is one JSON file of a few hundred bytes,
                 # keyed by the tree it vouches for: it cannot crowd the 10 GB store, and the same pull request's
                 # re-runs and re-pushes of that tree are what read it. A react shard's receipt
-                # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same.
+                # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same,
+                # and so are head_tier.py's settled previous-head facts (ci.yml#changes, 9 kB median per head).
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
                 # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key

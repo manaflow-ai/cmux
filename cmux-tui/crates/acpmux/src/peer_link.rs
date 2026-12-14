@@ -229,7 +229,9 @@ impl Backoff {
     /// failures: a network gone for a minute (a train tunnel, a lid closed on Wi-Fi) is back on
     /// the next try about a second after it returns, not up to `WANTED_SLOW_CAP` later. The
     /// machines the slow cap was for are off or gone for good, so their outages outlast this.
-    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(90);
+    /// Three minutes covers the longest drop the remote-ssh-reconnect probe holds (150 s), which
+    /// came back in 12.3 s under a 90 s window: its later tries were up to `WANTED_SLOW_CAP` apart.
+    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(180);
 
     /// The failures `wanted_cap` counts for an outage `down_for` old: none while it is younger
     /// than `WANTED_FAST_OUTAGE`.
@@ -828,6 +830,9 @@ pub struct Link {
     pub last_seen: Option<u64>,
     /// When the link last went down, while it is down.
     pub down_since: Option<u64>,
+    /// When this computer last woke from a sleep while the link was down (`Link::woke`): the
+    /// retry clock counts from here, the outage still from `down_since`.
+    woke_at: Option<u64>,
     /// A parked peer's next automatic attempt, preserved across daemon updates.
     pub next_retry_at: Option<u64>,
     /// The next automatic attempt of a link that is down, parked or not (`nextRetryAt` on the
@@ -905,11 +910,23 @@ impl Link {
     /// first attempt still runs immediately; an explicit reconnect replaces the instance and
     /// also runs immediately, as does a use (`peer_demand.rs`) or a network change.
     pub fn retry_delay(&self, backoff: &mut Backoff, now: u64, jitter: f64) -> Duration {
-        if self.down_since.is_some_and(|at| now.saturating_sub(at) >= COLD_AFTER_MS) {
+        let retrying_since = self.down_since.map(|at| at.max(self.woke_at.unwrap_or(0)));
+        if retrying_since.is_some_and(|at| now.saturating_sub(at) >= COLD_AFTER_MS) {
             // Small positive jitter keeps many retired hosts from retrying in lockstep.
             Duration::from_secs(3_600) + Duration::from_secs(60).mul_f64(jitter.clamp(0.0, 1.0))
         } else {
             backoff.next(jitter)
+        }
+    }
+
+    /// This computer woke from a sleep while the link was down: the hour asleep is not an hour
+    /// of a machine that is gone, and the network that failed before the sleep may take a moment
+    /// to come back, so automatic retries count from now toward [`COLD_AFTER_MS`] and run the
+    /// quick ladder again (`BackoffWait::Woke`). The outage, what a list shows and the cold
+    /// sweep of its rows (`Link::cold`) still count from `down_since`.
+    pub fn woke(&mut self, now: u64) {
+        if self.down_since.is_some() {
+            self.woke_at = Some(now);
         }
     }
 
@@ -967,6 +984,7 @@ impl Link {
         self.overdue = false;
         self.last_seen = Some(now);
         self.down_since = None;
+        self.woke_at = None;
         self.next_retry_at = None;
         self.attempts = 0;
         self.ready_at = Some(now);

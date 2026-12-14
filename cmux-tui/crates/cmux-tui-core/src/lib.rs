@@ -154,13 +154,13 @@ mod shell_integration;
 #[cfg(unix)]
 mod shell_runs;
 mod shell_state;
-pub mod startup_timings;
+pub use cmux_startup_timings as startup_timings;
 use cmux_tui_util::short_id;
 mod sidebar_resource;
 pub mod sizing_policy;
 mod state;
 pub mod store_schemas;
-pub mod wait_pattern;
+pub use cmux_terminal_find::wait_pattern;
 use cmux_tui_util::stream_interrupt;
 #[cfg(unix)]
 mod holder_runtime;

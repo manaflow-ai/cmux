@@ -53,7 +53,7 @@ import {
   writePersistedDraft,
 } from "../composerDraft";
 import { paneContext } from "../paneContext";
-import { followHarnessChanges, rereadHarnesses, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
+import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog, rereadHarnesses } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
 import { harnessAccess } from "../harnessAccess";
@@ -208,6 +208,7 @@ import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
 import { setSuggestedTasks, subscribeSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
+import { openStartedOffer } from "../offer/openStartedOffer";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { pageEditHold, pageReleaseHold } from "../../../pages/shared/webSwap";
@@ -236,7 +237,7 @@ import {
   sendGestureParam,
   type SentFrom,
 } from "./sendHost";
-import { postScrollAnchor, openingAnchor } from "./scrollAnchorHost";
+import { postScrollAnchor, openingAnchor, placeBeforeSwitch, withRecord } from "./scrollAnchorHost";
 import { readWake } from "./wake";
 import { CLOUD_V2_TOOL_COMMANDS, cloudV2ToolCommand } from "../cloudV2";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
@@ -2134,6 +2135,8 @@ export function paneSnapshotEffect({
             ...(options ? { options } : {}),
           });
       };
+      // The newest `chat.select` reading its chat's place: an older one still reading never switches.
+      const selectPlace = { current: 0 };
       window.cmuxAcpmuxActions = {
         // In-page only: `accepted`: the composer holds the prompt until acpmux takes it.
         // `fromTrust`: a trust-held prompt, with its id and ticket.
@@ -2366,8 +2369,19 @@ export function paneSnapshotEffect({
         "chat.select": async ({ sessionId }) => {
           newTabStartGeneration.current += 1;
           harnessSwitch.cancel();
+          const id = String(sessionId);
+          // Where the reader left the chat, before it draws, as an adoption reads it (App.tsx
+          // `runAdoption`): the transcript opens at that place, never at the newest page first and then
+          // scrolled up to it (Leo, 2026-12-10). A later pick while it is read stands.
+          const reading = id !== client.selectedSession ? placeBeforeSwitch(id) : undefined;
+          if (reading) {
+            const ticket = ++selectPlace.current;
+            const place = await reading;
+            if (ticket !== selectPlace.current) return undefined;
+            setScrollAnchor(place);
+          }
           const leaving = newChatLeftover.current();
-          const selected = await client.select(String(sessionId)).catch((error: unknown) => {
+          const selected = await client.select(id).catch((error: unknown) => {
             leaving?.cancel();
             throw error;
           });
@@ -2955,7 +2969,7 @@ export function paneSnapshotEffect({
           if (!chat || !offer) throw new Error(translate("offer.failed"));
           const fresh = typeof worktree === "boolean" ? worktree : offer.worktree;
           const cwd = fresh ? await offerWorktree(callNative, offer) : offer.cwd;
-          return client.startOffer(chat, offer, cwd, offerPicks(params));
+          return client.startOffer(chat, offer, cwd, offerPicks(params), openStartedOffer);
         },
         // Do it here (cx-lo9yf): acpmux records the answer, then the task's prompt goes to this chat
         // as the person's own (queued behind a running turn).
@@ -3021,7 +3035,17 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture, expectedSessionId }) => {
+        "chat.switchModel": async ({
+          harness,
+          model,
+          effort,
+          fast,
+          mode,
+          text,
+          attachments,
+          gesture,
+          expectedSessionId,
+        }) => {
           // A held send may reach this action after reconnect or navigation.
           // Refuse it before taking a gesture or starting a fork of a different chat.
           if (
@@ -3194,7 +3218,9 @@ export function paneSnapshotEffect({
           if (quitting !== true && newTabNow.current && pageReleaseHold()) return { holdsPageState: true };
           // A subagent draft the storage refused lives only in this page (subagentDrafts.ts).
           if (quitting !== true && subagentDraftUnsaved()) return { holdsPageState: true };
-          const anchor = transcriptAnchor.current?.();
+          const placed = transcriptAnchor.current?.();
+          // With its row's record, so the page built again reads around it (scrollAnchorHost.ts `withRecord`).
+          const anchor = placed ? withRecord(placed, directClient.current, counted.current.transcriptRows) : placed;
           const composer = composerHandle.current?.wakeState();
           const attachments = [...chips, ...(composer?.attachments ?? [])];
           // Subagents' unsent prompts have no acpmux session: the host keeps them with the tab, this

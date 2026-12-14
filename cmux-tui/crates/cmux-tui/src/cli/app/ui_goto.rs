@@ -182,8 +182,9 @@ pub(crate) fn parse_size(text: &str) -> Result<(u32, u32), UsageError> {
 
 /// The parsed route table.
 pub(crate) fn table() -> Value {
-    serde_json::from_str(ROUTES_JSON)
-        .expect("ui_goto/routes.json is valid JSON (tests::table_is_well_formed)")
+    // The table is compiled in and tests::table_is_well_formed proves it parses; a table that
+    // did not would read as no routes (every goto says unknown route), not end the CLI.
+    serde_json::from_str(ROUTES_JSON).unwrap_or(Value::Null)
 }
 
 /// One step of a plan, in order.
