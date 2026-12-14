@@ -342,7 +342,10 @@ fn frecency_score(store: Option<&Frecency>, key: Option<&str>, now: f64) -> f64 
     let Some(entry) = store.entries.as_ref().and_then(|entries| entries.get(key)) else {
         return 0.0;
     };
-    let half_life = store.half_life.unwrap_or(DEFAULT_HALF_LIFE);
+    decayed_frecency(entry, now, store.half_life.unwrap_or(DEFAULT_HALF_LIFE))
+}
+
+fn decayed_frecency(entry: &crate::FrecencyEntry, now: f64, half_life: f64) -> f64 {
     let elapsed = (now - entry.last_used).max(0.0);
     entry.score * 2f64.powf(-elapsed / half_life)
 }
@@ -359,10 +362,13 @@ fn top_frecency_keys(store: Option<&Frecency>, limit: usize, now: f64) -> Vec<St
     if limit == 0 {
         return Vec::new();
     }
-    let Some(entries) = store.and_then(|store| store.entries.as_ref()) else { return Vec::new() };
+    let Some(store) = store else { return Vec::new() };
+    let Some(entries) = store.entries.as_ref() else { return Vec::new() };
+    let half_life = store.half_life.unwrap_or(DEFAULT_HALF_LIFE);
     let mut scored: Vec<(&String, f64)> = entries
-        .keys()
-        .map(|key| (key, frecency_score(store, Some(key), now)))
+        .iter()
+        .filter(|(key, _)| !key.is_empty())
+        .map(|(key, entry)| (key, decayed_frecency(entry, now, half_life)))
         .filter(|(_, score)| *score >= 0.05)
         .collect();
     let order = |a: &(&String, f64), b: &(&String, f64)| {

@@ -75,6 +75,18 @@ class RetryPrompts(unittest.TestCase):
         self.write("webviews/src/pages/Add.tsx", 'export const Add = () => <button>{t("project.retry")}</button>;\n')
         self.assertEqual(self.run_check()[0], 1)
 
+    def test_a_key_and_its_default_value_are_one_prompt(self) -> None:
+        self.write("Packages/macOS/CmuxNext/Sources/A/Strings.swift", """\
+            enum Strings {
+                static let reload = String(localized: "project.retry",
+                                           defaultValue: "Couldn't load it. Try again.", bundle: .module)
+            }
+        """)
+        sites, _ = crp.sites_in("Packages/macOS/CmuxNext/Sources/A/Strings.swift",
+                                (self.root / "Packages/macOS/CmuxNext/Sources/A/Strings.swift").read_text(),
+                                {"project.retry"})
+        self.assertEqual([site.line for site in sites], [3])
+
     def test_swift_button_and_rust_error_fail(self) -> None:
         self.write("cmux-next-ios/Kit/Sources/Chat/Screen.swift", 'Button("Try Again") { reload() }\n')
         self.write("cmux-tui/crates/acpmux/src/cli/chats.rs",
@@ -200,6 +212,14 @@ class RetryPrompts(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
         self.assertIn("ProductCopy.tsx", out)
+
+    def test_update_keeps_the_row_of_a_file_this_tree_does_not_hold(self) -> None:
+        self.write(crp.BASELINE, "ios/Absent.swift\t3\nwebviews/src/pages/Gone.tsx\t2\n")
+        self.write("webviews/src/pages/Gone.tsx", "export const Gone = () => null;\n")
+        self.run_check(update=True)
+        rows = crp.read_baseline(self.root / crp.BASELINE)
+        self.assertEqual(rows.get("ios/Absent.swift"), 3)
+        self.assertNotIn("webviews/src/pages/Gone.tsx", rows)
 
     def test_baseline_counts_only_go_down(self) -> None:
         self.write("cmux-next-ios/Kit/Sources/Chat/Screen.swift", 'Button("Try Again") { a() }\nButton("Retry") { b() }\n')
