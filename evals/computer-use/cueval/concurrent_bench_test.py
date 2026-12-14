@@ -3,7 +3,10 @@ import threading
 import unittest
 from types import SimpleNamespace
 
-from .concurrent_bench import COUNTS, check_tree, fixtures, measure, summarize
+if __package__:
+    from .concurrent_bench import COUNTS, check_tree, fixtures, measure, summarize
+else:  # Changed test files CI invokes this file directly.
+    from concurrent_bench import COUNTS, check_tree, fixtures, measure, summarize
 
 
 class Client:
