@@ -5,9 +5,8 @@ import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatMachine, chatPlace } from "./chatMachine";
-import { cloudV2On, isCloudV2Chat } from "./cloudV2";
-import { MachineChip } from "./machine/MachineChip";
+import { chatPlace } from "./chatMachine";
+import { cloudV2On } from "./cloudV2";
 import React, {
   useCallback,
   useEffect,
@@ -25,6 +24,7 @@ import { createPortal, flushSync } from "react-dom";
 // iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
 import "../../theme/askCards.css";
+import "../../theme/annotationEditor.css";
 import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
 import type { RunModeRows } from "./sandboxRun";
 import { ComposerListLayer } from "./backdropLayer";
@@ -149,7 +149,6 @@ import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
 import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
-import { useAutoCloudLab } from "./chatDisplay";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
@@ -221,6 +220,8 @@ import {
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
+  trackSentAnnotations,
+  untrackSentAnnotations,
   useAnnotationDraft,
   withAnnotations,
   type ResponseAnnotation,
@@ -857,8 +858,6 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
-  onMoveTo,
-  onMachineNotice,
   placeControl,
   offloads,
   offloadReasons,
@@ -1403,11 +1402,13 @@ function ComposerFrame({
     if (!typed.trim()) pickedSkills.current = new Set();
     const texts: string[] = [];
     let restoredAttachments: ComposerAttachment[] = [];
+    let restoredAnnotations = false;
     for (const item of items) {
       let text = item.text;
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
+        restoredAnnotations ||= annotated.annotations.length > 0;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
@@ -1418,7 +1419,7 @@ function ComposerFrame({
         restoredAttachments = appendAttachments(restoredAttachments, restored.attachments);
     }
     const pulled = texts.join("\n\n");
-    if (!pulled && !restoredAttachments.length) return;
+    if (!pulled && !restoredAttachments.length && !restoredAnnotations) return;
     // The editor parses tokens synchronously: register payload IDs before replacing its document.
     attachmentsRef.current = appendAttachments(attachmentsRef.current, restoredAttachments);
     // Put back, not typed: the sending Enter says nothing about this change.
@@ -2367,7 +2368,7 @@ function ComposerFrame({
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
-    const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
+    const sent = [...marked.attachments, ...annotationShots(sentAnnotations, sessionId)];
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
@@ -2380,13 +2381,18 @@ function ComposerFrame({
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
     const taken = onSend(
-      withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations),
+      withAnnotations(
+        customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text,
+        sentAnnotations,
+        sessionId,
+      ),
       sent,
       steer,
       kept,
     );
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
+    trackSentAnnotations(sessionId, sentAnnotations);
     const written = field.current?.value() ?? "";
     const clear = (rest = "") => {
       if (tuck) tuckSent(composerBox.current, tuck);
@@ -2413,6 +2419,7 @@ function ComposerFrame({
     if (wentAhead) {
       clear();
       taken.catch(() => {
+        untrackSentAnnotations(sessionId, sentAnnotations);
         if (sentAnnotations.length && sessionId) restoreAnnotations(sessionId, sentAnnotations);
         if (!(field.current?.value() ?? "")) edit(written, written.length);
         setAttachError(t("composer.stillSending"));
@@ -2430,6 +2437,7 @@ function ComposerFrame({
       },
       () => {
         markSending(false);
+        untrackSentAnnotations(sessionId, sentAnnotations);
         const note = t("composer.stillSending");
         setAttachError((current) => (current === note ? undefined : current));
       },
@@ -2591,12 +2599,6 @@ function ComposerFrame({
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length || annotationDraft.annotations.length);
-  // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
-  const claimsNow = useRef({ queued: 0, hasDraft: false });
-  useEffect(() => {
-    claimsNow.current = { queued: ownQueue(snapshot.queue).length, hasDraft };
-  });
-  const machineClaims = useCallback(() => claimsNow.current, []);
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
@@ -2634,13 +2636,14 @@ function ComposerFrame({
     annotationSend.current = (annotations, onTaken) => {
       if (!remote.canSend || sending.current) return false;
       const taken = onSend(
-        withAnnotations("", annotations),
-        annotationShots(annotations),
+        withAnnotations("", annotations, sessionId),
+        annotationShots(annotations, sessionId),
         followUpSteers("return", followUpMode, followUp),
       );
       if (taken === false) return false;
+      trackSentAnnotations(sessionId, annotations);
       // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
-      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+      if (taken instanceof Promise) taken.then(onTaken, () => untrackSentAnnotations(sessionId, annotations));
       else onTaken();
       return true;
     };
@@ -2650,8 +2653,9 @@ function ComposerFrame({
       setAnnotationComposer(sessionId, {
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+        takesImages: () => allowImages,
       }),
-    [sessionId],
+    [sessionId, allowImages],
   );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
@@ -2691,8 +2695,6 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
-  // The machine chip follows the app's AutoCloud environment data.
-  const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
       locationVisible &&
@@ -2906,13 +2908,8 @@ function ComposerFrame({
   // Slot as last rendered, kept until its session changes (new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
   const keepLocationSlot = stripNow.keep;
-  // Page's route to its acpmux, for the machine chip name (chatMachine.ts); ComposerContext keys lists on that name, not this object.
+  // Page's route to its acpmux; ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
-  // The machine chip's machine (chatMachine.ts), as the location row names it.
-  const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
-  // Its machine's last reading (acpmux's peer health), for the card's meters.
-  const chipPeer = snapshot.summary?.peer;
-  const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
   const context = locationVisible ? (
     <ComposerContext
       projectChoices={projectChoices}
@@ -3881,40 +3878,7 @@ function ComposerFrame({
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
-        // The machine chip, then the Customize button when its experiment is on (ComposerCustomizer.tsx).
-        footCenter={
-          <>
-            {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {/* A Cloud v2 chat runs on its own machine and does not move from this chip. */}
-            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
-              <span className="acpmux-machine-chip-slot" data-place="center">
-                <MachineChip
-                  session={snapshot.sessionId}
-                  kind={chipMachine.kind}
-                  name={chipMachine.name}
-                  localName={localName}
-                  ramFreeGB={chipReading?.ramFreeGB}
-                  load1={chipReading?.load1}
-                  cores={chipReading?.cores}
-                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
-                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
-                  onRefresh={onRefreshMachines}
-                  offloads={offloads}
-                  offloadReasons={offloadReasons}
-                  onOffload={onOffload}
-                  onMoveTo={onMoveTo}
-                  {...(onMachineNotice ? { say: onMachineNotice } : {})}
-                  claims={machineClaims}
-                />
-                {/* The Customize button (an experiment) is centered here too: beside the chip it sits
-                    off the chip's end (machineChip.css), never on it. */}
-                <ComposerCustomizer />
-              </span>
-            ) : (
-              <ComposerCustomizer />
-            )}
-          </>
-        }
+        footCenter={<ComposerCustomizer />}
         // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when
         // the location strip goes, and holds its place (inert, ContextRing) before usage is reported so
         // nothing moves (hq#1957). The context-usage setting (showContextUsage) or its right-click hides

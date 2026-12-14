@@ -209,9 +209,38 @@ fn origin() -> Instant {
 /// The newest beat, in ms since [`origin`].
 static BEAT_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Monotonic ms since [`origin`] when the last runtime stall/pause event was observed, plus one
+/// (0: never). Updated on `Step::Stalled` (before stack capture), `Step::ProcessLate`, and
+/// `Step::Recovered` so cancel grace waits see stalls even while a capture is still running.
+static STALL_EVENT_MS: AtomicU64 = AtomicU64::new(0);
+
 fn stamp() {
     let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX);
     BEAT_MS.store(ms, Ordering::Relaxed);
+}
+
+fn mark_stall_event() {
+    let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX - 1);
+    STALL_EVENT_MS.store(ms.saturating_add(1), Ordering::Release);
+}
+
+fn should_mark_stall_event(step: &Step) -> bool {
+    matches!(step, Step::Stalled { .. } | Step::ProcessLate { .. } | Step::Recovered { .. })
+}
+
+fn stalled_since_ms(event_plus_one: u64, since_ms: u64) -> bool {
+    event_plus_one > 0 && event_plus_one.saturating_sub(1) >= since_ms
+}
+
+/// Whether the daemon's runtime saw a stall, process pause, or stall recovery at or after `since`.
+pub(crate) fn stalled_since(since: Instant) -> bool {
+    let event = STALL_EVENT_MS.load(Ordering::Acquire);
+    if event == 0 {
+        return false;
+    }
+    let since_ms =
+        u64::try_from(since.saturating_duration_since(origin()).as_millis()).unwrap_or(u64::MAX);
+    stalled_since_ms(event, since_ms)
 }
 
 /// The longest the watch sleeps on a parked runtime before it looks again, in case the unpark
@@ -424,6 +453,9 @@ fn name_the_stall(silent: Duration) {
 }
 
 fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
+    if should_mark_stall_event(&step) {
+        mark_stall_event();
+    }
     if matches!(step, Step::Fine | Step::Recovered { .. } | Step::ProcessLate { .. })
         && let Some(now) = page_ins()
     {

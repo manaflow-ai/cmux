@@ -303,7 +303,7 @@ jobs:
         with:
           path: scripts/ci
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Download the unsigned helper
@@ -504,7 +504,7 @@ jobs:
         with:
           path: scripts/ci
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Fetch the published darwin build, checked
@@ -615,6 +615,7 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /scripts/ci
             /scripts/cmux-next/web-ota-pointer.py
             /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json

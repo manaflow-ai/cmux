@@ -104,6 +104,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             scripts/ci
             # The next step runs this local action again; this checkout replaces the copy brought above.
             .github/actions/mirror-checkout/action.yml
@@ -130,6 +131,7 @@ jobs:
           path: built
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             cmux-next-ios/project.yml
             /.gitmodules
             scripts/ci/deadline_http.py

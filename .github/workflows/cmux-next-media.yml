@@ -573,7 +573,8 @@ jobs:
       # A pull request branched before slots checks out a head whose lock
       # script cannot claim, and whose prune knows no slots; this step comes
       # from the merge ref, so it takes both from that commit and hands the
-      # prune step their dir (MEDIA_CI_SCRIPTS).
+      # prune step their dir (MEDIA_CI_SCRIPTS). ci_process_tree.py rides
+      # along: the ci-stable prune imports it from its own dir.
       - name: Claim a tour slot on this Mac
         if: steps.scope.outputs.is_ui == 'true'
         run: |
@@ -584,7 +585,7 @@ jobs:
             git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
             ci="$RUNNER_TEMP/media-ci"
             mkdir -p "$ci"
-            for script in media_tag_lock.py prune_media_derived_data.py; do
+            for script in media_tag_lock.py prune_media_derived_data.py ci_process_tree.py; do
               git show "$GITHUB_SHA:scripts/ci/$script" > "$ci/$script"
             done
           fi
