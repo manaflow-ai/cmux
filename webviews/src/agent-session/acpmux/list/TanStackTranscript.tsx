@@ -995,7 +995,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useLayoutEffect(() => {
     placeThinkingRef.current();
   });
-  chaseWantedRef.current = following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer;
+  chaseWantedRef.current = following && !pendingScroll && !canLoadNewer;
   const chaseWorkingRef = useRef(working);
   chaseWorkingRef.current = working;
   useEffect(() => {
