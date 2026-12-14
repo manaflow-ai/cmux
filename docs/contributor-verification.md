@@ -33,6 +33,49 @@ after; push both commits together when that proof is available locally. Use CI f
 CI-only reproductions and retain final-head checks. Do not describe an infrastructure failure as the expected
 regression failure.
 
+## CI-only contributors
+
+A contributor with GitHub access but no checkout, native toolchain or fleet CLI can
+submit a candidate for the same verification in CI. A local machine is an
+execution venue, not an additional approval. This path is for contributors who
+cannot run the local tools; it is not a way to retry a refused local push.
+
+1. Read the area's instructions and current base, make the narrow change on a
+   topic branch, and open a pull request against `feat-cmux-next`. Use a draft
+   while the implementation is incomplete. An authorized repository contributor
+   may use the GitHub editing or commit interface for that topic branch. Never
+   write straight to the integration branch.
+2. Put the focused test or reproduction and the missing local capabilities in
+   Testing. Include the regression in the PR for a bug fix. Record the exact
+   head, test counts and CI links as results become available; source inspection
+   and a proposed command are not executed tests.
+3. Read the routed CI jobs on that head. The existing fast-gates prepush check
+   covers its enforced layers and reports hook-only findings in the
+   **prepush advisory** table. Read that table: clean, findings, skipped and
+   incomplete are different results, and a green parent job is not evidence
+   that every advisory layer ran. The existing **Pushed commits add no
+   violations** step also checks the applicable commit range when routed.
+   Use the job logs, including the actual focused test names and counts, to
+   establish coverage; the PR status comment's workflow routing line is a plan,
+   not a test-execution receipt. For missing relevant coverage, request the
+   specific existing test lane with the full head SHA. Reserve `full-ci` for an
+   agreed wider plan that needs its extra lanes.
+4. Once the candidate is ready for landing, use the existing `ready-to-land`
+   handoff if you cannot run the repository's landing commands. It asks the
+   lander to complete its checks on that head; it is not a passing verdict.
+   The normal [landing rules](ci/landing.md), current-tip compile gate where
+   applicable, merge freezes, trust rules and explicit holds still apply.
+   A new push supersedes evidence that cannot be safely reused by the existing
+   receipt machinery.
+
+Count a check that actually executed in CI on the relevant source or merged tree
+once; repeating the same check locally solely to produce a second receipt adds
+no evidence. Never claim a missing or skipped check passed. A visible behavior
+change still needs its applicable runtime evidence. Use the existing disposable
+app or simulator verification path when needed; the lack of a local app is not
+a reason to stop preparing a PR. Ask for the missing result on the PR, not for
+a generic approval.
+
 ## Trust boundary
 
 Run repository commands only on a reviewed checkout. Static checks, help/list
@@ -41,7 +84,7 @@ commands, imported helpers and tracked Git hooks execute repository code;
 registers Python tests, but is not a trust anchor across branch changes. Inspect
 unfamiliar code without executing it.
 
-There is no automatic pre-push checker. A Git snapshot or trusted wrapper that
+The installed hook runs pre-push checks on a local push. A Git snapshot or trusted wrapper that
 executes candidate-controlled children is not a sandbox. The default fast recipe
 installs no dependencies and runs no package-manager lifecycle scripts; installation
 and app/test execution are separate steps.
