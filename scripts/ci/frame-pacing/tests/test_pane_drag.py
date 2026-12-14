@@ -84,6 +84,18 @@ class Judge(unittest.TestCase):
         self.assertFalse(got["landed"])
         self.assertFalse(got["topology_matches"])
 
+    def test_failed_drop_blank_frames_do_not_inflate_successful_drop_average(self):
+        resized = [row("a", 0, 0, 900, 1000), row("b", 900, 0, 700, 1000)]
+        good = pd.judge_drop(drop([(BEFORE, [], [])] * 21 + [(AFTER, [], [])] * 20))
+        bad = pd.judge_drop(drop([(BEFORE, [], [])] * 21 + [(resized, resized[:1], [])] * 3
+                                 + [(resized, [], [])] * 20))
+        self.assertTrue(good["landed"])
+        self.assertFalse(bad["landed"])
+        self.assertEqual(bad["blank_frames"], 3)
+        summary = pd.summarize([good, bad])
+        self.assertEqual(summary["blank_frames"], 3)
+        self.assertEqual(summary["blank_frames_per_drop"], 0)
+
     def test_a_pane_that_moves_after_it_rested_is_a_jump(self):
         moved = [row("a", 0, 0, 800, 1000), row("b", 800, 0, 800, 520), row("c", 800, 520, 800, 480)]
         frames = [(BEFORE, [], [])] * 21 + [(AFTER, [], [])] * 8 + [(moved, [], [])] * 10
