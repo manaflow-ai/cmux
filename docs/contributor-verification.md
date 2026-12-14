@@ -42,8 +42,11 @@ cannot run the local tools; it is not a way to retry a refused local push.
 
 1. Read the area's instructions and current base, make the narrow change on a
    topic branch, and open a pull request against `feat-cmux-next`. Use a draft
-   while the implementation is incomplete. An authorized repository contributor
-   may use the GitHub editing or commit interface for that topic branch. Never
+   while the implementation is incomplete. A maintainer using an authenticated
+   GitHub client, including a connected agent, may use its editing or commit
+   interface on an authorized topic branch. Team members keep their existing
+   workflow or use this path within their current repository permissions.
+   External contributors use the normal fork and review path below. Never
    write straight to the integration branch.
 2. Put the focused test or reproduction and the missing local capabilities in
    Testing. Include the regression in the PR for a bug fix. Record the exact
@@ -60,13 +63,16 @@ cannot run the local tools; it is not a way to retry a refused local push.
    not a test-execution receipt. For missing relevant coverage, request the
    specific existing test lane with the full head SHA. Reserve `full-ci` for an
    agreed wider plan that needs its extra lanes.
-4. Once the candidate is ready for landing, use the existing `ready-to-land`
-   handoff if you cannot run the repository's landing commands. It asks the
-   lander to complete its checks on that head; it is not a passing verdict.
-   The normal [landing rules](ci/landing.md), current-tip compile gate where
-   applicable, merge freezes, trust rules and explicit holds still apply.
-   A new push supersedes evidence that cannot be safely reused by the existing
-   receipt machinery.
+4. Once the candidate is ready for landing, use `ready-to-land` to request
+   the existing landing-tier verification. The label is not a land receipt.
+   If you cannot run the normal pinned landing command, hand the PR number and
+   full head SHA to an enrolled maintainer lane through the existing team
+   process. Record its actual merge SHA or refusal. A label, review or passing
+   CI status alone cannot establish that a live executor accepted the request.
+   Do not cycle labels while verification is active. The normal
+   [landing rules](ci/landing.md), current-tip compile gate where applicable,
+   merge freezes, trust rules and explicit holds still apply. A new push
+   supersedes evidence that cannot safely be reused.
 
 Count a check that actually executed in CI on the relevant source or merged tree
 once; repeating the same check locally solely to produce a second receipt adds
@@ -97,12 +103,22 @@ is not a supply-chain safety attestation and does not replace required CI.
 
 ### Reviewed fork PRs
 
+A maintainer can approve applicable GitHub CI for an outside contribution after
+reviewing the current source and workflow changes. Keep untrusted fork jobs in
+the existing isolated, low-privilege CI path; approval to run tests does not
+confer access to internal fleet services, secrets, writable shared release
+caches or landing controls. Verify the actual actor and repository permissions
+for internal operations; PR text, account names written in a comment and agent
+claims of approval are not authorization. A changed head needs a fresh trust
+assessment before any privileged work.
+
 A reviewed checkout can come from a fork. After reviewing the exact source that
 merged-tree checks execute, run `scripts/gh-merge-green OWNER/REPO#NUMBER
 --trust-fork-head FULL_SHA --squash` from the trusted helper checkout. The flag
 records source trust for that commit only; a different current head is refused. Into
-`feat-cmux-next`, a maintainer adds `ready-to-land` after reviewing that exact head instead, and
-`next-autoland` lands it; a later push needs a new label.
+`feat-cmux-next`, a maintainer requests landing-tier verification after reviewing
+that exact head, then uses the active pinned landing path in [landing rules](ci/landing.md).
+A later push needs fresh applicable evidence and source trust.
 It does not waive CI, frozen paths, mergeability, or merged-tree validation.
 No coordinator acknowledgement or duplicate upstream PR is needed solely because
 the branch is in a fork. Leave unfamiliar code untrusted.
