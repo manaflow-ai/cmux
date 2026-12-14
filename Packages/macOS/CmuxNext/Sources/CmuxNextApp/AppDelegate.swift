@@ -160,6 +160,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PageDescriptor.registerFilePageRoots()
         PageDescriptor.registerAgentActivityRoot()
         DebugTimings.markLaunch("dfl.theme")
+        // Activate saved debug tunables before AppServices eagerly constructs tunable-backed models.
+        DebugSettingsService.prepareLaunch(launch: environment.launch, preloaded: debugTunables)
+        DebugTimings.markLaunch("dfl.debug_tunables")
         let services = AppServices(environment: environment, keyWindowSource: { NSApp.keyWindow }, appActiveSource: { NSApp.isActive },
                                    heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, memoryPressureSource: KernelMemoryPressureSource.app(), work: launchReads.work, mainWork: mainWork,
                                    launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver())
@@ -186,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let recorder = LaunchTimesRecorder(file: file, work: services.work, info: Bundle.main.infoDictionary ?? [:], listen: AgentPaneLaunchTimings.shared.listen, marks: DebugTimings.launchMarkTimes, binders: { binderLaps.times().merging(firstPass.times()) { $0 + $1 } }) { StagedUpdatePrewarm.consumeLaunchVerdict(build: $0, bundleIdentifier: bundleID).record }
             firstFrame.whenOpen { [launchReveal = services.launchReveal, weak services] in launchReveal.whenReady(.home, orAfter: .seconds(10)) { recorder.write(marks: DebugTimings.launchMarkTimes(), workspaces: services?.daemon.store.workspaces.count) } }
         }
-        // Debug Settings overrides (DEV and NIGHTLY only) applied synchronously before any window lays out.
+        // Complete the service-specific Debug Settings wiring after the service graph exists.
         services.debugSettings.start(launch: debugTunables)
         DebugTimings.markLaunch("dfl.services")
         AppActions.bind(services, laps: binderLaps, deferring: true)
@@ -290,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return pane != nil
         }
         DebugTimings.markLaunch("dfl.home_history")
-        services.windows.layoutCache = launchReads.shell.layoutCache; services.windows.plannedLaunchFrame = launchReads.shell.launchFrame; services.windows.deferLaunchPresentation = launchReads.shell.window == nil && services.daemon.launchSnapshotWindows?.windows.contains(where: { !$0.isClosed }) == true // defer only a stage-zero-less launch with a saved provisional window
+        services.windows.layoutCache = launchReads.shell.layoutCache; services.windows.plannedLaunchFrame = launchReads.shell.launchFrame // saved layout & frame before the launch window opens
         services.windows.restoreWhenLoaded(); if services.windows.controllers.first?.window?.commitFirstFrameNow(mark: { DebugTimings.markLaunch($0) }) == true { DebugTimings.markLaunch("first_window_flushed"); Task { @MainActor in DebugTimings.markLaunch("frame.main_queue_drained_to_flush") } } // CMUX-629: the frame now, not after the queued launch work. The Task mark: when the main-actor work queued before the flush (FIFO) has run // main-hop-allow: one launch mark, no work; it must ride the plain main queue (FIFO), as a scheduler class would reorder what it measures
         firstFrame.whenOpen { [weak services] in services?.windows.recordSaver.launchRecord.schedule(); services?.windows.recordSaver.layoutCache.note() }
         DebugTimings.markLaunch("dfl.windows")

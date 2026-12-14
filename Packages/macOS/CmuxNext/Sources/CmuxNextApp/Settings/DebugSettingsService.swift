@@ -86,18 +86,38 @@ final class DebugSettingsService: InternalPageProvider {
                                      prepare: { ClassicFolderItemsMove().moveDebugTunables(to: $0, tag: launch.tag, bundleID: launch.bundleID) })
     }
 
-    /// Registers the catalog and activates the store before any window lays out (dev tools only).
-    func start(launch preloaded: TunableStore.LaunchRead? = nil, store: TunableStore = .shared, applyProcessSideEffects: Bool = true) {
-        guard isAvailable else { return InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil)) }
+    /// Registers the catalog and activates the store before any service can construct a view or model.
+    @discardableResult
+    static func prepareLaunch(launch: LaunchIdentity, preloaded: TunableStore.LaunchRead? = nil,
+                              environment: [String: String] = ProcessInfo.processInfo.environment,
+                              store: TunableStore = .shared, devTools: Bool = DevTools.isEnabled,
+                              applyProcessSideEffects: Bool = true) -> URL? {
+        guard devTools else {
+            if applyProcessSideEffects {
+                InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil))
+            }
+            return nil
+        }
         store.register(TunableCatalog.all); AgentPaneTunables.registerRenames(store)
-        let launch = services.environment.launch
-        let url = preloaded?.fileURL ?? Self.fileURL(environment: ProcessInfo.processInfo.environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build)
+        let url = preloaded?.fileURL ?? Self.fileURL(environment: environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build)
         if preloaded == nil { ClassicFolderItemsMove().moveDebugTunables(to: url, tag: launch.tag, bundleID: launch.bundleID) }
-        fileURL = url; if let preloaded { store.activate(launch: preloaded) } else { store.activate(file: url) }
-        guard applyProcessSideEffects else { return }
-        services.cloud.auth.signInWindow = { .init(rawValue: AccountTunables.signInWindow.value.rawValue) ?? .automatic }
-        IconPack.useOverlay((preloaded != nil ? IconFamily.tunable.value(in: store) : Self.launchIconFamily(url)).overlay)
+        if !store.isActive {
+            if let preloaded { store.activate(launch: preloaded) }
+            else { store.activate(file: url, preloadedData: nil) }
+        }
+        guard applyProcessSideEffects else { return url }
+        IconPack.useOverlay(IconFamily.tunable.value(in: store).overlay)
         InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: true, file: url))
+        return url
+    }
+
+    /// Completes the service-specific wiring after ``AppServices`` exists. Launch activation is idempotent
+    /// because ``prepareLaunch`` already ran immediately before service construction.
+    func start(launch preloaded: TunableStore.LaunchRead? = nil, store: TunableStore = .shared, applyProcessSideEffects: Bool = true) {
+        fileURL = Self.prepareLaunch(launch: services.environment.launch, preloaded: preloaded, store: store,
+                                     applyProcessSideEffects: applyProcessSideEffects)
+        guard isAvailable, applyProcessSideEffects else { return }
+        services.cloud.auth.signInWindow = { .init(rawValue: AccountTunables.signInWindow.value.rawValue) ?? .automatic }
     }
 
     /// Debug Settings `icons.family` as the override file holds it at launch (`pack` without one).
