@@ -1,6 +1,5 @@
 #if canImport(UIKit)
 import CmuxConversationCore
-import CmuxMobileSupport
 import UIKit
 
 /// Messages' catch-up arrow: opening a conversation with unread messages
@@ -138,8 +137,6 @@ extension ConversationViewController {
         let y = min(max(-top, frame.minY - top - 8), bottomOffset.y)
         store.dismissCatchUp()
         setCatchUpVisible(false)
-        // The catch-up jump must win over a flick that is still decelerating.
-        ScrollMomentum.halt(collectionView)
         collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: !UIView.reducesMotion)
     }
 
