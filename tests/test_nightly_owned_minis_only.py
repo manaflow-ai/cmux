@@ -149,10 +149,12 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 NIGHTLY_LINUX = "cmux-need-secret-nightly"
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
+# #83672 moved only these three checks to the NIGHTLY pool. Keep the product guard
+# pinned to the same route as the workflow in this checkout.
+OWN_LABEL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-nightly' }}"
+OWN_LABEL_JOBS = ("check-nightly-webviews", "early-nightly-webviews", "nightly-next-one-presign")
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews",
-                   # The signer's webview checks, off the signer (no secret).
-                   "nightly-next-one-presign",
+                   *OWN_LABEL_JOBS,
                    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
                    "nightly-next-hedge-verdict",
                    # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.
@@ -358,10 +360,12 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in CMUX_LINUX_JOBS:
                 expected = NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON
+                if name in OWN_LABEL_JOBS:
+                    expected = OWN_LABEL_RUNS_ON
                 # #60803: the ghostty helper lookup reads on its own one-repo read token before github.token.
                 allowed = CMUX_LINUX_READ_SECRETS.get(name, set())
                 if workflow_jobs.runs_on_cells(job) != [expected] or not credential_names(job) <= allowed:
-                    failures[name] = "a cmux-linux control takes only cmux-linux and holds no secret"
+                    failures[name] = f"expected {expected} and only the allowed read credentials"
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.
             cells, routes = workflow_jobs.runs_on_cells(job), manaflow_routes(name)
