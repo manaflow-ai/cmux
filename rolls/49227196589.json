@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49227196589",
+  "recorded_at": "2026-12-14T06:54:10Z",
+  "reason": "cmux-tui 38ce87a72aa4 changes the image's cmux-tui (pinned 69585c66b3aa)",
+  "dry_run": false,
+  "cmux_tui": "38ce87a72aa492d428145b24bba5186243e41405",
+  "fixes": [
+    {
+      "sha": "38ce87a72aa492d428145b24bba5186243e41405",
+      "mergedAt": "2026-12-14T05:59:42Z",
+      "subject": "perf(acpmux): move remote_sessions work off writer lock and bound WorkFold/inbox memory (#82776)"
+    },
+    {
+      "sha": "96b77945f9ebebbfffbb289098d7bae4c2e1ba9f",
+      "mergedAt": "2026-12-13T21:55:51-08:00",
+      "subject": "crash ratchet base red: remove the new crash-class hits, record the reviewed waivers (#82604)"
+    },
+    {
+      "sha": "b5b7cab5a6cc723e45dd898ac77105b1b39db9cf",
+      "mergedAt": "2026-12-14T05:52:59Z",
+      "subject": "acpmux: inbox thread text names each message's time (#82834)"
+    },
+    {
+      "sha": "dd639ab84af568bdc5129640460032e9a7eed5d1",
+      "mergedAt": "2026-12-13T21:52:02-08:00",
+      "subject": "acpmux: machine pick skips machines listed in acpmux's reservations.json (#82778)"
+    },
+    {
+      "sha": "3bce662ea89335bca3ae4e862e4679cd3e9c2827",
+      "mergedAt": "2026-12-14T05:43:59Z",
+      "subject": "acpmux carrier: a punch offer is never answered empty; a refusal names why (#82332)"
+    },
+    {
+      "sha": "3b5918404b333d6c3ea1b8545de57af94cf4978d",
+      "mergedAt": "2026-12-14T05:41:44Z",
+      "subject": "cmux-tui: the app's ensure stops an idle owner of its session that serves another state dir (#82915)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T06:54:10Z",
+    "snapshot_id": "sh-5f7fda698ed647b0836386bcdc1e072a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49227196589): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c60a419167e3ced85cdf42ace78eee3f4317c7a8",
+    "image": "cloud-native-auto-38ce87a7-49227196589-1",
+    "revision": "ci-49227196589-1",
+    "at": "2026-12-14T06:54:10Z"
+  },
+  "rolled_back": false
+}
