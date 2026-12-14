@@ -3,6 +3,7 @@ import type { Translate } from "./i18n";
 import { withoutSkillDollars, type SkillCatalog } from "./slashCommands";
 import { answerPreview } from "./conversation/nextStepAsk";
 import { parseAnnotatedPrompt, withoutAnnotationsBlock } from "./annotations/annotationModel";
+import { annotationChipLabel } from "./annotations/annotationChipLayout";
 import { withoutAttachedFileNotes } from "./attachments";
 
 export type QueuedEntry = AcpmuxSnapshot["queue"][number];
@@ -13,7 +14,8 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
   const retry = entry.retry;
   if (!retry) {
     // An answer to an ask reads as the answer, then the question it answers (nextStepAsk.ts).
-    // A response annotations block (annotationModel.ts) draws as its chip and reads as its count.
+    // A response annotations block (annotationModel.ts) draws as its chip and reads with the chip's
+    // running-number label (annotationChipLayout.ts).
     const annotated = parseAnnotatedPrompt(entry.prompt);
     const prompt = withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt));
     const answered = answerPreview(prompt);
@@ -21,8 +23,7 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
       ? `${withoutSkillDollars(answered.answer, skills)}\n${answered.question}`
       : withoutSkillDollars(prompt, skills);
     if (!annotated?.annotations.length) return words;
-    const count = annotated.annotations.length;
-    const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
+    const label = annotationChipLabel(t, annotated.annotations);
     return words.trim() ? `${label}\n${words}` : label;
   }
   return [`${t("composer.queuedSubagentRetry")} ${retry.name ?? retry.agentId ?? ""}`.trim(), retry.error]
