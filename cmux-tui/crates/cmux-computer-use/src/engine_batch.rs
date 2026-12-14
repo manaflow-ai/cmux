@@ -1089,6 +1089,9 @@ impl Engine {
                 }
             )),
         };
+        // The probe owns its diagnostic now; end the borrow (including
+        // Cow's possible destructor) before moving the fresh tree out.
+        drop(element);
         Ok((probe, tree))
     }
 
