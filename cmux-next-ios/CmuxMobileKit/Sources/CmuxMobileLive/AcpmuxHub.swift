@@ -1442,11 +1442,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// How long a prompt may wait for the link before it comes back to the composer: the
     /// terminal's key hold (`DaemonTerminalSession.inputHoldLimit`), so a blip is ridden out
     /// the same way in both (Leo, 2026-11-12, on LTE: "thjs chatters too often with connectivity").
-    var heldPromptWindow: Duration = .seconds(10)
 #if canImport(CmuxMobileLinkFFI)
-    {
+    var heldPromptWindow: Duration = .seconds(10) {
         didSet { promptOutbox.setHoldMs(holdMs: ChatPromptClock.milliseconds(heldPromptWindow)) }
     }
+#else
+    var heldPromptWindow: Duration = .seconds(10)
 #endif
     /// The clock prompts are aged on (tests inject one).
     var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
