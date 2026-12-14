@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { useT } from "../i18n";
 import type { AcpmuxRow, QueueEdit } from "../model";
@@ -11,9 +11,10 @@ import {
   NewestSteerContext,
   SteerChatContext,
   sentNowState,
-  sentNowListeners,
   publishSentNow,
   markSentNow,
+  markSteerPending,
+  useSentNow,
 } from "./pendingSteerModel";
 /// A prompt's one pending look, from the moment it is on its way until acpmux took it and the agent
 /// read it: copy, Retry, Fork and the X on hover, and Send now, as a steer queued behind the
@@ -185,34 +186,6 @@ export function PendingActionsRow({
   );
 }
 
-const steerMarks = new WeakMap<Element, number>();
-/// While a waiting steer's controls are drawn, their prompt (`.cv-user`) carries `data-steer-pending`,
-/// counted, set as the controls mount (before paint) and cleared as they unmount: conversation.css
-/// lays the prompt's action row from it where it asked `.cv-user:has(.cv-user__pending)`, a rule
-/// Chromium answered by restyling every prompt's row in the pane on each insert under it.
-export function markSteerPending(controls: HTMLDivElement | null): (() => void) | undefined {
-  const prompt = controls?.closest(".cv-user");
-  if (!prompt) return;
-  const count = steerMarks.get(prompt) ?? 0;
-  steerMarks.set(prompt, count + 1);
-  if (count === 0) prompt.setAttribute("data-steer-pending", "");
-  return () => {
-    const left = (steerMarks.get(prompt) ?? 1) - 1;
-    if (left > 0) return void steerMarks.set(prompt, left);
-    steerMarks.delete(prompt);
-    prompt.removeAttribute("data-steer-pending");
-  };
-}
-
-export function useSentNow(): typeof sentNowState {
-  return useSyncExternalStore(subscribeSentNow, readSentNow, readSentNow);
-}
-
-function subscribeSentNow(listener: () => void): () => void {
-  sentNowListeners.add(listener);
-  return () => sentNowListeners.delete(listener);
-}
-const readSentNow = () => sentNowState;
 function coverUntil(chat: string, at: number): void {
   if (at > (sentNowState.coveredAt.get(chat) ?? Number.NEGATIVE_INFINITY))
     publishSentNow({ ...sentNowState, coveredAt: new Map(sentNowState.coveredAt).set(chat, at) });

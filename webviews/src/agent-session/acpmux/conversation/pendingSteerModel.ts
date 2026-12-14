@@ -1,4 +1,4 @@
-import { createContext } from "react";
+import { createContext, useSyncExternalStore } from "react";
 import type { ComposerAttachment } from "../attachments";
 import type { AcpmuxRow } from "../model";
 import { type TakeBack } from "./turnActions";
@@ -54,6 +54,35 @@ export function publishSentNow(next: typeof sentNowState): void {
 export function markSentNow(promptId: string): void {
   if (!sentNowState.ids.has(promptId))
     publishSentNow({ ...sentNowState, ids: new Set(sentNowState.ids).add(promptId) });
+}
+
+function subscribeSentNow(listener: () => void): () => void {
+  sentNowListeners.add(listener);
+  return () => sentNowListeners.delete(listener);
+}
+const readSentNow = () => sentNowState;
+
+export function useSentNow(): typeof sentNowState {
+  return useSyncExternalStore(subscribeSentNow, readSentNow, readSentNow);
+}
+
+const steerMarks = new WeakMap<Element, number>();
+/// While a waiting steer's controls are drawn, their prompt (`.cv-user`) carries `data-steer-pending`,
+/// counted, set as the controls mount (before paint) and cleared as they unmount: conversation.css
+/// lays the prompt's action row from it where it asked `.cv-user:has(.cv-user__pending)`, a rule
+/// Chromium answered by restyling every prompt's row in the pane on each insert under it.
+export function markSteerPending(controls: HTMLDivElement | null): (() => void) | undefined {
+  const prompt = controls?.closest(".cv-user");
+  if (!prompt) return;
+  const count = steerMarks.get(prompt) ?? 0;
+  steerMarks.set(prompt, count + 1);
+  if (count === 0) prompt.setAttribute("data-steer-pending", "");
+  return () => {
+    const left = (steerMarks.get(prompt) ?? 1) - 1;
+    if (left > 0) return void steerMarks.set(prompt, left);
+    steerMarks.delete(prompt);
+    prompt.removeAttribute("data-steer-pending");
+  };
 }
 
 /// Whether the chat's X takes a waiting steer back (`_acpmux/steer_withdraw`): only acpmux's Claude
