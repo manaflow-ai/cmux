@@ -49,7 +49,7 @@ import Testing
         #expect(order == ["browser", "terminal", "changes", "inspector"])
     }
 
-    @Test func noFlapAtTheEdge() {
+    @Test func sameWidthSameRowAndWideningNeverFolds() {
         // The plan reads the pane's width and the tabs' count, never its own last answer: the same width gives the same
         // row whichever way the divider came, and a wider pane never folds more.
         let view = toolbar(), floor: CGFloat = 300

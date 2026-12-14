@@ -340,7 +340,9 @@ public final class PaneToolbarView: NSView {
         let folded = Set(foldedNativeToolIDs)
         return nativeItems.filter { folded.contains($0.id) }.map { tool in
             let row = NSMenuItem(title: tool.text ?? tool.label, action: nil, keyEquivalent: "")
-            row.image = NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil) ?? Self.packGlyph(tool.symbol, Metrics.smallIconSize)
+            let packIcon = IconName(tool.symbol)
+            row.image = IconPack.bundled.drawing(for: packIcon) != nil ? NSImage.icon(packIcon, size: Metrics.smallIconSize)
+                : NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil)
             row.isEnabled = tool.enabled
             row.state = tool.toggled ? .on : .off
             let invoker = NativeMenuInvoker(enabled: { [weak self] in
@@ -434,12 +436,12 @@ public final class PaneToolbarView: NSView {
     /// The bar's width in a pane `width` wide, which gives it at most half: `sharing`, beside a chat's tools in the row
     /// (``tabRowWidth(fitting:)``, only the buttons that still show), else what the strip keeps for it (``fittedWidth(cap:)``).
     public func paneWidth(in width: CGFloat, sharing: Bool) -> CGFloat {
-        let cap = cap(in: width)
-        return sharing ? tabRowWidth(fitting: cap) : fittedWidth(cap: cap)
+        sharing ? tabRowWidth(fitting: cap(in: width)) : fittedWidth(cap: width / 2)
     }
 
-    /// The most the bar takes in a pane `width` wide (``cap(width:tabsFloor:keep:)``), beside its strip's tabs at their
-    /// readable floor (``TabStripView/readableFloor``; none while the strip hides).
+    /// The most the bar takes beside a chat's own tools in a pane `width` wide (``cap(width:tabsFloor:keep:)``), beside
+    /// its strip's tabs at their readable floor (``TabStripView/readableFloor``; none while the strip hides). A pane of
+    /// pinned buttons alone keeps half the pane (``fittedWidth(cap:)``).
     func cap(in width: CGFloat) -> CGFloat {
         let tabs = strip.map { $0.isHidden ? 0 : $0.readableFloor } ?? 0
         return Self.cap(width: width, tabsFloor: tabs, keep: unfoldableWidth)
@@ -484,7 +486,7 @@ public final class PaneToolbarView: NSView {
     /// resize's hold), so its need is kept: this bar as it is now, and `sharer`'s tools.
     public func stripSlot(_ tools: CGFloat, in width: CGFloat, of model: TabStripModel, recording: Bool, sharer: PaneTabRowSharing?) -> CGFloat {
         if recording, let selected = model.selectedID {
-            trailingSlots.record(.init(intrinsic: fittedWidth(cap: cap(in: width)), shared: sharer == nil ? nil : tabRowWidth,
+            trailingSlots.record(.init(intrinsic: fittedWidth(cap: width / 2), shared: sharer == nil ? nil : tabRowWidth,
                                        tools: sharer?.tabRowToolsNeed), for: selected, live: model.tabs)
         }
         return max(tools, trailingSlots.reserve(in: width, besides: model.selectedID))

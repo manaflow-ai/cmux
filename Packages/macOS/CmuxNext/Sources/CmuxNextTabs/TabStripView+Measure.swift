@@ -52,7 +52,8 @@ extension TabStripView {
         let scale = window?.backingScaleFactor ?? 2
         let edges = PaneEdgeLineCover.stripEdges(for: self, isPaneTabRow: isPaneTabRow, endGap: metrics.endGap(scale: scale), scale: scale)
         let tabs = result.reservedWidth + CGFloat(min(result.flexibleCount, Self.readableTabCount)) * min(metrics.maxTabWidth, Self.readableTabWidth)
-        return edges.leading + edges.trailing + windowControlsInset + tabs + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
+        return edges.leading + edges.trailing + titlebarTrailingRoom + windowControlsInset + tabs
+            + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
     }
 
     /// A tab wide enough for its icon and about ten characters of title.
