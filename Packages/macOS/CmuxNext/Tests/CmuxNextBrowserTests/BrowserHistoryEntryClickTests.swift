@@ -26,7 +26,7 @@ import Testing
         #expect(BrowserHistoryEntryClick.newTab(flags: [], button: 2, mapping: .chrome) == .backgroundTab)
         #expect(BrowserHistoryEntryClick.newTab(flags: .command, button: 0, mapping: .chrome) == .backgroundTab)
         #expect(BrowserHistoryEntryClick.newTab(flags: [.command, .shift], button: 0, mapping: .chrome) == .foregroundTab)
-        #expect(BrowserHistoryEntryClick.newTab(flags: .shift, button: 2, mapping: .chrome) == .foregroundTab)
+        #expect(BrowserHistoryEntryClick.newTab(flags: [.command, .shift], button: 2, mapping: .chrome) == .foregroundTab)
         #expect(BrowserHistoryEntryClick.newTab(flags: .shift, button: 0, mapping: .chrome) == nil, "Shift alone opens no new window")
         #expect(BrowserHistoryEntryClick.newTab(flags: .option, button: 0, mapping: .chrome) == nil)
         let mine = BrowserLinkClickMapping(cmdClick: .linkPlacement)
@@ -51,13 +51,16 @@ import Testing
         #expect(BrowserHistoryEntryClick.opening(button: 2, command: false, shift: false, mapping: mapping) == .foregroundTab)
     }
 
-    /// A chat link (`AgentPaneNavigation`): a middle click reads as Cmd-click, so its tab opens in the background.
-    @Test func aMiddleClickOnAChatLinkOpensInTheBackground() {
+    /// A chat link (`AgentPaneNavigation`): a middle click reads as Cmd-click, while Shift-middle reads as
+    /// Cmd-Shift-click and opens a foreground tab in the selected browser.
+    @Test func aMiddleAndShiftMiddleClickOnAChatLinkUseExpectedTabs() {
         #expect(LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 2)))
         #expect(!LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 0)))
         let shiftedMiddleFlags = LinkRouter.clickFlags(.shift, button: 2)
+        #expect(shiftedMiddleFlags == [.command, .shift])
         #expect(!LinkRouter.isOtherTarget(shiftedMiddleFlags))
         #expect(!LinkRouter.opensInBackground(shiftedMiddleFlags))
+        #expect(BrowserHistoryEntryClick.newTab(flags: shiftedMiddleFlags, button: 2, mapping: .chrome) == .foregroundTab)
     }
 
     /// A chrome over a tab at b, with a behind it and c ahead.
