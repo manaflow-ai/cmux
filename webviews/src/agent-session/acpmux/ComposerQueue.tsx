@@ -599,7 +599,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (!held.current) fitList(current);
   };
   // The open edit; a prompt starting mid-edit hands it to the prompt.
-  const draft = useRef<{ id: string; original: string; text: string }>(undefined);
+  const draft = useRef<{ id: string; original: string; initial?: string; text: string }>(undefined);
+  // A refreshed listing can replace a row while its editor still has focus.
+  // Hold the text the editor opened on, including before the first keystroke.
+  const beginEdit = (entry: QueuedEntry) => {
+    if (entry.previewOnly || entry.author !== undefined) return;
+    const request = parseAnnotatedPrompt(entry.prompt)?.request ?? entry.prompt;
+    const initial = withoutSkillDollars(withoutAttachedFileNotes(request), skills);
+    draft.current = { id: entry.id, original: entry.prompt, initial, text: initial };
+    setEditing(entry.id);
+  };
   // Reopens the next waiting recovery once the editor is free; a row gone by then hands its text to
   // the composer, and one saved again since is dropped (the newer save counts).
   const reopenRecovered = () => {
@@ -660,7 +669,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // return the typed text to the composer.
     if (editing && !queue.some((entry) => entry.id === editing && entry.author === undefined)) {
       const open = draft.current;
-      if (open?.id === editing && open.text.trim() && open.text !== open.original) onLost?.(open.text.trim(), editing);
+      if (open?.id === editing && open.text.trim() && open.text !== (open.initial ?? open.original))
+        onLost?.(open.text.trim(), editing);
       draft.current = undefined;
       setDropped(new Set());
       setEditingId(undefined);
@@ -1133,7 +1143,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     focusRow(index);
   };
   const save = (entry: QueuedEntry, text: string) => {
-    if (entry.author !== undefined || entry.previewOnly) return cancel(shown.indexOf(entry));
+    const open = draft.current;
+    if (entry.author !== undefined || entry.previewOnly || (open?.id === entry.id && open.original !== entry.prompt)) {
+      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original)) onLost?.(text, entry.id);
+      return cancel(shown.indexOf(entry));
+    }
     const images = entry.images ?? [];
     const kept = images.filter((image) => !dropped.has(image.id));
     draft.current = undefined;
@@ -1236,7 +1250,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       );
     } else if (event.key === "Enter" && plain && onChange && mine && !entry.previewOnly) {
       done();
-      setEditing(entry.id);
+      beginEdit(entry);
     } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && event.altKey && move && mine) {
       done();
       move(entry, index + (event.key === "ArrowUp" ? -1 : 1));
@@ -1316,7 +1330,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             ? [
                 item("edit", t("composer.queueEditMessage"), "↩", () => {
                   const row = drawnRows.current.find((row) => row.id === entry.id);
-                  if (row && !row.previewOnly && canActOnRow(row)) setEditing(row.id);
+                  if (row && canActOnRow(row)) beginEdit(row);
                 }),
               ]
             : []),
@@ -1556,7 +1570,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             entry={entry}
             label={t("composer.queueEdit")}
             initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills)}
-            onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
+            onInput={(text) => {
+              if (draft.current?.id === entry.id) draft.current.text = text;
+            }}
             onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
           />
         ) : inTranscript ? (
