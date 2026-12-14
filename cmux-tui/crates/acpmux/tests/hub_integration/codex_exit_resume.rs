@@ -32,7 +32,13 @@ async fn until(hub: &Hub, id: &str, what: &str, pred: impl Fn() -> bool) {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("never happened: {what}: {:?}", kinds(hub, id));
+    panic!(
+        "never happened: {what}: {:?}; turn_errors={:?}; turn_results={:?}; summary={}",
+        kinds(hub, id),
+        records(hub, id, "turn_error"),
+        records(hub, id, "turn_result"),
+        hub.session_summary(&hub.resolve(id).unwrap()),
+    );
 }
 
 /// The pids of the fake app-servers that hold a turn ("codex-hold"), in order.
