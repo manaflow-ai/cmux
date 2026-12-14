@@ -3560,6 +3560,43 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict(*ok, app="cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "skipped", app="cancelled"), "failure")
 
+    def test_82939_a_dispatch_with_no_fleet_verdict_posts_stopped_not_the_prs_red(self):
+        # cmux#82939 (2026-12-14): the build fleet's results service answered HTTP 502, both Swift compile reads of a
+        # landing dispatch found no verdict and failed, post wrote cmux-next/fast-gates failure, and the land read it
+        # as the pull request's own red. A merger dispatches again only on a stopped run, so nothing judged it again.
+        for name in ("compile-swift", "compile-swift-tests"):
+            job = self.jobs[name]
+            self.assertEqual(job.get("outputs", {}).get("verdict"), "${{ steps.read.outputs.verdict }}", name)
+            read = next(s for s in job["steps"] if s.get("id") == "read")
+            body = read["run"]
+            arm = body[body.index("\n  *)\n") + 1:body.index("\nesac")] + "\n"
+            with tempfile.TemporaryDirectory() as tmp:
+                out = os.path.join(tmp, "out")
+                for word in ("none", "down"):
+                    Path(out).write_text("")
+                    got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
+                                         env={**os.environ, "word": word, "HEAD_SHA": "4" * 40, "PACKAGES": "CmuxNext",
+                                              "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_OUTPUT": out,
+                                              "GITHUB_STEP_SUMMARY": os.devnull},
+                                         capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                    self.assertEqual(got.returncode, 1, (name, word, got.stdout, got.stderr))
+                    self.assertIn("verdict=none", Path(out).read_text(), (name, word))
+        step = next(s for s in self.jobs["post"]["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"].get("SWIFT_APP_VERDICT"), "${{ needs.compile-swift.outputs.verdict }}")
+        self.assertEqual(step["env"].get("SWIFT_TESTS_VERDICT"), "${{ needs.compile-swift-tests.outputs.verdict }}")
+        verdict = self._verdict(step["run"])
+        ok = ("success", "skipped", "skipped", "skipped")
+        state, desc = verdict(*ok, app="failure", app_verdict="none", describe=True)
+        self.assertEqual(state, "pending")
+        self.assertRegex(desc, r"\bstopped \([^)]*\),? no verdict\b")
+        self.assertEqual(verdict(*ok, swift="failure", swift_verdict="none"), "pending")
+        self.assertEqual(verdict(*ok, app="failure", swift="failure", app_verdict="none", swift_verdict="none"), "pending")
+        # A compile the fleet judged red stays the pull request's own red, and so does another gate's red beside it.
+        self.assertEqual(verdict(*ok, app="failure"), "failure")
+        self.assertEqual(verdict(*ok, swift="failure"), "failure")
+        self.assertEqual(verdict(*ok, app="failure", app_verdict="none", ts="failure"), "failure")
+        self.assertEqual(verdict("success", "skipped", "failure", "skipped", app="failure", app_verdict="none"), "failure")
+
     def test_compile_route_names_the_typescript_workspaces_a_change_reaches(self):
         route = self.module.ts_route
         self.assertEqual(route(["workers/presence/src/index.ts"]), ["presence"])
@@ -3697,11 +3734,13 @@ class MergedTreeCompile(unittest.TestCase):
         body = textwrap.dedent(run[start:end])
 
         def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
-                    app: str = "skipped", ts: str = "skipped", deferred: str = "", describe: bool = False):
+                    app: str = "skipped", ts: str = "skipped", deferred: str = "", describe: bool = False,
+                    app_verdict: str = "", swift_verdict: str = ""):
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "DESC=$description"\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
                                       "SWIFT_TESTS": swift, "SWIFT_APP": app, "TS": ts, "COMPILE_DEFERRED": deferred,
+                                      "SWIFT_APP_VERDICT": app_verdict, "SWIFT_TESTS_VERDICT": swift_verdict,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout
             lines = out.strip().splitlines()
