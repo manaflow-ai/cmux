@@ -125,7 +125,7 @@ mod send_status;
 #[path = "acpmux_mcp_settings_ask.rs"]
 mod settings_ask;
 #[path = "acpmux_mcp_start.rs"]
-mod start;
+pub(crate) mod start;
 #[path = "acpmux_mcp_watch.rs"]
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]

@@ -371,7 +371,7 @@ import {
   callIds,
 } from "./session-info/subagentScope";
 import { pendingToolCalls, waitingSubagents } from "./summary/subagentStatusListModel";
-import { SubagentTray } from "./subagents/SubagentTray";
+import { SubagentTray } from "./lazyScreens";
 import { tuckTray } from "./subagents/trayPullTabModel";
 import { agentProgressSource } from "./subagents/agentProgressSource";
 import { AgentProgressContext, AgentProgressStore } from "./subagents/agentProgressStore";
