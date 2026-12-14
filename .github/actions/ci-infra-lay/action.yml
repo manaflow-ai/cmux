@@ -60,7 +60,7 @@ runs:
         # A lay that cannot reach the stable sha in its budget lays the newest copy this machine already holds.
         # Actions runs this under `bash -eo pipefail`, so the ls of an empty cache must not fail the step.
         fallback() {
-          local w; w=$(ls -1td "$root"/*/.done 2>/dev/null | head -1); w=${w%/.done}; w=${w##*/}
+          local w; w=$(ls -1td "$root"/*/.done 2>/dev/null | head -1 || true); w=${w%/.done}; w=${w##*/}
           [[ "$w" =~ ^[0-9a-f]{40}$ ]] || soft "$1"
           echo "::warning::ci-infra lay: $1: laying this machine's newest cached ci-infra/stable ${w:0:12} instead"
           sha=$w; cache="$root/$w"
