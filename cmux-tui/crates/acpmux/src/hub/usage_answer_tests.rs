@@ -180,8 +180,6 @@ async fn usage_open_at(total: usize) {
     assert!(reply.get("usage").is_none(), "an unchanged answer carries no stats: {reply}");
     assert!(second.bytes < 256, "an unchanged answer is a few bytes, not {}", second.bytes);
 
-    // PROBE: the open under load takes past the pass interval.
-    tokio::time::sleep(std::time::Duration::from_millis(5_100)).await;
     // A pass found new usage for one of this daemon's chats and one peer chat changed its own.
     hub.set_usage_stats_for_test("local-3", stats(99_999));
     let rows = (0..total - total / 2)
