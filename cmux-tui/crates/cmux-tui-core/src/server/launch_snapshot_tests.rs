@@ -524,9 +524,10 @@ fn cmux_next_launch_snapshot_flush_writes_at_once_without_waiting_to_settle() {
             .any(|capability| capability == LAUNCH_SNAPSHOT_FLUSH_CAPABILITY)
     );
     // The start write: from here the byte budget alone holds the next one
-    // back for (its size / 1) seconds.
-    let start = run_command(&mux, json!({"cmd":"flush-launch-snapshot"}));
-    assert_eq!(start["flushed"], json!(true));
+    // back for (its size / 1) seconds. It waits for the writer's answer: it
+    // also starts the writer and writes a fresh Mux's first snapshot, which a
+    // loaded runner can take past the request's 1 s bound.
+    assert!(mux.flush_launch_snapshot_answered(), "the start write");
     let started = read_snapshot(writer.path()).expect("the start write");
     assert!(!workspace_names(&started).contains(&"moved".to_string()));
 
@@ -560,11 +561,10 @@ fn cmux_next_launch_snapshot_flush_writes_at_once_without_waiting_to_settle() {
     let lagging = read_snapshot(writer.path()).unwrap();
     assert_eq!(frame(&lagging), frame(&started), "the settle holds the normal write back");
 
-    let asked = Instant::now();
+    // `flushed: true` is an answer inside the request's own bound
+    // (LAUNCH_SNAPSHOT_FLUSH_WAIT): a later one is `false`, so no stopwatch.
     let reply = run_command(&mux, json!({"cmd":"flush-launch-snapshot"}));
-    let took = asked.elapsed();
     assert_eq!(reply["flushed"], json!(true));
-    assert!(took < Duration::from_secs(1), "the flush took {took:?}");
     // The file holds the save when the answer comes, with no wait.
     let flushed = read_snapshot(writer.path()).unwrap();
     assert_eq!(frame(&flushed), Some(json!("moved")));
@@ -601,8 +601,9 @@ fn cmux_next_launch_snapshot_writes_at_once_when_the_app_connection_closes() {
     )
     .unwrap()
     .unwrap();
-    // The start write; the byte budget alone then holds the next one back.
-    assert_eq!(run_command(&mux, json!({"cmd":"flush-launch-snapshot"}))["flushed"], json!(true));
+    // The start write (waits for the writer's answer, as above); the byte
+    // budget alone then holds the next one back.
+    assert!(mux.flush_launch_snapshot_answered(), "the start write");
     let frame = |snapshot: &Value| {
         snapshot["frontend_projections"]
             .as_array()

@@ -29,6 +29,15 @@ impl Mux {
         flush.is_some_and(|flush| flush.flush(wait))
     }
 
+    /// [`flush_launch_snapshot`](Self::flush_launch_snapshot) that waits for
+    /// the writer's answer with no deadline (a test's setup write).
+    #[cfg(test)]
+    pub(crate) fn flush_launch_snapshot_answered(&self) -> bool {
+        let flush =
+            self.launch_snapshot_flush.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        flush.is_some_and(|flush| flush.flush_answered())
+    }
+
     /// `client` wrote a native frontend projection: its close writes the
     /// launch snapshot at once (`LaunchSnapshotFlush::client_left`).
     pub(crate) fn launch_snapshot_projection_writer(&self, client: u64) {
