@@ -15,6 +15,8 @@ import Testing
         var requests: [[String: Any]] = []
         /// The snapshots made, by id.
         var snapshots: [String: [Int]] = [:]
+        /// The rows of each snapshot its pages have given so far.
+        private var served: [String: Set<Int>] = [:]
         var made = 0
         /// Runs before each page past the first is answered (the live order may change).
         var beforePage: ((SnapshotDaemon, Int) -> Void)?
@@ -75,6 +77,7 @@ import Testing
                 made += 1
                 let name = "s\(made)"
                 snapshots = [name: order]
+                served = [:]
                 id = name
                 data["epoch"] = "e"
                 data["seq"] = 5
@@ -96,7 +99,10 @@ import Testing
             if let id {
                 data["snapshot"] = id
                 data["page_tree_revision"] = "rev\(revision)"
-                if end >= rows.count { snapshots = [:] }
+                // Gone once every row of it was read, not when the last page is: a windowed read's
+                // pages are answered in any order, and an earlier one may still be on its way.
+                served[id, default: []].formUnion(min(after, end)..<end)
+                if served[id, default: []].count >= rows.count { snapshots = [:]; served = [:] }
             }
             return FakeDaemonLine.line(data)
         }
