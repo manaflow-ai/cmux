@@ -498,7 +498,7 @@ fn menu_role_once(el: &Ax) -> DResult<Option<String>> {
 /// Whether the element is, or sits inside, web content (an `AXWebArea`),
 /// read strictly: a read that fails on the way, or a walk past its bound,
 /// is `Unknown`, which each caller takes on its safe side.
-fn in_web_area(el: &Ax) -> roles::Web {
+pub(super) fn in_web_area(el: &Ax) -> roles::Web {
     roles::web_content(web_walk(el))
 }
 
@@ -592,6 +592,23 @@ fn opens_context_menu(spec: &ClickSpec) -> bool {
         || (spec.button == Button::Left && spec.modifiers.contains(&crate::keys::Modifier::Control))
 }
 
+/// Whether the press is addressed to its window in a background app: web
+/// content, a modifier click and a non-left button need it
+/// ([`roles::press_addressed_in_background`]). The page is read only for a
+/// plain left click.
+fn press_addressed(pid: i32, at: Point, spec: &ClickSpec) -> bool {
+    let left = spec.button == Button::Left;
+    let modifiers = !spec.modifiers.is_empty();
+    let web = if left && !modifiers {
+        Ax::application(pid)
+            .and_then(|app| app.element_at(at.x, at.y))
+            .map_or(roles::Web::Unknown, |el| in_web_area(&el))
+    } else {
+        roles::Web::Unknown
+    };
+    roles::press_addressed_in_background(web, left, modifiers)
+}
+
 fn click_point(
     d: &MacDesktop,
     t: &Target,
@@ -629,11 +646,12 @@ fn click_point(
     }
     let route = d.pointer_route(t, spec.delivery)?;
     let pid = t.window.pid;
+    let address = press_addressed(pid, at, spec);
     unprimed(route, |p| {
         let flags = keymap::flags(&spec.modifiers);
         // Read under the posting lock, right before the post; readings that
         // disagree post nothing.
-        let front = super::aimed(pid)?;
+        let front = super::aimed_or(pid, address)?;
         input::click(p, at, spec.button, spec.count, flags, spec.gap, front)
     })?;
     Ok(ActionOutcome::delivered(route.name()).at(at))
@@ -1180,12 +1198,13 @@ fn select_check(row: &Ax) -> Option<readback::Check> {
 /// `confirmed` when the row reads back as the only selected one (and again
 /// after the settle, through `check`, built before the selection).
 fn select_outcome(d: &MacDesktop, row: &Ax, check: Option<readback::Check>) -> ActionOutcome {
-    let mut out = if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
-        ActionOutcome::confirmed("ax_select")
-    } else {
-        ActionOutcome::delivered("ax_select")
-    }
-    .showing("selection");
+    let mut out =
+        if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
+            ActionOutcome::confirmed("ax_select")
+        } else {
+            ActionOutcome::delivered("ax_select")
+        }
+        .showing("selection");
     out.expect = d.keep_check(check);
     if let Some(frame) = row.frame() {
         out = out.at(roles::center(&frame));
