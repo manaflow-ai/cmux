@@ -42,6 +42,14 @@ ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "scripts" / "ci" / "promote-nightly-next.mjs"
 SURFACE = (ROOT / ".github" / "release-surface.txt").read_text(encoding="utf-8")
 WORKFLOW = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+# nightly.yml keeps its github-script bodies here and requires them by path (#80506).
+NIGHTLY_SCRIPTS = ROOT / ".github" / "scripts" / "nightly"
+
+
+def required_script(name: str) -> str:
+    """The text of .github/scripts/nightly/NAME, which nightly.yml must require."""
+    assert f"require('./.github/scripts/nightly/{name}')" in WORKFLOW, name
+    return (NIGHTLY_SCRIPTS / name).read_text(encoding="utf-8")
 
 CURRENT = "c" * 40
 MID = "d" * 40
@@ -898,17 +906,28 @@ def test_the_request_title_names_its_commit() -> None:
 
 
 def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
+    decide_script = required_script("promote-decide.cjs")
     assert "environment: nightly-next-promote" in WORKFLOW
     assert "&& 'release-surface-ack' || ''" in WORKFLOW
-    assert "requested.startsWith('dry-run:')" in WORKFLOW
+    assert "requested.startsWith('dry-run:')" in decide_script
     assert "ref: ${{ github.sha }}" in WORKFLOW
-    # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995).
-    assert ("if: (steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
-            "steps.decide.outputs.dry_run != 'true'") in WORKFLOW
+    # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995):
+    # the release App mint and the move both run on it, and never on a dry run. Read parsed, so a YAML anchor
+    # on the condition (&promote-or-ack-if) does not hide it.
+    import yaml
+
+    promote_steps = yaml.safe_load(WORKFLOW)["jobs"]["promote-nightly-next"]["steps"]
+    promote_or_ack = ("(steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
+                      "steps.decide.outputs.dry_run != 'true'")
+    mint = [step for step in promote_steps if step.get("id") == "app-token"]
+    move = [step for step in promote_steps if "promote-move.cjs" in str((step.get("with") or {}).get("script", ""))]
+    assert len(mint) == 1 and len(move) == 1, (mint, move)
+    assert mint[0]["if"] == promote_or_ack and move[0]["if"] == promote_or_ack, (mint[0].get("if"), move[0].get("if"))
+    required_script("promote-move.cjs")
     # The acked mover is retired (`if: false`): the first job moves a needs-ack decision itself (#25995).
     assert "promote-nightly-next-acked:" in WORKFLOW and "\n    if: false\n" in WORKFLOW
     assert "group: nightly-next-promote-ack-${{ github.run_id }}" in WORKFLOW
-    assert "guard.decideNewest({" in WORKFLOW
+    assert "guard.decideNewest({" in decide_script
 
 
 # Main's copy also pins the Linux runner labels of the nightly jobs here
@@ -935,7 +954,7 @@ def test_only_the_wait_for_the_approval_is_cancellable() -> None:
     assert decide_job["concurrency"] == {"group": "nightly-next-promote", "cancel-in-progress": False}
     assert move["needs"] == ["promote-nightly-next", "await-release-surface-ack"]
     assert move["environment"] == "nightly-next-promote"
-    assert "requireNonLander: policy.require_non_lander_approver" in WORKFLOW
+    assert "requireNonLander: policy.require_non_lander_approver" in required_script("promote-ack.cjs")
 
 
 # ------------------------------------------------------------ train commits (G1'/G2')
@@ -1048,15 +1067,20 @@ console.log(JSON.stringify({ ok, bad, crashed }));
 def test_both_promote_decisions_pass_the_train_verifier() -> None:
     import yaml
 
-    assert WORKFLOW.count("verifyTrain: guard.trainVerifier(") == 2
-    # Each job that verifies the train checks out the verifier. Read the parsed workflow: the two
-    # jobs share their checkout step through a YAML anchor (#30471), so its text appears once.
+    # Each decision's script (one per job, required from nightly.yml) passes the train verifier.
+    names = ("promote-decide.cjs", "promote-ack.cjs")
+    for name in names:
+        assert required_script(name).count("verifyTrain: guard.trainVerifier(") == 1, name
+    # Each job that verifies the train checks out the verifier and the script. Read the parsed workflow: the
+    # two jobs share their checkout step through a YAML anchor (#30471), so its text appears once.
     jobs = yaml.safe_load(WORKFLOW)["jobs"]
-    verifying = [job for job in jobs.values() if "verifyTrain: guard.trainVerifier(" in yaml.safe_dump(job)]
+    verifying = [job for job in jobs.values()
+                 if any(f"require('./.github/scripts/nightly/{name}')" in yaml.safe_dump(job, width=10**9) for name in names)]
     assert len(verifying) == 2
     for job in verifying:
         sparse = [str((step.get("with") or {}).get("sparse-checkout", "")) for step in job["steps"]]
-        assert any("scripts/ci/nightly_next_train.py\n" in paths for paths in sparse), job["steps"][0]
+        assert any("scripts/ci/nightly_next_train.py\n" in paths and "/.github/scripts/nightly/\n" in paths
+                   for paths in sparse), job["steps"][0]
 
 
 def test_by_default_a_tip_without_a_release_compile_is_promoted_itself() -> None:
@@ -1086,6 +1110,8 @@ def test_by_default_a_newer_evicted_request_without_a_compile_is_decided() -> No
 
 def test_the_workflow_leaves_g2_off() -> None:
     assert "requireReleaseCompile" not in WORKFLOW
+    for name in ("promote-decide.cjs", "promote-ack.cjs"):
+        assert "requireReleaseCompile" not in required_script(name), name
 
 
 
