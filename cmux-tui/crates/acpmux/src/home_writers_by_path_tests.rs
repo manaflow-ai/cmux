@@ -1682,17 +1682,17 @@ fn analyze(sources: &[Source]) -> Vec<Row> {
     }
     loop {
         let mut next = state.clone();
-        for at in 0..index.funcs.len() {
+        for (at, func_facts) in facts.iter().enumerate() {
             let has_tainted_param =
                 (0..index.funcs[at].params.len()).any(|j| state.params.contains(&(at, j)));
-            let found = read_func(&index, &facts[at], &state, at, false);
+            let found = read_func(&index, func_facts, &state, at, false);
             // Its return with no tainted parameter: tainted whatever its arguments.
             if !index.funcs[at].returns_scalar && !next.returns.contains(&at) {
                 if !has_tainted_param {
                     if found.returns {
                         next.returns.insert(at);
                     }
-                } else if returns_without_params(&index, &facts[at], &state, at) {
+                } else if returns_without_params(&index, func_facts, &state, at) {
                     next.returns.insert(at);
                 }
             }
@@ -1708,8 +1708,8 @@ fn analyze(sources: &[Source]) -> Vec<Row> {
         state = next;
     }
     let mut rows = BTreeSet::new();
-    for at in 0..index.funcs.len() {
-        let found = read_func(&index, &facts[at], &state, at, true);
+    for (at, func_facts) in facts.iter().enumerate() {
+        let found = read_func(&index, func_facts, &state, at, true);
         rows.extend(found.rows);
     }
     rows.into_iter().collect()
