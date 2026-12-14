@@ -111,7 +111,8 @@ fn sync_pull_and_project_back_refuse_a_folder_turned_off_before_they_dial() {
             &super::super::project_back::Recorded {
                 name: "x".into(),
                 remote: "/remote/x".into(),
-                local: folder.clone(),
+                local: folder,
+                machine: None,
             },
             false,
         );

@@ -80,10 +80,13 @@ final class CEFResizeFences {
                 }
             }
         }
-        let joined = ask(fence.right.port) { [weak fence] presented in
+        // The page's `done` keeps its fence: after the turn nothing else does (the turn's table lets it go, the deadline
+        // holds only the right), and a fence gone before its pages report never drops its right, which then held the
+        // window's commits until the deadline (base red: CEFLayerHostingTests.aFenceOutlivesItsTurnUntilItsPagesReport).
+        // The fork calls `done` once and then lets it go, so the fence goes with the last of them.
+        let joined = ask(fence.right.port) { [fence] presented in
             if presented { CEFHostView.trackerStats.resizeFencePresented += 1 } else { CEFHostView.trackerStats.resizeFenceMissed += 1 }
             CEFHostView.trackerStats.resizeFenceReplied(after: CEFTrackerStats.now() - asked)
-            guard let fence else { return }
             fence.note("fence_page", presented ? 1 : 0, presented ? " presented=1" : " presented=0")
             fence.outstanding -= 1
             if fence.outstanding <= 0, fence.sealed { fence.drop() }
@@ -201,4 +204,12 @@ final class CEFResizeFenceDone {
     private let block: @MainActor (Bool) -> Void
     nonisolated init(_ block: @escaping @MainActor (Bool) -> Void) { self.block = block }
     func run(_ presented: Bool) { block(presented) }
+}
+
+extension CEFLayerHosting {
+    /// Whether `environment` turns the resize fence on (``resizeFenceAllowed`` reads the process's): only
+    /// `CMUX_CEF_RESIZE_FENCE=1`. Unset (the default) or any other value leaves it off.
+    nonisolated static func resizeFenceOn(in environment: [String: String]) -> Bool {
+        environment["CMUX_CEF_RESIZE_FENCE"] == "1"
+    }
 }

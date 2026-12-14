@@ -60,9 +60,9 @@ SwiftPM judges up to date, as on one slot.
 
 A scratch directory in use is held by a flock on STORE/spm-scratch/<fingerprint>.lock
 (shared for `link`, exclusive for a leased root): a small holder process keeps it
-until the runner ends the job (the runner kills a job's leftover processes), or
-HOLD_SECONDS at most, past the job's timeout, should the runner die mid-job and
-leave it. Before linking, both keep the whole mini's scratch within the free
+until the runner ends the job (the runner kills a job's leftover processes) or the
+job's Runner.Worker is gone (a runner that died mid-job), and HOLD_SECONDS at most,
+past the longest job that holds one. Before linking, both keep the whole mini's scratch within the free
 space above glaeda's reserve (scratch_cap: the manifest's disk.min_free_gib plus
 disk.job_growth_gib), dropping the least recently used directories first,
 whatever runner or Xcode left them, and skipping any another job holds; a mini
@@ -118,6 +118,8 @@ import tempfile
 import time
 import unicodedata
 from typing import Mapping
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 DEFAULT_STORE = Path("/Users/Shared/cmux-build-fleet/ci")
 # glaeda's mini-fleet manifest on the mini (glaeda-cmux-runner installs it) and the keys of its disk
@@ -134,8 +136,16 @@ ADMISSION = ".admission"
 # A measured root larger than this is used instead.
 ROOT_BYTES_UNMEASURED = 14 * 1024**3
 HELD = "held"
-# swift-package-tests' timeout-minutes is 60: a holder outliving it belongs to a job the runner lost.
-HOLD_SECONDS = 65 * 60
+# The holder's bound: past it, the job is gone. It was 65 min (swift-package-tests' 60), but cmux-next.yml's
+# swift-test job runs up to 180 min on its linked scratch: at 65 min its hold lapsed, and a later job's prune on
+# the same mini renamed its live .build to .trash-* mid-run, so every later shard died on "Failed to open test
+# bundle ... (no such file)" (run 48091979185: built 16:35, bundles gone 17:21). A GitHub job runs at most 6 h, so
+# 6 h 5 min outlives every job; the holder also ends within WATCH_SECONDS once the job's Runner.Worker is gone,
+# so a lost runner frees its scratch at once, not at the bound.
+HOLD_SECONDS = 365 * 60
+WATCH_SECONDS = 30
+# The runner's per-job process: a holder outliving it belongs to a job the runner lost.
+JOB_WORKER = "Runner.Worker"
 WARM_START_FILE = "glaeda-warm-start.json"
 WARM_START_SCHEMA = "cmux-warm-start/v1"
 
@@ -161,7 +171,7 @@ def bonsplit_commit(workspace: Path) -> str:
     commit: an object built against one bonsplit never links against another.
     """
     try:
-        result = subprocess.run(
+        result = run_bounded(
             ["git", "-C", str(workspace), "rev-parse", "HEAD:vendor/bonsplit"],
             capture_output=True, text=True, timeout=60, check=True,
         )
@@ -174,7 +184,7 @@ def toolchain_parts(workspace: Path) -> tuple[str, str, str]:
     """The Xcode and Swift versions (DEVELOPER_DIR's) and the vendored bonsplit commit."""
     versions = []
     for command in (["xcodebuild", "-version"], ["swift", "-version"]):
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True)
+        result = run_bounded(command, capture_output=True, text=True, timeout=60, check=True)
         versions.append(result.stdout + result.stderr)
     return versions[0], versions[1], bonsplit_commit(workspace)
 
@@ -309,6 +319,21 @@ def disk_limits_gib(manifests: tuple[Path, ...] = FLEET_MANIFESTS) -> tuple[floa
     return limits[0], limits[1]
 
 
+def job_growth_bytes(manifests: tuple[Path, ...] = FLEET_MANIFESTS) -> int:
+    """What glaeda already reserved for this job when it admitted it (disk.job_growth_gib)."""
+    return int(disk_limits_gib(manifests)[1] * 1024**3)
+
+
+def root_admission_reserve_bytes(estimate: int) -> int:
+    """The free space a new shared root of ESTIMATE bytes must leave besides itself. The root is this job's own
+    build, which glaeda already admitted against its floor plus one job's growth, and the per-workspace fallback
+    writes the same bytes: so the part of the root within that growth needs no room twice. The lease asked
+    floor + growth + a whole root (76 GiB free at a measured 26 GiB root, 30 + 20 + 26), refused on minis
+    resting under it, and sent the job to a cold per-workspace build of the same size (seed_fits' argument).
+    SHARED_ROOT_DOUBLE_RESERVE (2026-12-13)."""
+    return max(0, disk_reserve_bytes() - job_growth_bytes() - min(estimate, job_growth_bytes()))
+
+
 def free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -352,13 +377,55 @@ def evict(store: Path = DEFAULT_STORE) -> list[str]:
 HOLDERS: list[subprocess.Popen[str]] = []
 
 
+def job_worker_pid(pid: int | None = None) -> int:
+    """The pid of the Runner.Worker this process runs under (its nearest such ancestor), or 0 outside a runner."""
+    pid = os.getpid() if pid is None else pid
+    for _ in range(64):
+        try:
+            out = run_bounded(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
+                                 timeout=10, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        fields = out.split(None, 1)
+        parent, command = (fields + ["", ""])[:2]
+        if Path(command.strip()).name == JOB_WORKER:
+            return pid
+        if not parent.isdigit() or int(parent) <= 1:
+            return 0
+        pid = int(parent)
+    return 0
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def keep_while_job_runs(worker: int) -> None:
+    """The holder's life: until it is killed, WORKER (the job's Runner.Worker, 0 for none) ends, or HOLD_SECONDS."""
+    signal.alarm(HOLD_SECONDS)
+    while True:
+        if worker and not alive(worker):
+            return
+        if worker:
+            time.sleep(WATCH_SECONDS)
+        else:
+            signal.pause()
+
+
 def hold(lock: Path, fd: int | None = None) -> subprocess.Popen[str]:
     """Start a process holding a shared lock on LOCK until it is killed (the runner's orphan cleanup at job end).
     With FD, an open descriptor of LOCK that already holds it (exclusively, for a shared root), the process
     keeps that descriptor's lock instead: flock belongs to the open file, which the holder inherits."""
-    argv = [sys.executable, str(Path(__file__).resolve()), "hold", str(lock)]
+    worker = str(job_worker_pid())
+    argv = [sys.executable, str(Path(__file__).resolve()), "hold", str(lock), worker]
     if fd is not None:
-        argv = [*argv[:2], "keep", str(fd)]
+        argv = [*argv[:2], "keep", str(fd), worker]
     holder = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               text=True, start_new_session=True, pass_fds=() if fd is None else (fd,))
     if holder.stdout is None or holder.stdout.readline().strip() != HELD:
@@ -516,7 +583,7 @@ def same_file(source: Path, target: Path, size: int) -> bool:
 
 def source_files(workspace: Path) -> list[str]:
     """What a shared root mirrors: the checkout's tracked and untracked (not ignored) files, and .git."""
-    listed = subprocess.run(["git", "-C", str(workspace), "ls-files", "-z", "--cached", "--others",
+    listed = run_bounded(["git", "-C", str(workspace), "ls-files", "-z", "--cached", "--others",
                              "--exclude-standard"], capture_output=True, timeout=120, check=True).stdout
     names = dict.fromkeys(os.fsdecode(name) for name in listed.split(b"\0") if name)
     git = workspace / ".git"
@@ -591,10 +658,45 @@ def real_directory(source: Path, relative: str, made: set[str], listings: dict[s
         made.add(walked)
 
 
+# APFS clonefile(2), CLONE_NOFOLLOW: a mirrored file shares the checkout's blocks instead of copying them, so a
+# shared root's source costs no new disk (Leo, 2026-12-13: "apfs clones should help. these need to be on everywhere").
+CLONE_NOFOLLOW = 0x0001
+
+
+def clone_into(origin: Path, target: Path, mode: int) -> bool:
+    """Replace TARGET with an APFS clone of ORIGIN (mode MODE, its time now, as a copy's), or False where the
+    volume or OS has no clonefile (another filesystem, Linux): the caller copies. The clone is made inside a
+    directory this call creates (mkdtemp), so no path the checkout may name takes it."""
+    try:
+        import ctypes
+        clonefile = ctypes.CDLL(None, use_errno=True).clonefile
+    except (OSError, AttributeError):
+        return False
+    staging = tempfile.mkdtemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
+    staged = os.path.join(staging, "f")
+    try:
+        if clonefile(os.fsencode(origin), os.fsencode(staged), CLONE_NOFOLLOW) != 0:
+            return False
+        if not stat.S_ISREG(os.lstat(staged).st_mode):
+            return False  # ORIGIN changed to something else under the walk: the copy reads it again
+        os.chmod(staged, mode)
+        os.utime(staged)  # written now, so newer than any build, as copy_into's is
+        os.replace(staged, target)
+        return True
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+        with contextlib.suppress(OSError):
+            os.rmdir(staging)
+
+
 def copy_into(origin: Path, target: Path, mode: int) -> None:
-    """Replace TARGET with a copy of ORIGIN (mode MODE). The copy is staged in a file this call creates
+    """Replace TARGET with a copy of ORIGIN (mode MODE): an APFS clone where the volume has them (clone_into),
+    else a copy staged in a file this call creates
     exclusively (O_EXCL never opens an existing path, a link included) and written and chmodded through
     its descriptor, so no path the checkout may name takes the write; a failed copy leaves no staged file."""
+    if clone_into(origin, target, mode):
+        return
     fd, staged = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".mirror", dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as out, open(origin, "rb") as source:
@@ -788,7 +890,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
                 estimate = max([ROOT_BYTES_UNMEASURED, *(size for size, _ in (tree_stats(entry) for entry in known))])
                 prune(scratch, sizes=sizes, room=estimate)
             pending = sum(1 for entry in entries(scratch) if entry != target and unbuilt_and_held(entry))
-            if free_bytes(scratch) - disk_reserve_bytes() - pending * estimate < estimate:
+            if free_bytes(scratch) - root_admission_reserve_bytes(estimate) - pending * estimate < estimate:
                 break
             fd = take(target)
             if fd is None:
@@ -837,7 +939,7 @@ SECOND_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-2/cmux")
 SECOND_SEED_SETTING = "CMUX_FAST_TIER_SECOND_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
 # The third seed root, tried only while other fast-tier jobs hold the first two. A mini takes it only where
 # provisioning marked /Users/runner/_work/cmux-3 (SEED_MARKER; hq build-fleet/mini-fleet.json seedRoots), so the
-# light minis keep two. ultra2 refused 118 fast-tier jobs in 7 d to 2026-11-29 with "every fast-tier seed root
+# light minis keep two. One heavy Mac refused 118 fast-tier jobs in 7 d to 2026-11-29 with "every fast-tier seed root
 # here is held" while 20 of its 30 job cores sat idle (ci-dash jobs.csv). Leo, 2026-11-29: "they need to be able
 # to take a lot more jobs than they do". Its seed: blacksmith-root3. vars.CI_FAST_TIER_THIRD_SEED_ROOT "0" turns it off.
 THIRD_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-3/cmux")
@@ -1109,12 +1211,11 @@ def report(verdict: dict[str, object]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 3 and argv[1] == "keep":
+    if len(argv) in (3, 4) and argv[1] == "keep":
         os.fstat(int(argv[2]))  # the inherited descriptor holds the lock; keep it open
         print(HELD, flush=True)
-        signal.alarm(HOLD_SECONDS)
-        while True:
-            signal.pause()
+        keep_while_job_runs(int(argv[3]) if len(argv) == 4 and argv[3].isdigit() else 0)
+        return 0
     if len(argv) in (3, 4) and argv[1] == "lease":
         workspace = Path(argv[2]).resolve()
         store = Path(argv[3]) if len(argv) == 4 else DEFAULT_STORE
@@ -1162,14 +1263,13 @@ def main(argv: list[str]) -> int:
                 verdict["reason"] = "roots busy"
             report(verdict)
         return 0
-    if len(argv) == 3 and argv[1] == "hold":
+    if len(argv) in (3, 4) and argv[1] == "hold":
         handle = open(argv[2], "a")
         fcntl.flock(handle, fcntl.LOCK_SH)
         print(HELD, flush=True)
         # Bounded: a runner that dies mid-job never kills its leftovers, and the lock would last until reboot.
-        signal.alarm(HOLD_SECONDS)
-        while True:
-            signal.pause()
+        keep_while_job_runs(int(argv[3]) if len(argv) == 4 and argv[3].isdigit() else 0)
+        return 0
     if len(argv) in (3, 4) and argv[1] == "link":
         store = Path(argv[3]) if len(argv) == 4 else DEFAULT_STORE
         verdict: dict[str, object] = {}

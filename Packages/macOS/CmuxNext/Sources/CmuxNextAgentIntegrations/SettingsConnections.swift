@@ -17,7 +17,7 @@ import CmuxNextCompat
 /// environment, the state or a log.
 ///
 /// Leo, 2026-11-24: "i think we might as well just go ahead and add a bunch of integrations into
-/// our app that people would want... we can just set up allllll the backend shit and whatever may
+/// our app that people would want... we can just set up allllll the backend stuff and whatever may
 /// be useful.... just code up and merge the ones we care about if they dont already exist"
 @MainActor
 @Observable
@@ -40,13 +40,13 @@ public final class SettingsConnections: PageProvider {
     @ObservationIgnored private let cli: @MainActor () async -> URL?
     @ObservationIgnored private let linkScheme: @MainActor () -> String
     @ObservationIgnored private let openInBrowser: @MainActor (URL) -> Void
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
     @ObservationIgnored private var generation = 0
 
     public init(cli: @escaping @MainActor () async -> URL?,
                 linkScheme: @escaping @MainActor () -> String,
                 openInBrowser: @escaping @MainActor (URL) -> Void,
-                runCLI: @escaping @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsIntegrationsHub.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsIntegrationsHub.run) {
         self.cli = cli
         self.linkScheme = linkScheme
         self.openInBrowser = openInBrowser

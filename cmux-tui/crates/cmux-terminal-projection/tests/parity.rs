@@ -38,6 +38,10 @@ use ghostty_vt::{
     Callbacks, Cell, CellWidth, ColorSpec, CursorShape, Terminal as Vt, UnderlineStyle,
 };
 
+#[path = "parity/resize.rs"]
+mod resize;
+use resize::{ResizeCase, resize_cases};
+
 const SCROLLBACK_BYTES: usize = 256 << 20;
 const HISTORY_ROWS: usize = 100_000;
 
@@ -1026,199 +1030,6 @@ fn projection_matches_the_macs_grid_cell_by_cell() {
 // view; "Fit to Phone" is the real resize), so there it is compared with the
 // unresized Mac, and the primary screen it returns to is compared with (b).
 
-/// Sizes the phone's terminal takes at 12 pt (a 7.2 by 15.6 pt cell, 6 pt
-/// side padding): iPhone portrait 52x38, its keyboard up 52x20, landscape
-/// 112x17, its keyboard up 112x7, a small phone 43x33, the largest text
-/// 33x30, and a grid wider than the Mac's (an iPad) 140x50.
-const SEQUENCES: [(&str, &[(usize, usize)]); 3] = [
-    ("rotate+keyboard", &[(52, 38), (52, 20), (52, 38), (112, 17), (112, 7), (52, 38)]),
-    ("small+large text", &[(43, 33), (33, 30), (43, 33)]),
-    ("wider than the Mac", &[(140, 50), (52, 38)]),
-];
-
-type Redraw = Box<dyn Fn(usize, usize) -> Vec<u8>>;
-
-struct ResizeCase {
-    name: String,
-    host: (usize, usize),
-    before: Vec<u8>,
-    /// The program's own bytes after a resize to (cols, rows).
-    redraw: Redraw,
-    /// Width-independent bytes after the last resize.
-    after: Vec<u8>,
-    note: &'static str,
-}
-
-fn no_redraw() -> Redraw {
-    Box::new(|_, _| Vec::new())
-}
-
-/// A shell's redraw of its prompt line on SIGWINCH, the way a correct line
-/// editor does it: back to the start of the line at the new width, clear to
-/// the end of the screen, reprint prompt and buffer.
-fn prompt_redraw(line: &'static str) -> Redraw {
-    Box::new(move |cols, _| {
-        let width = unicode_width::UnicodeWidthStr::width(line);
-        let up = width.saturating_sub(1) / cols.max(1);
-        let mut out = String::from("\r");
-        if up > 0 {
-            out += &format!("\x1b[{up}A");
-        }
-        out += "\x1b[J";
-        out += line;
-        out.into_bytes()
-    })
-}
-
-/// A full-screen TUI that lays itself out for its grid.
-fn tui_frame(cols: usize, rows: usize) -> Vec<u8> {
-    let mut out = String::from("\x1b[H\x1b[2J");
-    let title = format!(" PID USER %CPU COMMAND {cols}x{rows} ");
-    out += &format!("\x1b[1;1H\x1b[7m{title:<cols$}\x1b[0m");
-    for i in 0..rows.saturating_sub(2) {
-        let cmd = format!("process-{i} ✔ 中文");
-        let line = format!("{:5} user {:4.1} ", 1000 + i, (i * 7 % 100) as f32);
-        out += &format!("\x1b[{};1H{line}\x1b[32m{cmd}\x1b[0m", i + 2);
-    }
-    out += &format!("\x1b[{rows};1H\x1b[44m status 👍 \x1b[K\x1b[0m\x1b[2;1H");
-    out.into_bytes()
-}
-
-fn resize_cases() -> Vec<ResizeCase> {
-    let mut out = Vec::new();
-
-    // Shell soft-wrap reflow: long soft-wrapped output, styled wraps, and a
-    // prompt line short enough to fit every width.
-    let mut sh = String::new();
-    sh += "$ cat notes.txt\r\n";
-    for i in 0..12 {
-        sh += &format!(
-            "{i:02} {}\r\n",
-            "the quick brown fox jumps over the lazy dog ".repeat(i % 5 + 1)
-        );
-    }
-    sh += "\x1b[1;31mred bold run that wraps across the phone's edge and on past the Mac's own edge as well, twice over\x1b[0m\r\n";
-    sh += "hard\r\nlines\r\n";
-    let line = "$ echo hi";
-    sh += line;
-    out.push(ResizeCase {
-        name: "shell_soft_wrap_reflow".into(),
-        host: (120, 40),
-        before: sh.into_bytes(),
-        redraw: prompt_redraw(line),
-        after: s("\r\nhi\r\n$ "),
-        note: "",
-    });
-
-    // A typed command longer than the phone: the shell's prompt line wraps
-    // at the phone's width and the shell redraws it there.
-    let typed = "$ git commit -m 'projection keeps the Mac grid and rewraps it here'";
-    out.push(ResizeCase {
-        name: "shell_prompt_longer_than_phone".into(),
-        host: (120, 40),
-        before: format!("$ ls\r\nREADME.md  src\r\n{typed}").into_bytes(),
-        redraw: prompt_redraw(typed),
-        after: Vec::new(),
-        note: "",
-    });
-
-    // Wide chars, emoji, symbols, colors and attributes across the phone's
-    // edges.
-    let mut w = String::new();
-    for cut in [31, 42, 51, 53, 111] {
-        w += &"b".repeat(cut);
-        w += "日本語のテキストと한국어 텍스트 中文\r\n";
-    }
-    w += "emoji 👍 👍🏽 👨‍👩‍👧‍👦 🏳️‍🌈 ❤️ 1️⃣ ";
-    w += &"🙂".repeat(40);
-    w += "\r\n";
-    w += "symbols ✔ ✘ ⚠ → ← ⏺ ⎿ ● │ ─ ┌┐└┘ ╭╮╰╯  λ ∑ ≠ ≤ ∞ ";
-    w += &"═".repeat(100);
-    w += "\r\n";
-    for (i, sgr) in [
-        "1",
-        "2",
-        "3",
-        "4",
-        "4:3",
-        "5",
-        "7",
-        "9",
-        "38;5;208",
-        "48;5;24",
-        "38;2;255;128;0",
-        "48;2;10;20;30;1",
-    ]
-    .iter()
-    .enumerate()
-    {
-        w += &format!("\x1b[{sgr}m{} {}\x1b[0m\r\n", sgr, "styled ".repeat(4 + i * 2));
-    }
-    w += "$ ";
-    out.push(ResizeCase {
-        name: "wide_emoji_symbols_colors".into(),
-        host: (120, 40),
-        before: w.into_bytes(),
-        redraw: prompt_redraw("$ "),
-        after: Vec::new(),
-        note: "",
-    });
-
-    // Scrollback: many screens of every line length, styled.
-    let mut sb = String::new();
-    for i in 0..1500 {
-        let len = (i * 37) % 300;
-        sb += &format!("\x1b[3{}m{i:05}\x1b[0m {}\r\n", i % 8, "·".repeat(len));
-    }
-    sb += "$ ";
-    out.push(ResizeCase {
-        name: "scrollback".into(),
-        host: (120, 40),
-        before: sb.into_bytes(),
-        redraw: prompt_redraw("$ "),
-        after: Vec::new(),
-        note: "",
-    });
-
-    // A full-screen TUI on the alternate screen, resized while it runs, then
-    // quit back to the shell.
-    let mut t = s("$ for i in 1 2 3; do echo line $i of the output before the TUI opens; done\r\n");
-    for i in 1..=3 {
-        t.extend(s(&format!("line {i} of the output before the TUI opens\r\n")));
-    }
-    t.extend(s("$ top\r\n\x1b[?1049h"));
-    t.extend(tui_frame(120, 40));
-    out.push(ResizeCase {
-        name: "full_screen_tui".into(),
-        host: (120, 40),
-        before: t,
-        redraw: Box::new(tui_frame),
-        after: s("\x1b[?1049l$ echo back\r\nback\r\n$ "),
-        note: "alternate screen: the phone shows the Mac's grid (scaled view); the shell it returns to is compared with the resize",
-    });
-
-    // Every parity corpus and recording, as a byte stream a resize reflows
-    // with no redraw of its own (output already printed). The Claude Code
-    // recordings are here: its own SIGWINCH redraw of the live region is not
-    // recorded.
-    for corpus in synthetic().into_iter().chain(recorded()) {
-        let note = if corpus.name.contains("claude") {
-            "the CLI's own redraw on resize is not recorded: reflow of what it printed"
-        } else {
-            ""
-        };
-        out.push(ResizeCase {
-            name: corpus.name,
-            host: corpus.host,
-            before: corpus.bytes,
-            redraw: no_redraw(),
-            after: Vec::new(),
-            note,
-        });
-    }
-    out
-}
-
 /// The grid as a real terminal holds it: every row (scrollback, then the
 /// screen) aligned at the bottom, cell by cell, with wrap flags, and the
 /// cursor counted from the bottom.
@@ -1318,7 +1129,7 @@ struct ResizeRow {
 
 fn run_resize_case(case: &ResizeCase) -> ResizeRow {
     let mut row = ResizeRow::default();
-    for (label, sizes) in SEQUENCES {
+    for &(label, sizes) in case.sequences {
         for compact in [false, true] {
             // (a) the phone path, and the unresized Mac it projects.
             let mut run = Run::new(case.host, sizes[0], compact);
@@ -1461,7 +1272,7 @@ fn projection_matches_a_real_resize_cell_by_cell() {
 // ---------------------------------------------------------------------------
 // What one scroll step costs.
 //
-// Leo, 2026-11-22: "the scroll occurs or whatever on f***ing mac / then it
+// Leo, 2026-11-22: "the scroll occurs or whatever on mac / then it
 // delays on my actual iphone display. thats the asinine part."
 //
 // `claude_code_scroll.vt` is a real Claude Code session (2.1.330, fullscreen
@@ -2304,7 +2115,7 @@ fn duress_wall_clock_400kb_per_second_while_typing() {
 // One recorded Mac session, Fit to Phone against the projection.
 //
 // Leo, 2026-11-30: "it became less literal" (ask-c53af4b8cb), and
-// 2026-12-01: "Styling and sizing and symbols still f***ed on phone tho ...
+// 2026-12-01: "Styling and sizing and symbols still broken on phone tho ...
 // the text symbols are literally what's on the mac" (ask-5cbc1a90f2).
 //
 // The same shell session is drawn twice, the way each path gets it:

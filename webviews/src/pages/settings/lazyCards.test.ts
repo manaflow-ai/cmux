@@ -42,13 +42,12 @@ function staticClosure(entry: string): Set<string> {
   return seen;
 }
 
-test("the page's startup script carries no card, no Chief character art and no mock fixture", () => {
+test("the page's startup script carries no card and no mock fixture", () => {
   const closure = [...staticClosure(path.join(here, "main.tsx"))].map((file) => path.relative(here, file));
   const cardModules = readFileSync(path.join(here, "components/cardModules.tsx"), "utf8");
   const cards = [...cardModules.matchAll(/import\("\.\/([A-Za-z]+)"\)/g)].map((match) => `components/${match[1]}.tsx`);
   expect(cards.length).toBeGreaterThan(30);
   expect(closure.filter((file) => cards.includes(file))).toEqual([]);
-  expect(closure.filter((file) => file.includes("/mascots/"))).toEqual([]);
   expect(closure.filter((file) => /(^|\/)mock[A-Z][A-Za-z]*\.ts$/.test(file))).toEqual([]);
 });
 

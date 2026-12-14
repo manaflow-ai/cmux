@@ -5,7 +5,9 @@
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+// `move_shapes.rs` reads its run count and folder size from these (a bench run's, not a secret).
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::stand_in().keep(&["MOVE_SHAPES_RUNS", "MOVE_SHAPES_MB"]);
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -227,7 +229,17 @@ impl Daemon {
         // (`claude`, `codex`), which names the native store the chat's files travel from.
         let mut agent_env = agent_env;
         let family = agent_env.as_object_mut().and_then(|env| env.remove("FAMILY"));
+        let controlled =
+            vars.iter().find(|(key, _)| *key == "CMUX_BIN").is_some_and(|(_, path)| {
+                std::fs::read_to_string(path).is_ok_and(|script| script.contains("--duress-owned"))
+            });
+        if controlled {
+            place_process_control::install(&home);
+        }
         let mut profile = json!({"argv": ["python3", fake], "env": agent_env});
+        if controlled {
+            place_process_control::profile(&home, &mut profile, fake);
+        }
         if let Some(family) = family {
             profile["family"] = family;
         }
@@ -250,7 +262,11 @@ impl Daemon {
                 json!({"listen": format!("127.0.0.1:{port}"), "token": "5a".repeat(32)});
         }
         std::fs::write(home.join("config.json"), config.to_string()).expect("config");
-        let mut command = daemon_env::command(&home, daemon_env::Agents::StandIn, &[]);
+        let mut command = if controlled {
+            place_process_control::command(&home)
+        } else {
+            daemon_env::command(&home, daemon_env::Agents::StandIn, &[])
+        };
         if let Some(path) = path {
             command.env("PATH", path);
         }
@@ -296,6 +312,12 @@ impl Daemon {
             // No agent hosts: a host outlives its daemon, and this test kills only the daemon.
             .env("ACPMUX_AGENT_HOSTS", "0")
             .env("ACPMUX_LOGIN_ENV", "0")
+            // Two runtime workers, not one per core: a daemon sizes its runtime to the host
+            // (`cli/entry.rs` runtime_with), and this suite runs dozens of daemons at once on
+            // 8 test threads. On a many-core runner that was thousands of threads: the pool's
+            // daemons failed to fork ("journal writer thread: Resource temporarily unavailable")
+            // and the base runner's bound but "never answered" within 20 s.
+            .env("TOKIO_WORKER_THREADS", "2")
             .envs(vars.iter().copied())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -313,19 +335,37 @@ impl Daemon {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let _ = std::fs::remove_file(&stderr);
         // A connect proves only the bind (`daemon.rs`): the daemon may still save its generated
         // web config to config.json after it, over a test's own edit of that file (a harness
         // `session_move_as` adds then found unknown). It answers only once serving, after its saves.
-        tokio::time::timeout_at(deadline, Rpc::connect(&socket))
-            .await
-            .unwrap_or_else(|_| panic!("daemon {tag} never answered"));
+        // A daemon that binds and never serves says where its start stopped: the last step it
+        // wrote to its beat file (`daemon/hung_holder.rs`) and its stderr, kept until it answers.
+        // "daemon pds-bd never answered" alone (base runs on loaded runners, 2026-12-13) named
+        // neither, so no run showed which start step took the 20 s.
+        if tokio::time::timeout_at(deadline, Rpc::connect(&socket)).await.is_err() {
+            let exited = child.try_wait().ok().flatten();
+            let beat = std::fs::read_to_string(home.join("daemon.beat")).unwrap_or_default();
+            let said = std::fs::read_to_string(&stderr).unwrap_or_default();
+            panic!(
+                "daemon {tag} never answered (exit: {exited:?}); its last start step: {beat}; its stderr:\n{said}"
+            );
+        }
+        let _ = std::fs::remove_file(&stderr);
         Self { home, socket, child }
     }
 }
 
 impl Drop for Daemon {
     fn drop(&mut self) {
+        if place_process_control::enabled(&self.home) {
+            // Resume/kill owned paused children even during a fixture assertion unwind.
+            if std::thread::panicking() {
+                let _ =
+                    std::panic::catch_unwind(|| place_process_control::signal(&self.home, "KILL"));
+            } else {
+                place_process_control::signal(&self.home, "KILL");
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.home);
@@ -374,6 +414,10 @@ mod fork_manifest_e2e;
 mod host_drain;
 #[path = "transfer_cli/move_matrix.rs"]
 mod move_matrix;
+#[path = "transfer_cli/move_shapes.rs"]
+mod move_shapes;
+#[path = "transfer_cli/place_cancel_matrix.rs"]
+mod place_cancel_matrix;
 #[path = "transfer_cli/place_duress.rs"]
 mod place_duress;
 #[path = "transfer_cli/place_set.rs"]
@@ -393,6 +437,8 @@ mod session_move_history;
 mod session_move_live;
 #[path = "transfer_cli/session_move_manifest_e2e.rs"]
 mod session_move_manifest_e2e;
+#[path = "transfer_cli/session_move_own_login.rs"]
+mod session_move_own_login;
 #[path = "transfer_cli/session_move_reachable.rs"]
 mod session_move_reachable;
 #[path = "transfer_cli/session_move_return_send.rs"]
@@ -403,3 +449,6 @@ mod session_move_target_ask;
 mod synced_pins_drafts;
 #[path = "transfer_cli/view_latency.rs"]
 mod view_latency;
+
+#[path = "transfer_cli/place_process_control.rs"]
+mod place_process_control;

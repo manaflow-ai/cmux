@@ -41,20 +41,29 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
         let five = (1...5).map { TaskAgentPick(harness: "a\($0)") }
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", picks: five)) == .tooManyAgents)
-        // No agents connected on the only Mac: no Mac takes tasks.
+        // No agents connected on the only Mac: no Mac takes tasks, and New Task says to set one
+        // up there (I37: the button stays; it no longer hides).
         backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
         #expect(creator.taskMacs.isEmpty)
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noAgentSetUp)
+        #expect(TaskStartBlocker.noAgentSetUp.message == "Set up an agent in cmux on your Mac to start tasks from your iPhone.")
+        // No Mac online at all: that is what it says.
+        backend.creatable = []
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
     }
 
-    @Test func homeIsNeverATaskFolderAndANoFolderMacSaysSo() {
+    /// T45 (Aziz: "Everything should be allowed by default."): the home folder is a task folder
+    /// too; a project folder is only the default a plain start picks.
+    @Test func homeIsATaskFolderTooAndAProjectFolderIsOnlyTheDefault() {
         let (store, creator, _) = make()
         #expect(!creator.taskFolders(on: "mac-studio").isEmpty)
-        #expect(!creator.taskFolders(on: "mac-studio").contains("~"))
-        // A Mac whose only workspaces sit in home has no folder for a task.
+        #expect(creator.taskFolder(for: TaskDraft(prompt: "go"), on: "mac-studio").map(WorkspaceCreator.isProjectFolder) == true)
+        // A Mac whose only workspaces sit in home: the task starts there.
         store.workspaces = store.workspaces.map { var ws = $0; ws.directory = "~"; return ws }
-        #expect(creator.taskFolders(on: "mac-studio").isEmpty)
-        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noFolder)
+        #expect(creator.taskFolders(on: "mac-studio").contains("~"))
+        #expect(creator.taskFolder(for: TaskDraft(prompt: "go"), on: "mac-studio") == "~")
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go", directory: "~")) == nil)
     }
 
     @Test func startMakesOneOpenedWorkspaceWithTheTaskAndClearsThePrompt() async throws {
@@ -268,7 +277,6 @@ import Testing
         #expect(store.workspace(id: made[0].id) != nil)
     }
 
-    #if os(iOS)  // The pick rules are Rust's task_pick_toggle (cmux-mobile-link-ffi), linked on iOS only.
     /// A3: a task takes at most four agents, always keeps one, and never an agent a phone can't start;
     /// with no pick, the agent shown checked becomes the first real pick.
     @Test func pickingAgentsKeepsOneAndStopsAtTheLimit() {
@@ -286,7 +294,6 @@ import Testing
         #expect(draft.picks.count == TaskDraft.agentLimit)
         #expect(draft.toggle(agent("x", start: false), fallback: nil) == .unavailable)
     }
-    #endif
 
     /// A4: another Mac has its own agents, so its picks start over; the same Mac keeps them.
     @Test func choosingAnotherMacClearsThePicks() {
@@ -308,13 +315,11 @@ import Testing
         await creator.settle()
     }
 
-    #if os(iOS)  // Rust's task_image_mime_type.
     @Test func imageTypeIsReadFromItsBytes() {
         #expect(TaskImage(data: Data([0xFF, 0xD8, 0xFF] + Array(repeating: 0, count: 9))).mimeType == "image/jpeg")
         #expect(TaskImage(data: Data(Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WEBP".utf8))).mimeType == "image/webp")
         #expect(TaskImage(data: Data(Array("ftypheic0000".utf8))).mimeType == nil)
     }
-    #endif
 }
 
 /// The workspace page finds a creating workspace's opening tab by this id (WorkspaceTabsSource.placeholderTabID).
@@ -478,7 +483,6 @@ import Testing
 }
 
 
-#if os(iOS)  // The terminal line is Rust's task_terminal_line (cmux-mobile-link-ffi), linked on iOS only.
 /// A terminal launch (classic's tasks): the agent's CLI with its model and the task, typed into
 /// the new workspace's shell. Nothing in the prompt can run.
 @MainActor @Suite struct TerminalLaunchTests {
@@ -557,7 +561,6 @@ import Testing
         #expect(mock.typedLines.isEmpty)
     }
 }
-#endif
 
 /// Drafts keep files and where the task runs; a draft saved before those were kept still reads.
 @MainActor @Suite struct TaskDraftFilesTests {
@@ -699,7 +702,9 @@ import Testing
         AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
                            models: [AgentModelChoice(id: "opus", name: "Opus", efforts: ["low", "high", "max"], defaultEffort: "high"),
                                     AgentModelChoice(id: "sonnet", name: "Sonnet", efforts: ["low", "medium"], defaultEffort: "medium")],
-                           defaultModel: "opus", askingModes: ["default", "plan"],
+                           defaultModel: "opus",
+                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "acceptEdits", name: "Accept edits"),
+                                           AgentSettingChoice(id: "plan", name: "Plan"), AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions")],
                            configOptions: [AgentConfigChoice(id: "fast-mode", name: "Fast mode",
                                                              choices: [AgentSettingChoice(id: "off", name: "Off"), AgentSettingChoice(id: "on", name: "On")])])
     }
@@ -715,7 +720,17 @@ import Testing
     @Test func withNoLastPickTheMacsDefaultsShow() {
         let (creator, _, catalog) = make()
         let pick = creator.settled(TaskAgentPick(harness: "claude"), harness: claude, catalog: catalog)
-        #expect(pick.model == "opus" && pick.effort == "high" && pick.mode == "default" && pick.options == nil)
+        // No mode picked: the Mac's own start mode, as its New Agent Chat starts (no phone floor).
+        #expect(pick.model == "opus" && pick.effort == "high" && pick.mode == nil && pick.options == nil)
+    }
+
+    /// T45: a remembered Bypass permissions is kept, as any mode the agent reports.
+    @Test func aRememberedBypassPermissionsIsKept() {
+        let (creator, _, catalog) = make()
+        creator.rememberAgentSettings([TaskAgentPick(harness: "claude", model: "opus", mode: "bypassPermissions")])
+        let pick = creator.settled(TaskAgentPick(harness: "claude"), harness: claude, catalog: catalog)
+        #expect(pick.mode == "bypassPermissions")
+        #expect(claude.modes.map(\.id) == ["default", "acceptEdits", "plan", "bypassPermissions"])
     }
 
     @Test func startSendsThePicksAndTheNextTaskStartsOnThem() async {
@@ -731,10 +746,10 @@ import Testing
 
     @Test func aLastPickTheMacNoLongerOffersFallsBack() {
         let (creator, _, catalog) = make()
-        creator.rememberAgentSettings([TaskAgentPick(harness: "claude", model: "gone", effort: "max", mode: "bypassPermissions",
+        creator.rememberAgentSettings([TaskAgentPick(harness: "claude", model: "gone", effort: "max", mode: "removed-mode",
                                                      options: ["fast-mode": "turbo", "removed": "x"])])
         let pick = creator.settled(TaskAgentPick(harness: "claude"), harness: claude, catalog: catalog)
-        #expect(pick.model == "opus" && pick.effort == "max" && pick.mode == "default" && pick.options == nil)
+        #expect(pick.model == "opus" && pick.effort == "max" && pick.mode == nil && pick.options == nil)
     }
 
     @Test func anotherModelTakesItsOwnEfforts() {

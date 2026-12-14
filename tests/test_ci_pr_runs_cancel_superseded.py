@@ -87,25 +87,44 @@ PR_EVENTS = ("pull_request", "pull_request_target")
 
 # Workflows whose superseded pull request runs are deliberately not cancelled.
 ALLOWED = {
-    # Debounce runs supersede themselves and exit 0 (next_batch.py
-    # `superseded`); a cancel would read as a red run. The batch job is never
-    # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
+    # Debounce runs supersede themselves and exit 0 (next_batch.py `superseded`); a cancel would read as a red run. cmux#5165
+    # cut this entry before cmux#76370 deleted the workflow, which turned this guard red on every cmux PR (2026-12-12).
+    # It stays while the file exists and is RETIRING, so the ALLOWED check passes once cmux#76370 removes it too.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
-    # Opt-in measurements (a marker line in the body): a new head runs beside the one running, never cancelled
-    # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
-    "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
-    "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
+    # A cancelled check run stays on the head beside the newer run's success, and the bot-approve gate and the land
+    # queue read it as a red (cmux#76115, cmux#76273); each run is a ~10 s read of its own event's title and body.
+    "private-names.yml": "a cancelled check run reads as a red to the approve gate and land queue; each run is ~10 s",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
 
 }
 
+# ALLOWED entries a cmux pull request deletes together with the workflow file. This guard runs from ci-infra/stable on
+# that pull request's merge and on feat-cmux-next before it lands, so the entry stays while the file exists and may be
+# absent once it is gone. Drop an entry (here and in ALLOWED) once its pull request has landed.
+RETIRING = {
+    # cmux#76370 (RFD 0217) deletes cmux-next-batch.yml; its land-gates read "ALLOWED names cmux-next-batch.yml, which
+    # no longer exists or has no reason" until this table existed (2026-12-13).
+    "cmux-next-batch.yml": "cmux#76370 deletes it",
+}
+
+
+def stale_allowed(allowed: dict[str, str], present: set[str]) -> list[str]:
+    """ALLOWED names with no reason, or whose workflow is not in PRESENT and is not RETIRING."""
+    return sorted(name for name, why in allowed.items()
+                  if not why.strip() or (name not in present and name not in RETIRING))
+
+
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
 # superseded push run holds no runner: heavy-at-land, the job runs only on the land's labeled event, in a group of its
-# own per pull request. A job that starts on a push again fails here (jobs_on is no longer empty).
+# own per pull request; or the work moved to a dispatched run that supersedes its own. A job that starts on a push again
+# fails here (jobs_on is no longer empty).
 PUSH_STARTS_NO_JOB = {
     "cmux-next-ios-verify-auto.yml": "request runs only on the ready-to-land or full-ci labeled event (CI_IOS_VERIFY_AT_LAND)",
+    # #71075: pr-router.yml dispatches the advisory run on feat-cmux-next; the pull_request run skips its one job and
+    # takes a group of its own, and a newer push's dispatch cancels the older dispatch (group pr-checks-dispatch-PR-push).
+    "pr-checks.yml": "advisory runs only on workflow_dispatch (pr-router.yml's route job dispatches it)",
 }
 
 
@@ -117,12 +136,14 @@ PRESERVED_GATES = {"chat-open-perf-report.yml": {"changed": 3}}
 def job_groups_problem(workflow: dict, name: str, event: str) -> str | None:
     jobs = workflow.get("jobs") or {}
     gates = PRESERVED_GATES.get(name, {})
-    if not jobs or not (set(jobs) - set(gates)):
+    if not jobs or not ({j for j in jobs if not bare_overlay_call(j, jobs[j])} - set(gates)):
         return "no measuring job with a concurrency group"
     for gate in gates:
         if gate not in jobs:
             return f"preserved gate {gate} no longer exists; remove its exception"
     for job_id, job in jobs.items():
+        if bare_overlay_call(job_id, job):
+            continue
         if job_id in gates:
             timeout = job.get("timeout-minutes")
             if type(timeout) not in (int, float) or not 0 < timeout <= gates[job_id]:
@@ -454,12 +475,23 @@ def problem(concurrency: Any, workflow: dict, event: str) -> str | None:
     return None
 
 
+# The RFD 0284 overlay job: a bare call of ci-infra-overlay.yml (tests/test_ci_infra_overlay_steps.py allows only
+# uses, with, secrets and if on it, so it can carry no concurrency group). Its fetch jobs take seconds; the jobs that
+# read its artifact carry the workflow's groups, so a superseded run holds no runner past that fetch.
+OVERLAY_JOB = "ci-infra-overlay"
+
+
+def bare_overlay_call(job_id: str, job: Any) -> bool:
+    return (job_id == OVERLAY_JOB and isinstance(job, dict) and job.get("uses") == "./.github/workflows/ci-infra-overlay.yml"
+            and not set(job) - {"uses", "with", "secrets", "if"})
+
+
 def jobs_on(workflow: dict, event: str) -> dict[str, dict]:
-    """Jobs whose `if` does not rule out a synchronize run of `event`."""
+    """Jobs whose `if` does not rule out a synchronize run of `event` (the bare overlay call aside)."""
     context = pr_context(workflow, event, 101, 1)
     out: dict[str, dict] = {}
     for job_id, job in (workflow.get("jobs") or {}).items():
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or bare_overlay_call(job_id, job):
             continue
         try:
             runs = condition(job.get("if"), context)
@@ -771,12 +803,9 @@ RELEASE_NAME = re.compile(r"nightly|release|promot|stable|dev-daily|appcast|nota
 RELEASE_BRANCHES = ("nightly-next", "rc/", "stable-next", "release/")
 RELEASE_EVENTS = ("schedule", "workflow_dispatch", "workflow_run", "repository_dispatch")
 
-# Release-named workflows whose cancelled run publishes nothing, and why.
-RELEASE_CANCEL_ALLOWED = {
-    "release-rails.yml": "tests the release rails on fakes; it deploys and publishes nothing",
-    "cmux-browser-host-release.yml": "a feat-cmux-next push only builds and packages; its tag push publishes, and "
-    "keeps cancel-in-progress false (github.ref_type == 'tag')",
-}
+# Release-named workflows whose cancelled run publishes nothing, and why. Empty since #75068: release-rails.yml and
+# cmux-browser-host-release.yml no longer cancel a push run (`github.event_name != 'push'`), so neither needs it.
+RELEASE_CANCEL_ALLOWED: dict[str, str] = {}
 
 
 def release_context(workflow: dict, event: str, ref: str, run: int, inputs: dict[str, Any] | None = None) -> dict:
@@ -928,6 +957,19 @@ def self_check() -> list[str]:
     ):
         if workflow_problem({**gate_workflow, "jobs": jobs}, gate_name) is None:
             failures.append("self-check: preserved gates must not exempt unbounded or uncancelled jobs")
+    # The RFD 0284 overlay job is a bare call (no group allowed); beside grouped jobs it passes, and only a bare call
+    # is set aside: an overlay job with any other key, or another reusable call, is still judged.
+    overlay = {"uses": "./.github/workflows/ci-infra-overlay.yml", "with": {"name": "w"}}
+    grouped = {"concurrency": {"group": "w-${{ github.event.pull_request.number }}", "cancel-in-progress": True}}
+    if workflow_problem({**on, "jobs": {OVERLAY_JOB: overlay, "work": grouped}}):
+        failures.append("self-check: a bare overlay call beside cancellable jobs must pass")
+    if workflow_problem({**gate_workflow, "jobs": {**gate_workflow["jobs"], OVERLAY_JOB: overlay}}, gate_name):
+        failures.append("self-check: a bare overlay call beside a preserved gate must pass")
+    for jobs in ({OVERLAY_JOB: {**overlay, "runs-on": "x"}, "work": grouped},
+                 {"other": {"uses": "./.github/workflows/other.yml"}, "work": grouped},
+                 {OVERLAY_JOB: overlay}):
+        if workflow_problem({**on, "jobs": jobs}) is None:
+            failures.append(f"self-check: only a bare overlay call beside grouped jobs is set aside: {sorted(jobs)}")
     # A pull request into feat-cmux-next and a push to it both get `w-feat-cmux-next` (#47604's first fixture,
     # `number || 'deploy'`, gave w-101 and w-deploy: no shared group, so it never failed).
     shared = {"on": {"pull_request": None, "push": None},
@@ -1117,6 +1159,9 @@ def same_head_problems(workflow: dict, router_callee: bool = False) -> list[str]
     for event, action, label in events:
         earlier = same_head_context(workflow, event, "opened", True)
         later = same_head_context(workflow, event, action, False, label)
+        # The later event starts a run of its own at the same head: a new run id, never the opened run's.
+        later["github"]["run_id"] += 1
+        later["github"]["run_number"] += 1
         if label is not None:
             earlier["github"]["event"]["pull_request"]["draft"] = False
             action = f"{action} {label}"
@@ -1176,11 +1221,28 @@ def same_head_self_check() -> list[str]:
                         "CALLER_GROUP_SUFFIX")
     if same_head_problems({"on": {"pull_request": None}, "concurrency": {"group": group, "cancel-in-progress": True}}):
         failures.append("self-check: a workflow with no ready_for_review type gets no ready run")
+    if same_head_problems({**on, "concurrency": {"group": "w-${{ github.run_id }}", "cancel-in-progress": True}}):
+        failures.append("self-check: a ready run is a new run: a group keyed by the run id is never the draft run's")
+    return failures
+
+
+def retiring_self_check() -> list[str]:
+    """A RETIRING entry passes with its workflow present or gone; any other gone or reasonless entry still fails."""
+    failures = []
+    for name, why in RETIRING.items():
+        if not why.strip() or name not in ALLOWED:
+            failures.append(f"self-check: RETIRING names {name}, which has no reason or is not in ALLOWED")
+        if stale_allowed({name: "r"}, set()) or stale_allowed({name: "r"}, {name}):
+            failures.append(f"self-check: RETIRING {name} must pass whether its workflow exists or not")
+    if stale_allowed({"no-such-workflow.yml": "r", **{n: "r" for n in RETIRING}}, set()) != ["no-such-workflow.yml"]:
+        failures.append("self-check: a gone ALLOWED workflow that is not RETIRING must still fail")
+    if stale_allowed({"x.yml": " "}, {"x.yml"}) != ["x.yml"]:
+        failures.append("self-check: an ALLOWED entry with no reason must still fail")
     return failures
 
 
 def main() -> int:
-    failures = self_check() + same_head_self_check()
+    failures = self_check() + same_head_self_check() + retiring_self_check()
     callees = router_callees()
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
@@ -1223,9 +1285,9 @@ def main() -> int:
         reason = twin_problem(load(WORKFLOWS / twin_name), load(WORKFLOWS / target_name))
         if reason:
             failures.append(f".github/workflows/{twin_name} (closes {target_name}'s runs): {reason}")
-    for name, why in sorted(ALLOWED.items()):
-        if not why.strip() or not (WORKFLOWS / name).exists():
-            failures.append(f"ALLOWED names {name}, which no longer exists or has no reason")
+    present = {path.name for path in WORKFLOWS.glob("*.y*ml")}
+    for name in stale_allowed(ALLOWED, present):
+        failures.append(f"ALLOWED names {name}, which no longer exists or has no reason")
     for name, why in sorted(READS_DESCRIPTION.items()):
         if not why.strip() or not (WORKFLOWS / name).exists():
             failures.append(f"READS_DESCRIPTION names {name}, which no longer exists or has no reason")

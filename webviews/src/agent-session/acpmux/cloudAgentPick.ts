@@ -50,8 +50,10 @@ function remember(pick: CloudAgentPick): void {
 }
 
 /** Holds `pick` for the next Cloud start, and remembers it as Cloud's pick; a later pick replaces it. A
- * pick of the same agent with no level keeps the level already held (or remembered) for it. */
-export function holdCloudAgentPick(pick: CloudAgentPick): void {
+ * pick of the same agent with no level keeps the level already held (or remembered) for it. `remember`
+ * false (a split's start from the chat it left, chatStartPick.ts) holds it for this page only: Cloud's
+ * remembered pick, the next New Tab's, stays. */
+export function holdCloudAgentPick(pick: CloudAgentPick, options?: { remember?: boolean }): void {
   if (!pick.harness) return;
   const before = held ?? shown ?? rememberedCloudAgentPick();
   const effort = pick.effort ?? (before?.harness === pick.harness ? before.effort : undefined);
@@ -61,7 +63,7 @@ export function holdCloudAgentPick(pick: CloudAgentPick): void {
     ...(effort ? { effort } : {}),
     ...(pick.handed ? { handed: true as const } : {}),
   };
-  remember(held);
+  if (options?.remember !== false) remember(held);
   emit();
 }
 

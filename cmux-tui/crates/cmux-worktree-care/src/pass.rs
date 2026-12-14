@@ -141,7 +141,28 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
     // No process list, no action: a worktree some program uses could go.
     let processes = (options.uses)()?;
     let session_dirs: Vec<PathBuf> = options.sessions.iter().map(|s| s.cwd.clone()).collect();
-    let repositories = inventory::repositories(&options.roots, &session_dirs, &*options.guarded);
+    // Only some folders: their own repositories, each with the folders in
+    // it, and no other repository or worktree read. A folder with no
+    // repository (gone, or never one) reads them all, as a whole pass does,
+    // so its leftover registration is still pruned.
+    let grouped = (!options.only.is_empty()).then(|| {
+        let mut grouped: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+        for path in &options.only {
+            let common = inventory::common_dir(path)?;
+            match grouped.iter_mut().find(|(c, _)| *c == common) {
+                Some((_, paths)) => paths.push(path.clone()),
+                None => grouped.push((common, vec![path.clone()])),
+            }
+        }
+        Some(grouped)
+    });
+    let repositories: Vec<(PathBuf, Vec<PathBuf>)> = match grouped.flatten() {
+        Some(grouped) => grouped,
+        None => inventory::repositories(&options.roots, &session_dirs, &*options.guarded)
+            .into_iter()
+            .map(|common| (common, Vec::new()))
+            .collect(),
+    };
     let disk = options.roots.first().and_then(|root| disk::usage(root));
     let pressure = options
         .pressure
@@ -161,27 +182,30 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
     let now = now_ms();
     let finished = Arc::new(inventory::FinishedMemo::load(store.finished_path()));
     let started = std::time::Instant::now();
-    let spent = || started.elapsed() >= BUDGET;
-    for common in repositories {
-        if spent() {
-            report.errors.push(format!(
-                "{}: not read, the pass spent its {} s",
-                common.display(),
-                BUDGET.as_secs()
-            ));
-            continue;
-        }
-        let repo =
-            match inventory::scan_guarded(&common, &[], Arc::clone(&finished), &*options.guarded) {
-                Ok(repo) => repo,
-                Err(error) => {
-                    report.errors.push(format!("{}: {error}", common.display()));
-                    continue;
-                }
-            };
+    let deadline = started + BUDGET;
+    let scanned_repos =
+        inventory::scan_repos(&repositories, &finished, &*options.guarded, deadline);
+    for ((common, _), scanned) in repositories.into_iter().zip(scanned_repos) {
+        let repo = match scanned {
+            inventory::RepoScanOutcome::Ready(repo) => repo,
+            inventory::RepoScanOutcome::Error(error) => {
+                report.errors.push(format!("{}: {error}", common.display()));
+                continue;
+            }
+            inventory::RepoScanOutcome::TimedOut => {
+                report.errors.push(format!(
+                    "{}: not read, the pass spent its {} s",
+                    common.display(),
+                    BUDGET.as_secs()
+                ));
+                continue;
+            }
+        };
         let mut pruned = false;
         for worktree in &repo.worktrees {
-            if !options.only.is_empty() && !options.only.iter().any(|p| p == &worktree.path) {
+            if !options.only.is_empty()
+                && !options.only.iter().any(|p| inventory::same_path(p, &worktree.path))
+            {
                 continue;
             }
             // A parked checkout can contain writes made during or after its move.

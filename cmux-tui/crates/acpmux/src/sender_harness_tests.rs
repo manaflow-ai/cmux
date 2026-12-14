@@ -89,7 +89,7 @@ fn in_an_acpmux_session_the_token_proves_it_and_nothing_is_claimed() {
     let inside: Vec<_> = DESKTOP
         .iter()
         .copied()
-        .chain([("ACPMUX_SESSION_ID", "s1"), (crate::hub::person::CALLER_TOKEN_ENV, "t")])
+        .chain([("ACPMUX_SESSION_ID", "s1"), (crate::person_tokens::CALLER_TOKEN_ENV, "t")])
         .collect();
     assert_eq!(detect(&env(&inside), no_walk), None);
 }

@@ -27,8 +27,9 @@
 //!   question is the person's (`subsessions.answers_off`);
 //! - the child asks no less than the caller (`Hub::receiver_check`), as for
 //!   `send`: an answer is text its agent acts on. A caller or child a remote
-//!   device drove answers under the remote floor (`Control::Web`), as a
-//!   family prompt runs (`Hub::send_family_prompt`).
+//!   device drove answers under the remote floor (`Control::Web`, with the
+//!   owner's phone that drove it: `Hub::family_control`), as a family prompt
+//!   runs (`Hub::send_family_prompt`).
 //!
 //! The answers are checked as a person's are (`questions::check_answers`)
 //! and go through `Hub::respond_permission`, whose rule under the prompt's
@@ -60,7 +61,7 @@ fn answers_on() -> bool {
 }
 
 /// The `allow_once` option of a question request, the one an ancestor answers with.
-fn answer_option(request: &Value) -> Option<String> {
+pub(super) fn answer_option(request: &Value) -> Option<String> {
     request["options"].as_array()?.iter().find(|o| o["kind"] == "allow_once")?["optionId"]
         .as_str()
         .map(str::to_owned)
@@ -70,7 +71,7 @@ fn answer_option(request: &Value) -> Option<String> {
 /// (Claude Code and the Chief, one string) or its id (Codex, `{answers:
 /// [..]}`). The caller may key an item by either and give a string or a
 /// list of strings; anything else passes through for `check_answers` to refuse.
-fn harness_answers(question: &Value, answers: Value) -> Value {
+pub(super) fn harness_answers(question: &Value, answers: Value) -> Value {
     let Value::Object(given) = answers else { return answers };
     let codex = question["harness"] == "codex";
     let items = question["items"].as_array().cloned().unwrap_or_default();
@@ -205,16 +206,13 @@ impl Hub {
         // Cut unless it wins, when the asking task has it: a losing, refused or dropped answer
         // settles its fence, so no push waits on it (review 84 of #23322).
         let mut unsent = crate::agent::CutOnDrop(Some(&fence));
-        let control = if Self::web_turn(caller) || Self::web_turn(target) {
-            Control::Web
-        } else {
-            Control::Local
-        };
+        let (control, device) = self.family_control(caller, target);
         let answered_by =
             json!({"session": caller.id, "name": caller.read_meta(|m| m.name.clone())});
         let answerer = super::person::Answerer {
             ancestor: Some(&caller.id),
             fence: Some(&fence),
+            device: device.as_deref(),
             ..Default::default()
         };
         // Tests only: a pause right before the answer is given (`full_access_bound::WriteSeam`).

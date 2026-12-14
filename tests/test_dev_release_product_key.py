@@ -118,7 +118,7 @@ class ProductKey(unittest.TestCase):
         for name in ("Packages/macOS/CmuxNext/Sources/App/App.swift", "Packages/Shared/Core/Sources/Core/Core.swift",
                      "Packages/macOS/CmuxNext/Package.swift", "cmux.xcodeproj/project.pbxproj",
                      "scripts/cmux-next/check-cmux-scheme-compile.sh", "cmux-tui/src/main.rs", "webviews/src/app.ts",
-                     ".github/workflows/cmux-next.yml", ".github/actions/setup/action.yml", "README.md",
+                     ".github/workflows/cmux-next.yml", ".github/actions/setup/action.yml",
                      "THIRD_PARTY_LICENSES.md", "plans/cmux-next/daemon-capabilities.json",
                      # Kept inside excluded directories: named by another input list.
                      "docs/mdm/profile.mobileconfig",
@@ -133,7 +133,7 @@ class ProductKey(unittest.TestCase):
         for name in ("Packages/macOS/CmuxNext/Tests/AppTests/AppTests.swift",
                      "Packages/Shared/Core/Tests/CoreTests/CoreTests.swift", "scripts/cmux-next/tests/compile.test.sh",
                      "docs/guide.md", "plans/cmux-next/shell.md", "tests/test_something.py",
-                     ".github/workflows/other.yml", "ios/App.swift"):
+                     ".github/workflows/other.yml", "ios/App.swift", "README.md"):
             with self.subTest(name=name):
                 self.assertFalse(self.changes(name), f"{name} must not change the key")
 
@@ -179,18 +179,34 @@ class RealTree(unittest.TestCase):
                 self.assertTrue(self.covered(inputs, fingerprint.normalize(path)))
 
     def test_no_shipped_package_target_lives_under_tests(self):
-        # Packages/*/Tests is excluded. A non-test target there must be test support only; review a
-        # new one before adding it here (the app must not link it).
-        test_support = {"CmuxNextTestExitTrace", "CmuxNextTestSupport", "CmuxHomeCoreTestSupport", "CmuxUpdaterTestSupport"}
-        found = set()
+        # Packages/*/Tests is not a product input. A non-test target there is test support, so nothing that
+        # ships may link it: no product names it and no shipped target depends on it, only test targets and
+        # other test support. (Was a hand list of names, which turned the base red on every new support target.)
+        target_start = re.compile(r'\.(target|executableTarget|testTarget)\(\s*name:\s*"([^"]+)"')
+        product = re.compile(r'\.(?:library|executable|plugin)\(\s*name:\s*"([^"]+)"[^)]*?targets:\s*\[([^\]]*)\]', re.S)
+        checked = 0
         for manifest in ROOT.glob("Packages/**/Package.swift"):
             text = manifest.read_text()
-            for match in re.finditer(r'\.(target|executableTarget)\(\s*name:\s*"([^"]+)"(.*?)\n\s*\)', text, re.S):
-                # A one-line target ends before the next one starts; the lazy match must not borrow its path.
-                own = re.split(r'\.(?:target|executableTarget|testTarget)\(', match.group(3), maxsplit=1)[0]
-                if re.search(r'path:\s*"Tests[/"]', own):
-                    found.add(match.group(2))
-        self.assertLessEqual(found, test_support, f"package targets under Tests/: {sorted(found - test_support)}")
+            starts = list(target_start.finditer(text))
+            targets = {}
+            for i, match in enumerate(starts):
+                body = text[match.end():starts[i + 1].start() if i + 1 < len(starts) else len(text)]
+                targets[match.group(2)] = (match.group(1), body)
+            support = {name for name, (kind, body) in targets.items()
+                       if kind != "testTarget" and re.search(r'path:\s*"Tests[/"]', body)}
+            checked += len(support)
+            rel = manifest.relative_to(ROOT)
+            for match in product.finditer(text):
+                with self.subTest(manifest=str(rel), product=match.group(1)):
+                    self.assertFalse(support & set(re.findall(r'"([^"]+)"', match.group(2))),
+                                     f"product {match.group(1)} ships test support from Tests/")
+            for name, (kind, body) in targets.items():
+                if kind == "testTarget" or name in support:
+                    continue
+                with self.subTest(manifest=str(rel), target=name):
+                    linked = support & set(re.findall(r'"([^"]+)"', body))
+                    self.assertFalse(linked, f"shipped target {name} links test support under Tests/: {sorted(linked)}")
+        self.assertTrue(checked, "no test support target under Packages/*/Tests was read: the manifest parse broke")
 
     def test_every_tracked_path_a_build_script_names_is_an_input(self):
         # The Xcode build phases and the compile step's scripts copy files into the app

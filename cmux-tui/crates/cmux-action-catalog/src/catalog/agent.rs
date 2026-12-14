@@ -18,7 +18,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "plus.magnifyingglass",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "layout", 510).folder("layout").label(t("Localizable", "menu.pane.chatZoomIn", "Chat Zoom In")), Placement::at("agentChat", "layout", 0).label(t("AgentChatMenu", "menu.agentChat.zoomIn", "Zoom In"))], mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "layout", 510).folder("layout").label(t("Localizable", "menu.pane.chatZoomIn", "Chat Zoom In"))], mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
         requires: &["agentPaneFocused"],
         targets: &["pane"],
         cli_name: "agent zoom-in",
@@ -34,7 +34,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "minus.magnifyingglass",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "layout", 511).folder("layout").label(t("Localizable", "menu.pane.chatZoomOut", "Chat Zoom Out")), Placement::at("agentChat", "layout", 1).label(t("AgentChatMenu", "menu.agentChat.zoomOut", "Zoom Out"))], mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "layout", 511).folder("layout").label(t("Localizable", "menu.pane.chatZoomOut", "Chat Zoom Out"))], mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
         requires: &["agentPaneFocused"],
         targets: &["pane"],
         cli_name: "agent zoom-out",
@@ -50,7 +50,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "1.magnifyingglass",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "layout", 512).folder("layout").label(t("Localizable", "menu.pane.chatActualSize", "Chat Actual Size")), Placement::at("agentChat", "layout", 2).label(t("AgentChatMenu", "menu.agentChat.actualSize", "Actual Size"))], mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "layout", 512).folder("layout").label(t("Localizable", "menu.pane.chatActualSize", "Chat Actual Size"))], mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
         requires: &["agentPaneFocused"],
         targets: &["pane"],
         cli_name: "agent actual-size",
@@ -295,7 +295,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "list.bullet.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "inspect", 0).folder("tools")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "agent toggle-acp-inspector",
         ..Action::DEFAULT
@@ -323,7 +323,6 @@ pub static ACTIONS: &[Action] = &[
         symbol: "scope",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[
-            Placement::at("agentChat", "inspect", 1).folder("tools").label(Text::raw("Point at Element…")),
             // Native UI too (ask-5077a4ec48): the picker starts on the right-clicked tab, pane or sidebar row and
             // costs nothing until then (UIInspectorController: no monitor, observer or hit-test outside a pick).
             Placement::at("tab", "inspect", 510).label(Text::raw("Point at Element…")),
@@ -618,23 +617,6 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "action agent-pane-copy-last-code-block",
         ..Action::DEFAULT
     },
-    // The floating mini (the Chief pet) stands for the focused chat; run while it does, it gives the
-    // mini back to the Chief. Person-only: with the mini managed off it opens the mini's reply box.
-    Action {
-        id: "agentPane.showInMini",
-        group: GROUP,
-        title: t("ActionCatalog", "action.agentPane.showInMini", "Show in Mini"),
-        keywords: &["agent", "chat", "mini", "pet", "chief", "floating", "avatar", "coordinator"],
-        category: "agents",
-        symbol: "pip",
-        surfaces: PALETTE,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
-        requires: &["agentPaneFocused"],
-        targets: &["pane"],
-        cli_name: "action agent-pane-show-in-mini",
-        is_person_only: true,
-        ..Action::DEFAULT
-    },
     Action {
         id: "agentPane.archiveChat",
         group: GROUP,
@@ -854,7 +836,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "arrow.branch",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 199), Placement::at("agentChat", "create", 199)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "create", 199)], ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation",
         ..Action::DEFAULT
     },
@@ -866,7 +848,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "arrow.turn.up.right",
         surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("terminalSelection", "create", 200).style("submenu"), Placement::at("agentChat", "create", 200).style("submenu")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "action palette-fork-agent-conversation-to",
         ..Action::DEFAULT
     },
@@ -878,7 +860,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.righthalf.inset.filled",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 200).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 200).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-right",
         ..Action::DEFAULT
     },
@@ -890,7 +872,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.lefthalf.inset.filled",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 201).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 201).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-left",
         ..Action::DEFAULT
     },
@@ -902,7 +884,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.tophalf.inset.filled",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 202).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 202).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-above",
         ..Action::DEFAULT
     },
@@ -914,7 +896,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.bottomhalf.inset.filled",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 203).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 203).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-below",
         ..Action::DEFAULT
     },
@@ -926,7 +908,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.split.3x1",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 300).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 300).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-new-column-right",
         ..Action::DEFAULT
     },
@@ -938,7 +920,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.leftthird.inset.filled",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 301).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 301).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-new-column-left",
         ..Action::DEFAULT
     },
@@ -950,7 +932,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.grid.1x2",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 302).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 302).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-new-row",
         ..Action::DEFAULT
     },
@@ -962,7 +944,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "plus.square",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 400).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 400).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-new-tab",
         ..Action::DEFAULT
     },
@@ -974,7 +956,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "rectangle.stack.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 401).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 401).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-new-workspace",
         ..Action::DEFAULT
     },
@@ -986,7 +968,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "macwindow.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "create", 402).parent("palette.forkAgentConversationTo"), Placement::at("agentChat", "create", 402).parent("palette.forkAgentConversationTo")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation-to-new-window",
         ..Action::DEFAULT
     },

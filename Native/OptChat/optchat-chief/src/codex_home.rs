@@ -247,6 +247,22 @@ pub fn prepare_codex_homes(paths: &Paths, user_home: &Path) -> Result<(), String
 
 /// `prepare_codex_homes` with the slots' speed (`compactor_speed` fast).
 pub fn prepare_codex_homes_at(paths: &Paths, user_home: &Path, fast: bool) -> Result<(), String> {
+    prepare_codex_homes_in(
+        paths,
+        user_home,
+        fast,
+        0..crate::compactor::compactor_slot_count(),
+    )
+}
+
+/// `prepare_codex_homes_at` for the slot homes `slots` (a range past the
+/// first when codex is a family compaction follows, `compactor_presets_at`).
+pub fn prepare_codex_homes_in(
+    paths: &Paths,
+    user_home: &Path,
+    fast: bool,
+    slots: std::ops::Range<usize>,
+) -> Result<(), String> {
     let user = match std::fs::read_to_string(user_home.join("config.toml")) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -261,7 +277,7 @@ pub fn prepare_codex_homes_at(paths: &Paths, user_home: &Path, fast: bool) -> Re
         .map_err(|e| format!("preparing {}: {e}", private_home.display()))?;
     let id = chief_installation_id(&paths.compactor_codex)
         .map_err(|e| format!("the compactor's codex installation id: {e}"))?;
-    for k in 0..crate::compactor::compactor_slot_count() {
+    for k in slots {
         let dir = codex_slot_home(&paths.compactor_codex, k);
         let made = private_dir(&dir)
             .and_then(|()| wipe_codex_home(&dir))
