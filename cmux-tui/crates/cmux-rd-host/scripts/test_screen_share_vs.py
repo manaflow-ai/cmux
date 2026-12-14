@@ -989,8 +989,9 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("app viewer timings p50/p95: decode 2.1/3 (n 120), glass 9.4/14 (n 120), "
                       "decode_present 11.5/16.5 (n 120)", text)
 
-    def release_viewer(self, opened, window=True, hub_row=None, pane=None):
-        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields."""
+    def release_viewer(self, opened, window=True, hub_row=None, pane=None, focused=None, focus_shows=True):
+        """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields.
+        FOCUSED collects tab.focus calls; with FOCUS_SHOWS one gives the pane its window (99)."""
         dev = self.viewer_answer(opened)
         row = {"tab": "t1", "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
                "session_scope": "full", "hub_session": "s1", "transport": "rd_wg", "path": "direct",
@@ -1010,6 +1011,12 @@ class AppViewerRun(unittest.TestCase):
                     return {"error": {"code": "method_not_found", "message": method}}
                 if method == "action.run" and params.get("action") == "macScreen.open":
                     opened.append(params)
+                    return {"status": "done"}
+                if method == "action.run" and params.get("action") == "tab.focus":
+                    if focused is not None:
+                        focused.append(params)
+                    if focus_shows:
+                        row["window_id"] = 99
                     return {"status": "done"}
                 if method == "mac_screen.state":
                     if hub_row and "error" in hub_row:
@@ -1034,11 +1041,45 @@ class AppViewerRun(unittest.TestCase):
             finally:
                 vs.time.sleep = orig
         self.assertEqual(ms, [40.0, 50.0, 60.0])
-        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli",
+        # focus: a "cli" open without it leaves the tab unselected and its pane in no window.
+        self.assertEqual(opened, [{"action": "macScreen.open", "origin": "cli", "focus": True,
                                    "args": {"device": "H", "scope": "full", "autoconnect": True}}])
         self.assertFalse(any("debug.device_hub" in c and '"end"' in c for c in o.viewer.calls))
+        self.assertFalse(any('"tab.focus"' in c for c in o.viewer.calls))  # shown: no second select
         self.assertEqual((o.presented_source["pid"], o.presented_source["window"]), (4242, 99))
         self.assertEqual(o.app_timings["decode_present_ms"]["p50"], 11.5)
+
+    def run_release(self, viewer, *extra):
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools, *extra)
+            o.viewer = FakeMac("viewer-mac", viewer)
+            o.host = FakeMac("host-mac", lambda cmd: {})
+            o.rig = lambda req, timeout=30: {"ok": True}
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return o, o.run_presented()
+            finally:
+                vs.time.sleep = orig
+
+    def test_a_pane_with_frames_but_no_window_has_its_tab_selected(self):
+        # The run: has_frame true, phase connected, window_id null: the tab was never shown.
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused))
+        self.assertEqual(ms, [40.0, 50.0, 60.0])
+        self.assertEqual(focused, [{"action": "tab.focus", "origin": "cli", "focus": True,
+                                    "target": {"kind": "tab", "id": "t1"}}])
+        self.assertEqual(o.presented_source["window"], 99)
+
+    def test_a_pane_that_stays_off_screen_says_window_id_null(self):
+        focused = []
+        o, ms = self.run_release(self.release_viewer([], pane={"window_id": None}, focused=focused,
+                                                     focus_shows=False), "--timeout", "1")
+        self.assertIsNone(ms)
+        self.assertEqual(len(focused), 1)  # selected once, not on every poll
+        why = o.presented_source["null"]
+        self.assertIn("pane has no on-screen window (window_id null)", why)
+        self.assertNotIn("showed no frame", why)
 
     def test_a_release_viewer_without_window_fields_says_so(self):
         with tempfile.TemporaryDirectory() as tools:

@@ -106,7 +106,7 @@ test("a probe failure is shown as checking while a catalog refresh is in flight"
   });
   const client = { harnesses: async () => pending };
   const queryClient = createPaneQueryClient();
-  queryClient.setQueryData(harnessCatalogKey(1), stale, { updatedAt: 0 });
+  queryClient.setQueryData(harnessCatalogKey(1, "/project"), stale, { updatedAt: 0 });
   const cache = new HarnessCatalogCache(() => undefined);
   function Pane() {
     const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
@@ -124,7 +124,8 @@ test("a probe failure is shown as checking while a catalog refresh is in flight"
 
   await act(async () => {
     finish([{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }]);
-    await pending;
+    await queryClient.refetchQueries({ queryKey: harnessCatalogKey(1, "/project") }, { cancelRefetch: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(host.textContent).toBe("ready");
 });
@@ -278,4 +279,29 @@ test("an agent with no models yet says so and points at Refresh models, not No m
   const text = dom.window.document.body.textContent ?? "";
   expect(text).toContain("No models yet. Refresh to ask the agent again.");
   expect(text).not.toContain("No matching models");
+});
+
+test("opening the picker re-reads a fresh incomplete Grok catalog without forcing a global probe", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, useHarnessCatalog, useRefreshOnPickerOpen } =
+    await import("../src/agent-session/acpmux/catalog");
+  const queryClient = createPaneQueryClient();
+  const row = { id: "grok", name: "Grok", models: [{ id: "default" }] };
+  queryClient.setQueryData(harnessCatalogKey(2), [row]);
+  let reads = 0;
+  const client = { harnesses: async () => {
+    reads++;
+    return [{ ...row, models: [{ id: "grok-4.7" }] }];
+  } };
+  function Pane() {
+    const rows = useHarnessCatalog({ id: 2, client }, []);
+    useRefreshOnPickerOpen(true);
+    return <span>{rows[0]?.models[0]?.id}</span>;
+  }
+  root = createRoot(host);
+  await act(async () => root!.render(<QueryClientProvider client={queryClient}><Pane /></QueryClientProvider>));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(host.textContent).toBe("grok-4.7");
+  expect(reads).toBe(1);
 });

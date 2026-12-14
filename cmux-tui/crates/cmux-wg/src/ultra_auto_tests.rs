@@ -394,3 +394,41 @@ fn reordering_teaches_no_period() {
     }
     assert_eq!(auto.loss_period(), None);
 }
+
+/// One segment sent again turned Auto on, and the acknowledgement that followed showed the
+/// peer had the first copy (the start of an upload on a slow path, 2026-12-13). Auto held
+/// repair on for its whole hold: 30 s at a quarter more bytes for a loss that never was.
+#[test]
+fn a_resend_that_was_not_loss_turns_auto_off_at_once() {
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let start = Instant::now();
+    assert!(auto.observe(start, sample(0, 0, 0, 10), 1), "on at the resend: keys are covered");
+    assert_eq!(auto.wanted().0, UltraMode::SETTING);
+    let soon = start + Duration::from_millis(40);
+    assert!(auto.spurious(soon, 1), "off as soon as the resend is known not to be loss");
+    assert_eq!(auto.wanted().0, UltraMode::Off);
+    // And it is not held off: the next loss turns it on again.
+    assert!(auto.observe(soon + Duration::from_secs(1), sample(0, 0, 1, 10), 0));
+    assert_eq!(auto.wanted().0, UltraMode::SETTING);
+}
+
+#[test]
+fn a_loss_beside_a_resend_that_was_not_one_keeps_auto_on() {
+    let start = Instant::now();
+    // A datagram lost in the same pass.
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    assert!(auto.observe(start, sample(0, 0, 1, 10), 1));
+    assert!(!auto.spurious(start + Duration::from_millis(40), 1));
+    assert_eq!(auto.wanted().0, UltraMode::SETTING);
+    // A second resend that nothing took back.
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    assert!(auto.observe(start, sample(0, 0, 0, 10), 2));
+    assert!(!auto.spurious(start + Duration::from_millis(40), 1));
+    assert_eq!(auto.wanted().0, UltraMode::SETTING);
+    // A gap after the resend, before it was taken back.
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    assert!(auto.observe(start, sample(0, 0, 0, 10), 1));
+    assert!(!auto.observe(start + Duration::from_millis(10), sample(1, 0, 0, 10), 0));
+    assert!(!auto.spurious(start + Duration::from_millis(40), 1));
+    assert_eq!(auto.wanted().0, UltraMode::SETTING);
+}
