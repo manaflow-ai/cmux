@@ -559,3 +559,28 @@ test("Grok keeps each live model's own reasoning levels on its bundled identity"
   expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual(["low", "high"]);
   expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["medium"]);
 });
+
+test("a completed Grok model reply supersedes a checking placeholder from the parallel harness read", () => {
+  const catalog = mergeModelCatalog(
+    { harnesses: [{ id: "grok", probeChecking: true, models: [{ id: "default" }] }] },
+    { harnesses: [{ harness: "grok", models: [{ id: "grok-4.7", efforts: ["high"] }] }] },
+  );
+  expect(catalog[0]?.models).toMatchObject([{ id: "grok-4.7", efforts: ["high"] }]);
+  expect(catalog[0]?.checking).toBeUndefined();
+});
+
+test("the live Grok reasoning option applies to the selected model only", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const picker = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [{ id: "grok", name: "Grok", models: [{ id: "grok-4.7" }, { id: "grok-build-0.1" }] }],
+    session: { harness: "grok", model: "grok-4.7", configOptions: [
+      { id: "reasoning", name: "Reasoning", type: "select", currentValue: "high", options: [
+        { value: "low", name: "Low" }, { value: "high", name: "High" },
+      ] },
+    ] },
+  });
+  const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
+  expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["low", "high"]);
+  expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual([]);
+});
