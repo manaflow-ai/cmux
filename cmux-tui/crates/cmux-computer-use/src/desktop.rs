@@ -460,12 +460,24 @@ pub struct World {
     pub front_pid: Option<u32>,
 }
 
+/// Return newly opened and closed IDs, in the input order. Membership, not
+/// multiplicity, determines whether an ID is new or gone.
+pub(crate) fn window_id_delta<'a>(
+    before: &'a [String],
+    after: &'a [String],
+) -> (Vec<&'a str>, Vec<&'a str>) {
+    let missing = |ids: &'a [String], other: &[String]| {
+        ids.iter().filter(|id| !other.contains(id)).map(String::as_str).collect()
+    };
+    (missing(after, before), missing(before, after))
+}
+
 impl World {
     /// What changed from `before` to `self`, in words (empty: nothing).
     pub fn changes_since(&self, before: &World) -> Vec<String> {
         let mut out = Vec::new();
-        let opened = self.windows.iter().filter(|w| !before.windows.contains(w)).count();
-        let closed = before.windows.iter().filter(|w| !self.windows.contains(w)).count();
+        let (opened, closed) = window_id_delta(&before.windows, &self.windows);
+        let (opened, closed) = (opened.len(), closed.len());
         if opened > 0 {
             out.push(format!("{opened} window(s) opened on screen"));
         }
@@ -788,3 +800,7 @@ pub trait HostServices: Send + Sync {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "desktop_tests.rs"]
+mod tests;
