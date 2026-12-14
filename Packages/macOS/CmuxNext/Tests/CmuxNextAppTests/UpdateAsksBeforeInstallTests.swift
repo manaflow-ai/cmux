@@ -43,6 +43,10 @@ import Testing
         updater.installStaged = { effects.installs += 1 }
         updater.cancelStaged = { effects.cancels += 1; return true }
         updater.preflightOverride = { nil }
+        // This updater cannot relaunch the test process: the default hook quits the running app
+        // (`InstalledBuildRelaunch`), so a click on the debug-driven Update Ready would run the
+        // simulated relaunch (#77305) in the test runner instead of installing the staged update.
+        updater.relaunchInstalledBuild = nil
         updater.configure(checkAutomatically: true, checkInterval: 3600,
                           downloadAutomatically: optIn ?? identity.track.downloadsAutomaticallyByDefault)
         updater.applyDownloadPolicy() // the driver's configure runs it; this updater has no driver
