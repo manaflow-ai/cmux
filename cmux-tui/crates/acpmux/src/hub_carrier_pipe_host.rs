@@ -201,6 +201,11 @@ pub fn bind(socket: &Path) -> std::io::Result<Option<UnixListener>> {
 pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idle: Duration) {
     let brokers: Arc<Parking<DuplexStream>> = Parking::new(RESUME_GRACE);
     let streams = Arc::new(AtomicUsize::new(0));
+    // pipe-host.log beside the socket: the host runs with no stderr, so a debug line is never seen.
+    let log: Option<PathBuf> = listener
+        .local_addr()
+        .ok()
+        .and_then(|addr| addr.as_pathname().map(|path| path.with_extension("log")));
     // Each stream's task; dropped with the host when it ends.
     let tasks = cmux_scope::Scope::new("pipe host");
     loop {
@@ -212,10 +217,12 @@ pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idl
                 }
                 let (parking, brokers) = (parking.clone(), brokers.clone());
                 let streams = streams.clone();
+                let log = log.clone();
                 streams.fetch_add(1, Ordering::SeqCst);
                 tasks.spawn_named("pipe host stream", async move {
                     let ran = carry(conn, &parking, &brokers).await;
                     tracing::debug!("pipe host: a stream ended: {ran:?}");
+                    note_ended(log.as_deref(), &ran);
                     streams.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -229,6 +236,33 @@ pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idl
                 }
             }
         }
+    }
+}
+
+/// The bound on pipe-host.log; past it the log moves to pipe-host.log.1 and starts again.
+const LOG_BYTES: u64 = 1024 * 1024;
+
+/// One line in `log` for a stream that ended any way but a finished pipe (a bad header, a
+/// loopback target that refused, a resume of no such pipe, a break), with no debug flag.
+fn note_ended(log: Option<&Path>, ran: &Result<(), String>) {
+    use std::io::Write as _;
+    let Some(log) = log else {
+        return;
+    };
+    let why = match ran {
+        Ok(()) => return,
+        Err(why) if why == "Finished" => return,
+        Err(why) => why,
+    };
+    if std::fs::metadata(log).is_ok_and(|meta| meta.len() > LOG_BYTES) {
+        let _ = std::fs::rename(log, log.with_extension("log.1"));
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+        let _ = writeln!(file, "{at} pipe host: a stream ended before its pipe finished: {why}");
     }
 }
 
