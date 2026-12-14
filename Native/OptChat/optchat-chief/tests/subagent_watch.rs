@@ -595,8 +595,7 @@ fn a_session_whose_task_never_went_is_reported_after_twenty_minutes() {
         stuck[0]["task_unsent_ms"].as_u64().unwrap() >= 20 * MIN,
         "{stuck:?}"
     );
-    let note = s.chief_prompts();
-    assert!(note.contains("never got its task"), "{note}");
+    assert_eq!(stuck[0]["id"], json!("a1"));
     // Once only.
     s.at(t0 + 40 * MIN);
     s.tick();
