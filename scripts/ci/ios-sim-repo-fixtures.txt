@@ -7,6 +7,8 @@ cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
 cmux-next-ios/verify/agent-cli-hybrid
 cmux-next-ios/CmuxMobileKit/Sources
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift
 schemas/deeplinks/agent-link.json
 schemas/notice-timing/notice-timing.json
 cmux-tui/spec/full-access-modes.json
