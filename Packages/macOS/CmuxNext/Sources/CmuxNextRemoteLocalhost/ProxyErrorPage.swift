@@ -26,9 +26,21 @@ struct ProxyErrorPage {
 
     private var displayHost: String { host.contains(":") ? "[\(host)]" : host }
 
+    /// A machine that is not connected or a link that stopped comes back on its own, so the page asks again by
+    /// itself every few seconds instead of telling the person to reload. A refusal stays until the person changes
+    /// something.
+    static let reloadSeconds = 5
+    var reloadsByItself: Bool {
+        switch failure {
+        case .unavailable, .linkDown: true
+        case .refused, .unsupported, .disabled, .portNotAllowed, .other: false
+        }
+    }
+
     func response() -> Data {
+        let refresh = reloadsByItself ? "<meta http-equiv=\"refresh\" content=\"\(Self.reloadSeconds)\">" : ""
         let body = """
-        <!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">\
+        <!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">\(refresh)\
         <title>\(Self.escape(title))</title><style>body{font:14px -apple-system,system-ui,sans-serif;\
         max-width:36em;margin:18vh auto;padding:0 24px;color:#555}@media(prefers-color-scheme:dark)\
         {body{color:#aaa;background:#1e1e1e}}h1{font-size:18px;font-weight:600;color:inherit}\

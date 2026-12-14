@@ -29,12 +29,12 @@ enum Strings {
 
     static func errorUnavailable(_ machine: String) -> String {
         String(localized: "remoteLocalhost.error.unavailable",
-               defaultValue: "cmux is not connected to \(machine). It reconnects by itself; reload when the machine is back.", bundle: .localizedModule)
+               defaultValue: "cmux is not connected to \(machine). It reconnects by itself, and this page loads again when the machine is back.", bundle: .localizedModule)
     }
 
     static func errorLinkDown(_ machine: String) -> String {
         String(localized: "remoteLocalhost.error.linkDown",
-               defaultValue: "The link from this Mac to \(machine) stopped. Send a message in the chat to start it again, then reload.",
+               defaultValue: "The link from this Mac to \(machine) stopped. Send a message in the chat to start it again; this page loads again by itself.",
                bundle: .localizedModule)
     }
 
