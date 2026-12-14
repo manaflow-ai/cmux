@@ -911,7 +911,10 @@ export function ComposerPickers({
     });
   };
   useEffect(() => {
-    if (setup?.phase.kind !== "ready") return;
+    // A "cannot run it yet" failure whose harness acpmux lists after all (a slow first start) clears
+    // like a ready one: the harness runs (oh-my-pi, 2026-12-13).
+    const stale = setup?.phase.kind === "failed" && setup.phase.reasonKey === "harnesses.stillCannotRun";
+    if (!setup || (setup.phase.kind !== "ready" && !stale)) return;
     const { pick } = setup;
     // Once acpmux lists the harness (its rescan found the CLI), the pick starts there like any other
     // harness's model; until then setup waits (harnessSetup.ts bounds it).

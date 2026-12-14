@@ -63,6 +63,8 @@ export type SetupDeps = {
 const POLL_MS = 3000;
 const WAIT_MS = 3 * 60 * 1000;
 const LIST_MS = 20_000;
+/// How many `listMs` looks a ready harness gets to show in acpmux's list: about 3 minutes.
+const LIST_SETTLE_LOOKS = 9;
 
 let current: HarnessSetup | undefined;
 let deps: SetupDeps | undefined;
@@ -86,21 +88,29 @@ function phase(run: number, next: SetupPhase) {
   // A ready harness acpmux never lists fails rather than leaving the chip on Starting, unless
   // acpmux learned meanwhile that it is signed out: a fresh install reads "unknown" until its first
   // model probe answers "Authentication required" (Cursor, 2026-12-13), and that is a Sign In.
-  if (next.kind === "ready") {
-    const setup = deps;
-    const id = current.pick.harness;
-    timer = setTimeout(() => {
-      timer = undefined;
-      void notListed(run, setup, id);
-    }, setup?.listMs ?? LIST_MS);
-  }
+  if (next.kind === "ready") waitForListing(run, deps, current.pick.harness);
+}
+
+/// Looks again every `listMs` while acpmux still reads the ready harness as one that runs, up to
+/// LIST_SETTLE_LOOKS looks: a large CLI's first start (oh-my-pi's 302 MB `omp`, 2026-12-13) can
+/// outlast one look, and that is no program that cannot run.
+function waitForListing(run: number, setup: SetupDeps | undefined, id: string, looks = 0) {
+  timer = setTimeout(() => {
+    timer = undefined;
+    void notListed(run, setup, id, looks + 1);
+  }, setup?.listMs ?? LIST_MS);
 }
 
 /// The ready harness acpmux still does not list: its sign-in when acpmux now finds it signed out,
 /// else the failure for a program cmux cannot run.
-async function notListed(run: number, setup: SetupDeps | undefined, id: string) {
+async function notListed(run: number, setup: SetupDeps | undefined, id: string, looks: number) {
   const checked = setup ? await health(run, setup, id, false) : undefined;
-  if (!alive(run)) return;
+  if (!alive(run) || current?.phase.kind !== "ready") return;
+  // acpmux still reads it ready (health's own look refreshed the catalog): keep waiting, bounded.
+  if (checked?.verdict === "ready" && !needsLogin(checked.auth) && looks < LIST_SETTLE_LOOKS) {
+    waitForListing(run, setup, id, looks);
+    return;
+  }
   const owed = checked?.verdict === "installed-signed-out" || needsLogin(checked?.auth);
   const command = owed ? checked?.login?.trim() || login || loginFor([], [], id) : undefined;
   if (command) {
