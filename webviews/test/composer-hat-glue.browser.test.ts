@@ -12,8 +12,8 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("composer-hat-glue.browser.test.ts", async () => {
   setDefaultTimeout(280_000);
-  const ENTRY = "agent-pane.subagent-tray";
-  const VARIANT = "lone-command-folded";
+  const ENTRY = "agent-pane.live-line-under-tray";
+  const VARIANT = "thinking";
   const webviews = path.resolve(import.meta.dir, "..");
   const { createServer } = await import("vite");
   let server: Awaited<ReturnType<typeof createServer>>;
