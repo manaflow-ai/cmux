@@ -88,8 +88,14 @@ pub(super) trait DesktopApp: Send + Sync {
     fn folder(&self, homes: &HarnessHomes) -> PathBuf;
     /// Its live sessions that `listed` (the entrypoints or originators the settings list) names.
     /// `peer_key`: a Claude session takes prompts unregistered ([`crate::claude_peers::delivers`]).
+    /// Also reports an incomplete live record that needs retrying without a filesystem event.
     /// Blocking: it reads the app's files.
-    fn live(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> Vec<Row>;
+    fn scan(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> (Vec<Row>, bool);
+
+    #[cfg(test)]
+    fn live(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> Vec<Row> {
+        self.scan(homes, listed, peer_key).0
+    }
 }
 
 /// The Claude desktop app's Code sessions: Claude Code's session registry (`claude_peers.rs`).
@@ -104,8 +110,9 @@ impl DesktopApp for ClaudeDesktop {
         crate::claude_peers::registry(&homes.claude)
     }
 
-    fn live(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> Vec<Row> {
-        crate::claude_peers::live(&homes.claude)
+    fn scan(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> (Vec<Row>, bool) {
+        let (peers, pending) = crate::claude_peers::scan(&homes.claude);
+        let rows = peers
             .into_iter()
             .filter(|p| p.entrypoint.as_ref().is_some_and(|e| listed.contains(e)))
             .map(|peer| {
@@ -126,7 +133,8 @@ impl DesktopApp for ClaudeDesktop {
                     tags,
                 }
             })
-            .collect()
+            .collect();
+        (rows, pending)
     }
 }
 
@@ -143,8 +151,9 @@ impl DesktopApp for CodexDesktop {
         crate::codex_desktop::lock_dir(&homes.codex)
     }
 
-    fn live(&self, homes: &HarnessHomes, listed: &[String], _peer_key: bool) -> Vec<Row> {
-        crate::codex_desktop::live(&homes.codex, listed)
+    fn scan(&self, homes: &HarnessHomes, listed: &[String], _peer_key: bool) -> (Vec<Row>, bool) {
+        let (threads, pending) = crate::codex_desktop::scan(&homes.codex, listed);
+        let rows = threads
             .into_iter()
             .map(|thread| Row {
                 harness: "codex",
@@ -154,7 +163,8 @@ impl DesktopApp for CodexDesktop {
                 agent_session_id: thread.id,
                 cwd: thread.cwd,
             })
-            .collect()
+            .collect();
+        (rows, pending)
     }
 }
 
@@ -164,6 +174,17 @@ impl DesktopApp for CodexDesktop {
 /// a watched chat.
 pub(super) static APPS: [&dyn DesktopApp; APP_COUNT] = [&ClaudeDesktop, &CodexDesktop];
 const APP_COUNT: usize = 2;
+
+/// Events queued while a retry or settings read was in flight still invalidate cached folders.
+/// Directory mtimes alone cannot reveal an in-place registry write.
+fn take_desktop_wakes(
+    wake: &mut tokio::sync::mpsc::Receiver<()>,
+    seen: &mut [Option<SystemTime>; APP_COUNT],
+) {
+    while wake.try_recv().is_ok() {
+        *seen = [None; APP_COUNT];
+    }
+}
 
 impl Hub {
     /// Lists live desktop sessions as watched chats until the daemon shuts down.
@@ -187,8 +208,10 @@ impl Hub {
             // read again.
             if settings.has_changed().unwrap_or(false) {
                 seen = [None; APP_COUNT];
+                // Only consume a version after invalidating: an update after a false
+                // has_changed() must remain unseen so the wait below still observes it.
+                settings.borrow_and_update();
             }
-            settings.borrow_and_update();
             let on = tokio::task::spawn_blocking(crate::claude_peers::listing_enabled)
                 .await
                 .unwrap_or(false);
@@ -216,7 +239,7 @@ impl Hub {
             // Armed before the scan, and the wakes so far dropped: a change after this point
             // ends the wait below.
             watch.follow(&APPS.map(|app| app.folder(&homes)));
-            while wake.try_recv().is_ok() {}
+            take_desktop_wakes(&mut wake, &mut seen);
             let mut pending = false;
             for (app, seen) in APPS.iter().copied().zip(seen.iter_mut()) {
                 pending |= h.scan_desktop_app(app, &homes, seen).await;
@@ -239,12 +262,17 @@ impl Hub {
                     if woke.is_none() {
                         return;
                     }
+                    // In-place file writes need not change the containing directory's mtime.
+                    seen = [None; APP_COUNT];
                     tokio::time::sleep(SETTLE).await;
                 }
                 changed = settings.changed() => {
                     if changed.is_err() {
                         return;
                     }
+                    // changed() already marks the version seen; has_changed() above cannot
+                    // invalidate these caches on the next iteration.
+                    seen = [None; APP_COUNT];
                 }
                 () = tokio::time::sleep(retry), if pending => {
                     retry = (retry * 2).min(RETRY_MAX);
@@ -271,16 +299,18 @@ impl Hub {
             return false;
         }
         *seen = Some(modified);
-        let rows = tokio::task::spawn_blocking({
+        let (rows, mut pending) = tokio::task::spawn_blocking({
             let homes = homes.clone();
             move || {
                 let listed = crate::claude_peers::listed_entrypoints();
-                app.live(&homes, &listed, crate::claude_peers::delivers())
+                app.scan(&homes, &listed, crate::claude_peers::delivers())
             }
         })
         .await
-        .unwrap_or_default();
-        let mut pending = false;
+        .unwrap_or_else(|_| (Vec::new(), true));
+        if pending {
+            *seen = None;
+        }
         for row in rows {
             if let Err(e) = self.list_bridged(row.listing()).await {
                 *seen = None;
@@ -343,6 +373,8 @@ impl Hub {
                 kind: crate::store::CreatorKind::Script,
                 workspace: None,
                 session: None,
+                by: None,
+                via: None,
             }),
             ..Default::default()
         };

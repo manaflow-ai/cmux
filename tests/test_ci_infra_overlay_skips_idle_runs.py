@@ -64,6 +64,11 @@ OTHER_IDLE_PR_OVERLAYS = (
 )
 
 
+def has_overlay(workflow: str) -> bool:
+    doc = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+    return "ci-infra-overlay" in (doc.get("jobs") or {})
+
+
 def overlay_if(workflow: str) -> str:
     doc = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
     raw = doc["jobs"]["ci-infra-overlay"].get("if")
@@ -86,6 +91,10 @@ def eval_overlay(
     run_attempt: int = 1,
     variables: dict[str, str] | None = None,
 ) -> bool:
+    if not has_overlay(workflow):
+        # The workflow lays ci-stable in each job itself (.github/actions/ci-infra-lay, RFD 0284): no overlay job
+        # takes a runner, idle or not.
+        raise unittest.SkipTest(f"{workflow} has no ci-infra-overlay job")
     if event_name == "pull_request":
         event = gh.pr_event(action, base)
         event["pull_request"]["draft"] = draft
@@ -169,6 +178,8 @@ class CiInfraOverlayIdleSkipTests(unittest.TestCase):
                 self.assertFalse(eval_overlay(wf, action="synchronize", variables=prod_vars))
 
     def test_pagedlist_overlay_matches_stress_event_gate(self) -> None:
+        if not has_overlay("cmux-next-ios-pagedlist-stress.yml"):
+            self.skipTest("cmux-next-ios-pagedlist-stress.yml lays ci-stable in its jobs (RFD 0284)")
         doc = yaml.safe_load(
             (WORKFLOWS / "cmux-next-ios-pagedlist-stress.yml").read_text(encoding="utf-8")
         )
