@@ -225,6 +225,7 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     const result = { rows, ranked };
     this.history.set(key, result);
     this.cachedResults.set(key, { rows: indicesOf(rows), ranked: indicesOf(ranked) });
+    if (this.cachedResults.size > HISTORY) this.cachedResults.delete(this.cachedResults.keys().next().value!);
     if (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value!);
     recordFilter(performance.now() - start);
     return result;
