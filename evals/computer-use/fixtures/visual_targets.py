@@ -27,8 +27,7 @@ def layout(seed: int, width: int, height: int) -> dict[str, tuple[int, int, int,
     rng = random.Random(seed)
     ids = [f"T{i:02d}" for i in range(1, 13)]
     rng.shuffle(ids)
-    sizes = (12, 20, 32, 48) * 3
-    sizes = list(sizes)
+    sizes = [12, 20, 32, 48] * 3
     rng.shuffle(sizes)
     out = {}
     for i, (name, size) in enumerate(zip(ids, sizes)):
@@ -68,7 +67,7 @@ def main(argv=None):
     root.geometry(args.geometry)
     canvas = tk.Canvas(root, background="#ffffff", highlightthickness=0, borderwidth=0)
     canvas.pack(fill="both", expand=True)
-    state = {"seed": args.seed, "generation": 0, "targets": {}, "releases": []}
+    state = {"seed": args.seed, "generation": 0, "targets": {}, "layouts": {}, "releases": []}
     extent = (0, 0)
 
     def save():
@@ -95,12 +94,16 @@ def main(argv=None):
             canvas.create_text(x + w / 2, y - 10, text=name, fill="#111111")
         state["targets"] = targets
         state["generation"] += 1
+        # Keep the historical extent so every receipt is independently replayable.
+        state["layouts"][str(state["generation"])] = {"w": extent[0], "h": extent[1]}
         save()
 
     def release(event):
-        state["releases"].append(receipt(
-            state["targets"], state["generation"], canvas.canvasx(event.x), canvas.canvasy(event.y)
-        ))
+        if not state["targets"]:
+            return
+        row = receipt(state["targets"], state["generation"], canvas.canvasx(event.x), canvas.canvasy(event.y))
+        row["canvas_origin"] = [canvas.winfo_rootx(), canvas.winfo_rooty()]
+        state["releases"].append(row)
         save()
 
     def moved(event):
