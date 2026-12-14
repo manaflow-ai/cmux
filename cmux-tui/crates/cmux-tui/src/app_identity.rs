@@ -281,8 +281,14 @@ pub(crate) fn app_owner_state_dir_with(
     home: &Path,
     session: &str,
 ) -> Option<PathBuf> {
-    let _ = (env, exe, home, session);
-    None
+    if env("CMUX_TUI_STATE_DIR").is_some_and(|dir| !dir.trim().is_empty()) {
+        return None;
+    }
+    let identity = AppIdentity::detect(&env, exe)?;
+    if identity.daemon_session_in(home)? != session {
+        return None;
+    }
+    identity.daemon_state_dir_in(home)
 }
 
 /// [`app_owner_state_dir_with`] for this process (macOS); `None` elsewhere.
