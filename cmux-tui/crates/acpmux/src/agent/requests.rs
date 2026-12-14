@@ -3,6 +3,73 @@
 use super::*;
 
 impl ChildAgent {
+    /// End the Codex app-server turn that survived an acpmux interruption. Codex reports this
+    /// state as a busy prompt, while acpmux may have already settled the corresponding turn.
+    pub(crate) async fn reconcile_codex_turn(&self) -> Result<(), RpcError> {
+        let Some(codex) = self.codex.as_ref() else {
+            return Err(RpcError::internal("Codex turn reconciliation is unavailable"));
+        };
+        let Some(expected) = codex.active_turn() else {
+            return Err(RpcError::internal(
+                "Codex reported a busy turn but no active turn is known",
+            ));
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+
+        // Register before writing `turn/interrupt`: Codex can emit `turn/completed` before it
+        // answers the interrupt request, and the completion must release this reconciliation.
+        let mut completion = Box::pin(codex.completion.notified());
+        completion.as_mut().enable();
+        if codex.completed(&expected) {
+            return Ok(());
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let mut interrupt = Box::pin(self.request_within(
+            "turn/interrupt",
+            json!({"threadId": expected.0.clone(), "turnId": expected.1.clone()}),
+            remaining,
+        ));
+        loop {
+            tokio::select! {
+                result = &mut interrupt => {
+                    match result {
+                        Some(Ok(_)) => {
+                            if codex.wait_for_completion_until(&expected, deadline).await {
+                                return Ok(());
+                            }
+                            return Err(RpcError::internal(
+                                "timed out waiting for Codex turn completion after interrupt",
+                            ));
+                        }
+                        Some(Err(error)) => {
+                            return Err(RpcError::internal(format!(
+                                "Codex turn interrupt failed: {}",
+                                error.message
+                            )));
+                        }
+                        None => {
+                            return Err(RpcError::internal(
+                                "timed out waiting for Codex turn interrupt response",
+                            ));
+                        }
+                    }
+                }
+                _ = &mut completion => {
+                    if codex.completed(&expected) {
+                        return Ok(());
+                    }
+                    completion = Box::pin(codex.completion.notified());
+                    completion.as_mut().enable();
+                }
+                () = tokio::time::sleep_until(deadline) => {
+                    return Err(RpcError::internal(
+                        "timed out reconciling Codex's active turn",
+                    ));
+                }
+            }
+        }
+    }
+
     /// Send a request and wait for its response.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         self.request_with_hook(method, params, None, || {}).await

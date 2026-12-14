@@ -112,6 +112,44 @@ threads_made = 0
 asked = {}
 
 
+def load_active_turns():
+    path = os.environ.get("FAKE_CODEX_ACTIVE_TURNS")
+    if not path:
+        return {}
+    active = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    snapshot = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(snapshot, dict) and isinstance(snapshot.get("activeTurns"), dict):
+                    active = {str(thread): str(turn) for thread, turn in snapshot["activeTurns"].items()}
+    except FileNotFoundError:
+        pass
+    return active
+
+
+active_turns = load_active_turns()
+
+
+def save_active_turns():
+    path = os.environ.get("FAKE_CODEX_ACTIVE_TURNS")
+    if not path:
+        return
+    with open(path, "a") as f:
+        f.write(json.dumps({"activeTurns": active_turns}) + "\n")
+
+
+def record_interrupt(thread, turn, active):
+    path = os.environ.get("FAKE_CODEX_INTERRUPTS")
+    if not path:
+        return
+    with open(path, "a") as f:
+        f.write(json.dumps({"threadId": thread, "turnId": turn, "activeTurnId": active}) + "\n")
+
+
 def keep_policy(params):
     thread = params.get("threadId")
     if thread and params.get("approvalPolicy"):
@@ -227,7 +265,11 @@ for line in sys.stdin:
     if APPROVALS and method == "thread/resume":
         params = message.get("params") or {}
         keep_policy(params)
-        thread = {"id": params.get("threadId"), "cwd": params.get("cwd"), "turns": []}
+        thread_id = params.get("threadId")
+        turns = []
+        if thread_id in active_turns:
+            turns.append({"id": active_turns[thread_id], "status": "in_progress", "items": []})
+        thread = {"id": thread_id, "cwd": params.get("cwd"), "turns": turns}
         reply({"id": rid, "result": {"thread": thread, "model": "gpt-6.1-sol", "reasoningEffort": None,
                                      "approvalPolicy": params.get("approvalPolicy")}})
         continue
