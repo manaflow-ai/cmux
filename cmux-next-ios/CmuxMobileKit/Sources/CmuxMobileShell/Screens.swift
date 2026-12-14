@@ -41,8 +41,14 @@ struct ChiefScreen: View {
     let shell: ShellModel
 
     var body: some View {
+        // Chief's own panes and tabs, as the developer switch `chief.panes` shows them (off by default).
+        ChiefPanesContainer(shell: shell) { bar in stack(bar) }
+    }
+
+    private func stack(_ bar: ChiefPanesBarMode) -> some View {
         @Bindable var shell = shell
-        NavigationStack(path: $shell.chiefPath) {
+        let panes = ChiefPanesContext(shell: shell)
+        return NavigationStack(path: $shell.chiefPath) {
             ChiefHome(store: shell.store, macFilter: shell.macFilter,
                       reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
                       selectMac: shell.live.map { live in { live.select(macID: $0) } },
@@ -56,6 +62,8 @@ struct ChiefScreen: View {
                       openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
                       open: { shell.openInChief($0) })
                 .agentChatDestinations()
+                .toolbar { ChiefPanesBarButton(mode: bar) }
+                .navigationDestination(for: ChiefPaneRoute.self) { panes.page($0) }
         }
     }
 }

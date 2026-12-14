@@ -140,6 +140,9 @@ public final class AppStore {
     public var macData: [String: MacDataMachine] = [:]
     /// Live mode: this phone's connection to each Mac it dials.
     public var macConnection: [String: MacConnection] = [:]
+    /// Chief's own panes and tabs on each Mac, by Mac id (``ChiefArea``): its Home workspace less the
+    /// chat dock. Never a Workspaces row; ``workspace(id:)`` finds it so its tabs open as any workspace's.
+    public internal(set) var chiefHomes: [String: Workspace] = [:]
     /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
     public internal(set) var macStarting: [String: MacStarting] = [:]
     /// Live mode: Macs whose host refused this phone's workspace list while the link is up (``MacWorkspacesRefusal``).
@@ -562,6 +565,8 @@ public final class AppStore {
             }
             if rank == 2 { break }
         }
+        // Chief's area (the Mac's Home less its chat dock) is no Workspaces row, but its tabs open.
+        if best == nil, !chiefHomes.isEmpty { return chiefHomes.values.first { $0.id == id } }
         return best
     }
 
