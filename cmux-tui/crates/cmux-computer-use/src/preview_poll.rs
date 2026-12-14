@@ -113,25 +113,51 @@ impl PreviewSource for PollingPreview {
     }
 }
 
-fn digest(rgba: &[u8]) -> u64 {
+fn digest(width: u16, height: u16, rgba: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    width.hash(&mut hasher);
+    height.hash(&mut hasher);
     rgba.hash(&mut hasher);
     hasher.finish()
 }
 
 /// A scaled-down JPEG of `frame`, or None when it cannot be encoded.
 pub fn encode(frame: &RawFrame, long_side: u32) -> Option<(u64, Vec<u8>)> {
+    encode_if_changed(frame, long_side, None)
+}
+
+fn encode_if_changed(
+    frame: &RawFrame,
+    long_side: u32,
+    previous: Option<u64>,
+) -> Option<(u64, Vec<u8>)> {
+    encode_with(frame, long_side, previous, |w, h, rgba| {
+        let mut out = Vec::new();
+        jpeg_encoder::Encoder::new(&mut out, QUALITY)
+            .encode(rgba, w, h, jpeg_encoder::ColorType::Rgba)
+            .ok()?;
+        Some(out)
+    })
+}
+
+// Check the fingerprint before allocating a JPEG or invoking the encoder.
+// Include the dimensions: the same bytes can describe differently sized images.
+fn encode_with(
+    frame: &RawFrame,
+    long_side: u32,
+    previous: Option<u64>,
+    encoder: impl FnOnce(u16, u16, &[u8]) -> Option<Vec<u8>>,
+) -> Option<(u64, Vec<u8>)> {
     let (width, height, rgba) = crate::frame::downscale(frame, long_side.max(1));
     let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
     if w == 0 || h == 0 {
         return None;
     }
-    let hash = digest(&rgba);
-    let mut out = Vec::new();
-    jpeg_encoder::Encoder::new(&mut out, QUALITY)
-        .encode(&rgba, w, h, jpeg_encoder::ColorType::Rgba)
-        .ok()?;
-    Some((hash, out))
+    let hash = digest(w, h, &rgba);
+    if previous == Some(hash) {
+        return None;
+    }
+    Some((hash, encoder(w, h, &rgba)?))
 }
 
 fn run(shared: &Shared) {
@@ -171,10 +197,11 @@ fn run(shared: &Shared) {
             }
             match frames.preview_capture(window) {
                 Capture::Frame(frame) => {
-                    let Some((hash, jpeg)) = encode(&frame, long_side) else { continue };
-                    if last.get(window) == Some(&hash) {
+                    let Some((hash, jpeg)) =
+                        encode_if_changed(&frame, long_side, last.get(window).copied())
+                    else {
                         continue;
-                    }
+                    };
                     last.insert(window.clone(), hash);
                     hub.frame_for_generation(window, generation, &jpeg);
                 }
