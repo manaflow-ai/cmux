@@ -114,7 +114,11 @@ export function ChatGPTDeviceForm({
   const connected = state?.phase === "connected" && started && state !== initialState.current;
   const account = models.personal.connections.find(
     (connection) =>
-      (signIn === "openrouter" ? connection.provider === "openrouter" : connection.kind === `${signIn}-plan`) &&
+      (signIn === "openrouter"
+        ? connection.provider === "openrouter"
+        : signIn === "grok"
+          ? connection.provider === "grok" && connection.kind === "native-login"
+          : connection.kind === `${signIn}-plan`) &&
       connection.id === (connected ? state.id : target),
   );
   useEffect(() => {
@@ -207,6 +211,8 @@ export function ChatGPTDeviceForm({
 
 function deviceFailure(provider: ModelDeviceProvider, state: Extract<ChatGPTDeviceState, { phase: "failed" }>) {
   switch (state.error) {
+    case "not_installed":
+      return t("signIn.notInstalled", provider === "grok" ? "Grok" : providerNames[provider]);
     case "keychain_locked":
       return t("settingsWindow.models.keychainLocked", providerNames[provider]);
     case "keychain_other_build":

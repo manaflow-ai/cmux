@@ -43,13 +43,6 @@ env:
   RECORD_HOURS: "20"
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: bench-baselines-nightly
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   record:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Record per-area bench baselines
@@ -62,7 +55,6 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Is a record due
         id: due
@@ -87,6 +79,7 @@ jobs:
         if: steps.due.outputs.due == 'true'
         with:
           persist-credentials: false
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -123,6 +116,8 @@ jobs:
           mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
           if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
           echo "ci-infra/stable ${sha:0:12} $s laid at $p"
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.due.outputs.due == 'true'
         continue-on-error: true

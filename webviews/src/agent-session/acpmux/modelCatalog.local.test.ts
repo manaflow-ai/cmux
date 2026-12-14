@@ -348,6 +348,10 @@ test("Grok, Copilot and OpenRouter have picker models without a local installati
   older.harnesses.find(({ id }) => id === "grok")!.models = [];
   const catalog = readModelCatalog(older)!;
   const picker = buildPickerCatalog({ catalog, acpmux: [] });
+  const { harnessRows } = await import("./harnesses/harnessRows");
+  const grok = harnessRows(picker, [], {}).find((row) => row.harness === "grok");
+  expect(grok?.status).toBe("notInstalled");
+  expect(grok?.install).toContain("https://x.ai/cli/unified/install.sh");
   for (const [id, model] of [
     ["grok", "grok-build-0.1"],
     ["github-copilot", "github-copilot/gpt-5-mini"],

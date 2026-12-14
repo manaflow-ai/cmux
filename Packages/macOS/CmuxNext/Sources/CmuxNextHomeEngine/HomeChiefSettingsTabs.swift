@@ -7,7 +7,7 @@ import CmuxNextDesign
 class HomeChiefCardButton: NSButton {
     private(set) var isHovering = false
     private(set) var isPressed = false
-    private var tracking: NSTrackingArea?
+    private var hover: PointerHover?
 
     init(cornerRadius: CGFloat) {
         super.init(frame: .zero)
@@ -18,6 +18,12 @@ class HomeChiefCardButton: NSButton {
         layer?.cornerRadius = cornerRadius
         layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
+        hover = PointerHover(self) { [weak self] hovering in
+            guard let self else { return }
+            isHovering = hovering
+            applyTheme()
+        }
+        hover?.isHoverable = { [weak self] in self?.isEnabled == true }
     }
 
     @available(*, unavailable)
@@ -26,22 +32,17 @@ class HomeChiefCardButton: NSButton {
     /// Draws the button's state, in its theme.
     func applyTheme() {}
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+    override var isEnabled: Bool {
+        didSet {
+            hover?.refresh()
+            if !isEnabled { isPressed = false }
+            applyTheme()
+        }
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovering = true
-        applyTheme()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovering = false
-        applyTheme()
+    override func layout() {
+        super.layout()
+        hover?.refresh()
     }
 
     override func highlight(_ flag: Bool) {
@@ -52,6 +53,7 @@ class HomeChiefCardButton: NSButton {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        hover?.refresh()
         applyTheme()
     }
 

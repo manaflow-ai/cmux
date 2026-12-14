@@ -193,7 +193,11 @@ export function shapeAhead(
   if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
   const detail = chatDetailOf(warmed.sessionId);
-  const all = shapeThoughts(oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))), false, showsThoughts(detail));
+  const all = shapeThoughts(
+    oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))),
+    false,
+    showsThoughts(detail, { family: warmed.family, harness: warmed.harness, model: warmed.model }),
+  );
   // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.

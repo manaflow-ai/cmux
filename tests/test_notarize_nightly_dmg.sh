@@ -162,6 +162,9 @@ for tool in spctl smoke metadata licenses; do
 set -euo pipefail
 printf '%s %s\n' "$(basename "$0")" "$*" >> "$CMUX_TEST_CALL_LOG"
 [ "${CMUX_TEST_FAIL_TOOL:-}" != "$(basename "$0")" ]
+if [ "$(basename "$0")" = spctl ]; then
+  printf '%s\n' "${CMUX_TEST_SPCTL_OUTPUT-source=Notarized Developer ID}"
+fi
 EOF
 done
 
@@ -256,12 +259,14 @@ app_staple_line="$(line_of "xcrun stapler staple $APP")"
 dmg_staple_line="$(line_of "xcrun stapler staple $DMG")"
 attach_line="$(line_of "hdiutil attach $DMG")"
 mounted_spctl_line="$(line_of "spctl -a -vv --type execute $TMP_DIR/cmux-nightly-mount")"
-mounted_stapler_line="$(line_of "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app")"
+if grep -Fq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG"; then
+  echo "FAIL: one-round mode (CMUX_STAPLE_APP_IN_DMG=false) must not run stapler validate on the mounted app" >&2
+  exit 1
+fi
 if ! [ "$submit_line" -lt "$app_staple_line" ] \
   || ! [ "$app_staple_line" -lt "$dmg_staple_line" ] \
   || ! [ "$dmg_staple_line" -lt "$attach_line" ] \
-  || ! [ "$attach_line" -lt "$mounted_stapler_line" ] \
-  || ! [ "$mounted_stapler_line" -lt "$mounted_spctl_line" ]; then
+  || ! [ "$attach_line" -lt "$mounted_spctl_line" ]; then
   echo "FAIL: notarization, ticket, and delivered-DMG checks ran out of order" >&2
   exit 1
 fi

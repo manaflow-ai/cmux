@@ -33,13 +33,6 @@ env:
   SOURCE_WORKFLOW_PATHS: .github/workflows/nightly.yml
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: auto-resume-nightly-notarization
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   preflight:
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -170,7 +163,7 @@ jobs:
   # The macOS staple jobs are admitted only after every saved submission is
   # accepted, so Apple queue latency never reserves signing workers.
   poll:
-    needs: [ci-infra-overlay, preflight]
+    needs: [preflight]
     if: needs.preflight.outputs.ready == 'true'
     outputs:
       all_accepted: ${{ steps.poll.outputs.all_accepted }}
@@ -217,6 +210,7 @@ jobs:
               test -f "recovery/$variant/cmux-nightly-notarization-recovery-app.tar.gz"
             fi
           done
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -252,6 +246,8 @@ jobs:
           mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
           if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
           echo "ci-infra/stable ${sha:0:12} $s laid at $p"
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Poll saved Apple submissions without reserving a Mac
         id: poll
         run: |
@@ -380,6 +376,7 @@ jobs:
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
+<<<<<<< HEAD
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
         timeout-minutes: 3
@@ -389,6 +386,8 @@ jobs:
           CI_INFRA_LAY: .build/node-pin/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -619,6 +618,7 @@ jobs:
             echo "No outer DMG recovery metadata was uploaded; the failed job was not an outer queue timeout."
             exit 0
           fi
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -629,6 +629,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Poll outer DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
@@ -676,6 +678,7 @@ jobs:
             --name "cmux-${CHANNEL}-outer-notarization-recovery-${VARIANT}-${SHORT_SHA}" --dir recovery
           test -f recovery/cmux-nightly-notarization-recovery.json
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -686,6 +689,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Resolve exact outer DMG
         run: |
           set -euo pipefail
@@ -719,6 +724,7 @@ jobs:
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
+<<<<<<< HEAD
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
         timeout-minutes: 3
@@ -729,6 +735,8 @@ jobs:
           CI_INFRA_LAY: .build/node-pin/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Restore pinned Node from the CI cache bucket
         if: env.OUTER_STAPLED_APP != 'true'
         shell: bash
@@ -943,6 +951,7 @@ jobs:
             echo "No stapled-app DMG recovery metadata was uploaded."
             exit 0
           fi
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -953,6 +962,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Poll stapled-app DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
@@ -1000,6 +1011,7 @@ jobs:
             --name "cmux-${CHANNEL}-stapled-app-notarization-recovery-${VARIANT}-${SHORT_SHA}" --dir recovery
           test -f recovery/cmux-nightly-notarization-recovery.json
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -1010,6 +1022,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Resolve exact stapled-app DMG
         run: |
           set -euo pipefail
@@ -1115,6 +1129,7 @@ jobs:
         with:
           name: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: verified
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -1125,6 +1140,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Verify the exact stapled DMG artifact
         run: |
           set -euo pipefail
@@ -1353,6 +1370,7 @@ jobs:
               fi
             fi
           fi
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -1364,6 +1382,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Publish accepted assets and feeds
         if: env.ALREADY_PUBLISHED != 'true'
         run: |
@@ -1556,6 +1576,7 @@ jobs:
           pattern: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: nightly-delta/input
           merge-multiple: true
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -1566,6 +1587,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Generate one from-version delta and revised appcast
         run: |
           set -euo pipefail
@@ -1652,6 +1675,7 @@ jobs:
           pattern: cmux-${{ needs.preflight.outputs.channel }}-notarization-deltas-*-${{ needs.preflight.outputs.short_sha }}
           path: nightly-deltas
           merge-multiple: true
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -1662,6 +1686,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Republish deltas only for the current channel head
         id: republish
         run: |

@@ -201,9 +201,8 @@ final class FakeDaemon: @unchecked Sendable {
     }
 
     /// A photo Chief sent earlier, stored by the owner (not by this client).
-    func seedChiefPhoto(_ bytes: Data) -> String {
+    func seedChiefPhoto(_ bytes: Data, hash: String = "chiefphoto") -> String {
         lock.withLock {
-            let hash = "chiefphoto"
             stored[hash] = bytes
             messages.append(message(author: "agent_mux", text: "", client: "seed-photo", parts: [[
                 "type": "attachment", "hash": hash, "name": "chart.png", "mime_type": "image/png",
@@ -773,7 +772,7 @@ private final class StalledSendBackend: ConversationBackend, @unchecked Sendable
 }
 
 /// A 4 x 3 PNG.
-private let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPkqjjBAANMcBY6BwAvkAFQPo8GTQAAAABJRU5ErkJggg==")!
+let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAE0lEQVR4nGPkqjjBAANMcBY6BwAvkAFQPo8GTQAAAABJRU5ErkJggg==")!
 
 @Suite struct ChiefAttachmentTests {
     /// User feedback: a photo sent to Chief came back "Not Delivered".
@@ -829,7 +828,14 @@ private let tinyPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAA
         let page = try await backend.history(beforeSeq: nil, limit: 50)
         let incoming = try #require(page.messages.first { $0.senderID == "agent_mux" && !$0.attachments.isEmpty })
         #expect(incoming.attachments.first?.id == "att:\(photo)")
-        #expect(incoming.attachments.first?.localData == tinyPNG)
+        // The message shows at once; its bytes are read behind it and it is drawn again with them.
+        var drawn: ConversationMessage?
+        while drawn == nil, let event = await events.next() {
+            if case .message(let message, _) = event, message.id == incoming.id, message.attachments.first?.localData != nil {
+                drawn = message
+            }
+        }
+        #expect(drawn?.attachments.first?.localData == tinyPNG)
         #expect(daemon.commands.contains("conversation-attachment-read"))
         backend.close()
     }

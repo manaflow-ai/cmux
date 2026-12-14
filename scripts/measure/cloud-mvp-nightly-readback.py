@@ -114,8 +114,11 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         exe = info["CFBundleExecutable"]
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
+        # The app may be a side copy with its own launch HOME. Stage credentials where that app will look,
+        # rather than under the account home used to resolve the runner's identity.
+        home = env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
-                                    pwd.getpwuid(os.getuid()).pw_dir)
+                                    home)
         e2e.write_mac_session(store, session["refresh_token"])
     except SystemExit as stop:
         print(f"CMR FAIL rig: sign-in: {stop.code}")

@@ -606,6 +606,10 @@ impl LinkHandle {
                 message: "args_json must be a JSON object".into(),
             });
         }
+        // A channel opened with `compression: "deflate-stream"` (a terminal's) is read through
+        // its inflater here: Swift gets the Mac's lines whichever way the Mac sent them.
+        let inflate = cmux_mobile_link::stream_deflate::asked(&args)
+            .then(cmux_mobile_link::stream_deflate::StreamDecoder::new);
         let link = self.link.clone();
         let channel = on_runtime(async move { link.open_on(&service, args, lane).await }).await?;
         let id = channel.id();
@@ -613,7 +617,7 @@ impl LinkHandle {
         Ok(Arc::new(ChannelHandle {
             id,
             sender: Arc::new(sender),
-            receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
+            receiver: Arc::new(tokio::sync::Mutex::new(Receiving { receiver, inflate })),
             closed: Arc::new(Mutex::new(None)),
         }))
     }
@@ -851,8 +855,36 @@ impl LinkHandle {
 pub struct ChannelHandle {
     id: u32,
     sender: Arc<ChannelSender>,
-    receiver: Arc<tokio::sync::Mutex<ChannelReceiver>>,
+    receiver: Arc<tokio::sync::Mutex<Receiving>>,
     closed: Arc<Mutex<Option<(String, String)>>>,
+}
+
+/// A channel's receiving end, and its inflater when it was opened with
+/// `compression: "deflate-stream"` (cmux-mobile-link `stream_deflate.rs`).
+struct Receiving {
+    receiver: ChannelReceiver,
+    inflate: Option<cmux_mobile_link::stream_deflate::StreamDecoder>,
+}
+
+impl Receiving {
+    /// The next event, a deflate stream's frames read back to the sender's bytes. A stream that
+    /// cannot be read (`Err`) ends the channel: nothing after a bad frame can be trusted.
+    async fn next(&mut self) -> Result<Option<ChannelEvent>, cmux_mobile_link::stream_deflate::StreamError> {
+        loop {
+            let event = self.receiver.recv().await;
+            let Some(inflate) = self.inflate.as_mut() else { return Ok(event) };
+            let bytes = match event {
+                Some(ChannelEvent::Data(bytes)) => bytes,
+                other => return Ok(other),
+            };
+            let mut out = Vec::new();
+            inflate.feed(&bytes, &mut out)?;
+            // Part of a frame: nothing to hand over until the rest arrives.
+            if !out.is_empty() {
+                return Ok(Some(ChannelEvent::Data(out.into())));
+            }
+        }
+    }
 }
 
 #[uniffi::export]
@@ -875,8 +907,19 @@ impl ChannelHandle {
         }
         let receiver = Arc::clone(&self.receiver);
         let closed = Arc::clone(&self.closed);
+        let sender = Arc::clone(&self.sender);
         on_runtime(async move {
-            let event = receiver.lock().await.recv().await;
+            let event = match receiver.lock().await.next().await {
+                Ok(event) => event,
+                Err(error) => {
+                    let reason = error.to_string();
+                    tracing::warn!(%reason, "a channel's deflate stream could not be read; closing it");
+                    *closed.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(("protocol".into(), reason.clone()));
+                    sender.close("protocol", &reason).await;
+                    return ChannelMessage::Closed { code: "protocol".into(), reason };
+                }
+            };
             match event {
                 Some(ChannelEvent::Data(bytes)) => ChannelMessage::Data { bytes: bytes.to_vec() },
                 Some(ChannelEvent::Closed(info)) => {

@@ -71,6 +71,39 @@ pub(crate) struct DigestPace {
     pub(crate) running: Option<(String, std::time::Instant)>,
     /// The recipient's measured reply period: a moving average of its digest turns' lengths.
     pub(crate) period: Duration,
+    /// The last digest prompt id sent to this recipient, and when: a new digest waits out
+    /// [`DIGEST_MIN_GAP`] after it, and what is owed in the meantime goes out as one.
+    pub(crate) last_sent: Option<(String, std::time::Instant)>,
+}
+
+/// A recipient gets at most one surge digest in this long; the held items it would have been
+/// sent meanwhile are merged into the next one. (Leo: "we should improve those automated
+/// notices and see how useful they are and if we can reduce noise if there is any".) Tests
+/// run with no gap so that their digest-per-pass cases keep their meaning.
+pub(crate) const DIGEST_MIN_GAP: Duration =
+    if cfg!(test) { Duration::ZERO } else { Duration::from_secs(15 * 60) };
+
+/// How much longer a digest `prompt` waits for its recipient: None when nothing was sent
+/// before, the last one was `prompt` itself (a resend is its duplicate), or the gap has passed.
+pub(crate) fn digest_gap_wait(
+    last: Option<&(String, std::time::Instant)>,
+    prompt: &str,
+    gap: Duration,
+) -> Option<Duration> {
+    let (sent, at) = last?;
+    if sent == prompt {
+        return None;
+    }
+    gap.checked_sub(at.elapsed()).filter(|d| !d.is_zero())
+}
+
+/// `lines` without the items already read (by prompt id), and how many that dropped. A digest
+/// held behind a busy or gap-waiting recipient is not worth sending for what it read meanwhile.
+pub(crate) fn unread_lines(lines: Vec<Line>, read: &BTreeSet<String>) -> (Vec<Line>, usize) {
+    let before = lines.len();
+    let kept: Vec<Line> = lines.into_iter().filter(|l| !read.contains(&l.prompt_id)).collect();
+    let dropped = before - kept.len();
+    (kept, dropped)
 }
 
 /// A failed pass is tried again this many times, then waits for the next call.
@@ -642,6 +675,24 @@ impl Hub {
             let (hub, s, grants) = (self.clone(), session.clone(), journal.grants.clone());
             let (lines, redirected) =
                 off_runtime(move || hub.surge_reauthorize(&s, &grants, lines)).await?;
+            // An item the recipient read while its digest was held needs no digest. A digest whose
+            // every item was read is journaled delivered and never sent.
+            let read: BTreeSet<String> = session
+                .inbox()
+                .items
+                .iter()
+                .filter(|i| i.read)
+                .map(|i| i.prompt_id.clone())
+                .collect();
+            let (lines, skipped) = unread_lines(lines, &read);
+            let redirected: Vec<Line> = unread_lines(redirected, &read).0;
+            if lines.is_empty() && redirected.is_empty() {
+                let marker = json!({"digestDelivered": id, "items": [], "skippedRead": skipped});
+                journal.read(triage::RECORD_KIND, &marker, crate::store::now_ms());
+                let open = self.surge_need_you(session, journal);
+                self.surge_persist(session, marker, open)?;
+                continue;
+            }
             if let Some(after) = self.surge_digest_busy(session, &id, &lines, &redirected) {
                 return Ok(PassEnd::Busy(after));
             }
@@ -784,8 +835,12 @@ impl Hub {
             .iter()
             .filter_map(|(to, prompt, _, _)| {
                 let p = pace.get(to)?;
-                let (running, since) = p.running.as_ref()?;
-                (running != prompt && since.elapsed() < MAX_HOLD).then_some(p.period.max(DEBOUNCE))
+                let gap = digest_gap_wait(p.last_sent.as_ref(), prompt, DIGEST_MIN_GAP);
+                let turn = p.running.as_ref().and_then(|(running, since)| {
+                    (running != prompt && since.elapsed() < MAX_HOLD)
+                        .then_some(p.period.max(DEBOUNCE))
+                });
+                turn.into_iter().chain(gap).max()
             })
             .max()
     }
@@ -831,7 +886,9 @@ impl Hub {
         let started = std::time::Instant::now();
         {
             let mut pace = self.surge_digest_pace.lock().unwrap_or_else(|e| e.into_inner());
-            pace.entry(to.id.clone()).or_default().running = Some((id.to_owned(), started));
+            let entry = pace.entry(to.id.clone()).or_default();
+            entry.running = Some((id.to_owned(), started));
+            entry.last_sent = Some((id.to_owned(), started));
         }
         let prompt = id.to_owned();
         // Runs on past the accept: a queued prompt's run lasts until its turn ends, which
@@ -989,3 +1046,50 @@ pub(crate) fn consensus_enabled() -> bool {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "surge_triage_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod gap_tests {
+    use super::digest_gap_wait;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_digest_waits_out_the_gap_after_the_last_one() {
+        let gap = Duration::from_secs(900);
+        let last = ("d1".to_owned(), Instant::now());
+        assert_eq!(digest_gap_wait(None, "d2", gap), None);
+        assert_eq!(digest_gap_wait(Some(&last), "d1", gap), None, "a resend is its duplicate");
+        assert!(
+            digest_gap_wait(Some(&last), "d2", gap).is_some_and(|d| d > Duration::from_secs(890))
+        );
+        assert_eq!(digest_gap_wait(Some(&last), "d2", Duration::ZERO), None);
+    }
+}
+
+#[cfg(test)]
+mod read_skip_tests {
+    use super::unread_lines;
+    use crate::surge_triage::Line;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    fn line(id: &str) -> Line {
+        serde_json::from_value(json!({
+            "promptId": id, "threadId": "t", "category": "needs_this_session",
+        }))
+        .expect("a line")
+    }
+
+    #[test]
+    fn a_digest_drops_what_was_read_while_it_was_held() {
+        let read: BTreeSet<String> = ["a".to_owned()].into();
+        let (kept, dropped) = unread_lines(vec![line("a"), line("b")], &read);
+        assert_eq!(
+            (kept.iter().map(|l| l.prompt_id.as_str()).collect::<Vec<_>>(), dropped),
+            (vec!["b"], 1)
+        );
+        let (kept, dropped) = unread_lines(vec![line("a")], &read);
+        assert_eq!((kept.len(), dropped), (0, 1), "every item read: nothing to send");
+        let (kept, dropped) = unread_lines(vec![line("b")], &BTreeSet::new());
+        assert_eq!((kept.len(), dropped), (1, 0));
+    }
+}

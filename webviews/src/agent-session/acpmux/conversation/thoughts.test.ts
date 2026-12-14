@@ -4,6 +4,7 @@
 // thinking arrives, or a short one done in under a second) draws no row, nor does a step that held
 // only such thoughts.
 import { expect, test } from "bun:test";
+import { showsThoughts } from "../chatDetail";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import {
   QUIET_THOUGHT_CHARS,
@@ -171,4 +172,34 @@ test("Normal's pass shapes a snapshot after the last as a fresh read would", () 
     // The two levels' caches are their own: Thinking still draws what Normal left out.
     expect(withoutQuietThoughts(rows, live).at(-2)!.items).toHaveLength(2);
   }
+});
+
+test("Gemini sessions in Normal mode retain thoughts as tool calls arrive and after the turn ends", () => {
+  const gemini = { family: "antigravity", model: "gemini-4-neon" };
+  const claude = { family: "claude", model: "claude-opus-5-5" };
+  const t1 = thought(LONG, 0, 2_000);
+  const t2 = thought("Now inspect the caller after the first tool result came back.", 3_000, 5_000);
+  const c2: AcpmuxActivity = { ...call, tool: { ...call.tool!, id: "t2" } };
+
+  const afterTool1 = [step("a", [t1, call], { streaming: true })];
+  const afterThought2 = [step("a", [t1, call, t2], { streaming: true })];
+  const afterTool2 = [step("a", [t1, call, t2, c2], { streaming: true })];
+  const ended = [step("a", [t1, call, t2, c2]), reply];
+
+  // Gemini keeps every non-quiet thought across each tool call and at turn end.
+  expect(shapeThoughts(afterTool1, true, showsThoughts("normal", gemini))[0]!.items).toEqual([t1, call]);
+  expect(shapeThoughts(afterThought2, true, showsThoughts("normal", gemini))[0]!.items).toEqual([t1, call, t2]);
+  expect(shapeThoughts(afterTool2, true, showsThoughts("normal", gemini))[0]!.items).toEqual([t1, call, t2, c2]);
+  expect(shapeThoughts(ended, false, showsThoughts("normal", gemini))[0]!.items).toEqual([t1, call, t2, c2]);
+
+  // Inline <thought> blocks from Gemini stay across subsequent tool calls too.
+  const inlineWithCall: AcpmuxRow[] = [
+    { id: "msg-1", version: 1, at: 1, kind: "assistant", text: `<thought>${LONG}</thought>` },
+    step("b", [call], { streaming: true }),
+  ];
+  const shapedInline = shapeThoughts(inlineWithCall, true, showsThoughts("normal", gemini));
+  expect(shapedInline[0]!.items?.[0]).toMatchObject({ kind: "thought", text: LONG });
+
+  // Non-Gemini sessions keep #66574 Normal behavior.
+  expect(shapeThoughts(afterTool2, true, showsThoughts("normal", claude))[0]!.items).toEqual([call, c2]);
 });

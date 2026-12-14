@@ -161,6 +161,7 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -196,6 +197,8 @@ jobs:
           mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
           if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
           echo "ci-infra/stable ${sha:0:12} $s laid at $p"
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Plan the pull from the live feed
         id: plan
         env:
@@ -398,6 +401,7 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -408,6 +412,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Record the pulled builds (pulled.json)
         id: record
         env:
@@ -503,6 +509,7 @@ jobs:
             scripts/ci/nightly_next_fix_forward.py
             .gitmodules
           sparse-checkout-cone-mode: false
+<<<<<<< HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         continue-on-error: true
@@ -513,6 +520,8 @@ jobs:
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
+=======
+>>>>>>> origin/feat-cmux-next
       - name: Start the fix-forward
         env:
           GH_TOKEN: ${{ github.token }}
