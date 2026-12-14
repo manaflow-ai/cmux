@@ -550,11 +550,14 @@ def named_paths() -> set[str]:
 
 
 # Named by a workflow and in neither cmux's last copy nor ci-stable (2026-12-11): a main checkout's file
-# (delivery_workflows.py), a placeholder (STEP), or a call that was already broken before step 3. New ones are refused.
+# (delivery_workflows.py), a placeholder (STEP), or a call that was already broken before step 3. These three
+# are also absent from the current cmux-infra ci-stable tree, so workflows may name them only in overlay-only
+# compatibility or documentation paths. New missing paths are refused.
 KNOWN_MISSING = {
     "scripts/ci/billing_nightly.py", "scripts/ci/delivery_workflows.py", "scripts/ci/display-suites.txt",
     "scripts/ci/gh_budget_wait.cjs", "scripts/ci/ios_internal_runner.py", "scripts/ci/job_token_floor.py",
     "scripts/ci/receipt-inputs/static-checks-STEP.txt",
+    "scripts/ci/mac_fallback_row.py", "scripts/ci/nightly-steps/decide.cjs", "scripts/ci/owned_spm_scratch.py",
 }
 
 

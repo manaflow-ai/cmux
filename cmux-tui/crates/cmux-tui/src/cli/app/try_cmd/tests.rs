@@ -1914,7 +1914,7 @@ fn app_try_live_set_covers_every_helper_app_the_app_bundles() {
     for (script, bundle) in &helpers {
         // `$name` is the app's name ("cmux NIGHTLY"): the live set's helper is every
         // `<app name> Helper.app` (or the older `<app name> Screen Sharing.app`).
-        let covered = bundle.strip_prefix("$name").is_some_and(|tail| helper::is_helper_name(tail));
+        let covered = bundle.strip_prefix("$name").is_some_and(helper::is_helper_name);
         assert!(covered, "{script} bundles {bundle}, which `cmux app try` does not carry live");
     }
 }

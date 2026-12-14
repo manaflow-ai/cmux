@@ -144,10 +144,15 @@ fn delivered(f: &Filter, at: Duration, changed: &[String]) -> Option<(Duration, 
 }
 
 fn bursts(script: Vec<(Duration, Message)>) -> Vec<Burst> {
+    paced_bursts(script, Duration::ZERO)
+}
+
+/// The bursts of `script` when every index pass takes `took`.
+fn paced_bursts(script: Vec<(Duration, Message)>, took: Duration) -> Vec<Burst> {
     let mut out = Vec::new();
     coalesce(&mut Script::new(script), |burst| {
         out.push(burst);
-        true
+        Some(took)
     });
     out
 }
@@ -432,4 +437,53 @@ fn a_root_with_session_folders_watches_none_of_its_other_folders() {
     assert!(watch.arm(&trees, &mut errors));
     assert!(inotify_watched_inodes().contains(&ino(&archived)));
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// A root that changes without pause (a running Codex writes its state database several times a
+/// second) and whose pass is slow (a database rescan, ~2 s on a busy Mac): the passes are spaced
+/// by `PACE` times their cost, not run back to back, and every change still reaches the index
+/// exactly once, the last one too.
+#[test]
+fn a_slow_pass_earns_rest_and_loses_no_change() {
+    let f = filter();
+    // A change every 100 ms for 30 s.
+    let script = || -> Vec<_> {
+        (0..300).filter_map(|n| delivered(&f, ms(100 * n as u64), &[session(0, n)])).collect()
+    };
+    let mut sent: Vec<PathBuf> = (0..300).map(|n| PathBuf::from(session(0, n))).collect();
+    let took = Duration::from_secs(2);
+    let got = paced_bursts(script(), took);
+    // Back to back, one pass per MAX_BURST: 15. Paced: one per MAX_BURST + PACE * 2 s.
+    let unpaced = bursts(script());
+    assert!(unpaced.len() >= 15, "{}", unpaced.len());
+    let most = (30_000 / (MAX_BURST + took * PACE).as_millis() + 2) as usize;
+    assert!(got.len() <= most, "{} passes, at most {most} wanted", got.len());
+    let mut all: Vec<PathBuf> = got.iter().flat_map(|b| b.paths.clone()).collect();
+    assert_eq!(all.len(), sent.len(), "a change was read twice or lost");
+    all.sort();
+    sent.sort();
+    assert_eq!(all, sent);
+    // A cheap pass keeps the old pace.
+    assert_eq!(paced_bursts(script(), ms(1)).len(), unpaced.len());
+}
+
+/// A pass's rest is bounded: a change after a very slow pass waits at most MAX_REST.
+#[test]
+fn the_rest_after_a_pass_is_bounded() {
+    let f = filter();
+    let script: Vec<_> = [0u64, 3_000]
+        .iter()
+        .enumerate()
+        .filter_map(|(n, at)| delivered(&f, ms(*at), &[session(0, n)]))
+        .collect();
+    let mut source = Script::new(script);
+    let start = source.now();
+    let mut sizes = Vec::new();
+    coalesce(&mut source, |burst| {
+        sizes.push(burst.paths.len());
+        Some(Duration::from_secs(3600))
+    });
+    assert_eq!(sizes, vec![1, 1]);
+    // The first pass ended after QUIET; the second change waited out its rest, MAX_REST.
+    assert_eq!(source.now() - start, QUIET + MAX_REST);
 }

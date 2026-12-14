@@ -3676,10 +3676,37 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
     return results
 
 
+FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "muse": "Muse Code"}
+
+
+def fake_chat_state(steps: list, scratch: Path) -> str | None:
+    """A state file giving a look's flow the test agent as its chat harness, or None when the flow has no chat step.
+
+    A look worker has no signed-in Claude Code, so a flow chat step that names "claude" failed with `unknown harness`
+    and the pane reload after it was rejected (agentPaneFocused): cmux#82655's base run died at the reload, before the
+    change was exercised. A --state look gets the fake harness from hq's with_fake_chat; a flow picked by the change's
+    paths had no such state. Every chat step runs on one fake harness (the first chat step's id, else claude); the
+    test agent echoes the prompt, so an `expect` its prompt holds still passes. Leo, 2026-12-12: "if the proof doesn't
+    work, then it's useless, so we either get rid of it or we improve it to the point that it's not useless."
+    """
+    chats = [s["chat"] for s in steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
+    if not chats:
+        return None
+    named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
+                  and re.fullmatch(r"[a-z0-9-]{1,32}", c["harness"])), "claude")
+    for chat in chats:
+        chat["harness"] = named
+    path = scratch / "fake-chat-state.json"
+    path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
+                                                "family": named}}))
+    return str(path)
+
+
 def look(args, repo, planned, side, the_app, out, receipt, phases, began, built: bool = False) -> int:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    home_state = args.state or (fake_chat_state(steps, scratch) if flow is not None and kit is not None else None)
     refused = video_refusal(flow, getattr(args, "no_video", False))
     if refused:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -3710,7 +3737,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
-            step_env, prepared = prepare_kit_home(kit, args.state, repo, planned["head"], side, engine)
+            step_env, prepared = prepare_kit_home(kit, home_state, repo, planned["head"], side, engine)
             side.remember(capture_kit=str(Path(kit.__file__).parent))
             receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)

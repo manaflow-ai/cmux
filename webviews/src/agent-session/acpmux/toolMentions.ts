@@ -10,18 +10,9 @@
 //
 // l10n-allow-file: the notes are text for the agent, not the person, so they are not localized.
 import type { StringKey, Translate } from "./i18n";
-import browserUseTile from "./icons/browserUseTile.png";
-import computerUseTile from "./icons/computerUseTile.png";
+import { getToolMentionTile } from "./toolMentionTileStore";
 import { codeSpans, skillsFirst, type SlashCommand } from "./slashCommands";
 import { withoutAnnotationsBlock } from "./annotations/annotationModel";
-
-/// Computer Use's tile (the midnight cursor): the composer's @computer-use and the setup window's head.
-/// Imported, not `new URL(..., import.meta.url)`: the shipped pages inline each PNG as a data URL, and a
-/// classic (non-module) script that bundles this file cannot parse `import.meta`.
-export const COMPUTER_USE_TILE: string = computerUseTile;
-
-/// Browser Use's tile (Lucas's globe on the computer use tile: same navy, glow and gradient): the composer's @browser-use.
-export const BROWSER_USE_TILE: string = browserUseTile;
 
 export type ToolMentionId = "computer-use" | "browser-use";
 
@@ -44,7 +35,9 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     hint: "mention.computerUseHint",
     icon: "computeruse.observe",
     // Lucas 2026-11-23: "lets use this icon here for computer use" (the midnight cursor tile).
-    image: COMPUTER_USE_TILE,
+    get image() {
+      return getToolMentionTile("computer-use");
+    },
     words: ["computer-use", "computer use", "cu"],
   },
   {
@@ -53,7 +46,9 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     hint: "mention.browserUseHint",
     icon: "browser",
     // Lucas 2026-12-02: the globe made from the computer use tile.
-    image: BROWSER_USE_TILE,
+    get image() {
+      return getToolMentionTile("browser-use");
+    },
     words: ["browser-use", "browser use", "bu"],
   },
 ];
@@ -101,7 +96,9 @@ export function toolSlashCommands(t: Translate): SlashCommand[] {
     description: t(tool.hint),
     source: "extension",
     icon: tool.icon,
-    image: tool.image,
+    get image() {
+      return getToolMentionTile(tool.id);
+    },
     label: t(tool.label),
   }));
 }
