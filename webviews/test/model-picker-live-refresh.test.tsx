@@ -8,6 +8,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
+import type { HarnessCatalog } from "../src/agent-session/acpmux/catalog";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -85,26 +86,31 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-test("a model notice during the first read wins even when the older reply arrives last", async () => {
+test("a probe failure is shown as checking while a catalog refresh is in flight", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { QueryClientProvider, notifyManager } = await import("@tanstack/react-query");
-  const { createPaneQueryClient, followHarnessChanges, HarnessCatalogCache, useHarnessCatalog } =
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, HarnessCatalogCache, useHarnessCatalog } =
     await import("../src/agent-session/acpmux/catalog");
-  const queryClient = createPaneQueryClient();
-  const cache = new HarnessCatalogCache(() => undefined);
-  const list = (id: string) => [{ id: "codex", name: "Codex", models: [{ id, name: id }] }];
-  let finishFirst!: (entries: ReturnType<typeof list>) => void;
-  const first = new Promise<ReturnType<typeof list>>((resolve) => {
-    finishFirst = resolve;
+  const stale: HarnessCatalog = [
+    {
+      id: "codex",
+      name: "Codex",
+      models: [{ id: "gpt-5", name: "GPT-5" }],
+      unavailable: "timed out",
+      probeFailed: true,
+    },
+  ];
+  let finish!: (entries: typeof stale) => void;
+  const pending = new Promise<typeof stale>((resolve) => {
+    finish = resolve;
   });
-  let calls = 0;
-  const client: { harnesses(): Promise<ReturnType<typeof list>>; onHarnessesChanged?: () => void } = {
-    harnesses: async () => (++calls === 1 ? first : list("new-model")),
-  };
-  followHarnessChanges(client, queryClient, 1);
+  const client = { harnesses: async () => pending };
+  const queryClient = createPaneQueryClient();
+  queryClient.setQueryData(harnessCatalogKey(1), stale, { updatedAt: 0 });
+  const cache = new HarnessCatalogCache(() => undefined);
   function Pane() {
     const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
-    return <span>{catalog[0]?.models[0]?.id}</span>;
+    return <span>{catalog[0]?.checking ? "checking" : (catalog[0]?.unavailable ?? "ready")}</span>;
   }
   root = createRoot(host);
   await act(async () => {
@@ -114,20 +120,13 @@ test("a model notice during the first read wins even when the older reply arrive
       </QueryClientProvider>,
     );
   });
-  expect(calls).toBe(1);
+  expect(host.textContent).toBe("checking");
+
   await act(async () => {
-    client.onHarnessesChanged?.();
-    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    finish([{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }]);
+    await pending;
   });
-  await act(async () => {
-    finishFirst(list("old-model"));
-    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
-  });
-  expect(host.textContent).toBe("new-model");
-  expect(cache.read()?.catalog).toEqual(list("new-model"));
-  act(() => root!.unmount());
-  root = undefined;
-  queryClient.clear();
+  expect(host.textContent).toBe("ready");
 });
 
 test("Refresh models re-probes the agents and the open picker lists the new model; a host without models.catalog is not an error", async () => {

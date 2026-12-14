@@ -39,11 +39,8 @@ jobs with incompatible macOS requirements, their two fallbacks disagreed, and
 `ci-runners.md` recorded the contradiction as a feature for as long as it took
 someone to read it.
 
-The forecast makes this worse, not better. The owner's requirement, verbatim:
-
-> eventually we have glaeda and a fleet of minis + interacting macbooks + mac
-> ultras + blacksmith sponsoring + assorted cloud stuff — we need to STOP
-> needing to think about this nonsense.
+The same workflow should run across Mac minis, MacBooks, Mac Studios and cloud runners
+without requiring contributors to choose a particular machine.
 
 Under the current scheme, each new machine class needs a label, a variable or
 a guard exemption, and probably all three. `check_no_self_hosted_fleet_runners`
@@ -75,7 +72,7 @@ and change in a pull request, where they are reviewed next to the change that
 caused them.
 
 **Vendor and cost policy are operator choices.** Whether that job runs on a
-sponsored Blacksmith VM, a metered Warp VM, an owned glaeda mini,
+sponsored Blacksmith VM, a metered Warp VM, an owned Mac mini,
 or a Mac Ultra in someone's office is not a property of the code, is not
 reviewable in a pull request, and changes for reasons the code never sees.
 
@@ -269,7 +266,7 @@ no CI run.
 previous run. A difference here is the whole signal.
 
 **Step 3 — label owned capacity.**
-Register enrolled machines (the owned glaeda minis) with the capability vocabulary
+Register enrolled machines (the owned Mac minis) with the capability vocabulary
 *in addition to* their existing labels. Nothing routes to them yet.
 *Verifiable:* the runners API lists each machine's label set, and every set is
 in the resolver's image. A machine advertising a capability it lacks is caught
