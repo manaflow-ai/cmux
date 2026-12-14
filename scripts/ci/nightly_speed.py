@@ -1166,12 +1166,30 @@ def stage_keys(records: List[Dict[str, Any]]) -> List[str]:
     return [k for k, _, _ in STAGES] + sorted(seen - set(STAGE_LABEL))
 
 
+def comparable_stages(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Exclude the old signer's skipped compile from off-signer build samples.
+
+    Before split timing attribution, a one-job record read BUILD_STEP from
+    the signer even when nightly-next-build had done the compilation. The
+    skipped step's equal timestamps became 0.0, while the builder appeared
+    only as a job wall. Do not infer its compile duration from that wall.
+    A current record with an attributed build phase (or a genuine one-job
+    record without an external builder) keeps its zero.
+    """
+    stages = record.get("stages") or {}
+    if (stages.get("c1_compile") == 0 and "j_one_job" in stages and "c_build" not in stages
+            and is_num(stages.get("job:nightly-next-build")) and stages["job:nightly-next-build"] > 0):
+        return {key: value for key, value in stages.items() if key != "c1_compile"}
+    return stages
+
+
 def trailing_medians(records: List[Dict[str, Any]], i: int) -> Dict[str, float]:
     """Each stage's median over the TRAILING records before records[i] that have it (MIN_TRAILING or more)."""
     window = records[max(0, i - TRAILING):i]
+    samples = [comparable_stages(r) for r in window]
     out = {}
     for k in stage_keys(window):
-        vals = [r["stages"][k] for r in window if isinstance((r.get("stages") or {}).get(k), (int, float))]
+        vals = [stages[k] for stages in samples if is_num(stages.get(k))]
         if len(vals) >= MIN_TRAILING:
             out[k] = quantile(vals, 0.5)
     return out
@@ -1183,8 +1201,9 @@ def judge(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for i, r in enumerate(records):
         med = trailing_medians(records, i)
         slow = {}
+        stages = comparable_stages(r)
         for k, m in med.items():
-            v = (r.get("stages") or {}).get(k)
+            v = stages.get(k)
             if isinstance(v, (int, float)) and v > SLOW_RATIO * m and v - m >= SLOW_FLOOR_MIN:
                 slow[k] = [v, round(m, 2)]
         mtf = r.get("merge_to_feed")
@@ -1222,8 +1241,9 @@ def code_files_by_dir(git_dir: str, a: str, b: str, run: Callable = subprocess.r
 def diff(ref: Dict[str, Any], cur: Dict[str, Any], medians: Dict[str, float], git_dir: str,
          run: Callable = subprocess.run) -> Dict[str, Any]:
     stages = []
+    ref_stages, cur_stages = comparable_stages(ref), comparable_stages(cur)
     for k in stage_keys([ref, cur]):
-        a, b = (ref.get("stages") or {}).get(k), (cur.get("stages") or {}).get(k)
+        a, b = ref_stages.get(k), cur_stages.get(k)
         if a is None and b is None:
             continue
         stages.append({"stage": k, "now": b, "ref": a, "delta": None if a is None or b is None else round(b - a, 2),
@@ -1256,7 +1276,10 @@ def bisect(records: List[Dict[str, Any]], verdicts: List[Dict[str, Any]], i: int
     first = i
     while first > 0 and stage in verdicts[first - 1]["slow"]:
         first -= 1
+    # A missing observation is not evidence that the stage was healthy.
     last_ok = records[first - 1] if first > 0 else None
+    if last_ok is not None and not is_num(comparable_stages(last_ok).get(stage)):
+        last_ok = None
     bad = records[first]
     out: Dict[str, Any] = {"stage": stage, "streak": i - first + 1,
                            "first_slow": {"build": bad["build"], "sha": bad.get("sha"), "value": bad["stages"].get(stage)},
@@ -1295,7 +1318,7 @@ def check(records: List[Dict[str, Any]], git_dir: str, run: Callable = subproces
     else:
         verdict = "in budget" if v["over"] is False else "no landing time"
     rows = [{"build": r["build"], "sha": r.get("sha"), "feed_at": r.get("feed_at"), "merge_to_feed": r.get("merge_to_feed"),
-             "stages": r.get("stages") or {}, "build_runner": (r.get("runners") or {}).get("build"),
+             "stages": comparable_stages(r), "build_runner": (r.get("runners") or {}).get("build"),
              "over": verdicts[j]["over"], "slow": sorted(verdicts[j]["slow"])}
             for j, r in enumerate(records)][-TABLE_ROWS:]
     over_now = [r["merge_to_feed"] for r in records[-TRAILING:] if r.get("merge_to_feed") is not None]

@@ -1,6 +1,5 @@
 # cmux tests that read a script cmux-infra owns and guards.txt does not list yet (shrink-only).
 # Checked by tests/test_script_readers_are_guards.py; generated 2026-12-10 from cmux feat-cmux-next.
-tests/test_agent_instructions.py
 tests/test_api_workerd_green_marker.py
 tests/test_app_client_contract.py
 tests/test_app_ffi_linux.py
@@ -35,7 +34,6 @@ tests/test_ci_backend_push_scope.py
 tests/test_ci_billing_lane.py
 tests/test_ci_build_class.py
 tests/test_ci_build_result.py
-tests/test_ci_cargo_affected.py
 tests/test_ci_cargo_lock_members.py
 tests/test_ci_cargo_mem_env_sourced.py
 tests/test_ci_cargo_step_reads.py

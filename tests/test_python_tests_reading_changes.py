@@ -71,6 +71,34 @@ class IndexedReadsTests(unittest.TestCase):
 
 
 class ReadsSelectTests(unittest.TestCase):
+    def test_changed_files_preserve_exact_git_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args):
+                return subprocess.run(["git", "-C", directory, "-c", "user.name=t",
+                                       "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                                      check=True, capture_output=True).stdout
+
+            git("init", "-q")
+            (root / "old.md").write_text("old\n")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").decode().strip()
+            names = ["plain.md", "with space.md", "普通.md", "tab\tname.md",
+                     "new\nline.md", 'quote".md', "CR\rfile.md"]
+            for name in names:
+                (root / name).write_text("new\n", encoding="utf-8")
+            (root / "old.md").rename(root / "renamed.md")
+            git("add", "-A")
+            git("commit", "-qm", "head")
+            expected = sorted(names + ["old.md", "renamed.md"])
+            for quote in ("true", "false"):
+                git("config", "core.quotePath", quote)
+                with self.subTest(quote=quote):
+                    self.assertEqual(focused_tests.changed_files(root, base, "HEAD"), expected)
+            with self.assertRaises(subprocess.CalledProcessError):
+                focused_tests.changed_files(root, "invalid-ref", "HEAD")
+
     def test_derived_inputs_analyzes_only_linux_guard_tests_but_keeps_all_helpers(self) -> None:
         import python_tests_reading_changes as step
 
@@ -215,6 +243,63 @@ class ReadsSelectTests(unittest.TestCase):
             "tests/test_table.py": "from helper import load\n",
         })
         self.assertIn("tests/test_table.py", selected(root, ".github/workflows/ci-web.yml"))
+
+    def test_nested_helper_reads_reach_every_importing_test_and_the_step_inputs(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/deep.md": "x",
+            "docs/outer.md": "x",
+            "docs/unrelated.md": "x",
+            "tests/test_outer.py": 'import helper_outer\n',
+            "tests/test_inner.py": 'import helper_inner\n',
+            "tests/helper_outer.py": 'import helper_inner\nP = ROOT / "docs" / "outer.md"\n',
+            "tests/helper_inner.py": 'import helper_leaf\n',
+            "tests/helper_leaf.py": 'P = ROOT / "docs" / "deep.md"\n',
+            "tests/helper_unrelated.py": 'P = ROOT / "docs" / "unrelated.md"\n',
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_outer.py"\nlane = "linux-guard"\n'
+                '[[test]]\npath = "tests/test_inner.py"\nlane = "linux-guard"\n'
+            ),
+        })
+        self.assertEqual(set(selected(root, "docs/deep.md")),
+                         {"tests/test_outer.py", "tests/test_inner.py"})
+        self.assertEqual(set(selected(root, "docs/outer.md")), {"tests/test_outer.py"})
+        self.assertEqual(step.derived_inputs(root), ["docs/deep.md", "docs/outer.md"])
+        self.assertEqual(set(selected(root, "docs/unrelated.md")), set())
+
+    def test_cyclic_helpers_share_reads_regardless_of_entry_order(self) -> None:
+        root = tree({
+            "docs/a.md": "x",
+            "docs/b.md": "x",
+            "tests/test_a.py": "import helper_a\n",
+            "tests/test_b.py": "import helper_b\n",
+            "tests/helper_a.py": 'import helper_b\nP = ROOT / "docs" / "a.md"\n',
+            "tests/helper_b.py": 'import helper_a\nP = ROOT / "docs" / "b.md"\n',
+        })
+        corpus = focused_tests.python_tests(root)
+        modules = focused_tests.python_modules(root)
+        expected = {path: {"docs/a.md", "docs/b.md"} for path in corpus}
+        self.assertEqual(focused_tests.test_reads(root, corpus, modules), expected)
+        self.assertEqual(focused_tests.test_reads(root, dict(reversed(list(corpus.items()))), modules),
+                         expected)
+
+    def test_nested_helpers_do_not_read_scripts_in_full_or_sparse_checkout(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/deep.md": "x",
+            "docs/script.md": "x",
+            "tests/test_g.py": "import outer\n",
+            "tests/outer.py": "import inner\nimport script_bridge\n",
+            "tests/inner.py": 'P = ROOT / "docs" / "deep.md"\n',
+            "scripts/ci/script_bridge.py": 'P = ROOT / "docs" / "script.md"\n',
+            "tests/test-execution.d/a.toml": '[[test]]\npath = "tests/test_g.py"\nlane = "linux-guard"\n',
+        })
+        full = step.derived_inputs(root)
+        self.assertEqual(full, ["docs/deep.md"])
+        (root / "scripts/ci/script_bridge.py").unlink()
+        self.assertEqual(step.derived_inputs(root), full)
 
     def test_a_folder_only_named_selects_nothing_for_its_other_files(self) -> None:
         root = tree({".github/workflows/a.yml": "x", ".github/workflows/b.yml": "x",

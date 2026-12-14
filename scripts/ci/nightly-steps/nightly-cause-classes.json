@@ -11,6 +11,9 @@
     {"class": "infra", "step": "Notarize"},
     {"class": "product", "step": "Launch smoke|Finish the signed-app checks|Every Discover listing"},
     {"class": "product", "step": "Build nightly app \\(Release\\)|Build the web bundles|Generate third-party notices|Bundle the|Build Ghostty|live code overlay|covered by the notices"},
+    {"class": "gate-infra", "step": "^Claim the whole Mac for signing$", "text": "Set output 'refused'"},
+    {"class": "infra", "step": "^Run cmux-infra's CI scripts at ci-stable", "text": "curl 28 Operation too slow"},
+    {"class": "product", "step": "^Webview checks on the build commit$", "text": "typecheck fails on this commit"},
     {"class": "other", "step": "."}
   ]
 }

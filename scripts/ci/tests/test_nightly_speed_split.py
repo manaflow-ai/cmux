@@ -141,6 +141,47 @@ class SplitNightlySpeed(unittest.TestCase):
             self.assertNotIn(key, row["stages"])
 
 
+class LegacyCompileHistory(unittest.TestCase):
+    @staticmethod
+    def sample(n, stages):
+        return {"build": str(n), "merge_to_feed": 45, "stages": stages}
+
+    def legacy(self, n):
+        return self.sample(n, {"j_one_job": 20, "job:nightly-next-build": 15,
+                               "c1_compile": 0, "promote": 0})
+
+    def test_legacy_skipped_compile_does_not_invent_zero_baseline(self):
+        history = [self.legacy(n) for n in range(8)]
+        history += [self.sample(n, {"c_build": 14, "c1_compile": 5.6, "promote": 2})
+                    for n in range(8, 12)]
+        result = ns.check(history, ".", pr_data={})
+        self.assertNotIn("c1_compile", result["slow"])
+        self.assertNotIn("c1_compile", result["rows"][0]["stages"])
+        self.assertEqual(history[0]["stages"]["c1_compile"], 0)
+        self.assertEqual(result["p95"], 45)
+        self.assertEqual(ns.trailing_medians(history, 8)["promote"], 0)
+        self.assertIsNone(next(s for s in result["diff"]["stages"]
+                               if s["stage"] == "c1_compile")["ref"])
+
+    def test_current_samples_still_detect_real_compile_regressions(self):
+        history = [self.sample(n, {"c_build": 6, "c1_compile": 2}) for n in range(5)]
+        history += [self.legacy(5)]
+        history += [self.sample(n, {"c_build": 10, "c1_compile": 6}) for n in range(6, 9)]
+        result = ns.check(history, ".", pr_data={})
+        self.assertIn("c1_compile", result["slow"])
+        bisect = next(b for b in result["bisect"] if b["stage"] == "c1_compile")
+        self.assertEqual(bisect["first_slow"]["build"], "6")
+        self.assertIsNone(bisect["last_ok"])
+        self.assertIsNone(bisect["pipeline_commits"])
+
+    def test_current_and_genuine_one_job_zero_are_preserved(self):
+        current = self.sample(1, {"c_build": 1, "c1_compile": 0,
+                                  "j_one_job": 12, "job:nightly-next-build": 1})
+        one = self.sample(2, {"j_one_job": 12, "c1_compile": 0})
+        for row in (current, one):
+            self.assertEqual(ns.comparable_stages(row)["c1_compile"], 0)
+
+
 class VerifiedFeedEvidence(unittest.TestCase):
     def setUp(self):
         self.entry = {"build": "1234501", "sha": "a" * 40, "sign_run": 12345,

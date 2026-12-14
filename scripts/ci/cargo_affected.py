@@ -125,6 +125,7 @@ def load_members(meta: dict, ws: str) -> list[Crate]:
             # sources from a sibling directory (cmux-tui-lib's library is
             # crates/cmux-tui/src/main.rs). The longest owned directory wins a file, so
             # crates/cmux-tui/src is cmux-tui-lib's and crates/cmux-tui/src/bin cmux-tui's.
+            # Packages sharing the same most-specific directory all own its sources.
             owned = sorted(
                 {repo_dir}
                 | {f"{ws}/{_rel(os.path.dirname(t['src_path']), host_root)}"
@@ -255,7 +256,14 @@ def plan(root: Path, meta: dict, changed: list[str], ws: str = WORKSPACE) -> Pla
     crates = load_members(meta, ws)
     result.members = len(crates)
     by_dir = {c.dir: c for c in crates}
-    owned = sorted(((d, c) for c in crates for d in c.owned), key=lambda item: -len(item[0]))
+    # A shared target directory can belong to more than one package. Group
+    # all owners before ordering by specificity so Cargo metadata order
+    # cannot silently remove a package from the selection.
+    owners_by_dir: dict[str, list[Crate]] = collections.defaultdict(list)
+    for crate in crates:
+        for directory in crate.owned:
+            owners_by_dir[directory].append(crate)
+    owned = sorted(owners_by_dir, key=len, reverse=True)
     externals = external_crates(root, ws, set(by_dir))
     patched = patched_dirs(root, ws)
     refs = crate_references(root, crates)
@@ -285,18 +293,20 @@ def plan(root: Path, meta: dict, changed: list[str], ws: str = WORKSPACE) -> Pla
             continue
         referrers = {crate for ref, names in refs.items() if _under(path, ref) for crate in names}
         if in_ws:
-            owner = next((c for d, c in owned if _under(path, d)), None)
-            if owner is not None:
-                if PROTOCOL_CRATE.search(owner.name):
-                    escalate(path, f"protocol crate {owner.name}")
+            owner_dir = next((d for d in owned if _under(path, d)), None)
+            if owner_dir is not None:
+                owners = owners_by_dir[owner_dir]
+                protocols = sorted(c.name for c in owners if PROTOCOL_CRATE.search(c.name))
+                if protocols:
+                    escalate(path, f"protocol crate {', '.join(protocols)}")
                     continue
-                direct.add(owner.name)
+                direct.update(c.name for c in owners)
                 # Another crate that names this file (or a directory inside this crate) reads it
                 # too, e.g. acpmux embedding cmux-browser-host/js/guide.md. A reference to an
                 # ancestor of the owner (cmux-tui/, cmux-tui/crates/) is a tree walk or a
                 # false positive; counting it would pull that crate into every change.
                 for ref, names in refs.items():
-                    if _under(path, ref) and _under(ref, owner.dir):
+                    if _under(path, ref) and any(_under(ref, c.dir) for c in owners):
                         direct |= names
                 continue
             ext = max((d for d in externals if _under(path, d)), key=len, default=None)
@@ -357,9 +367,9 @@ def command_with_selection(cmd: list[str], args: list[str]) -> list[str]:
 
 
 def changed_from_git(root: Path, base: str, head: str) -> list[str]:
-    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames", f"{base}...{head}"],
-                         check=True, capture_output=True, text=True).stdout
-    return [line for line in out.splitlines() if line]
+    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}"],
+                         check=True, capture_output=True).stdout
+    return [os.fsdecode(path) for path in out.split(b"\0") if path]
 
 
 def cargo_metadata(root: Path, ws: str) -> dict:

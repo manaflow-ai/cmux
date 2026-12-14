@@ -42,6 +42,7 @@ tests/test_acpmux_soak.py
 tests/test_acpmux_tree_cache.py
 tests/test_actions_artifact_prune.py
 tests/test_advisory_job_names.py
+tests/test_agent_instructions.py
 tests/test_app_build_bisect.py
 tests/test_app_ffi_release_linux_route.py
 tests/test_app_host_test_products.py
@@ -86,6 +87,7 @@ tests/test_ci_build_result_reuse_by_tree.py
 tests/test_ci_bun_cache_warm.py
 tests/test_ci_cache_restore_receipt.py
 tests/test_ci_canonical_build_root.py
+tests/test_ci_cargo_affected.py
 tests/test_ci_cargo_delta_matched_entry.py
 tests/test_ci_changed_test_router_candidates.py
 tests/test_ci_changed_tests_lay_copied_tests.py

@@ -88,9 +88,9 @@ BASENAME_DIRS = ("scripts/", ".github/workflows/", ".github/actions/", "tests/")
 
 
 def changed_files(root: Path, base: str, head: str) -> list[str]:
-    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames", f"{base}...{head}"],
-                         check=True, capture_output=True, text=True).stdout
-    return sorted({line for line in out.splitlines() if line})
+    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}"],
+                         check=True, capture_output=True).stdout
+    return sorted({os.fsdecode(path) for path in out.split(b"\0") if path})
 
 
 def registry_texts(root: Path) -> list[str]:
@@ -640,7 +640,7 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
                inventory: list[str] | None = None) -> dict[str, set[str]]:
     """Per test: the tracked files, and the directories it enumerates (a glob, rglob, iterdir, walk or listdir in
     its source), that it spells with two or more segments outside scripts/ and tests/ (the import graph covers
-    those), itself and through the tests/ helper modules it imports. A directory a source only names to open one
+    those), itself and transitively through the tests/ helper modules it imports. A directory a source only names to open one
     file under it counts for that file, which the exact read already gives. This is the detector for "a PR edits a
     file a test reads and the test does not run": test_ci_step_table.py reaches every .github/workflows file
     through test_ci_post_merge_checks.load_workflows (a glob); test_egress_gate.py spells ROOT / "docs" / "privacy.md"."""
@@ -689,16 +689,39 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
         cache[text] = out
         return out
 
-    helper: dict[str, set[str]] = {}
+    helper: dict[str, tuple[set[str], set[str]]] = {}
 
-    def helper_reads(stem: str) -> set[str]:
+    def helper_info(stem: str) -> tuple[set[str], set[str]]:
         if stem not in helper:
-            helper[stem] = set().union(*(reads_of((root / p).read_text(encoding="utf-8", errors="replace"))
-                                         for p in modules.get(stem, ()) if p.startswith("tests/") and (root / p).is_file()))
+            reads: set[str] = set()
+            imports: set[str] = set()
+            for path in modules.get(stem, ()):
+                # Keep sparse-checkout parity: follow test helpers only,
+                # without opening scripts/ or any other source tree.
+                if not path.startswith("tests/") or not (root / path).is_file():
+                    continue
+                text = corpus[path] if path in corpus else (root / path).read_text(
+                    encoding="utf-8", errors="replace")
+                reads.update(reads_of(text))
+                imports.update(python_imports(text) & modules.keys())
+            helper[stem] = reads, imports
         return helper[stem]
 
-    return {test: reads_of(text).union(*(helper_reads(name) for name in python_imports(text) if name in modules))
-            for test, text in corpus.items()}
+    def through_helpers(text: str) -> set[str]:
+        reads = reads_of(text).copy()
+        pending = python_imports(text) & modules.keys()
+        seen: set[str] = set()
+        while pending:
+            stem = pending.pop()
+            if stem in seen:
+                continue
+            seen.add(stem)
+            found, imports = helper_info(stem)
+            reads.update(found)
+            pending.update(imports - seen)
+        return reads
+
+    return {test: through_helpers(text) for test, text in corpus.items()}
 
 
 def index_readers(reads: dict[str, set[str]]) -> dict[str, list[str]]:
