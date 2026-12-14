@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49280046675",
+  "recorded_at": "2026-12-14T12:07:31Z",
+  "reason": "cmux-tui 3e41bef2c9e6 changes the image's cmux-tui (pinned dea3cc2f4093)",
+  "dry_run": false,
+  "cmux_tui": "3e41bef2c9e67d3711d5fb348da8b041cccc32d8",
+  "fixes": [
+    {
+      "sha": "2062a87f76ce459c6a6eb9032695facc3f7f10f2",
+      "mergedAt": "2026-12-14T11:09:22Z",
+      "subject": "acpmux: a resting reply_to session resolves to itself by its own id (#82484)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T12:07:31Z",
+    "snapshot_id": "sh-16647b892ff44b138fbdb88df69c52ad",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49280046675): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "372ef1fdf64e6ee57ea604df402f652967ef9bba",
+    "image": "cloud-native-auto-3e41bef2-49280046675-1",
+    "revision": "ci-49280046675-1",
+    "at": "2026-12-14T12:07:31Z"
+  },
+  "rolled_back": false
+}
