@@ -123,6 +123,20 @@ import Testing
         try Self.expectEndsPartwayThroughALine([intro] + (1...24).map { "• project-\($0)" })
     }
 
+    @Test func aSingleTallParagraphEndsAtAVisualLineMidpointWithinTheLimit() throws {
+        let label = ChromeLabel(wrappingLabelWithString: "Project")
+        label.font = Typography.cardMessage
+        label.preferredMaxLayoutWidth = 120
+        let lineHeight = label.intrinsicContentSize.height
+        let limit = CmuxDialogMetrics.linesMaxHeight
+        #expect(CmuxDialogView.cutHeight([label], spacing: 8) == limit)
+        label.stringValue = String(repeating: "Project ", count: 500)
+        try #require(label.intrinsicContentSize.height > 2 * limit)
+        let cutoff = CmuxDialogView.cutHeight([label], spacing: 8)
+        #expect(cutoff <= limit && cutoff + lineHeight > limit)
+        #expect(cutoff.truncatingRemainder(dividingBy: lineHeight) == lineHeight / 2)
+    }
+
     private static func expectEndsPartwayThroughALine(_ lines: [String]) throws {
         let center = Self.center()
         let window = Self.window()
