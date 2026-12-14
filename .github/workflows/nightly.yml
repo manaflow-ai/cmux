@@ -7665,7 +7665,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts
-      - &next-deltas-tooling
+      - &nd-tooling
         name: Checkout publication tooling at the workflow commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -7676,12 +7676,12 @@ jobs:
       - name: Skip when the feed has this build's deltas
         id: deltas-needed
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"
-      - &next-deltas-xcode
+      - &nd-xcode
         name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
       # Why: 2026-12-13-nightly-next-deltas-l8242.md
-      - &next-deltas-sdk
+      - &nd-sdk
         name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
@@ -7698,7 +7698,7 @@ jobs:
           DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-feed.sh"
       - name: Download the build's DMG
-        if: steps.feed-dmg.outcome == 'failure'
+        if: steps.feed-dmg.outcome != 'success' && steps.delta-input.outputs.path
         uses: &a-download-v4 actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cmux-nightly-variant-arm64
@@ -7727,7 +7727,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
-      - &next-deltas-remove
+      - &nd-remove
         name: Remove this job's checkout, DMG and deltas
         if: always()
         run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
@@ -7748,11 +7748,11 @@ jobs:
       - *hold-the-whole-mac
       - *github-token-for-git
       - *next-deltas-build-ref
-      - *next-deltas-tooling
+      - *nd-tooling
       - name: Claim the whole Mac for signing
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
-      - *next-deltas-xcode
-      - *next-deltas-sdk
+      - *nd-xcode
+      - *nd-sdk
       - name: Download the prebuilt deltas
         uses: *a-download-v4
         with:
@@ -7785,7 +7785,7 @@ jobs:
         if: always()
         working-directory: .nightly-next-deltas
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
-      - *next-deltas-remove
+      - *nd-remove
   nightly-next-deltas-publish:
     needs: [decide, nightly-next-one, nightly-next-deltas]
     if: "!cancelled() && needs.nightly-next-deltas.outputs.signed == 'true'"
@@ -7799,7 +7799,7 @@ jobs:
     env: *next-deltas-env
     steps:
       - *github-token-for-git
-      - *next-deltas-tooling
+      - *nd-tooling
       - name: Download the signed deltas
         uses: *a-download
         with:
