@@ -136,7 +136,7 @@ permissions: {}
 concurrency:
   group: cmux-next-hot-verify-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr || github.sha }}${{ (github.event.action == 'closed' || inputs.kind == 'merge') && '-merge' || '' }}${{ inputs.look_result != '' && format('-result-{0}', inputs.head) || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+  cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 env:
   # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh). It
@@ -795,6 +795,13 @@ jobs:
           # beyond this script, and this job holds no secret).
           key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)"
           [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "::error::no cmux-tui tree key for ${HEAD_SHA:0:12}"; exit 1; }
+          # DARWIN_ONLY_VARIANT (RFD 0275): the look applies the darwin daemon only. A head whose full tree is published
+          # uses it; otherwise the look waits for the darwin-only tree that a branch dispatch of cmux-tui-artifacts.yml
+          # publishes under its own variant key, which skips the Linux legs (about 45 runner-min per merged PR).
+          if ! curl --fail --silent --max-time 15 -o /dev/null "https://files.cmux.com/cmux-tui/tree/$key/completion.json?hotverify=$GITHUB_RUN_ID-full"; then
+            key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 --variant darwin-only HEAD)"
+            [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "::error::no darwin-only cmux-tui tree key for ${HEAD_SHA:0:12}"; exit 1; }
+          fi
           echo "key=$key" >> "$GITHUB_OUTPUT"
           trailer="$(git log -1 --format='%(trailers:key=Cmux-Daemon-Tests,valueonly)' HEAD | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
           if curl --fail --silent --max-time 15 -o /dev/null "https://files.cmux.com/cmux-tui/tree/$key/completion.json?hotverify=$GITHUB_RUN_ID"; then
