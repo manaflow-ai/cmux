@@ -43,12 +43,12 @@ final class RemoteLayerPageService: InternalPageProvider {
 
     func tabImage(for key: String) -> TabImage? { panes.icon(for: key) }
 
-    /// `remoteLayer.open`, its helper admitted: the tab after the pane's selected tab (a store tab where its daemon holds them).
+    /// `remoteLayer.open`, its helper admitted: the tab after the pane's selected tab (a store tab where its daemon holds them); no pane named: the focused one, or beside its dock (``WorkspaceContentController/pageTabPane``).
     func open(_ params: [String: Any], source: RemoteLayerHelperSource?, services: AppServices) -> [String: Any] {
         let pane: PaneController? = if let key = params["pane"] as? String {
             services.windows.controllers.lazy.compactMap { $0.content?.paneController(key: key) }.first
         } else {
-            services.windows.active?.focusedPane ?? services.windows.controllers.first?.focusedPane
+            services.windows.active?.content?.pageTabPane ?? services.windows.controllers.first?.content?.pageTabPane
         }
         guard let pane else { return ["error": "no pane"] }
         let focus = (params["focus"] as? Bool) == true
