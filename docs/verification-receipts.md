@@ -227,6 +227,32 @@ Compare identical selections, source state, toolchain and job counts. Preserve
 failed and interrupted runs as separate cohorts. Timing fields are optional in
 historical receipts and carry no pass, cache or merge authority.
 
+### Compare repeated preflight measurements
+
+Save receipts outside the checkout, then compare two homogeneous cohorts:
+
+```sh
+python3 scripts/compare-preflight-receipts.py \
+  --baseline /tmp/preflight-before/*.json \
+  --candidate /tmp/preflight-after/*.json \
+  --across-revisions
+```
+
+The command reports median and range for each wall-time stage, total time,
+and first reported check/failure latency, with the difference and speedup.
+A metric without complete observations stays null. It refuses differences
+in recorded command selection, affected paths, environment, execution
+statuses and test counts, and rejects source drift or missing timing data.
+Repeated samples within each cohort must share their recorded source and
+recipe identity. Omit `--across-revisions` to require matching identities
+across cohorts as well.
+
+Use the revision opt-in only when you control the workload, machine,
+toolchain, cache state, load, and per-check timeout (the receipt does not
+record all of these). The comparison is descriptive evidence, with no
+statistical significance, verification or merge authority. Keep the sample
+counts and ranges alongside any reported improvement.
+
 ## Existing CI result import
 
 The original narrow docs-auth recipe adapter remains available for compatibility:

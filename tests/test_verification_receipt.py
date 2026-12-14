@@ -266,5 +266,96 @@ class AdapterTests(unittest.TestCase):
             self.assertIsNone(result["evidence"]["exit_code"])
 
 
+class PreflightComparisonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.script = REPO / "scripts/compare-preflight-receipts.py"
+        spec = importlib.util.spec_from_file_location("compare_preflight", cls.script)
+        cls.comparator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.comparator)
+
+    def sample(self, wall=12., commit="a", status="passed"):
+        before = {"commit": commit * 40, "tree": commit * 40, "clean": True,
+                  "tracked_diff_sha256": "b" * 64, "status_sha256": "c" * 64}
+        return {"schema_version": "cmux-verification/v1",
+                "recipe": {"id": "cmux-fast-static-checks/v1", "revision": "d" * 64,
+                           "argv": ["python3", "scripts/verify-local.py", "--only", "xcstrings"]},
+                "source": {"before": before, "after": dict(before)},
+                "environment": {"platform": "Linux", "architecture": "x86_64", "toolchain": None},
+                "outcome": {"status": status, "scope": "selected preflight checks"},
+                "assessment": {"qualifications": ["exact_snapshot_not_established"]},
+                "evidence": {"kind": "local_static_preflight", "executions": [
+                    {"id": "xcstrings", "phase": "static_analysis", "argv": ["python3", "scripts/lint-xcstrings.py"],
+                     "status": status, "executed": True, "tests": None, "script_sha256": "e" * 64}],
+                    "timings": {"stage_seconds": dict.fromkeys(self.comparator.STAGES, wall / 6),
+                                "total_seconds": wall, "first_check_report_seconds": wall / 2,
+                                "first_actionable_report_seconds": None if status == "passed" else wall / 2}}}
+
+    def test_repeated_samples_use_wall_medians_and_ranges(self):
+        result = self.comparator.compare([self.sample(18.), self.sample(12.), self.sample(6.)],
+                                         [self.sample(6.), self.sample(12.)])
+        total = result["metrics"]["total_seconds"]
+        self.assertEqual(total["baseline_median_seconds"], 12.)
+        self.assertEqual(total["candidate_median_seconds"], 9.)
+        self.assertEqual(total["delta_seconds"], -3.)
+        self.assertAlmostEqual(total["speedup"], 4 / 3)
+        self.assertEqual(total["baseline_range_seconds"], [6., 18.])
+        self.assertEqual(result["baseline_samples"], 3)
+        self.assertIsNone(result["metrics"]["first_actionable_report_seconds"])
+        self.assertEqual(result["comparison"], "matched_observations")
+
+    def test_revision_change_needs_opt_in_and_cohorts_stay_homogeneous(self):
+        a, b = self.sample(), self.sample(6., commit="f")
+        with self.assertRaisesRegex(ValueError, "across-revisions"):
+            self.comparator.compare([a], [b])
+        result = self.comparator.compare([a], [b], across_revisions=True)
+        self.assertEqual(result["comparison"], "caller_controlled_revision_change")
+        with self.assertRaisesRegex(ValueError, "within a cohort"):
+            self.comparator.compare([a, b], [b], across_revisions=True)
+
+    def test_changed_jobs_toolchain_checks_and_outcomes_are_rejected(self):
+        a = self.sample()
+        for change in (lambda b: b["recipe"]["argv"].extend(["--jobs", "2"]),
+                       lambda b: b["environment"].update(toolchain="Swift 6"),
+                       lambda b: b["evidence"]["executions"][0].update(tests={"executed": 4}),
+                       lambda b: b["outcome"].update(status="failed")):
+            b = copy.deepcopy(a)
+            change(b)
+            with self.assertRaisesRegex(ValueError, "differs between cohorts"):
+                self.comparator.compare([a], [b], across_revisions=True)
+
+    def test_drift_and_missing_or_invalid_timing_are_rejected(self):
+        a = self.sample()
+        for change, message in ((lambda b: b["source"]["after"].update(clean=False), "source observations"),
+                                (lambda b: b["evidence"].pop("timings"), "lacks local preflight timings"),
+                                (lambda b: b["evidence"]["timings"].update(total_seconds=float("nan")), "finite"),
+                                (lambda b: b["evidence"]["timings"]["stage_seconds"].update(checks=20), "partition"),
+                                (lambda b: b["evidence"]["timings"].update(first_check_report_seconds=99), "exceeds")):
+            b = copy.deepcopy(a)
+            change(b)
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.comparator.compare([a], [b])
+
+    def test_failure_feedback_and_zero_duration_have_distinct_values(self):
+        result = self.comparator.compare([self.sample(12., status="failed")], [self.sample(0., status="failed")])
+        self.assertEqual(result["outcome"], "failed")
+        first = result["metrics"]["first_actionable_report_seconds"]
+        self.assertEqual(first["candidate_median_seconds"], 0.)
+        self.assertIsNone(first["speedup"])
+
+    def test_cli_outputs_json_and_rejects_incompatible_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.json", Path(tmp) / "b.json"
+            a.write_text(json.dumps(self.sample()))
+            b.write_text(json.dumps(self.sample(6., commit="f")))
+            cmd = ["python3", str(self.script), "--baseline", str(a), "--candidate", str(b)]
+            failed = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            self.assertIn("across-revisions", failed.stderr)
+            passed = subprocess.run(cmd + ["--across-revisions"], capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertEqual(json.loads(passed.stdout)["metrics"]["total_seconds"]["speedup"], 2.)
+
+
 if __name__ == "__main__":
     unittest.main()
