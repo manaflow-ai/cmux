@@ -231,6 +231,27 @@ class RoutingSimTest(unittest.TestCase):
         self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
                            "a fixed runner, not a JIT one, still queues")
 
+    def test_cmux78472_lane_host_lhr_jit_label_is_elastic(self):
+        # LHR_JIT_ELASTIC: cmux#78472's land-judge replay (2026-12-14 00:12Z) read cmux-lane-host-linux, served by
+        # lane-host-runners' per-job JIT runners (HOST-lhr-<8 hex>), as a fixed pool: p95 wait 12449 s, 222 jobs
+        # backlog, while the live queue held 1 job with p90 wait 2 s
+        def runner(name, status, busy=False):
+            return {"name": name, "status": status, "busy": busy, "labels": [{"name": "cmux-lane-host-linux"}]}
+        path = self.dir / "lhr.json"
+        path.write_text(json.dumps({"runners": [
+            runner("datapacket-1-lhr-54967527", "online", busy=True),
+            runner("hetzner-1-lhr-0670352e", "online"),
+            runner("hetzner-1-lhr-85712932", "offline"),
+            {"name": "cmux-mini-glaeda-2", "status": "online", "busy": False, "labels": [{"name": "mac-nightly"}]}]}))
+        runners = routing_sim.load_census(str(path))
+        jobs = [routing_sim.Job("ci-guards.yml", f"guard-status{i}", ("cmux-lane-host-linux",), 1.0) for i in range(5)]
+        jobs += [routing_sim.Job("n.yml", f"nightly{i}", ("mac-nightly",), 1.0) for i in range(5)]
+        out = routing_sim.replay(jobs, runners, {}, 40.0, 4.0)
+        self.assertEqual(out["cmux-lane-host-linux"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S)
+        self.assertEqual(out["cmux-lane-host-linux"]["backlog_end"], 0)
+        self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
+                           "a fixed runner, not a JIT one, still queues")
+
     def test_replay_is_fast(self):
         import time
         base = tree(self.dir / "base", BROAD, callers=80)
