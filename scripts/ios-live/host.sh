@@ -699,17 +699,63 @@ ensure_xcodegen() {
   [[ -x "$xcodegen" ]] || die "no xcodegen binary at $xcodegen"
 }
 
-# checkout BASE [PATCH]: src at BASE (fetched when absent) plus PATCH; prints the full base sha.
+# index_lock_clear: $src/.git/index.lock that a git which died left behind is removed, and said; nothing outside $src.
+# A lock with a live git working in $src (its cwd there, or $src in its arguments), or one younger than
+# IOS_LIVE_INDEX_LOCK_STALE_S (300 s), is never removed: the caller stops with the reason instead.
+index_lock_clear() {
+  local lock="$src/.git/index.lock" stale="${IOS_LIVE_INDEX_LOCK_STALE_S:-300}" seen
+  [[ -e "$lock" || -L "$lock" ]] || return 0
+  seen="$(python3 -I -c 'import os, subprocess, sys, time
+lock, raw = sys.argv[1], sys.argv[2]
+src = os.path.realpath(raw)
+def cwd(pid):
+    try: return os.path.realpath(os.readlink("/proc/%s/cwd" % pid))
+    except OSError: pass
+    try: out = subprocess.run(["lsof", "-a", "-d", "cwd", "-p", pid, "-Fn"], capture_output=True, text=True, timeout=20).stdout
+    except Exception: return ""
+    return next((os.path.realpath(l[1:]) for l in out.splitlines() if l.startswith("n")), "")
+busy = []
+for line in subprocess.run(["ps", "-A", "-o", "pid=", "-o", "command="], capture_output=True, text=True, check=True).stdout.splitlines():
+    pid, _, cmd = line.strip().partition(" ")
+    name = os.path.basename(cmd.split(" ", 1)[0]) if cmd.strip() else ""
+    if name != "git" and not name.startswith("git-"): continue
+    c = cwd(pid)
+    if raw in cmd or src in cmd or c == src or c.startswith(src + "/"): busy.append(pid)
+print("busy " + ",".join(busy) if busy else "age %d" % max(0, time.time() - os.lstat(lock).st_mtime))' "$lock" "$src")" \
+    || die "$lock exists and its git processes could not be listed; nothing was checked out"
+  case "$seen" in
+    busy\ *) die "a git process (pid ${seen#busy }) is working in $src and holds $lock; nothing was checked out, try again when it ends" ;;
+    age\ *) (( ${seen#age } >= stale )) \
+      || die "$lock is ${seen#age } s old with no git process in $src; one under $stale s is left alone, nothing was checked out: try again then" ;;
+    *) die "$lock exists and its age could not be read; nothing was checked out" ;;
+  esac
+  rm -f "$lock" || die "could not remove the stale $lock"
+  echo "ios-live: removed the stale $lock (${seen#age } s old, no git process in $src)" >&2
+}
+# src_at SHA: $src's HEAD is SHA, or the caller stops. What a receipt (state.json base) names is read from the tree.
+src_at() {
+  local have
+  have="$(git -C "$src" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
+  [[ -n "$have" && "$have" == "$1" ]] || die "$src is at ${have:-no commit}, not ${1:-the commit asked for}; nothing built from it is recorded"
+}
+
+# checkout BASE [PATCH]: src at BASE (fetched when absent) plus PATCH; prints the full sha of src's HEAD.
+# Callers read it in a command substitution, where bash drops `set -e`: a git step that failed went on to the next
+# line. aws-m4pro-8 pair 1 (2026-12-14): `git checkout` stopped on an index.lock a dead git had left, this still
+# printed the sha asked for, and pair-up built the commit that was there and recorded the other. So every step that
+# moves the tree stops here by name, and the sha printed is HEAD's.
 checkout() {
   local ref="$1" patch="${2:-}" sha
   if [[ ! -d "$src/.git" ]]; then
     # Borrowed only when full: a blobless mirror has no blobs to lend, and the clone could not fetch them.
     if [[ -d "$mirror" && -z "$(git -C "$mirror" config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$' 2>/dev/null)" ]]; then
-      git clone -q --shared --no-checkout "$mirror" "$src"  # objects/info/alternates: no copy, no GitHub
+      git clone -q --shared --no-checkout "$mirror" "$src" \
+        || die "git clone of $mirror into $src failed"  # objects/info/alternates: no copy, no GitHub
     else
-      git clone -q --filter=blob:none --no-checkout "$repo_url" "$src"
+      git clone -q --filter=blob:none --no-checkout "$repo_url" "$src" || die "git clone of $repo_url into $src failed"
     fi
   fi
+  index_lock_clear
   # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
   # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
   if [[ "$ref" == "origin/$branch" ]]; then
@@ -734,14 +780,15 @@ checkout() {
       || git -C "$src" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
     sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
   fi
-  git -C "$src" checkout -q --detach -f "$sha"
+  git -C "$src" checkout -q --detach -f "$sha" || die "git checkout of ${sha:0:12} in $src failed; nothing was built"
   # Build products inside the tree survive: the FFI and the generated project.
   git -C "$src" clean -qfd -e cmux-next-ios/CmuxMobileKit/Frameworks -e cmux-next-ios/CmuxMobileApp.xcodeproj \
-    -e cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI
+    -e cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI || die "git clean in $src failed; nothing was built"
+  src_at "$sha"
   if [[ -n "$patch" && -s "$patch" ]]; then
     git -C "$src" apply --whitespace=nowarn "$patch" || die "your patch does not apply on $sha"
   fi
-  echo "$sha"
+  git -C "$src" rev-parse -q --verify HEAD || die "$src has no HEAD after its checkout"
 }
 
 # --- the FFI cache and build slots (both at the top of this file) ------------------------------------------------------
@@ -2820,6 +2867,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     base="$(checkout "$ref" "$patch")"; pick_xcode; ensure_xcodegen; keep_pair_runtimes || true
     build_ffi; gen_project; build_app; ensure_device; t1=$(now_ms)
     (ensure_axe_set) || echo "ios-live: the device-set AXe is missing; pair tap/tree/type build it at first use" >&2
+    src_at "$base"  # the receipt names the commit src is at, as built
     state_set base="$base" patch="${patch:+$(shasum -a 256 "$patch" | cut -c1-12)}" owner="$owner" udid="$udid" \
       bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
     # A warm mac-dd from another tip can fail on its own stale modules ("cannot find 'AccountsModel' in scope" on

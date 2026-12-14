@@ -145,6 +145,11 @@ path = "tests/test_ios_live_build_slots.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_live_checkout_stops.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_live_checkout_stops.py"
+
+[[test]]
 path = "tests/test_ios_live_lease_log.py"
 lane = "linux-guard"
 
