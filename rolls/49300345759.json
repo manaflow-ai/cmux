@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49300345759",
+  "recorded_at": "2026-12-14T13:56:20Z",
+  "reason": "cmux-tui 6a4020d09a29 changes the image's cmux-tui (pinned 680ab4158c7c)",
+  "dry_run": false,
+  "cmux_tui": "6a4020d09a294e39f8eb0b9fb609393562f16bfb",
+  "fixes": [
+    {
+      "sha": "51eea0067c563b80e3d056c2a57ec1e1a599c84e",
+      "mergedAt": "2026-12-14T13:10:26Z",
+      "subject": "acpmux: preflight Claude transcript rollover before detaching the harness (#80698)"
+    },
+    {
+      "sha": "659e93d177d49b738b93802abcf3f5531436433c",
+      "mergedAt": "2026-12-14T13:07:21Z",
+      "subject": "acpmux: the fork working-set e2e writes its files readable, as a project keeps them (#83167)"
+    },
+    {
+      "sha": "bde6f7798343eca986db01859959cca87fb06d36",
+      "mergedAt": "2026-12-14T05:06:02-08:00",
+      "subject": "cloud: declare owner.timed_out (retryable) on cloud machine ops (#69014)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T13:56:20Z",
+    "snapshot_id": "sh-4fefc1e07890480abf3596d3f7b42628",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49300345759): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e81c652f19192a8dd4decce5fc768ed07de6a8ae",
+    "image": "cloud-native-auto-6a4020d0-49300345759-1",
+    "revision": "ci-49300345759-1",
+    "at": "2026-12-14T13:56:20Z"
+  },
+  "rolled_back": false
+}
