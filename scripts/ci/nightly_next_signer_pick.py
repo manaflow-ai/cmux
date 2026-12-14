@@ -217,6 +217,35 @@ RECENT_RELEASE_MAX_AGE_SECONDS = 2 * 60 * 60
 # reads which signer runners are online and busy from the census, and the nightly-next-one builds holding or
 # waiting for each host from the live jobs listing; an older census can pin a runner that went offline since.
 CENSUS_MAX_AGE_SECONDS = 50 * 60
+# LIVE_RUNNERS_FOR_A_PIN (run 49306324606, 2026-12-14): the census is the one vars held when the run STARTED, so the
+# pick (~18 min later) read a census from before one signer Mac's runners went offline (its login session ended),
+# pinned nightly-next-one to a runner of that Mac, and the build sat queued with nothing to re-pick it while the other
+# signer published newer nightlies. A pin names one runner, so it is made only on runner state at most
+# LIVE_REQUIRED_AFTER_SECONDS old: an older census is replaced by a live read of the runners (LIVE_RUNNERS_TOKEN, the
+# routing App with Self-hosted runners: read), and when that read is not possible the pick is the label alone, which
+# any online signer takes.
+LIVE_REQUIRED_AFTER_SECONDS = pool.RUNNER_STATE_MAX_AGE_SECONDS
+
+
+def census_age_seconds(document: Mapping[str, Any], now: dt.datetime | None) -> float:
+    generated = pool.parse_time(str(document.get("generated_at") or ""))
+    if generated is None or generated.tzinfo is None:
+        return float("inf")
+    return ((now or dt.datetime.now(dt.timezone.utc)) - generated).total_seconds()
+
+
+def live_runners(repo: str, token: str) -> list[Mapping[str, Any]]:
+    """The runners as the runner API lists them now (the census's sources, no census): raises when unreadable."""
+    if not token:
+        raise LookupError("no LIVE_RUNNERS_TOKEN to read which signer runners are online now")
+    return list(pool.GitHub(token, repo).runners(use_state=False))
+
+
+def with_live(runners: Sequence[Mapping[str, Any]], live: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The live listing, plus the census's tallied rows (id 0: groups the census sums, never a signer runner)."""
+    if not any(SIGNER_LABEL in labels_of(r) for r in live):
+        raise LookupError("the live runner listing has no signer runner")
+    return [*live, *(r for r in runners if r.get("id") == 0)]
 
 
 def loop_run(run: Mapping[str, Any], finished: bool = False) -> bool:
@@ -812,6 +841,14 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         if document is None:
             raise LookupError("vars.CI_RUNNER_STATE is missing, stale or not a complete census")
         runners = pool.census_runners(document)
+        age = census_age_seconds(document, now)
+        if age > LIVE_REQUIRED_AFTER_SECONDS:  # LIVE_RUNNERS_FOR_A_PIN
+            try:
+                runners = with_live(runners, live_runners(repo, env.get("LIVE_RUNNERS_TOKEN", "")))
+            except Exception as error:  # noqa: BLE001 - no pin on a census this old: the label alone, below
+                raise LookupError(f"census {int(age // 60)} min old and no live runner read "
+                                  f"({type(error).__name__}: {str(error)[:120]})") from error
+            print(f"nightly-next signer pick: census {int(age // 60)} min old; runner state read live")
         if carriers is not None:  # the labels a registered, not-offline census runner carries (guest_pin_for)
             for runner in runners:
                 if str(runner.get("status") or "online") != "offline":

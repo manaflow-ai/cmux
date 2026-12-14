@@ -88,6 +88,32 @@ class TimelineTests(unittest.TestCase):
             with self.subTest(remark=remark):
                 self.assertEqual(timeline.cache_outcome(task("Compiling a.swift", 1.0, messages=[remark])), outcome)
 
+    def test_swift_target_cache_rollup_distinguishes_missing_remarks_from_misses(self):
+        log = {**LOG, "subsections": [
+            target("Mixed", task("Compiling a.swift", 1, messages=["Cache hit"]),
+                   task("Compiling b.swift", 4, messages=["Cache miss"]),
+                   task("Compiling c.swift", 2), task("Link Mixed", 99)),
+            target("Unknown", task("Compiling d.swift", 10)),
+            target("Hit", task("Compiling e.swift", 1, messages=["Cache hit"])),
+            target("Mixed", task("Compiling f.swift", 2, messages=["Cache miss"])),
+        ]}
+        summary = timeline.summarize(log)
+        rows = summary["swift_targets"]
+        self.assertEqual([row["target"] for row in rows], ["Mixed", "Unknown", "Hit"])
+        self.assertEqual(rows[0], {"target": "Mixed", "hit_tasks": 1, "hit_seconds": 1,
+                                   "miss_tasks": 2, "miss_seconds": 6,
+                                   "unknown_tasks": 1, "unknown_seconds": 2,
+                                   "observed_hit_rate": 1 / 3, "observation_coverage": 3 / 4})
+        self.assertIsNone(rows[1]["observed_hit_rate"])
+        self.assertEqual(rows[1]["observation_coverage"], 0)
+        self.assertEqual(rows[2]["observed_hit_rate"], 1)
+        self.assertEqual(rows[2]["observation_coverage"], 1)
+        out = io.StringIO()
+        timeline.report(summary, out)
+        self.assertIn("observed hit rate=33.3% coverage=75.0%", out.getvalue())
+        self.assertIn("observed hit rate=unknown coverage=0.0%", out.getvalue())
+        self.assertEqual(timeline.summarize({"subsections": [task("Link app", 1)]})["swift_targets"], [])
+
     def test_the_slowest_tasks_lead_with_their_target(self):
         slowest = timeline.summarize(LOG, top=3)["slowest"]
         self.assertEqual([(task["seconds"], task["target"]) for task in slowest],

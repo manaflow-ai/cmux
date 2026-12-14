@@ -747,11 +747,13 @@ class EvaluateTests(unittest.TestCase):
     def test_a_census_as_old_as_the_run_reads_it_still_picks(self):
         """vars are read when the run starts and the pick runs after resolve (~13 min); runs 44990363506,
         44992267457 and 44993740115 (2026-11-22) read censuses 30, 36 and 23 min old, fell back every time and
-        queued in one group: the second Mac never built. Busy comes from the live jobs listing, not the census."""
+        queued in one group: the second Mac never built. Busy comes from the live jobs listing, not the census.
+        Which runners are online comes from a live runner read (LIVE_RUNNERS_FOR_A_PIN)."""
         building = {1: [one("in_progress", f"{SIGNER_A}-{POOL}")]}
         for minutes in (23, 36, 45):
-            with self.subTest(minutes=minutes):
-                environment = env() | {"CI_RUNNER_STATE": census(fleet(), NOW - dt.timedelta(minutes=minutes))}
+            with self.subTest(minutes=minutes), mock.patch.object(pick_mod.pool.GitHub, "runners", return_value=fleet()):
+                environment = env() | {"CI_RUNNER_STATE": census(fleet(), NOW - dt.timedelta(minutes=minutes)),
+                                       "LIVE_RUNNERS_TOKEN": "live"}
                 host, pin, why = pick_mod.evaluate(environment, Api([loop_run(1)], building), now=NOW)
                 self.assertEqual(host, SIGNER_B, why)
 
@@ -1117,6 +1119,46 @@ class LowDiskHostTests(unittest.TestCase):
         stale = self.load(minutes_ago=31, **{first: {"free_gb": 11.8}})
         (host, _, why), _ = pick_mod.evaluate_all(env(NIGHTLY_NEXT_SIGNER_LOAD=stale), get=Api([], {}), now=NOW)
         self.assertEqual(host, first, why)
+
+
+class LiveRunnersForAPinTests(unittest.TestCase):
+    """LIVE_RUNNERS_FOR_A_PIN (run 49306324606, 2026-12-14): the census vars held at run start said a signer Mac's
+    runner was online and idle; it had gone offline since, the pick pinned nightly-next-one to it, and the build sat
+    queued with nothing to re-pick it. A pin is made only on runner state that is fresh."""
+
+    STALE = NOW - dt.timedelta(minutes=18)
+
+    def stale_env(self, token: str) -> dict:
+        return {**env(), "CI_RUNNER_STATE": census(fleet(), generated=self.STALE), "LIVE_RUNNERS_TOKEN": token}
+
+    def test_a_stale_census_never_pins_a_runner_that_went_offline(self):
+        online_now = [r for r in fleet() if not r["name"].startswith(SIGNER_A)]
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", return_value=online_now):
+            (host, pin, why), _ = pick_mod.evaluate_all(self.stale_env("live"), get=Api([], {}), now=NOW)
+        self.assertNotEqual(host, SIGNER_A, why)
+        self.assertNotIn(f"{RUNNER_PREFIX}{SIGNER_A}", pin, why)
+
+    def test_a_stale_census_without_a_live_read_is_the_label_alone(self):
+        for answer in ({"side_effect": RuntimeError("HTTP 403")}, {"return_value": []}):
+            for token in ("live", ""):
+                with self.subTest(answer=answer, token=token), \
+                        mock.patch.object(pick_mod.pool.GitHub, "runners", **answer):
+                    (host, pin, why), hedge = pick_mod.evaluate_all(self.stale_env(token), get=Api([], {}), now=NOW)
+                    self.assertEqual(pin, LABEL_ONLY, why)
+                    self.assertEqual(hedge[1], "", "no hedge on a census this old")
+
+    def test_a_fresh_census_needs_no_live_read(self):
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", side_effect=AssertionError("no live read")):
+            (host, pin, why), _ = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)
+        self.assertEqual(host, SIGNER_A, why)
+        self.assertNotEqual(pin, LABEL_ONLY)
+
+    def test_the_workflow_gives_the_pick_a_live_runner_token(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("LIVE_RUNNERS_TOKEN: ${{ steps.pick-live-runners-token.outputs." + "token }}", text)
+        step = text[text.index("id: pick-live-runners-token"):text.index("LIVE_RUNNERS_TOKEN:")]
+        self.assertIn("permission-organization-self-hosted-runners: read", step)
+
 
 if __name__ == "__main__":
     unittest.main()

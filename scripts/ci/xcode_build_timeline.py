@@ -10,6 +10,8 @@ task with its own start and duration. This prints, for the job log:
   compiles and unknown, emit-module, link, script phases, Swift library copy,
   signing, assets and plists, package resolution and planning, C compiles, other),
   as task count, summed seconds and the longest one;
+- Swift compile counts and summed task seconds by target label and cache outcome,
+  with observed hit rate and observation coverage kept separate;
 - the build's wall span (first task start to last task end);
 - the 15 slowest single tasks with their kind and target.
 
@@ -97,6 +99,30 @@ def tasks(section: Mapping[str, Any], target: str = "", depth: int = 0) -> Itera
         yield from tasks(child, target, depth + 1)
 
 
+def swift_target_cache_summary(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rank target labels by measured Swift cache-miss task time, not wall time."""
+    targets: dict[str, dict[str, Any]] = {}
+    for task in found:
+        if task["kind"] != "swift-compile":
+            continue
+        target = task["target"]
+        row = targets.setdefault(target, {"target": target, **{
+            f"{outcome}_{field}": 0 for outcome in ("hit", "miss", "unknown")
+            for field in ("tasks", "seconds")}})
+        outcome = task["cache"]
+        row[f"{outcome}_tasks"] += 1
+        row[f"{outcome}_seconds"] += task["seconds"]
+    for row in targets.values():
+        observed = row["hit_tasks"] + row["miss_tasks"]
+        total = observed + row["unknown_tasks"]
+        row["observed_hit_rate"] = row["hit_tasks"] / observed if observed else None
+        row["observation_coverage"] = observed / total
+        for outcome in ("hit", "miss", "unknown"):
+            key = f"{outcome}_seconds"
+            row[key] = round(row[key], 3)
+    return sorted(targets.values(), key=lambda row: (-row["miss_seconds"], -row["unknown_seconds"], row["target"]))
+
+
 def summarize(log: Mapping[str, Any], top: int = TOP) -> dict[str, Any]:
     found = list(tasks(log))
     kinds: dict[str, dict[str, Any]] = {}
@@ -113,6 +139,7 @@ def summarize(log: Mapping[str, Any], top: int = TOP) -> dict[str, Any]:
     wall = round(max(end for _, end in spans) - min(start for start, _ in spans), 3) if spans else None
     return {"build_seconds": round(float(log.get("duration") or 0.0), 3), "task_wall_seconds": wall,
             "tasks": len(found), "kinds": dict(sorted(kinds.items(), key=lambda item: -item[1]["seconds"])),
+            "swift_targets": swift_target_cache_summary(found),
             "slowest": sorted(found, key=lambda task: -task["seconds"])[:top]}
 
 
@@ -122,6 +149,16 @@ def report(summary: Mapping[str, Any], stream=sys.stdout) -> None:
     print(f"  {'kind':<30} {'tasks':>6} {'summed s':>10} {'longest s':>10}", file=stream)
     for name, row in summary["kinds"].items():
         print(f"  {name:<30} {row['tasks']:>6} {row['seconds']:>10.1f} {row['longest']:>10.1f}", file=stream)
+    targets = summary.get("swift_targets", [])
+    if targets:
+        print(f"Swift targets by cache-miss task seconds (top {min(TOP, len(targets))} of {len(targets)} target labels):", file=stream)
+        for row in targets[:TOP]:
+            hit_rate = row["observed_hit_rate"]
+            rate = "unknown" if hit_rate is None else f"{hit_rate:.1%}"
+            print(f"  {row['target'] or '-'}: hit={row['hit_tasks']} miss={row['miss_tasks']} "
+                  f"unknown={row['unknown_tasks']}; miss task-s={row['miss_seconds']:.1f} "
+                  f"unknown task-s={row['unknown_seconds']:.1f}; "
+                  f"observed hit rate={rate} coverage={row['observation_coverage']:.1%}", file=stream)
     print(f"Slowest {len(summary['slowest'])} tasks:", file=stream)
     for task in summary["slowest"]:
         cache = f" [{task['cache']}]" if task["cache"] else ""
