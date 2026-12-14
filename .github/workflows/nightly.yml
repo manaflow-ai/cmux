@@ -5297,7 +5297,7 @@ jobs:
           path: ${{ runner.temp }}/dsyms
 
       - name: Upload the build's dSYMs to Sentry
-        env: &sentry-env
+        env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: manaflow
           SENTRY_PROJECT: cmuxterm-macos
@@ -6322,7 +6322,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
       # The standalone runner supplies its own client at bundle time. Only the companion is needed here.
       - name: Fetch the resolved cmux-tui tree companions
-        if: &fetch-tree-companions (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         timeout-minutes: 5
         env:
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
@@ -6392,16 +6392,14 @@ jobs:
           TOOLCHAIN_KEY: ${{ steps.mobile-host-key.outputs.toolchain }}
         run: bash scripts/ci/nightly-steps/app-build-mobile-host.sh
 
-      - &one-restore-bun-webview
-        name: Restore pinned Bun 1.4.4 for the one-job webview check
+      - name: Restore pinned Bun 1.4.4 for the one-job webview check
         if: &one-webview-bun-if (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && !env.LEFT_SLOT
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-      - &one-x26-webview
-        name: Set up Bun (cmux-next web bundles)
+      - name: Set up Bun (cmux-next web bundles)
         if: *one-webview-bun-if
         uses: *a-setup-bun
         with:
@@ -6580,8 +6578,7 @@ jobs:
           CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
           CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
-      - &x47
-        name: Report the embedded Chromium engine
+      - name: Report the embedded Chromium engine
         if: *same-if-3
         run: bash scripts/ci/nightly-steps/app-report-chromium-engine.sh
 
@@ -6926,8 +6923,7 @@ jobs:
       - *x54
       - *x6
       - *x7
-      - &x48
-        name: Keep the nightly-next dSYMs for publication
+      - name: Keep the nightly-next dSYMs for publication
         if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.build_only != 'true') && !env.LEFT_SLOT
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -6939,8 +6935,7 @@ jobs:
           retention-days: 7  # retention-class: publish
           compression-level: 6
           overwrite: true
-      - &x49
-        name: Keep the cmux-tui client dSYMs for Sentry
+      - name: Keep the cmux-tui client dSYMs for Sentry
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.build_only != 'true' && env.NIGHTLY_FAST_BUILD == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -6954,12 +6949,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
-      - &x41
-        name: Bound the kept Rust target directories (warm nightly-next builder)
+      - name: Bound the kept Rust target directories (warm nightly-next builder)
         if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly'
         run: bash scripts/ci/nightly-steps/app-bound-rust-targets.sh
-      - &x50
-        name: Stop the helper builds still running
+      - name: Stop the helper builds still running
         if: always() && inputs.nightly_next_unsigned_run == ''
         run: python3 scripts/ci/background_build.py stop --state "$RUNNER_TEMP/nightly-helper-builds"
       # Why: 2026-12-13-nightly-next-one-l7665.md
@@ -7173,9 +7166,9 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && (needs.decide.outputs.cold_cache != 'true')) && !env.LEFT_SLOT
         uses: ./.github/actions/cache-restore
         with:
-          backend: &same-backend-11 ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
+          backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
           path: build-universal/CompilationCache.noindex
-          key: &same-key-25 xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          key: xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           restore-keys: |
             xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-
       - *one-compile-deps
@@ -7246,21 +7239,18 @@ jobs:
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
       - *one-release-build
-      - &x34
-        name: Bundle the OptChat Chief and the iPhone host
+      - name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
-      - &x35
-        name: Read whether the OptChat Chief was rebuilt
+      - name: Read whether the OptChat Chief was rebuilt
         id: chief-cache-result
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-cache-result.sh
-      - &mobile-host-save
-        name: Cache the iPhone host for unchanged inputs
+      - name: Cache the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
-        uses: &a-cache-save actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         with: *mobile-host-cache-inputs
 
       # Why: x37.md
@@ -7344,7 +7334,7 @@ jobs:
           NIGHTLY_PRODUCT_IMPORT_VARIANT: *import-variant
           NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
-          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: &prod-pw-readers ${{ needs.decide.outputs.password_readers_out }}
+          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
         run: if [ -f scripts/ci/nightly-arm64-product.sh ]; then bash scripts/ci/nightly-arm64-product.sh record >> "$GITHUB_OUTPUT"; fi
       - name: Upload arm64 product record for RC reuse
         if: steps.arm64-product-record.outputs.manifest != '' && !env.LEFT_SLOT
@@ -7460,8 +7450,7 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
-      - &x8
-        name: Checkout build ref
+      - name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || needs.decide.outputs.track == 'nightly')
         uses: *a-checkout
         with: *build-ref-recursive
