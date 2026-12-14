@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49386369549",
+  "recorded_at": "2026-12-14T20:50:24Z",
+  "reason": "cmux-tui adc14b57bc7d changes the image's cmux-tui (pinned aca1e5216a93)",
+  "dry_run": false,
+  "cmux_tui": "adc14b57bc7d30b81278e6a18cd60746e6a870a2",
+  "fixes": [
+    {
+      "sha": "adc14b57bc7d30b81278e6a18cd60746e6a870a2",
+      "mergedAt": "2026-12-14T20:06:27Z",
+      "subject": "acpmux: a gateway's 5xx is an outage, waited out, never used up (#83648)"
+    },
+    {
+      "sha": "36535cd6dae48a25f1086f74df2033df7625c87e",
+      "mergedAt": "2026-12-14T19:55:18Z",
+      "subject": "test(computer-use): preserve activity metadata privacy and session cleanup (#83340)"
+    },
+    {
+      "sha": "3ef7b61f478770d7a5ac481bcdf4cb6185dc1685",
+      "mergedAt": "2026-12-14T19:50:18Z",
+      "subject": "acpmux fork: helpers stay with the parent, the fork gets its own name (#75649)"
+    },
+    {
+      "sha": "3f05b2376d695b2feff04889138adc4f14ccc735",
+      "mergedAt": "2026-12-14T19:48:03Z",
+      "subject": "fix(acpmux): retain pending predecessor after a refused send (#83614)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T20:50:24Z",
+    "snapshot_id": "sh-4c4f9befdaee4057a7b71a65f32af38f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49386369549): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "87a97ff851fec2d9a490304ea4a5632897f89811",
+    "image": "cloud-native-auto-adc14b57-49386369549-1",
+    "revision": "ci-49386369549-1",
+    "at": "2026-12-14T20:50:24Z"
+  },
+  "rolled_back": false
+}
