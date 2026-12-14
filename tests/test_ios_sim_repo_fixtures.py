@@ -91,7 +91,7 @@ class RepoFixturesTests(unittest.TestCase):
             with self.subTest(job=step):
                 job = workflow.split(f"\n  {step}:", 1)[1]
                 body = re.split(r"^  [\w-]+:", job, maxsplit=1, flags=re.MULTILINE)[0]
-                self.assertIn('scripts/ci/ios_sim_repo_fixtures.sh "$out"', body)
+                self.assertIn('scripts/ci/ios-sim-pool.sh pack-fixtures "$out"', body)
 
 
 if __name__ == "__main__":
