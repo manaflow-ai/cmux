@@ -152,6 +152,8 @@ fn request(
         body,
         // Only a `token` ask names permissions; `acpmux gh` never sends one.
         permissions: None,
+        private: None,
+        leak_words: None,
         // The daemon sets it when it sends the action on.
         deadline_ms: None,
     })
