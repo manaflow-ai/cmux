@@ -387,8 +387,8 @@ class NewestIndependentVerdictWins(unittest.TestCase):
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 status = receipt.main(["manaflow-ai/cmux", "36322", self.B, "--pr-file", handle.name])
-        self.assertEqual(status, 1)
-        self.assertIn("a carried SHIP never counts", err.getvalue())
+        self.assertEqual(status, receipt.NO_RECEIPT)  # no receipt, and no review saying wait: noted
+        self.assertIn("a carried SHIP is not a review of this head, so it never counts", err.getvalue())
 
     def test_a_ship_whose_text_says_carries_is_a_review(self):
         """cmux#27632 (2026-10-29): "Review (independent review subagent): SHIP at <head>. ... the warning carries the
@@ -501,13 +501,12 @@ class Command(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertTrue(out.startswith("receipt="), out)
 
-    def test_no_receipt_refuses_with_the_comment_to_post(self):
+    def test_no_receipt_is_noted_never_refused(self):
+        # Leo, 2026-12-13: "stop ... needing reviews". No receipt and no review saying wait: exit 4, a note.
         status, _, err = self.run_main(pr())
-        self.assertEqual(status, 1)
-        self.assertIn(f"Review (subagent, correctness first): SHIP at {HEAD}", err)
-        # A base merge makes a new head, which needs its own receipt.
-        self.assertIn("merge-main.sh", err)
-        self.assertIn("update-branch", err)
+        self.assertEqual(status, receipt.NO_RECEIPT)
+        self.assertIn("no SHIP review receipt", err)
+        self.assertIn("branch protection is the gate", err)
 
     def test_a_newest_review_that_says_wait_refuses(self):
         status, _, err = self.run_main(pr([comment(SHIP), comment("Hold: waiting on #1", at="2026-10-21T06:00:00Z")]))
@@ -534,23 +533,24 @@ class Command(unittest.TestCase):
                       "labels(first:100){nodes{name}}"):
             self.assertIn(field, query)
 
-    def test_a_rate_limited_read_exits_3(self):
+    def test_a_rate_limited_read_is_no_receipt(self):
         def run(args):
             return 1, "", "gh: API rate limit exceeded for user ID 1. (HTTP 403)"
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             status = receipt.main(["manaflow-ai/cmux", "42", HEAD], run=run)
-        self.assertEqual(status, 3, err.getvalue())
+        self.assertEqual(status, receipt.NO_RECEIPT, err.getvalue())
 
-    def test_an_unreadable_pull_request_refuses(self):
-        def run(args):
-            return 1, "", "HTTP 502"
-
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            status = receipt.main(["manaflow-ai/cmux", "42", HEAD], run=run)
-        self.assertEqual(status, 1, err.getvalue())
+    def test_an_unreadable_or_slow_read_is_no_receipt_not_a_refusal(self):
+        # 2026-12-13, a PR CLEAN on GitHub: "cannot read the reviews of #N (reading the reviews
+        # took over 60s)" refused it, and "--override cannot waive the review receipt".
+        for answer in ((1, "", "HTTP 502"), (1, "", "reading the reviews took over 60s")):
+            with self.subTest(answer=answer):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    status = receipt.main(["manaflow-ai/cmux", "42", HEAD], run=lambda args, a=answer: a)
+                self.assertEqual(status, receipt.NO_RECEIPT, err.getvalue())
 
 
 BOT = {"__typename": "Bot", "login": "review-app"}
@@ -609,9 +609,10 @@ class BotTrustFromTheTrustModule(unittest.TestCase):
         self.assertEqual(status, 0, err)
         self.assertIn("review-app", out)
 
-    def test_the_same_ship_refuses_in_a_repo_the_module_does_not_trust_bots_in(self):
+    def test_the_same_ship_is_no_receipt_in_a_repo_the_module_does_not_trust_bots_in(self):
+        # Never a receipt (exit 0); with no review saying wait it is a note (NO_RECEIPT), not a refusal.
         status, _, err = self.run_main("manaflow-ai/cmux", pr([self.bot_ship()]))
-        self.assertEqual(status, 1)
+        self.assertEqual(status, receipt.NO_RECEIPT)
         self.assertIn("no SHIP review receipt", err)
 
     def test_every_other_check_still_applies_to_a_trusted_bot(self):
@@ -628,12 +629,15 @@ class BotTrustFromTheTrustModule(unittest.TestCase):
         }
         for name, payload in cases.items():
             with self.subTest(name=name):
-                self.assertEqual(self.run_main("owner/ours", payload)[0], 1)
+                # None is a receipt; only the newer BLOCK says wait, so only it refuses.
+                want = 1 if name == "a newer bot BLOCK" else receipt.NO_RECEIPT
+                self.assertEqual(self.run_main("owner/ours", payload)[0], want)
 
     def assert_people_only(self, repo="owner/ours"):
-        """The bot's SHIP refuses and a member's SHIP still passes: fail closed to people, never a crash or a pass."""
+        """The bot's SHIP is no receipt and a member's SHIP still passes: fail closed to people, never a crash or a
+        pass."""
         status, _, err = self.run_main(repo, pr([self.bot_ship()]))
-        self.assertEqual(status, 1, err)
+        self.assertEqual(status, receipt.NO_RECEIPT, err)
         self.assertEqual(self.run_main(repo, pr([comment(SHIP)]))[0], 0)
         return err
 
@@ -793,7 +797,7 @@ class BotTrustFromTheTrustModule(unittest.TestCase):
         with unittest.mock.patch.object(Path, "read_bytes", read_then_swap):
             receipt._trust_module()
         other = pr([self.bot_ship(author={"__typename": "Bot", "login": "someone-else"})])
-        self.assertEqual(self.run_main("owner/ours", other)[0], 1, "the gate ran bytes it never hashed")
+        self.assertEqual(self.run_main("owner/ours", other)[0], receipt.NO_RECEIPT, "the gate ran bytes it never hashed")
         self.assertEqual(self.run_main("owner/ours", pr([self.bot_ship()]))[0], 0)
 
     def test_the_gate_names_the_module_it_loaded(self):
