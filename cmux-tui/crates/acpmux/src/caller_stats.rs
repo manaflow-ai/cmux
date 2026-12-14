@@ -483,7 +483,7 @@ pub fn thread_usage() -> ThreadUsage {
             let mut buf = [0u8; 96];
             if let Some(n) = file.as_ref().and_then(|f| f.read_at(&mut buf, 0).ok())
                 && let Some((cpu, queued)) =
-                    std::str::from_utf8(&buf[..n]).ok().and_then(parse_schedstat)
+                    buf.get(..n).and_then(|b| std::str::from_utf8(b).ok()).and_then(parse_schedstat)
             {
                 out.cpu_us = cpu;
                 out.queued_us = queued;
