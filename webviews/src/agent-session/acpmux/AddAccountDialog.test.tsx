@@ -531,7 +531,7 @@ for (const [family, text] of [
   ["copilot", "cmux harness login copilot"],
   ["github-copilot-cli", "cmux harness login github-copilot-cli"],
   ["github-copilot", "opencode auth login --provider github-copilot"],
-  ["openrouter", "opencode auth login --provider openrouter"],
+  ["openrouter", "cmux openrouter login"],
   ["kiro", "kiro-cli login"],
   ["openclaw", "openclaw onboard"],
   ["hermes", "hermes model"],
