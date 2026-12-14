@@ -425,9 +425,11 @@ impl Engine {
         let args = if args.is_object() { args.clone() } else { json!({}) };
         // The target app's windows before an observing action: a sheet,
         // popover or window it opens is an effect a window capture misses.
-        let windows_before = (tools::OBSERVES.contains(&name) && name != "batch")
-            .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
-            .flatten();
+        let windows_before = (tools::OBSERVES.contains(&name)
+            && name != "batch"
+            && args.get("observe").and_then(Value::as_bool) != Some(false))
+        .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
+        .flatten();
         let acted = self.acted_id(&args);
         // Whether the agent had a screenshot of the window before acting: only
         // then can the state say its pixels changed or not.
