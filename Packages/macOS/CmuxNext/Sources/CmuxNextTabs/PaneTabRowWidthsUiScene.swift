@@ -7,7 +7,8 @@ import CmuxNextDesign
 /// it (``PaneToolbarView/paneWidth(in:sharing:)``), and the narrow one with its + hovered, the ⌄ inside its box (Leo
 /// 2026-12-14: "i feel like it's really awkward at narrower widths").
 @MainActor
-public enum PaneTabRowWidthsUiScene {
+public struct PaneTabRowWidthsUiScene {
+    public init() {}
     public static let widths: [CGFloat] = [300, 460, 720]
 
     /// Opens one window per width, then the narrowest with its + hovered; returns them for the shot.
