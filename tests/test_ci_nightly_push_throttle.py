@@ -491,9 +491,12 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
         for path in paths:
             relative = path.lstrip("/")
             source = ROOT / relative
-            if source.is_dir():
-                continue
             target = root / relative
+            if source.is_dir():
+                # The checkout's pattern takes the whole directory (scripts/ci/), so the copy does too:
+                # the ci-infra lay's helpers import their scripts/ci siblings (ci_process_tree).
+                shutil.copytree(source, target, dirs_exist_ok=True)
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
         marker = subprocess.run(
