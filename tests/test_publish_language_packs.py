@@ -127,6 +127,27 @@ class PublishLanguagePacksTest(unittest.TestCase):
         self.assertEqual(len(reads), 3)
         self.assertEqual(pause.call_count, 2)
 
+    def test_slow_reads_spend_the_same_deadline_as_the_retry_pause(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        clock = [0.0]
+
+        def download(command, **kwargs):
+            clock[0] += 9.0
+            return subprocess.CompletedProcess(command, 56)
+
+        def pause(seconds):
+            clock[0] += seconds
+
+        with patch.object(publisher.subprocess, "run", side_effect=download) as run, \
+                patch.object(publisher.time, "sleep", side_effect=pause), \
+                patch.object(publisher.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(publisher, "READBACK_SECONDS", 40.0):
+            with self.assertRaisesRegex(RuntimeError, "readback failed"):
+                publisher.verify(item)
+        self.assertEqual([attempt.kwargs.get("timeout") for attempt in run.call_args_list], [40.0, 16.0])
+        for attempt in run.call_args_list:
+            self.assertNotIn("--retry", attempt.args[0])
+
     def test_public_readback_gives_up_after_its_window(self):
         item = pack(Path("en.tar.zst"), b"correct")
         clock = [0.0]
