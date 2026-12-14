@@ -2499,12 +2499,20 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         failures += 1
         let delay = Self.retryDelay(afterFailures: failures)
         let (hub, session) = (hub, sessionID)
+        let refused = Self.isUnresolved(lastFailure)
         retryTask = Task { @MainActor [weak self] in
             // A chat the Mac says it no longer has is never asked for again (`chatGone`).
-            if let hub, await hub.presence(of: session) == .gone {
-                guard !Task.isCancelled else { return }
-                self?.chatGone()
-                return
+            if let hub {
+                let presence = await hub.presence(of: session)
+                guard !Task.isCancelled, let self else { return }
+                // A Mac that cannot say: a run of reads each refused as an unresolved session
+                // ends as gone too. A read that failed any other way, or a Mac that says the
+                // chat is here, starts the run again.
+                self.refusals = presence == .unknown && refused ? self.refusals + 1 : 0
+                if presence == .gone || self.refusals >= Self.goneAfterRefusals {
+                    self.chatGone()
+                    return
+                }
             }
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -2513,9 +2521,25 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
-    /// The Mac said it no longer has this chat (``AcpmuxHub/presence(of:timeout:)``): nothing is
-    /// read for it again on any link.
+    /// The Mac said it no longer has this chat (``AcpmuxHub/presence(of:timeout:)``), or refused
+    /// ``goneAfterRefusals`` reads of it in a row as an unresolved session without being able to
+    /// say: nothing is read for it again on any link.
     private(set) var isGone = false
+
+    /// Why the last history read failed, when it did.
+    private var lastFailure: (any Error)?
+    /// Reads in a row refused as an unresolved session while the Mac could not say whether it
+    /// has the chat. Kept across link drops: only a read that works, a failure of another kind
+    /// or the Mac's own "here" ends the run.
+    private var refusals = 0
+
+    /// A request refused because its chat could not be resolved: the Mac's phone host's answer
+    /// for a chat acpmux no longer has, and for one its agent service was slow to name
+    /// (`services.rs` `unresolved_reply`); acpmux's own answer for an id it does not know.
+    static func isUnresolved(_ error: (any Error)?) -> Bool {
+        guard let error = error as? AcpmuxConnection.RPCError, error.code == -32602 else { return false }
+        return error.message == "Session exposure could not be resolved" || error.message.hasPrefix("unknown session")
+    }
 
     /// The chat is gone from the Mac: the history read stops for good, the loading state ends,
     /// the person is told once, and the hub is told so the tab can close (``AcpmuxHub/onChatGone``).
@@ -2964,6 +2988,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func apply(_ pages: CatchUpPages, _ read: CatchUpRead) -> Bool {
         let (result, page) = (pages.result, pages.page)
         log.info("attach \(self.sessionID, privacy: .public) after \(read.after, privacy: .public): \(page.count, privacy: .public) records, through \(page.last?["seq"]?.numberValue ?? 0, privacy: .public), held \(self.held.count, privacy: .public), failed \(pages.failure != nil, privacy: .public)")
+        lastFailure = pages.failure
+        if pages.failure == nil { refusals = 0 }
         if let failure = pages.failure {
             // Said once per run of failures, not on every retry.
             if failures == 0 { emit(.clientError(Self.message(failure, macName: summary.macName))) }

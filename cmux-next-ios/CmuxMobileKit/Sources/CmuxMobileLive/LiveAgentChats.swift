@@ -149,8 +149,9 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
 
     /// Before a tab is asked for: the Mac still has `chat`. A row can outlive its chat for the
     /// length of a list read (the rows a page opened again starts from, a removal on its way), and
-    /// a tab of a chat that is gone can only fail (`AcpmuxHub+ChatPresence.swift`). No round trip
-    /// when the phone holds the chat's row; else one read by id, while the row shows its progress.
+    /// a tab of a chat that is gone can only fail (`AcpmuxHub+ChatPresence.swift`). The Mac is asked
+    /// whether or not the phone holds the chat's row (the row is what is in doubt): one read of
+    /// the row by key, while the tapped row shows its progress.
     /// A Mac that does not answer is asked again by itself (three reads, a jittered pause between
     /// them); then the open ends as any other does when the Mac's agents cannot be reached.
     private func confirmOnMac(_ chat: AgentChatListing, macID: String) async throws {
