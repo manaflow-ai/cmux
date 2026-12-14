@@ -316,7 +316,26 @@ def main(out_dir: str | None = None) -> int:
 
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
-    expect(bool(clean), "clean tool tier executed cases")
+    expect(tooltier.coverage_error(clean) is None, "clean tool tier executed every registered case")
+    if clean:
+        # Even a collection of passing results is invalid if coverage is incomplete.
+        expect(tooltier.coverage_error(clean[::-1]) is None, "case order does not affect coverage")
+        malformed = {
+            "missing": clean[:-1],
+            "duplicate": clean + clean[:1],
+            "unexpected": clean + [{**clean[0], "case": "unexpected_case"}],
+            "wrong case at equal count": clean[:-1] + [{**clean[0], "case": "unexpected_case"}],
+        }
+        for label, rows in malformed.items():
+            error = StringIO()
+            with (
+                patch.object(tooltier, "run", return_value=rows),
+                patch.object(report, "render") as render,
+                redirect_stderr(error),
+            ):
+                rc = cli_main(["tools", "--arm", "fake", "--out", out])
+            expect(rc == 1 and not render.called and "ERROR:" in error.getvalue(),
+                   f"invalid tool-tier coverage fails: {label}")
     for r in clean:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
 
