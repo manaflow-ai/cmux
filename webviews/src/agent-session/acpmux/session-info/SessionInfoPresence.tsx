@@ -52,6 +52,7 @@ import {
 import {
   LazySessionInfoPanel as MemoSessionInfoPanel,
   LazySessionInfoSections as MemoSessionInfoSections,
+  useSessionInfoLoaded,
 } from "./LazySessionInfo";
 import type { ResumeActions } from "../subagents/ResumeControl";
 import { useCountedRender } from "../perfRender";
@@ -299,8 +300,12 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   // A display-owned or zoomed column is a new object every call: kept while its numbers match, so the
   // placement effect (column pin, CHAT_LAYOUT_EVENT) runs only on real changes, not per streamed token.
   const column = useSameValue(chatColumnOf(display, sizing.scale));
-  // Slides in from the pane's right edge and out (ui/presence.ts), keeping sections while leaving.
-  const presence = usePresence(shown && !native, "right");
+  // Slides in from the pane's right edge and out (ui/presence.ts), keeping sections while leaving. The
+  // slide starts once the panel's code is here (LazySessionInfo.tsx), so it plays on a drawn panel.
+  // One open with the page (restored) is simply there when its code comes, with no slide.
+  const loaded = useSessionInfoLoaded(shown && !native);
+  const [restored] = useState(shown && !native);
+  const presence = usePresence(shown && !native && loaded, "right", { snapOn: restored ? loaded : undefined });
   // Leaving: the column slides back as the panel slides out (sessionInfo.css).
   const leaving = !native && !!presence.leaving;
   const drawn = native ? shown : presence.present;
