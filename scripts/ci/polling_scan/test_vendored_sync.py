@@ -33,24 +33,14 @@ class VendoredSync(unittest.TestCase):
 
 
 class LocalRetryScope(unittest.TestCase):
-    def test_rollback_allowance_covers_only_the_reviewed_dispatch_retry(self):
-        # The upstream matcher keys on path and first line. A second loop with
-        # that header or a changed body must not silently inherit this allowance.
-        import yaml
-
+    def test_rollback_drill_keeps_no_polling_allowance(self):
+        # #83429 removed the drill's dispatch retry loop. Its allowance must go
+        # with it, so a loop added back there is judged afresh, not let through.
         path = ".github/workflows/nightly-next-rollback-drill.yml"
-        header = "for try in 1 2 3; do"
         entries = json.loads((HERE / "allowlist.json").read_text())["entries"]
-        self.assertEqual([e["match"] for e in entries if e["path"] == path], [header])
+        self.assertEqual([e["match"] for e in entries if e["path"] == path], [])
         text = (HERE.parents[2] / path).read_text()
-        self.assertEqual(sum(line.strip() == header for line in text.splitlines()), 1)
-        job = yaml.safe_load(text)["jobs"]["start"]
-        self.assertLessEqual(job["timeout-minutes"], 70)
-        blocks = [s["run"] for s in job["steps"] if s.get("run", "").startswith(header)]
-        self.assertEqual(len(blocks), 1)
-        self.assertEqual(hashlib.sha256(blocks[0].encode()).hexdigest(),
-                         "6d3c4cb9f4c536fa07f05a12b31c6c495f3cc7a0cc4fee6607bf4b24f9bfc978",
-                         "Review the rollback dispatch retry before renewing its polling exception.")
+        self.assertNotIn("for try in 1 2 3; do", [line.strip() for line in text.splitlines()])
 
 
 if __name__ == "__main__":
