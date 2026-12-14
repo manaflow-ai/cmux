@@ -76,8 +76,11 @@ alternate revisions over independent runs. This bench measures target-cold
 (registry/native dependencies may be warm), resident, and one-edit test commands
 with a private target and no intervening product binary build. It reports elapsed
 seconds and non-fresh Cargo artifact records, not exact rustc invocation counts.
-Raw logs and the receipt retain the exact SHA, toolchain and executed test names;
-compare those inventories as well as the ledger rows. The original source is
+Raw logs and the v2 receipt retain the exact SHA, measured worker, toolchain and
+executed test names. The comparison keys include fingerprints of the worker,
+compiler/Cargo versions and sorted test inventory; differing keys produce unmatched
+rows. Import preserves the measured host and requires the exact `--build SHA`.
+Compare the raw inventories as well as the ledger rows. The original source is
 restored after an edit, including a failed compile. Use a disposable checkout
 only; never run it over a person's working copy. The existing binary-first
 incremental rebuild harness continues to measure its separate workload.
