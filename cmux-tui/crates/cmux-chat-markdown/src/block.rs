@@ -478,6 +478,19 @@ pub(crate) fn paragraph_is_rich(t: &Text, source: &str) -> bool {
     if t.spans.iter().any(|s| s.style != style::LINK) {
         return true;
     }
+    // Most paragraphs retain their exact text. Avoid building two squeezed strings.
+    if t.string == source {
+        return false;
+    }
+    // Removing ASCII whitespace from UTF-8 bytes preserves scalar boundaries.
+    let keep = |b: &u8| !matches!(*b, b' ' | b'\t' | b'\n');
+    if t.string.bytes().filter(keep).eq(source.bytes().filter(keep)) {
+        return false;
+    }
+    if t.string.is_ascii() && source.is_ascii() {
+        return true;
+    }
+    // Keep canonical equivalence for the remaining Unicode comparisons.
     let squeeze =
         |s: &str| s.chars().filter(|&c| c != ' ' && c != '\t' && c != '\n').collect::<String>();
     !chars::canon_eq(&squeeze(&t.string), &squeeze(source))
@@ -902,4 +915,28 @@ fn definitions(text: &str, refs: &mut Refs) -> String {
         r = if k >= end { end } else { k.saturating_add(1) };
     }
     join(r, end)
+}
+
+#[cfg(test)]
+mod plain_paragraph_tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_and_canonical_equivalence_keep_paragraphs_plain() {
+        for (display, source, rich) in [
+            ("hello world", "hello world", false),
+            ("a b", "a\t\nb", false),
+            ("é", "e\u{301}", false),
+            ("e\u{301}", "é", false),
+            ("K", "\u{212a}", false),
+            ("a\u{a0}b", "a b", true),
+            ("😀", "😀\t", false),
+            ("abc", "abd", true),
+            ("a\rb", "ab", true),
+            ("", " \t\n", false),
+        ] {
+            let text = Text { string: display.to_owned(), spans: Vec::new() };
+            assert_eq!(paragraph_is_rich(&text, source), rich, "{display:?} / {source:?}");
+        }
+    }
 }

@@ -462,6 +462,22 @@ pub struct WorkspaceSlot {
     pub cwd: std::path::PathBuf,
 }
 
+/// A subagent's first prompt, kept until its session shows it, so a send
+/// acpmux never took goes again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    /// The prompt's blocks: the view and the task, as first sent.
+    pub blocks: Vec<Value>,
+    /// The prompt id of its latest send.
+    pub prompt_id: String,
+    /// When it was last sent (ms since the epoch, the brain's clock).
+    #[serde(default)]
+    pub sent_ms: u64,
+    /// How many times it was sent.
+    #[serde(default)]
+    pub sends: u32,
+}
+
 /// One subagent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubRecord {
@@ -624,6 +640,13 @@ pub struct SubRecord {
     /// yet: tells wait in the inbox so they never arrive before the task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_task: bool,
+    /// Its first prompt (view and task) until its session shows it
+    /// (`Brain::confirm_brief`): sending it is not delivering it (12-13: a
+    /// prompt sent while acpmux was swamped never reached the session, its
+    /// lost answer was dropped, and the idle check settled two subagents that
+    /// never had their task).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<Brief>,
     /// Idle with its goal still going on (Codex runs its next turns itself,
     /// goal.rs): the tick reads it again until it reports.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

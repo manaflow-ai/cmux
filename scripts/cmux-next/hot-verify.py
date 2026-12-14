@@ -4363,12 +4363,23 @@ def checked_output(path: str) -> bool:
 PACKAGE_MANIFESTS = ("Package.swift", "Package.resolved")
 
 
+def cef_shim_source(path: str) -> bool:
+    """Inputs compiled by build-cef-shim.sh in a complete app, never a Swift-only swap."""
+    if path == "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h":
+        return True
+    root = "Packages/macOS/CmuxNext/CEFShim/src/"
+    name = path.removeprefix(root)
+    return (path.startswith(root) and "/" not in name and not name.startswith(".")
+            and name.endswith((".h", ".mm")))
+
+
 def can_build_swift_app(planned: dict) -> bool:
     """Whether a complete fleet app of the head covers every build reason in the plan: the look then shows that app
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the CEF shim sources compiled by the complete app build (cef_shim_source),
+    the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -4385,7 +4396,8 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path) or app_package(path) or checked_output(path))
+                                   or web_bundle_output(path) or app_package(path) or checked_output(path)
+                                   or cef_shim_source(path))
                              for path in paths)
                for reason, paths in build.items())
 
@@ -4395,10 +4407,11 @@ SWAP_REASONS = {"Swift", "Swift, resources or manifests", "strings"}
 
 def swap_carries(planned: dict) -> bool:
     """Whether a swap of the head's Swift into NIGHTLY's copy (look --head-app, swap-binary.sh) carries every build
-    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the FFI and the web ABI need
+    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the CEF shim, FFI and web ABI need
     the complete fleet app (can_build_swift_app); the plan's web and rust layers go in after the swap."""
     build = planned.get("build")
-    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS)
+    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS
+                and not any(cef_shim_source(path) for paths in build.values() for path in paths))
 
 
 def _ci_client() -> str:
