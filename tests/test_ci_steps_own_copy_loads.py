@@ -53,6 +53,11 @@ class OwnCopyLoadsOwnTable(unittest.TestCase):
 
     def test_the_checkout_copy_takes_the_workflow_key(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            # The table reads beside itself (an `inputs_from` list names the script that builds it): the copy is the
+            # checkout with its ci/ swapped for a copy and every other top-level entry linked back.
+            for entry in ROOT.iterdir():
+                if entry.name != "ci":
+                    (Path(tmp) / entry.name).symlink_to(entry)
             shutil.copytree(ROOT / "ci", Path(tmp) / "ci")
             (Path(tmp) / "ci" / "steps.d" / f"{PROBE_STEP}.toml").write_text(
                 f'[step.{PROBE_STEP}]\njob = "linux"\nrun = "true"\n'
