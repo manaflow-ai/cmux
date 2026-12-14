@@ -1,0 +1,35 @@
+[step.cmux-startup-timings-unit]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 300
+title = "Startup timing unit tests"
+about = "exercise startup timing receipts without compiling the daemon"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-startup-timings-unit.toml",
+  "cmux-tui/crates/cmux-startup-timings/**",
+  "cmux-tui/crates/cmux-tui-core/src/startup_timings.rs",
+  "cmux-tui/crates/cmux-tui-core/src/startup_timings_tests.rs",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+# Base comparisons may use the intact pre-extraction layout.
+if [ ! -f crates/cmux-startup-timings/Cargo.toml ]; then
+  test -f crates/cmux-tui-core/src/startup_timings.rs
+  test -f crates/cmux-tui-core/src/startup_timings_tests.rs
+  echo "Legacy startup timings layout"
+  exit 0
+fi
+export CARGO_TERM_COLOR=never
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+cargo test --locked -p cmux-startup-timings --lib 2>&1 | tee "$log"
+grep -Eq '^test result: ok\. ([5-9]|[1-9][0-9]+) passed; 0 failed; 0 ignored' "$log"
+'''

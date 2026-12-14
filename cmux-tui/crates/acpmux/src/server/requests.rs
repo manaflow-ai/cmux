@@ -2916,13 +2916,7 @@ async fn dispatch_method(
         method::SESSION_SIGNATURE => signature::handle(params),
         // Read on request from the OS, nothing kept (`requests/session_resources.rs`).
         method::MUX_SESSION_RESOURCES => session_resources::handle(hub, &params).await,
-        method::MUX_HISTORY => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let turns = hub.history(&s, limit);
-            hub.lane_report_history_read(conn.caller(), &s.id, &turns);
-            Ok(json!({"sessionId": s.id, "turns": turns}))
-        }
+        method::MUX_HISTORY => super::history::handle_turns(hub, conn, &params).await,
         method::MUX_SESSION_SEARCH => {
             let s = hub.resolve(session_key(&params)?)?;
             let query = crate::session_search::Query::from_params(&params)

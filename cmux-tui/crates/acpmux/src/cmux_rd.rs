@@ -34,9 +34,9 @@ pub struct Pin {
 /// The release this build installs (`.github/workflows/cmux-rd-release.yml`): an x86_64
 /// Linux build only.
 pub const PIN: Pin = Pin {
-    version: "0.2.11",
-    url: "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.11/cmux-rd-0.2.11-x86_64-unknown-linux-gnu.tar.gz",
-    sha256: "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171",
+    version: "0.2.12",
+    url: "https://github.com/manaflow-ai/cmux/releases/download/cmux-rd-v0.2.12/cmux-rd-0.2.12-x86_64-unknown-linux-gnu.tar.gz",
+    sha256: "4659c52da3e503980222c477a3cbbd3f13946a1c5e950baff35a1ea3e0e9b80a",
 };
 
 /// The one architecture [`PIN`] has a build for.
