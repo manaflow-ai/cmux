@@ -104,3 +104,20 @@ fn tempfile_dir(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+/// An agent's login never travels with a seed or a moved chat's changes (RFD 0292), wherever
+/// it sits under the folder; a file that only shares a name with one does.
+#[test]
+fn an_agent_login_stays_on_its_machine() {
+    let dir = tempfile_dir("logins");
+    for login in super::HARNESS_LOGIN_FILES {
+        assert!(reason(&dir, login.as_bytes()).is_some(), "{login}");
+        let nested = format!("home/me/{login}");
+        assert!(reason(&dir, nested.as_bytes()).is_some(), "{nested}");
+    }
+    assert!(reason(&dir, b"app/.credentials.json").is_some());
+    assert_eq!(reason(&dir, b"src/auth.json"), None, "not a login store");
+    assert_eq!(reason(&dir, b"my.codex/auth.json"), None, "only the .codex folder");
+    assert_eq!(reason(&dir, b".claude/settings.json"), None, "project settings go");
+    let _ = std::fs::remove_dir_all(&dir);
+}

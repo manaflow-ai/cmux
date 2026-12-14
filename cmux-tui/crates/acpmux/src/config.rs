@@ -1784,6 +1784,11 @@ pub struct Config {
     /// `_acpmux/vm_host {on: false}` writes `false`, `{on: true}` removes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vm_host: Option<bool>,
+    /// `agentSessions`: `false` on a machine that runs CI and tools, never agent sessions: every
+    /// chat moved in is refused (`hub/move_refusal.rs`) and `host_health` says so, so no Move
+    /// menu lists it. Absent or `true`: takes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_sessions: Option<bool>,
     /// `autoCloudEnroll`: this machine's AutoCloud enrollment as `_acpmux/autocloud_enroll` last
     /// set it (`autocloud_enroll.rs`); absent, the settings key `cloud.autoCloudEnroll` decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]

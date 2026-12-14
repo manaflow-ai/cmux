@@ -429,6 +429,8 @@ impl Hub {
         as_harness: Option<&str>,
         preflight: bool,
     ) -> Result<Option<String>, RpcError> {
+        // RFD 0292: a machine that takes no agent sessions refuses before anything else.
+        self.takes_moved_chats().await?;
         let incoming_epoch = manifest_epoch(manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         let schema = manifest["schema"].as_str().unwrap_or("");
@@ -507,6 +509,9 @@ impl Hub {
         if let Some(g) = guard {
             self.guarded_receive_check(g, manifest).await?;
         }
+        // The chat runs here under this machine's own login (RFD 0292): none, and the move is
+        // refused before the source stops anything.
+        self.signed_in_for_move(lands.as_deref().unwrap_or(harness)).await?;
         Ok(lands)
     }
 
@@ -700,6 +705,8 @@ impl Hub {
         // machine has none of: held on the chat before its queue runs, so the turn the move
         // continues starts signed in. Never recorded; a bad one fails the finish before anything.
         let credential = crate::agent_credentials::requested(Some(params))?;
+        // Only the owner's own Cloud VM takes one; a Mac or a peer uses its own (RFD 0292).
+        self.login_may_land(credential.is_some())?;
         // Env values the target said it lacks, offered by the person moving the chat (RFD 0181
         // B7 step 9): its chat secrets here (`chat_secrets.rs`), in memory only, never recorded.
         let on = crate::chat_secrets::move_offers_on();

@@ -151,6 +151,11 @@ async fn a_finish_with_the_owners_login_starts_the_moved_chats_agent_signed_in()
     cfg.store.mode = StoreMode::Local;
     cfg.profile_sources = crate::config::ProfileSources::none();
     let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, dir.path()).unwrap());
+    // The owner's Cloud VM: only it takes a login with a move (`hub/move_refusal.rs`).
+    let vm = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vm.path().join("etc/cmux")).unwrap();
+    std::fs::write(vm.path().join("etc/cmux/vm-kind"), "owner").unwrap();
+    hub.set_vm_marker_root(vm.path().to_path_buf());
     let new_id = uuid::Uuid::now_v7().to_string();
     let bundle = bundle_from_snapshot(&snapshot(&cwd.to_string_lossy()), &new_id, None, 7).unwrap();
     let receive = hub
