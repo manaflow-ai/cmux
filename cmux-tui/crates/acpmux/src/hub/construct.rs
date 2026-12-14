@@ -386,6 +386,7 @@ impl Hub {
             trust_waits: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
+            inbox_reads: tokio::sync::Semaphore::new(super::inbox::reader::SLOTS),
             ssh_carry_cooldown: Default::default(),
             mesh: Default::default(),
             mesh_relay: Default::default(),

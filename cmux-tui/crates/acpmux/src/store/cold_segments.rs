@@ -908,9 +908,21 @@ impl LocalStore {
         }
     }
 
-    /// Finishes what a crash left of a move (module docs). Nothing for a chat with no
-    /// `cold-segments/`. Refused once the store is sealed.
+    /// Finishes what a crash left of a move (module docs), then compresses the plain kind copies
+    /// of its cold segments, a bounded number each time (`store/kind_index_sealed.rs`). Nothing
+    /// for a chat with no `cold-segments/`. Refused once the store is sealed.
     pub(super) fn settle_cold_segments(&self, id: &str) -> Result<()> {
+        self.settle_cold_files(id)?;
+        if crate::home_fs::try_exists_nofollow(self.dir(id).join(COLD_DIR))?
+            && let Err(e) = self.seal_cold_copies(id, super::kind_index::SEAL_PER_PASS)
+        {
+            tracing::debug!(session = %id, "compressing cold segments' kind copies failed: {e:#}");
+        }
+        Ok(())
+    }
+
+    /// [`Self::settle_cold_segments`] of the archives, indexes and segments.
+    fn settle_cold_files(&self, id: &str) -> Result<()> {
         plain_chat_id(id)?;
         let session = self.dir(id);
         let cold_dir = session.join(COLD_DIR);

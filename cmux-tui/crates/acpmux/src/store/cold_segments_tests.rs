@@ -1182,6 +1182,153 @@ fn a_real_chat_copy_reads_back_after_an_unread_pass() {
     }
 }
 
+/// A chat whose every other record is a prompt (an indexed kind, `store/kind_index.rs`), long
+/// enough that its copies hold most of its bytes.
+fn chat_of_prompts(total: u64) -> (tempfile::TempDir, PathBuf, LocalStore) {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    for seq in 1..=total {
+        store.append(ID, &prompt_record(seq)).unwrap();
+    }
+    store.close_log(ID);
+    (home, sessions, store)
+}
+
+fn prompt_record(seq: u64) -> EventRecord {
+    if seq.is_multiple_of(2) {
+        let ask =
+            format!("{seq} review the store change and report the bytes it keeps; ").repeat(8);
+        EventRecord {
+            seq,
+            at: seq,
+            dir: "mux".into(),
+            kind: "user_message".into(),
+            msg: serde_json::json!({"text": ask}),
+            host_seq: None,
+        }
+    } else {
+        record(seq)
+    }
+}
+
+/// Every copy in the chat's `events-index`: its index, its bytes on disk, and its lines as a
+/// read gives them back for the segment the store lists now.
+fn copies(store: &LocalStore, sessions: &Path) -> Vec<(u32, u64, Vec<u8>)> {
+    let dir = sessions.join(ID).join(super::kind_index::DIR);
+    store
+        .segment_files(ID)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(index, path)| {
+            let file = open_segment(&path).unwrap();
+            let stamp = super::kind_index::Stamp::of_segment(&file).unwrap();
+            let on_disk = std::fs::metadata(dir.join(format!("{index:06}.ndjson"))).ok()?.len();
+            let copy = store.read_kind_index(ID, index, &stamp)?;
+            Some((index, on_disk, copy.lines))
+        })
+        .collect()
+}
+
+fn prompts_forward(store: &LocalStore) -> Vec<EventRecord> {
+    let mut out = Vec::new();
+    store
+        .scan_kinds(ID, &["user_message"], &mut |rec| {
+            out.push(rec);
+            true
+        })
+        .unwrap();
+    out
+}
+
+fn prompts_back(store: &LocalStore) -> (Vec<u64>, u64) {
+    DECODED.with(|n| n.set(0));
+    let mut seqs = Vec::new();
+    store
+        .scan_back_indexed(ID, 0, u64::MAX, &|_, kind| kind != b"user_message", &mut |rec| {
+            seqs.push(rec.seq);
+            true
+        })
+        .unwrap();
+    (seqs, DECODED.with(std::cell::Cell::get))
+}
+
+/// A cold segment's kind copy is kept compressed, and a read gives back the very lines its
+/// plain copy held: byte for byte, by a whole read, by a forward kinds scan, by an indexed read
+/// back from the end (no chunk of the cold segment decoded), and in a store opened again.
+#[test]
+fn a_cold_segments_kind_copy_is_compressed_and_reads_back_the_same_bytes() {
+    let (_home, sessions, store) = chat_of_prompts(1600);
+    let want: Vec<EventRecord> =
+        (1..=1600).map(prompt_record).filter(|r| r.kind == "user_message").collect();
+    let want_back: Vec<u64> = want.iter().rev().map(|r| r.seq).collect();
+    assert_eq!(prompts_forward(&store), want);
+    let plain = copies(&store, &sessions);
+    let moved = move_all(&store);
+    assert!(moved > 4, "{moved} segments went cold");
+    let packed = copies(&store, &sessions);
+    let (mut before, mut after) = (0u64, 0u64);
+    for (index, on_disk, lines) in &packed[..packed.len() - 1] {
+        let (_, plain_len, plain_lines) = plain.iter().find(|(i, _, _)| i == index).unwrap();
+        assert_eq!(lines, plain_lines, "segment {index}: the same lines, byte for byte");
+        assert!(on_disk < plain_len, "segment {index}: {on_disk} bytes, plain {plain_len}");
+        before += plain_len;
+        after += on_disk;
+    }
+    eprintln!("cold kind copies: {before} bytes plain, {after} compressed");
+    assert!(after * 3 < before, "{after} of {before}");
+    assert_eq!(prompts_forward(&store), want);
+    assert_eq!(prompts_back(&store), (want_back.clone(), 0), "a read back decoded cold chunks");
+    // Twice: the second reads placed lines through a window on the compressed copy.
+    assert_eq!(prompts_forward(&store), want);
+    assert_eq!(prompts_back(&store), (want_back.clone(), 0));
+    let reopened = self::store(&sessions);
+    assert_eq!(prompts_forward(&reopened), want);
+    assert_eq!(prompts_forward(&reopened), want);
+    assert_eq!(prompts_back(&reopened), (want_back, 0));
+    assert_eq!(all(&reopened).len(), 1600);
+}
+
+/// Plain copies an older store left for its cold segments are compressed by the next settles,
+/// a bounded number each, and read back the same lines; a settle of a folder with nothing left
+/// to compress changes nothing.
+#[test]
+fn a_settle_compresses_the_plain_copies_an_older_store_left_for_cold_segments() {
+    let (_home, sessions, store) = chat_of_prompts(1600);
+    let want: Vec<EventRecord> =
+        (1..=1600).map(prompt_record).filter(|r| r.kind == "user_message").collect();
+    super::kind_index::COLD_COPIES_PLAIN.with(|p| p.set(true));
+    let moved = move_all(&store);
+    super::kind_index::COLD_COPIES_PLAIN.with(|p| p.set(false));
+    assert!(moved > 4, "{moved} segments went cold");
+    assert_eq!(prompts_forward(&store), want);
+    let plain = copies(&store, &sessions);
+    let plain_bytes: u64 = plain.iter().map(|(_, n, _)| n).sum();
+    let mut saved = 0;
+    loop {
+        let more = store.seal_cold_copies(ID, 2).unwrap();
+        if more == 0 {
+            break;
+        }
+        saved += more;
+    }
+    store.settle_cold_segments(ID).unwrap();
+    let sealed = copies(&store, &sessions);
+    let sealed_bytes: u64 = sealed.iter().map(|(_, n, _)| n).sum();
+    eprintln!(
+        "settle: kind copies {plain_bytes} bytes before, {sealed_bytes} after, {saved} saved"
+    );
+    assert_eq!(sealed.len(), plain.len());
+    for ((index, _, lines), (_, _, plain_lines)) in sealed.iter().zip(&plain) {
+        assert_eq!(lines, plain_lines, "segment {index}");
+    }
+    assert!(sealed_bytes * 2 < plain_bytes, "{sealed_bytes} of {plain_bytes}");
+    assert_eq!(plain_bytes - sealed_bytes, saved);
+    assert_eq!(store.seal_cold_copies(ID, 64).unwrap(), 0, "nothing left to compress");
+    assert_eq!(prompts_forward(&store), want);
+    assert_eq!(prompts_forward(&self::store(&sessions)), want);
+}
+
 #[test]
 fn reused_zstd_context_is_wire_compatible_with_streaming_frames() {
     let dir = tempfile::tempdir().unwrap();
