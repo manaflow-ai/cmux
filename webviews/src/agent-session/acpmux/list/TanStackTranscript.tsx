@@ -119,7 +119,7 @@ const NOOP_QUEUE_DRAWN: QueueDrawn = () => NOOP;
 
 /// Distance from the bottom considered "at the live edge" by TanStack Virtual's end-anchoring.
 const FOLLOW_END_THRESHOLD = 64;
-const CHASE_MAX_FRAME_PX = 22;
+const CHASE_MAX_FRAME_PX = 19;
 /// Tighter distance required to automatically re-engage following when scrolling down to the bottom.
 const REENGAGE_END_THRESHOLD = 20;
 /// Distance from the bottom before showing the Jump to latest pill.
