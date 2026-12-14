@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49417893496",
+  "recorded_at": "2026-12-14T23:32:08Z",
+  "reason": "cmux-tui f1c0c77a0cbd changes the image's cmux-tui (pinned badc1682c5d3)",
+  "dry_run": false,
+  "cmux_tui": "f1c0c77a0cbd86a4e68fe2907c984a62084e2439",
+  "fixes": [
+    {
+      "sha": "c723fb9f9cba46fc4592f2d36c7a38088b964e1c",
+      "mergedAt": "2026-12-14T22:36:24+00:00",
+      "subject": "perf(computer-use): index recreated accessibility outline lines (#83602)"
+    },
+    {
+      "sha": "5892ed97d7aac398d7995eba515adeb561fdd0bb",
+      "mergedAt": "2026-12-14T22:33:39+00:00",
+      "subject": "test(apps): add an opt-in hosted web-pane capability probe (#83725)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T23:32:08Z",
+    "snapshot_id": "sh-c0015b2448d641409162de0fa8de23dd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49417893496): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5214bdff1edf0b7bdd9d233f7e6a052fff351eb4",
+    "image": "cloud-native-auto-f1c0c77a-49417893496-1",
+    "revision": "ci-49417893496-1",
+    "at": "2026-12-14T23:32:08Z"
+  },
+  "rolled_back": false
+}
