@@ -97,15 +97,31 @@ pub(crate) fn state_db(home: &Path, rows: &[(&str, &str, &str, bool)]) {
     }
 }
 
-/// Holds thread `id`'s writer lock, as a running Codex does, until the file is dropped.
+/// Thread `id`'s writer lock, held as a running Codex holds it until this is dropped.
 #[cfg(unix)]
-pub(crate) fn hold(home: &Path, id: &str) -> std::fs::File {
+pub(crate) struct Held(std::fs::File);
+
+#[cfg(unix)]
+impl Drop for Held {
+    /// Unlocks before the close. A flock belongs to the open file, and a child another test of
+    /// this process forks holds a copy of the descriptor until it execs: a close alone left the
+    /// lock held by that copy, and the thread read as live after the test let go of it.
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: flock on the descriptor this guard owns.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+/// Holds thread `id`'s writer lock, as a running Codex does, until the guard is dropped.
+#[cfg(unix)]
+pub(crate) fn hold(home: &Path, id: &str) -> Held {
     use std::os::fd::AsRawFd;
     std::fs::create_dir_all(lock_dir(home)).unwrap();
     let file = std::fs::File::create(lock_dir(home).join(format!("{id}.lock"))).unwrap();
     // SAFETY: flock on the descriptor just opened.
     assert_eq!(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
-    file
+    Held(file)
 }
 
 #[cfg(unix)]
