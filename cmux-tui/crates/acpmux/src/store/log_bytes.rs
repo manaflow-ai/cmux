@@ -349,7 +349,7 @@ impl LocalStore {
         out.resize(max, 0);
         let n = segment.read_at(at, out)?;
         out.truncate(n);
-        if let Some(newline) = out.iter().position(|b| *b == b'\n') {
+        if let Some(newline) = memchr::memchr(b'\n', out) {
             out.truncate(newline);
             part.ends = true;
         }
@@ -484,9 +484,7 @@ impl LocalStore {
                 .read_at(offset + waiting as u64, out.get_mut(start..).unwrap_or_default())?;
             out.truncate(start + n);
             let mut at = kept;
-            while let Some(newline) =
-                out.get(at..).and_then(|rest| rest.iter().position(|b| *b == b'\n'))
-            {
+            while let Some(newline) = out.get(at..).and_then(|rest| memchr::memchr(b'\n', rest)) {
                 let end = at + newline + 1;
                 let line = out.get(at..end).unwrap_or_default();
                 let seq = line_seq(line);
@@ -509,7 +507,9 @@ impl LocalStore {
                 }
                 if keep {
                     first.get_or_insert((segment.index, offset, segment.id));
-                    out.copy_within(at..end, kept);
+                    if at != kept {
+                        out.copy_within(at..end, kept);
+                    }
                     kept += length;
                     last = seq;
                 }
@@ -517,7 +517,9 @@ impl LocalStore {
                 at = end;
             }
             // What follows the last newline is part of a line.
-            out.copy_within(at.., kept);
+            if at != kept {
+                out.copy_within(at.., kept);
+            }
             out.truncate(kept + (start + n - at));
             if n == want {
                 if kept > 0 && out.len() > kept {
@@ -684,13 +686,51 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
         let mut head = Vec::with_capacity(HEAD);
         let mut slow = None;
         let mut length = 0u64;
-        loop {
+        'outer: loop {
             let buffer = reader.fill_buf()?;
             if buffer.is_empty() {
                 // A last line with no newline is not a line: the read goes on from its start.
                 break offset;
             }
-            let newline = buffer.iter().position(|b| *b == b'\n');
+            let mut consumed = 0usize;
+            // Fast path: scan complete lines directly inside `BufReader`'s filled slice via SIMD
+            // `memchr` with zero per-line copies into `head`.
+            if head.is_empty() {
+                while let Some(rest) = buffer.get(consumed..).filter(|s| !s.is_empty()) {
+                    if let Some(nl) = memchr::memchr(b'\n', rest) {
+                        let line_len = nl + 1;
+                        let line = rest.get(..line_len).unwrap_or_default();
+                        let seq = record_seq(line).or_else(|| line_seq(line));
+                        if seq.is_some_and(|seq| seq >= from) {
+                            reader.consume(consumed);
+                            break 'outer offset;
+                        }
+                        offset += line_len as u64;
+                        consumed += line_len;
+                    } else {
+                        // Partial line straddling the buffer boundary: check its head in place
+                        // first, then carry only this boundary line into `head`/`slow`.
+                        let head_take = rest.len().min(HEAD);
+                        let partial_head = rest.get(..head_take).unwrap_or_default();
+                        if record_seq(partial_head).is_some_and(|seq| seq >= from) {
+                            reader.consume(consumed);
+                            break 'outer offset;
+                        }
+                        head.extend_from_slice(partial_head);
+                        if head.len() == HEAD && record_seq(&head).is_none() {
+                            slow = Some(rest.to_vec());
+                        }
+                        length = rest.len() as u64;
+                        consumed = buffer.len();
+                        break;
+                    }
+                }
+                reader.consume(consumed);
+                continue;
+            }
+
+            // Boundary continuation: finish the single line that straddled the previous buffer.
+            let newline = memchr::memchr(b'\n', buffer);
             let upto = newline.map_or(buffer.len(), |at| at + 1);
             let head_before = head.len();
             let had_slow = slow.is_some();
@@ -712,9 +752,6 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
                 };
                 slow.extend_from_slice(buffer.get(start..upto).unwrap_or_default());
             }
-            // A line whose first bytes name a seq at or past `from`: it is the one, whole
-            // or not yet whole, as a read from its start decides. Noncanonical lines are
-            // parsed only after their complete bytes are available.
             if record_seq(&head).is_some_and(|seq| seq >= from) {
                 break offset;
             }
