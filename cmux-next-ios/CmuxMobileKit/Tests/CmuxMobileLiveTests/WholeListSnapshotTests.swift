@@ -128,7 +128,7 @@ import Testing
                                                       snapshots: true) { daemon.answer($0) }
         #expect(Self.ids(reply) == Array(0..<40))
         // The first page asks for a snapshot (with `known`), the rest name it, then one catch-up.
-        #expect(daemon.requests.count == 5)
+        try #require(daemon.requests.count == 5)
         #expect(daemon.requests[0]["snapshot"] as? Bool == true)
         #expect(daemon.requests[0]["known"] != nil)
         let later = daemon.requests[1...3]
@@ -191,7 +191,7 @@ import Testing
         let data = Self.data(reply)
         #expect(data["tree_revision"] == nil)
         #expect(data["workspace_revision"] as? Int == 11)
-        let rows = data["workspaces"] as! [[String: Any]]
+        let rows = try #require(data["workspaces"] as? [[String: Any]])
         #expect(rows.first { $0["id"] as? Int == 4 }?["name"] as? String == "renamed")
     }
 
@@ -268,7 +268,8 @@ import Testing
         #expect(data["workspace_revision"] as? Int == 8)
         #expect(data["pane_revision"] as? Int == 5)
         #expect((data["groups"] as? [[String: Any]])?.first?["id"] as? String == "g")
-        let rows = data["workspaces"] as! [[String: Any]]
+        let rows = try #require(data["workspaces"] as? [[String: Any]])
+        try #require(rows.count > 2)
         #expect(rows[2]["name"] as? String == "two")
     }
 

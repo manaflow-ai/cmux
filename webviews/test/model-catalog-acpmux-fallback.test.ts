@@ -268,3 +268,22 @@ test("an acpmux that never answers frees the load after its time limit", async (
   await loadModelCatalog();
   expect(geminiIds()[0]).toBe("gemini-9-test");
 });
+
+test("a stalled native catalog refresh releases the next read", async () => {
+  setNativeHost(() => new Promise(() => {}));
+  scope.window = fakeWindow();
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 0)) as typeof setTimeout;
+  try {
+    await expect(Promise.race([
+      loadModelCatalog(true),
+      new Promise((resolve) => realSetTimeout(() => resolve("stuck"), 100)),
+    ])).rejects.toThrow(/no model catalog/);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  setNativeHost(unserved);
+  scope.window = fakeWindow({ cmuxAcpmuxActions: { "models.catalog": async () => ({ catalog: acpmuxCatalog() }) } });
+  await loadModelCatalog();
+  expect(geminiIds()[0]).toBe("gemini-9-test");
+}, 1000);

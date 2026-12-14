@@ -108,6 +108,10 @@ on:
         type: string
         required: false
         default: ''
+      decide_rc_dry_run:
+        type: string
+        required: false
+        default: ''
       decide_should_publish:
         type: string
         required: false
@@ -252,7 +256,7 @@ jobs:
       # Why: 2026-11-28-build-nightly-app-comments.md
       browser_data_proven: ${{ steps.browser-data-proof.outcome == 'success' && 'true' || '' }}
     # Why: docs/ci/nightly-workflow-notes.md#note-38
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(inputs.decide_compile_archs, 'x86_64') && inputs.runner_rc_xl_builder || inputs.verify_xcode_27_2 && inputs.runner_owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && inputs.runner_attempt == github.run_attempt && (inputs.runner_trusted && fromJSON(inputs.runner_trusted) || inputs.runner_owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && inputs.decide_fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ (inputs.decide_rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(inputs.decide_compile_archs, 'x86_64') && inputs.runner_rc_xl_builder || inputs.verify_xcode_27_2 && inputs.runner_owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && inputs.runner_attempt == github.run_attempt && (inputs.runner_trusted && fromJSON(inputs.runner_trusted) || inputs.runner_owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && inputs.decide_fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
     # Why: 2026-11-26-build-nightly-app.md
     timeout-minutes: ${{ 150 }}
