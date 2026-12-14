@@ -410,10 +410,13 @@ fn glide_loop(rx: Receiver<Msg>) {
                 }
             }
             Ok(Msg::Event(event)) => {
-                last_event = Instant::now();
                 let session = event.session().to_string();
                 let target_window = session_windows.get(&session).copied();
-                match track.apply(&event) {
+                let draw = track.apply(&event);
+                if track.owner() == Some(session.as_str()) {
+                    last_event = Instant::now();
+                }
+                match draw {
                     Draw::Glide(at) => {
                         // Only Show Cursor's spotlight floats above every window. Any other
                         // action stays pinned to its target window (or the window under `at`
@@ -474,15 +477,7 @@ fn glide_loop(rx: Receiver<Msg>) {
             }
             Err(RecvTimeoutError::Timeout) => {
                 if glide_to.is_none()
-                    && last_event.elapsed() >= LINGER
-                    && track.expire() == Draw::Hide
-                {
-                    session_windows.clear();
-                    tip = None;
-                    active_window = None;
-                    active_spotlight = false;
-                    on_main(Op::Hide);
-                } else if glide_to.is_none()
+                    && last_event.elapsed() < LINGER
                     && track.shown()
                     && !active_spotlight
                     && let (Some(at), Some(window_id)) = (tip, active_window)
@@ -494,6 +489,19 @@ fn glide_loop(rx: Receiver<Msg>) {
             Err(RecvTimeoutError::Disconnected) => {
                 on_main(Op::Hide);
                 return;
+            }
+        }
+        // Check expiry even when unrelated sessions keep the channel busy.
+        // Their events cannot extend the lifetime of the visible pointer.
+        if glide_to.is_none() && track.shown() && last_event.elapsed() >= LINGER {
+            if let Some(owner) = track.owner() {
+                session_windows.remove(owner);
+            }
+            if track.expire() == Draw::Hide {
+                tip = None;
+                active_window = None;
+                active_spotlight = false;
+                on_main(Op::Hide);
             }
         }
         if let Some((to, start)) = glide_to {
