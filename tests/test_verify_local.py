@@ -461,6 +461,60 @@ class SwiftSelectionTests(unittest.TestCase):
             self.assertNotEqual(evidence["base_sha"], self.git(repo, "rev-parse", "HEAD"))
             self.assertEqual(verify.changed_swift_files(repo, "HEAD")[0], ["Dirty.swift"])
 
+    def test_combined_preview_scans_shared_base_once(self):
+        with repo_fixture() as repo:
+            (repo / "Sources").mkdir()
+            for name in ("Edited.swift", "Deleted.swift", "Old.swift", "TypeChanged.swift"):
+                (repo / "Sources" / name).write_text("let value = 1\n")
+            self.commit(repo)
+            (repo / "Sources/Edited.swift").write_text("let value = 2\n")
+            (repo / "Sources/Deleted.swift").unlink()
+            self.git(repo, "mv", "Sources/Old.swift", "Sources/Renamed.swift")
+            (repo / "Sources/TypeChanged.swift").unlink()
+            (repo / "Sources/TypeChanged.swift").symlink_to("Edited.swift")
+            new = "Sources/New with spaces\nand newline.swift"
+            (repo / new).write_text("let value = 3\n")
+
+            # The static scope retains deleted/type-changed inputs; Swift
+            # syntax selection retains only the original ACMR path semantics.
+            static_names, _ = verify.changed_files(repo, "HEAD", include_deleted=True)
+            swift_names, _ = verify.changed_swift_files(repo, "HEAD")
+            self.assertIn("Sources/Deleted.swift", static_names)
+            self.assertIn("Sources/TypeChanged.swift", static_names)
+            self.assertEqual(swift_names, ["Sources/Edited.swift", new, "Sources/Renamed.swift"])
+            output = io.StringIO()
+            with patch.object(sys, "argv", ["verify-local.py", "--repo", str(repo),
+                                            "--affected", "HEAD", "--swift-changed", "HEAD", "--list"]), \
+                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as calls, \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(verify.main(), 0)
+            commands = [call.args[0] for call in calls.call_args_list]
+            self.assertEqual(sum("diff" in argv and "--no-renames" in argv for argv in commands), 1)
+            self.assertEqual(sum("ls-files" in argv for argv in commands), 1)
+            preview = output.getvalue()
+            for name in static_names:
+                self.assertIn(repr(name), preview.split("swift-syntax:")[0])
+            swift_preview = preview.split("swift-syntax:")[1]
+            for name in swift_names:
+                self.assertIn(repr(name), swift_preview)
+            self.assertNotIn("Deleted.swift", swift_preview)
+            self.assertNotIn("TypeChanged.swift", swift_preview)
+
+    def test_combined_run_scans_shared_base_once(self):
+        with repo_fixture() as repo:
+            (repo / "scripts/lint-feature-flags.py").write_text("print('policy ok')")
+            self.commit(repo)
+            (repo / "README.md").write_text("docs")
+            with patch.object(verify.subprocess, "run", wraps=subprocess.run) as calls:
+                result = verify.run(repo, [], 5, stream=io.StringIO(),
+                                    affected="HEAD", swift_changed="HEAD")
+            commands = [call.args[0] for call in calls.call_args_list]
+            self.assertEqual(sum("diff" in argv and "--no-renames" in argv for argv in commands), 1)
+            self.assertEqual(sum("ls-files" in argv for argv in commands), 1)
+            self.assertEqual(result["outcome"]["status"], "passed")
+            self.assertEqual(result["evidence"]["affected_selection"]["paths"], ["README.md"])
+            self.assertEqual(result["evidence"]["swift_selection"]["paths"], [])
+
     def test_missing_base_fails_closed(self):
         with repo_fixture() as repo:
             result = cli(repo, "--swift-changed", "missing-base")
