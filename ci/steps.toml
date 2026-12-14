@@ -1728,7 +1728,7 @@ run = '''
 base="$(git rev-parse HEAD^1)"
 tip="$(git rev-parse HEAD)"
 git cat-file -e "$base^{commit}"
-python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
+scripts/ci/new_red_only.sh "next-crash-safety test_check_appkit_nil_arguments.py" -- python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
 scripts/ci/new_red_only.sh "Crash safety (changed modules)" -- bash scripts/cmux-next/check-crash-safety.sh --changed-range "$base..$tip"
 '''
 

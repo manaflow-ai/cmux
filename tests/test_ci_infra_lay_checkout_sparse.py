@@ -38,6 +38,8 @@ def missing_lay_paths(workflows: dict[str, dict]) -> list[str]:
                 if uses == "./" + LAY:
                     break
                 spec = None
+                if str(given.get("path") or ".").strip("./"):
+                    continue  # a checkout into a subdirectory leaves the workspace root's copy of the action alone
                 if uses == "./.github/actions/mirror-checkout":
                     spec = given.get("sparse")
                 elif uses.startswith("actions/checkout@"):
@@ -63,12 +65,21 @@ def ungated_lays(workflows: dict[str, dict]) -> list[str]:
                     if checkouts and all(gates):
                         shared = [g for g in _conjuncts(gates[0]) if all(g in _conjuncts(o) for o in gates[1:])]
                         own = _conjuncts(str(step.get("if") or ""))
-                        if shared and not any(g in own for g in shared):
+                        on_disk = any(g.startswith("hashFiles(") and g.endswith("!= ''") for g in own)
+                        if shared and not on_disk and not any(g in own for g in shared):
                             bad.append(f"{wf}: {name}: step {step.get('name') or uses}")
                     break
-                if uses == "./.github/actions/mirror-checkout" or uses.startswith("actions/checkout@"):
+                if _is_checkout(step):
                     checkouts.append(step)
     return bad
+
+
+def _is_checkout(step: dict) -> bool:
+    """A checkout action, or a pool VM's run step that checks out from the host git mirror ("Pool mirror: ...")."""
+    uses = str(step.get("uses", ""))
+    if uses == "./.github/actions/mirror-checkout" or uses.startswith("actions/checkout@"):
+        return True
+    return str(step.get("name") or "").startswith("Pool mirror:") and "/var/lib/cmux-git/" in str(step.get("run") or "")
 
 
 def _conjuncts(expr: str) -> list[str]:
@@ -92,8 +103,10 @@ def _conjuncts(expr: str) -> list[str]:
     for t in (t.strip() for t in terms):
         while t.startswith("(") and t.endswith(")") and _wraps(t):
             t = t[1:-1].strip()
-        if t:
-            out.append(t)
+        if not t:
+            continue
+        inner = _conjuncts(t) if "&&" in t and t != expr else [t]
+        out.extend(inner if len(inner) > 1 else [t])  # `(a && b) && c` gates on a, b and c
     return out
 
 
@@ -125,6 +138,21 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
         pair = {"steps": [{"uses": "actions/checkout@abc", "if": cond},
                           {"uses": "actions/checkout@abc", "if": f"!({cond})"}, {"uses": "./" + LAY}]}
         self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": pair}}}), [])  # complementary gates: one always runs
+        mirror = {"steps": [  # a pool VM's host-mirror run step is the other half of a runner-split pair
+            {"uses": "actions/checkout@abc", "if": "!startsWith(runner.name, 'pool-')"},
+            {"name": "Pool mirror: checkout", "run": "git -C /var/lib/cmux-git/cmux.git ...",
+             "if": "startsWith(runner.name, 'pool-')"},
+            {"uses": "./" + LAY}]}
+        self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": mirror}}}), [])
+        mirror["steps"][1]["name"] = "checkout"  # not a host-mirror checkout: the pool half lays with nothing on disk
+        self.assertEqual(len(ungated_lays({"w.yml": {"jobs": {"j": mirror}}})), 1)
+        nested = {"steps": [{"uses": "actions/checkout@abc", "if": "a"},
+                            {"uses": "./" + LAY, "if": "(a && b) && c"}]}
+        self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": nested}}}), [])
+        nested["steps"][1]["if"] = "(z && b) && c"
+        self.assertEqual(len(ungated_lays({"w.yml": {"jobs": {"j": nested}}})), 1)
+        nested["steps"][1]["if"] = "hashFiles('scripts/ci/x.sh') != ''"  # skips itself when no checkout brought x.sh
+        self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": nested}}}), [])
         del job["steps"][1]["if"]  # an ungated fallback checkout always runs
         del job["steps"][2]["if"]
         self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": job}}}), [])
@@ -146,6 +174,13 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
         self.assertEqual(missing_lay_paths({"w.yml": {"jobs": {"j": job}}}), [])
         job["steps"][0]["with"]["sparse"] = ".github/actions/\n"
         self.assertEqual(missing_lay_paths({"w.yml": {"jobs": {"j": job}}}), [])
+        sub = {"steps": [  # a checkout into path: built does not replace the root's action; the root one still counts
+            {"uses": "actions/checkout@abc", "with": {"sparse-checkout": LAY + "\n"}},
+            {"uses": "actions/checkout@abc", "with": {"path": "built", "sparse-checkout": "x.yml\n"}},
+            {"uses": "./" + LAY}]}
+        self.assertEqual(missing_lay_paths({"w.yml": {"jobs": {"j": sub}}}), [])
+        sub["steps"][0]["with"]["sparse-checkout"] = "scripts/ci\n"
+        self.assertEqual(len(missing_lay_paths({"w.yml": {"jobs": {"j": sub}}})), 1)
 
 
 if __name__ == "__main__":
