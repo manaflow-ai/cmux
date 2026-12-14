@@ -823,6 +823,112 @@ async fn a_new_acp_sign_in_file_turns_its_model_list_stale_once() {
     assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
 }
 
+/// Routine OAuth access-token refreshes in `antigravity-oauth-token` (new token/writer_id/mtime,
+/// same `auth_method` and `id_token_email`) must not mark the model list stale or re-probe, while
+/// switching accounts, null `id_token` + `/token/id_token` JWT switches, identity-less JSON
+/// swaps, and signing out still trigger an immediate re-probe.
+#[tokio::test]
+async fn antigravity_oauth_token_refresh_does_not_reprobe_but_account_switch_and_logout_do() {
+    use base64::Engine as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.20").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {
+            "argv": [bin, "acp"],
+            "env": {"HOME": home.path()},
+        },
+    }));
+    let env = hub.config.read().await.harnesses["antigravity"].env.clone();
+    let cli_dir = home.path().join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    let token = cli_dir.join("antigravity-oauth-token");
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"alice@example.com","token":{"access_token":"tok-1"},"writer_id":"w1"}"#,
+    )
+    .unwrap();
+    let read_auth = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    let read_binary = crate::live_models::CacheKey::of(&bin);
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_acp_with(
+        "antigravity",
+        AcpModelList {
+            models: vec![("gemini-4-neon".into(), "Gemini 4 Neon".into())],
+            ..Default::default()
+        },
+        Some((read_binary, read_auth)),
+        1,
+        true,
+        stamp,
+    );
+
+    // Access-token refresh with different payload length and writer_id for the same account.
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"alice@example.com","token":{"access_token":"tok-2-much-longer-refreshed-access-token"},"writer_id":"w2"}"#,
+    )
+    .unwrap();
+    assert!(
+        hub.changed_acp_fingerprints().await.is_empty(),
+        "OAuth token refresh for the same account must not trigger a model re-probe"
+    );
+
+    // Switching to another Google account must still trigger a re-probe immediately.
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"bob@example.com","token":{"access_token":"tok-3"},"writer_id":"w3"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+
+    // Null top-level `id_token` must still fall through to `/token/id_token` JWT `sub` claim.
+    let jwt_for = |claims: &str| {
+        let p = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.as_bytes());
+        format!("hdr.{p}.sig")
+    };
+    std::fs::write(
+        &token,
+        format!(
+            r#"{{"auth_method":"oauth","id_token":null,"token":{{"access_token":"a","id_token":"{}"}}}}"#,
+            jwt_for(r#"{"sub":"user-123"}"#)
+        ),
+    )
+    .unwrap();
+    let fp_sub1 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    std::fs::write(
+        &token,
+        format!(
+            r#"{{"auth_method":"oauth","id_token":null,"token":{{"access_token":"refreshed-longer-token","id_token":"{}"}}}}"#,
+            jwt_for(r#"{"sub":"user-123"}"#)
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::harness_health::agent_files::auth_fingerprint("antigravity", &env),
+        fp_sub1,
+        "JWT sub identity must stay stable across access-token refreshes even when top-level id_token is null"
+    );
+
+    // JSON without email/sub falls back to file metadata so in-place credential swaps are detected.
+    std::fs::write(&token, r#"{"auth_method":"api_key","token":"key-1"}"#).unwrap();
+    let fp_no_id_1 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    std::fs::write(&token, r#"{"auth_method":"api_key","token":"key-2-longer"}"#).unwrap();
+    let fp_no_id_2 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    assert_ne!(fp_no_id_1, fp_no_id_2, "identity-less JSON must fall back to metadata");
+
+    // Signing out (removing the token file) must trigger a re-probe immediately.
+    std::fs::remove_file(&token).unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+}
+
 /// An ACP model list older than `LIVE_MAX_AGE` is due for a background re-probe (catching
 /// keychain-only sign-ins and server-side rollouts), while Codex ACP harnesses are left to
 /// `revalidate_live_models`.
