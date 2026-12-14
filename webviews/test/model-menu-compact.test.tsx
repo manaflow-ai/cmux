@@ -12,6 +12,7 @@ import type { Root } from "react-dom/client";
 import type { UpdateOffer } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { actTurn, until } from "./support/until";
 
 const { DEFAULT_COMPOSER, setComposerSettings } = await importWithDom(
   () => import("../src/agent-session/acpmux/composerSettings"),
@@ -306,15 +307,22 @@ const click = async (target: HTMLElement) => {
 
 async function open() {
   await act(async () => chipButton().click());
-  await settle();
+  await until(() => menu() !== null, actTurn);
+  // The columns menu fetches the chat's accounts asynchronously (useAccountList); wait for the
+  // account avatar to commit rather than a single setTimeout(0) tick.
+  if (cols() !== null) {
+    await until(() => cols()?.querySelector("button.acpmux-cols-profile") !== null, actTurn);
+  }
 }
 
 /// Opens the avatar's account card: the face of the account in use, then the harness's other ones.
 async function openCard() {
+  await until(() => cols()?.querySelector<HTMLElement>("button.acpmux-cols-profile") !== null, actTurn);
   const avatar = cols()!.querySelector<HTMLElement>("button.acpmux-cols-profile");
   expect(avatar, "the account avatar").not.toBeNull();
-  await click(avatar!);
-  // The card is its own popover beside the menu (cmux#66084), not inside it.
+  await act(async () => avatar!.click());
+  // The card is its own popover beside the menu (cmux#66084), not inside it; wait for it to commit.
+  await until(() => doc().querySelector<HTMLElement>(".acpmux-cols-card") !== null, actTurn);
   const card = doc().querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   return card!;
@@ -867,6 +875,7 @@ test("a switch acpmux refuses is named in the account card", async () => {
   expect(sent).toEqual([{ method: "route", value: "work" }]);
   if (!cols()) await open();
   const card = await openCard();
+  await until(() => card.querySelector(".acpmux-cols-note")?.textContent === "Couldn’t switch account", actTurn);
   expect(card.querySelector(".acpmux-cols-note")?.textContent).toBe("Couldn’t switch account");
 });
 
