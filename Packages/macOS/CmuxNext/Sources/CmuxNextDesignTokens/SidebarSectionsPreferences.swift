@@ -98,13 +98,9 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// workspace titlebar dropdowns at all, i just want to have linear list of workspaces"): the +
     /// stands alone, and its right-click menu still holds the same chooser.
     public var showNewWorkspaceChooser = false
-    /// The sidebar prototypes Leo asked for as first-class toggles instead of palette or Debug
-    /// switches (2026-10-21: "They're just toggles in the app store area"), each on when its key or
-    /// its Debug tunable is (`SidebarFeatures`):
-    /// `sidebar.workspacesAsTabs`, one line per workspace and Cmd-Shift-[ / ] step workspaces. On by
-    /// default (Leo 2026-10-27: "what we want is that this is not the default" about showing every
-    /// tab and pane directly under each workspace).
-    /// Settings > Sidebar > Sidebar Layout exposes the same toggle for restoring the expanded rows.
+    /// `sidebar.workspacesAsTabs` shows one line per workspace and makes Cmd-Shift-[ / ]
+    /// step through workspaces. Turn it off in Settings > Sidebar > Sidebar Layout to restore
+    /// row details and cycle the focused pane's tabs instead.
     public var workspacesAsTabs = true
     /// `sidebar.chromeGroups`, a group's chip joined to a thicker rail with a clipped join and a rounded end;
     public var chromeGroups = false
