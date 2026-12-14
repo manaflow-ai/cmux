@@ -692,10 +692,11 @@ impl Drop for ControlMaster {
                 // The watchdog kills the group with SIGKILL when it drops: let ssh end on the
                 // SIGTERM first (an event, bounded), off this thread, then drop both.
                 // A bounded thread: it ends within DROP_GRACE plus the group's end.
-                let _ = std::thread::Builder::new().name("ssh-master-end".into()).spawn(move || {
-                    let _ = process.child.exited_within(cmux_process::DROP_GRACE);
-                    drop(process);
-                });
+                let _ =
+                    std::thread::Builder::new().name("ssh-master-end".into()).spawn(move || {
+                        let _ = process.child.exited_within(cmux_process::DROP_GRACE);
+                        drop(process);
+                    });
             }
         }
         let _ = std::fs::remove_file(&self.socket);
