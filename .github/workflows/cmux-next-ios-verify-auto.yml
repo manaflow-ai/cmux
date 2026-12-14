@@ -112,7 +112,7 @@ env:
 
 jobs:
   request:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request cmux ios verify
     # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
@@ -272,7 +272,7 @@ jobs:
 
   # -fleet: the gateway runner's hook takes only job ids ending in it.
   verify-fleet:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: cmux ios verify
     if: "${{ (github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0'))) && (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') }}"
     # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
@@ -408,6 +408,7 @@ jobs:
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: ${{ steps.resolve.outputs.go == 'true' }}
         with:
           ref: ${{ github.sha }}
@@ -631,7 +632,7 @@ jobs:
   # failed request of each pull request from the last hours on the bot App's own hour (hq
   # docs/handbook/cron-dispatch-on-job-token.md). Three attempts a run at most, so no request loops.
   catch-up:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: rerun refused ios verify requests
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}

@@ -3,6 +3,7 @@ import { useContext, useLayoutEffect, useState, useSyncExternalStore, type React
 import { useT } from "../i18n";
 import type { AcpmuxRow, QueueEdit } from "../model";
 import { Close } from "./icons";
+import { Tooltip } from "../../../ui/Tooltip";
 import { MessageCopy, MessageFooterRow } from "./MessageActions";
 import { ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions, type TakeBack } from "./turnActions";
@@ -130,26 +131,26 @@ export function PendingSteer({
       }
       action={
         offersSendNow && (
-          <button
-            type="button"
-            className="cv-user__send-now"
-            // No tooltip: its words say what it does, and a sentence in the one-line title tooltip
-            // (ui/titleTooltips.ts) was cut off (Leo, 2026-12-13: it "doesn't even show itself
-            // fully"). Copy and X keep their one-word tooltips.
-            disabled={busy || !sendNow}
-            data-pending-state={queuedNow ? "queued" : retrying ? "retrying" : "sending"}
-            onClick={() => {
-              if (!sendNow) return;
-              setSending(true);
-              void sendNow()
-                .then((sent) => {
-                  if (sent && promptId) markSentNow(promptId);
-                })
-                .finally(() => setSending(false));
-            }}
-          >
-            {t("steer.sendNow")}
-          </button>
+          // tooltip-allow: the explanation distinguishes stopping a step from ending the turn.
+          <Tooltip className="ui-card" label={t("steer.sendNow")} detail={t("steer.sendNowHelp")} side="top">
+            <button
+              type="button"
+              className="cv-user__send-now"
+              disabled={busy || !sendNow}
+              data-pending-state={queuedNow ? "queued" : retrying ? "retrying" : "sending"}
+              onClick={() => {
+                if (!sendNow) return;
+                setSending(true);
+                void sendNow()
+                  .then((sent) => {
+                    if (sent && promptId) markSentNow(promptId);
+                  })
+                  .finally(() => setSending(false));
+              }}
+            >
+              {t("steer.sendNow")}
+            </button>
+          </Tooltip>
         )
       }
     />

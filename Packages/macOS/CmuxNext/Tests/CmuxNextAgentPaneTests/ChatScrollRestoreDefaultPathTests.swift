@@ -55,6 +55,34 @@ struct ChatScrollRestoreDefaultPathTests {
         #expect(Self.value(Self.call("chat.scrollAnchor.get", ["sessionId": "s-1"])) is NSNull)
     }
 
+    /// A place carries the record its row was made by (`seq`), so a reopen reads the page around it
+    /// before it draws, never the newest page first and then scrolled up to it (Leo, 2026-12-10). A
+    /// place kept before it was carried (no `seq`) still reads back, without one.
+    @Test func aPlaceKeepsItsRowsRecordAndAnOldOneStillReads() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "anchors-seq-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let files = AgentPaneStateFiles()
+        defer {
+            AgentPaneScrollAnchors.shared = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+        AgentPaneScrollAnchors.shared = AgentPaneScrollAnchors(directory: directory, files: files)
+        _ = Self.value(Self.call("chat.scrollAnchor", ["sessionId": "s-1", "rowId": "user-361", "offset": 58.75, "seq": 361]))
+        _ = Self.value(Self.call("chat.scrollAnchor", ["sessionId": "s-2", "rowId": "user-7", "offset": 3]))
+        AgentPaneScrollAnchors.shared = AgentPaneScrollAnchors(directory: directory, files: files)
+        let kept = Self.value(Self.call("chat.scrollAnchor.get", ["sessionId": "s-1"])) as? [String: Any]
+        #expect(kept?["rowId"] as? String == "user-361")
+        #expect(kept?["seq"] as? Int == 361)
+        let old = Self.value(Self.call("chat.scrollAnchor.get", ["sessionId": "s-2"])) as? [String: Any]
+        #expect(old?["rowId"] as? String == "user-7")
+        #expect(old?["seq"] == nil)
+        #expect(AgentPaneScrollAnchor(rowId: "user-361", offset: 58.75, seq: 361).pageObject["seq"] == .number(361))
+        #expect(AgentPaneScrollAnchor(rowId: "user-7", offset: 3).pageObject["seq"] == nil)
+        // A file written before places carried a record decodes as before.
+        let decoded = try JSONDecoder().decode(AgentPaneScrollAnchor.self, from: Data(#"{"rowId":"r","offset":1}"#.utf8))
+        #expect(decoded == AgentPaneScrollAnchor(rowId: "r", offset: 1))
+    }
+
     /// A sidebar open adopts the spare page, which awaited `chat.scrollAnchor.get` (a host round trip
     /// raced against 250 ms) before its switch could draw. The adopt event carries the tab's place
     /// instead, as it carries the chat's tail: the place the tab left, null when none is kept (the

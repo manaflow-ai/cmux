@@ -445,6 +445,7 @@ jobs:
           steps.decide.outputs.variant == 'internal' &&
           steps.decide.outputs.last_uploaded_sha != ''
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Commits and trees only: the batch counts first-parent commits and
@@ -465,6 +466,7 @@ jobs:
         if: steps.checkout-first.outcome == 'failure'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Commits and trees only: the batch counts first-parent commits and
@@ -574,6 +576,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Shallow and without submodules: the iOS archive needs only the
@@ -1286,6 +1289,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
 
       - name: Assign uploaded build to the internal beta group
         run: |
@@ -1313,6 +1317,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           persist-credentials: false

@@ -7,6 +7,7 @@ calls first had its runs-on pinned to a label few runners carry, while many runn
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import textwrap
@@ -180,6 +181,26 @@ class RoutingSimTest(unittest.TestCase):
         self.assertNotIn("new-literal-label", out)
         self.assertIn("queue: [few-runners]", out)  # the capacity finding still holds
 
+    def test_label_the_base_lists_as_live_is_not_new(self):
+        # A job moved onto a label the base's .github/live-runner-labels.txt lists adds no label (2026-12-14,
+        # cmux#82883: the lane-host jobs moving from their old alias to cmux-agent-host-linux).
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
+        narrow = "few-runners"  # NARROW's label
+        (base / ".github" / "live-runner-labels.txt").write_text(f"# live\n{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertNotIn("new-literal-label", out)
+
+    def test_head_listing_a_label_does_not_bless_it(self):
+        base = tree(self.dir / "base", BROAD)
+        head = tree(self.dir / "head", NARROW)
+        narrow = "few-runners"  # NARROW's label
+        (head / ".github" / "live-runner-labels.txt").write_text(f"{narrow}\n", encoding="utf-8")
+        rc, out = self.run_compare(base, head)
+        self.assertIn("new-literal-label", out)
+
     def test_no_census_runs_structural_checks(self):
         import contextlib
         import io
@@ -251,6 +272,39 @@ class RoutingSimTest(unittest.TestCase):
         self.assertEqual(out["cmux-lane-host-linux"]["backlog_end"], 0)
         self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
                            "a fixed runner, not a JIT one, still queues")
+
+    def saturated_census(self) -> None:
+        # shaped like the 2026-12-14 02:42Z census: cmux-linux served by owned one-job containers (HOST-oc-<8 hex>,
+        # re-registered after each job, so a fixed pool), about 4 in 10 busy at census time, plus offline leftovers
+        runners = [{"name": f"box-{i % 6}-oc-{i:08x}", "status": "online", "busy": i % 5 < 2,
+                    "labels": [{"name": "self-hosted"}, {"name": "cmux-linux"}]} for i in range(165)]
+        runners += [{"name": f"box-{i % 6}-oc-{0xff00 + i:08x}", "status": "offline", "busy": False,
+                     "labels": [{"name": "self-hosted"}, {"name": "cmux-linux"}]} for i in range(60)]
+        self.census.write_text(json.dumps({"runners": runners}))
+
+    @staticmethod
+    def jobs_workflow(prefix: str, n: int) -> str:
+        jobs = "".join(f"  {prefix}{i}:\n    runs-on: {BROAD}\n    steps:\n      - run: true\n" for i in range(n))
+        return f"name: {prefix}\non:\n  pull_request:\n    types: [opened, synchronize]\njobs:\n" + jobs
+
+    def test_cmux78472_one_short_job_on_a_queue_the_base_cannot_drain_passes(self):
+        # SATURATED_BASE: the base asks cmux-linux for about 3.7x its runners (220 jobs a push at 40 pushes an hour
+        # on 165 runners); a head that adds one planning job read as backlog +125 and was refused
+        self.saturated_census()
+        busy = {"busy.yml": self.jobs_workflow("work", 160)}
+        base = tree(self.dir / "base", BROAD, extra=busy)
+        head = tree(self.dir / "head", BROAD, extra=dict(busy, **{"verdict.yml": self.jobs_workflow("plan", 1)}))
+        rc, out = self.run_compare(base, head)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_real_share_of_new_work_on_a_queue_the_base_cannot_drain_fails(self):
+        self.saturated_census()
+        busy = {"busy.yml": self.jobs_workflow("work", 160)}
+        base = tree(self.dir / "base", BROAD, extra=busy)
+        head = tree(self.dir / "head", BROAD, extra=dict(busy, **{"more.yml": self.jobs_workflow("extra", 9)}))
+        rc, out = self.run_compare(base, head)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("load: [cmux-linux]", out)
 
     def test_replay_is_fast(self):
         import time
