@@ -168,7 +168,12 @@ function buildRenderCall(
     typeof input?.title === "string" && input.title.trim()
       ? input.title.trim()
       : path.split(/[\\/]/).pop() || undefined;
-  const outputId = typeof output?.id === "string" && output.id ? output.id : undefined;
+  const outputId =
+    typeof output?.id === "string" && output.id
+      ? output.id
+      : typeof input?.renderId === "string" && input.renderId
+        ? input.renderId
+        : undefined;
   return update
     ? { html: "", path, title, id: update, update: true }
     : { html: "", path, title, id: outputId ?? renderId(path) };

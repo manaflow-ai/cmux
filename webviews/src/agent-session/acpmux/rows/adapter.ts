@@ -86,7 +86,7 @@ export class ChatAdapter {
         const whole = snapshot.bodies.get(`prompt:${entry.id}`);
         return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
       }),
-      canLoadOlder: snapshot.hasBefore,
+      canLoadOlder: snapshot.canLoadOlder,
     };
   }
 }
