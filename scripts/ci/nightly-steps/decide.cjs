@@ -16,6 +16,7 @@ const spareReader = process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_
 const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
 const deadline = Math.min(Date.now() + 65 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
 if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('request', async (request, options) => {
+  let transportAttempts = 0;
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await request(options);
@@ -23,9 +24,17 @@ if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('req
       const status = error && error.status;
       const headers = (error && error.response && error.response.headers) || {};
       const message = String((error && error.message) || '');
+      const method = String(options.method || 'GET').toUpperCase();
       const limited = (status === 403 || status === 429) &&
         (headers['x-ratelimit-remaining'] === '0' || headers['retry-after'] !== undefined || /rate limit/i.test(message));
-      if (!limited) throw error;
+      // GitHub's client reports a connect timeout as an HttpError without a status code.
+      // Decide only reads here, so retry those transient transport failures without ever
+      // replaying a write or swallowing an authentication/permission error.
+      const code = String((error && error.code) || '');
+      const transport = (method === 'GET' || method === 'HEAD') &&
+        (/connect timeout|socket hang up|fetch failed/i.test(message) ||
+          /^(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)$/.test(code));
+      if (!limited && !transport) throw error;
       if (spareReader && String(options.method || 'GET').toUpperCase() === 'GET') {
         try {
           const { headers: { authorization, ...spareHeaders } = {}, request: _hooks, ...route } = options;
@@ -35,6 +44,19 @@ if (github.hook && typeof github.hook.wrap === 'function') github.hook.wrap('req
         } catch (spareError) {
           core.warning(`the spare token could not read ${options.url} either (${spareError && spareError.status}); waiting for the reset`);
         }
+      }
+      if (transport) {
+        transportAttempts += 1;
+        if (transportAttempts > 6 || Date.now() >= deadline) {
+          core.error(`GitHub API transport failed for ${method} ${options.url} after ${transportAttempts} attempt(s)`, {
+            title: 'GitHub API transport',
+          });
+          throw error;
+        }
+        const waitMs = Math.min(30000, 5000 * 2 ** (transportAttempts - 1), deadline - Date.now());
+        core.warning(`GitHub API transport failed for ${method} ${options.url}; retrying in ${Math.round(waitMs / 1000)} s (attempt ${transportAttempts})`);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
       }
       if (Date.now() >= deadline) throw error;
       const retryAfter = Number(headers['retry-after']);
