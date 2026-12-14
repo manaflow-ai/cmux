@@ -1197,7 +1197,12 @@ export function drawPaneBody({
                       // (never home or above it, cloudStartFolder), and whenever Cloud may be offered, the
                       // host's sandbox check still out included (newTabProjectPick); a home or root answer
                       // asks nothing here (the local start still asks on Return).
-                      {...newTabProjectPick(callNative, cloudOfferable, cloudFolderGrant.granting)}
+                      {...newTabProjectPick(
+                        callNative,
+                        cloudOfferable,
+                        cloudFolderGrant.granting,
+                        !quick && !remoteChat && !newTab.startsRemote && !snapshot.sessionId,
+                      )}
                       {...(!handshaken ? { startPending: true } : {})}
                       {...(newTabChatsPending ? { chatsPending: true } : {})}
                       {...((newTab.host ?? machineName) ? { machineName: (newTab.host ?? machineName)! } : {})}
