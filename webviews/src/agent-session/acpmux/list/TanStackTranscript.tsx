@@ -54,6 +54,7 @@ import { writeScrollBy, writeScrollTop } from "../conversation/scrollController"
 import { noteSendFromLatest } from "../conversation/sendMorph";
 import { thumbMotion } from "../conversation/thumbMotion.experiment";
 import { LIVE_THINKING } from "../conversation/turns";
+import { rowDomId } from "../transcript/rowDomId";
 import { deliberateClick } from "../conversation/useAnchoredCollapse";
 import { useBesideStack } from "../conversation/useBesideStack";
 import { attachUserScrollIntent, userScrollIntent } from "../conversation/userScroll";
@@ -964,6 +965,31 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     onProgrammaticWrite: noteProgrammaticWrite,
   });
 
+  // The Thinking line rides the translate geometry gives it, which a measured size reaches a frame after the
+  // text that grew the row above it: for that frame it sat inside the reply, then jumped. A commit that grew
+  // the row above moves the line under it by the gap it had, read from the row's box as it is now.
+  const liveSeen = useRef<{ edge: number; gap: number } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const root = scroller.current;
+    const live = root?.querySelector<HTMLElement>(`#${CSS.escape(rowDomId(LIVE_THINKING))}`);
+    if (!root || !live) {
+      liveSeen.current = undefined;
+      return;
+    }
+    let above: HTMLElement | undefined;
+    for (const row of root.querySelectorAll<HTMLElement>(".acpmux-row")) {
+      if (row === live) break;
+      if (row.offsetHeight > 0) above = row;
+    }
+    const placed = /translateY\((-?[\d.]+)px\)/.exec(live.style.transform);
+    if (!above || !placed) return;
+    const edge = (parseFloat(above.style.top) || 0) + (parseFloat(above.style.marginTop) || 0) + above.offsetHeight;
+    const seen = liveSeen.current;
+    const at = Number(placed[1]);
+    if (seen && Math.abs(edge - seen.edge) > 0.5) live.style.transform = `translateY(${edge + seen.gap}px)`;
+    else liveSeen.current = { edge, gap: at - edge };
+    if (seen && Math.abs(edge - seen.edge) > 0.5) liveSeen.current = { edge, gap: seen.gap };
+  });
   const chaseWantedRef = useRef(false);
   chaseWantedRef.current = following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer;
   const chaseWorkingRef = useRef(working);
