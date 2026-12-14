@@ -474,6 +474,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "cloud-acpmux-v1",
             "needs-you-v1",
             "appearance-v1",
+            "daemon-deflate-stream-v1",
             "browser-stream-v1",
             "browser-video-track-v1",
             "surface-stream-v1",
@@ -565,20 +566,76 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .open("file-preview", serde_json::json!({"path": fixture.root.join("notes.md").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(json_frame(preview.recv().await), serde_json::json!({"size": 8}));
+    assert_eq!(json_frame(preview.recv().await)["size"], 8);
     assert_eq!(drain(&mut preview).await, (b"# hello\n".to_vec(), "eof".into()));
     let mut secret_preview = link
         .open("file-preview", serde_json::json!({"path": fixture.outside.join("secret").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(json_frame(secret_preview.recv().await), serde_json::json!({"size": 4}));
+    assert_eq!(json_frame(secret_preview.recv().await)["size"], 4);
     assert_eq!(drain(&mut secret_preview).await, (b"nope".to_vec(), "eof".into()));
     let empty_path = fixture.root.join("empty-preview.bin");
     std::fs::write(&empty_path, []).unwrap();
     let mut empty_preview =
         link.open("file-preview", serde_json::json!({"path": empty_path.to_str().unwrap()})).await.unwrap();
-    assert_eq!(json_frame(empty_preview.recv().await), serde_json::json!({"size": 0}));
+    assert_eq!(json_frame(empty_preview.recv().await)["size"], 0);
     assert_eq!(drain(&mut empty_preview).await, (Vec::new(), "eof".into()));
+
+    // A part of a file: a first screen, then the rest from where it stopped; an offset into
+    // a file that changed since starts over; a length of 0 is the header alone.
+    let long_path = fixture.root.join("long.txt");
+    let long: Vec<u8> = (0..200_000u32).map(|index| b'a' + (index % 26) as u8).collect();
+    std::fs::write(&long_path, &long).unwrap();
+    let long_arg = long_path.to_str().unwrap();
+    let mut first =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": "70000"})).await.unwrap();
+    let header = json_frame(first.recv().await);
+    assert_eq!(
+        (header["size"].as_u64(), header["offset"].as_u64(), header["length"].as_u64()),
+        (Some(200_000), Some(0), Some(70_000))
+    );
+    let modified = header["modified"].as_u64().unwrap();
+    assert!(modified > 0);
+    let (first_bytes, code) = drain(&mut first).await;
+    assert_eq!(code, "eof");
+    let mut rest = link
+        .open(
+            "file-preview",
+            serde_json::json!({"path": long_arg, "offset": "70000", "modified": modified.to_string()}),
+        )
+        .await
+        .unwrap();
+    let header = json_frame(rest.recv().await);
+    assert_eq!((header["offset"].as_u64(), header.get("length")), (Some(70_000), None));
+    let (rest_bytes, _) = drain(&mut rest).await;
+    assert!([first_bytes, rest_bytes].concat() == long, "the two parts are not the file");
+    let mut check =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": 0})).await.unwrap();
+    let header = json_frame(check.recv().await);
+    assert_eq!((header["size"].as_u64(), header["modified"].as_u64()), (Some(200_000), Some(modified)));
+    assert_eq!(drain(&mut check).await, (Vec::new(), "eof".into()));
+    // The tag is the same while the file is, and another once it was written again.
+    let tag = header["tag"].as_str().unwrap().to_owned();
+    assert!(!tag.is_empty());
+    // (Past one tick of a Linux filesystem's clock; APFS stamps to the nanosecond.)
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::write(&long_path, &long).unwrap();
+    let mut rewritten =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": 0})).await.unwrap();
+    assert_ne!(json_frame(rewritten.recv().await)["tag"], tag);
+    let _ = drain(&mut rewritten).await;
+    let modified = std::fs::metadata(&long_path).unwrap().modified().unwrap();
+    let modified =
+        u64::try_from(modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    let mut stale = link
+        .open(
+            "file-preview",
+            serde_json::json!({"path": long_arg, "offset": 70_000, "modified": modified + 1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json_frame(stale.recv().await)["offset"], 0);
+    assert!(drain(&mut stale).await.0 == long);
 
     // acpmux: one data frame per WebSocket message.
     let mut acp = link.open("acpmux", serde_json::json!({})).await.unwrap();
@@ -1040,6 +1097,117 @@ async fn an_upload_past_the_old_100_mib_cap_is_saved_whole() {
     let path = std::path::PathBuf::from(reply["path"].as_str().unwrap());
     assert!(path.starts_with(&fixture.uploads), "{path:?}");
     assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
+}
+
+/// Opens `upload-resume` for `bytes` and reads the Mac's first frame: how much it holds. An
+/// upload whose earlier channel is still ending is `busy` for a moment.
+async fn open_resumable(
+    link: &cmux_mobile_link::Link,
+    id: &str,
+    name: &str,
+    bytes: &[u8],
+    hash: &str,
+) -> (Channel, u64) {
+    for _ in 0..200 {
+        let mut channel = link
+            .open(
+                "upload-resume",
+                serde_json::json!({"name": name, "size": bytes.len().to_string(), "id": id, "sha256": hash}),
+            )
+            .await
+            .unwrap();
+        let first = json_frame(channel.recv().await);
+        if let Some(offset) = first["offset"].as_u64() {
+            return (channel, offset);
+        }
+        assert_eq!(first["error"], "busy", "{first}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the upload stayed busy");
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A resumable upload cut at random places, by a closed channel or by a whole dropped link,
+/// goes on from what the Mac holds each time and is saved byte for byte; the answer a phone
+/// lost is given again without a second copy; bytes that are not the file's are never saved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resumable_upload_goes_on_after_drops_and_saves_the_same_bytes() {
+    let fixture = fixture(FakeOptions::default()).await;
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize
+    };
+    for round in 0..4 {
+        let bytes: Vec<u8> = (0..(700_000 + next() % 900_000)).map(|_| next() as u8).collect();
+        let hash = sha256_hex(&bytes);
+        let id = format!("resume-test-{round}");
+        let mut connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+        let mut resumed_from = Vec::new();
+        let reply = loop {
+            let (mut channel, offset) = open_resumable(&connected.link, &id, "clip.bin", &bytes, &hash).await;
+            let offset = usize::try_from(offset).unwrap();
+            resumed_from.push(offset);
+            // Most tries stop somewhere short of the end.
+            let last_try = resumed_from.len() > 5;
+            let stop = if last_try { bytes.len() } else { offset + next() % (bytes.len() - offset + 1) };
+            for chunk in bytes[offset..stop].chunks(64 * 1024) {
+                channel.send(Bytes::copy_from_slice(chunk)).await.unwrap();
+            }
+            if stop == bytes.len() {
+                let (reply, code) = drain(&mut channel).await;
+                assert_eq!(code, "eof", "{}", String::from_utf8_lossy(&reply));
+                break serde_json::from_slice::<serde_json::Value>(&reply).unwrap();
+            }
+            if next() % 2 == 0 {
+                channel.close("cancelled", "cut").await;
+            } else {
+                // The whole link goes, as on a network change; the next try is on a new one.
+                connected.link.close("cut");
+                connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial again");
+            }
+        };
+        // Each try went on from at least where the one before it began: nothing was sent twice
+        // from zero once the Mac held bytes.
+        assert!(resumed_from.windows(2).all(|pair| pair[0] <= pair[1]), "{resumed_from:?}");
+        assert_eq!(reply["size"].as_u64(), Some(bytes.len() as u64));
+        let path = std::path::PathBuf::from(reply["path"].as_str().unwrap());
+        assert!(std::fs::read(&path).unwrap() == bytes, "round {round}: saved bytes differ");
+
+        // The phone that never read that answer opens again: the same answer, no second file.
+        let (mut again, offset) = open_resumable(&connected.link, &id, "clip.bin", &bytes, &hash).await;
+        assert_eq!(offset, bytes.len() as u64);
+        let (reply_again, code) = drain(&mut again).await;
+        assert_eq!(code, "eof");
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&reply_again).unwrap(), reply);
+        let folder = path.parent().unwrap();
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1, "round {round}: one file in {folder:?}");
+    }
+
+    // Bytes that do not hash to what the phone said are dropped, and the next try starts at 0.
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let bytes = vec![7u8; 100_000];
+    let wrong = sha256_hex(b"something else");
+    let (mut channel, offset) =
+        open_resumable(&connected.link, "resume-test-wrong", "w.bin", &bytes, &wrong).await;
+    assert_eq!(offset, 0);
+    channel.send(Bytes::from(bytes.clone())).await.unwrap();
+    let (reply, code) = drain(&mut channel).await;
+    assert_eq!(code, "hash_mismatch", "{}", String::from_utf8_lossy(&reply));
+    let (_channel, offset) =
+        open_resumable(&connected.link, "resume-test-wrong", "w.bin", &bytes, &wrong).await;
+    assert_eq!(offset, 0);
+    // A name that is not an upload's is refused before any byte.
+    let mut bad = connected
+        .link
+        .open("upload-resume", serde_json::json!({"name": "x", "size": 1, "id": "../x", "sha256": wrong}))
+        .await
+        .unwrap();
+    assert_eq!(drain(&mut bad).await.1, "bad_request");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1881,6 +2049,99 @@ async fn a_busy_terminal_channel_the_phone_closes_still_releases_its_size() {
     }
 }
 
+/// A `file-preview` read cut at random points (the link under a big file drops) goes on from
+/// where it stopped: the next read asks from its offset (`cmux_mobile_link::body::Transfer`),
+/// the Mac answers the rest, and the joined bytes are the file's. A file that changed between
+/// two reads starts over. The reads ride the `body` lane's own stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_preview_read_resumes_after_drops() {
+    use cmux_mobile_link::body::{Start, Transfer};
+    let fixture = fixture(FakeOptions::default()).await;
+    let path = fixture.root.join("video.bin");
+    let size = 3 * 1024 * 1024 + 4321usize;
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let original: Vec<u8> = (0..size).map(|_| random() as u8).collect();
+    std::fs::write(&path, &original).unwrap();
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let mut transfer = Transfer::new();
+    let mut kept: Vec<u8> = Vec::new();
+    let mut reads = 0;
+    let mut resumes = 0;
+    while !transfer.done() {
+        reads += 1;
+        assert!(reads < 40, "the read never finished");
+        let mut channel = connected
+            .link
+            .open_on("file-preview", transfer.args(path.to_str().unwrap()), cmux_mobile_link::Lane::Body)
+            .await
+            .unwrap();
+        assert!(channel.sender.on_own_stream(), "the read rides the body lane");
+        let header =
+            match tokio::time::timeout(Duration::from_secs(10), channel.recv()).await.expect("header") {
+                Some(ChannelEvent::Data(data)) => data,
+                other => panic!("unexpected {other:?}"),
+            };
+        match transfer.header(&header).expect("a header") {
+            Start::Resume => resumes += 1,
+            Start::Restart => kept.clear(),
+        }
+        // This read is cut after a random number of bytes (the first six reads), then one runs out.
+        let cut = if reads <= 6 { 100_000 + (random() % 700_000) as usize } else { usize::MAX };
+        let mut got = 0usize;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(30), channel.recv()).await.expect("in time") {
+                Some(ChannelEvent::Data(data)) => {
+                    transfer.bytes(data.len() as u64).expect("no more than the size");
+                    kept.extend_from_slice(&data);
+                    got += data.len();
+                    if got >= cut {
+                        channel.close("cancelled", "the link dropped").await;
+                        break;
+                    }
+                }
+                Some(ChannelEvent::Closed(info)) => {
+                    assert_eq!(info.code, "eof");
+                    break;
+                }
+                None => break,
+            }
+        }
+    }
+    assert!(resumes >= 5, "{resumes} of {reads} reads went on from an offset");
+    assert_eq!(kept.len(), original.len());
+    assert!(kept == original, "the joined reads are the file");
+
+    // The file changes after a partial read: the next read starts over and gets the new one.
+    let mut transfer = Transfer::new();
+    let mut channel =
+        connected.link.open("file-preview", transfer.args(path.to_str().unwrap())).await.unwrap();
+    let header = json_frame(channel.recv().await);
+    assert_eq!(header["offset"], 0);
+    transfer.header(header.to_string().as_bytes()).unwrap();
+    if let Some(ChannelEvent::Data(data)) = channel.recv().await {
+        transfer.bytes(data.len() as u64).unwrap();
+    }
+    channel.close("cancelled", "the link dropped").await;
+    assert!(transfer.have() > 0);
+    let changed: Vec<u8> = original.iter().rev().take(200_000).copied().collect();
+    // A different modification time even on a coarse clock.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    std::fs::write(&path, &changed).unwrap();
+    let mut channel =
+        connected.link.open("file-preview", transfer.args(path.to_str().unwrap())).await.unwrap();
+    let header = json_frame(channel.recv().await);
+    assert_eq!(header["offset"], 0, "{header}");
+    assert_eq!(transfer.header(header.to_string().as_bytes()), Ok(Start::Restart));
+    assert_eq!(drain(&mut channel).await, (changed, "eof".into()));
+    connected.link.close("done");
+}
+
 /// A Mac file opened for preview has no size cap (Leo, 2026-10-26: "WE NEED ARBITARRILY
 /// LARGE FILES OF ANY TYPE"): a sparse file past the old 64 MiB cap streams whole, and no
 /// message the phone receives is larger than one link data chunk, so neither side holds
@@ -1921,7 +2182,7 @@ async fn a_file_past_the_old_64_mib_cap_streams_whole_in_bounded_chunks() {
         let mut channel =
             connected.link.open(service, serde_json::json!({"path": path.to_str().unwrap()})).await.unwrap();
         if service == "file-preview" {
-            assert_eq!(json_frame(channel.recv().await), serde_json::json!({"size": size}));
+            assert_eq!(json_frame(channel.recv().await)["size"], size);
         }
         let mut hasher = Sha256::new();
         let (mut received, mut largest): (u64, usize) = (0, 0);

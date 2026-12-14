@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { componentEntry } from "../gallery/format";
 import type { Play } from "../gallery/play";
 import { UiProvider, type UiDirection } from "../ui/UiProvider";
-import { lostCopy } from "./DiffEmptyState";
+import { lostCopy } from "./diffLostCopy";
 import { EmptyState, RecentList } from "./EmptyState";
 import type { DiffLostTab, RecentItem } from "./ops";
 import { viewerEmptyStrings } from "./strings";

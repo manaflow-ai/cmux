@@ -79,8 +79,8 @@ FLEET_ROUTE = re.compile(r"vars\.CI_NIGHTLY_ONLY_RUNNER|vars\.CI_NIGHTLY_NEXT_BU
 # Blacksmith Linux alone fails test_no_new_nightly_job_rides_blacksmith_linux_alone.
 BLACKSMITH_LINUX_ONLY_DEBT: frozenset[str] = frozenset()
 
-# Secret-free late bookkeeping and advisory verdicts have no fresh fleet lease.
-# Only these centrally declared light jobs may bootstrap on hosted Linux.
+# These publication controls run on the nightly-only pool. The failure reporter
+# uses the bot App to file incidents, so it needs the routing environment.
 PUBLICATION_POOL_JOBS = (
     "visual-gate-nightly-verdict", "report-visual-gate-nightly",
     "report-nightly-failure",
@@ -181,7 +181,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 self.assertLess(ensure, names.index("Wait through GitHub API rate limits in this job's gh calls"))
                 self.assertLess(ensure, names.index(first_gh_step))
         script = (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text()
-        self.assertIn("apt-get install -y -q gh", script)
+        # Linux takes the .deb without root: an owned cmux-need-secret* runner has no sudo.
+        self.assertIn("apt-get download -q gh", script)
+        self.assertIn("dpkg-deb -x", script)
         self.assertIn("HOMEBREW_NO_AUTO_UPDATE=1 \"$brew\" install gh", script)
         self.assertIn("https://cli.github.com/packages", script)
         self.assertIn("::error", script)
@@ -394,8 +396,24 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 # On the nightly-only minis now, so never a hosted light job.
                 self.assertNotIn(f"nightly.yml#{name}", declared)
                 self.assertNotIn("pick-nightly-build-runner", jobs[name]["needs"])
-                self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on_text(jobs[name], name))
-                self.assertIsNone(workflow_jobs.resolve(jobs[name]).environment)
+                job = jobs[name]
+                if job.get("uses"):
+                    # A same-run reusable workflow (#80787): its one job runs on the runner_label its caller passes,
+                    # so that value is the route; the callee may not pick a runner of its own.
+                    callee = yaml.safe_load((ROOT / str(job["uses"]).removeprefix("./")).read_text(encoding="utf-8"))
+                    self.assertEqual([str(callee_job.get("runs-on")) for callee_job in callee["jobs"].values()],
+                                     ["${{ inputs.runner_label }}"])
+                    runs_on = str((job.get("with") or {}).get("runner_label") or "")
+                    self.assertTrue(runs_on.startswith("${{"), runs_on)
+                else:
+                    runs_on = runs_on_text(job, name)
+                self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on)
+                environment = workflow_jobs.resolve(job).environment
+                if name == "report-nightly-failure":
+                    self.assertEqual(environment, {"name": "ci-routing-agent", "deployment": False})
+                    self.assertEqual(workflow_jobs.secret_names(job) - {"GITHUB_TOKEN"}, {"CMUX_BOT_APP_KEY"})
+                else:
+                    self.assertIsNone(environment)
 
     def test_no_job_takes_a_mac_only_while_the_overflow_switch_is_on(self) -> None:
         """The overflow switch never sends a job to a macOS label it would not take otherwise.

@@ -79,7 +79,9 @@ mod tests {
         let out = asked(with_meta);
         assert_eq!(out["params"]["_meta"]["acpmux"], json!({"chunkDeltas": true, "omitTimeBreakdown": true}));
         for said in ["true", "false"] {
-            let text = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"_meta":{{"acpmux":{{"omitTimeBreakdown":{said}}}}}}}}}"#);
+            let text = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"_meta":{{"acpmux":{{"omitTimeBreakdown":{said}}}}}}}}}"#
+            );
             assert_eq!(initialize(&text), None, "the phone's own word stands");
         }
     }

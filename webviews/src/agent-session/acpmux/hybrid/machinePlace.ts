@@ -24,7 +24,6 @@ export const MACHINE_PLACE_HINT_KEYS = {
 const MACHINE_PLACE_ORDER: readonly HybridPin[] = ["local", "auto", "cloud"];
 
 /// The offered choices in the row's order (Local, AutoCloud, Cloud), whatever order the app sent.
-/// No AutoCloud while its feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
 export function machinePlaceModes(modes: readonly HybridPin[]): HybridPin[] {
   const offered = gatedPlaceModes(modes);
   return MACHINE_PLACE_ORDER.filter((mode) => offered.includes(mode));

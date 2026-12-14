@@ -49,6 +49,7 @@ fn serve_io(
         writeln!(out, "ready")?;
         out.flush()?;
         let mut line = Vec::new();
+        let mut started_session = None;
         loop {
             line.clear();
             // A compact JSON [identity,event,payload] line. Match the one-shot limit
@@ -64,6 +65,13 @@ fn serve_io(
             let result = (|| -> anyhow::Result<()> {
                 let (key, event, native): (String, String, Value) = serde_json::from_slice(&line)?;
                 let identity = identity(&key).context("invalid plugin event identity")?;
+                session_ledger::record_plugin_event(
+                    source,
+                    &event,
+                    &native,
+                    &mut started_session,
+                    true,
+                );
                 let (id, encoded) =
                     encode_native(source, &event, Some(terminal), native, Some(identity))?;
                 if let Ok(spool) = hook_spool::Spool::for_request(journal, &encoded)

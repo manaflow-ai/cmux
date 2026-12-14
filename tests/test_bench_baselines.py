@@ -213,6 +213,29 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("unreachable", res.stderr)
 
+    def test_over_the_nightly_baseline_is_red_only_when_slower_than_base_on_this_runner(self):
+        """cmux#81588: a TOML-only change was red at 0.39-0.50 s against a 0.22 s nightly baseline while the base
+        measured 0.33-0.54 s on one fleet host. Over the nightly baseline, the bench runs at --base-ref on the same
+        runner: as slow as base is a notice and exits 0; more than 15% slower than base stays red."""
+        self.record("1.0,1.0,1.0")
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        # Head repeats come first, then the base's.
+        slow_runner = self.cli(*args, values="1.5,1.5,1.5,1.45,1.5,1.55", stdin="fake/x.py\n")
+        self.assertEqual(slow_runner.returncode, 0, slow_runner.stdout + slow_runner.stderr)
+        self.assertIn("over-nightly-base-too", slow_runner.stdout)
+        self.assertIn("this runner is slow, not the change", slow_runner.stderr)
+        slow_change = self.cli(*args, values="1.5,1.5,1.5,1.0,1.0,1.0", stdin="fake/x.py\n")
+        self.assertEqual(slow_change.returncode, 1, slow_change.stdout + slow_change.stderr)
+        self.assertIn("regressed", slow_change.stdout)
+        # Without --base-ref, over the nightly baseline is red as before.
+        bare = self.cli(*args[:-2], values="1.5,1.5,1.5", stdin="fake/x.py\n")
+        self.assertEqual(bare.returncode, 1, bare.stdout + bare.stderr)
+        # Inside the baseline, no base is checked out.
+        fast = self.cli(*args, values="1.0,1.0,1.0", stdin="fake/x.py\n")
+        self.assertEqual(fast.returncode, 0, fast.stdout + fast.stderr)
+        self.assertNotIn("compare with HEAD on this runner", fast.stderr)
+
     def test_other_machine_class_compares_with_base_on_this_runner(self):
         """cmux#65157: a baseline from another CPU in the same pool is never the yardstick. A pull request on a
         machine class the nightly did not record finds no baseline, runs the bench at --base-ref on its own runner
