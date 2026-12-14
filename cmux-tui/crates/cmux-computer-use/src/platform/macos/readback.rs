@@ -188,9 +188,9 @@ pub(super) enum Check {
     EndsWith { texts: Vec<(Ax, Option<String>)>, ch: char },
     /// Any of these holds (only the ones that state a change count).
     Any(Vec<Check>),
-    /// The document file `path` was written after `before` (its mtime) and,
-    /// when the window reports it, its edited state is cleared.
-    Saved { path: String, before: f64, win: Ax },
+    /// The same document file was written after its baseline mtime, and
+    /// any reported edited state is cleared.
+    Saved { path: String, before: f64, edited_before: Option<bool>, win: Ax },
     /// The list `el` has one new row selected (not among `names`).
     NewRow { el: Ax, names: Vec<String> },
     /// Type-to-select in the list `el` picked a row starting with `typed`;
@@ -433,6 +433,21 @@ pub(super) fn typed_shows(before: &str, after: &str, text: &str) -> bool {
 /// forward.
 pub(super) fn saved(before: Option<f64>, after: Option<f64>) -> bool {
     matches!((before, after), (Some(b), Some(a)) if a > b)
+}
+
+/// Save evidence must still belong to the original document. A previously
+/// available edited-state flag disappearing is insufficient to show a save.
+pub(super) fn saved_document(
+    path: &str,
+    current_path: Option<&str>,
+    before: f64,
+    after: Option<f64>,
+    edited_before: Option<bool>,
+    edited_after: Option<bool>,
+) -> bool {
+    current_path == Some(path)
+        && saved(Some(before), after)
+        && matches!((edited_before, edited_after), (_, Some(false)) | (None, None))
 }
 
 /// Whether exactly one row is selected and its name was not among the
@@ -725,7 +740,8 @@ impl Check {
     pub(super) fn saved_doc(win: &Ax) -> Option<Check> {
         let path = document_path(win)?;
         let before = mtime(&path)?;
-        Some(Check::Saved { path, before, win: win.clone() })
+        let edited_before = edited(win).ok()?;
+        Some(Check::Saved { path, before, edited_before, win: win.clone() })
     }
 
     /// A new row selected in the list `el`: its rows' names before.
@@ -919,11 +935,18 @@ impl Check {
                     texts.iter().zip(after).map(|((_, b), a)| (b.clone(), a)).collect();
                 one_changed_ending(&pairs, *ch).then_some(true)
             }
-            Check::Saved { path, before, win } => {
-                let written = saved(Some(*before), mtime(path));
-                // An edited state that cannot be read says nothing.
-                let clean = edited(win).ok()? != Some(true);
-                (written && clean).then_some(true)
+            Check::Saved { path, before, edited_before, win } => {
+                let current_path = document_path(win);
+                let edited_after = edited(win).ok()?;
+                saved_document(
+                    path,
+                    current_path.as_deref(),
+                    *before,
+                    mtime(path),
+                    *edited_before,
+                    edited_after,
+                )
+                .then_some(true)
             }
             Check::NewRow { el, names } => {
                 new_row_selected(names, &row_names(el, "AXSelectedRows")?).then_some(true)
