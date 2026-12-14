@@ -43,8 +43,7 @@ RETIRED_LABELS: frozenset[str] = frozenset({
 # A job that needs root on a VM thrown away after it, which no owned label gives (owned elastic runners run each job
 # as a user with no sudo, by design): its one-job VM label, held to its `# ephemeral-required` mark and its sudo
 # calls, so the entry fails once either goes. Nothing else goes here without both.
-ROOT_VM = {("blacksmith-16vcpu-ubuntu-2404", "machine-vault-e2e.yml machine_join runs-on"):
-           "cmux#77286: about 60 sudo calls (useradd, systemctl, nsenter into PID 1) holding account secrets"}
+ROOT_VM: dict[tuple[str, str], str] = {}  # empty since cmux#81086 moved machine_join onto a live Namespace VM
 # Size words of the CI v2 Mac grant (cmuxterm-hq build-fleet/internal/sched grant.go sizeCoresRE, sizeMemRE, sizeSimRE,
 # sizeDiskRE): the controller grants any N and the one-job runner carries the words the job asks, so no runner lists
 # them before the grant. cmux#79794 dropped cmux-sim-1 from the iOS stress job because this lint read it dead, which
