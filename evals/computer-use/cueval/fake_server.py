@@ -189,6 +189,8 @@ class Server:
             w.scroll(a.get("dy", 0))
         else:
             return {"isError": True, "content": [{"type": "text", "text": f"unknown tool {name}"}]}
+        if "error_after_effect" in self.faults:
+            return {"isError": True, "content": [{"type": "text", "text": "injected action error after effect"}]}
         return text({"ok": True})
 
 

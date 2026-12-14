@@ -139,8 +139,21 @@ class Prune(unittest.TestCase):
         self.assertEqual(api.deleted, [])
 
     def test_the_rules_cover_every_build_package_upload(self):
+        # The expected cmux-tui names come from the script this test imports, never a count: CI lays cmux-infra's
+        # ci-stable scripts/ci over this checkout (RFD 0284), whose rules() also covers every run_drop_names() name
+        # (cmux#45526), while a plain checkout's copy may predate that. A hard-coded 5 went red on the overlaid tree
+        # and a hard-coded 8 on the plain one (#81733, #81759).
         names = prune.rules()
-        self.assertEqual(len([n for n in names if n.startswith("cmux-tui-")]), 5)
+        expected = {f"cmux-tui-{t}" for t in prune.TARGETS + ("x86_64-pc-windows-gnu",)}
+        drops = prune.run_drop_names()
+        if drops & set(names) - expected:
+            # A script that reclaims a finished run's drops reclaims every one of them, never some.
+            self.assertLessEqual(drops, set(names))
+            expected |= {n for n in drops if n.startswith("cmux-tui-")}
+        self.assertEqual({n for n in names if n.startswith("cmux-tui-")}, expected)
+        self.assertTrue({f"cmux-tui-{t}" for t in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+                                                  "x86_64-apple-darwin", "aarch64-apple-darwin",
+                                                  "x86_64-pc-windows-gnu")} <= expected)
         self.assertEqual(len([n for n in names if n.startswith("gallery-stage-")]), 0)
         workflow = (ROOT / ".github/workflows/cmux-tui-build-package.yml")
         if workflow.exists():
@@ -305,13 +318,15 @@ class Workflow(unittest.TestCase):
             "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
             "pr-media": ("41 6 * * 1", "pr-media"),
         }
-        # RFD 0284's overlay caller lays cmux-infra's scripts/ci for the routes; it is no task of its own, and its shape
-        # is tests/test_ci_infra_overlay_steps.py's.
-        self.assertEqual(set(workflow["jobs"]), set(routes) | {"ci-infra-overlay"})
-        self.assertEqual(workflow["jobs"]["ci-infra-overlay"]["uses"], "./.github/workflows/ci-infra-overlay.yml")
+        # Every job is a route: since #82199 (RFD 0284, batch 11 of #81601) each lays ci-stable scripts/ci itself
+        # through .github/actions/ci-infra-lay, so no ci-infra-overlay job runs ahead of them.
+        self.assertEqual(set(workflow["jobs"]), set(routes))
         for name, (cron, task) in routes.items():
             with self.subTest(job=name):
                 job = workflow["jobs"][name]
+                self.assertNotIn("needs", job)
+                lays = [step for step in job["steps"] if step.get("uses") == "./.github/actions/ci-infra-lay"]
+                self.assertEqual([step["with"]["path"] for step in lays], ["scripts/ci"])
                 guard = "github.ref == 'refs/heads/main'"
                 if name == "pr-media":
                     guard = "github.repository_owner == 'manaflow-ai' && " + guard

@@ -384,7 +384,7 @@ mod tests {
         let command = parse(&words("url --port 3000 --target machine:vm_selected")).unwrap();
         let fresh = json!({"port":3000,"url":"https://fresh.preview.cmux.dev", "origin":"https://fresh.preview.cmux.dev"});
         let inventory = json!({"machine":"vm_selected", "previews":[
-            {"port":8080,"url":"https://other.preview.cmux.dev/"}, fresh.clone()
+            {"port":8080,"url":"https://other.preview.cmux.dev/"}, fresh
         ]});
         assert_eq!(preview_result(&command, inventory).unwrap(), fresh);
         let wrong = json!({"machine":"vm_other", "previews":[fresh]});

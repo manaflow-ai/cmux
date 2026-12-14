@@ -255,6 +255,14 @@ describe("cmux-next docs", () => {
 
   // The cmux CLI embeds docs/cmux-next/guide/pages.json (`cmux docs guide`), so agents read the
   // pages with no network. The files are generated; this fails when they are stale.
+  test("the settings guide distinguishes live values from offline schema discovery", () => {
+    const guide = buildLocalGuide()["settings.md"];
+    expect(guide).toContain("`cmux settings list` to read effective values and defaults");
+    expect(guide).toContain("`cmux settings list --keys`");
+    expect(guide).toContain("`cmux settings schema`");
+    expect(guide).not.toContain("`cmux settings get` print it");
+  });
+
   test("the local guide in docs/cmux-next/guide is fresh against the pages", () => {
     const expected = buildLocalGuide();
     const dir = join(repo, "docs/cmux-next/guide");

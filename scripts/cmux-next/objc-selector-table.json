@@ -227,6 +227,12 @@
    "26.5.1": true,
    "26.6": true
   },
+  "NSButton call:otherMouseDown/1": {
+   "27.0.1": true
+  },
+  "NSButton call:otherMouseUp/1": {
+   "27.0.1": true
+  },
   "NSButton call:performKeyEquivalent/1": {
    "27.0.1": true,
    "27.0": true,

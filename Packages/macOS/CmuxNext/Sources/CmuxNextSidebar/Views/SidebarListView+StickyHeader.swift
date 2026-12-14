@@ -75,6 +75,7 @@ extension SidebarListViewComponents {
     /// loop while covered (`SidebarRowView.isVeiled`), so VoiceOver and the keyboard reach the header, not a row under it.
     /// A walk over the rows that start within one header height: constant per scroll frame.
     func updateVeiledRows() {
+        if stuckHeader == nil, veiledRows.isEmpty { return }
         var covered: Set<SidebarRowKey> = []
         if let stuck = stuckHeader, let band = stuckBand, var index = displayed.lastIndex(startingAtOrBefore: band.minY) {
             let rows = displayed.rows

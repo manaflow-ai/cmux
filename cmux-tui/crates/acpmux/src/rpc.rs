@@ -905,6 +905,7 @@ pub mod method {
     /// The other sessions, here and on peers, that work on the files, topic, branch or folder
     /// a query names (`hub/touched.rs`, `touched_files.rs`).
     pub const MUX_WHO_ELSE: &str = "_acpmux/who_else";
+    pub const MUX_WORKSPACE_ROSTER: &str = "_acpmux/workspace_roster";
     /// A send noted: the daemon answers when one caller sent the same prompt to many sessions
     /// within a minute (`send_fanout.rs`). It refuses nothing.
     pub const MUX_SEND_FANOUT: &str = "_acpmux/send_fanout";
@@ -1430,6 +1431,12 @@ mod line_tests;
 /// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
 /// report of the turn does not reach the same session again.
 pub(crate) const READS_REPLY_META: &str = "readsReply";
+
+/// `_meta.acpmux` key of a `session/prompt`: how long, in ms, its caller still waits for the
+/// reply (`acpmux run --timeout`). A prompt for a chat on a peer whose link is down waits for the
+/// link that long, not only `PROMPT_LINK_WAIT` (`server/peer_forward/link_wait.rs`
+/// `brief_link_wait`).
+pub(crate) const LINK_WAIT_MS_META: &str = "linkWaitMs";
 
 /// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
 /// for it.

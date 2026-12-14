@@ -178,6 +178,7 @@ for t in \
   tests/test_ci_web_bundles_compiler_cache.py \
   tests/test_ci_workflow_apt_mirror_sync.py \
   tests/test_ci_workflow_file_size.py \
+  tests/test_ci_workflow_growth_warn.py \
   tests/test_ci_workflow_guards_are_wired.py \
   tests/test_ci_workflow_path_filter_parity.py \
   tests/test_ci_workflow_paths_cover_inputs.py \

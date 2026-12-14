@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import Darwin
 import Foundation
 import Security
 
@@ -72,6 +73,24 @@ nonisolated enum CEFKeychainMigration {
         case sharedKeyNotReadable
         /// Adding the own item failed; Chromium tries again (add-only) when it starts.
         case addFailed(OSStatus)
+    }
+
+    /// Timestamps the keychain call on its own thread so a busy launch cannot inflate the measured span.
+    static func prepareForStartup(
+        item: CEFKeychainItem,
+        root: URL,
+        switches: [String],
+        keychain: CEFLoginKeychainAccess
+    ) -> Task<Outcome, Never> {
+        // task-owner: the runtime retains and shares the task across the first Chromium callers
+        Task.detached(priority: .userInitiated) {
+            let started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            let outcome = CEFKeyTagMigration.prepareKeychain(item: item, root: root, switches: switches, keychain: keychain)
+            let prepared = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            CEFRuntime.markOffMain("keychain_started", at: started)
+            CEFRuntime.markOffMain("keychain_prepared", at: prepared)
+            return outcome
+        }
     }
 
     /// Chromium writes `Local State` at the root cache when it first runs; also check `Default`/`Profile-*`

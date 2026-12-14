@@ -1489,28 +1489,6 @@ impl Hub {
                 child.set("subagentId", json!(c.subagent_id));
             }
             self.append(session, "mux", "fork_child", child);
-        } else {
-            // Publish the durable result before any await can lose the reply. A partial
-            // journal stays reserved and is never mistaken for a completed child on retry.
-            if new.append_errors.load(Ordering::SeqCst) != 0 {
-                return Err(super::fork_before::refused(
-                    "fork.incomplete",
-                    "child journal could not be stored",
-                ));
-            }
-            self.store
-                .flush_session(&new.id)
-                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
-            let mut meta = new.meta.lock().unwrap_or_else(|e| e.into_inner());
-            let mut ready = meta.clone();
-            if let Some(boundary) = ready.fork_before.as_mut() {
-                boundary.ready = true;
-            }
-            self.store
-                .save(&ready)
-                .and_then(|()| self.store.flush_session(&new.id))
-                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
-            *meta = ready;
         }
         // The forked agent session lives in the parent's process. Load it in
         // its own process so one session keeps one child. Fork Conversation
@@ -1528,8 +1506,34 @@ impl Hub {
             crate::routes::copy_chat_binding(&home, &session.id, &new.id)
                 .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
         }
-        new.fork_made();
-        self.save_meta(&new);
+        if before.is_some() {
+            // The route and transcript must both exist before the reservation is
+            // acknowledged. In particular, a crash during route inheritance cannot
+            // turn an unfinished Edit and Resend into a successful retry.
+            if new.append_errors.load(Ordering::SeqCst) != 0 {
+                return Err(super::fork_before::refused(
+                    "fork.incomplete",
+                    "child journal could not be stored",
+                ));
+            }
+            self.store
+                .flush_session(&new.id)
+                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
+            new.fork_made();
+            let mut meta = new.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ready = meta.clone();
+            if let Some(boundary) = ready.fork_before.as_mut() {
+                boundary.ready = true;
+            }
+            self.store
+                .save(&ready)
+                .and_then(|()| self.store.flush_session(&new.id))
+                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
+            *meta = ready;
+        } else {
+            new.fork_made();
+            self.save_meta(&new);
+        }
         creation_guard.disarm();
         crate::fork_spec::log(&spec, &session.id, &new.id);
         if let Some(checked) = checked {
@@ -1734,16 +1738,10 @@ impl Hub {
 }
 
 /// The thinking effort `m` runs at: Claude Code's (Ultracode too), else the value of its effort
-/// option, whatever the harness calls it (`reasoning_effort` in Codex).
+/// option, whatever the harness calls it (`reasoning_effort` in Codex, `thinking_level` in
+/// Antigravity, `thought_level` in Pi).
 fn chat_effort(m: &SessionMeta) -> Option<String> {
-    super::model_options::current_effort(m).or_else(|| {
-        let opts = m.config_options.as_deref().and_then(Value::as_array)?;
-        opts.iter()
-            .filter(|o| {
-                o.get("id").and_then(Value::as_str).is_some_and(super::start_defaults::is_effort_id)
-            })
-            .find_map(|o| o.get("currentValue").and_then(Value::as_str).map(str::to_owned))
-    })
+    super::model_options::current_effort(m)
 }
 
 /// Whether `m`'s effort option lists `effort` as a value.

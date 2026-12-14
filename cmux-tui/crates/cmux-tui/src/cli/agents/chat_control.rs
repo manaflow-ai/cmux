@@ -706,7 +706,14 @@ pub(in crate::cli) fn new(
     let attachments = checked_attachments(&chat.attach)?;
     // The app's own acpmux when the caller's is another one (a Chief turn): the chat is one
     // of the app's ordinary chats, as New Agent Chat makes, not a subagent of the caller's.
-    let app_socket = chat::app_acpmux(global);
+    let route = chat::ChatRoute::resolve(
+        global,
+        chat::ChatTarget::NewChat {
+            in_existing_workspace: chat.workspace.is_some() || chat.pane.is_some(),
+        },
+    )?;
+    let global = &route.global;
+    let app_socket = &route.acpmux;
     let socket = app_socket.as_deref();
     let place = place(global, chat)?;
     // A chat here runs in the caller's folder when none is named; on a peer, the peer picks

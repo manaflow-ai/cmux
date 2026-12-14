@@ -559,6 +559,10 @@ fn build_harness_command(
                 let mac = cfg!(target_os = "macos");
                 let mut pins =
                     session_tmp::env_for(&dir, agent, blank, mac, runtime.as_deref(), uid);
+                let app_host = super::browser_host_probe::listening_app_browser_host(
+                    crate::agent_tools::app_daemon_socket(),
+                );
+                session_tmp::app_browser_host_pin(&mut pins, agent, blank, app_host);
                 if family_name == "claude" {
                     // Only the profile's own value wins: one the daemon
                     // inherited (started from a Claude) is another session's.
@@ -648,6 +652,12 @@ fn build_harness_command(
     if session.is_some() && crate::github_session_env::lent() {
         let current = command_env_with(&cmd, !remote_environment);
         crate::github_session_env::apply(&mut cmd, &current);
+    }
+    // A folder projected from the Mac: git compares only what the manifest carries, so the
+    // session's first `git status` fetches no file (`projected_git_env.rs`).
+    if !remote_environment {
+        let current = command_env_with(&cmd, true);
+        cmd.envs(crate::projected_git_env::entries(&current, cwd));
     }
     if opencode_ask {
         ask_opencode(&mut cmd, name, !remote_environment);

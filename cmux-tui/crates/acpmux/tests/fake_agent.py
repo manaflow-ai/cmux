@@ -2346,6 +2346,14 @@ def handle_prompt(rid, params):
     # "work-for: S" is a task that takes S seconds of wall clock (RFD 0135's lid-close gate): one
     # finished tool call a second, each titled with the unix ms it ran at, so a reader can tell
     # whether the work went on through a window or stopped in it. A session/cancel ends it.
+    # An interactive render followed by work, for comparing the running and settled transcript.
+    if text.startswith("render-then-work:"):
+        page = """<title>Demo card</title><button onclick="this.textContent='Replayed'">Replay</button>"""
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "demo-render", "title": "mcp__cmux__render",
+                     "kind": "other", "status": "in_progress", "rawInput": {"html": page}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "demo-render", "status": "completed",
+                     "rawOutput": {"rendered": True}})
+        text = "work-for:" + text.split(":", 1)[1]
     if text.startswith("work-for:"):
         seconds = float(text.split(":", 1)[1].strip() or "0")
         deadline, n = time.monotonic() + seconds, 0
@@ -2870,6 +2878,20 @@ def main():
         if m == "session/new" and os.environ.get("FAKE_CWD_LOG"):
             with open(os.environ["FAKE_CWD_LOG"], "a") as log:
                 log.write(json.dumps({"process": os.getcwd(), "session": params.get("cwd")}) + "\n")
+        # FAKE_AWS_SDK_CHAIN=1: an agent with no provider picked that falls back to the AWS SDK's
+        # default chain at session/new (Hermes Agent's Bedrock detection): it runs the
+        # credential_process of the profile in AWS_CONFIG_FILE or ~/.aws/config, as botocore does.
+        if m == "session/new" and os.environ.get("FAKE_AWS_SDK_CHAIN") == "1":
+            import configparser, shlex, subprocess
+            path = os.environ.get("AWS_CONFIG_FILE") or os.path.expanduser("~/.aws/config")
+            parser = configparser.ConfigParser()
+            if os.path.isfile(path):
+                parser.read(path)
+            name = os.environ.get("AWS_PROFILE") or "default"
+            section = name if name == "default" else f"profile {name}"
+            helper = parser.get(section, "credential_process", fallback=None)
+            if helper:
+                subprocess.run(shlex.split(helper), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # FAKE_REQUIRE_KEY_AUTH=1: an agent that signs in with an API key (Antigravity's `agy acp`):
         # it lists "gemini-api-key" and starts, loads or resumes a session only after an
         # authenticate with it, and only when GEMINI_API_KEY is set.
