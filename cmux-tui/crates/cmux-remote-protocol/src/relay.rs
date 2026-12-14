@@ -67,6 +67,12 @@ pub struct RelayTicketClaims {
     /// is signed and why both ends of one deploy always agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
+    /// The region of the slot object that minted this Join ticket: a slot whose daemon registered
+    /// from a region is served by an object named for that region, placed there
+    /// (`relays/cloudflare-do` placement.rs), and the circuit reports its lease to that object.
+    /// Absent on the wire, and from the signing payload, when None, like `region`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 impl RelayTicketClaims {
@@ -366,6 +372,7 @@ mod grant_tests {
             expires_at_unix: 1_300,
             grant: grant.map(str::to_owned),
             region: None,
+            home: None,
         }
     }
 
@@ -450,6 +457,7 @@ mod region_lockstep_tests {
             expires_at_unix: 1_300,
             grant: None,
             region: region.map(str::to_owned),
+            home: None,
         }
     }
 

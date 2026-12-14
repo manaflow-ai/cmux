@@ -56,7 +56,13 @@ export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) =
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
 /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.
 /// `settle`: a growth whose room waits for the field to land takes it now (before another measure).
-export type DockMotion = { resized: () => void; toGrow: () => number; settle: () => void; stop: () => void };
+export type DockMotion = {
+  resized: () => void;
+  toGrow: () => number;
+  settle: () => void;
+  freeze: () => void;
+  stop: () => void;
+};
 
 /**
  * Watches `dock` for what moves the rows of `view` with it. `measure(toGrow)` measures the stack and
@@ -314,6 +320,17 @@ export function watchDockMotion(
     if (snapped >= 0.5 && Math.abs(Math.abs(delta) - snapped) < 1) return;
     playRoomGiven(rows, -delta);
   }
+  const freeze = () => {
+    takeRoom();
+    const rows = thread();
+    const move = rise;
+    const before = rows ? drawnY(rows) : 0;
+    release(false);
+    if (!move || rise !== move) return;
+    move.cancel();
+    rise = undefined;
+    if (rows) list?.moveBy(drawnY(rows) - before);
+  };
   /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride
   /// that far on the compositor and the room wait for the field to land: the view follows its latest
   /// row, overflows already (taking the room scrolls it to the end by as much), and the stack stays
@@ -382,6 +399,7 @@ export function watchDockMotion(
     resized,
     toGrow,
     settle: () => takeRoom(),
+    freeze,
     stop: () => {
       deferred = undefined;
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);

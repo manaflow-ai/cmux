@@ -73,15 +73,86 @@ STATE_EVENTS = ("workflow_dispatch", "schedule", "push")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ISSUE_TITLE = "cmux-next perf regression"
 ISSUE_MARK = "<!-- cmux-next-perf-cron -->"
-BENCH_WORKER = "cmux20-bench"
-# Every bench host: a controller worker (labels bench, measure) that runs no CI job. BENCH_WORKER first (its app cache).
-BENCH_HOSTS = (BENCH_WORKER, "cmux18-bench")
+# The bench workers: controller workers (labels bench, measure) that run no CI job, read at run time from the fleet's
+# own record, never written here (Leo, 2026-12-13: "dont hardcode stuff"). Until 2026-12-13 this was a constant, and
+# when the bench moved to another worker on 2026-12-07 every tip still asked the old one first (goal tabs-keep-speed
+# stored no row from 12-08). bench_workers names the sources, in order; BENCH_HOSTS is the list, BENCH_WORKER its
+# first (its app cache).
+BENCH_WORKERS_ENV = "PERF_CRON_BENCH_WORKERS"  # comma list: a caller's override (tests name theirs in a fixture)
+BENCH_ROLE = "bench"  # the fleet registry's role_holders[BENCH_ROLE]: the hosts that hold the bench
+# The registry file the caller names (FLEET_REGISTRY): its role_holders map. The controller names a host's bench
+# worker HOST-bench: the registry holds hosts, the controller's queue holds workers.
+BENCH_WORKER_SUFFIX = "-bench"
+# Rows stored before host keys (3c2bfd8efbb) all came from the one bench worker of that time: a fact of the stored
+# history, not the bench of today (legacy_row_name, name_legacy_parts). Fleet host names stay out of public code
+# (private-names), so the operator names it (PERF_CRON_LEGACY_BENCH_WORKER); unnamed, it is the first bench worker,
+# as before 2026-12-13. Every run since 3c2bfd8efbb saved its state renamed (migrate_state), so few such rows remain.
+LEGACY_BENCH_WORKER_ENV = "PERF_CRON_LEGACY_BENCH_WORKER"
+
+
+def legacy_bench_worker(environ=None):
+    """The worker of rows and parts stored before host keys: LEGACY_BENCH_WORKER_ENV, else BENCH_WORKER."""
+    environ = os.environ if environ is None else environ
+    named = (environ.get(LEGACY_BENCH_WORKER_ENV) or "").strip()
+    return named if HOST_RE.match(named) else BENCH_WORKER
+
+
+# The hosts feed's whys of a worker that is not there at all (HOST_REFUSING_WHYS has the rest, which pass).
+BENCH_ABSENT_WHYS = frozenset({"unavailable", "offline"})
+
+
+def registry_bench_workers(environ=None):
+    """The bench workers of the fleet registry's bench role (role_holders[BENCH_ROLE], hosts, each named as its
+    worker HOST-bench; a holder already named so is kept), or () when no registry is readable or it names none."""
+    environ = os.environ if environ is None else environ
+    named = (environ.get("FLEET_REGISTRY") or "").strip()
+    for path in [named] if named else []:
+        try:
+            with open(path, encoding="utf-8") as f:
+                holders = (json.load(f).get("role_holders") or {}).get(BENCH_ROLE)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(holders, list):
+            out = [h if h.endswith(BENCH_WORKER_SUFFIX) else h + BENCH_WORKER_SUFFIX
+                   for h in holders if isinstance(h, str) and h.strip()]
+            return tuple(dict.fromkeys(w for w in out if HOST_RE.match(w)))
+    return ()
+
+
+def feed_bench_workers(raw):
+    """The bench workers the controller's hosts feed lists (CONTROLLER_HOSTS_URL), for a plan runner with no registry
+    file: every HOST-bench worker the feed does not read as absent (BENCH_ABSENT_WHYS), by name."""
+    hosts = raw.get("hosts") if isinstance(raw, dict) else None
+    if not isinstance(hosts, dict):
+        return ()
+    return tuple(sorted(w for w, h in hosts.items() if isinstance(w, str) and w.endswith(BENCH_WORKER_SUFFIX)
+                        and HOST_RE.match(w) and not (isinstance(h, dict) and h.get("why") in BENCH_ABSENT_WHYS)))
+
+
+def bench_workers(environ=None):
+    """The bench workers, first source that names one: BENCH_WORKERS_ENV, then the fleet registry's bench role
+    (registry_bench_workers). () when neither does: the plan then reads them from the hosts feed (adopt_bench_workers)."""
+    environ = os.environ if environ is None else environ
+    named = [w.strip() for w in (environ.get(BENCH_WORKERS_ENV) or "").split(",") if HOST_RE.match(w.strip())]
+    return tuple(dict.fromkeys(named)) or registry_bench_workers(environ)
+
+
+def adopt_bench_workers(workers):
+    """Set BENCH_HOSTS and BENCH_WORKER for this run (the plan, from the hosts feed, when bench_workers named none)."""
+    global BENCH_HOSTS, BENCH_WORKER
+    BENCH_HOSTS = tuple(workers)
+    BENCH_WORKER = BENCH_HOSTS[0] if BENCH_HOSTS else ""
+
+
+BENCH_HOSTS = ()
+BENCH_WORKER = ""
 # A row's name carries the host that measured it ("panes.1x2.split.frame@cmux20-bench"): the controller runs a part on
 # any idle measure worker (lead decision 2026-10-24), every part of one measurement on the host that built its app, and
 # a row is only ever compared with values of the same host. A diff row carries the GitHub runner class instead.
 HOST_SEP = "@"
 # A worker name the cron puts into a request job's name (the controller's perfCronJobName takes the same).
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+adopt_bench_workers(bench_workers())
 # The Linux part's rows carry the GitHub runner class that measured them (diff.stream.p95@blacksmith-32vcpu-ubuntu-2404):
 # the classes differ in CPU, so a row is compared only within its class. Before host keys every Linux row came from
 # this class (the linux job's runs-on: vars.LINUX_RUNNER is blacksmith-4vcpu-ubuntu-2404 on 2026-10-24, so the job
@@ -309,7 +380,9 @@ PARTS = [
      "harness": [f"scripts/cmux-next/{m}" for m in (
          "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
          "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
-     "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
+     # 1800 s for the bench, plus 1140 s since the two settled windows run 600 s (memory-agents-cron GOAL_WINDOW_S) for
+     # 30 s, plus a cold bench build (800 s) when this part runs first
+     "run_seconds": 3900},
     # The app's memory growth per simulated hour (memory-day-replay.py): a typical day of use replayed in about 18
     # minutes on the bench build (a chat workspace, a terminal tab with output, a browser tab, switches, the oldest
     # workspace closed, each simulated hour), MB/h per process kind (app, Chromium renderers, GPU, daemons, total).
@@ -940,11 +1013,11 @@ def macos_minor(version):
 
 
 def legacy_row_name(name):
-    """The name of a row stored before host keys (3c2bfd8efbb): every Mac row then came from BENCH_WORKER, and every
+    """The name of a row stored before host keys (3c2bfd8efbb): every Mac row then came from legacy_bench_worker(), and every
     Linux row from LEGACY_LINUX_CLASS (pure)."""
     if not isinstance(name, str) or HOST_SEP in name:
         return name
-    return f"{name}{HOST_SEP}{LEGACY_LINUX_CLASS if linux_row(name) else BENCH_WORKER}"
+    return f"{name}{HOST_SEP}{LEGACY_LINUX_CLASS if linux_row(name) else legacy_bench_worker()}"
 
 
 def rename_legacy_rows(state):
@@ -966,16 +1039,16 @@ def rename_legacy_rows(state):
 
 def name_legacy_parts(cur):
     """Give each done part of the measurement in flight that was stored before host keys its host, as
-    rename_legacy_rows does for rows: every Mac part then ran on BENCH_WORKER and the Linux part on LEGACY_LINUX_CLASS.
+    rename_legacy_rows does for rows: every Mac part then ran on legacy_bench_worker() and the Linux part on LEGACY_LINUX_CLASS.
     Since host keys the report stores the worker with every done part (one without is refused, not stored), so a done
-    part with no worker is one of those. Its later parts are asked for on BENCH_WORKER (its app cache)."""
+    part with no worker is one of those. Its later parts are asked for on legacy_bench_worker() (its app cache)."""
     if not isinstance(cur, dict) or not isinstance(cur.get("parts"), dict):
         return
     for name, p in cur["parts"].items():
         if isinstance(p, dict) and p.get("state") == "done" and not p.get("worker") and name in PART_BY_NAME:
-            p["worker"] = LEGACY_LINUX_CLASS if is_linux_part(name) else BENCH_WORKER
+            p["worker"] = LEGACY_LINUX_CLASS if is_linux_part(name) else legacy_bench_worker()
             if not is_linux_part(name):
-                cur.setdefault("host", BENCH_WORKER)
+                cur.setdefault("host", legacy_bench_worker())
 
 
 # ---------- rows and targets (pure) ----------
@@ -2093,15 +2166,18 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         return why
     product = [p for p in goal_product_fixed(state, cur, newest, changed) if p in supported_parts(newest)]
     if product:
-        # No hold, as for a harness fix: the goal's row is what the measurement is for, and the part has not run, so
-        # nothing done is lost. Once in a row (last_tip_product_superseded).
+        # Only the parts whose code the newer commit changed give way: the tip in flight runs every other Mac part, and
+        # the next tip, which has the change, measures those first (part_order: their rows go stale). Ending every Mac
+        # part for one goal's change gave away every other tip's Mac pass: chat-anim's code (goal typing-latency)
+        # changes most hours, so from 2026-12-08 every other tip ended its 28 Mac parts "chat-anim has a product
+        # change to its goal's code" (0213fc206146, 2026-12-13 08:19Z) and the tip between waited for its own pass,
+        # and the tabs part (goal tabs-keep-speed) stored no row for five days. No cur["superseded"]: that record ends
+        # the measurement's remaining parts after SUPERSEDED_LINUX_HOURS.
         why = f"{', '.join(product)} {PRODUCT_FIX_MARK} at {newest[:12]}"
-        for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
-            cur["parts"][name] = {"state": "superseded", "reason": why}
-            cur["parts_todo"].remove(name)
-        cur.pop("host_asked_since", None)
-        end_yield(cur, t)
-        cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
+        for name in product:
+            if name in cur["parts_todo"]:
+                cur["parts"][name] = {"state": "superseded", "reason": why}
+                cur["parts_todo"].remove(name)
         return why
     missing = unread_missing(state, cur)
     if not missing or not newest or last_tip_product_superseded(state):
@@ -4878,6 +4954,13 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         r["confirmed"] = True
         # The newest reading of an open regression (this run's value), as a recovering one keeps above.
         r["last_p95"], r["last_at"] = r["p95"], iso(t)
+        # The newest reading of an open regression, beside its first_bad record (which stays the detection): a tip
+        # measurement replaces it; a bisect step measures an older commit, so it keeps the one it had. Without it a
+        # still-regressed row showed its detection-time value and date, and the probe read it as unmeasured.
+        if cur.get("kind") == "tip" and isinstance(r.get("p95"), (int, float)):
+            r["latest"] = {"sha": cur["sha"], "p95": r["p95"], "measured_at": iso(t), "run_url": run_url}
+        elif prev and isinstance(prev.get("latest"), dict):
+            r["latest"] = prev["latest"]
         regressions.append(r)
     now_bad = {r["name"] for r in regressions} | held
     row_ok.update({name: cur["sha"] for name in judged if name not in now_bad})
@@ -5242,6 +5325,14 @@ def plan(o):
     in_flight = state.get("current")
     hosts_raw = (controller_hosts_feed() if controller_route and ((candidate and not in_flight)
                                                                   or (in_flight and needs_mac(in_flight))) else None)
+    if not BENCH_HOSTS:
+        # No override and no registry copy on this runner (bench_workers): the controller's feed names them.
+        if hosts_raw is None and not no_mac:
+            hosts_raw_bench = controller_hosts_feed()
+        else:
+            hosts_raw_bench = hosts_raw
+        adopt_bench_workers(feed_bench_workers(hosts_raw_bench))
+        print(f"perf-cron: bench workers from the controller's hosts feed: {', '.join(BENCH_HOSTS) or 'none'}", flush=True)
     idle_hosts = idle_hosts_from(hosts_raw) if hosts_raw is not None and candidate and not in_flight else None
     host_whys = host_whys_from(hosts_raw) if hosts_raw is not None else None
     # Read only when a newer tip could take the Mac parts (supersede_for_unread): a running batch's done parts.
@@ -6309,6 +6400,14 @@ def report(o, t=None):
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
         path = os.path.join(part_dir, "result.json")
+        if cur and part in PART_BY_NAME and late_no_host(cur, part):
+            try:
+                with open(path) as f:
+                    late_done = json.load(f).get("state") == "done"
+            except (OSError, ValueError, AttributeError):
+                late_done = False
+            if late_done and reopen_late_no_host(cur, part):  # it ran after all (late_no_host)
+                changed = True
         if part in PART_BY_NAME and not (cur and part in cur["parts_todo"]) and store_side(state, part, part_dir, o.run_url, t):
             changed = True
             continue
@@ -6990,10 +7089,30 @@ def result_refusal(state, value):
                 f"{iso(ended)}, before the measurement in flight started ({iso(started)}); dropped")
     if value.get("step_id") and value["step_id"] in {(e or {}).get("step_id") for e in (cur.get("parts") or {}).values()}:
         return f"the controller's result of step {value['step_id']} was stored already; dropped"
-    if value["sha"] != cur.get("sha") or value["part"] not in (cur.get("parts_todo") or []):
+    if value["sha"] != cur.get("sha") or (value["part"] not in (cur.get("parts_todo") or [])
+                                          and not late_no_host(cur, value["part"])):
         return (f"the controller's {value['part']} result for {value['sha'][:12]} is not for the measurement in "
                 f"flight ({str(cur.get('sha') or 'none')[:12]}); dropped")
     return None
+
+
+def late_no_host(cur, part):
+    """Whether PART is a Mac part the measurement in flight ended as no_host (no_host_for_tip) (pure). The controller
+    keeps a batch it was asked for after the cron gives up on its host, and may run it elsewhere: 2026-12-13, tip
+    01b3712c's Mac parts were ended as no_host at 12:37Z, the batch ran on another bench host that afternoon, and
+    every result was dropped as not to do, so tabs-keep-speed read no row since 12-08 while its part ran green. Such
+    a result measured the part after all; result_refusal keeps it and the report stores it (reopen_late_no_host).
+    Detector: LateNoHostResultTests in tests/test_perf_cron.py."""
+    e = ((cur or {}).get("parts") or {}).get(part)
+    return not is_linux_part(part) and isinstance(e, dict) and e.get("state") == "no_host"
+
+
+def reopen_late_no_host(cur, part):
+    """Put a late no_host PART back into the measurement's parts_todo so its result is stored; whether it did."""
+    if not late_no_host(cur, part) or part in cur.get("parts_todo", []):
+        return False
+    cur.setdefault("parts_todo", []).append(part)
+    return True
 
 
 def result_plan(o, state, t):

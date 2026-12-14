@@ -40,6 +40,11 @@ for (const [name, make] of Object.entries(stores)) {
     store.set(list);
     let next = SIZE;
     const times: number[] = [];
+    const heapBefore = (() => {
+      Bun.gc(true);
+      return process.memoryUsage().heapUsed;
+    })();
+    const cpuBefore = process.cpuUsage();
     for (let round = 0; round < ROUNDS; round++) {
       const from = list;
       if (kind === "appended") list = [...list, row(next++)];
@@ -60,11 +65,18 @@ for (const [name, make] of Object.entries(stores)) {
       store.set(list);
       times.push(performance.now() - started);
     }
+    const cpu = process.cpuUsage(cpuBefore);
+    Bun.gc(true);
+    const heapDelta = (process.memoryUsage().heapUsed - heapBefore) / 1048576;
+    const cpuMs = (cpu.user + cpu.system) / 1000;
     times.sort((a, b) => a - b);
     const p50 = times[Math.floor(times.length / 2)]!;
     const p95 = times[Math.floor(times.length * 0.95)]!;
     results[name][kind] = Math.round(p50 * 1000) / 1000;
-    console.log(`${name} ${kind} n=${SIZE}: p50 ${p50.toFixed(3)} ms, p95 ${p95.toFixed(3)} ms per change`);
+    console.log(
+      `${name} ${kind} n=${SIZE}: p50 ${p50.toFixed(3)} ms, p95 ${p95.toFixed(3)} ms per change ` +
+        `cpu_ms=${cpuMs.toFixed(2)} heap_delta_mb=${heapDelta.toFixed(3)}`,
+    );
     perfRow({ name: `session_store_change.${name}.${kind}.n${SIZE}`, p50, p95, target: 1 });
   }
 }

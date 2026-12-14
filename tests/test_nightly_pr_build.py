@@ -223,6 +223,8 @@ class Route(unittest.TestCase):
         self.assertIn("sparse-checkout-cone-mode: false", checkout)
         for path in ("/.cargo/", "/cmux-tui/", "/cmux-next-ios/rust/", "/Native/OptChat/", "/scripts/"):
             self.assertIn(f"            {path}", checkout)
+        # Cargo reads the .gitignore files above each crate; a skipped one has no blob in a blobless clone.
+        self.assertIn("\n            .gitignore\n", checkout)
 
     def test_helper_sparse_checkout_holds_every_file_the_helpers_compile_in(self) -> None:
         # A file outside the sparse set that a helper crate reads at build time (include_str!, #[path], a

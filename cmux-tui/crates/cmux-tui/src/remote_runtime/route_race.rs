@@ -46,6 +46,7 @@ pub(crate) struct RouteRace {
 
 impl RouteRace {
     /// The stagger with no connect time to go by (`cmux_braid_path::STAGGER_UNKNOWN`).
+    #[cfg(test)]
     pub(crate) const UNKNOWN: Duration = cmux_braid_path::race::STAGGER_UNKNOWN;
 
     /// The race for a dial whose leading route last connected in `lead` (`None`: not known),

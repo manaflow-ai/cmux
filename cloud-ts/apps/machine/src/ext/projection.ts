@@ -1597,9 +1597,11 @@ export function startProjectionRemounts(
   const pending = new Map<string, Promise<void>>();
   const finish = new Map<string, () => void>();
   for (const records of projectionRecordGroups(api.home)) {
+    const eligible = records.filter((b) => !mounted.has(b.id) && existsSync(join(api.chatsDir, "folders", safe(b.sessionId))));
+    if (eligible.length === 0) continue;
     let resolve!: () => void;
-    let remaining = records.length;
-    const sessionId = records[0]!.sessionId;
+    let remaining = eligible.length;
+    const sessionId = eligible[0]!.sessionId;
     pending.set(
       sessionId,
       new Promise<void>((done) => {

@@ -338,6 +338,10 @@ func TestWriteClaudeSettingsFileRefusesSymlinkedDirectory(t *testing.T) {
 	if err := os.Mkdir(target, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The mode checked below, whatever the runner's umask (a 027 umask made it 0750).
+	if err := os.Chmod(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	stale := filepath.Join(target, "stale.json")
 	if err := os.WriteFile(stale, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)

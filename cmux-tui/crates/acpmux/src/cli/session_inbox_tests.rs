@@ -26,3 +26,15 @@ fn workspace_roster_links_label_each_inbox_message() {
         "from lane-a cmux://agent/codex/session-a cmux://tab/tab_0123456789abcdef0123456789abcdef, promptId p1"
     ));
 }
+
+#[test]
+fn each_thread_message_names_when_it_came() {
+    let thread = json!({"threadId": "topic:host/dp", "label": "host/dp", "messages": [
+        {"kind": "fyi", "from": "dp", "promptId": "p2", "text": "new", "at": 1797216046544_i64},
+        {"kind": "fyi", "from": "dp", "promptId": "p1", "text": "old", "at": "1796451199112"}
+    ]});
+    assert_eq!(
+        describe(&thread),
+        "Thread host/dp (topic:host/dp), newest first:\n\n[fyi] from dp, at 2026-12-14 02:40Z, promptId p2:\nnew\n\n[fyi] from dp, at 2026-12-05 06:13Z, promptId p1:\nold"
+    );
+}

@@ -2,8 +2,12 @@
 """Pure CLI-shape checks for the screen-sharing netem probe."""
 import importlib.util
 import io
+import json
 import os
 import pathlib
+import subprocess
+import sys
+import tempfile
 import types
 import unittest
 import unittest.mock
@@ -26,6 +30,22 @@ class ScreenShareNetemCliTests(unittest.TestCase):
 
     def _error(self, msg):
         raise ValueError(msg)
+
+    def test_input_latencies_keep_only_viewer_clock_durations(self):
+        report = {"g2g_ms": {"n": 2}, "sample_times": [
+            {"sent_ns": 10000000000000001, "decoded_ns": 10000000010000001, "capture_us": 0},
+            {"sent_ns": 3, "decoded_ns": 3},
+        ]}
+        self.assertEqual(netem.input_latencies_ms(report), [10.0, 0.0])
+
+    def test_input_latencies_require_complete_valid_samples(self):
+        for report in ({"g2g_ms": {"n": 1}},
+                       {"g2g_ms": {"n": 2}, "sample_times": [{"sent_ns": 1, "decoded_ns": 2}]},
+                       {"g2g_ms": {"n": 1}, "sample_times": [{"sent_ns": 2, "decoded_ns": 1}]},
+                       {"g2g_ms": {"n": 1}, "sample_times": [{"sent_ns": 1}]},
+                       {"g2g_ms": {"n": 1}, "sample_times": [None]}):
+            with self.subTest(report=report):
+                self.assertIsNone(netem.input_latencies_ms(report))
 
     def test_probe_runs_a_baseline_three_drops_and_a_switch_at_50ms_and_1pct(self):
         args = self._args(probe=True, rtt=0.0)
@@ -265,7 +285,7 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
             if line.strip().startswith("sudo") or " sudo " in line.split("#", 1)[0]:
                 self.fail(f"a sudo the cmux-has-netem VM would ask a password for: {line.strip()}")
         self.assertIn("scripts/as-root.sh --net python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py", workflow)
-        self.assertIn('"$as_root" apt-get update', workflow)
+        self.assertIn('"$as_root" env -u BASH_ENV bash scripts/ci/apt-retry.sh ', workflow)
 
     def test_as_root_runs_the_command_with_its_status(self):
         import subprocess, tempfile
@@ -291,6 +311,105 @@ class ScreenShareNetemSetupTests(unittest.TestCase):
             )
             self.assertEqual(run.returncode, 7, run.stderr)
             self.assertEqual(run.stdout, f"two\nlines|a b|{os.path.realpath(tmp)}")
+
+
+
+class ScreenShareNetemSummaryTests(unittest.TestCase):
+    def summary_rows(self, records):
+        script = PATH.with_name("screen-share-netem-summary.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "attempts.jsonl"
+            log.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            output = subprocess.check_output([sys.executable, str(script), str(log)], text=True)
+        return [[cell.strip() for cell in line.strip("|").split("|")]
+                for line in output.splitlines()[2:]]
+
+    def test_summary_keeps_failed_rows_without_bandwidth(self):
+        rows = self.summary_rows([
+            {"attempt": 1, "row": "drop-10s", "ok": False, "error": "refused"},
+            {"attempt": 2, "row": "drop-10s", "ok": False, "connect_ms": 50},
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]), 12)
+        self.assertEqual(rows[0][1:4], ["drop-10s", "1/2", "0/2"])
+        self.assertEqual(rows[0][-1], "-")
+
+    def test_summary_keeps_successful_rows_with_missing_or_zero_bandwidth(self):
+        rows = self.summary_rows([
+            {"attempt": 1, "row": "baseline", "ok": True, "connect_ms": 20},
+            {"attempt": 2, "row": "switch", "ok": True, "connect_ms": 30, "mbit_per_s": 0},
+        ])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row[1:4] for row in rows], [
+            ["baseline", "1/1", "1/1"], ["switch", "1/1", "1/1"],
+        ])
+        self.assertEqual([row[-1] for row in rows], ["-", "0.00"])
+
+    def test_summary_ignores_timing_footer(self):
+        rows = self.summary_rows([
+            {"attempt": 1, "row": "baseline", "ok": True, "connect_ms": 20, "mbit_per_s": 1.25},
+            {"stages": [{"total": 20}]},
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1:4], ["baseline", "1/1", "1/1"])
+        self.assertEqual(rows[0][-1], "1.25")
+
+
+    def test_summary_separates_rtt_and_loss(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "rtt_ms": 2, "loss_pct": 0, "ok": True, "connect_ms": 10},
+            {"row": "baseline", "rtt_ms": 2, "loss_pct": 0, "ok": True, "connect_ms": 20},
+            {"row": "baseline", "rtt_ms": 80, "loss_pct": 0, "ok": True, "connect_ms": 90},
+            {"row": "baseline", "rtt_ms": 80, "loss_pct": 5, "ok": False},
+        ])
+        self.assertEqual([row[1:4] for row in rows], [
+            ["baseline (RTT 2 ms, loss 0%)", "2/2", "2/2"],
+            ["baseline (RTT 80 ms, loss 0%)", "1/1", "1/1"],
+            ["baseline (RTT 80 ms, loss 5%)", "0/1", "0/1"],
+        ])
+        self.assertEqual([row[5] for row in rows], ["10/20", "90/90", "-/-"])
+
+    def test_summary_does_not_treat_unknown_conditions_as_zero(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "rtt_ms": 0, "loss_pct": 0, "ok": True, "connect_ms": 10},
+            {"row": "baseline", "rtt_ms": 0, "ok": False},
+            {"row": "baseline", "loss_pct": 0, "ok": False},
+            {"row": "baseline", "ok": False},
+        ])
+        self.assertEqual([row[1:4] for row in rows], [
+            ["baseline (RTT 0 ms, loss 0%)", "1/1", "1/1"],
+            ["baseline (RTT 0 ms, loss unknown)", "0/1", "0/1"],
+            ["baseline (RTT unknown, loss 0%)", "0/1", "0/1"],
+            ["baseline", "0/1", "0/1"],
+        ])
+
+
+    def test_summary_pools_individual_shown_samples(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "g2g_ms": {"n": 99, "p50": 10, "p95": 10},
+             "g2g_samples_ms": [10] * 99, "lost": 2},
+            {"row": "baseline", "g2g_ms": {"n": 1, "p50": 1000, "p95": 1000},
+             "g2g_samples_ms": [1000]},
+            {"row": "baseline", "ok": False},
+        ])
+        self.assertEqual(rows[0][4], "100/102")
+        self.assertEqual(rows[0][7], "10/10")
+
+    def test_summary_marks_legacy_or_incomplete_samples(self):
+        complete = {"row": "baseline", "g2g_ms": {"n": 2, "p50": 10, "p95": 20},
+                    "g2g_samples_ms": [10, 20]}
+        legacy = {"row": "baseline", "g2g_ms": {"n": 3, "p50": 50, "p95": 60}}
+        for extra in ({}, {"g2g_samples_ms": [50]}, {"g2g_samples_ms": [50, -1, 60]}):
+            with self.subTest(extra=extra):
+                rows = self.summary_rows([complete, {**legacy, **extra}])
+                self.assertEqual(rows[0][7], "30/60 (attempt aggregates)")
+
+    def test_summary_pooled_percentiles_match_viewer_rounding(self):
+        rows = self.summary_rows([
+            {"row": "baseline", "g2g_ms": {"n": 2, "p50": 20, "p95": 20},
+             "g2g_samples_ms": [0, 20]},
+        ])
+        self.assertEqual(rows[0][7], "20/20")
 
 
 if __name__ == "__main__":
