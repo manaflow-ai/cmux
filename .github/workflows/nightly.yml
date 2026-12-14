@@ -6544,8 +6544,7 @@ jobs:
         name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
-      - &rpn22
-        name: Restore pinned Node 22 from the CI cache bucket
+      - name: Restore pinned Node 22 from the CI cache bucket
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
         continue-on-error: true
@@ -6553,8 +6552,7 @@ jobs:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version_22 }}" || true
       - *set-up-node
-      - &x56b
-        name: Install build deps
+      - name: Install build deps
         if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
       - name: Finish signer shadow upload before secrets
@@ -6573,8 +6571,7 @@ jobs:
       - *x57
       - *x58
       - *x59
-      - &x60b
-        name: Probe the cmux NEXT App ID and profile (read-only)
+      - name: Probe the cmux NEXT App ID and profile (read-only)
         if: needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
         continue-on-error: true
         timeout-minutes: 2
