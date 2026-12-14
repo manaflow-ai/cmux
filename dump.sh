@@ -1,4 +1,4 @@
-CMUX_SEND_STREAM_DUMP=/tmp/ssm bun test test/send-stream-motion.test.ts -t "send: the spring" ; python3 - <<'PY'
+CMUX_SEND_STREAM_DUMP=/tmp/ssm bun test test/send-stream-motion.test.ts ; python3 - <<'PY'
 import json,glob
 for f in glob.glob('/tmp/ssm-*.json'):
     s=json.load(open(f)); print("DUMPFILE",f,len(s)); prev=None
