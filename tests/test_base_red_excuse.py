@@ -19507,9 +19507,10 @@ class OtherPrPeerVerdict(unittest.TestCase):
 
     MAIN_SHA = "9" * 40  # the default branch's tip
 
-    def github(self, peers, *, changed=(), event="pull_request", main_only=False):
+    def github(self, peers, *, changed=(), event="pull_request", main_only=False, setup_candidates=True):
         """EVENT: the pull-request event every run of the workflow has, and the one its `on:` names. MAIN_ONLY: the
-        workflow is on the default branch alone (MAIN_SHA), absent at every PR head and merge-base."""
+        workflow is on the default branch alone (MAIN_SHA), absent at every PR head and merge-base.
+        SETUP_CANDIDATES=False models an empty earlier setup-error search; the completed-run peer list is unchanged."""
         case = self
         head_job, head_log = OtherPrSetupRed.fixture(self, self.HEAD_JOB)
         peer_job, peer_log = OtherPrSetupRed.fixture(self, self.PEER_JOB)
@@ -19557,6 +19558,8 @@ class OtherPrPeerVerdict(unittest.TestCase):
                 if f"/actions/workflows/{case.WORKFLOW}/runs?" in route:
                     if f"event={event}&" not in route:
                         return {"workflow_runs": []}  # it never runs on feat-cmux-next, nor on the other PR event
+                    if not setup_candidates and "status=failure" in route:
+                        return {"workflow_runs": []}
                     return {"workflow_runs": [
                         {"event": event, "status": "completed", "path": case.PATH,
                          "workflow_id": case.WORKFLOW, "updated_at": "2026-11-15T17:17:00Z",
@@ -19654,15 +19657,29 @@ class OtherPrPeerVerdict(unittest.TestCase):
     def test_peer_job_lists_are_read_side_by_side(self):
         # cmux#71931, 2026-12-13: the peers' job lists were read one after another, each a second or more through a
         # loaded gh chain, and the land missed its merge deadline. Leo: "if it's slow, it's not good enough."
-        github = self.side_by_side(self.github([self.peer(i) for i in (1, 2, 3, 4)]), {50001, 50002, 50003})
-        self.assertIn("excused 'backend'", self.judge(github))
+        # The earlier setup-error reader is serial and has a separate test
+        # suite. Its candidate list must be empty here, otherwise it reaches
+        # the barrier before the parallel peer reader can start.
+        github = self.side_by_side(self.github([self.peer(i) for i in (1, 2, 3, 4)], setup_candidates=False),
+                                   {50001, 50002, 50003})
+        self.assertIn("excused 'backend': not this PR (its workflow's red on other PRs)", self.judge(github))
         self.assertEqual(self.peer_job_reads(github), [1, 2, 3])  # no read added: the fourth is never asked
 
     def test_a_missing_witness_reads_only_the_ones_still_needed(self):
         github = self.github([self.peer(1), self.peer(2), self.peer(3, step="Start per-run backend"), self.peer(4),
-                              self.peer(5)])
-        self.assertIn("excused 'backend'", self.judge(github))
+                              self.peer(5)], setup_candidates=False)
+        self.assertIn("excused 'backend': not this PR (its workflow's red on other PRs)", self.judge(github))
         self.assertEqual(self.peer_job_reads(github), [1, 2, 3, 4])
+
+    def test_peer_read_fixture_keeps_completed_runs_when_setup_search_is_empty(self):
+        peers = [self.peer(i) for i in (1, 2, 3)]
+        setup = f"repos/{REPO}/actions/workflows/{self.WORKFLOW}/runs?event=pull_request&status=failure"
+        completed = f"repos/{REPO}/actions/workflows/{self.WORKFLOW}/runs?event=pull_request&status=completed"
+        ordinary = self.github(peers)
+        isolated = self.github(peers, setup_candidates=False)
+        self.assertTrue(ordinary.json(setup)["workflow_runs"])
+        self.assertEqual(isolated.json(setup)["workflow_runs"], [])
+        self.assertEqual(isolated.json(completed), ordinary.json(completed))
 
     def test_two_matching_peers_do_not(self):
         with self.assertRaisesRegex(excuse.Refused, f"{self.REFUSED}.*not the workflow's red on other PRs: 'backend' "
