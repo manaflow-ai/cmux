@@ -9,6 +9,7 @@
 // + `newTab.inputReady`, and records typing, selection, IME composition, and queued Enter/Send
 // submits for atomic handoff once `NewTabScreen` hydrates.
 import { focusRoute } from "../../../ui/focusRoute";
+import { HARNESS_CATALOG_STORAGE_KEY } from "../catalogKey";
 import { KEPT_TRUST_KEY, keptAnswerDrawsCard } from "../folderTrust";
 import { readBootChromeCache, type NewTabBootChromeCache } from "./bootChromeCache";
 
@@ -87,7 +88,6 @@ const INPUT_READY_FALLBACK_MS = 300;
 const EARLY_CALL_ID_BASE = 1_500_000_000;
 const DEFAULT_PLACEHOLDER = "Ask anything, search, or enter a URL";
 const LAST_PICK_STORAGE_KEY = "cmux.acpmux.lastPick";
-const HARNESS_CATALOG_STORAGE_KEY = "cmux.acpmux.harnessCatalog.v1";
 const LAST_CHIPS_STORAGE_KEY = "cmux.acpmux.lastChips";
 const START_MODES_STORAGE_KEY = "cmux.acpmux.startModes.v1";
 const SVG_NS = "http://www.w3.org/2000/svg";

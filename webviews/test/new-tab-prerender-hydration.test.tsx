@@ -576,6 +576,23 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     expect(composerStates).toContain("#nt-boot");
   });
 
+  test("boot ignores a retired harness catalog and falls back to the cached label", () => {
+    const { win, doc } = makeBootDom({ context: { template: "minimal", lastAgent: "claude" } });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v1",
+      JSON.stringify({ catalog: [{ id: "claude", name: "Retired label", models: [] }], at: Date.now() }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.newTabBootChrome.v1",
+      JSON.stringify({ harnessLabels: { claude: "Claude Code" } }),
+    );
+
+    initNewTabBoot(doc, win);
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Claude Code");
+    expect(foot?.textContent).not.toContain("Retired label");
+  });
+
   test("initNewTabBoot synchronously populates placeholder, folder/machine chips, + button, model chip, and send button from known context", () => {
     const { win, doc } = makeBootDom({
       bridge: "cmuxPage",
@@ -592,7 +609,7 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
       },
     });
     win.localStorage.setItem(
-      "cmux.acpmux.harnessCatalog.v1",
+      "cmux.acpmux.harnessCatalog.v2",
       JSON.stringify({
         catalog: [
           {
@@ -653,7 +670,7 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
       },
     });
     win.localStorage.setItem(
-      "cmux.acpmux.harnessCatalog.v1",
+      "cmux.acpmux.harnessCatalog.v2",
       JSON.stringify({
         catalog: [
           {
