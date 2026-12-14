@@ -1,15 +1,11 @@
-"""The kit tests' repo reads reach a Linux pool phone (RFD 0051, simsdk cutover).
+"""Keep repository files read by kit tests available on simulators without a checkout.
 
-A CmuxMobileKit test that reads a repo file by its #filePath gets the Mac's build path, which a Linux pool phone
-does not have: 29 kit tests failed on every simsdk run (cmuxterm-hq 46210095237). Each such read goes through
-CheckoutPath.of (CMUX_REPO_ROOT on the phone), and every path read is in scripts/ci/ios-sim-repo-fixtures.txt,
-which ios_sim_repo_fixtures.sh packs and the fleet build's sparse checkout holds.
-Detector: this file (tests/test_ios_sim_repo_fixtures.py).
+Tests resolve paths through CheckoutPath.of. The simulator build checks out the
+manifest entries and packs them alongside the test products.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import unittest
@@ -89,19 +85,13 @@ class RepoFixturesTests(unittest.TestCase):
         listed = {l.strip() for l in block.splitlines()[1:]}
         self.assertEqual(sorted(set(manifest()) - listed), [], "kit-sim-fleet's sparse checkout lacks these")
 
-    def test_the_packers_pack_the_fixtures(self) -> None:
-        # ci-guards overlays scripts/ci with shared scripts. Check the PR's wiring
-        # independently of the version of the overlay installed on the runner.
-        def runner(name: str) -> str:
-            if os.environ.get("GITHUB_ACTIONS") == "true":
-                return subprocess.check_output(
-                    ["git", "show", f"HEAD:scripts/ci/{name}"], cwd=ROOT, text=True
-                )
-            return (ROOT / "scripts/ci" / name).read_text()
-
-        self.assertIn("ios_sim_repo_fixtures.sh", runner("ios-sim-pool.sh"))
-        self.assertEqual(KIT_YML.read_text().count("ios_sim_repo_fixtures.sh"), 2)
-        self.assertIn("CMUX_REPO_ROOT", runner("ios-sim-linux-test.sh"))
+    def test_both_build_paths_pack_the_fixtures(self) -> None:
+        workflow = KIT_YML.read_text()
+        for step in ("kit-sim-fleet", "kit-tests"):
+            with self.subTest(job=step):
+                job = workflow.split(f"\n  {step}:", 1)[1]
+                body = re.split(r"^  [\w-]+:", job, maxsplit=1, flags=re.MULTILINE)[0]
+                self.assertIn('scripts/ci/ios_sim_repo_fixtures.sh "$out"', body)
 
 
 if __name__ == "__main__":
