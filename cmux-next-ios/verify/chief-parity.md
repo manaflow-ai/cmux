@@ -50,6 +50,9 @@ the lab in these ways:
    commit), and `message.send` names the hash in an `attachment` part.
    Incoming attachment parts are read once with
    `conversation-attachment-read`, so the bubble can render from the bytes.
+   The bytes, read or sent, are kept on the phone's disk by their SHA-256
+   (`ChiefAttachmentBytes`, in the kept files' 512 MB, per account and Mac,
+   emptied at sign-out), so a later launch reads none of them again.
 4. **Compose opened the existing Chief chat.** That was not intended.
    Compose now opens Messages' New Message sheet: CmuxConversation's
    `ConversationComposeViewController` over a `ChiefDirectory`. The

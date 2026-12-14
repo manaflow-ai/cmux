@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 import { composerPickerEntries } from "./composerPickerEntries";
 import { useLiveSummary, useLiveSummaryValue } from "./liveSummary";
 import { acpmuxPerf } from "./perf";
@@ -903,12 +904,7 @@ export function ComposerPickers({
           signIn.logIn(pick.harness, command);
           return true;
         }
-        await postNative("tab.open", {
-          kind: "terminal",
-          text: command,
-          ...(setupCwd ? { cwd: setupCwd } : {}),
-          run: true,
-        });
+        await postNative("tab.open", loginTerminal(command, setupCwd));
         return true;
       },
       ...(setupPollMs ? { pollMs: setupPollMs } : {}),

@@ -7,17 +7,19 @@ fn only_the_known_agents_install() {
     assert_eq!(agent("antigravity").unwrap().0, "Antigravity CLI");
     assert_eq!(agent("muse").unwrap().0, "Muse Code");
     assert_eq!(agent("kiro").unwrap().0, "Kiro");
+    assert_eq!(agent("deepseek").unwrap().0, "DeepSeek");
+    assert_eq!(agent("openclaw").unwrap().0, "OpenClaw");
     let err = agent("gemini").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, muse, opencode, pi, kiro"), "{err}");
+    assert!(err.contains("installs claude, codex, antigravity, muse, opencode, pi, deepseek, openclaw, kiro"), "{err}");
     let err = agent("aider").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, muse, opencode, pi, kiro"), "{err}");
+    assert!(err.contains("installs claude, codex, antigravity, muse, opencode, pi, deepseek, openclaw, kiro"), "{err}");
 }
 
 /// Every supported harness the model picker offers an Install for has one here (lifecycle audit
 /// part 1: opencode and pi had none, so `acpmux harness install` refused them).
 #[test]
 fn every_picker_harness_installs() {
-    for id in ["claude", "codex", "antigravity", "muse", "opencode", "pi", "kiro"] {
+    for id in ["claude", "codex", "antigravity", "muse", "opencode", "pi", "deepseek", "openclaw", "kiro"] {
         assert!(agent(id).is_ok(), "{id}");
     }
 }
@@ -29,7 +31,11 @@ fn npm_installs_end_on_the_program_discovery_runs() {
     let last = |id| npm_packages(id).last().unwrap().0;
     assert_eq!(last("opencode"), "opencode");
     assert_eq!(last("pi"), "pi-acp");
+    assert_eq!(last("deepseek"), "dsh");
+    assert_eq!(last("openclaw"), "openclaw");
     assert!(npm_packages("pi").iter().any(|(bin, _)| *bin == "pi"));
+    assert_eq!(npm_packages("deepseek"), &[("dsh", "@deepseek-ai/dsh")]);
+    assert_eq!(npm_packages("openclaw"), &[("openclaw", "openclaw")]);
     assert!(npm_packages("claude").is_empty());
     assert!(npm_packages("gemini").is_empty());
 }
