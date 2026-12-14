@@ -81,6 +81,69 @@ fn daemon(dir: &Path, brokers: Vec<(&'static str, Broker)>) -> PathBuf {
     path
 }
 
+/// 2026-12-14: forwards started before an update kept the old build for days and held their
+/// sockets, so no forward on the new build could take them. Now a call
+/// in flight when the binary is replaced finishes on the old build, calls that come meanwhile
+/// wait in the socket's queue, and the same listening socket goes to the new build (`run`
+/// execs it in place): every call is answered, none is cut and none finds the socket gone.
+#[tokio::test]
+async fn a_forward_whose_binary_was_replaced_finishes_its_calls_and_hands_the_socket_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![("cp-1", Broker::Good)]);
+    let exe = dir.path().join("acpmux");
+    std::fs::write(&exe, b"build one").unwrap();
+    let watch = crate::exe_handover::ExeWatch::new(exe.clone());
+    let socket = dir.path().join("carrier.sock");
+    let listener = bind(&socket).unwrap();
+    let owners = Arc::new(Owners::new(&names(&["cp-1"]), None));
+    let old = {
+        let (owners, daemon) = (owners.clone(), daemon.clone());
+        tokio::spawn(async move { serve_watching(listener, owners, daemon, Some(&watch)).await })
+    };
+    // Call one: a connection that stays open across the update.
+    let mut one = BufReader::new(UnixStream::connect(&socket).await.unwrap());
+    let ask = |n: u32| format!("{{\"op\":\"call\",\"tool\":\"get\",\"n\":{n}}}\n");
+    one.get_mut().write_all(ask(1).as_bytes()).await.unwrap();
+    let mut back = String::new();
+    one.read_line(&mut back).await.unwrap();
+    assert_eq!(back, format!("cp-1:{}", ask(1)));
+
+    // The update: a new build renamed over the old one, as self-update installs it.
+    let staged = dir.path().join("acpmux.new");
+    std::fs::write(&staged, b"build two, a longer file").unwrap();
+    std::fs::rename(&staged, &exe).unwrap();
+
+    // Calls two and three come after it.
+    let two = tokio::spawn({
+        let socket = socket.clone();
+        async move { call(&socket).await }
+    });
+    tokio::time::sleep(FAST).await;
+    let three = tokio::spawn({
+        let socket = socket.clone();
+        async move { call(&socket).await }
+    });
+    tokio::time::sleep(FAST).await;
+    // Call one is still carried on the old build, then ends.
+    one.get_mut().write_all(ask(4).as_bytes()).await.unwrap();
+    back.clear();
+    one.read_line(&mut back).await.unwrap();
+    assert_eq!(back, format!("cp-1:{}", ask(4)), "the call in flight was cut by the update");
+    drop(one);
+
+    // The old build hands its listening socket over; the new build serves the queue on it.
+    let listener = tokio::time::timeout(Duration::from_secs(10), old)
+        .await
+        .expect("the old build never handed the socket over after its binary was replaced")
+        .unwrap()
+        .expect("the old build's listener");
+    let new = tokio::spawn(serve_watching(listener, owners, daemon, None));
+    let answer = "cp-1:{\"op\":\"call\",\"tool\":\"get\"}\n";
+    assert_eq!(two.await.unwrap().as_deref(), Some(answer), "call two was not answered");
+    assert_eq!(three.await.unwrap().as_deref(), Some(answer), "call three was not answered");
+    new.abort();
+}
+
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
 }
