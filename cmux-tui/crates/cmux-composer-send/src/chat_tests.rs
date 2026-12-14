@@ -645,6 +645,9 @@ fn lossy_run_with(seed: u64, sends: usize, hold: Duration, mix: Mix) -> Run {
                     Some(CancelStep::RemoveOnMac { id }) => {
                         removes.push((id, (rng.next() % 10) as u32));
                     }
+                    Some(CancelStep::CancelMailbox { .. }) => {
+                        unreachable!("mailbox is disabled in the lossy link run");
+                    }
                     None => {}
                 }
             }
@@ -1582,10 +1585,19 @@ fn mailbox_unapplied_comes_back_for_the_link_as_a_resend_and_never_reposts() {
     outbox.set_link(true, t0 + ms(30));
     let again = outbox.next_request(t0 + ms(30)).expect("the link takes it");
     assert_eq!((again.id.as_str(), again.resend), ("a", true));
-    // Cancelled while in the mailbox: it may be on the Mac, so it is taken off its queue.
+    // Cancelled while in the mailbox: it may still be applied, so it settles as maybe sent.
     let mut c = PromptOutbox::new(DEFAULT_HOLD, 7);
     c.set_mailbox(Some(Duration::ZERO));
     c.push("x", "y", vec![], false, t0, t0);
     c.to_mailbox("x");
-    assert_eq!(c.cancel("x"), Some(CancelStep::RemoveOnMac { id: "x".into() }));
+    assert_eq!(c.cancel("x"), Some(CancelStep::CancelMailbox { id: "x".into() }));
+    assert_eq!(
+        c.mailbox_settled("x", true, t0),
+        Some(PromptDone {
+            id: "x".into(),
+            text: "y".into(),
+            outcome: PromptOutcome::MaybeSent,
+            cancel_uploads: vec![],
+        })
+    );
 }
