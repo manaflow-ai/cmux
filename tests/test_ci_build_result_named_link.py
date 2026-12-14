@@ -7,22 +7,24 @@ directory, are still refused.
 """
 from __future__ import annotations
 
-import importlib.util
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/build_result.py"
-SPEC = importlib.util.spec_from_file_location("build_result_named_link", SCRIPT)
-build_result = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = build_result
-SPEC.loader.exec_module(build_result)
+if str(SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT.parent))
+import build_result  # noqa: E402
 
 ENV = {"BUILD_RESULT_COMMIT": "a" * 40}
 
 
 class NamedLink(unittest.TestCase):
+    def test_uses_the_canonical_build_result_module(self):
+        self.assertIs(build_result, sys.modules["build_result"])
+        self.assertEqual(Path(build_result.__file__).resolve(), SCRIPT.resolve())
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

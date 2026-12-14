@@ -1020,6 +1020,10 @@ class WorkflowShape(unittest.TestCase):
                          # Only ever turns a success into a pending no-verdict (the land tier): a forged value can
                          # withhold a pass, never give one; compile-rust's own `if` reads the same output.
                          .replace("needs.compile-route.outputs.rust", "")
+                         # Only ever turns a compile's failure into a stopped pending (cmux#82939): a forged "none"
+                         # withholds a red's verdict and asks for another run, never gives a pass.
+                         .replace("needs.compile-swift.outputs.verdict", "")
+                         .replace("needs.compile-swift-tests.outputs.verdict", "")
                          .replace("steps.status-token.outputs.token", ""))
         self.assertIn("github.run_id", post["env"]["TARGET_URL"])
         self.assertIn("github.token", post["env"]["GH_TOKEN"])
@@ -3485,7 +3489,8 @@ class MergedTreeCompile(unittest.TestCase):
         job = self.jobs["compile-swift-tests"]
         self.assertIn("resolve", job["needs"])
         self.assertIn("needs.resolve.outputs.swift == 'true'", job["if"])
-        self.assertNotIn("outputs", job)  # post reads only its result (the outputs guard above)
+        # post reads its result and only the no-verdict word (cmux#82939; the outputs guard above)
+        self.assertEqual(job.get("outputs", {}), {"verdict": "${{ steps.read.outputs.verdict }}"})
         read = next(s for s in job["steps"] if s.get("id") == "read")
         self.assertNotIn("--no-record 180", read["run"])
         plan = next(s for s in job["steps"] if s.get("id") == "plan")
@@ -3589,6 +3594,14 @@ class MergedTreeCompile(unittest.TestCase):
         state, desc = verdict(*ok, app="failure", app_verdict="none", describe=True)
         self.assertEqual(state, "pending")
         self.assertRegex(desc, r"\bstopped \([^)]*\),? no verdict\b")
+        self.assertLessEqual(len(desc), 140, desc)
+        self.assertIn("app no_verdict", desc)
+        # Every job stopped at once still fits, and still ends in the words land-judge reads.
+        state, desc = verdict("cancelled", "cancelled", "cancelled", "cancelled", swift="cancelled", app="cancelled",
+                              describe=True)
+        self.assertEqual(state, "pending")
+        self.assertLessEqual(len(desc), 140, desc)
+        self.assertRegex(desc, r"\bstopped \([^)]*\),? no verdict$")
         self.assertEqual(verdict(*ok, swift="failure", swift_verdict="none"), "pending")
         self.assertEqual(verdict(*ok, app="failure", swift="failure", app_verdict="none", swift_verdict="none"), "pending")
         # A compile the fleet judged red stays the pull request's own red, and so does another gate's red beside it.
