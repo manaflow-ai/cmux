@@ -1062,18 +1062,36 @@ function Columns({
   // The effort column is measured from a level row: with none shown, the width is kept and re-measured when one draws.
   const tuneHasLevels = ladder.length > 0;
   // One fixed default height in every chat (Lucas 2026-11-12: "we should have a default fixed height"): search row, six levels (Low to Ultracode) and Fast, measured from drawn rows so it follows density and text size. More levels scroll between heading and Fast; providers scroll under the levels. An edge drag sets the person's own height.
+  // The size an opening first draws at is the size it keeps (cmux#83634: the menu resized itself while
+  // open). Names, levels and fonts that change while it is open (a pick the session answers with other
+  // levels, another harness's catalog landing, a web font loading, a first level row drawing after an
+  // opening on a model with none) are measured at the next opening, never under the pointer. Only the
+  // person's own Text Size, density or interface size (the names' font) measures an open menu again.
+  const sizedOpening = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!open) return;
-    const key = `${namesKey}\u0001${effortKey}\u0001${menuNameFont(modelsList.current)}`;
-    if (natural?.key === key) return;
+    if (!open) {
+      sizedOpening.current = undefined;
+      return;
+    }
+    const font = menuNameFont(modelsList.current);
+    if (sizedOpening.current !== undefined && sizedOpening.current === font) return;
+    const key = `${namesKey}\u0001${effortKey}\u0001${font}`;
+    if (natural?.key === key) {
+      sizedOpening.current = font;
+      return;
+    }
     const tune = modelsList.current
       ?.closest(".acpmux-cols-body")
       ?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune");
-    const effortWidth = effortColumnWidth(effortLabels, tune);
-    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
+    const measuredEffort = effortColumnWidth(effortLabels, tune);
     const metrics = tuneMetrics(tune);
-    const height = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
-    const settled = (effortWidth !== undefined && height !== undefined) || effortLabels.length === 0;
+    const measuredHeight = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
+    // Settled only on this opening's own measures, so the next opening measures again what this one could not.
+    const settled = (measuredEffort !== undefined && measuredHeight !== undefined) || effortLabels.length === 0;
+    // A part this opening cannot measure (no level row drawn yet) keeps the last opening's meanwhile.
+    const effortWidth = measuredEffort ?? natural?.effort;
+    const height = measuredHeight ?? natural?.height;
+    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
     const menu = modelsList.current?.closest<HTMLElement>(".acpmux-cols");
     const em = menu ? Number.parseFloat(getComputedStyle(menu).fontSize) : NaN;
     // Kept in em of the menu's type (widthOf), not px; the effort column's fit stays in px.
@@ -1084,7 +1102,19 @@ function Columns({
         ...(effortWidth ? { effort: effortWidth } : {}),
         ...(height ? { height } : {}),
       });
-  }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
+    if (width && em > 0) sizedOpening.current = font;
+  }, [
+    open,
+    names,
+    namesKey,
+    effortLabels,
+    effortKey,
+    natural?.key,
+    natural?.effort,
+    natural?.height,
+    popupNode,
+    tuneHasLevels,
+  ]);
   const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
   const focusKey = focus ? keyOf(focus) : "";
   type Shown = {
