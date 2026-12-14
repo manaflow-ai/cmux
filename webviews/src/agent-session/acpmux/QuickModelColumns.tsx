@@ -1083,12 +1083,15 @@ function Columns({
     const tune = modelsList.current
       ?.closest(".acpmux-cols-body")
       ?.querySelector<HTMLElement>(":scope > .acpmux-cols-tune");
-    // A part this opening cannot measure (no level row drawn yet) keeps the last opening's.
-    const effortWidth = effortColumnWidth(effortLabels, tune) ?? natural?.effort;
-    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
+    const measuredEffort = effortColumnWidth(effortLabels, tune);
     const metrics = tuneMetrics(tune);
-    const height = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : natural?.height;
-    const settled = (effortWidth !== undefined && height !== undefined) || effortLabels.length === 0;
+    const measuredHeight = metrics ? fitMenuHeight(DEFAULT_TUNE_SHAPE, metrics) : undefined;
+    // Settled only on this opening's own measures, so the next opening measures again what this one could not.
+    const settled = (measuredEffort !== undefined && measuredHeight !== undefined) || effortLabels.length === 0;
+    // A part this opening cannot measure (no level row drawn yet) keeps the last opening's meanwhile.
+    const effortWidth = measuredEffort ?? natural?.effort;
+    const height = measuredHeight ?? natural?.height;
+    const width = naturalMenuWidth(names, modelsList.current, effortWidth);
     const menu = modelsList.current?.closest<HTMLElement>(".acpmux-cols");
     const em = menu ? Number.parseFloat(getComputedStyle(menu).fontSize) : NaN;
     // Kept in em of the menu's type (widthOf), not px; the effort column's fit stays in px.
