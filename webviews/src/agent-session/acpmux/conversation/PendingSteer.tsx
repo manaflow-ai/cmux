@@ -14,7 +14,7 @@ import {
   sentNowState,
   sentNowListeners,
   publishSentNow,
-  markSentNow,
+  sendPromptNow,
 } from "./pendingSteerModel";
 /// A prompt's one pending look, from the moment it is on its way until acpmux took it and the agent
 /// read it: copy, Retry, Fork and the X on hover, and Send now, as a steer queued behind the
@@ -70,7 +70,8 @@ export function PendingSteer({
   const queuedNow = waiting && !ownSent && !covered;
   if (!queuedNow && !onItsWay) return children ?? null;
   if (queuedNow && !promptId) return null;
-  const busy = sending;
+  const sendingNow = Boolean(promptId && sent.sending.has(promptId));
+  const busy = sending || sendingNow;
   const offersSendNow = !queuedNow || newest === undefined || newest === row.id;
   const act = (name: string) => window.cmuxAcpmuxActions?.[name]?.({ rowId: row.id, rowIds: [row.id] });
   // What X and Send now do in the row's state; undefined: drawn, disabled (nothing to do yet).
@@ -137,18 +138,19 @@ export function PendingSteer({
               type="button"
               className="cv-user__send-now"
               disabled={busy || !sendNow}
-              data-pending-state={queuedNow ? "queued" : retrying ? "retrying" : "sending"}
+              aria-busy={sendingNow || undefined}
+              data-pending-state={queuedNow && !sendingNow ? "queued" : retrying ? "retrying" : "sending"}
               onClick={() => {
                 if (!sendNow) return;
+                if (queuedNow && promptId) {
+                  void sendPromptNow(promptId, sendNow);
+                  return;
+                }
                 setSending(true);
-                void sendNow()
-                  .then((sent) => {
-                    if (sent && promptId) markSentNow(promptId);
-                  })
-                  .finally(() => setSending(false));
+                void sendNow().finally(() => setSending(false));
               }}
             >
-              {t("steer.sendNow")}
+              {sendingNow ? t("steerQueue.state.sending") : t("steer.sendNow")}
             </button>
           </Tooltip>
         )
