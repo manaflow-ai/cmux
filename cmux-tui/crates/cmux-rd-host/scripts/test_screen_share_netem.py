@@ -412,5 +412,45 @@ class ScreenShareNetemSummaryTests(unittest.TestCase):
         self.assertEqual(rows[0][7], "20/20")
 
 
+    def latency_record(self, shown, lost, bound=1000):
+        return {"row": "baseline", "g2g_ms": {"n": len(shown), "p50": shown[0], "p95": shown[-1]} if shown else None,
+                "g2g_samples_ms": shown, "lost": lost,
+                "g2g_with_lost_ms": {"n": len(shown) + lost, "lost": lost, "bound_ms": bound}}
+
+    def test_summary_pools_lost_input_tail(self):
+        rows = self.summary_rows([self.latency_record([10] * 90, 0), self.latency_record([], 10),
+                                  {"ok": False, "row": "baseline"}])
+        self.assertEqual(len(rows[0]), 12)
+        self.assertEqual(rows[0][4], "90/100")
+        self.assertEqual(rows[0][7], "10/10; loss-inclusive p95/p99 1000/1000 (lost at 1000 ms)")
+
+    def test_summary_all_lost_inputs_still_have_tail(self):
+        rows = self.summary_rows([self.latency_record([], 10)])
+        self.assertEqual(rows[0][4], "0/10")
+        self.assertEqual(rows[0][7], "-/-; loss-inclusive p95/p99 1000/1000 (lost at 1000 ms)")
+
+    def test_summary_loss_tail_respects_observations_above_bound(self):
+        rows = self.summary_rows([self.latency_record([5, 2000], 1)])
+        self.assertEqual(rows[0][7], "2000/2000; loss-inclusive p95/p99 2000/2000 (lost at 1000 ms)")
+
+    def test_summary_loss_tail_rejects_incomplete_or_incomparable_inputs(self):
+        complete = self.latency_record([10], 1)
+        for other in ({"row": "baseline", "g2g_ms": {"n": 1, "p50": 20, "p95": 20},
+                       "g2g_samples_ms": [20], "lost": 0},
+                      self.latency_record([20], 1, 500),
+                      {**self.latency_record([20], 1), "lost": 2},
+                      {**self.latency_record([20], 1), "g2g_samples_ms": []}):
+            with self.subTest(other=other):
+                rows = self.summary_rows([complete, other])
+                self.assertTrue(rows[0][7].endswith("; loss-inclusive tail unavailable"), rows[0][7])
+
+    def test_summary_legacy_output_stays_compatible(self):
+        legacy = self.latency_record([10], 1)
+        del legacy["g2g_with_lost_ms"]
+        rows = self.summary_rows([legacy])
+        self.assertEqual(len(rows[0]), 12)
+        self.assertEqual(rows[0][7], "10/10")
+
+
 if __name__ == "__main__":
     unittest.main()
