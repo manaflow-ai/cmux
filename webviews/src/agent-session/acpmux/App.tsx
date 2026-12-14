@@ -730,7 +730,7 @@ import {
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
 import { ModelSwitchCatalog } from "./modelSwitch";
-import { localAccountSignIn, loginFor } from "./localAccountSignIn";
+import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { hostLineText, peerLinkFailure } from "./hostLine";
@@ -939,6 +939,7 @@ import {
 } from "./pane/useCloudSend";
 import { postOpenInWindow, quickChatName, postStartInBackground } from "./pane/quickHost";
 import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane/trustHost";
+import { notifyHarnessHealthChanged, subscribeHarnessHealth } from "./harnessHealthStore";
 import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
@@ -2148,6 +2149,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [healthRecheck, setHealthRecheck] = useState(0);
   const [authRouteVersion, setAuthRouteVersion] = useState(0);
   const recheckHealth = useCallback(() => setHealthRecheck((count) => count + 1), []);
+  useEffect(() => subscribeHarnessHealth(recheckHealth), [recheckHealth]);
+  const harnessUpdated = useCallback(() => notifyHarnessHealthChanged(), []);
   const recheckAuth = useCallback(() => {
     setAuthRouteVersion((version) => version + 1);
     setHealthRecheck((count) => count + 1);
@@ -2266,7 +2269,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     own: healthHarness,
     nameFor: harnessName,
     native: callNative,
-    onUpdated: recheckHealth,
+    onUpdated: harnessUpdated,
     offered: harnessOffered,
     // A one-agent app look (Claude Code app profile) offers only the chat's own agent's update.
     ownOnly: ownHarnessUpdatesOnly,
@@ -2520,18 +2523,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             }),
             // A CLI with one login of its own signs in with the command acpmux names for it, in a
             // terminal tab on this click; coming back to the chat checks the harnesses again.
-            logIn: async (harness) => {
-              const login = loginFor(healthRowsRef.current, catalogRef.current, harness);
-              if (!login) return "none";
+            logIn: (harness) => {
               healthStale.current = true;
-              return callNative("tab.open", {
-                kind: "terminal",
-                text: login,
-                ...(cwdRef.current ? { cwd: cwdRef.current } : {}),
-                run: true,
-              }).then(
-                () => "opened" as const,
-                () => "refused" as const,
+              return openAccountLogin(
+                healthRowsRef.current,
+                catalogRef.current,
+                harness,
+                cwdRef.current || undefined,
+                callNative,
               );
             },
           }
@@ -4456,6 +4455,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     healthLocal,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     connected,
     cloudMachineID,
     cloudTeamMachine,
@@ -12561,6 +12561,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     harnessHealth,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     setUpdateOffer,
     setSignInNoticeVisible,
     rulesLocal,
