@@ -44,6 +44,26 @@ fn started(pids: &std::path::Path) -> Vec<i32> {
         .collect()
 }
 
+/// Wait until the fake Codex has persisted the turn it is about to leave active. The
+/// `codex-stuck-turn` server exits immediately after its first delta, so the client notification
+/// can race process teardown. The persisted snapshot is the state the next app-server resumes.
+async fn active_turn_was_recorded(path: &std::path::Path) {
+    for _ in 0..400 {
+        let active = std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|snapshot| {
+                snapshot["activeTurns"].as_object().is_some_and(|turns| !turns.is_empty())
+            });
+        if active {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the fake Codex did not record an active turn: {}", path.display());
+}
+
 #[tokio::test]
 async fn a_codex_turn_whose_app_server_is_terminated_goes_on_by_itself() {
     let scratch = std::env::temp_dir().join(format!("acpmux-cxexit-{}", uuid::Uuid::now_v7()));
@@ -122,7 +142,7 @@ async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
 
     for (prompt_id, expected_results) in [("p-stuck-1", 2), ("p-stuck-2", 4)] {
         c.send(method::SESSION_PROMPT, prompt(&id, "codex-stuck-turn", Some(prompt_id))).await;
-        c.wait_for(method::SESSION_UPDATE, |p| p["update"]["content"]["text"] == "holding ").await;
+        active_turn_was_recorded(&active_turns).await;
         until(&hub, &id, "the stuck turn was reconciled and retried", || {
             records(&hub, &id, "turn_result").len() == expected_results
         })
