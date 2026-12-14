@@ -20,6 +20,7 @@ on:
       - "**/Cargo.toml"
       - "**/rust-toolchain"
       - "**/rust-toolchain.toml"
+      - ".github/actions/ci-infra-lay/**"
       - ".github/actions/runner-cargo-home/action.yml"
       - ".github/actions/runner-cargo-home/runner-cargo-home.sh"
       - ".github/actions/setup-cmux-tui-rust/**"
@@ -43,6 +44,7 @@ on:
       - "backend/packages/home-core/conformance/conversation-cases.json"
       - "backend/packages/home-core/conformance/conversation-search-cases.json"
       - "cmux-next-ios/backend/src/placement.ts"
+      - "cmux-next-ios/contract/telemetry/timeline_event.json"
       - "cmux-next-ios/rust/**"
       - "cmux-tui/**"
       - "docs/assets/screenshot.png"
@@ -421,13 +423,13 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
+          pin: ${ vars.CI_INFRA_PIN }
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -497,6 +499,7 @@ jobs:
           sparse-checkout: |
             /.github/rust-workspaces.toml
             /.gitmodules
+            .github/actions/ci-infra-lay
 
       - name: Check out the base workspace policy
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -696,7 +699,7 @@ jobs:
         uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
+          pin: ${ vars.CI_INFRA_PIN }
       # head_tier.py, the router's own tier decision (pr-router.yml, ci.yml, cmux-tui-spec.yml), with the same
       # switches. A head it gives `none` (an idle or green-head base merge, a same patch, or a base merge onto a
       # red head where this workflow's own run was green) plans no workspace: its previous head proved the change.
@@ -922,7 +925,7 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
+          pin: ${ vars.CI_INFRA_PIN }
       - name: Install Linux build dependencies
         env:
           EXTRA_APT: ${{ matrix.apt }}
