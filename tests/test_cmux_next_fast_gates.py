@@ -463,7 +463,10 @@ class WorkflowShape(unittest.TestCase):
                     print(os.environ["API_ERROR"], file=sys.stderr)
                     sys.exit(17)
                 if sys.argv[2] == "graphql":
-                    print(os.environ["GRAPHQL_FIELDS"])
+                    fields = os.environ["GRAPHQL_FIELDS"].split("\\t")
+                    if "readBase=false" in sys.argv:
+                        fields[5] = "-"
+                    print("\\t".join(fields))
                 elif "/pulls/" in sys.argv[2]:
                     print(os.environ["PR_FIELDS"])
                 else:
@@ -492,67 +495,88 @@ class WorkflowShape(unittest.TestCase):
                     output.read_text() if output.exists() else "")
 
     def test_dispatch_on_the_branch_takes_its_own_sha_as_the_base(self):
-        """A dispatch on feat-cmux-next carries the tip the merger dispatched against (github.sha); the
-        resolver reads the pull request only, not the branch again over the shared REST quota."""
-        result, calls, _, output = self.resolve_dispatch(
+        """The event pins the base. A dispatch needs one GraphQL metadata read and no REST calls."""
+        result, calls, waits, output = self.resolve_dispatch(
             event={"DISPATCH_REF": "refs/heads/feat-cmux-next", "DISPATCH_SHA": "e" * 40})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(calls), 1)
-        self.assertIn("/pulls/28116", json.loads(calls[0])[1])
+        args = json.loads(calls[0])
+        self.assertEqual(args[:2], ["api", "graphql"])
+        self.assertIn("readBase=false", args)
+        self.assertEqual(waits, [])
         self.assertIn("base=" + "e" * 40, output)
-        # Another ref's sha is not the branch tip: it is read.
+        # Another ref's sha needs the target branch tip in that same read.
         result, calls, _, output = self.resolve_dispatch(
             event={"DISPATCH_REF": "refs/heads/main", "DISPATCH_SHA": "e" * 40})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 2)
-        self.assertIn("base=" + "b" * 40, output)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("readBase=true", json.loads(calls[0]))
+        self.assertIn("base=" + "c" * 40, output)
 
     def test_dispatch_api_failure_surfaces_the_github_error(self):
         result, calls, waits, output = self.resolve_dispatch(
-            error="gh: API rate limit exceeded for installation (HTTP 403)", failures=100)
+            error="gh: API rate limit already exceeded for installation", failures=100)
         self.assertEqual(result.returncode, 17)
-        self.assertIn("rate limit exceeded", result.stderr)
+        self.assertIn("rate limit already exceeded", result.stderr)
         self.assertNotIn("comes from", result.stdout + result.stderr)
-        # The resolve step makes one REST read and, only after a REST rate-limit
-        # refusal, one GraphQL read (its own budget).  A shell retry loop here is
-        # indistinguishable from token polling to the CI guard and spends the
-        # shared GitHub-token budget; transient failures are surfaced for the
-        # workflow retry machinery instead.
         self.assertEqual(len(calls), 2)
-        self.assertEqual(json.loads(calls[1])[:2], ["api", "graphql"])
+        self.assertIn("/pulls/28116", json.loads(calls[1])[1])
         self.assertEqual(waits, [])
         self.assertEqual(output, "")
 
-    def test_dispatch_rest_rate_limit_reads_over_graphql(self):
-        """2026-10-31: 13 of 34 next-autoland dispatches died in resolve on the spent REST budget,
-        posted no status, and each PR waited 45 minutes for the next dispatch (#29724)."""
-        result, calls, waits, output = self.resolve_dispatch(
-            error="gh: API rate limit exceeded for installation (HTTP 403)", failures=1)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(json.loads(calls[1])[:2], ["api", "graphql"])
-        self.assertEqual(waits, [])
-        self.assertIn("head_sha=" + "a" * 40, output)
-        self.assertIn("base=" + "c" * 40, output)
-        self.assertIn("post=true", output)
-
-    def test_dispatch_graphql_fallback_still_refuses_a_fork_or_a_closed_pr(self):
-        limited = "gh: API rate limit exceeded for installation (HTTP 403)"
-        for fields, words in (("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
-                                                            ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
-            result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=fields)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(words, result.stdout + result.stderr)
-            self.assertEqual(output, "")
-        # A merged or closed PR into the base is not a failure: a notice and gone=true (#70494).
+    def test_dispatch_graphql_rate_limit_reads_over_rest(self):
+        limited = "gh: API rate limit already exceeded for installation"
         result, calls, waits, output = self.resolve_dispatch(
             error=limited, failures=1,
+            event={"DISPATCH_REF": "refs/heads/feat-cmux-next", "DISPATCH_SHA": "e" * 40})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("/pulls/28116", json.loads(calls[1])[1])
+        self.assertEqual(waits, [])
+        self.assertIn("head_sha=" + "a" * 40, output)
+        self.assertIn("base=" + "e" * 40, output)
+        self.assertIn("post=true", output)
+        result, calls, _, output = self.resolve_dispatch(error=limited, failures=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("/branches/feat-cmux-next", json.loads(calls[2])[1])
+        self.assertIn("base=" + "b" * 40, output)
+
+    def test_dispatch_keeps_the_full_ci_label_from_either_api(self):
+        fields = "open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x"
+        result, calls, _, output = self.resolve_dispatch(graphql_fields=fields + "|" + "c" * 40 + "|full-ci")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("labels=full-ci\n", output)
+        result, calls, _, output = self.resolve_dispatch(
+            fields=fields + "|full-ci", error="gh: API rate limit exceeded for installation", failures=1,
+            event={"DISPATCH_REF": "refs/heads/feat-cmux-next", "DISPATCH_SHA": "e" * 40})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("labels=full-ci\n", output)
+
+    def test_dispatch_graphql_checks_pr_state_fork_and_branch_tip(self):
+        for fields, words in (
+            ("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
+            ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|-", "could not resolve"),
+            ("open|manaflow-ai/cmux|main|" + "a" * 40 + "|topic/x|" + "c" * 40, "dispatch gates only"),
+        ):
+            with self.subTest(words=words):
+                result, calls, _, output = self.resolve_dispatch(graphql_fields=fields)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(words, result.stdout + result.stderr)
+                self.assertNotIn("post=true", output)
+                self.assertEqual(len(calls), 1)
+        # A merged or closed PR into the base posts no verdict (#70494).
+        result, calls, _, output = self.resolve_dispatch(
             graphql_fields="merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("gone=true", output)
+        self.assertEqual(output, "gone=true\n")
+        self.assertEqual(len(calls), 1)
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
-        result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)
+        result, calls, _, output = self.resolve_dispatch(
+            graphql_fields="open|-|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("incomplete", result.stdout + result.stderr)
         self.assertNotIn("comes from", result.stdout + result.stderr)
@@ -577,10 +601,12 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(output, "")
 
     def test_dispatch_valid_fork_is_still_refused(self):
-        result, calls, waits, output = self.resolve_dispatch(fields="open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x")
+        result, calls, waits, output = self.resolve_dispatch(
+            fields="open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x",
+            error="gh: API rate limit already exceeded for installation", failures=1)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("comes from fork/cmux", result.stdout + result.stderr)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(output, "")
 
     def test_concurrency_per_pull_request(self):

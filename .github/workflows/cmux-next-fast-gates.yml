@@ -244,54 +244,47 @@ jobs:
               echo "::error::pr must be a pull request number (digits only)"
               exit 1
             fi
-            errors="$(mktemp)"
-            gh_read() {
-              local response status
-              if response="$(gh api "$@" 2>"$errors")"; then
-                printf '%s' "$response"
-              else
-                status=$?
-                cat "$errors" >&2
-                return "$status"
-              fi
-            }
-            # One REST read of the pull request. When the repository's GITHUB_TOKEN REST budget is spent
-            # ("API rate limit exceeded for installation"), one GraphQL read, which has its own budget,
-            # answers the same fields plus the branch tip. Not a retry: no loop and no sleep, and any other
-            # failure (a 5xx, a permission refusal, a GraphQL error) still fails closed. Without it a
-            # dispatched run died here with no status, and next-autoland waited 45 minutes before asking
-            # again (2026-10-31: 13 of 34 dispatches between 22:16Z and 22:19Z, #29724's among them).
             base=""
-            if pr_fields="$(gh_read "repos/$GITHUB_REPOSITORY/pulls/$PR" \
-              --jq '[.state, (.head.repo.full_name // ""), .base.ref, .head.sha, .head.ref, ([.labels[].name] | join(","))] | @tsv')"; then
-              :
+            read_base=true
+            if [[ "${DISPATCH_REF:-}" == "refs/heads/$BRANCH" && "${DISPATCH_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+              base=$DISPATCH_SHA
+              read_base=false
+            fi
+            # GraphQL reads the pull request and, when the event did not pin it, the base tip in one
+            # request. Its quota is independent of the repository's paced REST bucket. A partial label
+            # list routes the full gates so it cannot omit a full-ci label.
+            errors="$(mktemp)"
+            # shellcheck disable=SC2016 # The query's own $variables, not the shell's.
+            if fields="$(gh api graphql -F owner="${GITHUB_REPOSITORY%%/*}" -F name="${GITHUB_REPOSITORY#*/}" \
+              -F number="$PR" -F branch="refs/heads/$BRANCH" -F readBase="$read_base" -f query='
+                query($owner: String!, $name: String!, $number: Int!, $branch: String!, $readBase: Boolean!) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      state headRefOid baseRefName headRefName headRepository { nameWithOwner }
+                      labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
+                    }
+                    ref(qualifiedName: $branch) @include(if: $readBase) { target { oid } }
+                  }
+                }' --jq '.data.repository | [(.pullRequest.state // "-" | ascii_downcase),
+                  (.pullRequest.headRepository.nameWithOwner // "-"), (.pullRequest.baseRefName // "-"),
+                  (.pullRequest.headRefOid // "-"), (.pullRequest.headRefName // "-"), (.ref.target.oid // "-"),
+                  (if .pullRequest.labels.pageInfo.hasNextPage then "full-ci"
+                   else ([.pullRequest.labels.nodes[]?.name] | join(",")) end)] | @tsv' 2>"$errors")"; then
+              IFS=$'\t' read -r state head_repo base_ref head head_ref tip labels extra <<<"$fields"
+              base=${base:-$tip}
             else
               status=$?
-              grep -qiE 'rate limit exceeded' "$errors" || exit "$status"
-              echo "::warning title=GitHub API budget::the REST budget is spent; reading #$PR and $BRANCH over GraphQL"
-              # shellcheck disable=SC2016 # the GraphQL query's own $variables, not the shell's
-              fields="$(gh_read graphql -F owner="${GITHUB_REPOSITORY%%/*}" -F name="${GITHUB_REPOSITORY#*/}" \
-                -F number="$PR" -F branch="refs/heads/$BRANCH" -f query='
-                  query($owner: String!, $name: String!, $number: Int!, $branch: String!) {
-                    repository(owner: $owner, name: $name) {
-                      pullRequest(number: $number) {
-                        state headRefOid baseRefName headRefName headRepository { nameWithOwner } labels(first: 100) { nodes { name } }
-                      }
-                      ref(qualifiedName: $branch) { target { oid } }
-                    }
-                  }' \
-                --jq '.data.repository | [(.pullRequest.state // "" | ascii_downcase),
-                  (.pullRequest.headRepository.nameWithOwner // ""), (.pullRequest.baseRefName // ""),
-                  (.pullRequest.headRefOid // ""), (.pullRequest.headRefName // ""), (.ref.target.oid // ""),
-                  ([.pullRequest.labels.nodes[]?.name] | join(","))] | @tsv')" || exit $?
-              IFS=$'\t' read -r state head_repo base_ref head head_ref base labels extra <<<"$fields"
-              # The PR's merged/closed states read as merged/closed; only open goes on, as with REST.
-              pr_fields="$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$state" "$head_repo" "$base_ref" "$head" "$head_ref" "$labels")"
-              [[ -n "$base" && -z "$extra" ]] || { echo "::error::#$PR returned incomplete branch metadata from GitHub"; exit 1; }
+              cat "$errors" >&2
+              # A primary quota error can use the separate, still paced REST bucket. Permission, secondary
+              # rate limit and server errors fail closed without another request.
+              grep -qiE 'api rate limit (already )?exceeded' "$errors" || exit "$status"
+              echo "::warning title=GitHub API budget::the GraphQL budget is spent; reading #$PR over REST"
+              fields="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+                --jq '[.state, (.head.repo.full_name // "-"), .base.ref, .head.sha, .head.ref, ([.labels[].name] | join(","))] | @tsv')" || exit $?
+              IFS=$'\t' read -r state head_repo base_ref head head_ref labels extra <<<"$fields"
             fi
-            # The labels come last: an empty last column reads as empty, not as a missing field.
-            IFS=$'\t' read -r state head_repo base_ref head head_ref labels extra <<<"$pr_fields"
-            if [[ -n "$extra" || -z "$state" || -z "$head_repo" || -z "$base_ref" || -z "$head" || -z "$head_ref" ]]; then
+            if [[ -n "$extra" || ! "$state" =~ ^(open|closed|merged)$ || ! "$head" =~ ^[0-9a-f]{40}$ ||
+                  -z "$head_repo" || "$head_repo" == - || -z "$base_ref" || "$base_ref" == - || -z "$head_ref" || "$head_ref" == - ]]; then
               echo "::error::#$PR returned incomplete pull request metadata from GitHub"
               exit 1
             fi
@@ -312,12 +305,8 @@ jobs:
               echo "::error::#$PR is $state into $base_ref; dispatch gates only open pull requests into $BRANCH"
               exit 1
             fi
-            if [[ -z "$base" && "${DISPATCH_REF:-}" == "refs/heads/$BRANCH" && "${DISPATCH_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-              # The tip the merger dispatched against; reading the branch again spent the shared REST quota.
-              base=$DISPATCH_SHA
-            fi
             if [[ -z "$base" ]]; then
-              base="$(gh_read "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .commit.sha)" || exit $?
+              base="$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .commit.sha)" || exit $?
             fi
             post=true
             # The dispatch's route step (fast_check_route.py) honours the full-ci label as a pull request event does.
