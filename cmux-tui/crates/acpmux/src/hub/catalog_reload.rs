@@ -83,6 +83,7 @@ impl Hub {
                 pool,
                 web_roots,
                 vm_host,
+                agent_sessions,
                 auto_cloud_enroll,
                 peers,
                 web_asking_modes,
@@ -186,6 +187,8 @@ impl Hub {
             current.pool = pool;
             current.web_roots = web_roots;
             current.vm_host = vm_host;
+            // A server marked as taking no agent sessions refuses moves at once (RFD 0292).
+            current.agent_sessions = agent_sessions;
             current.auto_cloud_enroll = auto_cloud_enroll;
             // The peers stay put, but a saved peer's VM boundary follows the file at once: a
             // `false` there is the caller taking it back (`vm_boundary.rs`).

@@ -35,7 +35,7 @@ fn only_a_definite_sign_out_refuses() {
     }
 }
 
-fn hub(dir: &std::path::Path, extra: serde_json::Value) -> std::sync::Arc<Hub> {
+fn hub_with(dir: &std::path::Path, extra: serde_json::Value) -> std::sync::Arc<Hub> {
     let mut cfg = json!({
         "harnesses": {"claude": {"argv": ["python3", "fake.py"], "family": "claude"}},
         "defaultHarness": "claude"
@@ -53,13 +53,13 @@ fn hub(dir: &std::path::Path, extra: serde_json::Value) -> std::sync::Arc<Hub> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_machine_that_takes_no_agent_sessions_refuses_a_move_in() {
     let dir = tempfile::tempdir().unwrap();
-    let hub = hub(dir.path(), json!({"agentSessions": false}));
+    let hub = hub_with(dir.path(), json!({"agentSessions": false}));
     let refused = hub
         .transfer_request("_acpmux/transfer_receive", &json!({"manifest": {}}))
         .await
         .unwrap_err();
     assert_eq!(refused.data.as_ref().unwrap()["reason"], "transfer.no_agent_sessions");
-    let open = hub(tempfile::tempdir().unwrap().path(), json!({}));
+    let open = hub_with(tempfile::tempdir().unwrap().path(), json!({}));
     assert!(open.takes_moved_chats().await.is_ok());
 }
 
@@ -67,7 +67,7 @@ async fn a_machine_that_takes_no_agent_sessions_refuses_a_move_in() {
 #[test]
 fn a_login_lands_only_on_the_owners_cloud_vm() {
     let dir = tempfile::tempdir().unwrap();
-    let hub = hub(dir.path(), json!({}));
+    let hub = hub_with(dir.path(), json!({}));
     let mac = tempfile::tempdir().unwrap();
     hub.set_vm_marker_root(mac.path().to_path_buf());
     let refused = hub.login_may_land(true).unwrap_err();
