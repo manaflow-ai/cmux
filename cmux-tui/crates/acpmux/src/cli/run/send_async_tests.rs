@@ -119,11 +119,23 @@ fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
     assert_eq!(
         list_lines(&v, 70_000),
         [
-            "1 waiting, 2 in all",
+            "1 waiting, 2 shown",
             "queued      gcp-agent-lane-1/lane  60s ago  attempt 3  d2  last error: peer_unreachable",
             "delivered   lane  69s ago  attempt 1  d1",
         ]
     );
+}
+
+#[test]
+fn a_bounded_status_page_reports_total_pending_and_rows_shown() {
+    let row = json!({"deliveryId": "d1", "target": "lane", "status": "queued"});
+    let page = json!({"pending": 250, "deliveries": [row]});
+    let lines = list_lines(&page, 0);
+    assert_eq!(lines.first().map(String::as_str), Some("250 waiting, 1 shown"));
+    assert_eq!(lines.len(), 2);
+
+    let empty_page = json!({"pending": 250, "deliveries": []});
+    assert_eq!(list_lines(&empty_page, 0), ["250 waiting, 0 shown"]);
 }
 
 #[test]

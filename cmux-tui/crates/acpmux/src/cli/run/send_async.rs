@@ -443,13 +443,15 @@ fn state_label(d: &Value) -> String {
 
 /// What [`list`] prints for a `send_status {list: true}` answer, as of `now` (ms).
 pub(crate) fn list_lines(v: &Value, now: u64) -> Vec<String> {
-    let deliveries = v.get("deliveries").and_then(Value::as_array).cloned().unwrap_or_default();
-    if deliveries.is_empty() {
+    let deliveries =
+        v.get("deliveries").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let pending = v.get("pending").and_then(Value::as_u64).unwrap_or(0);
+    if deliveries.is_empty() && pending == 0 {
         return vec!["no messages queued or sent in the last day".to_owned()];
     }
-    let pending = v.get("pending").and_then(Value::as_u64).unwrap_or(0);
-    let mut lines = vec![format!("{pending} waiting, {} in all", deliveries.len())];
-    for d in &deliveries {
+    // The server returns a bounded page, while pending counts the entire matching queue.
+    let mut lines = vec![format!("{pending} waiting, {} shown", deliveries.len())];
+    for d in deliveries {
         let field = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or_default();
         let at = d.get("createdAt").and_then(Value::as_u64).unwrap_or(now);
         let age = now.saturating_sub(at) / 1000;
