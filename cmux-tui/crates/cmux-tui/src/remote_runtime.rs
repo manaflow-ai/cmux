@@ -1823,11 +1823,13 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         let (group, stale) = next_warm_route(
             &self.standby,
             &self.next,
-            &self.options.routes,
+            warm_standby::RouteDial {
+                routes: &self.options.routes,
+                session: self.options.session,
+                lane_policy: self.options.lane_policy,
+                auth: followup_auth_kind(&self.options.auth),
+            },
             self.race,
-            self.options.session,
-            self.options.lane_policy,
-            followup_auth_kind(&self.options.auth),
             &attempt,
             group_alive,
         )
@@ -1884,10 +1886,12 @@ async fn keep_standby(weak: std::sync::Weak<ReconnectGroupsInner>, wake: Arc<tok
         let armed = arm_standby(
             &inner.standby,
             &inner.next,
-            &inner.options.routes,
-            inner.options.session,
-            inner.options.lane_policy,
-            followup_auth_kind(&inner.options.auth),
+            warm_standby::RouteDial {
+                routes: &inner.options.routes,
+                session: inner.options.session,
+                lane_policy: inner.options.lane_policy,
+                auth: followup_auth_kind(&inner.options.auth),
+            },
             &attempt,
             group_alive,
             |group: Arc<dyn LinkGroup>| async move { group.hold().await },

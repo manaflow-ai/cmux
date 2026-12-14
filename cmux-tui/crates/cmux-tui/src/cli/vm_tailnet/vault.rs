@@ -40,7 +40,7 @@ pub(super) struct Lease {
 }
 
 /// The user's vault, as far as the node goes. A fake stands in for it in tests.
-pub(super) trait NodeVault {
+pub(in crate::cli) trait NodeVault {
     /// Keeps `state` as the node `name`; `Ok` is the vault revision.
     fn put(&self, name: &str, state: &Secret) -> Result<u64, String>;
     /// The kept node, or `None` when the vault keeps none.

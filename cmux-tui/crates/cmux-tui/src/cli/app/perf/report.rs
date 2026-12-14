@@ -415,6 +415,7 @@ pub(super) struct ProfileReport {
 }
 
 impl ProfileReport {
+    #[cfg(test)]
     pub fn metric(&self, key: &str) -> Option<&ProfileMetric> {
         self.metrics.iter().find(|metric| metric.key == key)
     }

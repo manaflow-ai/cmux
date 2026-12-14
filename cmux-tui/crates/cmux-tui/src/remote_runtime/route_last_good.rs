@@ -110,7 +110,6 @@ const MAX_NETWORKS: usize = 16;
 /// when none did here yet, the latest winner anywhere (the memory before B2).
 #[derive(Debug)]
 pub(super) struct LastGoodRoute {
-    daemon: String,
     /// This machine's network fingerprint at open (`None`: offline or switched off).
     network: Option<String>,
     remembered: Mutex<Option<Remembered>>,
@@ -167,7 +166,7 @@ impl LastGoodRoute {
                 write_ops(&path, &daemon, network.as_deref(), ops);
             })
         });
-        Some(Self { daemon, network, remembered: Mutex::new(remembered), broken, writer })
+        Some(Self { network, remembered: Mutex::new(remembered), broken, writer })
     }
 
     /// The candidate to dial first: the remembered one, when it is still a candidate. `None`
@@ -266,6 +265,7 @@ impl LastGoodRoute {
     }
 
     /// Wait for the changes queued so far to reach the disk, at most `bound`.
+    #[cfg(test)]
     pub(super) fn flush(&self, bound: Duration) -> bool {
         self.writer.as_ref().is_none_or(|writer| writer.flush(bound))
     }
