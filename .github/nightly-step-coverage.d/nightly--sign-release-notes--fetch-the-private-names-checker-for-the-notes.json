@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-release-notes",
+  "step": "Fetch the private-names checker for the notes",
+  "nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"
+}

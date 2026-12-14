@@ -13,6 +13,10 @@ from pathlib import Path
 
 import yaml
 
+# `python3 -I` does not put the tests directory on sys.path.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_change_areas import (
     linux_preflight_needs,
     module,
@@ -25,7 +29,6 @@ from test_ci_change_areas import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/detect_linux_guard_changes.py"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import detect_linux_guard_changes
@@ -794,6 +797,7 @@ class FeatGuardRoutingTests(unittest.TestCase):
         PR failures was the change's own (cmuxterm-hq plans/ci/baggage-2026-11-05.md)."""
         for path in (
             ".github/workflows/nightly.yml", ".github/warm-sources.json", ".github/nightly-step-coverage.json",
+            ".github/nightly-step-coverage.d/nightly--build--x.json",
             "scripts/ci/nightly-sparkle-key.sh", "scripts/ci/resume-stapled-app-notarization.sh",
             "scripts/ci/poll-notary-submission.py", "scripts/ci/nightly-steps/release-notes-sign.sh",
             "tests/test_nightly_next_identity.py", "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py",

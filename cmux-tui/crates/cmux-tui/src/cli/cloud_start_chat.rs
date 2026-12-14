@@ -2244,12 +2244,12 @@ fn send_prompt(
         )
     };
     let before = if then_wait.is_empty() { "history" } else { "before" };
-    let read_before = read_before(session);
+    let baseline_read = baseline_read(one_exec, before, session);
     // The uploaded prompt's file, when the prompt went to a file.
     let mut uploaded = None;
     let send = if quoted.len() <= INLINE_PROMPT_BYTES {
         format!(
-            "{clock}{GUEST_PRELUDE}echo @@{before}; {read_before} echo @@send; \
+            "{clock}{GUEST_PRELUDE}{baseline_read}echo @@send; \
              printf '%s' {quoted} | \"$c\" acp send --no-wait {sid} - 2>&1; x=$?; echo \"@@exit $x\"; \
              {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
@@ -2278,7 +2278,7 @@ fn send_prompt(
         }
         uploaded = Some(file.clone());
         format!(
-            "{clock}{GUEST_PRELUDE}{file}echo @@{before}; {read_before} \
+            "{clock}{GUEST_PRELUDE}{file}{baseline_read}\
              echo @@send; \"$c\" acp send --no-wait {sid} - < \"$f\" 2>&1; x=$?; echo \"@@exit $x\"; \
              rm -f \"$f\"; {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
@@ -2743,7 +2743,9 @@ impl PushedTurn {
         answer.set("wait_route", json!("link"));
         // Felt time (machine clock): prompt to first output and to the turn's end.
         let mut turn_ms = json!({"first_output": self.first_output_ms, "end": self.turn_ms, "prompt_at": self.prompt_at});
-        turn_ms.as_object_mut().map(|t| t.extend(self.marks));
+        if let Some(t) = turn_ms.as_object_mut() {
+            t.extend(self.marks);
+        }
         answer.set("turn_ms", turn_ms);
         if let Some(text) = &self.reply {
             answer.set("reply", json!(text));
@@ -3039,19 +3041,19 @@ fn list_unread(runner: &mut dyn Runner, message: String, mut details: Value) -> 
     // The relay's `unavailable` (cmux-tui-core apps/relay.rs) is an app that is not connected: closed, or a
     // locked or asleep Mac. Waiting a moment never loads its list, so the refusal says so and is not
     // retryable; a connected app still loading is (ask-259986a6c4, interim-coord's 3 NIGHTLY readbacks).
-    if let Some(Err(refused)) = &answer {
-        if at(refused, "code").as_str() == Some("unavailable") {
-            details.set("app", Value::String("not_connected".to_owned()));
-            details.set("last_error", Value::Null);
-            return failed(
-                "cloud.app_not_connected",
-                "the cmux Mac app is not connected (it is closed, or its Mac is locked or asleep), so it \
+    if let Some(Err(refused)) = &answer
+        && at(refused, "code").as_str() == Some("unavailable")
+    {
+        details.set("app", Value::String("not_connected".to_owned()));
+        details.set("last_error", Value::Null);
+        return failed(
+            "cloud.app_not_connected",
+            "the cmux Mac app is not connected (it is closed, or its Mac is locked or asleep), so it \
                  cannot load its Cloud machines and nothing was made or started: open or unlock the app, then \
                  run this command again",
-                details,
-                75,
-            );
-        }
+            details,
+            75,
+        );
     }
     let last_error = answer
         .and_then(Result::ok)
@@ -3528,7 +3530,7 @@ pub(super) use globals::{forwarded_globals, fresh_machine_name};
 mod internal;
 mod link_send;
 mod wait_script;
-use wait_script::{read_before, sent_turn_wait_script};
+use wait_script::{baseline_read, sent_turn_wait_script};
 pub(super) use wait_script::{turn_wait_script, waited_for_start};
 mod make_room;
 use link_send::{link_send_landed, send_over_link};

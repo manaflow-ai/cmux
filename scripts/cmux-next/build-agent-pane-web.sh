@@ -57,6 +57,9 @@ if [ -n "$REPORT_DIR" ]; then mkdir -p "$REPORT_DIR"; fi
 # build-web-bundles.sh ran the full gen-strings already (CMUX_WEB_BUNDLES_PREPARED): a rerun here would
 # rewrite tables the builders beside it read.
 [ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane
+# githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
+# never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
+bun scripts/gen-github-refs-wasm.mjs
 LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.json" "$WORK/locales" __cmuxPaneStrings --loader-file --defer)"
 
 # `shiki` resolves to a trimmed copy (acpmux/shiki): the JavaScript regex engine and
@@ -160,8 +163,8 @@ bun scripts/agent-pane/tailwind-css.mjs "$SRC/acpmux/tailwind.css" >> "$WORK/sty
 # FOCUS-RING: every `:focus-visible` asks whether the keyboard earned the ring, as in the Vite build
 # (postcss.config.mjs, which this joined sheet never reads).
 bun scripts/postcss/gate-css.mjs "$WORK/styles.css"
-# The sources' comments stay out of the page's sheet (a third of its bytes, tokenized by every renderer
-# before the first style pass); rules and their order are untouched (agent-pane/paneCssComments.mjs).
+# The sources' comments and redundant whitespace stay out of the page's sheet (tokenized by every
+# renderer before the first style pass); rules and their order are untouched (agent-pane/paneCssComments.mjs).
 bun scripts/agent-pane/paneCssComments.mjs "$WORK/styles.css"
 
 # Same-origin script files only (no inline script, no eval; WebAssembly compiles for Ondine's Mermaid diagrams), same-origin and inline style. No connection of its own: the
@@ -169,7 +172,7 @@ bun scripts/agent-pane/paneCssComments.mjs "$WORK/styles.css"
 # pages (URL+AgentPanePreview.swift keeps the same hosts) and the render frame
 # (a render card; AgentPaneRenderFrame.swift). The page host sends the same
 # script-src (PageDescriptor.agent, test/fixtures/agent-page-csp.txt).
-CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data:; media-src 'self'; font-src data:; connect-src 'none'; frame-src cmux-agent://render http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*"
+CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data:; media-src 'self'; font-src data:; connect-src 'none'; frame-src cmux-agent://render cmux-page://cmux.agent/__artifact http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*"
 
 perl -pe 's/[ \t]+$//' "$WORK/styles.css" > "$WORK/pane.css"
 # The chat's drawn copy draws in a shadow root under pane.css too, plus its `html`, `body` and `:root`

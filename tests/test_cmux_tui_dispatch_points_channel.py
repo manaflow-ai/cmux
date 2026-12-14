@@ -37,6 +37,37 @@ class DispatchPointsChannel(unittest.TestCase):
         self.assertIn("scripts/ci/cmux-tui-point-channel.sh feat-cmux-next", run)
 
 
+class RcDryRunPointsNoChannel(unittest.TestCase):
+    """The RC Intel dry run publishes nothing: its feat-cmux-next dispatch queued a point that a newer push's
+    point replaced in the one-slot point group, and GitHub cancelled the dry run (run 49067183519, 2026-12-13)."""
+
+    def setUp(self):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            self.jobs = yaml.safe_load(f)["jobs"]
+        self.step = next(s for s in self.jobs["publish-tree-tested"]["steps"] if s.get("id") == "point")
+
+    def values(self, rc_dry):
+        return {
+            "github.repository": "manaflow-ai/cmux",
+            "github.event_name": "workflow_dispatch",
+            "github.ref": "refs/heads/feat-cmux-next",
+            "inputs.rc_dry": rc_dry,
+            "needs.tree-preflight.result": "success",
+            "needs.publish-tree-tested.result": "success",
+            "needs.publish-tree-tested.outputs.pointed": "",
+        }
+
+    def test_an_rc_dry_dispatch_points_nothing(self):
+        for name, cond in (("job", self.jobs["point-feat-channel"]["if"]), ("step", self.step["if"])):
+            with self.subTest(name):
+                self.assertFalse(evaluate(cond, self.values("intel")))
+
+    def test_an_ordinary_dispatch_still_points(self):
+        for name, cond in (("job", self.jobs["point-feat-channel"]["if"]), ("step", self.step["if"])):
+            with self.subTest(name):
+                self.assertTrue(evaluate(cond, self.values("")))
+
+
 class MarkerJobPoints(unittest.TestCase):
     """The channel moves in the job that writes the daemon-tests marker, not a job after it (goal
     fleet-core-skew: run 45557717558 spent about 3 min between the marker and the channel write, mostly
@@ -84,7 +115,8 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                               "needs.tree-preflight.result": "skipped",
                               "needs.coalesce.outputs.run": "false"}
                     self.assertTrue(evaluate(self.keeper["if"], values))
-        self.assertFalse(self.keeper.get("needs"), "keeper must start before the publisher completes")
+        # Only RFD 0284's ci-infra-overlay, a fetch that ends long before any publisher.
+        self.assertIn(self.keeper.get("needs"), (None, "ci-infra-overlay"), "keeper must start before the publisher completes")
 
     def test_untrusted_events_and_other_branches_cannot_point(self):
         values = {"github.repository": "manaflow-ai/cmux", "github.event_name": "push",
@@ -102,7 +134,9 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
         repair = steps[checkout + 1]
         self.assertEqual(repair["name"], "Repair a reused self-hosted checkout")
         self.assertEqual(repair["if"], "runner.os == 'Linux'")
-        self.assertIn("cmux_tui_channel_keeper.py", steps[checkout + 2]["run"])
+        keeper = next(i for i, step in enumerate(steps)
+                      if "cmux_tui_channel_keeper.py" in step.get("run", ""))
+        self.assertGreater(keeper, checkout + 1)
         fx = Fixture()
         self.addCleanup(fx.close)
         git(fx.ws, "sparse-checkout", "set", "--cone", "a")
@@ -111,7 +145,7 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                 self.assertFalse((fx.ws / "b/y").exists())
                 env = git_fixture_env.fixture_env({**os.environ, "RUNNER_ENVIRONMENT": environment})
                 result = subprocess.run(["bash", "-e", "-c", repair["run"]],
-                                        cwd=fx.ws, env=env, capture_output=True, text=True)
+                                        cwd=fx.ws, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((fx.ws / "b/y").exists(), environment == "self-hosted")
 

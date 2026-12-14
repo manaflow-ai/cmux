@@ -1,7 +1,6 @@
 import { readPeerLinkDetail, type PeerLinkDetail } from "./linkState";
 import { intl } from "../../ui/intl";
 import type { MachineAutoCloud } from "./machineResources";
-import { autoCloudLabOn } from "./autoCloudLab";
 
 /// Where a chat runs, as EnvironmentPicker.tsx lists it: this computer, an SSH machine (an `ssh://`
 /// acpmux peer) or a Cloud machine (any other peer, or a Cloud chat's host). Machines come from the
@@ -67,9 +66,10 @@ export function offloadReasonsOf(
   return out;
 }
 
-/// Each peer's transport from `_acpmux/status`: `ssh` for `ssh://`, `cloud` for `ws://`/`wss://`. The
-/// app relay keeps only `name` and `transport` (AcpmuxPaneMethods.replyShapes), so `transport` comes
-/// first; the raw `url` is read only when the page talks to acpmux directly.
+/// Each peer's kind from `_acpmux/status`: hub-discovered peers carry `where` (`"device"` for the
+/// person's own Mac/computer, `"cloud"` for a Cloud machine) with no URL; direct peers fall back to
+/// `transport` (`ssh` for `ssh://`, `cloud` for `ws://`/`wss://`) or the raw `url` when talking to
+/// acpmux directly.
 export function peerKindsFromStatus(status: unknown): Record<string, "ssh" | "cloud"> {
   const peers = (status as { peers?: unknown } | undefined)?.peers;
   if (!Array.isArray(peers)) return {};
@@ -77,7 +77,15 @@ export function peerKindsFromStatus(status: unknown): Record<string, "ssh" | "cl
   for (const peer of peers) {
     const name = (peer as { name?: unknown } | null)?.name;
     if (typeof name !== "string" || !name) continue;
-    const { transport, url } = peer as { transport?: unknown; url?: unknown };
+    const { transport, url, where } = peer as { transport?: unknown; url?: unknown; where?: unknown };
+    if (where === "device") {
+      kinds[name] = "ssh";
+      continue;
+    }
+    if (where === "cloud") {
+      kinds[name] = "cloud";
+      continue;
+    }
     const ssh =
       typeof transport === "string" ? transport === "ssh" : typeof url === "string" && url.startsWith("ssh://");
     kinds[name] = ssh ? "ssh" : "cloud";
@@ -255,8 +263,7 @@ export function environmentSections(environments: readonly Environment[]): Map<s
     environments.map((environment) => {
       if (environment.kind === "local") return [environment.id, "local"];
       if (environment.kind === "cloud") return [environment.id, "fleet"];
-      // The AutoCloud section only with its feature flag (`labs.autoCloud`, autoCloudLab.ts) on; off, the machine sorts as any other.
-      if (environment.autoCloud && autoCloudLabOn()) return [environment.id, "autocloud"];
+      if (environment.autoCloud) return [environment.id, "autocloud"];
       // acpmux's own word beats the name: `agent` is the fleet's, `own` the person's.
       if (environment.group === "agent") return [environment.id, "fleet"];
       if (environment.group === "own") return [environment.id, "mine"];

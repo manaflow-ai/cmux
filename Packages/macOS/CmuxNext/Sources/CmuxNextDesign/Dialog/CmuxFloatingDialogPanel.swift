@@ -15,7 +15,7 @@ public import AppKit
 /// Transparency (``CmuxDialogCardSurface``).
 @MainActor
 // glass-opaque-allow: never opaque: the panel only hosts CmuxDialogView, whose CmuxDialogCardSurface builds the dialog glass
-open class CmuxFloatingDialogPanel: NSPanel {
+open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCardBoundedWindow {
     /// How far the card sits from the screen's visible top and trailing edges.
     public static var screenMargin: CGFloat { Metrics.space5 }
 
@@ -44,6 +44,7 @@ open class CmuxFloatingDialogPanel: NSPanel {
 
     /// The view shown now (the card, or a host's view that holds one); nil while none is.
     public private(set) var hosted: NSView?
+    private let shadowBandForwarder = PopupShadowBandForwarder()
 
     /// The card shown now; nil while none is.
     public var dialogView: CmuxDialogView? {
@@ -82,6 +83,16 @@ open class CmuxFloatingDialogPanel: NSPanel {
 
     open override var canBecomeKey: Bool { true }
     open override var canBecomeMain: Bool { false }
+
+    /// The card is already clamped inside the screen's visible frame in ``place(_:)``; let the
+    /// transparent shadow band overhang screen edges so AppKit does not push the card down.
+    open override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    var popupCardBoundsOnScreen: CGRect? { cardFrame }
+
+    public func passesPointer(atScreen point: CGPoint) -> Bool {
+        cardFrame.map { !$0.contains(point) } ?? true
+    }
 
     /// The app's one active-look scope, from any of its windows (nil in tests with no app window).
     public static var appActiveLook: ActiveLookScope? {
@@ -215,6 +226,7 @@ open class CmuxFloatingDialogPanel: NSPanel {
 
     /// A click into the card gives it the keyboard (Return, Escape, Tab), without activating cmux.
     open override func sendEvent(_ event: NSEvent) {
+        if shadowBandForwarder.forwardIfInShadowBand(event, from: self) { return }
         if event.type == .leftMouseDown, let view = dialogView, !view.containsKeyboard {
             let route = FocusRoute(.person, "a click into a floating dialog's card gives it the keyboard")
             route.makeKey(self)
@@ -259,6 +271,8 @@ extension CmuxFloatingDialogPanel {
     private static func dragKind(_ view: NSView) -> String {
         switch view {
         case let field as NSTextField where field.isEditable: "editableField"
+        case is CmuxDialogFieldBox: "editableField"
+        case is CmuxDialogHeaderCloseButton: "control"
         case is NSTextField: "label"
         case is NSImageView: "image"
         case is NSControl: "control"

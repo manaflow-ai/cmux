@@ -76,6 +76,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
 from github_refusal import describe  # noqa: E402
 
 # An image's room on the host beyond its unpacked size: the clone's own writes while the guest runs.
@@ -437,8 +439,8 @@ def api_base() -> str:
 def api(path: str, token: str) -> Any:
     if not token:
         raise RuntimeError("no GH_TOKEN")
-    with urllib.request.urlopen(_request(f"{api_base()}/{path}", token), timeout=30) as resp:
-        return json.load(resp)
+    _, body, _ = gh_http.request(_request(f"{api_base()}/{path}", token), 30, raise_errors=True)
+    return json.loads(body)
 
 
 def run_jobs(repo: str, token: str, run_id: str, attempt: str) -> Callable[[], list]:
@@ -471,27 +473,22 @@ def run_artifacts(repo: str, token: str, run_id: str) -> Callable[[], list]:
     return read
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
 def download_artifact(repo: str, token: str, artifact_id: str, out: Path, digest: str = "") -> None:
     """The artifact's zip: the API answers with a redirect to signed storage, which is fetched without the token.
     With `digest` (the artifact's sha256:HEX), a zip with any other SHA-256 is refused."""
     if not token:
         raise RuntimeError("no GH_TOKEN")
     url = f"{api_base()}/repos/{repo}/actions/artifacts/{artifact_id}/zip"
-    try:
-        urllib.request.build_opener(_NoRedirect).open(_request(url, token), timeout=30)
+    status, body, headers = gh_http.request(_request(url, token), 30, follow_redirects=False)
+    location = headers.get("Location") if status in (301, 302, 303, 307, 308) else None
+    if not location:
+        if status >= 400:
+            raise urllib.error.HTTPError(url, status, body.decode("utf-8", "replace")[:300], headers, None)
         raise RuntimeError("the artifact API answered without a redirect")
-    except urllib.error.HTTPError as err:
-        location = err.headers.get("Location") if err.code in (301, 302, 303, 307, 308) else None
-        if not location:
-            raise
     part = out.with_name(out.name + ".part")
     sha = hashlib.sha256()
-    with urllib.request.urlopen(_request(location), timeout=120) as resp, part.open("wb") as fh:
+    # The signed storage URL, without the token: the whole zip within 30 min, and 120 s of silence ends it.
+    with deadline_http.stream(_request(location), 1800, stall=120, raise_errors=True) as resp, part.open("wb") as fh:
         while chunk := resp.read(1 << 20):
             sha.update(chunk)
             fh.write(chunk)

@@ -8,6 +8,8 @@ import {
   measureHolds,
   placeList,
   roomAround,
+  rowsAcross,
+  scrollWarmWindow,
   topFor,
   windowFor,
 } from "./listPlacement";
@@ -105,6 +107,45 @@ describe("windowFor", () => {
       first: 0,
       last: 10,
     });
+  });
+});
+
+describe("scrollWarmWindow", () => {
+  test("keeps a viewport of trail and leads in the direction of motion", () => {
+    const still = scrollWarmWindow(flat, 3000, 400);
+    const up = scrollWarmWindow(flat, 3000, 400, -1000, still);
+    const down = scrollWarmWindow(flat, 3000, 400, 1000, still);
+
+    expect(up.first).toBeLessThan(still.first);
+    expect(up.last - still.last).toBeLessThanOrEqual(3);
+    expect(still.first - down.first).toBeLessThanOrEqual(3);
+    expect(down.last).toBeGreaterThan(still.last);
+  });
+
+  test("caps a large fling at four viewports of directional lead", () => {
+    expect(scrollWarmWindow(flat, 3000, 400, 1000)).toEqual(scrollWarmWindow(flat, 3000, 400, 10000));
+  });
+
+  test("grows a directional lead incrementally after the first mounted window", () => {
+    const initial = scrollWarmWindow(flat, 3000, 400);
+    const next = scrollWarmWindow(flat, 3000, 400, 10000, initial);
+
+    expect(initial.first - next.first).toBeLessThanOrEqual(3);
+    expect(next.last).toBeGreaterThan(initial.last);
+    expect(next.last - initial.last).toBeLessThanOrEqual(3);
+  });
+
+  test("seeds only the bounded trail and lead window", () => {
+    const initial = scrollWarmWindow(flat, 3000, 400);
+    const seeded = rowsAcross(flat, 2600, 3800);
+
+    expect(initial).toEqual(seeded);
+    expect(initial.first).toBeGreaterThan(windowFor(flat, 3000, 400).first);
+  });
+
+  test("mounts nothing without rows or a viewport", () => {
+    expect(scrollWarmWindow(geometryFromHeights([]), 0, 400)).toEqual({ first: 0, last: 0 });
+    expect(scrollWarmWindow(flat, 0, 0)).toEqual({ first: 0, last: 0 });
   });
 });
 

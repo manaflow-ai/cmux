@@ -145,6 +145,11 @@ export function followShownScrollerFade(
     const ms = rising ? durationMs(element, "--cmux-scroller-fade-in") : fadeOutMs(element);
     view.cancelAnimationFrame(frame);
     if (ms <= 0) return settle();
+    // The fade's first frame draws where it starts. Left to the stylesheet, the frame the mark came in (or
+    // went) painted the end look, then the first step drew the start again: full ink, none, then rising.
+    // Leo, 2026-12-08: "the scroll thumb flickers intermittently".
+    element.style.setProperty(INK_PROPERTY, `${from.ink.toFixed(2)}%`);
+    element.style.setProperty(NEAR_PROPERTY, from.near.toFixed(3));
     // Use the frames' own clock: frame time can differ from performance.now (inspector-slowed animations), which left the fade stuck at its first step.
     let start: number | undefined;
     const step = (now: number) => {
@@ -225,15 +230,25 @@ export function markScrolling(element: Element, timers: ScrollTimers = defaultTi
   );
 }
 
+/** Drops `element`'s scrolling mark now (a scroll its own motion made, not the reader's: composer/fieldGrowth.ts). */
+export function unmarkScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
+  const previous = pending.get(element);
+  if (previous !== undefined) timers.clear(previous);
+  pending.delete(element);
+  if (element.hasAttribute(SCROLLING_ATTRIBUTE)) element.removeAttribute(SCROLLING_ATTRIBUTE);
+}
+
+// Check computed overflow BEFORE scrollHeight/clientHeight: reading layout geometry first forces
+// synchronous layout on every non-scrolling ancestor in `composedPath()` (20-40 nodes per 120Hz wheel tick).
 function scrolls(element: Element, dx: number, dy: number): boolean {
-  const vertical = dy !== 0 && element.scrollHeight > element.clientHeight;
-  const horizontal = dx !== 0 && element.scrollWidth > element.clientWidth;
-  if (!vertical && !horizontal) return false;
   const view = element.ownerDocument.defaultView;
   const style = view?.getComputedStyle(element);
   if (!style) return false;
   const can = (value: string) => value === "auto" || value === "scroll" || value === "overlay";
-  return (vertical && can(style.overflowY)) || (horizontal && can(style.overflowX));
+  const canY = dy !== 0 && can(style.overflowY);
+  const canX = dx !== 0 && can(style.overflowX);
+  if (!canY && !canX) return false;
+  return (canY && element.scrollHeight > element.clientHeight) || (canX && element.scrollWidth > element.clientWidth);
 }
 
 /**
@@ -242,7 +257,9 @@ function scrolls(element: Element, dx: number, dy: number): boolean {
 export function wheelTarget(event: Pick<WheelEvent, "composedPath" | "deltaX" | "deltaY">): Element | null {
   for (const node of event.composedPath()) {
     const element = node as Element;
-    if (typeof element.getAttribute !== "function" || typeof element.scrollHeight !== "number") continue;
+    // Check property presence (`in`) instead of `typeof element.scrollHeight`: reading `scrollHeight`
+    // forces synchronous layout on every non-scrolling ancestor in the composed path at 120Hz.
+    if (!element || typeof element.getAttribute !== "function" || !("scrollHeight" in element)) continue;
     if (scrolls(element, event.deltaX, event.deltaY)) return element;
   }
   return null;
@@ -308,6 +325,11 @@ function reaches(input: UserInput, element: Element): boolean {
  * Whether a scroll on `element` is the user's. Within `SCROLLING_HIDE_MS` of a wheel, key or button: when that input could have scrolled it (`reaches`); a send's scroll after Enter or a click on Send is the page's and must not flash the thumb (Leo 2026-11-07: "the thumb scroll sidebar thing, like, kind of flashes for a second"). Otherwise: yes on an ordinary scroller, never on one whose thumb is shown or fades by script (`SHOWN_SCROLLER_ATTRIBUTE`, `MINIMAL_SCROLLER_ATTRIBUTE`), where it is the page following rows or the caret (Leo 2026-10-21: it never flashes as rows arrive).
  */
 export function isUserScroll(element: Element, lastInput: UserInput | undefined, now: number): boolean {
+  // A box moving to a height its content fits scrolls only to hold its text in place (composer/fieldGrowth.ts
+  // `holdBottom`): the motion's, never the reader's, though the key that grew it was aimed inside it. Marked, it
+  // outlived the motion by SCROLLING_HIDE_MS and the thumb faded in on a field a rounding pixel over its box (Leo,
+  // 2026-12-08: "the scroll thumb flickers intermittently").
+  if (element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)) return false;
   if (lastInput !== undefined && now - lastInput.at <= SCROLLING_HIDE_MS) return reaches(lastInput, element);
   return !element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) && !element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE);
 }
@@ -318,15 +340,34 @@ export function isUserScroll(element: Element, lastInput: UserInput | undefined,
 export function installScrollingMarks(document: Document, timers: ScrollTimers = defaultTimers): void {
   if (installed.has(document)) return;
   installed.add(document);
+  const now = () => document.defaultView?.performance.now() ?? Date.now();
+  // Coalesce repeated 120Hz wheel lookups over the same target and scroll axis within one gesture window:
+  // walking 20+ composedPath ancestors with getComputedStyle on every 8.3ms tick only refreshes the 800ms timer.
+  let cachedWheel: { target: EventTarget | null; axis: number; scroller: Element | null; at: number } | undefined;
   document.addEventListener(
     "wheel",
     (event) => {
-      const target = wheelTarget(event as WheelEvent);
+      const wheel = event as WheelEvent;
+      const t = now();
+      const axis = (wheel.deltaY !== 0 ? 1 : 0) | (wheel.deltaX !== 0 ? 2 : 0);
+      let target: Element | null;
+      if (
+        cachedWheel &&
+        cachedWheel.target === wheel.target &&
+        cachedWheel.axis === axis &&
+        t - cachedWheel.at < 50 &&
+        (cachedWheel.scroller === null ||
+          (cachedWheel.scroller.isConnected && cachedWheel.scroller.hasAttribute(SCROLLING_ATTRIBUTE)))
+      ) {
+        target = cachedWheel.scroller;
+      } else {
+        target = wheelTarget(wheel);
+        cachedWheel = { target: wheel.target, axis, scroller: target, at: t };
+      }
       if (target) markScrolling(target, timers);
     },
     { capture: true, passive: true },
   );
-  const now = () => document.defaultView?.performance.now() ?? Date.now();
   const input = (event: Event) =>
     lastUserInput.set(document, {
       at: now(),
@@ -470,7 +511,8 @@ export function nearScroller(path: readonly EventTarget[], x: number, y: number)
 /** Whether `node` is a scroller whose vertical or sideways bar lane holds `x`, `y` (one step of `nearScroller`). */
 function laneHolds(node: EventTarget, x: number, y: number): boolean {
   const element = node as Element;
-  if (typeof element.getBoundingClientRect !== "function" || typeof element.scrollHeight !== "number") return false;
+  // Avoid invoking the `scrollHeight` getter before `overflows()` checks computed overflow style.
+  if (!element || typeof element.getBoundingClientRect !== "function" || !("scrollHeight" in element)) return false;
   const vertical = overflows(element, "y");
   const sideways = overflows(element, "x");
   if (!vertical && !sideways) return false;

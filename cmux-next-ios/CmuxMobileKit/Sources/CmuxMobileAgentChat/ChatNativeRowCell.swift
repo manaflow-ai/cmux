@@ -5,8 +5,9 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// What a native row's views do with the person's input (links, copy and share of the
-/// whole message, showing a long code card in full). A hold on a row's text selects it in place;
-/// no transcript row has a long-press menu (Aziz, 2026-12-03).
+/// whole message, showing a long code card in full). A hold on an agent's text selects it in
+/// place (Aziz, 2026-12-03); a hold on the person's own message opens its menu, whose Select
+/// Text selects it in place (Aziz, 2026-12-10).
 @MainActor
 struct ChatNativeActions {
     var openLink: (URL) -> Void = { _ in }
@@ -21,6 +22,11 @@ struct ChatNativeActions {
     var selectionMenu: ((_ pressedFile: String?) -> [UIMenuElement])?
     /// The action row's "More" menu.
     var moreMenu: (() -> UIMenu)?
+    /// The person's own message: a hold on its bubble opens this menu (the bubble lifts as its
+    /// preview) in place of selecting text, given the row's Select Text to offer. Aziz, 2026-12-10:
+    /// "agent messages are select text by default, while user sent messages are context menu as
+    /// default with select text as an option".
+    var contextMenu: ((_ selectText: @escaping () -> Void) -> UIMenu)?
     /// The files the edited-files card shows as viewed (by index).
     var viewed: Set<Int> = []
 }
@@ -49,6 +55,15 @@ final class ChatNativeRowCell: UICollectionViewCell {
     private var hits: [ChatNativeLayout.HitArea] = []
     private var moreButton: UIButton?
     private var copiedReset: Task<Void, Never>?
+    /// The bubble's menu (`ChatNativeActions.contextMenu`), added to the first row that has one.
+    private var menuInteraction: UIContextMenuInteraction?
+    /// The bubble lifted while its menu shows (made once per menu: dismissal returns the same one).
+    private var menuPreview: UITargetedPreview?
+    private var menuShowing = false
+    /// A menu row that acts once the menu has gone (Select Text needs the bubble back in place).
+    private var afterMenu: (() -> Void)?
+    /// Select Text on a folded message: it opens first, and the selection starts once it is drawn open.
+    private var selectsWhenOpen = false
     /// The copy glyph a running copy morph goes back to.
     private var copiedGlyph: UIImage?
     private let rule = UIView()
@@ -68,6 +83,8 @@ final class ChatNativeRowCell: UICollectionViewCell {
     private lazy var selection: InPlaceTextSelection = {
         let selection = InPlaceTextSelection(host: contentView) { [weak self] in self?.selectableLabels ?? [] }
         selection.shouldBegin = { [weak self] point in
+            // The person's message: the hold is its menu's (Select Text there selects it).
+            guard self?.actions.contextMenu == nil else { return false }
             self?.heldPoint = point
             return true
         }
@@ -110,6 +127,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         selection.end()
+        // A menu or a Select Text still pending is the previous row's.
+        afterMenu = nil
+        menuShowing = false
+        menuPreview = nil
+        selectsWhenOpen = false
     }
 
     func apply(_ layout: ChatNativeLayout, actions: ChatNativeActions) {
@@ -126,6 +148,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
         drawnHeight = layout.height
         self.layout = layout
         self.actions = actions
+        if actions.contextMenu != nil, menuInteraction == nil {
+            let interaction = UIContextMenuInteraction(delegate: self)
+            contentView.addInteraction(interaction)
+            menuInteraction = interaction
+        }
         var usedLabels = 0, usedSymbols = 0, usedBars = 0, usedBoxes = 0, usedSeparators = 0, usedScrollers = 0
         copiedReset?.cancel()
         copiedReset = nil
@@ -255,6 +282,10 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // for its readers (`setFindMarked`).
         contentView.accessibilityElements = accessibilityElements
         if selection.isSelecting { exposeSelection(true) }
+        if selectsWhenOpen, actions.contextMenu != nil, !hits.contains(where: \.isDisclosure) {
+            selectsWhenOpen = false
+            DispatchQueue.main.async { [weak self] in self?.selectMessageText() }
+        }
     }
 
     override func layoutSubviews() {
@@ -549,6 +580,91 @@ final class ChatNativeRowCell: UICollectionViewCell {
     static func copyLink(_ url: URL, to pasteboard: UIPasteboard = .general) {
         pasteboard.items = [[UTType.url.identifier: url, UTType.plainText.identifier: url.absoluteString]]
     }
+}
+
+extension ChatNativeRowCell: UIContextMenuInteractionDelegate {
+    /// The bubble a hold opens the menu over (the row's first box), in the content view.
+    private var menuBubble: CGRect? {
+        guard actions.contextMenu != nil, let layout, case .drawn(let drawn) = layout.content, let box = drawn.boxes.first else { return nil }
+        return box.frame.offsetBy(dx: margin, dy: 0)
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let make = actions.contextMenu, !selection.isSelecting, let bubble = menuBubble, bubble.contains(location) else { return nil }
+        menuPreview = nil
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            make { [weak self] in
+                guard let self else { return }
+                if self.menuShowing { self.afterMenu = { [weak self] in self?.selectMessageText() } } else { self.selectMessageText() }
+            }
+        }
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
+        bubblePreview()
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
+        // The row was reused or redrawn while the menu showed: it fades out where it is.
+        guard menuBubble != nil else { return nil }
+        return bubblePreview()
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                animator: (any UIContextMenuInteractionAnimating)?) {
+        menuShowing = true
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+                                animator: (any UIContextMenuInteractionAnimating)?) {
+        let finish: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.menuShowing = false
+            self.menuPreview = nil
+            let action = self.afterMenu
+            self.afterMenu = nil
+            action?()
+        }
+        if let animator { animator.addCompletion(finish) } else { finish() }
+    }
+
+    /// The bubble as drawn (its text with it), lifted from where it is: a snapshot, since the
+    /// bubble and its text are sibling views.
+    private func bubblePreview() -> UITargetedPreview? {
+        if let menuPreview { return menuPreview }
+        guard let bubble = menuBubble,
+              let snapshot = contentView.resizableSnapshotView(from: bubble, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: bubble.size), cornerRadius: 20)
+        parameters.backgroundColor = .clear
+        let preview = UITargetedPreview(view: snapshot, parameters: parameters,
+                                        target: UIPreviewTarget(container: contentView, center: CGPoint(x: bubble.midX, y: bubble.midY)))
+        menuPreview = preview
+        return preview
+    }
+
+    /// Select Text: the message's text selected in place, all of it, with handles and the edit menu.
+    /// A folded message (`PromptFold`) opens first: its label holds only the lines it shows.
+    func selectMessageText() {
+        guard actions.contextMenu != nil, let label = labels.first, !label.isHidden, label.window != nil else { return }
+        if let fold = hits.first(where: \.isDisclosure) {
+            selectsWhenOpen = true
+            perform(fold.hit)
+            return
+        }
+        heldPoint = nil
+        selection.selectAll(in: label, endingOn: enclosingCollectionView()?.panGestureRecognizer ?? enclosingTGList()?.panGestureRecognizer)
+    }
+
+    #if DEBUG
+    /// The bubble's menu, as a hold would open it (tests).
+    func bubbleMenu(selectText: @escaping () -> Void = {}) -> UIMenu? { actions.contextMenu?(selectText) }
+    var hasBubbleMenu: Bool { menuInteraction != nil && actions.contextMenu != nil }
+    var isSelectingText: Bool { selection.isSelecting }
+    #endif
 }
 
 /// `CodeCard` in UIKit: the code background, a 0.5 pt border and 20 pt continuous corners, a

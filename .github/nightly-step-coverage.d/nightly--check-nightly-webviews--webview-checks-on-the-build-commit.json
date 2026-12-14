@@ -1,0 +1,10 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-webviews",
+  "step": "Webview checks on the build commit",
+  "table": [
+    "webviews-typecheck",
+    "web-lint-hook-tests"
+  ],
+  "note": "the whole-tree type check (the piece that blocks here) runs on a landing head that touches webviews (ci/steps.toml webviews-typecheck), and the lint hooks' own tests beside it (web-lint-hook-tests, #65253); the lint-class pieces run in ci-web.yml react-apps-check (1) and are fixed forward"
+}

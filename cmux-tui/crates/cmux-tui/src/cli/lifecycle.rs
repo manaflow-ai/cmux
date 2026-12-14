@@ -1005,6 +1005,12 @@ fn run_ensure(
     if let Some(launch) = launch {
         launch.apply(&mut spec);
     }
+    // A shell's `cmux` of an app names no state directory: the app's own
+    // session goes to the app's state, as the app starts it (app_owner_state_dir).
+    #[cfg(unix)]
+    if spec.state.is_none() {
+        spec.state = crate::app_identity::app_owner_state_dir(&spec.session);
+    }
     let replaced = if replace_unresponsive {
         match crate::local_owner::replace_if_unresponsive(&spec) {
             Ok(replaced) => replaced.map(|replaced| replaced.pid),
@@ -1398,9 +1404,9 @@ fn wait_for_exit(pid: u32, deadline: Instant) -> Result<(), String> {
         let Ok(pid) = libc::pid_t::try_from(pid) else {
             return Ok(());
         };
-        // SAFETY: signal 0 only checks that the pid exists. EPERM means
-        // another user's process holds the pid now: the owner is gone.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        // EPERM means another user's process holds the pid now: the owner
+        // is gone. So is a zombie.
+        while cmux_process::pid::running(pid) {
             if Instant::now() >= deadline {
                 return Err(crate::localization::catalog().local_server.stop_timeout.to_string());
             }

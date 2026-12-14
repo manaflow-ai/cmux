@@ -311,9 +311,31 @@ fn facts(global: &GlobalArgs, target: &str, from: Option<&str>) -> Facts {
     facts.chats = Some(chats_of(&topology));
     // `--to here` needs only the chat's machine (its title is a nicety the list may add).
     if let Ok(listed) = super::cloud_start_chat::app_machines(global) {
-        read_list(&listed, &mut facts);
+        read_list(&loaded_list(global, listed), &mut facts);
     }
     facts
+}
+
+/// `listed`, or while it says `loaded: false` for a signed-in app, the app's list read again as the
+/// Cloud start core's `list_wait` paces it (`cmux cloud start-chat` and the app's `CloudStartChat`
+/// wait the same way): an app just launched answered `cloud.list_unread` to a move asked at once
+/// (Chat move readback, run 48056119731). A read that fails keeps the last answer.
+fn loaded_list(global: &GlobalArgs, mut listed: Value) -> Value {
+    use cmux_cloud_start_core::list_wait::{ListWait, list_wait};
+    let began = Instant::now();
+    loop {
+        let loaded = listed.get("loaded").and_then(Value::as_bool) != Some(false);
+        let signed_in = listed.pointer("/account/signed_in") != Some(&Value::Bool(false));
+        match list_wait(began.elapsed(), None, loaded, signed_in) {
+            ListWait::Proceed | ListWait::Unread => return listed,
+            ListWait::Pause { pause_ms, read_after } => {
+                std::thread::sleep(Duration::from_millis(pause_ms));
+                if read_after && let Ok(now) = super::cloud_start_chat::app_machines(global) {
+                    listed = now;
+                }
+            }
+        }
+    }
 }
 
 /// The `cmux` words of an app route's action.
@@ -523,10 +545,10 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         }
         let ran = super::cloud_start_chat::app_step(&route_global, &action_words(route));
         let app_ms = started.elapsed().as_millis() as u64;
-        if let Err(error) = &ran {
-            if has_not_run(error) || !still_running(error) {
-                return Some(super::wire::print_local_error(error, global.output, 1));
-            }
+        if let Err(error) = &ran
+            && (has_not_run(error) || !still_running(error))
+        {
+            return Some(super::wire::print_local_error(error, global.output, 1));
         }
         match arrive(&route_global, route) {
             Ok(()) => {}

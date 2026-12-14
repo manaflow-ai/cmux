@@ -28,6 +28,7 @@ installCardRects({ HTMLElement: globalThis.window.HTMLElement });
 const { renderCard, renderPage, settle, click } = await import("./testing");
 const { useStore } = await import("./context");
 const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
+const { SharedLinksCard } = await import("./components/SharedLinksCard");
 const { manyKeys, manyShares } = await import("../../../test/support/settingsCardFixtures");
 const { SHARES_KEY, KEYS_KEY, LIBRARY_KEY } = await import("./sectionQueries");
 const { mockLongLibrary, runLibrary } = await import("./mockLibrary");
@@ -40,6 +41,17 @@ function StandaloneLibrary() {
     <QueryClientProvider client={store.queryClient}>
       <main className="content">
         <CustomizeLibraryCard />
+      </main>
+    </QueryClientProvider>
+  );
+}
+
+function StandaloneSharedLinks() {
+  const store = useStore();
+  return (
+    <QueryClientProvider client={store.queryClient}>
+      <main className="content">
+        <SharedLinksCard />
       </main>
     </QueryClientProvider>
   );
@@ -61,7 +73,7 @@ const bound = (height: number) => Math.ceil(800 / height) + 2 * 12 + 1;
 const cards = [
   {
     name: "Shared Links",
-    render: (setup: (provider: Rendered["provider"]) => void) => renderPage({ path: "/settings/privacy", setup }),
+    render: (setup: (provider: Rendered["provider"]) => void) => renderCard(<StandaloneSharedLinks />, { setup }),
     rows: () => page!.container.querySelectorAll('[data-card="sharedLinks"] [data-shared-link]'),
     height: SHARED_LINK_HEIGHT,
     key: SHARES_KEY,
@@ -182,8 +194,7 @@ test("Customization Library: a toggle draws its own row again and no other, whil
 });
 
 test("Shared Links: a revoke in flight disables every Revoke and draws no row again", async () => {
-  page = await renderPage({
-    path: "/settings/privacy",
+  page = await renderCard(<StandaloneSharedLinks />, {
     setup: (provider) => (provider.shares = manyShares(1_000, NOW)),
   });
   await settle();
@@ -239,9 +250,12 @@ test("Billing members: 1,000 and 10,000 team members mount the same few rows nea
       { setup: (provider) => void (provider.billing = withMembers(count)) },
     );
     await settle();
+    // The members are under Details.
+    await act(async () => page!.container.querySelector<HTMLElement>("[data-billing-details] button")!.click());
+    await settle();
     mounted.push(rows().length);
     // The first member draws first, with its own usage; the last stays mounted for Shift-Tab.
-    expect(rows()[0]!.textContent).toBe("Member 0Model usage, zero data retention 0%");
+    expect(rows()[0]!.textContent).toBe("Member 0ZDR 0%");
     expect(rows()[rows().length - 1]!.dataset.billingMember).toBe(`u_${count - 1}`);
     page.unmount();
     page = null;

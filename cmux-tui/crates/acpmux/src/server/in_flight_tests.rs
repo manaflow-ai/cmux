@@ -121,3 +121,42 @@ fn a_finished_request_stays_owed_until_its_ticket_drops() {
     drop(ticket);
     assert_eq!(flights.owed(), 0);
 }
+
+/// A request between its start and its queued answer is always in the map or owed, never
+/// neither: a take-over checking [`InFlight::quiet`] then would push its fence ahead of the
+/// answer and the client would never get it. `finish` counts the answer before it takes the
+/// entry off, and `quiet` reads the map before the count.
+#[test]
+fn a_request_is_never_off_the_map_and_unowed_before_its_answer_is_queued() {
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    let flights = Arc::new(InFlight::counted(Arc::new(AtomicUsize::new(0))));
+    // Odd while a request is finished-or-running and its answer not queued.
+    let live = Arc::new(AtomicU64::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let (flights, live, stop) = (flights.clone(), live.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut n = 0u64;
+            while !stop.load(Ordering::SeqCst) {
+                let ticket = flights.begin(&json!(n), "_acpmux/status", None, None);
+                live.fetch_add(1, Ordering::SeqCst);
+                assert!(flights.finish(&ticket));
+                live.fetch_add(1, Ordering::SeqCst);
+                drop(ticket);
+                n += 1;
+            }
+        })
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut seen = 0u64;
+    while std::time::Instant::now() < until {
+        let before = live.load(Ordering::SeqCst);
+        let quiet = flights.quiet();
+        if before % 2 == 1 && quiet && live.load(Ordering::SeqCst) == before {
+            seen += 1;
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    worker.join().unwrap();
+    assert_eq!(seen, 0, "a finished request looked quiet before its answer was queued");
+}
