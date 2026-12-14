@@ -24,7 +24,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-from nightly_called_jobs import MOVED_JOBS, inline_moved_jobs  # noqa: E402,F401  (re-exported for the tests)
+try:
+    from nightly_called_jobs import MOVED_JOBS, inline_moved_jobs  # noqa: E402,F401  (re-exported for the tests)
+except ModuleNotFoundError:  # a fixture tree that copies only tests/ moved nothing
+    MOVED_JOBS = {}
+
+    def inline_moved_jobs(text, workflows=None):  # noqa: ARG001
+        return text
 STEP_CALL = re.compile(
     r"^(?P<indent> *)run: (?P<anchor>&[A-Za-z0-9_-]+ )?(?:bash (?:-e )?(?:\.publish-tooling/|\.nightly-signing-control/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
     # #80506: `s=scripts/nightly/<step>.sh; for r in .nightly-signing-control .publish-tooling; do [ ! -f "$r/$s" ] ||

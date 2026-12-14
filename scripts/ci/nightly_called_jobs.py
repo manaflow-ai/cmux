@@ -57,6 +57,10 @@ def inline_moved_jobs(text: str, workflows: Path | None = None) -> str:
         if span is None:
             continue
         caller_text = text[span[0]:span[1]]
+        # Only a call is parsed: a job still inline uses anchors defined elsewhere in nightly.yml, which its block
+        # alone cannot resolve.
+        if not re.search(rf"^    uses: \./\.github/workflows/{re.escape(callee_name)}[ \t]*$", caller_text, re.MULTILINE):
+            continue
         caller = (yaml.safe_load(caller_text) or {}).get(job) or {}
         if caller.get("uses") != f"./.github/workflows/{callee_name}":
             continue
