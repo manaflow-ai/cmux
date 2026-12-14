@@ -2764,6 +2764,27 @@ def descendants(root: int) -> list[int]:
     return out[::-1]
 
 
+def on_console_user() -> str:
+    """The account whose session is on the physical console (IOConsoleUsers entry with kCGSSessionOnConsoleKey true,
+    login done), "" at the login window or when ioreg does not answer.
+
+    Not `stat /dev/console`: that names the last GUI login, and a hidden Screen Sharing login (fleet gui-ci-users'
+    cmuxci-gui-0N) moves it while the build user keeps the console. 2026-12-14: that misread made `dev-build-try
+    slots` read no-capture on hosts whose build user was on the console (see bench_launch.console_user, hq#13240)."""
+    import plistlib
+    done = run(["ioreg", "-n", "Root", "-d1", "-a"], check=False)
+    try:
+        data = plistlib.loads((done.stdout or "").encode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - an unreadable answer is "no console user", never a crash of status
+        return ""
+    entries = data[0] if isinstance(data, list) and data else data
+    for entry in (entries or {}).get("IOConsoleUsers") or []:
+        if entry.get("kCGSSessionOnConsoleKey") and entry.get("kCGSessionLoginDoneKey", True):
+            name = entry.get("kCGSSessionUserNameKey") or ""
+            return "" if name == "loginwindow" else str(name)
+    return ""
+
+
 def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -2782,7 +2803,7 @@ def remote_setup(args) -> int:
     phases = {}
     with Busy(p, state, f"setup by {os.environ.get('SSH_CLIENT', 'local').split()[0]}"):
         t = time.monotonic()
-        console = run(["stat", "-f", "%Su", "/dev/console"], check=False).stdout.strip()
+        console = on_console_user()
         sessions = run(["who"], check=False).stdout
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
@@ -4539,6 +4560,7 @@ def release_lease(args) -> int:
 def remote_status(args) -> int:
     root = Path.home() / "Library/Caches/cmux-warm"
     slots = []
+    console_now = on_console_user()
     for d in sorted(root.glob("slot-*")):
         p = slot_paths(d.name[len("slot-"):])
         state = load_state(p)
@@ -4554,6 +4576,8 @@ def remote_status(args) -> int:
                 except BlockingIOError:
                     pass
         state["running"] = health(p, state["slot"])["ok"] if not args.fast else None
+        # Live, not the value setup stored: a console that changed since (a login, a switch) changes capture.
+        state["console_user"] = console_now or "(no console session)"
         lease = read_lease(p)
         if lease:
             lease["lapsed"] = (lease.get("expires_at") or 0) <= time.time()
