@@ -1358,7 +1358,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         } else if let left = lineRoomLeft, left.first != firstID {
             lineRoomLeft = nil
         }
-        let before = older ? quietTopRoom ?? max(ChatEdgeSpinners.block - first, lineRoomLeft?.room ?? 0) : 0
+        let before = older ? quietTopRoom ?? ChatEdgeSpinners.block - first : 0
         let after = newer ? max(0, ChatEdgeSpinners.blockBottom - layout.trailingGap) : 0
         if length != nil {
             // As long as the whole chat: the room for the turns not held is the block, and more.
