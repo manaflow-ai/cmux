@@ -322,10 +322,27 @@ test("the composer's AutoCloud move sets policy before the bridge chat is served
   expect(await local.say(chat, "the word is heron")).toBe("turn 1: the word is heron");
 
   const cloud = await b.open(repo);
-  expect((await b.option(cloud, CLOUD.moveFromAuto, chat)).move).toMatchObject({ state: "moving", to: "cloud" });
-  const up = await b.moved(cloud);
+  const moveCalls: string[] = [];
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = ((input, init) => {
+    const url = input instanceof Request ? new URL(input.url) : new URL(String(input));
+    if (url.pathname.includes("/v1/move/chats")) moveCalls.push(`${init?.method ?? "GET"} ${url.pathname}`);
+    return fetchBefore(input, init);
+  }) as typeof fetch;
+  let up: Meta;
+  try {
+    expect((await b.option(cloud, CLOUD.moveFromAuto, chat)).move).toMatchObject({ state: "moving", to: "cloud" });
+    up = await b.moved(cloud);
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
   expect(up.move).toMatchObject({ state: "done", to: "cloud" });
   expect(up.moved).toMatchObject({ local: chat, place: "cloud", policy: "auto" });
+  const registered = moveCalls.findIndex((call) => call === "POST /v1/move/chats");
+  const activated = moveCalls.findIndex((call) => call.endsWith("/to-cloud"));
+  expect(registered).toBeGreaterThanOrEqual(0);
+  expect(activated).toBeGreaterThan(registered);
+  expect(moveCalls.some((call) => call.endsWith("/policy"))).toBe(false);
   expect(app.control.getThread(up.threadId!)).toMatchObject({ machineId: spare.machine_id, createdBy: user.id, teamId: team.id });
   expect(local.chats.get(chat)!.session).toBeNull();
   local.close();

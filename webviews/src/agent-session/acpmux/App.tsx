@@ -4996,8 +4996,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const shownIs = (session: string) => directClient.current?.selectedSession === session;
     setCloudV2Mover({
       on: () => cloudV2On(catalogRef.current),
-      move: (kind, session, policy) =>
-        shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current(), policy) : Promise.resolve(false),
+      move: (kind, session, policy, sourceSession) =>
+        shownIs(session)
+          ? cloudV2Offload(kind, cloudV2MovePortLatest.current(), policy, sourceSession)
+          : Promise.resolve(false),
       policy: async (session, policy) => {
         if (!shownIs(session)) return undefined;
         const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());

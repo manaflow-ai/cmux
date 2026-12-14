@@ -4,7 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
-import { setPolicy } from "../../../packages/client/src/move.ts";
+import { registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
 import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
 import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
@@ -255,6 +255,17 @@ export class Extras {
     if (!localId) throw new Error("name the chat to move");
     if (s.threadId) throw new Error("this chat already runs in Cloud");
     this.run(s, { state: "moving", to: "cloud" }, async () => {
+      if (policy) {
+        const chat = await this.deps.local.get(localId);
+        await registerChat(this.deps.client, {
+          cwd: chat.cwd,
+          agent: chat.agent,
+          agentSessionId: chat.agentSessionId,
+          title: chat.title,
+          home: this.deps.home,
+          hostId: this.deps.hostId,
+        }, policy);
+      }
       const moved = await toCloud(this.deps, localId, policy ? { policy } : undefined);
       this.registry.put({ ...moved.entry, session: s.id });
       s.movedChat = moved.entry.chatId;

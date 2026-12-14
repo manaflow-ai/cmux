@@ -10,6 +10,7 @@ import {
   cloudV2StartOptions,
   splitCloudV2Options,
   type CloudV2Meta,
+  type CloudV2MoveNow,
   type CloudV2MovePort,
   cloudV2SetPolicy,
 } from "./cloudV2Moves";
@@ -24,6 +25,8 @@ function pane(
   const opened: string[] = [];
   const shown: string[] = [];
   const notices: string[] = [];
+  const reported: (CloudV2MoveNow | undefined)[] = [];
+  const setTargets: ({ configId: string; value: string; sessionId?: string } | undefined)[] = [];
   const reports: [string, string | undefined, string?][] = [];
   let asked = 0;
   const port: CloudV2MovePort = {
@@ -33,20 +36,23 @@ function pane(
       opened.push(folder);
       return "cloud-chat";
     },
-    set: async (configId, value) => {
+    set: async (configId, value, to) => {
       sets.push([configId, value]);
+      setTargets.push({ configId, value, ...(to?.sessionId ? { sessionId: to.sessionId } : {}) });
       const answer = answers[Math.min(asked, answers.length - 1)];
       asked += 1;
       return answer;
     },
     show: (sessionId) => void shown.push(sessionId),
     notice: (text) => void notices.push(text),
-    report: (sessionId, move) =>
-      void reports.push(move?.files ? [sessionId, move.state, move.files.join(",")] : [sessionId, move?.state]),
+    report: (sessionId, move) => {
+      reported.push(move);
+      reports.push(move?.files ? [sessionId, move.state, move.files.join(",")] : [sessionId, move?.state]);
+    },
     wait: async () => undefined,
     ...over,
   };
-  return { port, sets, opened, shown, notices, reports };
+  return { port, sets, opened, shown, notices, reports, reported, setTargets };
 }
 
 test("off, or a move that is not Cloud v2's: nothing is asked and the caller runs the app's move", async () => {
@@ -97,6 +103,18 @@ test("AutoCloud of a local chat opens the bridge with the atomic AutoCloud move"
   expect(p.opened).toEqual(["/Users/me/paint"]);
   expect(p.sets).toEqual([[CLOUD_V2_OPTION.moveFromAuto, "local-1"]]);
   expect(p.notices).toEqual([]);
+});
+
+test("Retry of an opened local move names the original local chat in the bridge chat", async () => {
+  const p = pane({ sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS, cwd: "/Users/me/paint" }, [
+    { move: { state: "moving", to: "cloud" } },
+    { move: { state: "failed", to: "cloud", code: "busy", message: "try again" } },
+  ]);
+  expect(await cloudV2Offload("move", p.port, undefined, "local-1")).toBe(true);
+  expect(p.sets[0]).toEqual([CLOUD_V2_OPTION.moveFrom, "local-1"]);
+  expect(p.setTargets[0]).toEqual({ configId: CLOUD_V2_OPTION.moveFrom, value: "local-1", sessionId: "cloud-chat" });
+  expect(p.reported[0]).toMatchObject({ sourceSession: "local-1", state: "moving" });
+  expect(p.reported[1]).toMatchObject({ sourceSession: "local-1", state: "failed" });
 });
 
 test("Bring Back shows the local chat; a conflict is said with its files and the next Bring Back forces", async () => {

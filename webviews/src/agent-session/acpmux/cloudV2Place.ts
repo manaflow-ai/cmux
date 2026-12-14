@@ -14,6 +14,8 @@ import type { MoveView, PlaceMode, PlaceState } from "./place/placeModel";
 export type CloudV2MoveNow = {
   kind: OffloadKind;
   policy?: "auto";
+  /// The local chat that a move opened this bridge chat to move. Retries use it to name the source explicitly.
+  sourceSession?: string;
   state: "moving" | "failed";
   startedMs: number;
   /// The bridge's refusal: its code (`conflict`, `busy`, ...), its words and the files a conflict names.
@@ -33,7 +35,7 @@ export type CloudV2Mover = {
   /// Cloud v2 is on.
   on(): boolean;
   /// Move to Cloud or Bring Back for `session`; false when the move is not Cloud v2's (the app's runs then).
-  move(kind: OffloadKind, session: string, policy?: "auto"): Promise<boolean>;
+  move(kind: OffloadKind, session: string, policy?: "auto", sourceSession?: string): Promise<boolean>;
   /// AutoCloud for a moved chat: `auto`, or back to a fixed place.
   policy(session: string, policy: "here" | "auto" | "cloud"): Promise<CloudV2Meta | undefined>;
 };
@@ -235,5 +237,5 @@ export async function cloudV2Retry(session: string): Promise<boolean> {
   const v2 = cloudV2Mover();
   const move = moves.get(session);
   if (!v2 || move?.state !== "failed") return false;
-  return v2.move(move.kind, session, move.policy);
+  return v2.move(move.kind, session, move.policy, move.sourceSession);
 }

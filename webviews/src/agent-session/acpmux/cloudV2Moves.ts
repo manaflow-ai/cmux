@@ -184,7 +184,12 @@ const conflicted = new Set<string>();
 /// caller then runs the app's move as before); true once it took the move, whatever its end. The move's state goes
 /// to `report` (Session Info's machine row): running, then nothing once done, or failed with the bridge's reason
 /// and the files a conflict names. Only a move the bridge would not start is said through `notice`.
-export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort, policy?: "auto"): Promise<boolean> {
+export async function cloudV2Offload(
+  kind: OffloadKind,
+  port: CloudV2MovePort,
+  policy?: "auto",
+  sourceSession?: string,
+): Promise<boolean> {
   if (!port.on()) return false;
   const chat = port.chat();
   const onBridge = chat.harness === CLOUD_V2_HARNESS;
@@ -193,13 +198,27 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort, p
   const startedMs = Date.now();
   // The chat the row is drawn for: the bridge chat once the move opened one.
   let shown = chat.sessionId;
+  let originalSession = sourceSession;
   const report = (move: Omit<CloudV2MoveNow, "kind" | "startedMs"> | undefined) => {
-    if (shown) port.report?.(shown, move ? { kind, startedMs, ...(policy ? { policy } : {}), ...move } : undefined);
+    if (shown)
+      port.report?.(
+        shown,
+        move
+          ? {
+              kind,
+              startedMs,
+              ...(policy ? { policy } : {}),
+              ...(originalSession ? { sourceSession: originalSession } : {}),
+              ...move,
+            }
+          : undefined,
+      );
   };
   try {
     let asked: CloudV2Meta | undefined;
     if (kind === "move" && !onBridge) {
       if (!chat.sessionId || !chat.cwd) return false;
+      originalSession = chat.sessionId;
       report({ state: "moving" });
       // Before anything is awaited: the press is still the person's. The folder's grant and the bridge chat's
       // start both spend it, and the option that names the chat to move was then refused: the bridge chat opened
@@ -213,7 +232,12 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort, p
       shown = opened;
       asked = await port.set(moveFrom, chat.sessionId, { ticket: await ticket, sessionId: opened });
     } else if (kind === "move") {
-      asked = await port.set(CLOUD_V2_OPTION.move, "cloud");
+      if (sourceSession && chat.sessionId) {
+        const moveFrom = policy === "auto" ? CLOUD_V2_OPTION.moveFromAuto : CLOUD_V2_OPTION.moveFrom;
+        asked = await port.set(moveFrom, sourceSession, { sessionId: chat.sessionId });
+      } else {
+        asked = await port.set(CLOUD_V2_OPTION.move, "cloud");
+      }
     } else {
       const force = chat.sessionId !== undefined && conflicted.delete(chat.sessionId);
       asked = await port.set(CLOUD_V2_OPTION.move, force ? "here_force" : "here");
