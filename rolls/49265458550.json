@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49265458550",
+  "recorded_at": "2026-12-14T10:42:04Z",
+  "reason": "cmux-tui 952a80277f8e changes the image's cmux-tui (pinned 7dddfd3820ff)",
+  "dry_run": false,
+  "cmux_tui": "952a80277f8e9a85501c878990e4f0de83c304d8",
+  "fixes": [
+    {
+      "sha": "70b0a28be78531623e3c1009bb757187dab0229e",
+      "mergedAt": "2026-12-14T09:38:22Z",
+      "subject": "refactor(acpmux-client): centralize mirror parent cleanup (#82956)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T10:42:04Z",
+    "snapshot_id": "sh-24bf2d8e7ffe4762b9ba585931d8d3ee",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49265458550): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4d88a6272e7a54c3944f90fe31ec4ec54d23fefd",
+    "image": "cloud-native-auto-952a8027-49265458550-1",
+    "revision": "ci-49265458550-1",
+    "at": "2026-12-14T10:42:04Z"
+  },
+  "rolled_back": false
+}
