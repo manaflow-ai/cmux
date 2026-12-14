@@ -6249,7 +6249,7 @@ jobs:
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: &ci-infra-scripts-run |
+        run: |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
           if ! find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -print -quit | grep -q .; then
