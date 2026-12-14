@@ -22,14 +22,14 @@ extension SSHService {
 
     /// Records `session`'s host (or its new transport) before it connects.
     func rememberHost(_ session: SSHMachineSession) {
-        let id = session.machineID, transport = Self.fields(Self.transport(session)) ?? [:]
+        let id = session.machineID, transport = Self.transport(session).stringFields ?? [:]
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         writeSavedHosts("save") { $0.upsert(id: id, transport: transport, nowMs: now) }
     }
 
     /// Keeps a saved, never-connected host's `connect` flag in step.
     func updateSavedHost(_ session: SSHMachineSession) {
-        let id = session.machineID, transport = Self.fields(Self.transport(session)) ?? [:]
+        let id = session.machineID, transport = Self.transport(session).stringFields ?? [:]
         writeSavedHosts("update") { document in
             guard document.hosts.contains(where: { $0.id == id }) else { return }
             document.upsert(id: id, transport: transport, nowMs: 0)
