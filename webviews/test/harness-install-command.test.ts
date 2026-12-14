@@ -44,8 +44,11 @@ function run(
   stub("curl", `${probe}; echo "curl $*" >> "${log}"; ${dropped}; ${curlScript}`);
   // The wait between network checks takes no time here.
   stub("sleep", "exit 0");
-  stub("brew", `echo "brew $*" >> "${log}"
-if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi`);
+  stub(
+    "brew",
+    `echo "brew $*" >> "${log}"
+if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi`,
+  );
   stub("cargo", `echo "cargo $*" >> "${log}"`);
   // Only builtins: PATH holds nothing but these stubs.
   stub("bash", `IFS= read -r script; echo "bash <$script>" >> "${log}"`);
@@ -59,7 +62,10 @@ if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi
   if (!withNpm) {
     // The Node an earlier Install fetched from nodejs.org (nodeBootstrap): npm installs with it.
     mkdirSync(join(dir, ".local/share/cmux-node/current/bin"), { recursive: true });
-    stub(".local/share/cmux-node/current/bin/npm", `if [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi`);
+    stub(
+      ".local/share/cmux-node/current/bin/npm",
+      `if [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi`,
+    );
   }
   mkdirSync(join(dir, "bin"));
   for (const name of ["claude", "codex", "opencode", "gemini", "openclaw", "pi", "pi-acp", "dsh", "copilot"])
@@ -130,7 +136,19 @@ test("without npm, a download the network dropped waits for the network, then in
   }
 });
 
-const vendorScripts = ["claude", "codex", "opencode", "antigravity", "grok", "kiro", "cursor", "muse", "hermes", "prime", "omp"] as const;
+const vendorScripts = [
+  "claude",
+  "codex",
+  "opencode",
+  "antigravity",
+  "grok",
+  "kiro",
+  "cursor",
+  "muse",
+  "hermes",
+  "prime",
+  "omp",
+] as const;
 
 test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capable dsh", () => {
   for (const [id, packages] of [
@@ -139,9 +157,11 @@ test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capabl
     ["deepseek", "@deepseek-ai/dsh@latest"],
     ["github-copilot-cli", "@github/copilot"],
   ] as const) {
+    // DeepSeek first reads the Node range dsh needs (nodeFor); this npm names none.
+    const view = id === "deepseek" ? [`npm view ${packages} engines.node`] : [];
     expect(run(INSTALL_COMMANDS[id]!, true)).toEqual({
       code: 0,
-      log: [`npm install -g --engine-strict ${packages}`],
+      log: [...view, `npm install -g --engine-strict ${packages}`],
     });
     // No npm: Node comes from nodejs.org (no Homebrew), then npm installs as above.
     const result = run(INSTALL_COMMANDS[id]!, false);
@@ -303,7 +323,9 @@ function deepseekOnNode(fits: boolean): { code: number; log: string[]; launched:
   const result = Bun.spawnSync(["/bin/sh", "-c", INSTALL_COMMANDS.deepseek!], { env });
   // acpmux starts ~/.local/bin/dsh with the system Node first on PATH.
   const launcher = join(home, ".local/bin/dsh");
-  const launched = Bun.spawnSync(["/bin/sh", "-c", `"${launcher}" --profile acp`], { env }).stdout.toString().trim();
+  const launched = Bun.spawnSync(["/bin/sh", "-c", `"${launcher}" --profile acp`], { env })
+    .stdout.toString()
+    .trim();
   return { code: result.exitCode, log: readFileSync(log, "utf8").trim().split("\n").filter(Boolean), launched };
 }
 
