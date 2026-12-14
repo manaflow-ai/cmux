@@ -59,3 +59,87 @@ fn holder_children_identify_as_cmux() {
     );
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
+
+/// Reattaching a holder terminal replays its prologue and ring tail through
+/// the live parser. Queries (like DA1 `\x1b[c`), bells, and notifications in
+/// those historical bytes must be suppressed so stale `\x1b[?62;22c` replies
+/// are never injected into the live shell, while live queries at or past the
+/// reattach offset are still answered.
+#[test]
+fn holder_replay_suppresses_terminal_query_replies_and_bells() {
+    use cmux_holder::link::TerminalSink;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mux = Mux::new_for_test("holder-replay-suppress-da1", SurfaceOptions::default());
+    let events = mux.subscribe();
+    let surface = Surface::spawn_for_test(
+        1,
+        SurfaceOptions { cols: 80, rows: 10, ..SurfaceOptions::default() },
+        Arc::downgrade(&mux),
+    )
+    .unwrap();
+    let pty = surface.as_pty().unwrap();
+
+    // Wire a real libghostty-vt terminal with `on_pty_write` and `on_bell`,
+    // matching `Surface::spawn_local`.
+    let pending_responses: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let pending_bells = PendingBells::default();
+    let callbacks = Callbacks {
+        on_pty_write: Some(Box::new({
+            let pending = pending_responses.clone();
+            move |bytes| pending.lock().unwrap().extend_from_slice(bytes)
+        })),
+        on_bell: Some(pending_bells.callback()),
+        ..Default::default()
+    };
+    let live_term = Terminal::new(80, 10, 1000, callbacks).unwrap();
+    *pty.term.lock().unwrap() = Box::new(live_term);
+    let writer = Capture::default();
+    surface.replace_input_writer_for_test(Box::new(writer.clone()));
+
+    let historical = b"codex done\r\n\x1b[c\x1b[c\x1b[c\x07\x1b]9;old note\x07prompt> ";
+    let end = 100 + historical.len() as u64;
+    let sink = crate::holder_runtime::HolderSink::new(100);
+    sink.set_replay_until(end);
+    sink.prologue(100, b"pro\x1b[c\r\n");
+    sink.data(100, historical);
+    // Live output arriving right behind the replay in the same read must
+    // still be answered.
+    sink.data(end, b"\x1b[c");
+
+    let mut parser = local_output::LocalOutput::new(
+        Arc::default(),
+        pending_responses,
+        pending_bells,
+        None,
+        None,
+        Some(sink.clone()),
+    );
+    parser.read(pty, |buf| Ok(sink.read_for_test(buf))).unwrap();
+    let pending = parser.take_pending();
+    parser.publisher().publish(&surface, pending);
+
+    let written = writer.0.lock().unwrap().clone();
+    assert_eq!(
+        written,
+        b"\x1b[?62;22c",
+        "only the single live DA1 query after reattach end may reply, got {:?}",
+        String::from_utf8_lossy(&written)
+    );
+    let viewport = surface.with_terminal(|term| term.viewport_text().unwrap()).unwrap();
+    assert!(viewport.contains("codex done") && viewport.contains("prompt>"), "{viewport:?}");
+    let saw_bell = std::iter::from_fn(|| events.try_recv().ok())
+        .any(|event| matches!(event, MuxEvent::Bell(_)));
+    assert!(!saw_bell, "replayed BEL must not emit a bell event");
+}
