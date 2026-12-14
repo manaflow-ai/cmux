@@ -4020,7 +4020,7 @@ jobs:
         if: *recover-found
         uses: *a-upload
         with:
-          name: &recovery-kit recovery-create-dmg-kit
+          name: &recovery-kit recovery-node-kit
           path: &recovery-kit-dir ${{ runner.temp }}/live-code-variant
           retention-days: 1  # retention-class: handoff
   recover-nightly-next-notarization:
