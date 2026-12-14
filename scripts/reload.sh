@@ -2676,7 +2676,7 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       set_plist_env "$INFO_PLIST" PORT "$CMUX_DEV_PORT"
       set_plist_env "$INFO_PLIST" CMUX_AUTH_WWW_ORIGIN "$CMUX_AUTH_WWW_ORIGIN_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_WWW_ORIGIN "$CMUX_WWW_ORIGIN_VALUE"
-      if [[ -n "${CMUX_DEV_BACKEND_URL:-}" ]]; then
+      if [[ "$PROD_AUTH" -eq 0 && -n "${CMUX_DEV_BACKEND_URL:-}" ]]; then
         set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_URL "$CMUX_DEV_BACKEND_URL"
         set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TRANSPORT direct
         set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TAILSCALE_HOST "$CMUX_DEV_BACKEND_TAILSCALE_HOST"
