@@ -396,6 +396,7 @@ function value(): Stored | undefined {
 }
 
 const unsubscribed = () => () => {};
+const emptySnapshot = () => undefined;
 
 // A page on the in-page mock daemon (a tour or a demo inside the app): it lists its own mock chats,
 // never the app's, though the mock names itself local.
@@ -423,7 +424,9 @@ export function sharesChatList(
 /// `sharedSessions` as a hook: the page re-renders when it or another page publishes. `enabled`
 /// false (not a New Tab page, or a chat on another machine) lists the page's own chats and does not listen.
 export function useSharedSessions(own: Sessions, enabled = true): Sessions {
-  const stored = useSyncExternalStore(enabled ? subscribe : unsubscribed, value, value);
+  // Disabled pages must not materialize the shared list during React's snapshot reads.
+  const read = enabled ? value : emptySnapshot;
+  const stored = useSyncExternalStore(enabled ? subscribe : unsubscribed, read, read);
   if (!enabled) return own;
   return stored && stored.sessions.length > 0 ? stored.sessions : own;
 }
