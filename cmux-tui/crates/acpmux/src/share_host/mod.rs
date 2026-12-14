@@ -293,10 +293,9 @@ impl std::error::Error for NotRunning {}
 /// a counter ("(3)") is kept.
 #[cfg(unix)]
 fn without_conflict_counter(name: &str) -> &str {
-    let trimmed = name.trim_end();
-    let Some(open) = trimmed.strip_suffix(')').and_then(|rest| rest.rfind('(')) else { return name };
-    let digits = &trimmed[open + 1..trimmed.len() - 1];
-    let head = &trimmed[..open];
+    let Some((head, digits)) = name.trim_end().strip_suffix(')').and_then(|rest| rest.rsplit_once('(')) else {
+        return name;
+    };
     let base = head.trim_end();
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || base.len() == head.len() || base.is_empty() {
         return name;
