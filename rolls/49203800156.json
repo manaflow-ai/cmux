@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49203800156",
+  "recorded_at": "2026-12-14T03:27:57Z",
+  "reason": "cmux-tui 70936747c4f7 changes the image's cmux-tui (pinned 5d383d247def)",
+  "dry_run": false,
+  "cmux_tui": "70936747c4f73c084cd6a71e8faa32fec165e819",
+  "fixes": [
+    {
+      "sha": "6ae1b4bf39175457114e30fc8e42ed56e4e489e3",
+      "mergedAt": "2026-12-14T02:17:38Z",
+      "subject": "cmux migrate apply: --dry-run honors --only; an --only that names no project is refused (RFD 0173) (#71444)"
+    },
+    {
+      "sha": "f8269b9b2f698b46b5a3696d7d5502a9377ee8d6",
+      "mergedAt": "2026-12-14T02:17:21Z",
+      "subject": "Return move: ask the holder's move_out over the pair's circuit (#71931)"
+    },
+    {
+      "sha": "14e9c18b1e10a8962f695c7f3e54f45184759a67",
+      "mergedAt": "2026-12-14T02:05:34Z",
+      "subject": "acpmux tests: one acpmux home per stand_in_tests process (send_attach, file_put, uploads) (#82735)"
+    },
+    {
+      "sha": "8e8b8ce779b89914738097a21167e87de16bb909",
+      "mergedAt": "2026-12-13T18:05:16-08:00",
+      "subject": "cmux-wg: a resend the acknowledgement disproves no longer holds repair on for 30 s (#82563)"
+    },
+    {
+      "sha": "3deb5dd899d26bf1836855e841d2be1b40fdd55a",
+      "mergedAt": "2026-12-13T17:58:53-08:00",
+      "subject": "acpmux: the Codex writer-lock test guard unlocks before it closes (#82719)"
+    },
+    {
+      "sha": "d86397c303e8fccea9b7238696a35ed47897ae04",
+      "mergedAt": "2026-12-13T17:54:16-08:00",
+      "subject": "fix(acpmux,webviews): recognize thinking_level and all effort option IDs uniformly (#82699)"
+    },
+    {
+      "sha": "ce0496bf6e4c6f868d858177da48bc6d60edd133",
+      "mergedAt": "2026-12-13T17:37:34-08:00",
+      "subject": "acpmux: only an explicit daemon start replaces a stalled holder from a client (#82643)"
+    },
+    {
+      "sha": "026e0d80510a9af156c6513814afce2892a30f0f",
+      "mergedAt": "2026-12-13T17:32:47-08:00",
+      "subject": "acpmux: the store-pressure test asserts the open-chat compaction #78794 made (#82671)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T03:27:57Z",
+    "snapshot_id": "sh-a8d9913d11074edb9b73557352e7fe12",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49203800156): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "82aaaffcbd6f4169c62f46fce499b57533021fa8",
+    "image": "cloud-native-auto-70936747-49203800156-1",
+    "revision": "ci-49203800156-1",
+    "at": "2026-12-14T03:27:57Z"
+  },
+  "rolled_back": false
+}
