@@ -479,22 +479,41 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       } catch {
         // WebKit: no layout-shift entries.
       }
-      // The blank band over the live line, each painted frame (both engines): from the foot of the
-      // nearest row drawn above it to its top. Leo, 2026-12-13: "when i sent you a message just now
-      // there was this weird gap between working and thinking".
-      const live = window as unknown as { cmuxLiveBands: number[] };
+      // The blank band over the live line, each painted frame (both engines): from the foot of the row
+      // laid out right before it to its top. Leo, 2026-12-13: "when i sent you a message just now there
+      // was this weird gap between working and thinking". A frame where the reply has grown and the line
+      // has not moved down yet overlaps them: no band.
+      type Band = { band: number; above: string; top: number; rows?: string };
+      const live = window as unknown as { cmuxLiveBands: Band[] };
       live.cmuxLiveBands = [];
       window.cmuxAfterPaint(() => {
         const row = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
         const box = row?.getBoundingClientRect();
         if (!row || !box || box.height <= 0) return;
-        let above = Number.NEGATIVE_INFINITY;
-        for (const other of document.querySelectorAll<HTMLElement>(".acpmux-row")) {
+        const rows = [...(row.parentElement?.children ?? [])].filter(
+          (other): other is HTMLElement => other instanceof HTMLElement && other.matches(".acpmux-row[data-row-id]"),
+        );
+        let prev: { id: string; top: number; bottom: number } | undefined;
+        for (const other of rows) {
           if (other === row) continue;
           const at = other.getBoundingClientRect();
-          if (at.height > 0 && at.bottom <= box.top + 0.5) above = Math.max(above, at.bottom);
+          if (at.height > 0 && at.top < box.top - 0.5 && (!prev || at.top > prev.top))
+            prev = { id: other.dataset.rowId ?? "", top: at.top, bottom: at.bottom };
         }
-        if (Number.isFinite(above)) live.cmuxLiveBands.push(Math.round((box.top - above) * 10) / 10);
+        if (!prev) return;
+        const entry: Band = {
+          band: Math.max(0, Math.round((box.top - prev.bottom) * 10) / 10),
+          above: prev.id,
+          top: Math.round(box.top),
+        };
+        if (entry.band > 1)
+          entry.rows = rows
+            .map((r) => {
+              const at = r.getBoundingClientRect();
+              return `${(r.dataset.rowId ?? "").slice(0, 16)}@${Math.round(at.top)}+${Math.round(at.height)}`;
+            })
+            .join(" ");
+        live.cmuxLiveBands.push(entry);
       });
     });
   /** The layout-shift sources since the last read, largest first (empty in WebKit). */
@@ -508,15 +527,18 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       w.cmuxFlowClsBy = [];
       return by;
     });
-  /// The widest band a live line may show over it: the turn gap (32) and a frame's slack.
-  const LIVE_BAND_MAX_PX = 40;
-  /** The widest blank band over the live line since the last read (0 when it never showed). */
+  /// The widest band a live line may show over it: the gap between a turn's blocks (8 px, the reply's
+  /// text to the line under it) and a sub-pixel of rounding; never the room a sent turn keeps.
+  const LIVE_BAND_MAX_PX = 9;
+  /** The widest blank band over the live line since the last read, with the frame it showed in. */
   const takeLiveBand = (page: Page) =>
     page.evaluate(() => {
-      const w = window as unknown as { cmuxLiveBands?: number[] };
+      type Band = { band: number; above: string; top: number; rows?: string };
+      const w = window as unknown as { cmuxLiveBands?: Band[] };
       const bands = w.cmuxLiveBands ?? [];
       w.cmuxLiveBands = [];
-      return bands.length > 0 ? Math.max(...bands) : 0;
+      const worst = bands.reduce<Band>((a, b) => (b.band > a.band ? b : a), { band: 0, above: "", top: 0 });
+      return { ...worst, frame: bands.indexOf(worst), frames: bands.length };
     });
   const takeCls = (page: Page) =>
     page.evaluate(() => {
@@ -720,7 +742,12 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           // reply) at every frame: the room the sent turn keeps lies under it, never over it.
           if (flow === "send") await takeLiveBand(page);
           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
-          if (flow === "send" && !seeded) expect(await takeLiveBand(page)).toBeLessThanOrEqual(LIVE_BAND_MAX_PX);
+          if (flow === "send") {
+            const band = await takeLiveBand(page);
+            if (band.band > LIVE_BAND_MAX_PX)
+              console.log(`live-band ${engine} ${flow}${seeded ? " (seeded)" : ""} ${step}: ${JSON.stringify(band)}`);
+            if (!seeded) expect(band.band).toBeLessThanOrEqual(LIVE_BAND_MAX_PX);
+          }
           if (SHOWS[step]) expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
         }
         // The flow drew what it plays (a fixture that renders nothing would pass with 0px): rows it did
