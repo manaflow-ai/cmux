@@ -28,12 +28,13 @@ final class PaneCommitMotion {
         /// The pane that had its screen closes to its place over the panes that come back, which show at their places.
         case unzoom
 
-        var spring: MotionSpring {
+        /// The act's spring in `variant` (the Debug choice `motion.pane.variant`); nil: the act shows in one frame.
+        func spring(_ variant: PaneMotionVariant) -> MotionSpring? {
             switch self {
-            case .split: .split
-            case .close: .paneClose
-            case .zoom: .zoom
-            case .unzoom: .unzoom
+            case .split: variant.splitSpring
+            case .close: variant.closeSpring
+            case .zoom: variant.expandSpring
+            case .unzoom: variant.restoreSpring
             }
         }
 
@@ -248,7 +249,8 @@ final class PaneCommitMotion {
             guard !isFloating, let new = host.layer?.frame, let old = Self.start(of: new, among: staying) else { continue }
             changes.append(Change(host: host, old: old, new: new, comes: true))
         }
-        let time = Motion.panes.spring(act.spring).settlingTime(within: Self.rest)
+        let spring = act.spring(LayoutTunables.paneMotionVariant.value)
+        let time = spring.map { Motion.panes.spring($0).settlingTime(within: Self.rest) } ?? 0
         // A close moves when each pane that it took out still shows on this screen: a pane that went to another screen
         // would leave the window's backdrop where its neighbours grow. A zoom moves when the panes that still show
         // are the tiled panes that it covers and no other: a floating pane that goes with the zoom goes in one frame.
@@ -259,7 +261,7 @@ final class PaneCommitMotion {
         // or its own hold), and its screen has no floating pane: the pane goes above each other pane of its screen.
         let closes = act != .unzoom || (changes.count == 1 && screen.baseGeometry.floatingCards.isEmpty
             && (last?.host === changes[0].host || changes[0].host.holdsContentForMove))
-        guard !changes.isEmpty, time > 0, covered, closes, riders.allSatisfy({ $0.content.paneRidesCommitMotion }) else {
+        guard let spring, !changes.isEmpty, time > 0, covered, closes, riders.allSatisfy({ $0.content.paneRidesCommitMotion }) else {
             MotionTrace.note("layout.commit: \(act) in one frame (panes that change: \(changes.count), time: \(time), covered: \(covered), "
                 + "closes: \(closes), \(Self.ride(of: riders)))")
             finish()
@@ -281,27 +283,27 @@ final class PaneCommitMotion {
             let seen = Set(cutTargets.map(ObjectIdentifier.init))
             cutTargets.append(contentsOf: returning.filter { !seen.contains(ObjectIdentifier($0)) })
         }
-        cut(cutTargets, by: changes, act.spring)
+        cut(cutTargets, by: changes, spring)
         for change in changes {
             beginRiding(change.host, zooms: act == .zoom)
             guard let layer = change.host.layer else { continue }
-            move(layer, act.spring, origin: change.origin, size: change.size)
-            moveRing(of: change, act.spring)
-            moveClip(of: change, act.spring, showsOldPicture: act == .unzoom && last?.host === change.host)
+            move(layer, spring, origin: change.origin, size: change.size)
+            moveRing(of: change, spring)
+            moveClip(of: change, spring, showsOldPicture: act == .unzoom && last?.host === change.host)
             showGround(beside: change, duration: endTime)
         }
         if act == .unzoom {
-            closeOver(changes[0], last: last, others: returning, act.spring, duration: endTime)
+            closeOver(changes[0], last: last, others: returning, spring, duration: endTime)
         }
         for view in screen.dividerViews.values where !view.isHidden {
             guard let layer = view.layer else { continue }
             let new = layer.frame
             if let old = armed.frames[ObjectIdentifier(view)] {
                 guard old != new else { continue }
-                move(layer, act.spring, origin: CGPoint(x: old.minX - new.minX, y: old.minY - new.minY),
+                move(layer, spring, origin: CGPoint(x: old.minX - new.minX, y: old.minY - new.minY),
                      size: CGSize(width: old.width - new.width, height: old.height - new.height))
             } else if let edge = changes.lazy.compactMap({ Self.edge(of: $0, at: new) }).first {
-                move(layer, act.spring, origin: edge, size: .zero)
+                move(layer, spring, origin: edge, size: .zero)
             }
         }
         CATransaction.commit()
