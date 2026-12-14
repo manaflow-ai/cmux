@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49190118017",
+  "recorded_at": "2026-12-14T01:26:47Z",
+  "reason": "cmux-tui be92fcfeb8f1 changes the image's cmux-tui (pinned f506dcb07792)",
+  "dry_run": false,
+  "cmux_tui": "be92fcfeb8f117551111f0a807d5004bf82ad848",
+  "fixes": [
+    {
+      "sha": "25df939da8964ab903db4afc54a9e192f3652db4",
+      "mergedAt": "2026-12-14T00:36:42Z",
+      "subject": "acpmux: keep the kind copies of cold segments compressed (#82567)"
+    },
+    {
+      "sha": "aaa3518398d6f19919cd426980416b89e6e24367",
+      "mergedAt": "2026-12-13T16:35:05-08:00",
+      "subject": "acpmux: each hub has its own inbox reader slots (#82562)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T01:26:47Z",
+    "snapshot_id": "sh-80e1848fbe6e4ec896b081c01b83d6d8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49190118017): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "24ec8c2eaf7ffb64c97a1b8a6f3f22ce555e109b",
+    "image": "cloud-native-auto-be92fcfe-49190118017-1",
+    "revision": "ci-49190118017-1",
+    "at": "2026-12-14T01:26:47Z"
+  },
+  "rolled_back": false
+}
