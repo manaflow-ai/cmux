@@ -16,7 +16,8 @@ import type { Subagent } from "./subagentFold";
 type Design = "pick" | "before" | "hard-cut" | "over-time";
 type Props = { lines: Subagent[]; design?: Design };
 
-const API_ERROR = "Agent terminated early due to an API error. The request timed out after 600s.";
+const API_ERROR =
+  "Agent terminated early due to an API error. The request timed out after 600s while the model was still writing its answer, and nothing it wrote was kept.";
 const agent = (name: string, task: string, fields: Partial<Subagent> = {}): Subagent => ({
   id: `agent-${name.toLowerCase().replaceAll(" ", "-")}`,
   parent: null,

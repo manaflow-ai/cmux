@@ -31,6 +31,19 @@ export default agentPaneEntry({
   covers: ["agent-session/acpmux/Composer.tsx", "agent-session/acpmux/ComposerQueue.tsx"],
   variants: {
     off: { note: "Empty composer with the switch off.", snapshot, play: show(false) },
+    "long-queued": {
+      note: "The switch off, a queued prompt too long for its line: its actions show only under the pointer, over the words' end (hover-controls-reserve-width-browser.test.ts).",
+      snapshot: chat([user("Review the settings change.", 2), assistant("The review is ready.", 1)], {
+        queue: [
+          {
+            id: "tests",
+            prompt:
+              "Run the settings tests next, then the narrow pane sweep at every width the gallery draws, and tell me which rows still cut their words early next to empty space before you change anything",
+          },
+        ],
+      }),
+      play: show(false),
+    },
     on: { note: "Empty composer with Send dimmed and queue actions visible.", snapshot, play: show(true) },
     attachment: {
       note: "A staged attachment can be removed without pointing at it.",

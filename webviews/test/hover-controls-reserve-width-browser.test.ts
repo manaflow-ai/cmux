@@ -10,8 +10,9 @@
 // area is hovered over, there's that whatever some amount of good fading that makes it all feel like
 // one motion".
 //
-// In real Chromium on the gallery frames, at 360 and 760px (a chat's queued prompts draw in the
-// transcript as its own bubbles since #82219 and #82619, with no hover-only controls over words), for a failed and a stopped subagent's end line (SubagentDoneLine, Retry and Resume):
+// In real Chromium on the gallery frames, at 360 and 760px, for a queued prompt in the composer's band
+// (ComposerQueue, its Steer, pencil and trash) and a failed and a stopped subagent's end line
+// (SubagentDoneLine, Retry and Resume), each with words long enough to be cut at both widths:
 // - at rest, the words' box runs under the hidden controls (no room is kept for them): its end lies
 //   past the controls' start, where a kept column or margin would end it before them;
 // - under the pointer, the controls show, the words' box does not move or change width (no reflow),
@@ -41,12 +42,24 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
   };
   const CASES: Case[] = [
     {
+      // The band draws a chat's queue where the transcript does not (a subagent's or workflow's
+      // view); agent-pane.composer-buttons-visible draws it with the switch off.
+      name: "queued prompt",
+      entry: "agent-pane.composer-buttons-visible",
+      variant: "long-queued",
+      row: ".acpmux-composer .acpmux-queued[data-reveal-host]",
+      text: ".acpmux-queued-clamp",
+      controls: ".acpmux-queued-actions",
+      flows: true,
+    },
+    {
       name: "failed subagent line (Retry)",
       entry: "agent-pane.subagent-row-reveal",
       variant: "pick",
       row: '.cv-subagent-done-row[data-state="failed"]',
       text: ".ui-reveal-text",
       controls: ".cv-subagent-done__controls",
+      flows: true,
     },
     {
       name: "stopped subagent line (Resume)",
@@ -134,10 +147,7 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
             if (c.flows) expect(rest.cut).toBe(true);
             // No room kept: the words' box runs past where the controls start (a kept column or
             // margin ends it at or before them), and nothing covers them at rest.
-            // A line whose words fit draws whole and shrinks to them (the row is a data-reveal-overlap
-            // host, ui/motion/motion.css): no room kept for the controls can cut it, so only a cut
-            // line must run under them.
-            if (rest.cut) expect(rest.text.right).toBeGreaterThan(rest.controls.left + 4);
+            expect(rest.text.right).toBeGreaterThan(rest.controls.left + 4);
             expect(rest.cover).toBe(0);
 
             await page.locator(c.row).first().hover();
