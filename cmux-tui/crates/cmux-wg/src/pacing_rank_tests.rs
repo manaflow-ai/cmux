@@ -37,12 +37,108 @@ fn tcp(from: u16, to: u16, seq: u32, ack: Option<u32>, payload: usize) -> Vec<u8
     packet
 }
 
+/// The link's ranks with the transfers' share off: the order between ranks alone, which is
+/// what most tests here are about. [`shared`] has the share the link runs with.
 fn ranked() -> Pacer {
+    let mut pacer = shared();
+    pacer.set_transfer_share(0);
+    pacer
+}
+
+/// The link's ranks as it runs them: the weighted ranks keep their share under the strict ones.
+fn shared() -> Pacer {
     let mut pacer = Pacer::default();
     pacer.set_port_rank(CHAT, 40);
     pacer.set_port_rank(BODY, 200);
     pacer.set_port_rank(LIST, 50);
     pacer
+}
+
+/// One packet leaves each millisecond for `ms` milliseconds while the stream to `busy` always
+/// has twenty packets waiting: how many data packets each port sent.
+fn pour(pacer: &mut Pacer, busy: u16, ms: u64) -> std::collections::HashMap<u16, u64> {
+    let start = Instant::now();
+    let mut sent = std::collections::HashMap::new();
+    let mut next = 0;
+    for at in 0..ms {
+        let now = start + Duration::from_millis(at);
+        let more = if at == 0 { 21 } else { 1 };
+        push(pacer, busy, next, next + more, now);
+        next += more;
+        let (port, _) = pop_data(pacer, now).expect("something leaves each millisecond");
+        *sent.entry(port).or_default() += 1;
+    }
+    sent
+}
+
+fn of(sent: &std::collections::HashMap<u16, u64>, port: u16) -> u64 {
+    sent.get(&port).copied().unwrap_or(0)
+}
+
+/// Media and files are weighted, not strictly last (Aziz, 2026-12-14): under an open chat that
+/// never stops sending, a transfer keeps about a twentieth of the bytes for ten seconds. With
+/// the starve rule alone it had 40 packets of 10,000 (one each [`STARVE_AFTER`]).
+#[test]
+fn a_transfer_under_a_saturated_open_chat_keeps_a_twentieth() {
+    let mut pacer = shared();
+    push(&mut pacer, BODY, 0, 2000, Instant::now());
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let body = of(&sent, BODY);
+    assert!((450..=550).contains(&body), "the transfer sent {body} of 10000 packets: {sent:?}");
+    assert_eq!(of(&sent, CHAT) + body, 10_000);
+}
+
+/// Two weighted streams under the open chat split the share by weight: the unranked one two
+/// packets for each of the transfer's, a twentieth between them.
+#[test]
+fn weighted_ranks_split_the_share_under_a_strict_rank_by_weight() {
+    let mut pacer = shared();
+    let start = Instant::now();
+    push(&mut pacer, BODY, 0, 1000, start);
+    push(&mut pacer, PLAIN, 0, 1000, start);
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let (body, plain) = (of(&sent, BODY), of(&sent, PLAIN));
+    assert!((450..=550).contains(&(body + plain)), "{sent:?}");
+    assert!((body * 17..=body * 23).contains(&(plain * 10)), "{sent:?}");
+}
+
+/// The list's floor stands with a transfer waiting too: under the open chat the list keeps
+/// about a fifth of what the strict ranks send, and the transfer its twentieth of the whole.
+#[test]
+fn the_list_keeps_its_fifth_and_a_transfer_its_twentieth_under_the_open_chat() {
+    let mut pacer = shared();
+    let start = Instant::now();
+    push(&mut pacer, LIST, 0, 1800, start);
+    push(&mut pacer, BODY, 0, 1000, start);
+    let sent = pour(&mut pacer, CHAT, 8000);
+    let (list, body, chat) = (of(&sent, LIST), of(&sent, BODY), of(&sent, CHAT));
+    assert!((1440..=1680).contains(&list), "the list sent {list} of 8000: {sent:?}");
+    assert!((360..=440).contains(&body), "the transfer sent {body} of 8000: {sent:?}");
+    assert!(chat >= 5900, "the open chat sent {chat} of 8000: {sent:?}");
+}
+
+/// Keys are first outright: while the input rank has a backlog the weighted ranks get the
+/// starve rule's packet and no share.
+#[test]
+fn under_the_input_rank_a_transfer_has_the_starve_rule_alone() {
+    let mut pacer = shared();
+    pacer.set_port_rank(INPUT, 25);
+    push(&mut pacer, BODY, 0, 1000, Instant::now());
+    let sent = pour(&mut pacer, INPUT, 4000);
+    let window = u64::try_from(STARVE_AFTER.as_millis()).unwrap();
+    let body = of(&sent, BODY);
+    assert!((4000 / window - 1..=4000 / window + 1).contains(&body), "{sent:?}");
+}
+
+/// With the share off a transfer under the open chat has the starve rule alone, as before.
+#[test]
+fn with_the_share_off_a_transfer_has_the_starve_rule_alone() {
+    let mut pacer = ranked();
+    push(&mut pacer, BODY, 0, 1000, Instant::now());
+    let sent = pour(&mut pacer, CHAT, 4000);
+    let window = u64::try_from(STARVE_AFTER.as_millis()).unwrap();
+    let body = of(&sent, BODY);
+    assert!((4000 / window - 1..=4000 / window + 1).contains(&body), "{sent:?}");
 }
 
 /// Queue data segments number `from` up to `to` (not included) of the stream to `port`.
