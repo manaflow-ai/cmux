@@ -731,6 +731,7 @@ import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
 import { Notice, NoticeSlot } from "./NoticeSlot";
+import { ChatLoadCue } from "./ChatLoadCue";
 import { createPaneToasts, paneNotices, postNativePaneToast } from "./paneToasts";
 import { turnPhase } from "./turnPhase";
 import { type ForumRule, forumRules } from "./rulesNoticeModel";
@@ -13429,7 +13430,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                   <TranscriptRowsContext.Provider value={rowsRef}>
                     <ModelSwitchCatalog.Provider value={catalog}>
                       <RenderActionContext.Provider value={renderActionContext}>
-                        <NoticeSlot>{pane}</NoticeSlot>
+                        <NoticeSlot>
+                          <ChatLoadCue />
+                          {pane}
+                        </NoticeSlot>
                       </RenderActionContext.Provider>
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
