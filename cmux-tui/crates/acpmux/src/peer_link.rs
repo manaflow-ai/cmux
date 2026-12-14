@@ -229,7 +229,9 @@ impl Backoff {
     /// failures: a network gone for a minute (a train tunnel, a lid closed on Wi-Fi) is back on
     /// the next try about a second after it returns, not up to `WANTED_SLOW_CAP` later. The
     /// machines the slow cap was for are off or gone for good, so their outages outlast this.
-    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(90);
+    /// Three minutes covers the longest drop the remote-ssh-reconnect probe holds (150 s), which
+    /// came back in 12.3 s under a 90 s window: its later tries were up to `WANTED_SLOW_CAP` apart.
+    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(180);
 
     /// The failures `wanted_cap` counts for an outage `down_for` old: none while it is younger
     /// than `WANTED_FAST_OUTAGE`.

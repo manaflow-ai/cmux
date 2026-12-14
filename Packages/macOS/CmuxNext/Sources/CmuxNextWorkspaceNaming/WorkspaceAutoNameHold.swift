@@ -10,6 +10,8 @@
 /// observable: rows map under observation and must not write what they
 /// observe; a row maps again when its tab's name comes back, which is all a
 /// held name waits for. The app owns one (`AppServices.autoNameHold`).
+import Foundation
+
 @MainActor
 public final class WorkspaceAutoNameHold {
     /// By workspace id, then by namer (`WorkspaceAutoNameReader.namer`): the name it gave last.
@@ -38,6 +40,20 @@ public final class WorkspaceAutoNameHold {
             return true
         }
         return launcherNamed[workspace] == key
+    }
+
+    /// Cached localized "New Tab" label keyed by resolved language bundle pointer identity.
+    private var cachedNewTabName: (bundle: ObjectIdentifier, name: String)?
+
+    /// Localized "New Tab" label, cached per resolved language bundle so repeated row mappings skip
+    /// `String(localized:bundle:)` table lookups while keeping Observation tracking of the app language.
+    func newTabName() -> String {
+        let bundle = Bundle.localizedModule
+        let id = ObjectIdentifier(bundle)
+        if let cached = cachedNewTabName, cached.bundle == id { return cached.name }
+        let name = NewWorkspaceName.newTabName(in: bundle)
+        cachedNewTabName = (id, name)
+        return name
     }
 
     /// The user named `workspace`: nothing held for it outlives that name.

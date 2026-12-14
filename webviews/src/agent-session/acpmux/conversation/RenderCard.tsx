@@ -9,6 +9,9 @@
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
+import { artifactGallery } from "./artifactSandbox";
+import { InlinePreview } from "./InlinePreview";
+import { CopyButton } from "./CopyButton";
 import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
@@ -98,11 +101,11 @@ function RenderPaneWell({
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
 export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
   const t = useT();
+  const endpoint = renderFrameURL();
   const open = useContext(ArtifactContext);
   const { sessionId, onAction } = useContext(RenderActionContext);
   const contentKey = paneContentKey(call);
   const runKey = renderRunKey(sessionId, contentKey);
-  const endpoint = renderFrameURL();
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height: singleHeight } = useRenderFrame(
@@ -121,7 +124,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     loads.current = 0;
   }, [runKey, call.html]);
   useEffect(() => {
-    if (call.pair || !running || effectiveHtml || !call.path) return;
+    if (call.pair || !endpoint || !running || effectiveHtml || !call.path) return;
     let cancelled = false;
     void readRenderPage(call.path).then((html) => {
       if (!cancelled && html) setLoadedHtml(html);
@@ -129,7 +132,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     return () => {
       cancelled = true;
     };
-  }, [call.pair, running, effectiveHtml, call.path]);
+  }, [call.pair, endpoint, running, effectiveHtml, call.path]);
   const openArtifact = () => {
     if (!open) return;
     const primary = call.pair ? call.pair[1] : { html: effectiveHtml, path: call.path };
@@ -137,7 +140,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       open({ kind: "html", lang: "html", code: primary.html, ...(card && { render: card }) });
       return;
     }
-    if (!primary.path) return;
+    if (!endpoint || !primary.path) return;
     void readRenderPage(primary.path).then((html) => {
       if (!html) return;
       if (!call.pair) setLoadedHtml(html);
@@ -145,6 +148,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     });
   };
   const run = () => {
+    if (!endpoint) return;
     rememberRanRender(runKey);
     loads.current = 0;
     setLeft(false);
@@ -153,7 +157,11 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const title = call.title ?? t("render.untitled");
   const height = call.pair ? Math.max(pairHeights[0], pairHeights[1]) : singleHeight;
   const tall = height > COLLAPSED_MAX_HEIGHT;
-  const active = running && !left;
+  const active = !!endpoint && running && !left;
+  // Only the gallery supports passive HTML outside the native pane. Other replays
+  // keep the original card and escaped source without granting Run or reading files.
+  if (!endpoint && call.html && artifactGallery())
+    return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" label={title} actions={actions} />;
   return (
     <div className="acpmux-render-card cv-fit" data-running={active ? "true" : "false"}>
       <div className="acpmux-render-card-head cv-fit-row">
@@ -166,12 +174,13 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
         </span>
         {/* The buttons wrap under the title in a narrow card and shrink to icons (cardFit.css). */}
         <span className="cv-fit-actions">
-          {!running && (
+          {(!endpoint || !running) && (
             <button
               type="button"
               className="acpmux-review-changes acpmux-render-card-run"
               title={t("render.run")}
               aria-label={t("render.run")}
+              disabled={!endpoint}
               onClick={run}
             >
               <PlayTriangle size={10} />
@@ -191,7 +200,8 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
               <span className="cv-fit-label">{expanded ? t("render.collapse") : t("render.expand")}</span>
             </button>
           )}
-          {open && (
+          {!endpoint && <CopyButton text={call.html || call.path || ""} label={t("code.copy")} />}
+          {open && (endpoint || call.html) && (
             <button
               type="button"
               className="cv-iconbtn cv-iconbtn--compact"
@@ -205,6 +215,13 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
           {actions}
         </span>
       </div>
+      {!endpoint && (
+        <div className="cv-codeblock__body">
+          <pre className="cv-code-plain selectable">
+            {call.html || call.path || call.pair?.map((pane) => pane.path ?? pane.html).join("\n\n")}
+          </pre>
+        </div>
+      )}
       {active && endpoint && call.pair ? (
         <div className="acpmux-render-card-pair">
           {call.pair.map((pane, index) => (

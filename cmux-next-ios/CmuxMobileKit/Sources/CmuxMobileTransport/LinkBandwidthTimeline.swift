@@ -180,27 +180,34 @@ extension LinkBandwidthWindow {
 /// link library closes (`LinkHandle.bandwidthTick`). While the timeline is off it reads nothing: it wakes
 /// every five seconds only to see whether that changed. A path change and the link's end close the window
 /// in progress, so a window never spans two paths.
+///
+/// The first look is at link up, not a wait later: the library's meter counts from link up, so with the
+/// timeline on a launch's first reads are in the first window, and with it off the meter is forgotten at
+/// once and nothing from before the timeline came on is ever told.
 final class LinkBandwidthTimeline: Sendable {
     private let task: Task<Void, Never>
 
     init(handle: LinkHandle, tags: LinkTimelineTags) {
         task = Task.detached(priority: .utility) { [weak handle] in
             var on = false
+            var first = true
             var path = ""
             while !Task.isCancelled {
-                try? await Task.sleep(for: on ? .seconds(1) : .seconds(5))
+                if !first { try? await Task.sleep(for: on ? .seconds(1) : .seconds(5)) }
                 guard let handle else { return }
                 let now = SessionTimeline.shared.isOn
                 if !now {
-                    // Off: nothing of the window in progress is kept.
-                    if on { handle.bandwidthReset() }
+                    // Off: nothing of the window in progress, or of the link so far, is kept.
+                    if on || first { handle.bandwidthReset() }
                     on = false
+                    first = false
                     if handle.isClosed() { return }
                     continue
                 }
                 let current = handle.path().kind.rawValue
                 if !on { path = current }
                 on = true
+                first = false
                 let ended = handle.isClosed() || Task.isCancelled
                 // The window so far belongs to the path it travelled.
                 let closed = ended || current != path ? handle.bandwidthFlush() : handle.bandwidthTick()
