@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360";
+inline constexpr std::string_view kProtocolIrSha256 = "f072ec1b16931c57ce4d08703f0e1db7e8e629a2a9526d26ac2f1dbb295c1aca";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -124,6 +124,7 @@ struct LayoutUndoResult;
 struct LayoutUndoUndone;
 struct ListAgentsResult;
 struct ListTerminalsResult;
+struct ListWorkspacesHave;
 struct ListWorkspacesKnown;
 struct ListWorkspacesSince;
 struct ListWorkspacesSnapshot;
@@ -4044,6 +4045,12 @@ struct ListWorkspaceGroupsRequest {
     friend bool operator==(const ListWorkspaceGroupsRequest&, const ListWorkspaceGroupsRequest&) = default;
 };
 
+struct ListWorkspacesHave {
+    std::string digests{};
+    std::vector<Id> ids{};
+    friend bool operator==(const ListWorkspacesHave&, const ListWorkspacesHave&) = default;
+};
+
 struct ListWorkspacesKnown {
     Field<std::string> generation{};
     Field<std::uint64_t> pane_revision{};
@@ -4067,6 +4074,7 @@ struct ListWorkspacesSnapshot {
 
 struct ListWorkspacesRequest {
     Field<std::uint64_t> after{};
+    Field<ListWorkspacesHave> have{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
     Field<ListWorkspacesSince> since{};
@@ -6785,6 +6793,7 @@ struct Workspace {
     Field<std::string> app{};
     Field<std::string> color{};
     Field<std::string> group{};
+    std::optional<std::string> h{};
     Field<std::string> icon{};
     Id id{};
     std::optional<bool> keep_awake{};
@@ -6820,6 +6829,7 @@ struct Tree {
     std::optional<std::string> epoch{};
     std::optional<std::string> generation{};
     std::optional<std::vector<WorkspaceGroup>> groups{};
+    std::optional<bool> held{};
     std::optional<std::uint64_t> lines_written_before_read{};
     std::optional<std::uint64_t> next{};
     std::optional<std::vector<Id>> order{};
@@ -6827,6 +6837,8 @@ struct Tree {
     std::optional<std::uint64_t> pane_revision{};
     std::optional<std::string> registry_id{};
     std::optional<std::vector<Id>> removed{};
+    std::optional<std::vector<std::vector<Id>>> renumbered{};
+    std::optional<std::string> renumbered_h{};
     std::optional<std::uint64_t> seq{};
     std::optional<bool> since_stale{};
     std::optional<std::string> snapshot{};
@@ -7820,6 +7832,12 @@ template <>
 struct Codec<ListTerminalsResult> {
     static Result<Json> encode(const ListTerminalsResult& value);
     static Result<ListTerminalsResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ListWorkspacesHave> {
+    static Result<Json> encode(const ListWorkspacesHave& value);
+    static Result<ListWorkspacesHave> decode(const Json& value);
 };
 
 template <>

@@ -212,6 +212,7 @@ impl MessageWriter {
     /// The shape of this connection's `list-workspaces` rows (server/list_workspaces_page.rs).
     pub(super) fn row_shape(&self) -> super::tree_json::RowShape {
         match self.row_shape.load(Ordering::Acquire) {
+            4 => super::tree_json::RowShape::Slim2Stamped,
             3 => super::tree_json::RowShape::Slim2,
             2 => super::tree_json::RowShape::Slim,
             1 => super::tree_json::RowShape::OmitEmpty,
@@ -235,6 +236,7 @@ impl MessageWriter {
             super::tree_json::RowShape::OmitEmpty => 1,
             super::tree_json::RowShape::Slim => 2,
             super::tree_json::RowShape::Slim2 => 3,
+            super::tree_json::RowShape::Slim2Stamped => 4,
         };
         self.row_shape.store(value, Ordering::Release);
     }

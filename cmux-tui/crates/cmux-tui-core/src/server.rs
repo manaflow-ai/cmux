@@ -1221,16 +1221,16 @@ enum Command {
         title: String,
     },
     ClearWindowTitle,
-    /// `known`, `limit` and `after`: server/list_workspaces_page.rs; `since`:
-    /// server/list_workspaces_delta.rs; `snapshot`: server/list_workspaces_snapshot.rs.
+    /// In server/: `known`, `limit`, `after`: list_workspaces_page.rs; `since`:
+    /// list_workspaces_delta.rs; `snapshot`: list_workspaces_snapshot.rs; `have`: list_workspaces_have.rs.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
         limit: Option<usize>,
         after: Option<usize>,
         since: Option<list_workspaces_delta::DeltaCursor>,
-        /// `list-workspaces-snapshot-v1` (server/list_workspaces_snapshot.rs): with `limit`,
-        /// `true` takes a snapshot for this page and the later ones, an id names it.
+        /// With `limit`: `true` takes a snapshot for this page and the later ones, an id names it.
         snapshot: Option<list_workspaces_snapshot::SnapshotParam>,
+        have: Option<list_workspaces_delta::have::Have>,
     },
     GetFrontendProjection {
         frontend: String,

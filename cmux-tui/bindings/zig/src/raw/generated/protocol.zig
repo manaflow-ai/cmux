@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360";
+pub const ir_sha256 = "f072ec1b16931c57ce4d08703f0e1db7e8e629a2a9526d26ac2f1dbb295c1aca";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1556,6 +1556,11 @@ pub const ListTerminalsResult = struct {
     registry_id: []const u8,
     terminal_revision: u64,
     terminals: []const TerminalRecord,
+};
+
+pub const ListWorkspacesHave = struct {
+    digests: []const u8,
+    ids: []const Id,
 };
 
 pub const ListWorkspacesKnown = struct {
@@ -3903,6 +3908,7 @@ pub const Tree = struct {
     generation: ?[]const u8 = null,
     /// The sidebar workspace groups.
     groups: ?[]const WorkspaceGroup = null,
+    held: ?bool = null,
     /// How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.
     lines_written_before_read: ?u64 = null,
     next: ?u64 = null,
@@ -3911,6 +3917,8 @@ pub const Tree = struct {
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
     removed: ?[]const Id = null,
+    renumbered: ?[]const []const Id = null,
+    renumbered_h: ?[]const u8 = null,
     seq: ?u64 = null,
     since_stale: ?bool = null,
     snapshot: ?[]const u8 = null,
@@ -3929,6 +3937,7 @@ pub const Tree = struct {
         "epoch",
         "generation",
         "groups",
+        "held",
         "lines_written_before_read",
         "next",
         "order",
@@ -3936,6 +3945,8 @@ pub const Tree = struct {
         "pane_revision",
         "registry_id",
         "removed",
+        "renumbered",
+        "renumbered_h",
         "seq",
         "since_stale",
         "snapshot",
@@ -4027,6 +4038,8 @@ pub const Workspace = struct {
     color: wire.Field([]const u8) = .absent,
     /// The sidebar group the workspace is in.
     group: wire.Field([]const u8) = .absent,
+    /// The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have.
+    h: ?[]const u8 = null,
     /// The workspace icon.
     icon: wire.Field([]const u8) = .absent,
     id: Id,
@@ -4056,6 +4069,7 @@ pub const Workspace = struct {
     unread_count: ?u64 = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "h",
         "keep_awake",
         "key",
         "kind",
@@ -7831,6 +7845,7 @@ pub fn listWorkspaceGroups(client: anytype, request: ListWorkspaceGroupsRequest)
 
 pub const ListWorkspacesRequest = struct {
     after: wire.Field(u64) = .absent,
+    have: wire.Field(ListWorkspacesHave) = .absent,
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
@@ -7849,6 +7864,7 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
             .capability = null,
             .fields = &.{
                 .{ .name = "after", .since = 12, .capability = "list-workspaces-page-v1" },
+                .{ .name = "have", .since = 12, .capability = "list-workspaces-have-v1" },
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },

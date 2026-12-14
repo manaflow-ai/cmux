@@ -1223,6 +1223,13 @@ class ListTerminalsResult:
 
 
 @dataclass(frozen=True)
+class ListWorkspacesHave:
+    __cmux_schema_path__: ClassVar[str] = 'types/ListWorkspacesHave'
+    digests: str
+    ids: List[Id]
+
+
+@dataclass(frozen=True)
 class ListWorkspacesKnown:
     __cmux_schema_path__: ClassVar[str] = 'types/ListWorkspacesKnown'
     generation: Union[str, None, MissingType] = field(default=MISSING)
@@ -2661,6 +2668,7 @@ class Tree:
     epoch: Union[str, MissingType] = field(default=MISSING)
     generation: Union[str, MissingType] = field(default=MISSING)
     groups: Union[List[WorkspaceGroup], MissingType] = field(default=MISSING)
+    held: Union[bool, MissingType] = field(default=MISSING)
     lines_written_before_read: Union[int, MissingType] = field(default=MISSING)
     next: Union[int, MissingType] = field(default=MISSING)
     order: Union[List[Id], MissingType] = field(default=MISSING)
@@ -2668,6 +2676,8 @@ class Tree:
     pane_revision: Union[int, MissingType] = field(default=MISSING)
     registry_id: Union[str, MissingType] = field(default=MISSING)
     removed: Union[List[Id], MissingType] = field(default=MISSING)
+    renumbered: Union[List[List[Id]], MissingType] = field(default=MISSING)
+    renumbered_h: Union[str, MissingType] = field(default=MISSING)
     seq: Union[int, MissingType] = field(default=MISSING)
     since_stale: Union[bool, MissingType] = field(default=MISSING)
     snapshot: Union[str, MissingType] = field(default=MISSING)
@@ -2721,6 +2731,7 @@ class Workspace:
     app: Union[str, None, MissingType] = field(default=MISSING)
     color: Union[str, None, MissingType] = field(default=MISSING)
     group: Union[str, None, MissingType] = field(default=MISSING)
+    h: Union[str, MissingType] = field(default=MISSING)
     icon: Union[str, None, MissingType] = field(default=MISSING)
     keep_awake: Union[bool, MissingType] = field(default=MISSING)
     key: Union[str, MissingType] = field(default=MISSING)
@@ -4417,6 +4428,7 @@ class ListWorkspaceGroupsRequest:
 class ListWorkspacesRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/list-workspaces/request'
     after: Union[int, None, MissingType] = field(default=MISSING)
+    have: Union[ListWorkspacesHave, None, MissingType] = field(default=MISSING)
     known: Union[ListWorkspacesKnown, None, MissingType] = field(default=MISSING)
     limit: Union[int, None, MissingType] = field(default=MISSING)
     since: Union[ListWorkspacesSince, None, MissingType] = field(default=MISSING)
@@ -7241,6 +7253,7 @@ __all__ = [
     'LayoutUndoUndone',
     'ListAgentsResult',
     'ListTerminalsResult',
+    'ListWorkspacesHave',
     'ListWorkspacesKnown',
     'ListWorkspacesSince',
     'LivePane',

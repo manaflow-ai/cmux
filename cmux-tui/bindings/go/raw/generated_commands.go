@@ -17263,6 +17263,7 @@ type ListWorkspaceGroupsResult = JSONValue
 // ListWorkspacesRequest is the exact list-workspaces wire payload.
 type ListWorkspacesRequest struct {
 	After    Presence[uint64]                 `json:"-"`
+	Have     Presence[ListWorkspacesHave]     `json:"-"`
 	Known    Presence[ListWorkspacesKnown]    `json:"-"`
 	Limit    Presence[uint64]                 `json:"-"`
 	Since    Presence[ListWorkspacesSince]    `json:"-"`
@@ -17290,6 +17291,18 @@ func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode ListWorkspacesRequest.After: %w", err)
 		}
 		object["after"] = encodedField
+	}
+	if value.Have.IsAbsent() {
+		delete(object, "have")
+	} else if value.Have.IsNull() {
+		object["have"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Have.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListWorkspacesRequest.Have: %w", err)
+		}
+		object["have"] = encodedField
 	}
 	if value.Known.IsAbsent() {
 		delete(object, "known")
@@ -17348,6 +17361,7 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 	}
 	var fields struct {
 		After    Presence[uint64]                 `json:"after"`
+		Have     Presence[ListWorkspacesHave]     `json:"have"`
 		Known    Presence[ListWorkspacesKnown]    `json:"known"`
 		Limit    Presence[uint64]                 `json:"limit"`
 		Since    Presence[ListWorkspacesSince]    `json:"since"`
@@ -17359,6 +17373,7 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 	type wire ListWorkspacesRequest
 	var decoded wire
 	decoded.After = fields.After
+	decoded.Have = fields.Have
 	decoded.Known = fields.Known
 	decoded.Limit = fields.Limit
 	decoded.Since = fields.Since

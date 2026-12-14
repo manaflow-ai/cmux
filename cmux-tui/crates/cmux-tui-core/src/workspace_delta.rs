@@ -424,7 +424,8 @@ impl WorkspaceDelta {
                 crate::tree_wire::tree_json::RowShape::Slim => {
                     delta.ids = std::mem::take(&mut delta.slim);
                 }
-                crate::tree_wire::tree_json::RowShape::Slim2 => {
+                crate::tree_wire::tree_json::RowShape::Slim2
+                | crate::tree_wire::tree_json::RowShape::Slim2Stamped => {
                     delta.ids = std::mem::take(&mut delta.slim2);
                 }
                 _ => {}
@@ -473,6 +474,31 @@ impl WorkspaceDelta {
             DeltaCursor { epoch: state.ring.epoch().to_string(), seq },
             DeltaPin { pins: Arc::clone(&self.pins), seq },
         ))
+    }
+
+    /// The tree at `revision()` and the ring's cursor as of it, for a reply cut from that tree
+    /// whose reader asks `since` from the cursor afterwards (`list-workspaces {have}`,
+    /// server/list_workspaces_have.rs). The tree is read, and recorded in the ring, only when
+    /// the revision moved since the last read.
+    pub(crate) fn tree_at_cursor(
+        &self,
+        revision: impl FnOnce() -> String,
+        read_tree: impl FnOnce() -> anyhow::Result<Value>,
+    ) -> anyhow::Result<(Arc<Value>, String, u64)> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let revision = revision();
+        let tree = match &state.read {
+            Some((read_at, tree)) if *read_at == revision => tree.clone(),
+            _ => {
+                let tree = Arc::new(read_tree()?);
+                let (entries, slim, groups) = digests_of(&tree);
+                let pinned = self.oldest_pin();
+                state.ring.record_shaped(&entries, Some(slim), groups, pinned);
+                state.read = Some((revision, tree.clone()));
+                tree
+            }
+        };
+        Ok((tree, state.ring.epoch().to_string(), state.ring.seq()))
     }
 
     /// How many ids the ring holds, and how many cursors are pinned.

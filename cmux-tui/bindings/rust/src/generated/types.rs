@@ -1360,6 +1360,13 @@ pub struct ListTerminalsResult {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListWorkspacesHave {
+    pub digests: String,
+    pub ids: Vec<Id>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListWorkspacesKnown {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -3610,6 +3617,8 @@ pub struct Tree {
     /// The sidebar workspace groups.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<WorkspaceGroup>>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub held: Option<bool>,
     /// How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub lines_written_before_read: Option<u64>,
@@ -3625,6 +3634,10 @@ pub struct Tree {
     pub registry_id: Option<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub removed: Option<Vec<Id>>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub renumbered: Option<Vec<Vec<Id>>>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub renumbered_h: Option<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -3716,6 +3729,9 @@ pub struct Workspace {
     /// The sidebar group the workspace is in.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub group: Optional<String>,
+    /// The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub h: Option<String>,
     /// The workspace icon.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub icon: Optional<String>,

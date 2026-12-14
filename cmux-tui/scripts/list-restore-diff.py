@@ -180,4 +180,80 @@ if tab:
         print("CAP resolve-terminal by tab, shell not started: ok %s surface %s lifecycle %s error %s" % (n.get("ok"), nd.get("surface"), nd.get("lifecycle"), n.get("error")))
     x = ph2.call("close-terminal", tab=tab["tab_resource_id"]); xd = x.get("data") or {}
     print("CAP close-terminal by tab: ok %s closed %s same terminal %s error %s" % (x.get("ok"), xd.get("closed"), xd.get("terminal_id") == rd.get("terminal_id"), x.get("error")))
+# A daemon restart under a phone that holds the whole list (`list-workspaces-have-v1`): what it
+# costs to be current again, read as pages (today) and asked with `have`.
+def pages(conn):
+    rows, total, after, sid = [], 0, 0, True
+    while True:
+        m = conn.call("list-workspaces", limit=80, after=after, snapshot=sid)
+        if not m.get("ok"): raise RuntimeError("page: " + str(m)[:300])
+        d = m["data"]; total += conn.last; rows += d.get("workspaces", [])
+        if after == 0: first = d
+        if d.get("next") is None: return rows, total, first
+        after = d["next"]; sid = d.get("snapshot", sid)
+digest_caps = caps + ["list-workspaces-slim-v2", "list-workspaces-row-digest-v1"]
+h = Conn(sock); h.call("set-client-info", name="iPhone", kind="ios", capabilities=digest_caps)
+held, held_bytes, first = pages(h)
+cursor = {"epoch": first.get("epoch"), "seq": first.get("seq")}
+print("CAP have: before the restart the phone read %d rows in %d bytes; rows with a digest %d" % (len(held), held_bytes, sum(1 for w in held if w.get("h"))))
+os.kill(p.pid, signal.SIGKILL); p.wait()
+try: os.unlink(sock)
+except OSError: pass
+p, c = start()
+time.sleep(3)
+h = Conn(sock); h.call("set-client-info", name="iPhone", kind="ios", capabilities=digest_caps)
+stale = h.call("list-workspaces", since=cursor, limit=80)
+print("CAP have: the old cursor after the restart: bytes %d since_stale %s" % (h.last, stale.get("data", {}).get("since_stale")))
+request = {"ids": [w["id"] for w in held], "digests": "".join(w.get("h", "") for w in held)}
+request_bytes = len(json.dumps({"id": 1, "cmd": "list-workspaces", "limit": 80, "have": request}, separators=(",", ":")))
+t = time.time(); got = h.call("list-workspaces", limit=80, have=request); reply_bytes = h.last; ms = (time.time() - t) * 1000
+gd = got.get("data", {})
+print("CAP have: ok %s request %d bytes, reply %d bytes in %.0f ms: changed %d renumbered %d removed %d order %s stale %s error %s" % (
+    got.get("ok"), request_bytes, reply_bytes, ms, len(gd.get("changed") or []), len(gd.get("renumbered") or []), len(gd.get("removed") or []),
+    len(gd.get("order") or []), gd.get("since_stale"), got.get("error")))
+fresh, fresh_bytes, _ = pages(h)
+print("CAP have: the same list read as pages after the restart: %d rows in %d bytes; have costs %.1f%% of it" % (
+    len(fresh), fresh_bytes, 100.0 * (request_bytes + reply_bytes) / max(fresh_bytes, 1)))
+if gd.get("changed"):
+    was = {w["id"]: w for w in held}; row = gd["changed"][0]; old = was.get(row["id"], {})
+    out = collections.Counter(); ex = {}
+    if old: walk(old, row, "ws", [], out)
+    print("CAP have: a changed row differs in", sorted((lvl, k) for (lvl, k, _) in out), {k: ex[k] for k in list(ex)[:6]})
+# The rows the phone holds after the catch-up are the rows a fresh read gives.
+def renumber(row, numbers):
+    it = iter(numbers)
+    def layout(node):
+        if not isinstance(node, dict): return
+        kind = node.get("type")
+        if kind == "leaf" and isinstance(node.get("pane"), int): node["pane"] = next(it)
+        elif kind == "split":
+            if isinstance(node.get("split"), int): node["split"] = next(it)
+            layout(node.get("a")); layout(node.get("b"))
+        elif kind == "stack":
+            node["panes"] = [next(it) if isinstance(x, int) else x for x in node.get("panes", [])]
+            if isinstance(node.get("expanded"), int): node["expanded"] = next(it)
+    for sc in row.get("screens", []):
+        for k in ("id", "active_pane", "zoomed_pane"):
+            if isinstance(sc.get(k), int) and not isinstance(sc.get(k), bool): sc[k] = next(it)
+        layout(sc.get("layout"))
+        for col in sc.get("columns", []):
+            if isinstance(col.get("id"), int): col["id"] = next(it)
+            layout(col.get("layout"))
+            for r in col.get("rows", []):
+                if isinstance(r.get("id"), int): r["id"] = next(it)
+                layout(r.get("layout"))
+        for pn in sc.get("panes", []):
+            if isinstance(pn.get("id"), int): pn["id"] = next(it)
+            for tb in pn.get("tabs", []):
+                if isinstance(tb.get("surface"), int): tb["surface"] = next(it)
+    return next(it, None) is None
+if gd.get("delta"):
+    now = {w["id"]: json.loads(json.dumps(w)) for w in held}
+    for i in gd.get("removed", []): now.pop(i, None)
+    for w in gd.get("changed", []): now[w["id"]] = w
+    fits = all(renumber(now[e[0]], e[1:]) for e in gd.get("renumbered", []))
+    ends = gd.get("renumbered_h", "")
+    for n, e in enumerate(gd.get("renumbered", [])): now[e[0]]["h"] = now[e[0]]["h"][:12] + ends[n * 4:n * 4 + 4]
+    same = sum(1 for w in fresh if w["id"] in now and now[w["id"]] == w)
+    print("CAP have: after the catch-up the phone holds %d rows; equal to the fresh read's row %d of %d; numbers fit %s" % (len(now), same, len(fresh), fits))
 os.kill(p.pid, signal.SIGKILL)

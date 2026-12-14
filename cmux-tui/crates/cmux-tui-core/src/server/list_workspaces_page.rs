@@ -54,6 +54,16 @@ pub const LIST_WORKSPACES_SLIM_CAPABILITY: &str = "list-workspaces-slim-v1";
 /// (`terminal-by-tab-v1`).
 pub const LIST_WORKSPACES_SLIM_V2_CAPABILITY: &str = "list-workspaces-slim-v2";
 
+/// A client capability (`set-client-info`), with `list-workspaces-slim-v2`: each row of this
+/// connection's `list-workspaces` replies carries `h`, its digest (tree_wire/row_digest.rs). The
+/// client keeps it with the row and sends it back in `have`.
+pub const LIST_WORKSPACES_ROW_DIGEST_CAPABILITY: &str = "list-workspaces-row-digest-v1";
+
+/// `have` on `list-workspaces` with `limit` (server/list_workspaces_have.rs): the ids and
+/// digests of the rows a client holds. The reply is a catch-up (`delta`) of the rows that
+/// differ, with a cursor of this daemon run, whatever run the rows were read from.
+pub const LIST_WORKSPACES_HAVE_CAPABILITY: &str = "list-workspaces-have-v1";
+
 /// `resolve-terminal` and `close-terminal` take `tab` (a `tab_resource_id`) in place of
 /// `terminal_id`: the terminal that tab shows now.
 pub const TERMINAL_BY_TAB_CAPABILITY: &str = "terminal-by-tab-v1";

@@ -599,3 +599,142 @@ fn a_parked_tab_is_resolved_and_closed_by_its_tab_id() {
         "the tab's terminal still runs: {gone}"
     );
 }
+
+/// One connection that declared `capabilities`: each request's reply, in order.
+fn phone_asks(harness: &RecoveryHarness, requests: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    use std::io::BufRead as _;
+    let stream = transport::connect(&harness.socket).unwrap();
+    let mut writer = stream.try_clone_box().unwrap();
+    let mut reader = std::io::BufReader::new(stream);
+    let info = serde_json::json!({"cmd":"set-client-info","name":"iPhone","kind":"ios","capabilities":[
+        "list-workspaces-limit-v1","list-workspaces-page-v1","list-workspaces-snapshot-v1",
+        "list-workspaces-slim-v1","list-workspaces-slim-v2","list-workspaces-row-digest-v1",
+    ]});
+    std::iter::once(&info)
+        .chain(requests)
+        .map(|request| {
+            writeln!(writer, "{request}").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            serde_json::from_str::<serde_json::Value>(&line).unwrap()
+        })
+        .skip(1)
+        .collect()
+}
+
+/// `list-workspaces-have-v1`: a phone that read the list before the daemon restarted holds a
+/// cursor the new run cannot answer (`since_stale`). Saying which rows it holds (`have`), it is
+/// answered a catch-up, and the rows it then holds are the rows a fresh read gives: each row
+/// that the restart only numbered again came as its slot numbers.
+#[test]
+fn after_a_restart_a_have_catches_a_phone_up_to_the_rows_a_fresh_read_gives() {
+    let _exclusive = exclusive_process_test();
+    let mut harness = lazy_harness("lazy-list-have");
+    let page = serde_json::json!({"cmd":"list-workspaces","limit":80,"snapshot":true});
+    let session = rebooted_session(&mut harness);
+    // Settled: the shown shell, the agent and the command run again, the hidden shell is parked.
+    let running = [&session.front, &session.agent, &session.command]
+        .map(|(id, incarnation)| (id.clone(), wait_for_respawn(&harness, id, incarnation)));
+    wait_for_parked(&harness, "lazy");
+    let before = phone_asks(&harness, std::slice::from_ref(&page)).remove(0);
+    assert_eq!(before["ok"], true, "{before}");
+    let held = before["data"]["workspaces"].as_array().unwrap().clone();
+    assert!(held.len() >= 4, "{before}");
+    let cursor =
+        serde_json::json!({"epoch": before["data"]["epoch"], "seq": before["data"]["seq"]});
+    let ids = held.iter().map(|row| row["id"].clone()).collect::<Vec<_>>();
+    let digests = held.iter().map(|row| row["h"].as_str().expect("a digest")).collect::<String>();
+
+    // A workspace made after the phone read: the restart then numbers every slot otherwise (the
+    // numbers are given in the order of the stored rows; with the same rows they are the same).
+    // It is shown when made; the workspace shown before is shown again, so the restart starts
+    // the same shells and parks the new one.
+    new_shell(&harness, "extra");
+    select(&harness, "front");
+    reboot(&mut harness, 4);
+    for (id, incarnation) in &running {
+        wait_for_respawn(&harness, id, incarnation);
+    }
+    wait_for_parked(&harness, "lazy");
+    wait_for_parked(&harness, "extra");
+    let replies = phone_asks(
+        &harness,
+        &[
+            serde_json::json!({"cmd":"list-workspaces","limit":80,"since":cursor}),
+            serde_json::json!({"cmd":"list-workspaces","limit":80,"have":{"ids":ids,"digests":digests}}),
+            page.clone(),
+        ],
+    );
+    assert_eq!(replies[0]["data"]["since_stale"], true, "another run's cursor: {}", replies[0]);
+    let caught = &replies[1]["data"];
+    assert_eq!(caught["delta"], true, "{}", replies[1]);
+    assert_eq!(caught["held"], true);
+    let (changed, renumbered) =
+        (caught["changed"].as_array().unwrap(), caught["renumbered"].as_array().unwrap());
+    let names =
+        changed.iter().map(|row| row["name"].as_str().unwrap_or_default()).collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        ["extra"],
+        "only the row the phone does not hold comes whole: {}",
+        replies[1]
+    );
+    eprintln!(
+        "LIST-HAVE after restart: rows={} changed={} renumbered={} removed={} reply_bytes={} page_bytes={}",
+        held.len(),
+        changed.len(),
+        renumbered.len(),
+        caught["removed"].as_array().unwrap().len(),
+        replies[1].to_string().len(),
+        replies[2].to_string().len(),
+    );
+    // What the phone holds after the catch-up, by id.
+    let mut rows = held
+        .iter()
+        .map(|row| (row["id"].as_u64().unwrap(), row.clone()))
+        .collect::<std::collections::HashMap<_, _>>();
+    for id in caught["removed"].as_array().unwrap() {
+        rows.remove(&id.as_u64().unwrap());
+    }
+    for row in changed {
+        rows.insert(row["id"].as_u64().unwrap(), row.clone());
+    }
+    let ends = caught["renumbered_h"].as_str().unwrap();
+    for (index, entry) in renumbered.iter().enumerate() {
+        let numbers = entry.as_array().unwrap();
+        let row = rows.get_mut(&numbers[0].as_u64().unwrap()).expect("a renumbered row is held");
+        let mut next = numbers[1..].iter().cloned();
+        for screen in row["screens"].as_array_mut().unwrap() {
+            for key in ["id", "active_pane"] {
+                screen[key] = next.next().unwrap();
+            }
+            // These sessions have one pane to a screen: a leaf.
+            assert_eq!(screen["layout"]["type"], "leaf", "{screen}");
+            screen["layout"]["pane"] = next.next().unwrap();
+            for pane in screen["panes"].as_array_mut().unwrap() {
+                pane["id"] = next.next().unwrap();
+                for tab in pane["tabs"].as_array_mut().unwrap() {
+                    tab["surface"] = next.next().unwrap();
+                }
+            }
+        }
+        assert!(next.next().is_none(), "a slot for each number: {entry}");
+        let digest =
+            format!("{}{}", &row["h"].as_str().unwrap()[..12], &ends[index * 4..index * 4 + 4]);
+        row["h"] = serde_json::json!(digest);
+    }
+    let fresh = replies[2]["data"]["workspaces"].as_array().unwrap();
+    assert_eq!(fresh.len(), rows.len());
+    for row in fresh {
+        // Digest and all: the phone can say what it holds again.
+        assert_eq!(&rows[&row["id"].as_u64().unwrap()], row);
+    }
+    assert!(!renumbered.is_empty(), "the restart numbered the slots again: {}", replies[1]);
+    // The catch-up's cursor is this run's.
+    let next = phone_asks(
+        &harness,
+        &[serde_json::json!({"cmd":"list-workspaces","limit":80,
+            "since":{"epoch":caught["epoch"],"seq":caught["seq"]}})],
+    );
+    assert_eq!(next[0]["data"]["delta"], true, "{}", next[0]);
+}

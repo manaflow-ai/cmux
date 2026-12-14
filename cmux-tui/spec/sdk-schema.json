@@ -2491,6 +2491,16 @@
      "nullable": false,
      "since": 12,
      "description": "The workspace's screen group runs."
+    },
+    "h": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "description": "The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have."
     }
    },
    "additional_properties": false
@@ -2771,6 +2781,51 @@
      "capability": "list-workspaces-snapshot-v1",
      "constraints": [
       "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
+     ]
+    },
+    "held": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "capability": "list-workspaces-have-v1",
+     "constraints": [
+      "True when the reply answers have: a delta against the rows the client said it holds."
+     ]
+    },
+    "renumbered": {
+     "type": {
+      "kind": "array",
+      "items": {
+       "kind": "array",
+       "items": {
+        "kind": "ref",
+        "name": "Id"
+       }
+      }
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "capability": "list-workspaces-have-v1",
+     "constraints": [
+      "With held: for each row the client holds that differs only in its slot numbers, the workspace id and then those numbers: for each screen its id, active_pane, zoomed_pane, the numbers of its layout (a leaf's pane; a split's split, then a, then b; a stack's panes, then expanded), each column's id, layout and each of its rows' id and layout, then each pane's id and each of its tabs' surface. A place that holds no number is skipped."
+     ]
+    },
+    "renumbered_h": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "capability": "list-workspaces-have-v1",
+     "constraints": [
+      "With held: the last 4 characters of the digest (h) each renumbered row has now, in renumbered's order. A row's first 12 characters are the ones the client holds."
      ]
     }
    },
@@ -13194,6 +13249,37 @@
     }
    },
    "additional_properties": false
+  },
+  "ListWorkspacesHave": {
+   "kind": "object",
+   "fields": {
+    "ids": {
+     "type": {
+      "kind": "array",
+      "items": {
+       "kind": "ref",
+       "name": "Id"
+      }
+     },
+     "presence": "required",
+     "nullable": false,
+     "constraints": [
+      "The id of each workspace row the client holds."
+     ]
+    },
+    "digests": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": false,
+     "constraints": [
+      "The h of each of those rows, 16 characters each, in the order of ids."
+     ]
+    }
+   },
+   "additional_properties": false
   }
  },
  "commands": {
@@ -13821,6 +13907,20 @@
       "capability": "list-workspaces-snapshot-v1",
       "constraints": [
        "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
+      ]
+     },
+     "have": {
+      "type": {
+       "kind": "ref",
+       "name": "ListWorkspacesHave"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "list-workspaces-have-v1",
+      "constraints": [
+       "With limit, from a connection that declared list-workspaces-slim-v2 and list-workspaces-row-digest-v1: the rows the client holds, whatever daemon run it read them from. The result is delta: true and held: true with the rows that differ from them (changed), the ids that are gone (removed), the slot numbers of the rows that differ only in those (renumbered, renumbered_h), groups, order, and the epoch and seq to send in since next. since_stale: true when the connection reads no digests or the reply would pass the catch-up's size. Takes precedence over since and known."
       ]
      }
     },

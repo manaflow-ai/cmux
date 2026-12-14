@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "73a4dfc35c11a5e9355edfa06bbdba93f6e8060e5bf61d262b414ee2a0a46360" as const;
+export const SDK_IR_SHA256 = "f072ec1b16931c57ce4d08703f0e1db7e8e629a2a9526d26ac2f1dbb295c1aca" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1841,6 +1841,10 @@ export const COMMAND_METADATA = {
       "after": {
         "since": 12,
         "capability": "list-workspaces-page-v1"
+      },
+      "have": {
+        "since": 12,
+        "capability": "list-workspaces-have-v1"
       },
       "known": {
         "since": 12,
@@ -9452,6 +9456,37 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "items": {
             "kind": "ref",
             "name": "TerminalRecord"
+          },
+          "kind": "array"
+        }
+      }
+    },
+    "kind": "object"
+  },
+  "ListWorkspacesHave": {
+    "additional_properties": false,
+    "fields": {
+      "digests": {
+        "constraints": [
+          "The h of each of those rows, 16 characters each, in the order of ids."
+        ],
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "ids": {
+        "constraints": [
+          "The id of each workspace row the client holds."
+        ],
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "items": {
+            "kind": "ref",
+            "name": "Id"
           },
           "kind": "array"
         }
@@ -17352,6 +17387,19 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "kind": "array"
         }
       },
+      "held": {
+        "capability": "list-workspaces-have-v1",
+        "constraints": [
+          "True when the reply answers have: a delta against the rows the client said it holds."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
       "lines_written_before_read": {
         "description": "How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.",
         "nullable": false,
@@ -17434,6 +17482,38 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
             "name": "Id"
           },
           "kind": "array"
+        }
+      },
+      "renumbered": {
+        "capability": "list-workspaces-have-v1",
+        "constraints": [
+          "With held: for each row the client holds that differs only in its slot numbers, the workspace id and then those numbers: for each screen its id, active_pane, zoomed_pane, the numbers of its layout (a leaf's pane; a split's split, then a, then b; a stack's panes, then expanded), each column's id, layout and each of its rows' id and layout, then each pane's id and each of its tabs' surface. A place that holds no number is skipped."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "items": {
+            "items": {
+              "kind": "ref",
+              "name": "Id"
+            },
+            "kind": "array"
+          },
+          "kind": "array"
+        }
+      },
+      "renumbered_h": {
+        "capability": "list-workspaces-have-v1",
+        "constraints": [
+          "With held: the last 4 characters of the digest (h) each renumbered row has now, in renumbered's order. A row's first 12 characters are the ones the client holds."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "string"
         }
       },
       "seq": {
@@ -17732,6 +17812,16 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       "group": {
         "description": "The sidebar group the workspace is in.",
         "nullable": true,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "h": {
+        "description": "The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have.",
+        "nullable": false,
         "presence": "optional",
         "since": 12,
         "type": {
@@ -25591,6 +25681,20 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "scalar",
             "name": "uint64"
+          }
+        },
+        "have": {
+          "capability": "list-workspaces-have-v1",
+          "constraints": [
+            "With limit, from a connection that declared list-workspaces-slim-v2 and list-workspaces-row-digest-v1: the rows the client holds, whatever daemon run it read them from. The result is delta: true and held: true with the rows that differ from them (changed), the ids that are gone (removed), the slot numbers of the rows that differ only in those (renumbered, renumbered_h), groups, order, and the epoch and seq to send in since next. since_stale: true when the connection reads no digests or the reply would pass the catch-up's size. Takes precedence over since and known."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "ref",
+            "name": "ListWorkspacesHave"
           }
         },
         "known": {

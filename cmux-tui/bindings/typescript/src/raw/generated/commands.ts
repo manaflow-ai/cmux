@@ -1603,6 +1603,7 @@ export type ListWorkspaceGroupsResult = T.JsonValue;
 export interface ListWorkspacesRequest extends CmuxRequestBase {
   cmd: "list-workspaces";
   "after"?: (bigint) | null;
+  "have"?: (T.ListWorkspacesHave) | null;
   "known"?: (T.ListWorkspacesKnown) | null;
   "limit"?: (bigint) | null;
   "since"?: (T.ListWorkspacesSince) | null;

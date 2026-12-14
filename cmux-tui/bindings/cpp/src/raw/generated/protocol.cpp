@@ -6088,6 +6088,43 @@ Result<ListTerminalsResult> Codec<ListTerminalsResult>::decode(const Json& value
     return result;
 }
 
+Result<Json> Codec<ListWorkspacesHave>::encode(const ListWorkspacesHave& value) {
+    (void)value;
+    Json::Object object;
+    auto encoded_digests = encode_value(value.digests);
+    if (!encoded_digests) return std::move(encoded_digests).error();
+    object.emplace("digests", std::move(encoded_digests).value());
+    auto encoded_ids = encode_value(value.ids);
+    if (!encoded_ids) return std::move(encoded_ids).error();
+    object.emplace("ids", std::move(encoded_ids).value());
+    return Json(std::move(object));
+}
+
+Result<ListWorkspacesHave> Codec<ListWorkspacesHave>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    ListWorkspacesHave result{};
+    const Json* field_digests = value.find("digests");
+    if (!field_digests) {
+        return make_error(ErrorCode::decode, "missing required field 'digests'");
+    }
+    if (field_digests) {
+        auto decoded = decode_value<std::string>(*field_digests);
+        if (!decoded) return std::move(decoded).error();
+        result.digests = std::move(decoded).value();
+    }
+    const Json* field_ids = value.find("ids");
+    if (!field_ids) {
+        return make_error(ErrorCode::decode, "missing required field 'ids'");
+    }
+    if (field_ids) {
+        auto decoded = decode_value<std::vector<Id>>(*field_ids);
+        if (!decoded) return std::move(decoded).error();
+        result.ids = std::move(decoded).value();
+    }
+    return result;
+}
+
 Result<Json> Codec<ListWorkspacesKnown>::encode(const ListWorkspacesKnown& value) {
     (void)value;
     Json::Object object;
@@ -18382,6 +18419,11 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("groups", std::move(encoded).value());
     }
+    if (value.held) {
+        auto encoded = encode_value(*value.held);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("held", std::move(encoded).value());
+    }
     if (value.lines_written_before_read) {
         auto encoded = encode_value(*value.lines_written_before_read);
         if (!encoded) return std::move(encoded).error();
@@ -18416,6 +18458,16 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         auto encoded = encode_value(*value.removed);
         if (!encoded) return std::move(encoded).error();
         object.emplace("removed", std::move(encoded).value());
+    }
+    if (value.renumbered) {
+        auto encoded = encode_value(*value.renumbered);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("renumbered", std::move(encoded).value());
+    }
+    if (value.renumbered_h) {
+        auto encoded = encode_value(*value.renumbered_h);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("renumbered_h", std::move(encoded).value());
     }
     if (value.seq) {
         auto encoded = encode_value(*value.seq);
@@ -18507,6 +18559,12 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         if (!decoded) return std::move(decoded).error();
         result.groups = std::move(decoded).value();
     }
+    const Json* field_held = value.find("held");
+    if (field_held) {
+        auto decoded = decode_value<bool>(*field_held);
+        if (!decoded) return std::move(decoded).error();
+        result.held = std::move(decoded).value();
+    }
     const Json* field_lines_written_before_read = value.find("lines_written_before_read");
     if (field_lines_written_before_read) {
         auto decoded = decode_value<std::uint64_t>(*field_lines_written_before_read);
@@ -18548,6 +18606,18 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         auto decoded = decode_value<std::vector<Id>>(*field_removed);
         if (!decoded) return std::move(decoded).error();
         result.removed = std::move(decoded).value();
+    }
+    const Json* field_renumbered = value.find("renumbered");
+    if (field_renumbered) {
+        auto decoded = decode_value<std::vector<std::vector<Id>>>(*field_renumbered);
+        if (!decoded) return std::move(decoded).error();
+        result.renumbered = std::move(decoded).value();
+    }
+    const Json* field_renumbered_h = value.find("renumbered_h");
+    if (field_renumbered_h) {
+        auto decoded = decode_value<std::string>(*field_renumbered_h);
+        if (!decoded) return std::move(decoded).error();
+        result.renumbered_h = std::move(decoded).value();
     }
     const Json* field_seq = value.find("seq");
     if (field_seq) {
@@ -18838,6 +18908,11 @@ Result<Json> Codec<Workspace>::encode(const Workspace& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("group", std::move(encoded).value());
     }
+    if (value.h) {
+        auto encoded = encode_value(*value.h);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("h", std::move(encoded).value());
+    }
     if (!value.icon.is_absent()) {
         auto encoded = encode_value(value.icon);
         if (!encoded) return std::move(encoded).error();
@@ -18962,6 +19037,12 @@ Result<Workspace> Codec<Workspace>::decode(const Json& value) {
             if (!decoded) return std::move(decoded).error();
             result.group = Field<std::string>(std::move(decoded).value());
         }
+    }
+    const Json* field_h = value.find("h");
+    if (field_h) {
+        auto decoded = decode_value<std::string>(*field_h);
+        if (!decoded) return std::move(decoded).error();
+        result.h = std::move(decoded).value();
     }
     const Json* field_icon = value.find("icon");
     if (field_icon) {
@@ -29766,6 +29847,11 @@ Result<Json> Codec<ListWorkspacesRequest>::encode(const ListWorkspacesRequest& v
         if (!encoded) return std::move(encoded).error();
         object.emplace("after", std::move(encoded).value());
     }
+    if (!value.have.is_absent()) {
+        auto encoded = encode_value(value.have);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("have", std::move(encoded).value());
+    }
     if (!value.known.is_absent()) {
         auto encoded = encode_value(value.known);
         if (!encoded) return std::move(encoded).error();
@@ -29801,6 +29887,16 @@ Result<ListWorkspacesRequest> Codec<ListWorkspacesRequest>::decode(const Json& v
             auto decoded = decode_value<std::uint64_t>(*field_after);
             if (!decoded) return std::move(decoded).error();
             result.after = Field<std::uint64_t>(std::move(decoded).value());
+        }
+    }
+    const Json* field_have = value.find("have");
+    if (field_have) {
+        if (field_have->is_null()) {
+            result.have = Field<ListWorkspacesHave>::null();
+        } else {
+            auto decoded = decode_value<ListWorkspacesHave>(*field_have);
+            if (!decoded) return std::move(decoded).error();
+            result.have = Field<ListWorkspacesHave>(std::move(decoded).value());
         }
     }
     const Json* field_known = value.find("known");
@@ -51073,8 +51169,9 @@ constexpr std::array<CommandFieldRequirement, 3> kCommand135FieldRequirements{{
     {"restore_progress", 12U, ""},
     {"revisions", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 5> kCommand151FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 6> kCommand151FieldRequirements{{
     {"after", 12U, "list-workspaces-page-v1"},
+    {"have", 12U, "list-workspaces-have-v1"},
     {"known", 12U, "list-workspaces-known-v1"},
     {"limit", 12U, "list-workspaces-limit-v1"},
     {"since", 0U, "workspace-list-delta-v1"},

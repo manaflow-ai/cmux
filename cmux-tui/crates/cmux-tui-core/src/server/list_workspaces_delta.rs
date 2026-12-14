@@ -7,6 +7,10 @@ pub use crate::workspace_delta::WORKSPACE_LIST_DELTA_CAPABILITY;
 #[cfg(test)]
 pub(crate) use crate::workspace_delta::{Delta, WorkspaceDeltaRing};
 
+/// `list-workspaces {have}`: the catch-up for a client whose cursor cannot be answered.
+#[path = "list_workspaces_have.rs"]
+pub(crate) mod have;
+
 use serde_json::Value;
 use serde_json::json;
 #[cfg(test)]
@@ -22,7 +26,7 @@ use crate::Mux;
 pub(crate) const CATCH_UP_REPLY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Whether `reply` is longer than `maximum` bytes as JSON.
-fn longer_than(reply: &Value, maximum: usize) -> bool {
+pub(super) fn longer_than(reply: &Value, maximum: usize) -> bool {
     struct Count(usize);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

@@ -113,7 +113,13 @@ extension WorkspaceSync {
         switch caught {
         // `behind`: the rows held, in the Mac's order; the refresh after the bind asks the rest.
         case .whole(let merged, _), .behind(let merged, _): return merged
-        case .stale, .unchanged: return nil
+        case .unchanged: return nil
+        case .stale:
+            // The Mac cannot answer the place (it restarted): told which rows are held.
+            switch await caughtUpHolding(client, before, at: "bind") {
+            case .whole(let merged, _), .behind(let merged, _): return merged
+            case .stale, .unchanged: return nil
+            }
         }
     }
 

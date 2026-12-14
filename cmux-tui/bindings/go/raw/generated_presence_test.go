@@ -10617,6 +10617,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "groups", true, "[]")
 	})
+	t.Run("Tree.Held", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Held != nil {
+			t.Fatal("Held did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "held", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"held\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field held accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"held\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Held == nil {
+			t.Fatal("Held lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "held", true, "true")
+	})
 	t.Run("Tree.LinesWrittenBeforeRead", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -10770,6 +10792,50 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Removed lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "removed", true, "[]")
+	})
+	t.Run("Tree.Renumbered", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Renumbered != nil {
+			t.Fatal("Renumbered did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "renumbered", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"renumbered\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field renumbered accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"renumbered\":[]}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Renumbered == nil {
+			t.Fatal("Renumbered lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "renumbered", true, "[]")
+	})
+	t.Run("Tree.RenumberedH", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.RenumberedH != nil {
+			t.Fatal("RenumberedH did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "renumbered_h", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"renumbered_h\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field renumbered_h accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"renumbered_h\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.RenumberedH == nil {
+			t.Fatal("RenumberedH lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "renumbered_h", true, "\"value\"")
 	})
 	t.Run("Tree.Seq", func(t *testing.T) {
 		var missing Tree
@@ -11112,6 +11178,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Group did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "group", true, "\"value\"")
+	})
+	t.Run("Workspace.H", func(t *testing.T) {
+		var missing Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.H != nil {
+			t.Fatal("H did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "h", false, "")
+		var nullValue Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[],\"h\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field h accepted null")
+		}
+		var presentValue Workspace
+		if err := json.Unmarshal([]byte("{\"active\":true,\"id\":1,\"name\":\"value\",\"screens\":[],\"h\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.H == nil {
+			t.Fatal("H lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "h", true, "\"value\"")
 	})
 	t.Run("Workspace.Icon", func(t *testing.T) {
 		var missing Workspace
@@ -25864,6 +25952,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("After did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "after", true, "1")
+	})
+	t.Run("ListWorkspacesRequest.Have", func(t *testing.T) {
+		var missing ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Have.IsAbsent() {
+			t.Fatal("Have did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "have", false, "")
+		var nullValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"have\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Have.IsNull() {
+			t.Fatal("Have did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "have", true, "null")
+		var presentValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"have\":{\"digests\":\"value\",\"ids\":[]}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Have.Get(); !ok {
+			t.Fatal("Have did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "have", true, "{\"digests\":\"value\",\"ids\":[]}")
 	})
 	t.Run("ListWorkspacesRequest.Known", func(t *testing.T) {
 		var missing ListWorkspacesRequest
@@ -52170,6 +52284,18 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field terminals decoded successfully")
 		}
 	})
+	t.Run("ListWorkspacesHave.Digests", func(t *testing.T) {
+		var decoded ListWorkspacesHave
+		if err := json.Unmarshal([]byte("{\"ids\":[]}"), &decoded); err == nil {
+			t.Fatal("missing required field digests decoded successfully")
+		}
+	})
+	t.Run("ListWorkspacesHave.IDs", func(t *testing.T) {
+		var decoded ListWorkspacesHave
+		if err := json.Unmarshal([]byte("{\"digests\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field ids decoded successfully")
+		}
+	})
 	t.Run("ListWorkspacesSince.Epoch", func(t *testing.T) {
 		var decoded ListWorkspacesSince
 		if err := json.Unmarshal([]byte("{\"seq\":1}"), &decoded); err == nil {
@@ -62133,6 +62259,18 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field terminals accepted null")
 		}
 	})
+	t.Run("ListWorkspacesHave.Digests", func(t *testing.T) {
+		var decoded ListWorkspacesHave
+		if err := json.Unmarshal([]byte("{\"digests\":null,\"ids\":[]}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field digests accepted null")
+		}
+	})
+	t.Run("ListWorkspacesHave.IDs", func(t *testing.T) {
+		var decoded ListWorkspacesHave
+		if err := json.Unmarshal([]byte("{\"digests\":\"value\",\"ids\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field ids accepted null")
+		}
+	})
 	t.Run("ListWorkspacesSince.Epoch", func(t *testing.T) {
 		var decoded ListWorkspacesSince
 		if err := json.Unmarshal([]byte("{\"epoch\":null,\"seq\":1}"), &decoded); err == nil {
@@ -71961,12 +72099,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2034
-	generatedOptionalNullableFieldCount    = 1410
+	generatedFieldShapeCount               = 2039
+	generatedOptionalNullableFieldCount    = 1411
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 443
-	generatedRequiredFieldCount            = 1683
-	generatedRequiredNonnullableFieldCount = 1502
+	generatedOptionalNonnullableFieldCount = 447
+	generatedRequiredFieldCount            = 1685
+	generatedRequiredNonnullableFieldCount = 1504
 	generatedConstrainedFieldCount         = 149
 	generatedEncodedConstrainedFieldCount  = 149
 )

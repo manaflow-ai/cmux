@@ -2310,6 +2310,8 @@ pub struct ListWorkspacesRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub after: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub have: Optional<T::ListWorkspacesHave>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub known: Optional<T::ListWorkspacesKnown>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub limit: Optional<u64>,
@@ -5472,6 +5474,10 @@ impl CmuxClient {
         if !request.after.is_missing() {
             self.require_protocol_field("list-workspaces", 12)?;
             self.require_capability_field("list-workspaces", "list-workspaces-page-v1")?;
+        }
+        if !request.have.is_missing() {
+            self.require_protocol_field("list-workspaces", 12)?;
+            self.require_capability_field("list-workspaces", "list-workspaces-have-v1")?;
         }
         if !request.known.is_missing() {
             self.require_protocol_field("list-workspaces", 12)?;

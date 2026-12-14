@@ -102,6 +102,7 @@ MODEL_BY_PATH = {
     'types/LayoutUndoUndone': models.LayoutUndoUndone,
     'types/ListAgentsResult': models.ListAgentsResult,
     'types/ListTerminalsResult': models.ListTerminalsResult,
+    'types/ListWorkspacesHave': models.ListWorkspacesHave,
     'types/ListWorkspacesKnown': models.ListWorkspacesKnown,
     'types/ListWorkspacesSince': models.ListWorkspacesSince,
     'types/LivePane': models.LivePane,

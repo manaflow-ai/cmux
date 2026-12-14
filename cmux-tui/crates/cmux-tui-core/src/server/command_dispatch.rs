@@ -268,14 +268,14 @@ fn dispatch_command(
         Command::ReloadConfig => cmd_server::reload_config(mux),
         Command::SetWindowTitle { title } => cmd_server::set_window_title(mux, title),
         Command::ClearWindowTitle => cmd_server::clear_window_title(mux),
-        Command::ListWorkspaces { known, limit, after, since, snapshot } => {
+        Command::ListWorkspaces { known, limit, after, since, snapshot, have } => {
             let capped = limit.is_none() && writer.whole_list_capped();
-            let reply = match since {
-                Some(since) => cmd_workspaces::list_workspaces_delta(
+            let reply = match cmd_workspaces::CatchUp::of(&since, &have, limit) {
+                Some(asked) => cmd_workspaces::list_workspaces_catch_up(
                     mux,
                     client,
                     writer.lines_written(),
-                    &since,
+                    asked,
                     limit.is_some(),
                     writer.row_shape(),
                     &writer.list_snapshots,

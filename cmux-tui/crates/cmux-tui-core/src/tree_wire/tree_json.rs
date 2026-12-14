@@ -375,6 +375,9 @@ pub(crate) enum RowShape {
     OmitEmpty,
     Slim,
     Slim2,
+    /// The second slim row with its digest (`h`, `list-workspaces-row-digest-v1`,
+    /// tree_wire/row_digest.rs): a connection that declared both.
+    Slim2Stamped,
 }
 
 impl RowShape {
@@ -389,6 +392,11 @@ impl RowShape {
             Self::Slim2 => {
                 slim2_fields(workspace);
                 omit_empty_fields(workspace);
+            }
+            Self::Slim2Stamped => {
+                slim2_fields(workspace);
+                omit_empty_fields(workspace);
+                super::row_digest::stamp(workspace);
             }
         }
     }

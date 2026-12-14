@@ -13,6 +13,7 @@ import java.util.Objects;
 /** Immutable list-workspaces request. Protocol v5; authority: control. */
 public final class ListWorkspacesRequest implements WireValue {
     private final Field<UInt64> after;
+    private final Field<ListWorkspacesHave> have;
     private final Field<ListWorkspacesKnown> known;
     private final Field<UInt64> limit;
     private final Field<ListWorkspacesSince> since;
@@ -20,6 +21,7 @@ public final class ListWorkspacesRequest implements WireValue {
 
     private ListWorkspacesRequest(Builder builder) {
         this.after = builder.after;
+        this.have = builder.have;
         this.known = builder.known;
         this.limit = builder.limit;
         this.since = builder.since;
@@ -29,6 +31,7 @@ public final class ListWorkspacesRequest implements WireValue {
     public static Builder builder() { return new Builder(); }
 
     public Field<UInt64> after() { return after; }
+    public Field<ListWorkspacesHave> have() { return have; }
     public Field<ListWorkspacesKnown> known() { return known; }
     public Field<UInt64> limit() { return limit; }
     public Field<ListWorkspacesSince> since() { return since; }
@@ -40,6 +43,10 @@ public final class ListWorkspacesRequest implements WireValue {
         Object rawAfter = Wire.optional(object, "after");
         if (!Wire.isMissing(rawAfter)) {
             builder.after(rawAfter == null ? null : Wire.uint64(rawAfter, "ListWorkspacesRequest.after"));
+        }
+        Object rawHave = Wire.optional(object, "have");
+        if (!Wire.isMissing(rawHave)) {
+            builder.have(rawHave == null ? null : ListWorkspacesHave.fromWire(rawHave));
         }
         Object rawKnown = Wire.optional(object, "known");
         if (!Wire.isMissing(rawKnown)) {
@@ -64,6 +71,7 @@ public final class ListWorkspacesRequest implements WireValue {
     public Map<String, Object> toWire() {
         LinkedHashMap<String, Object> object = new LinkedHashMap<>();
         Wire.put(object, "after", after);
+        Wire.put(object, "have", have);
         Wire.put(object, "known", known);
         Wire.put(object, "limit", limit);
         Wire.put(object, "since", since);
@@ -74,17 +82,18 @@ public final class ListWorkspacesRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ListWorkspacesRequest that)) return false;
-        return Objects.equals(after, that.after) && Objects.equals(known, that.known) && Objects.equals(limit, that.limit) && Objects.equals(since, that.since) && Objects.equals(snapshot, that.snapshot);
+        return Objects.equals(after, that.after) && Objects.equals(have, that.have) && Objects.equals(known, that.known) && Objects.equals(limit, that.limit) && Objects.equals(since, that.since) && Objects.equals(snapshot, that.snapshot);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(after, known, limit, since, snapshot); }
+    public int hashCode() { return Objects.hash(after, have, known, limit, since, snapshot); }
 
     @Override
     public String toString() { return "ListWorkspacesRequest" + toWire(); }
 
     public static final class Builder {
         private Field<UInt64> after = Field.omitted();
+        private Field<ListWorkspacesHave> have = Field.omitted();
         private Field<ListWorkspacesKnown> known = Field.omitted();
         private Field<UInt64> limit = Field.omitted();
         private Field<ListWorkspacesSince> since = Field.omitted();
@@ -92,6 +101,10 @@ public final class ListWorkspacesRequest implements WireValue {
 
         public Builder after(UInt64 value) {
             this.after = Field.ofNullable(value);
+            return this;
+        }
+        public Builder have(ListWorkspacesHave value) {
+            this.have = Field.ofNullable(value);
             return this;
         }
         public Builder known(ListWorkspacesKnown value) {

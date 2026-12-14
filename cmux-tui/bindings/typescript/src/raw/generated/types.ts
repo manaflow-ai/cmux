@@ -791,6 +791,11 @@ export type ListTerminalsResult = {
   "terminals": Array<TerminalRecord>;
 };
 
+export type ListWorkspacesHave = {
+  "digests": string;
+  "ids": Array<Id>;
+};
+
 export type ListWorkspacesKnown = {
   "generation"?: (string) | null;
   "pane_revision"?: (bigint) | null;
@@ -2074,6 +2079,7 @@ export type Tree = {
   "generation"?: string;
   /** The sidebar workspace groups. */
   "groups"?: Array<WorkspaceGroup>;
+  "held"?: boolean;
   /** How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks. */
   "lines_written_before_read"?: bigint;
   "next"?: bigint;
@@ -2082,6 +2088,8 @@ export type Tree = {
   "pane_revision"?: bigint;
   "registry_id"?: string;
   "removed"?: Array<Id>;
+  "renumbered"?: Array<Array<Id>>;
+  "renumbered_h"?: string;
   "seq"?: bigint;
   "since_stale"?: boolean;
   "snapshot"?: string;
@@ -2128,6 +2136,8 @@ export type Workspace = {
   "color"?: (string) | null;
   /** The sidebar group the workspace is in. */
   "group"?: (string) | null;
+  /** The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have. */
+  "h"?: string;
   /** The workspace icon. */
   "icon"?: (string) | null;
   "id": Id;

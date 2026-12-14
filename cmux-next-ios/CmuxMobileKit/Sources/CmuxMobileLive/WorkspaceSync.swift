@@ -761,6 +761,12 @@ public final class WorkspaceSync {
                     await closeFailedClient(client)
                     return
                 }
+                // A Mac that could not answer the place (it restarted) is told which rows are held.
+                if case .stale = caught, let before { caught = await caughtUpHolding(client, before, at: "bind") }
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
                 switch caught {
                 // `behind`: the rows held, in the Mac's order; the refresh after this bind asks the rest.
                 case .whole(let merged, _), .behind(let merged, _): snapshot = merged
@@ -1626,6 +1632,9 @@ public final class WorkspaceSync {
                     // A phone that holds the Mac's rows and a place in its changes asks what changed
                     // past it (`catchUp`): a few rows, not the whole list again.
                     var caught: WorkspaceProjection.CaughtUp = snapshots ? try await catchUp(client, projection) : .stale
+                    // A place the Mac cannot answer (it restarted): told which rows are held, it
+                    // sends the ones that differ (`caughtUpHolding`), not the list.
+                    if snapshots, case .stale = caught { caught = await caughtUpHolding(client, projection, at: "refresh") }
                     // A row the Mac's order names and the next catch-up does not bring either is
                     // not one on its way: the list is read whole.
                     if case .behind = caught, behind {
@@ -1804,7 +1813,11 @@ public final class WorkspaceSync {
         let slim = defaults.string(forKey: "devswitch.workspaces.slim")
         if slim != "off" { words.append(slimRowsCapability) }
         // Both: a daemon that knows the second answers it, an older one the first.
-        if slim != "off", slim != "v1" { words.append(slimRowsV2Capability) }
+        if slim != "off", slim != "v1" {
+            words.append(slimRowsV2Capability)
+            // Its rows with their digests (`WorkspaceSync+Held.swift`), unless `workspaces.have` is off.
+            if defaults.string(forKey: "devswitch.workspaces.have") != "off" { words.append(rowDigestCapability) }
+        }
         return words
     }
 

@@ -17,6 +17,7 @@ public final class Tree implements WireValue {
     private final Field<String> generation;
     /** The sidebar workspace groups. */
     private final Field<List<WorkspaceGroup>> groups;
+    private final Field<Boolean> held;
     /** How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks. */
     private final Field<UInt64> linesWrittenBeforeRead;
     private final Field<UInt64> next;
@@ -25,6 +26,8 @@ public final class Tree implements WireValue {
     private final Field<UInt64> paneRevision;
     private final Field<String> registryId;
     private final Field<List<UInt64>> removed;
+    private final Field<List<List<UInt64>>> renumbered;
+    private final Field<String> renumberedH;
     private final Field<UInt64> seq;
     private final Field<Boolean> sinceStale;
     private final Field<String> snapshot;
@@ -43,6 +46,7 @@ public final class Tree implements WireValue {
         this.epoch = builder.epoch;
         this.generation = builder.generation;
         this.groups = builder.groups.map(value -> List.copyOf(value));
+        this.held = builder.held;
         this.linesWrittenBeforeRead = builder.linesWrittenBeforeRead;
         this.next = builder.next;
         this.order = builder.order.map(value -> List.copyOf(value));
@@ -50,6 +54,8 @@ public final class Tree implements WireValue {
         this.paneRevision = builder.paneRevision;
         this.registryId = builder.registryId;
         this.removed = builder.removed.map(value -> List.copyOf(value));
+        this.renumbered = builder.renumbered.map(value -> List.copyOf(value));
+        this.renumberedH = builder.renumberedH;
         this.seq = builder.seq;
         this.sinceStale = builder.sinceStale;
         this.snapshot = builder.snapshot;
@@ -71,6 +77,7 @@ public final class Tree implements WireValue {
     public Field<String> epoch() { return epoch; }
     public Field<String> generation() { return generation; }
     public Field<List<WorkspaceGroup>> groups() { return groups; }
+    public Field<Boolean> held() { return held; }
     public Field<UInt64> linesWrittenBeforeRead() { return linesWrittenBeforeRead; }
     public Field<UInt64> next() { return next; }
     public Field<List<UInt64>> order() { return order; }
@@ -78,6 +85,8 @@ public final class Tree implements WireValue {
     public Field<UInt64> paneRevision() { return paneRevision; }
     public Field<String> registryId() { return registryId; }
     public Field<List<UInt64>> removed() { return removed; }
+    public Field<List<List<UInt64>>> renumbered() { return renumbered; }
+    public Field<String> renumberedH() { return renumberedH; }
     public Field<UInt64> seq() { return seq; }
     public Field<Boolean> sinceStale() { return sinceStale; }
     public Field<String> snapshot() { return snapshot; }
@@ -113,6 +122,10 @@ public final class Tree implements WireValue {
         if (!Wire.isMissing(rawGroups)) {
             builder.groups(Wire.array(rawGroups, "Tree.groups", item -> WorkspaceGroup.fromWire(item)));
         }
+        Object rawHeld = Wire.optional(object, "held");
+        if (!Wire.isMissing(rawHeld)) {
+            builder.held(Wire.bool(rawHeld, "Tree.held"));
+        }
         Object rawLinesWrittenBeforeRead = Wire.optional(object, "lines_written_before_read");
         if (!Wire.isMissing(rawLinesWrittenBeforeRead)) {
             builder.linesWrittenBeforeRead(Wire.uint64(rawLinesWrittenBeforeRead, "Tree.lines_written_before_read"));
@@ -140,6 +153,14 @@ public final class Tree implements WireValue {
         Object rawRemoved = Wire.optional(object, "removed");
         if (!Wire.isMissing(rawRemoved)) {
             builder.removed(Wire.array(rawRemoved, "Tree.removed", item -> Wire.uint64(item, "Tree.removed item")));
+        }
+        Object rawRenumbered = Wire.optional(object, "renumbered");
+        if (!Wire.isMissing(rawRenumbered)) {
+            builder.renumbered(Wire.array(rawRenumbered, "Tree.renumbered", item -> Wire.array(item, "Tree.renumbered item", item -> Wire.uint64(item, "Tree.renumbered item item"))));
+        }
+        Object rawRenumberedH = Wire.optional(object, "renumbered_h");
+        if (!Wire.isMissing(rawRenumberedH)) {
+            builder.renumberedH(Wire.string(rawRenumberedH, "Tree.renumbered_h"));
         }
         Object rawSeq = Wire.optional(object, "seq");
         if (!Wire.isMissing(rawSeq)) {
@@ -194,6 +215,7 @@ public final class Tree implements WireValue {
         Wire.put(object, "epoch", epoch);
         Wire.put(object, "generation", generation);
         Wire.put(object, "groups", groups);
+        Wire.put(object, "held", held);
         Wire.put(object, "lines_written_before_read", linesWrittenBeforeRead);
         Wire.put(object, "next", next);
         Wire.put(object, "order", order);
@@ -201,6 +223,8 @@ public final class Tree implements WireValue {
         Wire.put(object, "pane_revision", paneRevision);
         Wire.put(object, "registry_id", registryId);
         Wire.put(object, "removed", removed);
+        Wire.put(object, "renumbered", renumbered);
+        Wire.put(object, "renumbered_h", renumberedH);
         Wire.put(object, "seq", seq);
         Wire.put(object, "since_stale", sinceStale);
         Wire.put(object, "snapshot", snapshot);
@@ -218,11 +242,11 @@ public final class Tree implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Tree that)) return false;
-        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(pageTreeRevision, that.pageTreeRevision) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(seq, that.seq) && Objects.equals(sinceStale, that.sinceStale) && Objects.equals(snapshot, that.snapshot) && Objects.equals(snapshotExpired, that.snapshotExpired) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(tooLarge, that.tooLarge) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
+        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(held, that.held) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(pageTreeRevision, that.pageTreeRevision) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(renumbered, that.renumbered) && Objects.equals(renumberedH, that.renumberedH) && Objects.equals(seq, that.seq) && Objects.equals(sinceStale, that.sinceStale) && Objects.equals(snapshot, that.snapshot) && Objects.equals(snapshotExpired, that.snapshotExpired) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(tooLarge, that.tooLarge) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(changed, delta, epoch, generation, groups, linesWrittenBeforeRead, next, order, pageTreeRevision, paneRevision, registryId, removed, seq, sinceStale, snapshot, snapshotExpired, terminalRevision, tooLarge, total, treeRevision, unchanged, workspaceRevision, workspaces); }
+    public int hashCode() { return Objects.hash(changed, delta, epoch, generation, groups, held, linesWrittenBeforeRead, next, order, pageTreeRevision, paneRevision, registryId, removed, renumbered, renumberedH, seq, sinceStale, snapshot, snapshotExpired, terminalRevision, tooLarge, total, treeRevision, unchanged, workspaceRevision, workspaces); }
 
     @Override
     public String toString() { return "Tree" + toWire(); }
@@ -233,6 +257,7 @@ public final class Tree implements WireValue {
         private Field<String> epoch = Field.omitted();
         private Field<String> generation = Field.omitted();
         private Field<List<WorkspaceGroup>> groups = Field.omitted();
+        private Field<Boolean> held = Field.omitted();
         private Field<UInt64> linesWrittenBeforeRead = Field.omitted();
         private Field<UInt64> next = Field.omitted();
         private Field<List<UInt64>> order = Field.omitted();
@@ -240,6 +265,8 @@ public final class Tree implements WireValue {
         private Field<UInt64> paneRevision = Field.omitted();
         private Field<String> registryId = Field.omitted();
         private Field<List<UInt64>> removed = Field.omitted();
+        private Field<List<List<UInt64>>> renumbered = Field.omitted();
+        private Field<String> renumberedH = Field.omitted();
         private Field<UInt64> seq = Field.omitted();
         private Field<Boolean> sinceStale = Field.omitted();
         private Field<String> snapshot = Field.omitted();
@@ -273,6 +300,10 @@ public final class Tree implements WireValue {
             this.groups = Field.of(value);
             return this;
         }
+        public Builder held(Boolean value) {
+            this.held = Field.of(value);
+            return this;
+        }
         public Builder linesWrittenBeforeRead(UInt64 value) {
             this.linesWrittenBeforeRead = Field.of(value);
             return this;
@@ -299,6 +330,14 @@ public final class Tree implements WireValue {
         }
         public Builder removed(List<UInt64> value) {
             this.removed = Field.of(value);
+            return this;
+        }
+        public Builder renumbered(List<List<UInt64>> value) {
+            this.renumbered = Field.of(value);
+            return this;
+        }
+        public Builder renumberedH(String value) {
+            this.renumberedH = Field.of(value);
             return this;
         }
         public Builder seq(UInt64 value) {
