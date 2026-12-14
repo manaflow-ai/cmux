@@ -167,7 +167,7 @@ public enum TerminalConnectionState: Sendable, Equatable {
     /// notice gone with the following key). A loss nobody can read is a silent one. It still goes
     /// by itself after this when keys arrive (Aziz, 2026-12-12: it sat over a terminal that had
     /// been working for 6 minutes), and at once when the person dismisses it.
-    public static let inputNotSentNoticeHold: TimeInterval = 0
+    public static let inputNotSentNoticeHold: TimeInterval = 8
     /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
     public static let composerSendNotSentNotice = "Your message was not sent."
 }
