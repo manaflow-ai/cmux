@@ -23,8 +23,10 @@ pub struct Geometry {
     /// The screenshot's size, as the agent sees it.
     pub width: u32,
     pub height: u32,
-    /// Desktop points per screenshot pixel.
+    /// Desktop points per horizontal screenshot pixel.
     pub points_per_pixel: f64,
+    /// Desktop points per vertical screenshot pixel. Resize rounds each axis independently.
+    pub points_per_pixel_y: f64,
     /// The screenshot's top-left, in global desktop points.
     pub origin: Point,
 }
@@ -34,17 +36,18 @@ impl Geometry {
     pub fn to_global(&self, x: f64, y: f64) -> Point {
         Point {
             x: self.origin.x + x * self.points_per_pixel,
-            y: self.origin.y + y * self.points_per_pixel,
+            y: self.origin.y + y * self.points_per_pixel_y,
         }
     }
     /// A global rect to screenshot pixels.
     pub fn to_pixels(&self, r: &Rect) -> Rect {
-        let k = 1.0 / self.points_per_pixel;
+        let kx = 1.0 / self.points_per_pixel;
+        let ky = 1.0 / self.points_per_pixel_y;
         Rect {
-            x: ((r.x - self.origin.x) * k).round(),
-            y: ((r.y - self.origin.y) * k).round(),
-            width: (r.width * k).round(),
-            height: (r.height * k).round(),
+            x: ((r.x - self.origin.x) * kx).round(),
+            y: ((r.y - self.origin.y) * ky).round(),
+            width: (r.width * kx).round(),
+            height: (r.height * ky).round(),
         }
     }
 }
@@ -175,7 +178,14 @@ pub fn process(
     let (w, h, pixels) = downscale(&frame, max_edge);
     let digest = fnv(&pixels);
     let points_per_pixel = (frame.width as f64 / w as f64) / frame.scale.max(0.01);
-    let geometry = Geometry { width: w, height: h, points_per_pixel, origin: frame.origin };
+    let points_per_pixel_y = (frame.height as f64 / h as f64) / frame.scale.max(0.01);
+    let geometry = Geometry {
+        width: w,
+        height: h,
+        points_per_pixel,
+        points_per_pixel_y,
+        origin: frame.origin,
+    };
     let unchanged = previous == Some(digest);
     let png_base64 = if unchanged && !force {
         None
