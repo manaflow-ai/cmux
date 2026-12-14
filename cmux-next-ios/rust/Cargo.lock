@@ -563,6 +563,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-composer-send"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-egress"
 version = "2.0.0"
 dependencies = [
@@ -700,6 +708,7 @@ dependencies = [
 name = "cmux-mobile-link-ffi"
 version = "0.1.0"
 dependencies = [
+ "cmux-composer-send",
  "cmux-focus-core",
  "cmux-layout-reducer",
  "cmux-mobile-host",
@@ -712,6 +721,7 @@ dependencies = [
  "cmux-terminal-prediction",
  "cmux-vnc",
  "cmux-window-rules",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

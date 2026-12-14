@@ -177,7 +177,11 @@ struct Store {
     /// An instant on the outbox's clock and the wall clock's milliseconds at it.
     anchor: (Instant, u64),
     written: String,
+    /// A malformed, unsupported, or unreadable existing file is never replaced.
+    persistence_enabled: bool,
 }
+
+const STORE_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 struct StoreFile {
@@ -215,30 +219,34 @@ impl Store {
 }
 
 impl Inner {
-    /// Writes what is held now when it changed. Best effort: a failed write keeps the prompts in
-    /// memory, where they go as before.
+    /// Writes what is held now when it changed. Failed writes keep both the old file and the
+    /// prompts in memory.
     fn persist(&mut self) {
         let Some(store) = self.store.as_mut() else { return };
+        if !store.persistence_enabled {
+            return;
+        }
         let durable = self.outbox.durable();
         store.payloads.retain(|id, _| durable.iter().any(|d| d.id == *id));
         let prompts: Vec<StoredPrompt> = durable
             .into_iter()
-            .filter_map(|d| {
-                let payload = store.payloads.get(&d.id)?.clone();
-                Some(StoredPrompt {
+            .map(|d| {
+                let payload = store.payloads.get(&d.id).cloned().unwrap_or_default();
+                StoredPrompt {
                     tapped_wall_ms: store.wall_ms(d.tapped),
                     id: d.id,
                     text: d.text,
                     resend: d.resend,
                     payload,
-                })
+                }
             })
             .collect();
         let body = if prompts.is_empty() {
-            String::new()
+            Ok(String::new())
         } else {
-            serde_json::to_string(&StoreFile { v: 1, prompts }).unwrap_or_default()
+            serde_json::to_string(&StoreFile { v: STORE_VERSION, prompts })
         };
+        let Ok(body) = body else { return };
         if body == store.written {
             return;
         }
@@ -415,14 +423,25 @@ impl ChatPromptOutbox {
             payloads: HashMap::new(),
             anchor: (now, wall_now_ms),
             written: String::new(),
+            persistence_enabled: true,
         };
-        let file: Option<StoreFile> = std::fs::read_to_string(&store.path).ok().and_then(|body| {
-            let file = serde_json::from_str(&body).ok();
-            if file.is_some() {
-                store.written = body;
+        let file: Option<StoreFile> = match std::fs::read_to_string(&store.path) {
+            Ok(body) => match serde_json::from_str::<StoreFile>(&body) {
+                Ok(file) if file.v == STORE_VERSION => {
+                    store.written = body;
+                    Some(file)
+                }
+                _ => {
+                    store.persistence_enabled = false;
+                    None
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => {
+                store.persistence_enabled = false;
+                None
             }
-            file
-        });
+        };
         let mut restored = Vec::new();
         for p in file.map(|f| f.prompts).unwrap_or_default() {
             let tapped = store.instant(p.tapped_wall_ms);
@@ -439,7 +458,6 @@ impl ChatPromptOutbox {
             }
         }
         inner.store = Some(store);
-        inner.persist();
         restored
     }
 
@@ -516,7 +534,7 @@ impl ChatPromptOutbox {
 
     /// The next prompt to write, if one may go now.
     pub fn next_request(&self, now_ms: u64) -> Option<ChatPromptRequest> {
-        let mut inner = self.inner();
+        let mut inner = self.changing();
         let now = inner.at(now_ms);
         let request = inner.outbox.next_request(now)?;
         Some(ChatPromptRequest {
@@ -751,14 +769,14 @@ impl ChatPromptOutbox {
 
 /// How a chat send's mailbox tracker state settles it in the outbox: `Some(true)` the Mac applied
 /// it, `Some(false)` it ended unapplied (the link takes it back as a resend), `None` still under
-/// way (posting or queued for the Mac).
+/// way (posting or queued for the Mac). The state string is the value returned by the live API.
 #[uniffi::export]
-pub fn mailbox_send_settled(state: crate::mailbox_client::MailboxState) -> Option<bool> {
-    use crate::mailbox_client::MailboxState as S;
-    match state {
-        S::Posting | S::Queued => None,
-        S::Applied => Some(true),
-        S::Rejected { .. } | S::Expired | S::NotConfirmed | S::Full | S::Failed { .. } => Some(false),
+pub fn mailbox_send_settled(state: String) -> Option<bool> {
+    match state.as_str() {
+        "posting" | "queued" => None,
+        "applied" => Some(true),
+        "rejected" | "expired" | "not_confirmed" | "full" | "failed" => Some(false),
+        _ => Some(false),
     }
 }
 
@@ -804,7 +822,6 @@ mod tests {
 
     #[test]
     fn an_offline_send_goes_to_the_mailbox_once_and_applied_ends_it_as_sent() {
-        use crate::mailbox_client::MailboxState as S;
         let outbox = ChatPromptOutbox::new(30_000, 1);
         outbox.set_wait_offline(true);
         assert!(outbox.push("a".into(), "hi".into(), vec![], false, 1_000, 1_000));
@@ -815,9 +832,9 @@ mod tests {
         assert_eq!(outbox.in_mailbox(), vec!["a"]);
         outbox.set_link(true, 2_000);
         assert_eq!(outbox.next_request(2_000), None, "the link never writes it too");
-        assert_eq!(mailbox_send_settled(S::Queued), None);
-        assert_eq!(mailbox_send_settled(S::Expired), Some(false));
-        assert_eq!(mailbox_send_settled(S::Applied), Some(true));
+        assert_eq!(mailbox_send_settled("queued".into()), None);
+        assert_eq!(mailbox_send_settled("expired".into()), Some(false));
+        assert_eq!(mailbox_send_settled("applied".into()), Some(true));
         let sent = outbox.mailbox_settled("a".into(), true, 3_000).unwrap();
         assert_eq!(sent.outcome, ChatPromptOutcome::Sent);
         assert_eq!(outbox.mailbox_settled("a".into(), true, 3_001), None, "once");
@@ -992,5 +1009,54 @@ mod tests {
         third.wrote("b".into());
         third.answered("b".into());
         assert!(!std::path::Path::new(&path).exists(), "nothing held, nothing kept");
+    }
+
+    #[test]
+    fn next_request_persists_the_crash_window_and_keeps_an_empty_payload() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chat.json").to_string_lossy().into_owned();
+        let first = ChatPromptOutbox::new(30_000, 1);
+        first.open_store(path.clone(), 0, 1_700_000_000_000);
+        first.set_link(true, 0);
+        assert!(first.push("a".into(), "typed".into(), vec![], false, 0, 0));
+        assert_eq!(first.next_request(1).unwrap().prompt_id, "a");
+        drop(first);
+
+        let next = ChatPromptOutbox::new(30_000, 2);
+        let restored = next.open_store(path, 0, 1_700_000_000_001);
+        assert_eq!(restored.len(), 1, "a crash after handing off the write must not lose it");
+        assert_eq!(restored[0].prompt_id, "a");
+        assert_eq!(restored[0].payload, "", "payload state is preserved even before preparation fills it");
+        assert!(restored[0].resend, "a prompt in the write window must come back safely");
+    }
+
+    #[test]
+    fn malformed_store_is_preserved_and_not_replaced() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chat.json");
+        let malformed = "{not-json";
+        std::fs::write(&path, malformed).expect("malformed store");
+
+        let outbox = ChatPromptOutbox::new(30_000, 1);
+        assert!(outbox.open_store(path.to_string_lossy().into_owned(), 0, 1_700_000_000_000).is_empty());
+        outbox.push("a".into(), "typed".into(), vec![], false, 0, 0);
+        drop(outbox);
+
+        assert_eq!(std::fs::read_to_string(path).expect("store remains"), malformed);
+    }
+
+    #[test]
+    fn unsupported_store_version_is_preserved_and_not_replaced() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chat.json");
+        let unsupported = r#"{"v":99,"prompts":[]}"#;
+        std::fs::write(&path, unsupported).expect("unsupported store");
+
+        let outbox = ChatPromptOutbox::new(30_000, 1);
+        assert!(outbox.open_store(path.to_string_lossy().into_owned(), 0, 1_700_000_000_000).is_empty());
+        outbox.push("a".into(), "typed".into(), vec![], false, 0, 0);
+        drop(outbox);
+
+        assert_eq!(std::fs::read_to_string(path).expect("store remains"), unsupported);
     }
 }
