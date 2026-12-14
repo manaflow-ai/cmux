@@ -125,7 +125,7 @@ BLACKSMITH_PICKER = "scripts/ci/nightly_sign_runner.py"
 # runner's label, or the signer label alone; read like OWNED_PICKER's owned output (test_the_signer_pick_never_widens).
 SIGNER_PICKER = "scripts/ci/nightly_next_signer_pick.py"
 CLAIM = "scripts/ci/signing-runner-claim.sh"
-CLAIM_GATE_NAME = "Hold the signing slot before any credential"
+CLAIM_GATE_NAME = "Hold the whole Mac before any credential"
 CLAIM_GATE_ID = "claim-gate"
 # The claim script's refusal and hold lines. cmux-infra's ci-stable copy (what CI runs, RFD 0284) says "its signing
 # slot" where this tree's copy says "the whole mini"; both name the refusal and the exclusive claim, nothing weaker.

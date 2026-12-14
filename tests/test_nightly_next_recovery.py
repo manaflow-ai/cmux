@@ -338,7 +338,7 @@ class WorkflowTests(unittest.TestCase):
         # comes before its credentials; a claim step here would mean the job went back to a signer Mac.
         self.assertEqual(job["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
-        for claim in ("Hold the signing slot before any credential", "claim-gate", "signing-runner-claim.sh"):
+        for claim in ("Hold the whole Mac before any credential", "claim-gate", "signing-runner-claim.sh"):
             self.assertNotIn(claim, yaml.safe_dump(job), f"publish-nightly runs on the one-job secret VM, not a signer: {claim}")
         self.assertEqual(job["steps"][0]["name"], "Clean this job's workdir on an owned Mac")
         tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
