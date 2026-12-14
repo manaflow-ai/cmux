@@ -18,6 +18,7 @@ import {
   setChatLoadPhase,
   SNAPSHOT_LOAD_HOLD_ATTRIBUTE,
   SNAPSHOT_LOAD_HOLD_QUERY,
+  SNAPSHOT_LOAD_HOLD_STORAGE_KEY,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -181,14 +182,44 @@ export function chatSnapshotReport(): Record<string, unknown> {
 const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
 
 function snapshotLoadHoldMs(doc: Document): number {
-  const href = doc.defaultView?.location.href;
-  if (!href) return 0;
+  const view = doc.defaultView;
+  if (!view) return 0;
+  let raw: string | null = null;
   try {
-    const value = Number(new URL(href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY));
-    return Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+    raw = new URL(view.location.href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY);
   } catch {
-    return 0;
+    raw = null;
   }
+  if (raw === null) {
+    try {
+      raw = view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  const value = Number(raw);
+  return raw !== null && Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+}
+
+/// Capture-only: ctrl+option+shift+H on the page turns the hold on for the next load (9 s) or off again, so a
+/// look that can only send keys can film the loading state. Nothing else sets it, and it starts off.
+export function watchSnapshotLoadHoldChord(doc: Document = document): () => void {
+  const view = doc.defaultView;
+  if (!view) return () => {};
+  const onKey = (event: KeyboardEvent) => {
+    if (!(event.ctrlKey && event.altKey && event.shiftKey && event.code === "KeyH")) return;
+    try {
+      if (view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY)) {
+        view.localStorage.removeItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+      } else {
+        view.localStorage.setItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY, "9000");
+      }
+    } catch {
+      // Storage refused: the hold stays off.
+    }
+  };
+  view.addEventListener("keydown", onKey, true);
+  return () => view.removeEventListener("keydown", onKey, true);
 }
 
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
