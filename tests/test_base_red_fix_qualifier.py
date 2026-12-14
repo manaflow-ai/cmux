@@ -280,5 +280,67 @@ class ConditionalReads(unittest.TestCase):
         self.assertEqual(sum("/files" in c for c in calls), 2, calls)
         self.assertEqual(sum(c.endswith("/pulls/1") for c in calls), 5, calls)
 
+    def _judge_three(self, graphql_ok: bool) -> tuple[list[str], list[dict]]:
+        import contextlib
+        import io
+        import os
+        import subprocess
+        calls: list[str] = []
+
+        def node(n: int) -> dict:
+            return {"number": n, "state": "OPEN", "title": "fix the base red", "body": "", "isDraft": False,
+                    "headRefOid": str(n) * 40, "baseRefOid": "c" * 40, "baseRefName": "main",
+                    "headRepository": {"nameWithOwner": "manaflow-ai/cmux"},
+                    "baseRepository": {"nameWithOwner": "manaflow-ai/cmux"}, "labels": {"nodes": []}}
+
+        def fake(argv, **_):
+            calls.append(" ".join(argv))
+            if "graphql" in argv:
+                if not graphql_ok:
+                    return subprocess.CompletedProcess(argv, 1, "", "HTTP 502")
+                return subprocess.CompletedProcess(argv, 0, json.dumps(
+                    {"data": {"repository": {f"p{n}": node(n) for n in (1, 2, 3)}}}), "")
+            path = argv[-1]
+            if "/files" in path:
+                body = json.dumps([f("tests/test_x.py")])
+            elif "/check-runs" in path:
+                body = json.dumps({"check_runs": [{"name": "fast gates", "conclusion": None}]})
+            else:
+                n = int(path.rsplit("/", 1)[1])
+                body = json.dumps({**pr(n), "head": {"sha": str(n) * 40, "repo": {"full_name": "manaflow-ai/cmux"}},
+                                   "base": {"ref": "main", "sha": "c" * 40, "repo": {"full_name": "manaflow-ai/cmux"}}})
+            return subprocess.CompletedProcess(argv, 0, body, "")
+
+        real, old = q.subprocess.run, os.environ.pop("QUALIFIER_ETAG_DIR", None)
+        q.subprocess.run = fake
+        q._CACHE.clear()
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                q.main(["judge", "--repo", "manaflow-ai/cmux", "--json", "--pr", "1", "--pr", "2", "--pr", "3"])
+        finally:
+            q.subprocess.run = real
+            q._CACHE.clear()
+            if old is not None:
+                os.environ["QUALIFIER_ETAG_DIR"] = old
+        return calls, [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+
+    def test_a_pass_reads_its_pull_requests_in_one_graphql_query(self):
+        """Each pass read every candidate with its own REST GET /pulls/{n} (51 of run 49184016274's 238 charged
+        reads on the shared GITHUB_TOKEN hour, four passes an hour). One GraphQL query answers them all, from the
+        GraphQL budget, not the REST hour."""
+        calls, verdicts = self._judge_three(graphql_ok=True)
+        self.assertEqual([v["head_sha"] for v in verdicts], ["1" * 40, "2" * 40, "3" * 40])
+        self.assertTrue(all(v["in_scope"] for v in verdicts), verdicts)
+        self.assertEqual(sum("graphql" in c for c in calls), 1, calls)
+        self.assertEqual([c for c in calls if "graphql" not in c and "/files" not in c and "/check-runs" not in c],
+                         [], calls)
+
+    def test_an_unanswered_graphql_query_falls_back_to_rest(self):
+        calls, verdicts = self._judge_three(graphql_ok=False)
+        self.assertEqual([v["head_sha"] for v in verdicts], ["1" * 40, "2" * 40, "3" * 40])
+        self.assertEqual(sum(c.endswith(("/pulls/1", "/pulls/2", "/pulls/3")) for c in calls), 3, calls)
+
+
 if __name__ == "__main__":
     unittest.main()
