@@ -773,6 +773,12 @@ fn clip(text: &str, n: usize) -> String {
     }
 }
 
+/// Whether `report` says its work is done ("landed", "fixed", "merged")
+/// without the range it landed as (`OLD..NEW`) and the proof it works.
+pub fn unproven(_report: &str) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod unlanded_tests {
     use super::unlanded;
@@ -890,5 +896,44 @@ mod waits_tests {
         ] {
             assert!(!waits(r), "{r}");
         }
+    }
+}
+
+#[cfg(test)]
+mod unproven_tests {
+    use super::unproven;
+
+    // Measured on a80-a104 (71 reports, Dec 11-13): six said fixed or merged
+    // with no range; these are their shapes.
+    #[test]
+    fn a_done_claim_without_a_range_or_proof_is_unproven() {
+        assert!(unproven(
+            "Fixed at the cause. It shipped in [cpu-reserve](https://github.com/o/r/pull/7207), merged into main as abc28bfc3c."
+        ));
+        assert!(unproven("Both PRs are merged and the bug is fixed."));
+        assert!(unproven("Landed 1a2b3c4d..5e6f7a8b on main."));
+    }
+
+    #[test]
+    fn a_range_with_proof_or_no_claim_is_not() {
+        assert!(!unproven(
+            "Fixed at the cause in [the fix](https://github.com/o/r/pull/7562), landed as c207ac30625a9ef062c81f84cbb12fc1b1ac29e5..445fe584733b7a707e38c01d5d5a868df22497dd."
+        ));
+        assert!(!unproven(
+            "Merged as 6e3d1af27e..[c1b2889bff](https://github.com/o/r/commit/c1b2889bff), all 11 checks green."
+        ));
+        assert!(!unproven(
+            "Both merged: [fix](https://github.com/o/r/compare/5558754bd9e4...23f0612caa07)."
+        ));
+        assert!(!unproven(
+            "State: blocked. Nothing is fixed, patched or landed."
+        ));
+        assert!(!unproven(
+            "Fixed it on branch a1-fix, 1a2b3c4..5d6e7f8, kept local (no landing rule); tests pass."
+        ));
+        assert!(!unproven(
+            "The exit-5 failure was already fixed by an earlier change, so it needed no new commit."
+        ));
+        assert!(!unproven("Research only: here is what I found."));
     }
 }
