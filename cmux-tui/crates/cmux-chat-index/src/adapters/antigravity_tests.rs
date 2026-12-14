@@ -250,9 +250,10 @@ fn malformed_old_summary_does_not_block_listing_or_wal_refresh() {
         .find(|chat| chat.entry.session_id == "recent-0000")
         .and_then(|chat| chat.entry.title.as_deref());
     assert_eq!(refreshed_title, Some("Updated recent chat"));
-    let before = index.chats().to_vec();
+    let before: Vec<_> = index.chats().into_iter().cloned().collect();
     conn.execute("UPDATE conversation_summaries SET last_modified_time = '2026-11-01 10:00:00Z' WHERE conversation_id = 'old'", []).unwrap();
     assert!(read_store(root.path()).is_err(), "a selected malformed row must still fail the scan");
     index.paths_changed(&[wal]);
-    assert_eq!(index.chats(), before);
+    let after: Vec<_> = index.chats().into_iter().cloned().collect();
+    assert_eq!(after, before);
 }

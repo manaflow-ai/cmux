@@ -517,7 +517,7 @@ fn update_file(slot: &mut Slot, path: &Path) -> Vec<ChatKey> {
             Err(error)
                 if matches!(
                     error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
+                    io::ErrorKind::NotFound | io::ErrorKind::IsADirectory
                 ) =>
             {
                 slot.files.remove(path);
