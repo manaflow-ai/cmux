@@ -35,11 +35,10 @@ pub const HANDSHAKE_LEN: usize = HANDSHAKE_BYTES;
 /// The pipe a handshake (either way) names: None for a new pipe, a "no such pipe" answer, or
 /// bytes that are not a handshake.
 pub fn named_pipe(handshake: &[u8]) -> Option<Token> {
-    if handshake.len() != HANDSHAKE_BYTES || &handshake[..4] != MAGIC {
+    if handshake.len() != HANDSHAKE_BYTES || handshake.get(..4) != Some(MAGIC.as_slice()) {
         return None;
     }
-    let mut token = NONE;
-    token.copy_from_slice(&handshake[4..20]);
+    let token: Token = handshake.get(4..20)?.try_into().ok()?;
     (token != NONE).then_some(token)
 }
 
