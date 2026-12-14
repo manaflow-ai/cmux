@@ -84,6 +84,21 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertIn("immutable", decision.reason)
         self.assertIn("job 2", decision.reason)
 
+    def test_a_missing_local_action_is_not_retried(self):
+        # nightly-next run 49101962571 (2026-12-13): the tree preflight's checkout left out
+        # .github/actions/ci-infra-lay; attempt 2 failed identically.
+        note = {"title": "", "message": "Can't find 'action.yml', 'action.yaml' or 'Dockerfile' under "
+                "'/w/cmux/cmux/.github/actions/ci-infra-lay'. Did you forget to run actions/checkout before "
+                "running your local action?"}
+        decision = retry.decide(run(head_branch="nightly-next"), tree_jobs(job(2, "failure"), job(3, "failure")),
+                                {2: [note], 3: []})
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("job 2", decision.reason)
+        self.assertIn("SAME_FAILURE_SKIP", decision.reason)
+        other = retry.decide(run(head_branch="nightly-next"), tree_jobs(job(2, "failure")),
+                             {2: [{"title": "", "message": "Process completed with exit code 1."}]})
+        self.assertEqual(other.action, "rerun-failed-jobs")
+
     def test_attempt_cap(self):
         self.assertEqual(retry.decide(run(run_attempt=3), tree_jobs(job(2, "failure")), {2: []}).action, "skip")
 

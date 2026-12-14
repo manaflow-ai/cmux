@@ -43,6 +43,7 @@ env:
 jobs:
   decide:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 10
     permissions:
       actions: read
@@ -709,6 +710,15 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
         run: scripts/ci/git-seed.sh save "$GITHUB_WORKSPACE"
+
+      # The seed is in R2 (and cloned into the local seed cache) by now, so the
+      # root's DerivedData and CAS are no later job's: "Prepare admission build
+      # paths" clears them at the next start anyway. Clear them at the end too,
+      # so a persistent runner does not keep the DerivedData between jobs.
+      - name: Clear the admission build paths
+        if: env.SEED_VIA_STEP != '1' && (always() && env.CMUX_COMPILE_ADMISSION_DERIVED_DATA != '')
+        continue-on-error: true
+        run: scripts/ci/clear-dirs.sh "$CMUX_COMPILE_ADMISSION_DERIVED_DATA" "$CMUX_COMPILE_ADMISSION_CAS"
 
       - name: Summarize
         if: always()

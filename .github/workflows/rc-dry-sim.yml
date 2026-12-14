@@ -30,6 +30,7 @@ jobs:
   simulate:
     name: rc-dry-sim (simulate the RC Intel dry run chain)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 10
     steps:
       - name: Checkout
