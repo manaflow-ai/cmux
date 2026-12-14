@@ -110,6 +110,12 @@ before any model reply. It goes to `api-errors.jsonl` and runs again from a fres
 after `CUEVAL_API_BACKOFF_S` (60 s, doubling), up to `CUEVAL_API_RETRIES` (2) times;
 `api_attempt` on the scored row counts the reruns. Only the last attempt is scored.
 
+`cueval report --reparse` rebuilds per-call telemetry from the scored attempt
+recorded in `results.jsonl` (including a retry suffix), keeping matching live
+image metadata separate by run, task, arm, trial and call. It preserves complete
+existing rows when a raw log is unavailable and refuses incomplete reconstruction
+before replacing `calls.jsonl`. Use it on finished runs.
+
 ## Arms
 
 - `cua-driver-0.38.0`: trycua/cua tag `cua-driver-rs-v0.38.0` (commit

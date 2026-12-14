@@ -351,30 +351,16 @@ def call_row(run_id: str, arm_id: str, task_id: str, trial: int, i: int, c: dict
 
 
 def reparse(out_dir: str) -> str:
-    """Rebuild calls.jsonl from the stored stream logs (and their .times), so new per-call
-    fields reach old runs without running them again. Image counts and sizes come from the
-    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded."""
-    import glob
-    import re
-    old = {}
-    path = os.path.join(out_dir, "calls.jsonl")
-    if os.path.exists(path):
-        with open(path) as f:
-            for line in f:
-                c = json.loads(line)
-                old[(c["run_id"], c["task"], c["trial"], c["i"])] = c
-    rows = []
-    for log in sorted(glob.glob(os.path.join(out_dir, "logs", "*", "*.jsonl"))):
-        run_id = os.path.basename(os.path.dirname(log))
-        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)\.jsonl$", os.path.basename(log))
-        if not m:
-            continue
-        task_id, arm_id, trial = m.group(1), m.group(2), int(m.group(3))
-        with open(log) as f:
+    """Rebuild per-call fields from the exact scored attempts in results.jsonl."""
+    from .call_replay import rebuild_call_rows
+
+    def parse(log, score):
+        with log.open(encoding="utf-8") as f:
             lines = [ln.rstrip("\n") for ln in f]
         times = None
-        if os.path.exists(log + ".times"):
-            with open(log + ".times") as f:
+        times_path = str(log) + ".times"
+        if os.path.exists(times_path):
+            with open(times_path, encoding="utf-8") as f:
                 times = json.load(f)
         # Codex and Claude use distinct event types. Reparse the actual
         # stream format, preserving the image measurements from the live run.
@@ -391,17 +377,10 @@ def reparse(out_dir: str) -> str:
                 break
         tr = parser(lines, times)
         metrics.annotate_repeats(tr.tool_calls)
-        for i, c in enumerate(tr.tool_calls):
-            row = call_row(run_id, arm_id, task_id, trial, i, c)
-            prev = old.get((run_id, task_id, trial, i))
-            if prev and prev.get("images"):
-                row["images"] = prev["images"]
-            rows.append(row)
-    with open(path + ".tmp", "w") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
-    os.replace(path + ".tmp", path)
-    return path
+        return [call_row(score["run_id"], score["arm"], score["task"], score["trial"], i, c)
+                for i, c in enumerate(tr.tool_calls)]
+
+    return rebuild_call_rows(out_dir, parse)
 
 
 def _tool_schema_bytes(arm: dict) -> int | None:
