@@ -1,6 +1,7 @@
 """Standalone Rust leaf-test loop: no product binary build primes the target."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from benchlib.bench import Bench, BenchError, Context
 
-SCHEMA = "rust-leaf-rebuild/v1"
+SCHEMA = "rust-leaf-rebuild/v2"
 PHASES = ("target-cold", "resident", "one-edit")
 
 
@@ -48,7 +49,7 @@ class RustLeafRebuild(Bench):
     owner = "Rust compile isolation (RFD 0280)"
     hosts = ("anywhere",)
     harness = "scripts/bench/benches/rust_leaf_rebuild.py"
-    version = "1"
+    version = "2"
 
     def run(self, ctx: Context) -> None:
         if ctx.arg("disposable") != "1" or not ctx.arg("checkout"):
@@ -123,15 +124,25 @@ class RustLeafRebuild(Bench):
         receipt = ctx.workdir / "rust-leaf-rebuild.json"
         receipt.write_text(json.dumps({"schema": SCHEMA, "sha": sha, "workload": workload, "package": package,
                                       "source": source, "filter": selector, "rustc": rustc, "cargo": cargo,
-                                      "expected": expected, "test_names": inventory, "rounds": rounds, "rows": rows}))
+                                      "host": dict(ctx.host), "expected": expected, "test_names": inventory, "rounds": rounds, "rows": rows}))
         self.ingest(ctx, receipt)
 
     def ingest(self, ctx: Context, path: Path) -> None:
         try:
             doc = json.loads(path.read_text())
+            names, host = doc["test_names"], doc["host"]
             if (doc["schema"] != SCHEMA or doc["sha"] != ctx.build.get("sha") or
-                    len(set(doc["test_names"])) != doc["expected"] or doc["expected"] < 1 or doc["rounds"] < 1):
+                    type(doc["expected"]) is not int or doc["expected"] < 1 or
+                    type(doc["rounds"]) is not int or doc["rounds"] < 1 or
+                    not isinstance(names, list) or len(names) != doc["expected"] or
+                    not all(isinstance(name, str) and name for name in names) or len(set(names)) != len(names)):
                 raise ValueError("invalid identity or inventory")
+            if (not isinstance(host, dict) or host.get("role") != "anywhere" or
+                    not all(isinstance(host.get(key), str) and host[key] for key in ("name", "os", "chip")) or
+                    not all(isinstance(doc[key], str) and doc[key] for key in ("rustc", "cargo", "workload", "filter"))):
+                raise ValueError("missing measured host or toolchain")
+            if ctx.arg("capture_host") and ctx.arg("capture_host") != host["name"]:
+                raise ValueError("capture host disagrees with receipt")
             by_phase = {phase: [row for row in doc["rows"] if row["phase"] == phase] for phase in PHASES}
             if (len(doc["rows"]) != doc["rounds"] + 2 or
                     [row["round"] for row in by_phase["target-cold"]] != [0] or
@@ -143,10 +154,19 @@ class RustLeafRebuild(Bench):
                         type(row["nonfresh_artifacts"]) is not int or row["nonfresh_artifacts"] < 0 or
                         (row["phase"] != "resident" and row["nonfresh_artifacts"] == 0)):
                     raise ValueError("invalid measurement")
+            def digest(value):
+                return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+            # Compare matches rows by labels. Keep unlike test inventories, compiler
+            # versions and workers separate, even if their workload/filter names match.
+            ctx.host = {key: host[key] for key in ("name", "role", "os", "chip")}
+            labels = {"workload": doc["workload"], "filter": doc["filter"],
+                      "inventory": digest(sorted(names)), "toolchain": digest([doc["rustc"], doc["cargo"]]),
+                      "worker": digest(ctx.host)}
             for phase in PHASES:
-                labels = {"workload": doc["workload"], "filter": doc["filter"], "phase": phase}
                 for field, unit in (("seconds", "s"), ("nonfresh_artifacts", "count")):
-                    ctx.row(field, unit=unit, samples=[row[field] for row in by_phase[phase]], labels=labels)
+                    ctx.row(field, unit=unit, samples=[row[field] for row in by_phase[phase]],
+                            labels={**labels, "phase": phase})
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise BenchError(f"rust-leaf-rebuild: invalid receipt {path}: {error}") from error
 
