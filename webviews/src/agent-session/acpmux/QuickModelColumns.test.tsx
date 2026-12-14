@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChatAccounts, NewChatAccount } from "./chatAccounts";
+import type { ChatAccountList, ChatAccounts, NewChatAccount } from "./chatAccounts";
 import type { QuickFamily, QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
@@ -150,20 +150,22 @@ function Harness({
   auth?: SessionAuth;
   session?: Session;
 }) {
+  const own = session.family ?? "claude";
   const [open, setOpen] = useState(false);
   const [effort, setEffort] = useState(startEffort);
   const trigger = useRef<HTMLButtonElement | null>(null);
   calls.open = open;
   const accounts: ChatAccounts = {
-    list: async () => ({
-      accounts: [
-        { id: "max", name: "Max", kind: "direct-subscription" },
-        { id: "key", name: "Work key", kind: "direct-api-key" },
-      ],
-      active: "max",
-      scope: "chat",
-      family: "claude",
-    }),
+    list: async () =>
+      session.accounts ?? {
+        accounts: [
+          { id: "max", name: "Max", kind: "direct-subscription" },
+          { id: "key", name: "Work key", kind: "direct-api-key" },
+        ],
+        active: "max",
+        scope: "chat",
+        family: "claude",
+      },
     add: async (account) => {
       calls.added.push(account);
     },
@@ -178,6 +180,7 @@ function Harness({
       menu={{
         models: [],
         ...(session.current === null ? {} : { current: session.current ?? "claude-Opus" }),
+        ...(session.signIn ? { signIn: session.signIn } : {}),
         onModel() {},
         inlineEffort: true,
         ...(auth
@@ -232,7 +235,7 @@ function Harness({
         },
         families: {
           list,
-          current: "claude",
+          current: own,
           onPick(row) {
             calls.picks.push(row);
           },
@@ -247,7 +250,15 @@ function Harness({
 }
 
 /// The chat the menu opens on: its running model (null: the session has named none yet) and its Fast.
-type Session = { current?: string | null; fastOn?: boolean };
+/// `family`: the harness it runs (the rail's current, "claude" by default); `accounts`: its route list;
+/// `signIn`: the sign-in acpmux reports for it (`authSource`).
+type Session = {
+  current?: string | null;
+  fastOn?: boolean;
+  family?: string;
+  accounts?: ChatAccountList;
+  signIn?: string;
+};
 
 async function openMenu(
   list: QuickFamily[] = [claude, codex, gemini],
@@ -270,6 +281,8 @@ async function openMenu(
 }
 
 const popup = () => document.querySelector<HTMLElement>(".acpmux-cols")!;
+// The account card is its own popover under the avatar (cmux#66053), not inside the menu.
+const accountCard = () => document.querySelector<HTMLElement>(".acpmux-cols-card");
 const tabs = () => [...popup().querySelectorAll<HTMLElement>(".acpmux-cols-tab[role=tab]")];
 const tab = (name: string) => tabs().find((node) => node.getAttribute("aria-label") === name)!;
 const rows = () => [...popup().querySelectorAll<HTMLElement>("[role=listbox] [role=option]")];
@@ -323,7 +336,12 @@ test("a model with no levels says None under Reasoning", async () => {
   await press("ArrowDown");
   expect(row("Haiku").hasAttribute("data-hl")).toBe(true);
   expect(popup().querySelector(".acpmux-cols-tune-head")?.textContent).toBe("Reasoning");
-  expect(tune().querySelector(".acpmux-cols-note")?.textContent).toBe("None");
+  // A level row's type and place, muted (Lucas 2026-11-25: None at the size of Low), never a note's.
+  const none = tune().querySelector(".acpmux-cols-none");
+  expect(none?.textContent).toBe("None");
+  expect(none?.classList.contains("acpmux-cols-row")).toBe(true);
+  expect(none?.classList.contains("acpmux-cols-note")).toBe(false);
+  expect(none?.getAttribute("aria-disabled")).toBe("true");
 });
 
 test("the models column is one plain list, Legacy models last, and Reasoning heads a column beside the search row", async () => {
@@ -353,7 +371,7 @@ for (const [fontSize, room] of [
   [20, 300],
   [13, 300],
 ] as const) {
-  test(`a width drag stops at 270px within ${room}px of room at ${fontSize}px type`, async () => {
+  test(`a width drag stops at 318px within ${room}px of room at ${fontSize}px type`, async () => {
     fakeLayout = (window) => {
       const column = window.document.getElementById("root")!;
       column.classList.add("acpmux-main");
@@ -364,21 +382,29 @@ for (const [fontSize, room] of [
     const menu = popup();
     menu.style.fontSize = `${fontSize}px`;
     menu.style.setProperty("--acpmux-cols-min-width", "28.5em");
-    menu.getBoundingClientRect = () => ({ left: 5, right: 705, width: 700 }) as DOMRect;
+    // The menu opens no wider than its room.
+    const open = Math.min(700, room);
+    menu.getBoundingClientRect = () => ({ left: 5, right: 5 + open, width: open }) as DOMRect;
     menu.parentElement!.getBoundingClientRect = () => ({ left: 5 }) as DOMRect;
     const grip = menu.querySelector<HTMLElement>(".acpmux-cols-resize")!;
     const direction = grip.dataset.edge === "start" ? -1 : 1;
     // The chip-aligned edge stays pinned; only the opposite edge moves.
     if (direction === -1)
-      menu.getBoundingClientRect = () => ({ left: room - 695, right: room + 5, width: 700 }) as DOMRect;
+      menu.getBoundingClientRect = () => ({ left: room + 5 - open, right: room + 5, width: open }) as DOMRect;
     await act(async () => {
       grip.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500 }));
       grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { clientX: 500 - direction * 1000 }));
       grip.dispatchEvent(new dom!.window.MouseEvent("pointerup", { clientX: 500 - direction * 1000 }));
     });
-    const minimum = Math.min(room, 270);
-    expect(menu.style.width).toContain(`${minimum}px`);
-    expect(modelMenuWidth()).toBe(minimum);
+    // A pane narrower than the floor has no narrower width to keep: the menu stays as it opened,
+    // as wide as its room, and the person's kept width is left alone.
+    if (room < 318) {
+      expect(menu.style.width).toBe("");
+      expect(modelMenuWidth()).toBeUndefined();
+    } else {
+      expect(menu.style.width).toContain("318px");
+      expect(modelMenuWidth()).toBe(318);
+    }
     expect(modelMenuHeight()).toBeUndefined();
     expect(menu.style.minWidth).toContain(`${room}px`);
     await click(document.querySelector<HTMLButtonElement>("button[data-menu='model']")!);
@@ -388,6 +414,29 @@ for (const [fontSize, room] of [
     expect(popup().style.minWidth).toContain(`${room}px`);
   });
 }
+
+// New Tab's model chip has end padding on its wrapper (newtab/screen.css). At a zoomed density the
+// rects are 1.2x the computed padding; the wrapper still hugs the chip, so the menu grows from the end.
+test("a zoomed wrapper with end padding still hugs the chip, so the grip is on the start", async () => {
+  fakeLayout = (window) => {
+    const body = window.document.body;
+    body.style.display = "flex";
+    body.style.justifyContent = "flex-end";
+    body.getBoundingClientRect = () => ({ left: 0, right: 900, width: 900 }) as DOMRect;
+    const wrapper = window.document.getElementById("root")!;
+    wrapper.style.width = "410px";
+    wrapper.style.paddingRight = "10px";
+    wrapper.getBoundingClientRect = () => ({ left: 396, right: 900, width: 504 }) as DOMRect;
+    const box = window.HTMLElement.prototype.getBoundingClientRect;
+    window.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.matches("button[data-menu='model']"))
+        return { left: 396, right: 888, top: 500, bottom: 520, width: 492, height: 20 } as DOMRect;
+      return box.call(this);
+    };
+  };
+  await openMenu();
+  expect(popup().querySelector<HTMLElement>(".acpmux-cols-resize-corner")!.dataset.edge).toBe("start");
+});
 
 for (const fromEnd of [false, true]) {
   for (const fromTop of [false, true]) {
@@ -445,12 +494,12 @@ for (const fromEnd of [false, true]) {
       expect(modelMenuHeight()).toBe(360);
       expect(grip.hasAttribute("data-dragging")).toBe(false);
       await drag(-1000, "pointercancel");
-      expect(modelMenuWidth()).toBe(270);
+      expect(modelMenuWidth()).toBe(318);
       expect(modelMenuHeight()).toBe(160);
       await act(async () =>
         grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { clientX: 2000, clientY: 2000 })),
       );
-      expect(modelMenuWidth()).toBe(270);
+      expect(modelMenuWidth()).toBe(318);
       expect(modelMenuHeight()).toBe(160);
       await act(async () => grip.dispatchEvent(new dom!.window.MouseEvent("dblclick", { bubbles: true })));
       expect(modelMenuWidth()).toBeUndefined();
@@ -838,10 +887,11 @@ test("another model, then a level, then Fast each land at once, the level kept w
     ["codex-Sol", "high", false],
     ["codex-Sol", "high", true],
   ]);
-  // Return on the picked model lands nothing again, and the menu stays open.
+  // Return on the picked model lands nothing again; it is the keyboard's commit, so it closes the
+  // menu (a click keeps it open, #50998; Return then only closes it).
   await press("Enter");
   expect(calls.picks).toHaveLength(3);
-  expect(calls.open).toBe(true);
+  expect(calls.open).toBe(false);
 });
 
 test("a tab without the running model shows its first model's catalog levels", async () => {
@@ -865,6 +915,16 @@ test("Fast flips at once on the running model, before the session reports it", a
   expect(calls.fast).toEqual([true]);
   expect(fastSwitch().getAttribute("aria-checked")).toBe("true");
   expect(fastSwitch().querySelector("[data-on]")).not.toBeNull();
+});
+
+test("five Fast cycles on a running model missing from a nonempty catalog never pick another model", async () => {
+  const calls = await openMenu([{ ...claude, models: [model("claude", "Sonnet")] }, codex]);
+  for (let cycle = 0; cycle < 5; cycle++) {
+    await click(fastSwitch());
+    await click(fastSwitch());
+  }
+  expect(calls.fast).toEqual(Array.from({ length: 10 }, (_, i) => i % 2 === 0));
+  expect(calls.picks).toHaveLength(0);
 });
 
 test("Fast on another model holds it with Fast and no level the person did not pick", async () => {
@@ -910,7 +970,7 @@ test("the chat's tab listing other models but not the running one toggles the se
 test("the account card lists only the other accounts, then Add account…", async () => {
   const calls = await openMenu();
   await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  const card = popup().querySelector<HTMLElement>(".acpmux-cols-card")!;
+  const card = accountCard()!;
   expect(card.querySelector(".acpmux-cols-card-name")?.textContent).toBe("Max");
   const names = [...card.querySelectorAll(".acpmux-cols-card-list [role=button] .acpmux-cols-name")].map(
     (node) => node.textContent,
@@ -927,14 +987,192 @@ test("the account card lists only the other accounts, then Add account…", asyn
 test("an account switch folds the card back to the avatar and keeps the menu open (#50998)", async () => {
   const calls = await openMenu();
   await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  const card = popup().querySelector<HTMLElement>(".acpmux-cols-card")!;
+  const card = accountCard()!;
   const work = [...card.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
     node.textContent?.includes("Work key"),
   )!;
   await click(work);
   expect(calls.open).toBe(true);
-  expect(popup().querySelector(".acpmux-cols-card")).toBeNull();
+  expect(accountCard()).toBeNull();
   expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-expanded")).toBe("false");
+});
+
+// cmux#66053: the account card opened in the menu's flow, above the rail and the models (cmux#63232),
+// and took their room: the models and the provider icons were cut off at the bottom. It is its own
+// popover right under the avatar, over the menu: the menu, its rail and its models keep every pixel.
+test("the account card is its own popover under the avatar, never inside the menu (#66053)", async () => {
+  await openMenu();
+  const frame = popup().querySelector<HTMLElement>(".acpmux-cols-frame")!;
+  const lists = popup().querySelector<HTMLElement>(".acpmux-cols-lists")!;
+  const strips = popup().querySelector<HTMLElement>(".acpmux-cols-strips")!;
+  const before = { height: frame.style.height, maxHeight: frame.style.maxHeight, strips: strips.childElementCount };
+  expect(accountCard()).toBeNull();
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  const card = accountCard()!;
+  expect(card).not.toBeNull();
+  // Its own surface, outside the menu's: nothing in the menu moves or shrinks for it.
+  expect(card.classList.contains("ui-popup")).toBe(true);
+  expect(card.getAttribute("role")).toBe("dialog");
+  // Right under the avatar, as it always hung (not off to the menu's side).
+  expect(card.getAttribute("data-side")).toBe("bottom");
+  expect(card.getAttribute("data-align")).toBe("start");
+  expect(popup().contains(card)).toBe(false);
+  expect(card.contains(popup())).toBe(false);
+  expect(card.contains(lists)).toBe(false);
+  expect(popup().querySelector(".acpmux-cols-card")).toBeNull();
+  expect(strips.childElementCount).toBe(before.strips);
+  expect(frame.style.height).toBe(before.height);
+  expect(frame.style.maxHeight).toBe(before.maxHeight);
+  expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-expanded")).toBe("true");
+  // The search field keeps the keyboard; the menu stays open.
+  expect(document.activeElement).toBe(popup().querySelector(".acpmux-cols-search input"));
+  // A press inside the card keeps it open; one on the list closes it and keeps the menu.
+  await act(async () => {
+    card
+      .querySelector(".acpmux-cols-card-head")!
+      .dispatchEvent(new dom!.window.Event("pointerdown", { bubbles: true }));
+  });
+  await settle();
+  expect(accountCard()).not.toBeNull();
+  await act(async () => {
+    row("Haiku").dispatchEvent(new dom!.window.Event("pointerdown", { bubbles: true }));
+  });
+  await settle();
+  expect(accountCard()).toBeNull();
+  expect(popup()).not.toBeNull();
+  expect(frame.style.height).toBe(before.height);
+});
+
+test("Escape closes the account card before the menu (#66053)", async () => {
+  const calls = await openMenu();
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  expect(accountCard()).not.toBeNull();
+  await act(async () => {
+    popup()
+      .querySelector(".acpmux-cols-search input")!
+      .dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  await settle();
+  expect(accountCard()).toBeNull();
+  expect(calls.open).toBe(true);
+});
+
+test("the account card's style: its own scrolling popover, and no rule in the menu makes room for it (#66053)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./quickModelColumns.css", import.meta.url), "utf8");
+  const rule = (selector: string) =>
+    new RegExp(`${selector.replace(/[.()>:]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+  const card = rule(".acpmux-cols-card.ui-popup");
+  expect(card).not.toBe("");
+  expect(card).toMatch(/max-height\s*:\s*var\(--available-height/);
+  expect(card).toMatch(/overflow-y\s*:\s*auto/);
+  // The menu's lists never give their rows to the card (cmux#63232's :has() rules cut them off).
+  expect(css).not.toMatch(/:has\([^)]*acpmux-cols-card/);
+});
+
+// cmux#63167: a chat on Claude Code (sr2 internal) showed "CLI login · Claude Code". With no route
+// bound, the card names the sign-in acpmux reports for the chat, and the harness by its own name.
+const claudeCode: QuickFamily = { ...claude, name: "Claude Code" };
+const sr2: QuickFamily = {
+  id: "claude-sr2",
+  name: "Claude Code (sr2 internal)",
+  mark: "claude",
+  accountFamily: "claude-sr2",
+  models: [model("claude-sr2", "Opus", { efforts: ["low", "medium", "high"] }), model("claude-sr2", "Haiku")],
+  more: [],
+};
+const noRoutes: ChatAccountList = { accounts: [], family: "claude-sr2" };
+const cardWho = () => {
+  const card = accountCard()!;
+  return {
+    name: card.querySelector(".acpmux-cols-card-name")?.textContent,
+    detail: card.querySelector(".acpmux-cols-card-head .acpmux-cols-detail")?.textContent,
+    rows: [...card.querySelectorAll(".acpmux-cols-card-list [role=button] .acpmux-cols-name")].map(
+      (node) => node.textContent,
+    ),
+  };
+};
+const openCard = () => click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 token (sr2 claude)" };
+
+test("a chat on SR2 names the SR2 sign-in acpmux reports, not CLI login, and its harness by name (#63167)", async () => {
+  await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
+  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
+  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+  await openCard();
+  const who = cardWho();
+  expect(who.name).toBe("SR2 token");
+  expect(who.detail).toBe("Claude Code (sr2 internal)");
+  expect(who.rows).not.toContain("CLI login");
+});
+
+test("a Claude Code chat with no route bound names its reported subscription (#63167)", async () => {
+  await openMenu([claudeCode, codex], "medium", undefined, {
+    accounts: { accounts: [], family: "claude" },
+    signIn: "Claude subscription (keychain)",
+  });
+  await openCard();
+  expect(cardWho().name).toBe("Claude subscription");
+  expect(cardWho().detail).toBe("Claude Code");
+});
+
+test("a Codex chat, whose sign-in acpmux does not report, keeps its own CLI login (#63167)", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    accounts: { accounts: [], family: "codex" },
+  });
+  await openCard();
+  expect(cardWho().name).toBe("CLI login");
+  expect(cardWho().detail).toBe("Codex");
+});
+
+test("the chat's sign-in never shows on another harness's tab (#63167)", async () => {
+  await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
+  await click(tab("Codex"));
+  await openCard();
+  expect(cardWho().name).not.toContain("SR2");
+  expect(cardWho().detail).toBe("Codex");
+});
+
+test("a bound route still names the account; the default row stays the harness login (#63167)", async () => {
+  await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
+  await openCard();
+  expect(cardWho().name).toBe("Max");
+  expect(cardWho().rows[0]).toBe("CLI login");
+});
+
+test("back to the default in this opening, the old route's reported sign-in is not shown as the login (#63167)", async () => {
+  await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
+  await openCard();
+  await click(
+    [...document.querySelectorAll<HTMLElement>(".acpmux-cols-card [role=button]")].find(
+      (node) => node.textContent === "CLI login",
+    )!,
+  );
+  await openCard();
+  expect(cardWho().name).toBe("CLI login");
+});
+
+for (const [why, signIn] of [
+  ["no sign-in reported", undefined],
+  ["acpmux found none it could read", "No sign-in found"],
+] as const) {
+  test(`with ${why} the card keeps the harness login (#63167)`, async () => {
+    await openMenu([claudeCode, codex], "medium", undefined, { accounts: noRoutes, ...(signIn ? { signIn } : {}) });
+    await openCard();
+    expect(cardWho().name).toBe("CLI login");
+    expect(cardWho().detail).toBe("Claude Code");
+  });
+}
+
+test("the card never names the account twice: Claude Code over Claude Code (#66053)", async () => {
+  await openMenu([claudeCode, sr2, codex], "medium", undefined, { accounts: { accounts: [], family: "claude" } });
+  await openCard();
+  const who = cardWho();
+  expect(who.name).toBe("Claude Code");
+  expect(who.detail).toBeUndefined();
+  expect(who.rows).toContain("Claude Code (sr2 internal)");
 });
 
 test("a harness this Mac does not have draws no avatar in the corner", async () => {
@@ -1114,4 +1352,13 @@ test("a harness this Mac does not have keeps its Install row beside the chat's r
       (row) => row.textContent === translate("harnesses.install"),
     ),
   ).toBe(true);
+});
+
+test("a harness this Mac does not have leads its list with its note and Install row, above its models", async () => {
+  await openMenu();
+  await click(tab("Gemini"));
+  const rows = [...popup().querySelectorAll("[role=listbox][aria-label] > .acpmux-cols-row")]
+    .filter((row) => row.closest("[role=listbox]")?.getAttribute("aria-label") === translate("picker.model"))
+    .map((row) => row.textContent?.trim());
+  expect(rows.slice(0, 3)).toEqual(["Gemini not installed", translate("harnesses.install"), "Pro"]);
 });

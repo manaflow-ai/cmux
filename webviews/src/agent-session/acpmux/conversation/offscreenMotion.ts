@@ -14,8 +14,12 @@
 // (infinite iterations: a spinner) are left alone. WAAPI motions are not seen here; each WAAPI site
 // gates itself (turnEndFold.ts).
 //
-// Cost: per commit that adds nodes or changes a class, one box read for the view and one per changed
-// row and element; none at rest, none for a text-only change.
+// Cost: per commit that adds nodes or changes a class, nothing for a row an intersection observer last
+// saw wholly in the view (the streaming reply, the live line); else a read of each changed row's and
+// element's motions (a style update), and a box read for the view and one per row or element that has
+// a motion to end. None at rest, none for a text-only change. Read in the mutation's microtask, a
+// box is a forced layout after React's writes: each streamed token of a reply in view paid one (0.65 to
+// 1.3 ms a token, bench/transcript-replay.bench.ts PROFILE=1, `observer` and `started` here).
 
 /// A box this far past the view's edge still counts as in it (rounding, a 1 px border).
 const EDGE_PX = 1;
@@ -40,7 +44,7 @@ export function outOfView(element: Element, scroller: Element): boolean {
 /// The properties a motion may have for it to be finished here: paint only. A motion that sizes or
 /// places a box (a height, a padding, a margin) out of the view still moves what is in it when the
 /// view is pinned to the bottom, so ending it at once would step the rows in view; those belong to
-/// the anchor pass and their owners (fold.ts `foldOffScreen`).
+/// the anchor pass and their owners.
 const PAINT = new Set([
   "opacity",
   "transform",
@@ -72,13 +76,18 @@ function paintsOnly(animation: Animation): boolean {
   return true;
 }
 
-/// Finishes each of `animations` that has a finite end, is still to play and paints only.
+/// Whether `animation` has a finite end, is still to play and paints only: one this module ends.
+function finishable(animation: Animation): boolean {
+  if (animation.playState === "finished" || animation.playState === "idle") return false;
+  if (!paintsOnly(animation)) return false;
+  const end = animation.effect?.getComputedTiming?.().endTime;
+  return end !== undefined && Number.isFinite(Number(end));
+}
+
+/// Finishes each of `animations` that `finishable` names.
 function finishAll(animations: readonly Animation[]): void {
   for (const animation of animations) {
-    if (animation.playState === "finished" || animation.playState === "idle") continue;
-    if (!paintsOnly(animation)) continue;
-    const end = animation.effect?.getComputedTiming?.().endTime;
-    if (end === undefined || !Number.isFinite(Number(end))) continue;
+    if (!finishable(animation)) continue;
     try {
       animation.finish();
     } catch {
@@ -101,6 +110,37 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
           (View?.CSSAnimation && animation instanceof View.CSSAnimation) ||
           (View?.CSSTransition && animation instanceof View.CSSTransition),
       );
+  // The rows wholly in the view as the browser last laid them out (an intersection observer, told in
+  // the frame's own layout, never a forced one): every element of such a row is in the view too, so a
+  // mutation or a motion's start in it needs no box read. A row it has not reported yet, or that the
+  // view cuts, is read as before. A row that grows past the view's edge is told so in the next frame.
+  const whole = new WeakSet<Element>();
+  const seen = View?.IntersectionObserver
+    ? new View.IntersectionObserver(
+        (entries) => {
+          for (const entry of entries)
+            if (entry.isIntersecting && entry.intersectionRatio >= 1) whole.add(entry.target);
+            else whole.delete(entry.target);
+        },
+        { root: scroller, rootMargin: `${EDGE_PX}px`, threshold: [0, 1] },
+      )
+    : undefined;
+  const watched = new WeakSet<Element>();
+  const watch = (row: Element) => {
+    if (!seen || watched.has(row)) return;
+    watched.add(row);
+    seen.observe(row);
+  };
+  const unwatch = (node: Element) => {
+    const gone = node.matches(ROW) ? [node] : node.firstElementChild ? [...node.querySelectorAll(ROW)] : [];
+    for (const row of gone) {
+      if (!watched.has(row) || row.isConnected) continue;
+      watched.delete(row);
+      whole.delete(row);
+      seen!.unobserve(row);
+    }
+  };
+  if (seen) for (const row of scroller.querySelectorAll(ROW)) watch(row);
   const observer = View?.MutationObserver
     ? new View.MutationObserver((records) => {
         // Each row the commit touched, by the row's box, and each element it added or re-classed, by its
@@ -110,20 +150,38 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
         const rows = new Set<Element>();
         const changed = new Set<Element>();
         for (const record of records) {
+          // A row that left is no longer watched (the observer would hold it for the chat's life).
+          if (seen && record.type === "childList")
+            for (const node of record.removedNodes) if (node instanceof Element) unwatch(node);
           const nodes = record.type === "childList" ? [...record.addedNodes] : [record.target];
           for (const node of nodes) {
             if (!(node instanceof Element)) continue;
             const row = node.closest(ROW);
             if (!row || !scroller.contains(row)) continue;
+            watch(row);
+            if (whole.has(row)) continue;
             rows.add(row);
             if (node !== row) changed.add(node);
           }
         }
         if (rows.size === 0) return;
-        const view = scroller.getBoundingClientRect();
-        for (const row of rows) if (misses(row.getBoundingClientRect(), view)) finishAll(cssOf(row));
-        for (const element of changed)
-          if (element.isConnected && misses(element.getBoundingClientRect(), view)) finishAll(cssOf(element));
+        // Boxes only where there is a motion to end: a box read here is a forced layout of the page after
+        // React's writes, and a fling up mounts a page of rows every frame with no motion in them (a 100k-row
+        // chat paid 9 s of a 46 s fling in this read, 10.8 ms a frame, bench/transcript-scroll-up.bench.ts
+        // MODE=fling SPLIT=1, `getBoundingClientRect <- observer`). Reading the motions first costs a style
+        // update, no layout, and the frame lays the page out once, as it draws.
+        let view: DOMRect | undefined;
+        const outside = (element: Element) =>
+          misses(element.getBoundingClientRect(), (view ??= scroller.getBoundingClientRect()));
+        for (const row of rows) {
+          const motions = cssOf(row);
+          if (motions.some(finishable) && outside(row)) finishAll(motions);
+        }
+        for (const element of changed) {
+          if (!element.isConnected) continue;
+          const motions = cssOf(element);
+          if (motions.some(finishable) && outside(element)) finishAll(motions);
+        }
       })
     : undefined;
   observer?.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
@@ -135,7 +193,7 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
     const target = event.target;
     if (!(target instanceof Element) || typeof target.getAnimations !== "function") return;
     const row = target.closest(ROW);
-    if (!row || !scroller.contains(row)) return;
+    if (!row || !scroller.contains(row) || whole.has(row)) return;
     const view = scroller.getBoundingClientRect();
     if (!misses(row.getBoundingClientRect(), view) && !misses(target.getBoundingClientRect(), view)) return;
     finishAll(cssOf(target));
@@ -144,6 +202,7 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
   scroller.addEventListener("transitionrun", started, true);
   return () => {
     observer?.disconnect();
+    seen?.disconnect();
     scroller.removeEventListener("animationstart", started, true);
     scroller.removeEventListener("transitionrun", started, true);
   };

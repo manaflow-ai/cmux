@@ -28,6 +28,17 @@ export const SUBAGENT_REVEAL = "subagent:";
 export const revealedSubagent = (value: string) =>
   value.startsWith(SUBAGENT_REVEAL) ? value.slice(SUBAGENT_REVEAL.length) || undefined : undefined;
 
+/// The subagent reveal a page's handshake opens the pane on: the app's open (`revealTurn`, the tab's
+/// first page only) first; for a fresh page (never a reconnect, which keeps what it shows), the subagent
+/// its wake state says the released page showed (`woken`), else the one the host says this tab's last
+/// page showed (`shown`: handshake `subagentPane`, AgentPaneShownSubagent.swift), so a page built again
+/// while it shows (a crash, a reload) never comes back as the chat. Undefined for a chat's own pane.
+export function paneReveal(revealTurn: unknown, fresh?: { woken?: string; shown?: unknown }): string | undefined {
+  if (typeof revealTurn === "string" && revealedSubagent(revealTurn) !== undefined) return revealTurn;
+  const id = fresh?.woken || (typeof fresh?.shown === "string" ? fresh.shown : undefined);
+  return id ? SUBAGENT_REVEAL + id : undefined;
+}
+
 const KEY = "cmux.acpmux.subagentPanes";
 /// A subagent that started this long before the pane showed its chat still counts as new: the
 /// snapshot that names it can trail its start.
@@ -66,12 +77,33 @@ export function useAutoOpenSubagents(): [boolean, (on: boolean) => void] {
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-/// The name subagent `agent`'s pane tab shows: its own (its task; the Agent tool's description), else
-/// `fallback` ("Subagent of" the chat). Leo 2026-10-30: "the sidebar tab shouldn't just be named claude
-/// sr2 coord if you can just say it's SUbagent of sr2 coord".
-export function subagentTabTitle(agent: Pick<Subagent, "id" | "name"> | undefined, fallback: string): string {
+/// The name subagent `agent`'s pane tab shows: its own, else its task (the Agent call's
+/// description, its first line), else `fallback`, a plain "Subagent". Never the chat it came from
+/// (Leo, 2026-11-22: "the metadata about provenance or whatever like subagent of something. we
+/// shouldn't have those.").
+export function subagentTabTitle(agent: Pick<Subagent, "id" | "name" | "task"> | undefined, fallback: string): string {
   const own = agent?.name?.trim();
-  return own && own !== agent?.id ? own : fallback;
+  if (own && own !== agent?.id) return own;
+  const task = agent?.task
+    ?.split("\n")
+    .map((line) => line.trim())
+    .find(Boolean);
+  return task || fallback;
+}
+
+/// A pane's header: a chat's names the chat, renamable; a subagent's own pane names the subagent and
+/// says whose it is (`of`, "Subagent of <chat>") beside the name, on the same one line, so its header
+/// is as tall as a chat's (Leo, 2026-11-22: "it is prob ok to somehow denote the \"subagent of\"...
+/// at the top i feel like"; SubagentHeaderOf.gallery.tsx).
+export function paneHeading(
+  subagent: { title: string; of?: string } | undefined,
+  chat: { title: string },
+): { title: string; of?: string; renamable: boolean } {
+  if (subagent !== undefined)
+    return subagent.of
+      ? { title: subagent.title, of: subagent.of, renamable: false }
+      : { title: subagent.title, renamable: false };
+  return { title: chat.title, renamable: true };
 }
 
 /// The harness whose mark subagent `agent`'s row draws (SubagentDoneLine.tsx, the tray: AgentIdentity

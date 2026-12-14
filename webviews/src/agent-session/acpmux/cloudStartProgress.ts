@@ -35,6 +35,9 @@ export type CloudStartProgress = {
   key: string;
   /// The person's message.
   task: string;
+  /// Messages sent with Return while the start ran ("just go", cloudStartJustGo): they show under the
+  /// message and go with the started chat's first prompt (the host joins them, `chat.cloudStartQueue`).
+  queued?: string[];
   state: "starting" | "failed";
   /// The agent and model the start runs (`harness` id, `model` id): the composer's model chip names them while the
   /// start shows, so it never reads the picker's default (Opus) for a start that went as GPT-6.1 Sol (cmux#45774).
@@ -76,9 +79,19 @@ export type CloudStartProgress = {
   repository?: string;
   /// The environment whose setup status is being reported by cmux-platform.
   environmentId?: string;
+  /// The environment selected for this start. Kept separately from `environmentId` because a failed
+  /// plan may not have returned the resolved id yet; Retry must still name the same target.
+  environment?: string;
+  /// When the person's Send began the start (or its sign-in came back), ms since epoch: the quiet line's one
+  /// clock counts from it across every stage, so it never drops back to 0s when the host names the next stage
+  /// (cmux#66059: "starting cloud machine - 6s and then goes back to starting cloud machine - 0s").
+  startedAt?: number;
   /// Client-side timing for the machine and harness phases. Milliseconds since epoch.
   machineStartedAt?: number;
   machineFinishedAt?: number;
+  /// The machine step waits out a pause or a resume in flight (the host's `waking`, decided by Rust's
+  /// `cloud_move_settle`, ask-259986a6c4): the card says "Waking machine".
+  waking?: boolean;
   harnessStartedAt?: number;
   harnessFinishedAt?: number;
   /// The git-seed status, forwarded from `git.seed.status`.
@@ -108,6 +121,13 @@ export type CloudStartProgress = {
   /// The folder needs a larger machine than the plan includes (`cloud_size_locked`): the card names the size and
   /// offers the plan that includes it (none: the largest plan already), This Mac and Retry.
   sizeLocked?: CloudSizeLocked;
+  /// This page did not send the start: an earlier page of this pane did, and this one was built again while it ran
+  /// (the host's `cloudStartResume`, cloudStartResume.ts). No answer comes to this page; the host's `ended` push ends it.
+  resumed?: true;
+  /// The host opened the chat on its machine (`cloud.startChat` answered ok) while this page carries it (a start in
+  /// place re-homes the page, cmux-cloud-start-core `one_pane`): the card, with the sent prompt, stays until the
+  /// Cloud chat's first page is drawn, so the pane never blanks between the two (cloudStartOpened.ts).
+  opened?: true;
 };
 
 /// The host's `cloud_folder_too_big` details (CloudMoveCLI.StartChatPreflightRefusal `details`).
@@ -261,6 +281,8 @@ export function cloudStartBegun(
   signingIn?: boolean,
   cloudSetup?: CloudSetupNeed,
   pick?: CloudStartPick,
+  environment?: string,
+  startedAt?: number,
 ): CloudStartProgress {
   const whole = cwd?.replace(/\/+$/, "");
   const folder = whole?.split("/").pop();
@@ -273,7 +295,12 @@ export function cloudStartBegun(
     ...(home ? { home: true } : {}),
     ...(signingIn ? { signingIn: true } : {}),
     ...(cloudSetup ? { cloudSetup } : {}),
+    ...(environment ? { environment } : {}),
     ...(pick ? { pick } : {}),
+    // The machine step is what the Send waits on first (the host's preflight and readiness reads run before its
+    // `machine` push): its row and the quiet line count from the Send, not from that push. A start waiting on a
+    // sign-in counts once it comes back (cloudStartSignedIn).
+    ...(startedAt !== undefined && !signingIn ? { startedAt, machineStartedAt: startedAt } : {}),
   };
 }
 
@@ -284,15 +311,21 @@ export function cloudStartPlanHeld(key: string, task: string, cwd: string | unde
   return { ...cloudStartBegun(key, task, cwd), state: "failed", code: "cloud_plan_required", refusedHere: true };
 }
 
+/// A setup remains the held send's while the panel is waiting on Settings.
+export function heldCloudSetup(start: CloudStartProgress | undefined): CloudSetupNeed | undefined {
+  return start?.state === "failed" || start?.signingIn ? start.cloudSetup : undefined;
+}
+
 /// Start `key`'s sign-in came back signed in and the start goes on: the card leaves its waiting for
 /// sign-in state for the normal start. Another start, or one not waiting on a sign-in, is unchanged.
 export function cloudStartSignedIn(
   current: CloudStartProgress | undefined,
   key: string,
+  now: number = Date.now(),
 ): CloudStartProgress | undefined {
   if (current?.key !== key || !current.signingIn) return current;
   const { signingIn: _signedIn, cloudSetup: _cloudSetup, ...started } = current;
-  return started;
+  return { ...started, startedAt: started.startedAt ?? now, machineStartedAt: started.machineStartedAt ?? now };
 }
 
 /// Text the card shows from the host: one line, at most `max` characters.
@@ -315,11 +348,29 @@ export function cloudStartPushed(
   push: unknown,
   now: number = Date.now(),
 ): CloudStartProgress | undefined {
-  const next = pushedFields(current, push);
-  if (!current || !next || next === current) return next;
+  const pushed = pushedFields(current, push);
+  if (!current || !pushed || pushed === current) return pushed;
+  const next = stepTimes(current, pushed, now);
   // Only a push that moved the start counts as word from the host (watchCloudStartStall).
   const moved = current.advancedAt === undefined || cloudStartMark(next) !== cloudStartMark(current);
   return { ...next, advancedAt: moved ? now : current.advancedAt };
+}
+
+/// The client-side times of `next`'s steps, from when this page saw each begin, where the host sent none:
+/// the machine from its `machine` step, its end (and so the copy's start) at the next step, the agent's
+/// start at `opening`. The host's own times win. A running copy's later lines keep its start time, so its
+/// step line's clock never resets to zero mid-copy (Austin, 2026-11-24: "show the seconds").
+function stepTimes(current: CloudStartProgress, next: CloudStartProgress, now: number): CloudStartProgress {
+  const stamped = { ...next };
+  if (next.step !== current.step) {
+    if (next.step === "machine") stamped.machineStartedAt ??= now;
+    if (next.step === "folder" || next.step === "opening") stamped.machineFinishedAt ??= now;
+    if (next.step === "opening") stamped.harnessStartedAt ??= now;
+  }
+  const kept = current.clone?.startedAt;
+  if (stamped.clone && stamped.clone.startedAt === undefined && kept !== undefined)
+    stamped.clone = { ...stamped.clone, startedAt: kept };
+  return stamped;
 }
 
 /// What of a start shows that it moves: its step, each step's state and phase, and the clone's counts.
@@ -371,6 +422,8 @@ function pushedFields(current: CloudStartProgress | undefined, push: unknown): C
   const directMachineFinished = number(fields.machineFinishedAt ?? fields.machine_finished_at);
   const directHarnessStarted = number(fields.harnessStartedAt ?? fields.harness_started_at);
   const directHarnessFinished = number(fields.harnessFinishedAt ?? fields.harness_finished_at);
+  if (fields.waking === true) next.waking = true;
+  if (fields.waking === false) delete next.waking;
   if (directMachineStarted !== undefined) next.machineStartedAt = directMachineStarted;
   if (directMachineFinished !== undefined) next.machineFinishedAt = directMachineFinished;
   if (directHarnessStarted !== undefined) next.harnessStartedAt = directHarnessStarted;

@@ -78,6 +78,10 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func view(_ visible: Bool) async throws { _ = try await mapped { try await client.view(visible); return Data() } }
 
+    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
+        _ = try await mapped { try await client.view(visible, attending: attending, seenSeq: seenSeq); return Data() }
+    }
+
     public func setModel(_ modelId: String) async throws -> Data { try await mapped { try await client.setModel(modelId) } }
 
     public func setMode(_ modeId: String) async throws -> Data { try await mapped { try await client.setMode(modeId) } }
@@ -116,6 +120,15 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func close() async { await client.close() }
 
+    /// An observation hears no call (the daemon sends none to a read-only attachment) and answers none.
+    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {
+        guard mode != .observe else { return }
+        _ = try await mapped {
+            try await client.hostReply(callID: callID, result: result, errorCode: errorCode, errorMessage: errorMessage)
+            return Data()
+        }
+    }
+
     /// A daemon push as the pane's event: the record or request object, or the close reason.
     static func event(_ name: String, _ line: Data) -> AgentSessionRemoteEvent {
         let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:]
@@ -129,6 +142,7 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
         case "agent-session-permission": return .permission(member("request"))
         case "agent-session-changed": return .changed(member("change"))
         case "agent-session-presence": return .presence(member("presence"))
+        case "agent-session-host-call": return .hostCall(member("call"))
         default: return .closed(object["reason"] as? String ?? "closed")
         }
     }

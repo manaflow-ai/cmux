@@ -12,7 +12,7 @@ import { DialogTitle } from "../../../ui/Dialog";
 import { Sheet } from "../../../ui/Sheet";
 import { Icon } from "../icons/Icon";
 import { useNt } from "./strings";
-import { useSizeName } from "./WidgetEditing";
+import { useSizeName } from "./useSizeName";
 
 /// The gallery's arrangement: every size of each widget in a row (rows, macOS's gallery), one size
 /// at a time with size chips (sizes, iOS's), or every preview in one tile grid (grid, the Lock
@@ -45,8 +45,10 @@ export function WidgetPreview({
     return () => mount.stop();
   }, [mount]);
   const status = useSyncExternalStore(mount.store.subscribeStatus, mount.store.getStatus, mount.store.getStatus);
+  // On the gallery's glass sheet the preview is a plain card, not a glass of its own (one material
+  // per surface; widgets.css .nt-widget-card--preview).
   return (
-    <div className="nt-widget-card" data-size={size} data-status={status.state}>
+    <div className="nt-widget-card nt-widget-card--preview" data-size={size} data-status={status.state}>
       {status.state !== "failed" && status.state !== "disconnected" && (
         <SceneRenderer store={mount.store} dispatch={() => undefined} resolveAsset={mount.resolveAsset} />
       )}

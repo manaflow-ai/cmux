@@ -37,6 +37,8 @@ import {
 } from "./replyMediaModel";
 import { keyedIconProps } from "../../../ui/DialogButton";
 import { useScrimClose } from "../../../ui/scrimClose";
+import { CompareViewer, PlaybackBar, type CompareItem } from "./VideoPlayback";
+import { onPlaybackKeyDown } from "./videoPlaybackKeys";
 /// Asks the host for the URL `source` plays by: at once when `auto`, else on `load()`.
 function useMediaLoad(source: string, auto: boolean) {
   const [src, setSrc] = useState(() => (webURL(source) ? webGranted.get(source) : undefined));
@@ -87,8 +89,10 @@ function HostReplyMedia({ path, alt, fallback }: { path: string; alt: string; fa
   const { src, state, load, fail } = useMediaLoad(path, near && loadable);
   const name = alt || pathName(path);
   if (src) return <MediaPlayer src={src} source={path} kind={kind} name={name} path={path} onError={fail} />;
+  // A video that will load holds the player's box meanwhile (chips.css), as a web one does.
+  const reserve = kind === "video" && state !== "failed" && loadable;
   return (
-    <span ref={setFrame} className={`cv-media is-${kind}`}>
+    <span ref={setFrame} className={`cv-media is-${kind}`} data-reserve={reserve || undefined}>
       {state === "failed" && fallback ? fallback : <span className="cv-media__name">{name}</span>}
       {state === "failed" && loadable && (
         <button type="button" className="cv-image-placeholder__load" onClick={load}>
@@ -117,9 +121,10 @@ function HostRemoteMedia({ url, alt, fallback }: { url: string; alt: string; fal
   const name = alt || webURL(url)?.pathname.split("/").pop() || url;
   if (policy.remoteImages === "never") return <>{fallback}</>;
   if (src) return <MediaPlayer src={src} source={url} kind={kind} name={name} onError={fail} />;
-  // A video the host fetches on its own (images.remote = always) holds the player's box while it
-  // loads (chips.css), so the player takes the place it left instead of the reply growing twice.
-  const reserve = kind === "video" && policy.remoteImages === "always" && state !== "failed";
+  // A web video holds the player's box while it waits for Load or loads (chips.css), with Load in its
+  // middle, so the player takes the place it left instead of the reply growing twice (a compact
+  // player that never shifts the chat, whatever images.remote says).
+  const reserve = kind === "video" && state !== "failed";
   return (
     <span ref={setFrame} className={`cv-media is-${kind} is-remote`} data-reserve={reserve || undefined}>
       <span className="cv-media__host">{webURL(url)?.host}</span>
@@ -299,6 +304,18 @@ export function VideoViewer({
   // Below the pane's tab row, as the image viewer (header/tabRow.ts belowTabRowStyle).
   const below = belowTabRowStyle(useTabRow());
   const scrim = useScrimClose(onClose);
+  // The player's element, for the speed, frame step and loop row under it (VideoPlayback.tsx).
+  // The player re-attaches its ref on every render; only a new element is a change.
+  const [element, setElement] = useState<HTMLVideoElement | null>(null);
+  const callerRef = useRef(videoRef);
+  useLayoutEffect(() => {
+    callerRef.current = videoRef;
+  });
+  const forwardRef = useCallback((video: HTMLVideoElement | null) => {
+    callerRef.current?.(video);
+    if (video) setElement((current) => (current === video ? current : video));
+  }, []);
+  const videos = useCallback(() => (element ? [element] : []), [element]);
   return (
     <Dialog
       open
@@ -310,6 +327,7 @@ export function VideoViewer({
       backdropClassName="acpmux-image-viewer-backdrop"
       style={below}
       initialFocus={close}
+      onKeyDown={(event) => onPlaybackKeyDown(event, videos)}
     >
       <div className="acpmux-image-viewer-body">
         <div className="acpmux-image-viewer-bar">
@@ -344,9 +362,12 @@ export function VideoViewer({
             name={name}
             autoPlay={autoPlay}
             onError={onError}
-            videoRef={videoRef}
+            videoRef={forwardRef}
             onPlay={onPlay}
           />
+        </div>
+        <div className="cv-media-viewer__controls">
+          <PlaybackBar videos={videos} />
         </div>
       </div>
     </Dialog>
@@ -542,5 +563,21 @@ export function VideoThumbnail({
         </button>
       )}
     </span>
+  );
+}
+
+/// Compare, on a row of two videos (a before/after pair): both clips side by side on one clock.
+export function CompareButton({ items }: { items: [CompareItem, CompareItem] }) {
+  const t = useT();
+  const readOnly = useTranscriptReadOnly();
+  const [open, setOpen] = useState(false);
+  if (readOnly) return null;
+  return (
+    <>
+      <button type="button" className="cv-thumbs__compare" onClick={() => setOpen(true)}>
+        {t("media.compare")}
+      </button>
+      {open && <CompareViewer items={items} onClose={() => setOpen(false)} />}
+    </>
   );
 }

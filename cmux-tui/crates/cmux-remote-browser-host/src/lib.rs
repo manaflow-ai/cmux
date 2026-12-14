@@ -17,6 +17,7 @@ pub mod page;
 pub mod probe;
 pub mod pump;
 pub mod shim_ui;
+pub mod slot_index;
 pub mod supervise;
 pub mod tab;
 

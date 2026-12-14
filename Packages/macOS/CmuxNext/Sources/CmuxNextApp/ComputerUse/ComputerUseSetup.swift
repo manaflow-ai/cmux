@@ -115,7 +115,7 @@ final class ComputerUseSetup {
     init(inputs: @escaping @MainActor () -> Inputs,
          read: @escaping @Sendable () async -> Read = ComputerUseSetup.noRead,
          resolveHelper: @escaping @Sendable (URL?) async -> URL? = ComputerUseSetup.embeddedHelper,
-         openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.openInBackground($0) },
+         openURL: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.openInForeground($0) }, // in front: the drag panel docks to it
          restartHelper: @escaping @MainActor () async -> Void = ComputerUseSetup.noHelperRestart,
          requestPermission: @escaping @MainActor (ComputerUsePermissionPane) -> Void = { _ in },
          enableSetting: @escaping @MainActor () -> Void = {},
@@ -331,7 +331,7 @@ final class ComputerUseSetup {
         let resolveHelper = resolveHelper
         // task-owner: one bundle lookup per host identity; a newer one wins (resolvedFor).
         Task { [weak self] in
-            let url = await resolveHelper(running)
+            let url = await awaitConcurrently({ await resolveHelper(running) })
             guard let self, resolvedFor == .some(running) else { return }
             helperAppURL = url
         }

@@ -315,6 +315,13 @@ extension AgentPaneModel {
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             setTabRowTools(tools)
             return AgentPaneReply.success()
+        case .customizationsMenu(let x, let y):
+            // Only a click of the person's opens it: a page cannot pop a menu on its own.
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            guard onCustomizationsMenuRequested?(CGPoint(x: x, y: y)) == true else {
+                return AgentPaneReply.failure(code: "unavailable", message: "No customizations menu")
+            }
+            return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }
             onTabRowToolMenuRequested?(id, menuItemID)
@@ -343,7 +350,12 @@ extension AgentPaneModel {
             return AgentPaneReply.success(["opened": header.openSubagent(sessionId, agent, focus)])
         case .subagentShown(let agent, let title, let tone, let facts, let mark):
             // A subagent pane's own page: its tab's name follows what it shows. Not from a New Tab page.
-            guard newTab == nil, let header else {
+            guard newTab == nil else {
+                return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
+            }
+            // A page built again opens on what this one shows (``shownSubagent``), or on the chat.
+            shownSubagent = agent.flatMap { AgentPaneShownSubagent(subagent: $0, session: sessionId) }
+            guard let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
             }
             header.showsSubagent(agent == nil ? nil : title, agent == nil ? nil : tone, agent != nil && title == nil, agent == nil ? nil : mark)

@@ -18,14 +18,14 @@ import {
 import { commandPlace } from "../commandPlace";
 import { PICKER_LABELS } from "../composerPickerModel";
 import { forkToTarget, switchForks } from "../conversation/messageMenu";
-import { ACTIVITY_LINE, DATE, THINKING, WORKING } from "../conversation/turns";
+import { DATE, THINKING, WORKING } from "../conversation/turns";
 import type { AcpmuxDirectClient } from "../direct";
 import { isFastModeOption } from "../heldOptions";
 import type { SendGesture } from "../heldPrompt";
 import { translate, type Translate } from "../i18n";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { postNative } from "../native";
-import { openPicker } from "../pickerOpeners";
+import { openPicker, runModelCommand } from "../pickerOpeners";
 import { runResume } from "../resumeCommand";
 import type { RunMode } from "../sandboxRun";
 import type { useSessionInfo } from "../session-info/useSessionInfo";
@@ -53,6 +53,8 @@ export type CmuxCommandDeps = {
   healthLocal: boolean;
   ignoreFailure: (result: Promise<unknown>) => void;
   openCloudChatWith: (start: { prompt?: string; cwd?: string }) => Promise<unknown>;
+  /// The chat tab's name editor (the header's Rename); absent where there is no tab (Quick Chat).
+  openRename: (() => void) | undefined;
   openSummarySection: (section: SessionInfoSectionId) => void;
   sessionAuth: SessionAuth;
   sessionInfo: ReturnType<typeof useSessionInfo>;
@@ -88,6 +90,7 @@ export function handleCmuxCommand(
     healthLocal,
     ignoreFailure,
     openCloudChatWith,
+    openRename,
     openSummarySection,
     sessionAuth,
     sessionInfo,
@@ -116,6 +119,12 @@ export function handleCmuxCommand(
   }
   if (command.action === "status") {
     setStatusCardOpen(true);
+    return true;
+  }
+  // /rename opens the tab's name editor, as ⌘R and the header's Rename do. New Tab has no chat tab.
+  if (command.action === "rename") {
+    if (fresh || !openRename || !snapshot.sessionId) return t("composer.cmuxUnavailable");
+    openRename();
     return true;
   }
   // A bare /mcp opens Session Info on Connectors, the chat's MCP servers, now, mid-turn too: it
@@ -191,7 +200,8 @@ export function handleCmuxCommand(
   // Arguments keep the harness form useful (`/model opus`, `/plan explain`). New Tab has no chat
   // to act on yet, so there they go to the harness as typed.
   if (command.action === "model") {
-    if (argument || fresh) return CMUX_PASS_THROUGH;
+    if (argument) return runModelCommand(argument) ?? CMUX_PASS_THROUGH;
+    if (fresh) return CMUX_PASS_THROUGH;
     return openPicker(translate(PICKER_LABELS.model)) || CMUX_PASS_THROUGH;
   }
   if (command.action === "context") {
@@ -228,7 +238,7 @@ export function handleCmuxCommand(
     btwNotes.ask(
       sessionId,
       question,
-      [...turnRowsShown].reverse().find((row) => ![WORKING, THINKING, ACTIVITY_LINE, DATE].includes(row.kind)),
+      [...turnRowsShown].reverse().find((row) => ![WORKING, THINKING, DATE].includes(row.kind)),
       (question, sessionId) =>
         askBtwQuestion(client, question, sessionId, {
           inline: (question, sessionId) =>
@@ -242,10 +252,26 @@ export function handleCmuxCommand(
     // The pending aside keeps the whole question; typing and the main turn continue.
     return true;
   }
+  if (command.action === "side" && !state.sideAvailable) {
+    // That fork takes no prompt and no files: staged files stay in the composer for a send.
+    if (attachments.length) return t("composer.cmuxSideUnavailable");
+    // No side chat opens beside this one (Quick Chat's panel, a chat on a peer Mac): Fork
+    // Conversation's own fork (`chat.forkTo`: a new tab, or Quick Chat's panel shows the fork), as /fork always did there; the
+    // refusal above allowed it only where acpmux serves it (`tabForkable`). A working chat forks as
+    // it is now and its turn goes on (cmux#59876); an idle one through its latest finished turn.
+    if (snapshot.isWorking || forkSeq === undefined) {
+      ignoreFailure(callNative("chat.forkTo", {}));
+      return true;
+    }
+    ignoreFailure(callNative("chat.fork", { throughSeq: forkSeq }));
+    return true;
+  }
   if (command.action === "side") {
-    // A working chat forks as it is now and keeps its turn (forkToTarget); `/side <prompt>` sends
-    // the prompt to the side chat once it is open beside this one (#38042).
-    const target = forkToTarget(snapshot);
+    // `/side` and `/fork` (cmux#65863). A working chat forks as it is now and keeps its turn
+    // (forkToTarget); `/side <prompt>` sends the prompt to the side chat once it is open beside
+    // this one (#38042). An idle chat opened from its settled view forks through the turn end that
+    // view holds until its rows have one (`forkSeq`, cmuxterm-hq#9655).
+    const target = forkToTarget(snapshot) ?? (forkSeq === undefined ? undefined : { throughSeq: forkSeq });
     if (!target) return t("notice.forkNothingYet");
     const prompt = args?.trim();
     // The prompt's staged files go with it, in-page (callNative's own handler), as a send's do (#40066).
@@ -264,10 +290,6 @@ export function handleCmuxCommand(
         reason ? translate("notice.forkFailedReason", { reason }) : translate("notice.forkFailed"),
       );
     });
-  }
-  if (command.action === "fork") {
-    ignoreFailure(callNative("chat.fork", { throughSeq: forkSeq }));
-    return true;
   }
   if (command.action === "continue") {
     if (!args?.trim()) {

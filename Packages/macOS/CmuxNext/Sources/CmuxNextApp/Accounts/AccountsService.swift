@@ -7,9 +7,8 @@ import Foundation
 import os
 import CmuxNextCompat
 
-/// Owns the Accounts screen's model and its `AccountsServices`: detection
-/// over the login-shell environment, the cmux Keychain item for pasted
-/// keys, and the CodeRouter control plane as the signed-in cmux user.
+/// Owns account detection, the Keychain item for pasted keys, and the
+/// CodeRouter control plane as the signed-in cmux user.
 /// Settings > Accounts, the onboarding step, the palette and the CLI all
 /// act through this one model (plans/cmux-next/coderouter.md).
 @MainActor
@@ -21,6 +20,7 @@ final class AccountsService: AccountsServices {
     private(set) lazy var chiefConnections = ChiefConnections.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
     private(set) lazy var agentKeys = TeamAgentKeys.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
     private(set) lazy var modelsPolicy = TeamModelsPolicy.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
+    let cloudClaudeApproval = SettingsModels.CloudClaudeApproval()
     /// `models.spreadUsage` mirrored into acpmux for the app's life (SettingsModels.mirrorSpread).
     private var spreadMirror: Task<Void, Never>?
     let keys: any ProviderKeyStoring
@@ -99,6 +99,9 @@ final class AccountsService: AccountsServices {
                                 labeler: { await labels.labeler() })
     }
 
+    /// cmux.com's billing routes' client (``CodeRouterClient/billing(_:account:labeler:)``), on the web origin.
+    var billingClient: CodeRouterClient? { let labels = labels; return .billing(services.cloud.configuration, account: services.cloud.auth) { await labels.labeler() } }
+
     // MARK: AccountsServices
 
     func detect() async -> [ProviderDetection] {
@@ -108,7 +111,7 @@ final class AccountsService: AccountsServices {
         return await Task.detached { await ProviderDetector(environment: environment).detectAll() }.value
     }
 
-    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? CmuxAccountState(services.cloud.auth, backend: services.cloud.configuration.runtimeSelection?.developerBackendLabel) }
+    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? CmuxAccountState(services.cloud.auth, backend: services.cloud.configuration.runtimeSelection?.developerBackendLabel, signInBackend: services.cloud.configuration.signInBackendLine) }
 
     func runCmuxAccount(_ action: CmuxAccountAction) {
         if let showcaseMock { showcaseMock.runCmuxAccount(action); model.refresh(); return }
