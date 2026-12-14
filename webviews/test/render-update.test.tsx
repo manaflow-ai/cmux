@@ -257,6 +257,14 @@ test("a completed cmux_exec card survives live folds, long work and reopening, a
     items: [{ kind: "tool", text: "", tool: { ...exec, status: "in_progress" } }],
   };
   expect(project([prompt, pending], true)).toHaveLength(0);
+  const reading: AcpmuxRow = {
+    ...activity,
+    items: [{ kind: "tool", text: "", tool: { id: "read", title: "Read notes", kind: "read", status: "in_progress" } }],
+  };
+  const mixed = { ...activity, items: [...activity.items!, ...reading.items!] };
+  const status = (row: AcpmuxRow) => turnView([prompt, row], new Set(), { working: true }).at(-1)?.doing;
+  expect(status(reading)).toBeTruthy();
+  expect(status(mixed)).toBe(status(reading));
   const live = project([prompt, activity], true);
   expect(live.map((row) => row.id)).toEqual(["render-exec-9295"]);
   await draw(live);

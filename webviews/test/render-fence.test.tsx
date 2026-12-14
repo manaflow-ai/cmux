@@ -138,7 +138,8 @@ test("a closed render fence keeps its card and inert source without a native end
     const card = host.querySelector(".acpmux-render-card");
     expect(card?.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
     expect(card?.textContent).toContain(PAGE);
-    expect(card?.querySelector("iframe, script, .acpmux-render-card-run")).toBeNull();
+    expect(card?.querySelector("iframe, script")).toBeNull();
+    expect(card?.querySelector<HTMLButtonElement>(".acpmux-render-card-run")?.disabled).toBe(true);
     expect(host.textContent).toContain("Run it to turn the model.");
   } finally {
     dom.reconfigure({ url: original });

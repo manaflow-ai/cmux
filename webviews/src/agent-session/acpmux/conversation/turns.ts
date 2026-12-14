@@ -4137,11 +4137,11 @@ function shapeLiveRows(
   workOpen = false,
   clockRows: readonly AcpmuxRow[] = drawn,
 ): AcpmuxRow[] {
-  // A started chat's card with no row after it is not the latest step. That step is read before the
+  // A started chat or render card is output, not the latest step. That step is read before the
   // Codex-style runs fold, since its call is what the live line names.
   let last: AcpmuxRow | undefined;
   for (let index = drawn.length - 1; index >= 0 && !last; index -= 1)
-    if (drawn[index]!.kind !== STARTED_SESSIONS) last = drawn[index];
+    if (drawn[index]!.kind !== STARTED_SESSIONS && drawn[index]!.kind !== RENDER) last = drawn[index];
   // The Codex-style live line names the call in flight; a command still running in an earlier run
   // (a parallel `cp`) leaves its run for the line too.
   const named = last ? lineCall(drawn, last) : undefined;

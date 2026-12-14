@@ -152,7 +152,7 @@ test("a render tool card's row has no row Copy over the card's Open; a prompt's 
   }
 });
 
-test("replaying a render call without a native endpoint keeps the card and source, without Run", async () => {
+test("replaying a render call without a native endpoint keeps the card and source, with Run disabled", async () => {
   const original = dom.window.location.href;
   const html = '<p>Jaw 5°</p><script>throw new Error("must not run")</script>';
   dom.reconfigure({ url: "https://example.test/replay" });
@@ -161,7 +161,8 @@ test("replaying a render call without a native endpoint keeps the card and sourc
     try {
       expect(card()?.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
       expect(card()?.textContent).toContain(html);
-      expect(card()?.querySelector("iframe, script, .acpmux-render-card-run")).toBeNull();
+      expect(card()?.querySelector("iframe, script")).toBeNull();
+      expect(card()?.querySelector<HTMLButtonElement>(".acpmux-render-card-run")?.disabled).toBe(true);
       expect(card()?.getAttribute("data-running")).toBe("false");
     } finally {
       await act(async () => root.unmount());
