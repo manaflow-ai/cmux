@@ -64,8 +64,17 @@ async fn wait_slots(relay: &cmux_relay::Relay, want: usize) {
     }
 }
 
-#[tokio::test]
-async fn pause_quiet_closes_primary_and_placed_relay_registrations_and_resumes() {
+/// In a process of its own: the quiet it enters is the whole process's (`pause_quiet::tests::isolated`).
+#[test]
+fn pause_quiet_closes_primary_and_placed_relay_registrations_and_resumes() {
+    crate::pause_quiet::tests::isolated(
+        module_path!(),
+        "pause_quiet_closes_primary_and_placed_relay_registrations_and_resumes",
+        closes_and_resumes,
+    );
+}
+
+async fn closes_and_resumes() {
     crate::pause_quiet::end_for_test();
     let (primary_relay, primary_url, primary_task) = start_open_relay().await;
     let (placed_relay, placed_url, placed_task) = start_open_relay().await;

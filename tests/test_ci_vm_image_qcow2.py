@@ -173,13 +173,29 @@ class RollWiringTest(unittest.TestCase):
         job = self.roll["qcow2-dispatch"]
         self.assertIn("promote", job["needs"])
         self.assertIn("needs.promote.result == 'success'", job["if"])
-        self.assertIn("gh workflow run cloud-vm-image-qcow2.yml", job["steps"][0]["run"])
+        self.assertTrue(any("gh workflow run cloud-vm-image-qcow2.yml" in s.get("run", "") for s in job["steps"]))
         self.assertEqual(job["permissions"], {"actions": "write"})
         for name, other in self.roll.items():
             needs = other.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
             self.assertNotIn("qcow2-dispatch", needs, f"{name} must not wait on the qcow2 export")
         self.assertIn("workflow_dispatch", self.q["gate"]["if"])
+
+    def test_roll_dispatches_the_export_on_the_cmux_bot_budget_not_the_shared_one(self) -> None:
+        # The job's GITHUB_TOKEN draws on the repository's shared REST budget, which was at 0 at the dispatch three
+        # times on 2026-12-11 (runs 48825456617, 48870188615, 48872914599: "API rate limit exceeded for
+        # installation"). The dispatch goes out on the cmux-bot App's own budget, asking only actions: write, and
+        # falls back to the GITHUB_TOKEN when the App is not set up or minting fails.
+        steps = self.roll["qcow2-dispatch"]["steps"]
+        mint = next(s for s in steps if str(s.get("uses", "")).startswith("actions/create-github-app-token@"))
+        self.assertEqual(mint["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+        self.assertEqual(mint["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+        asked = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
+        self.assertEqual(asked, {"permission-actions": "write"})
+        self.assertTrue(mint.get("continue-on-error"))
+        dispatch = next(s for s in steps if "gh workflow run cloud-vm-image-qcow2.yml" in s.get("run", ""))
+        self.assertLess(steps.index(mint), steps.index(dispatch))
+        self.assertEqual(dispatch["env"]["GH_TOKEN"], "${{ steps.%s.outputs.token || github.token }}" % mint["id"])
 
     def test_qcow2_gets_presigned_urls_not_a_key(self) -> None:
         # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints expiring credentials,

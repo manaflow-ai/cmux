@@ -8,9 +8,11 @@ import { showsThoughts } from "../chatDetail";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import {
   QUIET_THOUGHT_CHARS,
+  hasThoughtHeading,
   isQuietThought,
   mergeThoughts,
   shapeThoughts,
+  thoughtParts,
   withoutQuietThoughts,
   withoutThoughts,
 } from "./thoughts";
@@ -202,4 +204,31 @@ test("Gemini sessions in Normal mode retain thoughts as tool calls arrive and af
 
   // Non-Gemini sessions keep #66574 Normal behavior.
   expect(shapeThoughts(afterTool2, true, showsThoughts("normal", claude))[0]!.items).toEqual([call, c2]);
+});
+
+test("structured heading thoughts and inline bold lead-ins stay visible and parse without raw asterisks", () => {
+  expect(hasThoughtHeading("**Checking tests**")).toBe(true);
+  expect(hasThoughtHeading("**Analyzing the bug:** Let me check chatDetail.ts.")).toBe(true);
+  expect(hasThoughtHeading("**Step 1**: Run the suite.")).toBe(true);
+  expect(hasThoughtHeading("I am here")).toBe(false);
+  expect(hasThoughtHeading("**Important** note without separator")).toBe(false);
+
+  // Short single-chunk and undated inline heading thoughts are not dropped as quiet.
+  expect(isQuietThought(thought("**Checking tests**", 1_000, 1_000))).toBe(false);
+  expect(isQuietThought(thought("**Checking tests**"))).toBe(false);
+  expect(isQuietThought(thought("**Step 1**: Check logs", 0, 0))).toBe(false);
+
+  const inlineHeading: AcpmuxRow[] = [
+    { id: "inline-short", version: 1, at: 1, kind: "assistant", text: "<thought>**Checking tests**</thought>" },
+    step("b", [call], { streaming: true }),
+  ];
+  const shaped = shapeThoughts(inlineHeading, true, showsThoughts("normal", { family: "antigravity" }));
+  expect(shaped[0]!.items?.[0]).toMatchObject({ kind: "thought", text: "**Checking tests**" });
+
+  expect(thoughtParts("**Analyzing the bug:** Let me check chatDetail.ts.\nMore context.")).toEqual([
+    { title: "Analyzing the bug" },
+    { text: "Let me check chatDetail.ts.\nMore context." },
+  ]);
+  expect(thoughtParts("**Step 1**: Run the suite.")).toEqual([{ title: "Step 1" }, { text: "Run the suite." }]);
+  expect(thoughtParts("**Step 2** — Verify output.")).toEqual([{ title: "Step 2" }, { text: "Verify output." }]);
 });

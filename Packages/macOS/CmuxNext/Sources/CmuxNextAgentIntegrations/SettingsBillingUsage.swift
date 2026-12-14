@@ -22,7 +22,7 @@ public final class SettingsBillingUsage: PageProvider {
     private let cli: @MainActor () async -> URL?
     private let planName: @MainActor (String) -> String?
     private let accountUsage: @MainActor () async -> JSONValue?
-    private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
+    private let runCLI: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
     private let cacheKey: @MainActor () -> String?
     private let cacheTTL: TimeInterval
     private let staleTTL: TimeInterval
@@ -37,8 +37,8 @@ public final class SettingsBillingUsage: PageProvider {
     public init(
         cli: @escaping @MainActor () async -> URL?,
         planName: @escaping @MainActor (String) -> String? = { _ in nil },
-        accountUsage: @escaping @MainActor () async -> JSONValue? = { nil },
-        runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run,
+        accountUsage: @escaping @MainActor () async -> JSONValue? = SettingsBillingUsage.noAccountUsage,
+        runCLI: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run,
         cacheKey: @escaping @MainActor () -> String? = { nil },
         cacheTTL: TimeInterval = 60,
         staleTTL: TimeInterval = 600,
@@ -53,6 +53,11 @@ public final class SettingsBillingUsage: PageProvider {
         self.staleTTL = staleTTL
         self.usageTimeout = usageTimeout
     }
+
+    /// `accountUsage`'s default: no control-plane usage. A named function, not an async closure
+    /// literal, because Swift emits an async closure default in every calling module under one weak
+    /// symbol (crash_ratchet.py async_closure_default_arg, cx-bsue).
+    public static func noAccountUsage() async -> JSONValue? { nil }
 
     /// Starts a background read when the cache is cold or stale so Settings > Cloud answers at once.
     public func prewarm() {

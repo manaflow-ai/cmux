@@ -2,6 +2,7 @@ import CmuxConversationCore
 import CmuxMobileTransport
 import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import CmuxMobileChief
 
@@ -34,6 +35,35 @@ import Testing
         #expect(page.messages.map(\.text) == ["earlier"])
         #expect(kept.messages.map(\.id) == page.messages.map(\.id))
         #expect(daemon.commands == ["subscribe", "conversation-snapshot"])
+        backend.close()
+    }
+
+    /// A Mac from before a phone had its owner's rights refuses a conversation its channel has
+    /// not listed: the connection reads the list once and asks again, so it still opens.
+    @Test func aMacThatWantsTheListFirstStillOpens() async throws {
+        let daemon = FakeDaemon()
+        daemon.queueChiefMessage("earlier")
+        let listed = OSAllocatedUnfairLock(initialState: false)
+        let link = MockMacLink { _, request in
+            let object = (try? JSONSerialization.jsonObject(with: request.dropLast())) as? [String: Any] ?? [:]
+            let cmd = object["cmd"] as? String
+            if cmd == "conversation-list" { listed.withLock { $0 = true } }
+            if cmd == "conversation-snapshot", !listed.withLock({ $0 }), let id = object["id"] {
+                return [daemon.line(["id": id, "ok": false, "error_code": "conversation_rejected", "reason": "unknown_conversation"])]
+            }
+            return daemon.respond(request)
+        }
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief",
+                                         keptBytes: ChiefAttachmentBytes())
+        var events = backend.events().makeAsyncIterator()
+        guard case .connected? = await events.next() else {
+            Issue.record("expected connected after the list")
+            return
+        }
+        let page = try await backend.newestPage(limit: ChiefDaemonBackend.newestPageSize)
+        #expect(page.messages.map(\.text) == ["earlier"])
+        #expect(daemon.commands == ["subscribe", "conversation-list", "subscribe", "conversation-snapshot"])
         backend.close()
     }
 
@@ -115,6 +145,62 @@ import Testing
         backend.close()
     }
 
+    /// With a bytes channel, a photo's reads and an upload's pieces go over it and the conversation's
+    /// own channel carries none of them; the message that names the upload goes on the conversation's.
+    @Test func attachmentBytesGoOverTheirOwnChannel() async throws {
+        let daemon = FakeDaemon()
+        _ = daemon.seedChiefPhoto(tinyPNG, hash: sha256(tinyPNG))
+        let main = Commands()
+        let bytes = Commands()
+        let link = MockMacLink { _, request in
+            main.note(request)
+            return daemon.respond(request)
+        }
+        let bytesLink = MockMacLink { _, request in
+            bytes.note(request)
+            return daemon.respond(request)
+        }
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief",
+                                         keptBytes: ChiefAttachmentBytes()) {
+            DaemonClient(channel: try await bytesLink.openChannel(service: ChiefDaemonBackend.service, args: [:]))
+        }
+        var events = backend.events().makeAsyncIterator()
+        _ = await events.next()
+        let page = try await backend.newestPage(limit: ChiefDaemonBackend.newestPageSize)
+        let shown = try #require(page.messages.first { !$0.attachments.isEmpty })
+        var drawn = false
+        while !drawn, let event = await events.next() {
+            if case .message(let message, _) = event, message.id == shown.id, message.attachments.first?.localData != nil { drawn = true }
+        }
+        let other = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        let uploaded = try await backend.uploadImage(other, mimeType: "image/png")
+        _ = try await backend.send(ConversationOutgoingDraft(clientMessageID: "p-1", text: "", replyToID: nil, attachmentIDs: [uploaded.id]))
+        #expect(bytes.all.contains("conversation-attachment-read"))
+        #expect(bytes.all.filter { $0 == "conversation-attachment-upload" }.count == 3)
+        #expect(!main.all.contains { $0.hasPrefix("conversation-attachment") })
+        #expect(main.all.contains("conversation-op"))
+        #expect(!bytes.all.contains("conversation-op"))
+        backend.close()
+    }
+
+    /// A bytes channel that does not open leaves bytes on the conversation's own channel.
+    @Test func bytesFallBackToTheConversationsChannel() async throws {
+        let daemon = FakeDaemon()
+        let link = MockMacLink { _, request in daemon.respond(request) }
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief",
+                                         keptBytes: ChiefAttachmentBytes()) {
+            throw LinkError(code: "refused", message: "no second channel")
+        }
+        var events = backend.events().makeAsyncIterator()
+        _ = await events.next()
+        let uploaded = try await backend.uploadImage(tinyPNG, mimeType: "image/png")
+        #expect(uploaded.localData == tinyPNG)
+        #expect(daemon.commands.filter { $0 == "conversation-attachment-upload" }.count == 3)
+        backend.close()
+    }
+
     /// The connection's snapshot is the store's first page only while both ask for as many messages.
     @Test @MainActor func theConnectionReadsTheStoresPage() {
         #expect(ChiefDaemonBackend.newestPageSize == ConversationStore.defaultPageSize)
@@ -139,4 +225,17 @@ import Testing
         kept.removeAll()
         #expect(kept.byteCount == 0)
     }
+}
+
+/// The commands one channel carried.
+private final class Commands: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [String] = []
+
+    func note(_ request: Data) {
+        let cmd = (try? JSONSerialization.jsonObject(with: request.dropLast()) as? [String: Any])?["cmd"] as? String
+        lock.withLock { if let cmd { seen.append(cmd) } }
+    }
+
+    var all: [String] { lock.withLock { seen } }
 }
