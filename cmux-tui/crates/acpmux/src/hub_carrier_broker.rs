@@ -49,13 +49,13 @@ pub(super) async fn open(
     gate: Option<Arc<dyn LaneGhBrokerGate>>,
     from: Option<String>,
 ) -> Result<tokio::io::DuplexStream, ServiceRefusal> {
-    let (socket, machine) = admit(gate, from).await?;
+    let (socket, machine) = admit_from(gate, from).await?;
     Ok(relay(socket, machine))
 }
 
 /// The broker socket the machine `from` (Noise-proven) reaches, and its budget key, or why it
 /// may not reach one.
-pub(super) async fn admit(
+pub(super) async fn admit_from(
     gate: Option<Arc<dyn LaneGhBrokerGate>>,
     from: Option<String>,
 ) -> Result<(PathBuf, String), ServiceRefusal> {

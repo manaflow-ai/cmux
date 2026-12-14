@@ -90,7 +90,7 @@ pub(super) async fn open_broker(
     gate: Option<Arc<dyn super::super::broker::LaneGhBrokerGate>>,
     from: Option<String>,
 ) -> Result<(DuplexStream, impl Future<Output = ()> + Send + use<>), ServiceRefusal> {
-    let (socket, from) = super::super::broker::admit(gate, from).await?;
+    let (socket, from) = super::super::broker::admit_from(gate, from).await?;
     let (ours, theirs) = tokio::io::duplex(DUPLEX_BYTES);
     let serving = async move {
         #[cfg(unix)]
