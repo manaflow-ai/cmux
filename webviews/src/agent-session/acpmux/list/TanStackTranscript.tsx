@@ -1000,7 +1000,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     chaseActiveRef.current = true;
     const tick = (now: number = performance.now()) => {
       // A long gap between frames (hidden tab, stalled main thread) piled content up: catch up in a few frames, not at the per-frame cap.
-      const stalled = lastTick > 0 && now - lastTick > 100;
+      const dt = lastTick > 0 ? now - lastTick : 0;
+      const stalled = dt > 100;
       lastTick = now;
       const el = scroller.current;
       if (!el) {
@@ -1025,9 +1026,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           return;
         }
       } else if (gap > 0.5) {
-        const step = stalled
-          ? Math.min(gap, Math.max(CHASE_MAX_FRAME_PX, gap * 0.5))
-          : Math.min(gap, CHASE_MAX_FRAME_PX, Math.max(1, gap * 0.3));
+        // A stalled frame steps once for each 120 Hz slot it missed (at most six), each at the per-frame cap: the
+        // same speed as drawn frames, so catching up never outruns the spring by more than the slots it missed.
+        const missed = stalled ? Math.min(6, Math.max(1, Math.round(dt / 8.33))) : 1;
+        const step = Math.min(gap, CHASE_MAX_FRAME_PX * missed, Math.max(1, gap * 0.3) * missed);
         const landed = writeProgrammaticScrollTop(el, el.scrollTop + step, "anchor");
         virtualApi.syncOffset(landed);
         minimapPlaced.current?.(landed);
