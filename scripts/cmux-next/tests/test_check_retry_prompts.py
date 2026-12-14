@@ -213,6 +213,14 @@ class RetryPrompts(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("ProductCopy.tsx", out)
 
+    def test_update_keeps_the_row_of_a_file_this_tree_does_not_hold(self) -> None:
+        self.write(crp.BASELINE, "ios/Absent.swift\t3\nwebviews/src/pages/Gone.tsx\t2\n")
+        self.write("webviews/src/pages/Gone.tsx", "export const Gone = () => null;\n")
+        self.run_check(update=True)
+        rows = crp.read_baseline(self.root / crp.BASELINE)
+        self.assertEqual(rows.get("ios/Absent.swift"), 3)
+        self.assertNotIn("webviews/src/pages/Gone.tsx", rows)
+
     def test_baseline_counts_only_go_down(self) -> None:
         self.write("cmux-next-ios/Kit/Sources/Chat/Screen.swift", 'Button("Try Again") { a() }\nButton("Retry") { b() }\n')
         self.write(crp.BASELINE, crp.BASELINE_HEADER + "cmux-next-ios/Kit/Sources/Chat/Screen.swift\t2\n")

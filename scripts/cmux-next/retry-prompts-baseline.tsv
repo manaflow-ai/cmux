@@ -221,6 +221,13 @@ cmux-tui/crates/cmux-tui/src/link/mod.rs	1
 cmux-tui/crates/cmux-tui/src/localization/attach.rs	1
 cmux-tui/crates/cmux-tui/src/pty_input.rs	3
 cmux-tui/crates/cmux-tui/src/remote_runtime.rs	1
+ios/CmuxiOS/Sources/CmuxHomeUI/Support/HomeText+Conversation.swift	1
+ios/CmuxiOS/Sources/CmuxHomeUI/Support/HomeText.swift	4
+ios/CmuxiOS/Sources/CmuxiOSAuth/SignIn/SignInAuthRestoreStatusView.swift	3
+ios/CmuxiOS/Sources/CmuxiOSAuth/SignIn/SignInErrorPresentation.swift	8
+ios/CmuxiOS/Sources/CmuxiOSAuth/SignIn/SignInView.swift	3
+ios/CmuxiOS/Sources/CmuxiOSPush/FeedApproveSheet.swift	1
+ios/CmuxiOS/Sources/CmuxiOSTextConfirm/TextConfirmSettingsModel.swift	1
 webviews/src/agent-session/acpmux/SavedEnvironmentPanel.tsx	1
 webviews/src/agent-session/acpmux/StartRecovery.galleryScene.tsx	3
 webviews/src/agent-session/acpmux/cloudErgonomics/states.tsx	1

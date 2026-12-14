@@ -453,7 +453,9 @@ def check(root: Path, *, list_all: bool = False, update: bool = False, seed: boo
         print(f"retry prompts: wrote {BASELINE} ({len(by_file)} files)", file=out)
         return 0
     if update:
-        rows = {p: min(c, len(by_file.get(p, []))) for p, c in baseline.items()}
+        # A row whose file is not on disk here (a sparse checkout, a partial copy) keeps its count: this tree did
+        # not read it. A sparse wt checkout once lowered every ios/ row to 0 and turned the base red.
+        rows = {p: min(c, len(by_file.get(p, []))) if (root / p).is_file() else c for p, c in baseline.items()}
         write_baseline(baseline_path, rows)
         print(f"retry prompts: lowered {BASELINE} to the tree's counts", file=out)
     problems: list[str] = []
