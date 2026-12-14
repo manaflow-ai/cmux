@@ -407,19 +407,28 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
     os.makedirs(logs, exist_ok=True)
     rng = random.Random(seed)
     arms = {a: armsmod.load_arm(a) for a in arm_ids}
-    schema_bytes = {} if fake else {a: _tool_schema_bytes(arms[a]) for a in arm_ids}
     schedule = []
     for trial in range(trials):
         for task in tasks:
             order = list(arm_ids)
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
-    if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
+    manifest_path = os.path.join(logs, "comparison.json")
+    manifest = {"run_id": run_id, "registration": reg, "prereg_verified": bool(prereg),
+                "expected": [[trial, task["id"], arm_id] for trial, task, arm_id in schedule],
+                "completed": False}
+    def write_manifest():
+        with open(manifest_path + ".tmp", "w") as f:
+            json.dump(manifest, f, indent=2)
+        os.replace(manifest_path + ".tmp", manifest_path)
+    write_manifest()
+    schema_bytes = {} if fake else {a: _tool_schema_bytes(arms[a]) for a in arm_ids}
+    if not fake and plat == "macos" and reg["prewarm"]:
         # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
         with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
             json.dump(prewarm(tasks, os.path.join(out_dir, "work")), f)
-    retries = int(os.environ.get("CUEVAL_API_RETRIES", "2"))
-    backoff = float(os.environ.get("CUEVAL_API_BACKOFF_S", "60"))
+    retries = reg["api_retries"]
+    backoff = reg["api_backoff_s"]
     for trial, task, arm_id in schedule:
         for attempt in range(retries + 1):
             row = _run_trial(run_id, out_dir, logs, reg, schema_bytes, arms[arm_id], arm_id, task, trial, seed,
@@ -435,6 +444,8 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
                   f"again in {wait:.0f}s", flush=True)
             time.sleep(wait)
         _write_row(out_dir, row)
+    manifest["completed"] = True
+    write_manifest()
     return results
 
 
