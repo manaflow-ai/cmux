@@ -313,7 +313,6 @@ public final class SettingsModels {
             "launchHarness": text("launch_harness"),
             "expiresAt": value["expires_at"] ?? .null,
         ]
-        // Particle's inference (acpmux `byo_endpoint::is_particle`): the page hides it while its release gate is closed.
         if value["particle"]?.boolValue == true { row["particle"] = .bool(true) }
         return .object(row)
     }

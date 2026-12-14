@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::byo_endpoint::OWN_ENDPOINT_KEY;
 use crate::config::{DeclaredModel, HarnessKind, HarnessProfile};
 
 fn profile(env: &[(&str, &str)], models: &[&str]) -> HarnessProfile {

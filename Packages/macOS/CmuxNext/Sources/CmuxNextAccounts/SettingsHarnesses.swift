@@ -118,7 +118,6 @@ public final class SettingsHarnesses {
                 accountUsage[id].map { (id, $0) }
             })),
             // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
-            // A Particle harness leaves while Particle's release gate is closed (``AcpmuxHarnessRow/particle``).
             "harnesses": .array(rows.filter { !$0.isCloudBridge && !$0.hiddenByReleaseGate(particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) }.map { row -> JSONValue in
                 let health = health[row.id]
                 let update = health?["update"].flatMap { plan -> JSONValue? in
