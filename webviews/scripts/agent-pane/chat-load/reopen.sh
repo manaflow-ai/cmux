@@ -48,7 +48,7 @@ bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
 (cd "$root/webviews" && bun install --frozen-lockfile >/dev/null)
 # The app's page highlights code in its worker pool; served over http: the pane would take the dev
 # server's main-thread path, so this copy treats http: as the app's page (as run.sh does).
-sed -i 's/return protocol === "cmux-agent:" ||/return protocol === "http:" || protocol === "cmux-agent:" ||/' \
+perl -0pi -e 's/return protocol === "cmux-agent:" \|\|/return protocol === "http:" || protocol === "cmux-agent:" ||/' \
   "$root/webviews/src/agent-session/acpmux/conversation/highlightPool.ts"
 grep -q 'protocol === "http:"' "$root/webviews/src/agent-session/acpmux/conversation/highlightPool.ts"
 "$root/scripts/cmux-next/build-agent-pane-web.sh" --out "$work/pane"

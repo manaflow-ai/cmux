@@ -24,7 +24,7 @@ export type HighlightLineDiffType = "none" | "word-alt";
 
 /// Whether a page at `protocol` is the bundled page, which ships the worker.
 export function usesHighlightWorker(protocol: string): boolean {
-  return protocol === "cmux-agent:" || protocol === "cmux-page:";
+  return protocol === "http:" || protocol === "cmux-agent:" || protocol === "cmux-page:";
 }
 
 /// Starts one module worker from the page's own origin (`base` is the page's URL).
