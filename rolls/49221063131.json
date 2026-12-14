@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49221063131",
+  "recorded_at": "2026-12-14T06:01:12Z",
+  "reason": "cmux-tui c28848f9bc97 changes the image's cmux-tui (pinned 8873ad2c4b30)",
+  "dry_run": false,
+  "cmux_tui": "c28848f9bc9782d026973994903f0123ed3d219e",
+  "fixes": [
+    {
+      "sha": "c28848f9bc9782d026973994903f0123ed3d219e",
+      "mergedAt": "2026-12-13T21:24:59-08:00",
+      "subject": "acpmux ingest stress: keep the shared run under the checkpoint size (#82570)"
+    },
+    {
+      "sha": "df8b42db7b5621a4b478800b64b710e1e5e3cdad",
+      "mergedAt": "2026-12-13T21:11:49-08:00",
+      "subject": "fix(acpmux tests): the seven hub carrier base reds (#82914)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T06:01:12Z",
+    "snapshot_id": "sh-27377bccfe1a4b26b2ece3f2381b36d1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49221063131): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "59b1e5670079ed64116287d0eb1a6dfdaf1e3c4b",
+    "image": "cloud-native-auto-c28848f9-49221063131-1",
+    "revision": "ci-49221063131-1",
+    "at": "2026-12-14T06:01:12Z"
+  },
+  "rolled_back": false
+}
