@@ -707,7 +707,8 @@ class LiveCodeOverlayTransportTests(IOSProductTransportTests):
 class LiveCodeOverlayWiringTests(unittest.TestCase):
     def test_sign_job_tries_parallel_ranges_then_the_unchanged_download(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
-        build, sign = jobs["build-live-code-variant"], jobs["sign-live-code-variant"]
+        # The graft runs on the pool in prepare-live-code-variant; the signer only signs.
+        build, sign = jobs["build-live-code-variant"], jobs["prepare-live-code-variant"]
         self.assertIn("upload-live-code-retry", build["outputs"]["overlay_id"])
         self.assertIn("artifact-digest", build["outputs"]["overlay_digest"])
         self.assertEqual(sign["permissions"], {"contents": "read", "actions": "read"})

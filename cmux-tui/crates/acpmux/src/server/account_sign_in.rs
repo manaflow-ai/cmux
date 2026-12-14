@@ -1030,7 +1030,7 @@ fn fallback_default_in_config(
             }
             routes::RouteKind::ClaudeToken => {
                 route.file.secret.is_some()
-                    && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp)
+                    && route.file.claude_token_expires_at.is_none_or(|exp| now_secs < exp)
             }
             routes::RouteKind::ChatgptPlan => {
                 crate::chatgpt::store::metadata(&state, &route.id).is_some_and(|r| r.signed_in())
@@ -1193,9 +1193,10 @@ fn own_sign_in(hub: &Hub, cli: &Cli, agent: Agent) -> bool {
 pub fn routed(mut answer: Value, route: Option<&str>) -> Value {
     if let Some(route) = route
         && answer.get("state").and_then(Value::as_str) == Some("signInRequired")
+        && let Some(fields) = answer.as_object_mut()
     {
-        answer["state"] = json!("ready");
-        answer["route"] = json!(route);
+        fields.insert("state".into(), json!("ready"));
+        fields.insert("route".into(), json!(route));
     }
     answer
 }

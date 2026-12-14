@@ -51,7 +51,12 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
             .map(Some)
             .ok_or_else(|| RpcError::invalid_params(format!("{k} must be a byte count"))),
     };
-    let id = || str_param(params, "id").ok_or_else(|| RpcError::invalid_params("id is required"));
+    // `bg:…` (the reference a chat prints) names the same task as `bg-…`.
+    let id = || {
+        str_param(params, "id")
+            .map(crate::bg_hook::task_id_from_ref)
+            .ok_or_else(|| RpcError::invalid_params("id is required"))
+    };
     // Who of the chat's agent calls (`caller_of`): a subagent, the lead, or a caller no one can
     // tell (a Codex thread whose lead is not proven), which never counts as the lead.
     let own_agent = conn.caller() == Some(session.id.as_str());
@@ -132,6 +137,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
         method::MUX_BG_OUTPUT => {
             let scope = output_scope(&caller, own_agent);
             let (id, from, max) = (id()?, byte("fromByte")?, byte("maxBytes")?);
+            let id = id.as_str();
             if let Some(wait) = params.get("waitMs").filter(|v| !v.is_null()) {
                 let wait_ms = wait.as_u64().filter(|ms| *ms > 0).ok_or_else(|| {
                     RpcError::invalid_params("waitMs must be a positive duration in milliseconds")
@@ -142,7 +148,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
             }
             hub.bg_output_as(&session, id, from, max, &scope)
         }
-        _ => hub.bg_stop_as(&session, id()?, &scope("force_other_owner")?).await,
+        _ => hub.bg_stop_as(&session, &id()?, &scope("force_other_owner")?).await,
     }
 }
 
@@ -234,7 +240,9 @@ fn list_filter(params: &Value) -> Result<BgListFilter, RpcError> {
         None => None,
         Some(v) => Some(
             v.as_array()
-                .and_then(|a| a.iter().map(|i| i.as_str().map(str::to_owned)).collect())
+                .and_then(|a| {
+                    a.iter().map(|i| i.as_str().map(crate::bg_hook::task_id_from_ref)).collect()
+                })
                 .ok_or_else(|| RpcError::invalid_params("ids must be a list of task ids"))?,
         ),
     };

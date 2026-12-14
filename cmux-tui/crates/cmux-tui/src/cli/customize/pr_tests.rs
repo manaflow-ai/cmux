@@ -238,7 +238,7 @@ fn the_named_bundles_base_passes_the_gate() {
 fn seeded_layer_fetch_sends_no_credential() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
-    let http = Http::with_timeout(std::time::Duration::from_secs(30)).unwrap();
+    let http = Http::with_timeout(Duration::from_secs(30)).unwrap();
     let url = "https://files.cmux.com/cmux-next-web/seeded-pr-probe/latest.json";
     assert_eq!(http.get_json(url).unwrap(), Some(serde_json::json!({})));
     let sent: Vec<_> = cmux_egress::capture::requests_to("files.cmux.com")

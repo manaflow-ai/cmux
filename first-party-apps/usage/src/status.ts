@@ -3,6 +3,7 @@
 // default; account rows (with the router's labels) only when asked for.
 
 import { isStale } from "./format.ts"
+import type { MeterSnapshot } from "./meter.ts"
 import type { Usage } from "./model.ts"
 import { sessionPace, weeklyPace, type ProviderPace } from "./pace.ts"
 
@@ -18,7 +19,18 @@ const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOStrin
 export function statusJSON(
   usage: Usage | null,
   paces: readonly ProviderPace[],
-  options: { now: number; staleMs: number; state: string; problem: { code: string; message: string } | null; provider?: string; accounts?: boolean }
+  options: {
+    now: number
+    staleMs: number
+    state: string
+    problem: { code: string; message: string } | null
+    meter: MeterSnapshot | null
+    meterState: string
+    meterProblem: { code: string; message: string } | null
+    meterUpdatedAt: number | null
+    provider?: string
+    accounts?: boolean
+  }
 ) {
   const at = usage?.fetchedAt ?? options.now
   const list = (usage?.providers ?? []).filter((p) => !options.provider || p.id === options.provider)
@@ -27,6 +39,38 @@ export function statusJSON(
     problem: options.problem,
     fetched_at: iso(usage?.fetchedAt ?? null),
     stale: usage ? isStale(usage, options.now, options.staleMs) : false,
+    meter: {
+      state: options.meterState,
+      problem: options.meterProblem,
+      updated_at: iso(options.meterUpdatedAt),
+      totals: options.meter
+        ? {
+            chats: options.meter.totals.chats,
+            working: options.meter.totals.working,
+            tokens_24h: options.meter.totals.tokens24h,
+            cost_usd_24h: r2(options.meter.totals.costUsd24h),
+            calls_24h: options.meter.totals.calls24h
+          }
+        : null,
+      providers: (options.meter?.providers ?? [])
+        .filter((p) => !options.provider || p.provider === options.provider)
+        .map((p) => ({
+          provider: p.provider,
+          chats: p.chats,
+          working: p.working,
+          tokens_24h: p.tokens24h,
+          cost_usd_24h: r2(p.costUsd24h),
+          calls_24h: p.calls24h,
+          limits: p.limits
+            ? {
+                plan: p.limits.plan,
+                chat: p.limits.chat,
+                reported_at: iso(p.limits.reportedAtMs),
+                windows: p.limits.windows.map((w) => ({ id: w.id, used_percent: r2(w.usedPercent), resets_at: iso(w.resetsAtMs) }))
+              }
+            : null
+        }))
+    },
     providers: list.map((p) => {
       const pace = paces.find((x) => x.provider === p.id) ?? null
       return {

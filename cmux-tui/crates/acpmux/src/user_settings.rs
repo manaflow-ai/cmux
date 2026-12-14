@@ -50,16 +50,93 @@ fn path_from(
     location::config_path_from(env)
 }
 
-/// The settings file as it is now.
+/// The settings file as it is now: parsed again only when its file changed ([`Parsed`]).
 pub fn read() -> Settings {
     let path = resolved_path();
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match document(&text) {
-            Some(doc) => Settings::Parsed(doc),
-            None => Settings::Unreadable(format!("{}: not valid JSONC", path.display())),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Settings::Missing,
-        Err(error) => Settings::Unreadable(format!("{}: {error}", path.display())),
+    let stamp = match std::fs::metadata(&path) {
+        Ok(meta) => Stamp::of(&meta),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Settings::Missing,
+        Err(error) => return Settings::Unreadable(format!("{}: {error}", path.display())),
+    };
+    if let Some(doc) = PARSED.lock().unwrap_or_else(|e| e.into_inner()).get(&path, stamp) {
+        return Settings::Parsed(doc);
+    }
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Settings::Missing,
+        Err(error) => return Settings::Unreadable(format!("{}: {error}", path.display())),
+    };
+    PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let Some(doc) = document(&text) else {
+        return Settings::Unreadable(format!("{}: not valid JSONC", path.display()));
+    };
+    PARSED.lock().unwrap_or_else(|e| e.into_inner()).put(path, stamp, &doc);
+    Settings::Parsed(doc)
+}
+
+/// The settings file's last parse, kept while the file is unchanged. Every reader reads it at each
+/// use (a chat's start, its launch env): the usage pass alone read and parsed it six times per chat
+/// on each pass, most of a core on a daemon with 646 chats (NIGHTLY 4619889819901, 2026-11-28).
+static PARSED: std::sync::Mutex<Parsed> = std::sync::Mutex::new(Parsed(None));
+
+/// Parses of the settings file, for tests.
+pub(crate) static PARSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The file's identity and size and times: a write in place changes its size or its times, an
+/// atomic replace its inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    ino: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Stamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            ino: (meta.dev(), meta.ino()),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+
+    /// Changed long enough ago that a second write could not share its times: a file written
+    /// within a clock tick of its last write may keep its size and times (git's "racily clean").
+    /// The later of its modification and change times: a time set back (`cp -p`, `touch -r`)
+    /// leaves the change time fresh.
+    fn settled(&self) -> bool {
+        #[cfg(unix)]
+        let changed = u64::try_from(self.changed.0).ok().map(|secs| {
+            std::time::UNIX_EPOCH
+                + std::time::Duration::new(secs, u32::try_from(self.changed.1).unwrap_or(0))
+        });
+        #[cfg(not(unix))]
+        let changed = None;
+        let latest = self.modified.max(changed);
+        latest
+            .and_then(|m| std::time::SystemTime::now().duration_since(m).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(2))
+    }
+}
+
+struct Parsed(Option<(PathBuf, Stamp, Value)>);
+
+impl Parsed {
+    fn get(&self, path: &Path, stamp: Stamp) -> Option<Value> {
+        let (at, kept, doc) = self.0.as_ref()?;
+        (at == path && *kept == stamp).then(|| doc.clone())
+    }
+
+    fn put(&mut self, path: PathBuf, stamp: Stamp, doc: &Value) {
+        self.0 = stamp.settled().then(|| (path, stamp, doc.clone()));
     }
 }
 

@@ -79,3 +79,54 @@ pub(super) async fn open(
     };
     Ok((ours, serving))
 }
+
+/// This machine's end of a held broker pipe from `from` ([`CircuitService::LaneGhBrokerResume`]):
+/// the same broker socket and budget a plain broker stream gets (`hub_carrier_broker.rs`), with
+/// the call's far end kept in the pipe host so it lives through this daemon updating to a new
+/// build. Without a pipe host, this daemon holds it, as a plain held pipe.
+///
+/// [`CircuitService::LaneGhBrokerResume`]: super::super::CircuitService::LaneGhBrokerResume
+pub(super) async fn open_broker(
+    gate: Option<Arc<dyn super::super::broker::LaneGhBrokerGate>>,
+    from: Option<String>,
+) -> Result<(DuplexStream, impl Future<Output = ()> + Send + use<>), ServiceRefusal> {
+    let (socket, from) = super::super::broker::admit_from(gate, from).await?;
+    let (ours, theirs) = tokio::io::duplex(DUPLEX_BYTES);
+    let serving = async move {
+        #[cfg(unix)]
+        {
+            if crate::hub_carrier_pipe_host::enabled() {
+                use crate::hub_carrier_pipe_host as host;
+                let host_socket = host::broker_socket_path(&crate::config::home());
+                match host::connect(&host_socket, &host::broker_header(&from, &socket)).await {
+                    Ok(conn) => {
+                        host::bridge(theirs, conn).await;
+                        tracing::debug!(
+                            "hub carrier: a held broker pipe's stream to the pipe host ended"
+                        );
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "hub carrier: no pipe host, this daemon holds the broker pipe: {e}"
+                        );
+                    }
+                }
+            }
+            let connect = || {
+                let (socket, from) = (socket.clone(), from.clone());
+                async move { Ok::<_, std::io::Error>(super::super::broker::relay(socket, from)) }
+            };
+            let ran = BROKER_PARKING.serve(theirs, &from, connect).await;
+            tracing::debug!("hub carrier: a held broker pipe's stream ended: {ran:?}");
+        }
+        #[cfg(not(unix))]
+        drop((theirs, socket, from));
+    };
+    Ok((ours, serving))
+}
+
+/// This process's held broker pipes, by token, when no pipe host holds them.
+#[cfg(unix)]
+static BROKER_PARKING: LazyLock<Arc<Parking<DuplexStream>>> =
+    LazyLock::new(|| Parking::new(RESUME_GRACE));

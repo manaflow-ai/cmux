@@ -102,6 +102,13 @@ public actor WorkspaceProjection {
     /// (`list-workspaces-known-v1`): the identity and revisions of the last
     /// whole list that carried a `tree_revision`. Nil until one did.
     public private(set) var known: KnownTree?
+    /// Where the held rows are in the Mac's changes (`workspace-list-delta-v1`): the `epoch` and
+    /// `seq` of the last list or catch-up that gave them. The next list asks only what changed past
+    /// it (``caughtUp(with:)``). Nil until a list carried one, and after a row was lost.
+    public private(set) var cursor: ListCursor?
+    /// The last whole list's fields without its rows (its groups, registry and revisions): what a
+    /// catch-up's rows are merged under.
+    private var envelope: [String: Any] = [:]
     /// Rosters written (`updateAgents`; tests: which line wrote to this projection).
     private(set) var rosterWrites = 0
     /// The tree shows the places, pins and groups the list before it had (a bind's first list, read
@@ -163,6 +170,9 @@ public actor WorkspaceProjection {
         revision = data["workspace_revision"] as? Int
         registryID = data["registry_id"] as? String
         known = KnownTree(data)
+        cursor = ListCursor(data)
+        envelope = data
+        envelope.removeValue(forKey: "workspaces")
         self.tree = parsed
         return parsed
     }
@@ -570,6 +580,13 @@ public actor WorkspaceProjection {
     /// (`WorkspaceSync.listWhole`).
     func forgetKnown() {
         known = nil
+        cursor = nil
+    }
+
+    /// Forgets the cursor alone: the Mac could not answer it (`since_stale`), so the next list is
+    /// read whole (or `unchanged`, by `known`).
+    func forgetCursor() {
+        cursor = nil
     }
 
     /// The Mac's row `key`. A row the disk cannot give back is asked of the Mac again: the held
@@ -579,6 +596,7 @@ public actor WorkspaceProjection {
             return try raw.value(key)
         } catch {
             known = nil
+            cursor = nil
             throw ProjectionError.needsSnapshot
         }
     }
@@ -868,6 +886,118 @@ fileprivate extension WorkspaceProjection {
 }
 
 extension WorkspaceProjection {
+    /// A place in the Mac's list changes (`workspace-list-delta-v1`): `since` of the next list.
+    public struct ListCursor: Sendable, Equatable {
+        public var epoch: String
+        public var seq: Int
+
+        public init(epoch: String, seq: Int) {
+            self.epoch = epoch
+            self.seq = seq
+        }
+
+        /// From a reply's `data`; nil when it gives none.
+        init?(_ data: [String: Any]) {
+            guard let epoch = data["epoch"] as? String, !epoch.isEmpty, let seq = data["seq"] as? Int else { return nil }
+            self.epoch = epoch
+            self.seq = seq
+        }
+
+        /// The `since` object of a `list-workspaces` request.
+        public var params: [String: Any] { ["epoch": epoch, "seq": seq] }
+    }
+
+    /// What a catch-up (`list-workspaces {since, limit}`) came to against the rows held.
+    public enum CaughtUp: Sendable {
+        /// Not a catch-up this projection can merge (`since_stale`, an error, a reply with no order,
+        /// rows that do not add up to the Mac's): the list is read whole.
+        case stale
+        /// Nothing changed past the cursor: the rows held are the Mac's.
+        case unchanged
+        /// The Mac's whole list now, as a `list-workspaces` reply: the rows held with the changed
+        /// ones replaced, the removed ones gone, in the Mac's order. `changed` rows came in the reply.
+        case whole(Data, changed: Int)
+        /// As `whole`, of the rows held: the Mac's order names a row this phone does not hold yet
+        /// (the Mac reads the order after the tree the changes were cut from, so a workspace made
+        /// between the two is in the order and not in the rows). The rows held are in the Mac's
+        /// order with no place kept for the missing one; its row comes with the next catch-up,
+        /// which the caller asks at once.
+        case behind(Data, changed: Int)
+    }
+
+    /// Merges `reply`, the Mac's answer to `since` from this projection's cursor (or an older one of
+    /// the same epoch), into the rows held, without changing them: `whole` goes through
+    /// ``reset(snapshot:macID:previous:agents:activity:arrangement:)`` like a list read as pages.
+    ///
+    /// The whole list is never read for it: on 2026-12-11 a phone read 1,500 workspaces (2.7 MB)
+    /// 34 times in 44 minutes on a channel that never dropped, once for each notification or
+    /// arrangement change, because a list was answered `unchanged` or whole and nothing between.
+    ///
+    /// With the reply's `order` (every id of the Mac's list), the result is those ids and no other:
+    /// a row the phone holds that the order does not name is dropped (a workspace whose close it
+    /// never heard), and an id with no row is a row the phone does not hold yet: `behind`, the rows
+    /// held in the Mac's order (before, `stale`: under a burst of new workspaces one catch-up in
+    /// fifty read the whole list again, 2026-12-12). Without it (the Mac says the order only when it is not the one the cursor's pages
+    /// had), the rows keep their order, and a reply that adds or removes one is `stale`.
+    ///
+    /// `always`: the rows go to another projection (a new channel's), so a catch-up that changed
+    /// nothing is `whole` too.
+    ///
+    /// `asked` is the cursor the request named. Rows held at an older place than it would miss the
+    /// changes between the two (the cursor of another sync's rows): `stale`.
+    public func caughtUp(with reply: Data, from asked: ListCursor, always: Bool = false) -> CaughtUp {
+        guard tree != nil, let held = cursor, asked.epoch == held.epoch, asked.seq <= held.seq,
+              let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
+              object["ok"] as? Bool != false else { return .stale }
+        let delta: [String: Any] = object["data"] as? [String: Any] ?? object
+        guard delta["delta"] as? Bool == true, let next = ListCursor(delta), next.epoch == held.epoch else { return .stale }
+        if let registry = delta["registry_id"] as? String, let registryID, registry != registryID { return .stale }
+        let changed: [[String: Any]] = delta["changed"] as? [[String: Any]] ?? []
+        let removed: [Int] = delta["removed"] as? [Int] ?? []
+        let groups: Any? = delta["groups"].flatMap { $0 is NSNull ? nil : $0 }
+        // The Mac's order now. It leaves it out when the order is the one the cursor's pages had
+        // (a cursor a snapshot gave): the rows held are then in it, and none came or went.
+        let order: [Int]? = delta["order"] as? [Int]
+        let handles: [Int] = rows.map { $0.handle ?? -1 }
+        if order == nil {
+            let heldIDs = Set(handles)
+            guard removed.isEmpty, changed.allSatisfy({ ($0["id"] as? Int).map(heldIDs.contains) == true }) else { return .stale }
+        }
+        if !always, changed.isEmpty, removed.isEmpty, groups == nil, order == nil || order == handles {
+            cursor = next
+            if let current = KnownTree(delta) { known = current }
+            for key in ["workspace_revision", "pane_revision", "terminal_revision", "generation", "tree_revision"] {
+                if let value = delta[key], !(value is NSNull) { envelope[key] = value }
+            }
+            return .unchanged
+        }
+        var values: [[String: Any]] = []
+        values.reserveCapacity(rows.count)
+        for row in rows {
+            // A row the disk cannot give back: the list is read whole (`rowValue`).
+            guard let value = try? rowValue(row.key) else { return .stale }
+            values.append(value)
+        }
+        var fields = envelope
+        fields["workspaces"] = values
+        var behind = false
+        WorkspaceSync.mergeDelta(delta, into: &fields, snapshotRevision: nil)
+        if let order {
+            // In the Mac's order, and only the rows it names: `mergeDelta` puts the rest after them.
+            let merged: [[String: Any]] = fields["workspaces"] as? [[String: Any]] ?? []
+            let mergedIDs: Set<Int> = Set(merged.compactMap { $0["id"] as? Int })
+            // The ids of the order this phone holds a row for, in the Mac's order.
+            let named: [Int] = order.filter(mergedIDs.contains)
+            let listed = Array(merged.prefix(named.count))
+            guard listed.count == named.count, zip(listed, named).allSatisfy({ $0["id"] as? Int == $1 }) else { return .stale }
+            fields["workspaces"] = listed
+            behind = named.count < order.count
+        }
+        let whole: [String: Any] = ["ok": true, "data": fields]
+        guard let bytes = try? JSONSerialization.data(withJSONObject: whole) else { return .stale }
+        return behind ? .behind(bytes, changed: changed.count + removed.count) : .whole(bytes, changed: changed.count + removed.count)
+    }
+
     /// The fields of a whole `list-workspaces` reply that a client sends back
     /// as `known` (`list-workspaces-known-v1`, cmux-tui
     /// `server/list_workspaces_page.rs`). The daemon compares them; the phone

@@ -158,7 +158,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 struct Start {
-    key: String,
     took: Duration,
     answer: Value,
     folder: PathBuf,
@@ -223,7 +222,7 @@ fn start_chat(
     );
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let folder = PathBuf::from(answer["folder"].as_str().unwrap());
-    Start { key, took, answer, folder, stderr }
+    Start { took, answer, folder, stderr }
 }
 
 fn stop(state: &Path, folder: &Path) {
