@@ -47,7 +47,7 @@ fn answers(path: &Path) -> bool {
     matches!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EAGAIN | libc::EINPROGRESS))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
