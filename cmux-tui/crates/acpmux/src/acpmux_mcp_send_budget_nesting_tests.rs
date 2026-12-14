@@ -16,3 +16,49 @@ fn inner_waits_are_shorter_than_the_call() {
     assert!(RESOLVE_WAIT < CALL_BUDGET && RELAY_WAIT < CALL_BUDGET);
     assert!(CALL_BUDGET < Duration::from_secs(60));
 }
+
+#[tokio::test(start_paused = true)]
+async fn expired_status_budget_preserves_queue_receipt_without_lookup() {
+    let start = tokio::time::Instant::now();
+    let deadline = start + STATUS_WAIT;
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    tokio::time::advance(STATUS_WAIT).await;
+
+    let called = std::cell::Cell::new(false);
+    let status = status_before(queued.clone(), deadline, true, |_| {
+        called.set(true);
+        std::future::ready(Ok(Value::Null))
+    })
+    .await;
+    assert!(!called.get());
+    assert_eq!(status, queued);
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_wait_uses_remaining_budget_after_queueing() {
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_secs(5);
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    tokio::time::advance(Duration::from_secs(3)).await;
+
+    let status = status_before(queued.clone(), deadline, true, |ask| async move {
+        assert_eq!(ask, json!({"deliveryId": "d1", "waitMs": 2000}));
+        std::future::pending::<Result<Value>>().await
+    })
+    .await;
+    assert_eq!(status, queued);
+    assert_eq!(tokio::time::Instant::now(), deadline);
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_peek_does_not_wait_for_delivery_and_can_refresh_receipt() {
+    let deadline = tokio::time::Instant::now() + STATUS_WAIT;
+    let queued = json!({"deliveryId": "d1", "status": "queued"});
+    let delivered = json!({"deliveryId": "d1", "status": "delivered"});
+    let status = status_before(queued, deadline, false, |ask| {
+        assert_eq!(ask, json!({"deliveryId": "d1", "waitMs": 0}));
+        std::future::ready(Ok(delivered.clone()))
+    })
+    .await;
+    assert_eq!(status, delivered);
+}

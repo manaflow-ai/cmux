@@ -506,8 +506,8 @@ async fn send_one(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> Va
             };
         }
     };
-    let left = call_end.saturating_duration_since(tokio::time::Instant::now());
-    let row = settle(&daemon, &target, &prompt, queued, STATUS_WAIT.min(left)).await;
+    let deadline = (tokio::time::Instant::now() + STATUS_WAIT).min(call_end);
+    let row = settle(&daemon, &target, &prompt, queued, deadline, true).await;
     let field = |k: &str| row.get(k).cloned().unwrap_or(Value::Null);
     let text_of = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
     let delivery = text_of("deliveryId");
@@ -579,7 +579,7 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
     }
     let chains = same_session(&aliases(daemon, &targets).await);
     let now = tokio::time::Instant::now();
-    let deadline = now.checked_add(STATUS_WAIT).unwrap_or(now);
+    let deadline = now.checked_add(STATUS_WAIT).unwrap_or(now).min(call_end);
     let targets: Arc<[Target]> = targets.into();
     let sub = sub.cloned().map(Arc::new);
     // Materialize owned, Send futures before buffering: a lazy iterator borrowing the
@@ -596,7 +596,8 @@ async fn send_batch(daemon: &Arc<Client>, args: &Value, sub: Option<&Value>) -> 
                 in_order(&targets, chain, deadline, move |target, wait, after| async move {
                     match queue(daemon, target, sub, after.as_deref(), call_end).await {
                         Ok((daemon, prompt, queued)) => {
-                            settle(&daemon, target, &prompt, queued, wait).await
+                            settle(&daemon, target, &prompt, queued, deadline, !wait.is_zero())
+                                .await
                         }
                         Err(e) => match relay(target, &e, sub, call_end).await {
                             Some(row) => row,
@@ -953,24 +954,53 @@ async fn queue(
     Ok((daemon, prompt, queued))
 }
 
-/// Wait up to `wait` for a queued message's delivery to settle; its row.
+/// Read optional delivery progress within the shared absolute deadline. The queue receipt
+/// is already valid: a slow or unavailable status lookup cannot erase it.
+async fn status_before<F, Fut>(
+    queued: Value,
+    deadline: tokio::time::Instant,
+    wait_for_delivery: bool,
+    read: F,
+) -> Value
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let now = tokio::time::Instant::now();
+    if now >= deadline {
+        return queued;
+    }
+    let wait = if wait_for_delivery { deadline - now } else { Duration::ZERO };
+    let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    let delivery = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default();
+    let ask = json!({"deliveryId": delivery, "waitMs": wait_ms});
+    tokio::time::timeout_at(deadline, read(ask))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(queued)
+}
+
+/// Read a queued message's delivery progress within the shared deadline; its row.
 async fn settle(
     daemon: &Arc<Client>,
     target: &Target,
     prompt: &PromptId,
     queued: Value,
-    wait: Duration,
+    deadline: tokio::time::Instant,
+    wait_for_delivery: bool,
 ) -> Value {
     let delivery = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-    let ask = json!({"deliveryId": delivery, "waitMs": wait_ms});
     // The mesh relay's note of a class it carried in the text or a supersede key it dropped
     // (`server/mesh_send.rs`).
     let notes: Vec<(&str, Value)> = ["classInline", "supersedeDropped", "note"]
         .into_iter()
         .filter_map(|key| queued.get(key).map(|v| (key, v.clone())))
         .collect();
-    let status = daemon.request(method::MUX_SEND_STATUS, ask).await.unwrap_or(queued);
+    let status = status_before(queued, deadline, wait_for_delivery, |ask| {
+        daemon.request(method::MUX_SEND_STATUS, ask)
+    })
+    .await;
     let state = status.get("status").and_then(Value::as_str).unwrap_or("queued").to_owned();
     let accepted = status.get("accepted").cloned().unwrap_or(Value::Null);
     let session_id = accepted.get("sessionId").cloned().unwrap_or_else(|| json!(target.key));
