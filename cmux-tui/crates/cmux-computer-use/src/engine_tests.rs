@@ -341,7 +341,7 @@ fn a_delivered_action_with_no_visible_change_says_so() {
     // Review of 02ca109 (7): no_effect needs a read-back that read the
     // target unchanged.
     *d.reads_back.lock().unwrap() = Some(false);
-    let (e, _) = settling_engine(d);
+    let (e, _) = settling_engine(d.clone());
     // The elements' baseline (a look at the tree), then the pixels'.
     assert!(!e.call(&ctx(None), "get_ui_tree", &json!({"window_id": "1"})).is_error);
     assert!(!e.call(&ctx(None), "screenshot", &json!({"window_id": "1"})).is_error);
@@ -351,6 +351,7 @@ fn a_delivered_action_with_no_visible_change_says_so() {
     assert_eq!(out.body["state"]["unchanged"], true);
     assert_eq!(out.body["outcome"], "no_effect", "{}", out.body);
     assert_eq!(out.body["evidence"], "no_visible_change", "{}", out.body);
+    assert_eq!(*d.responsive_reads.lock().unwrap(), 1);
     assert!(out.body.get("shows").is_none(), "{}", out.body);
     let note = out.body["note"].as_str().unwrap();
     // The app signalled nothing and its window held at the first look: the
@@ -410,10 +411,12 @@ fn a_signal_or_a_copy_outside_the_pixels_is_not_no_effect() {
         }
         *d.signals.lock().unwrap() = Some(signals);
         *d.copies_on_input.lock().unwrap() = copy;
-        let (e, _) = settling_engine(d);
+        let (e, _) = settling_engine(d.clone());
         assert!(!e.call(&ctx(None), "screenshot", &json!({"window_id": "1"})).is_error);
         let out = e.call(&ctx(None), "press_key", &json!({"window_id": "1", "keys": "cmd+c"}));
         assert_eq!(out.body["outcome"], "uncertain", "{}", out.body);
+        // The verdict already has positive evidence of a change.
+        assert_eq!(*d.responsive_reads.lock().unwrap(), 0);
         let reason = out.body["outcome_reason"].as_str().unwrap();
         if copy {
             assert!(reason.contains("pasteboard"), "{reason}");
@@ -429,7 +432,7 @@ fn a_signal_or_a_copy_outside_the_pixels_is_not_no_effect() {
 fn a_read_back_is_confirmed() {
     let d = Arc::new(FakeDesktop::standard());
     *d.signals.lock().unwrap() = Some(crate::desktop::Signals::default());
-    let (e, _) = settling_engine(d);
+    let (e, _) = settling_engine(d.clone());
     let out = e.call(
         &ctx(None),
         "set_value",
@@ -437,6 +440,7 @@ fn a_read_back_is_confirmed() {
     );
     assert!(!out.is_error, "{}", out.body);
     assert_eq!(out.body["outcome"], "confirmed", "{}", out.body);
+    assert_eq!(*d.responsive_reads.lock().unwrap(), 0);
 }
 
 /// Typed keys land after they are posted: the route's read-back, done
@@ -757,7 +761,7 @@ fn a_stalled_app_is_never_no_effect() {
     *d.shows.lock().unwrap() = Some("text".into());
     *d.signals.lock().unwrap() = Some(crate::desktop::Signals::default());
     *d.responsive.lock().unwrap() = Some(false);
-    let (e, _) = settling_engine(d);
+    let (e, _) = settling_engine(d.clone());
     assert!(!e.call(&ctx(None), "get_ui_tree", &json!({"window_id": "1"})).is_error);
     assert!(!e.call(&ctx(None), "screenshot", &json!({"window_id": "1"})).is_error);
     let out = e.call(&ctx(None), "click", &json!({"window_id": "1", "x": 10, "y": 100}));
@@ -767,6 +771,7 @@ fn a_stalled_app_is_never_no_effect() {
         "{}",
         out.body
     );
+    assert_eq!(*d.responsive_reads.lock().unwrap(), 1);
 }
 
 /// Review of b4236e6 (12): a retried call id returns the result without the

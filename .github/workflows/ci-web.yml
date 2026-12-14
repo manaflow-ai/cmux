@@ -93,6 +93,11 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 11: the shard pick and the picked shards' file list (webviews_pr_shards.py, each bounded at 150 s) run here too.
     timeout-minutes: 11
+    # react_apps_fleet.py asks pr_router for the head-tier route (cmux-infra#8206), which makes it a gh_http reader:
+    # gh_http gives up loudly a minute before the job's timeout instead of being cancelled mid-wait
+    # (tests/test_ci_gh_http.py WorkflowsBoundTheirReaders).
+    env:
+      GH_HTTP_DEADLINE_S: "600"
     # actions: read: a pull request's handoff below reads the base's webview test history (an artifact of its newest push).
     permissions:
       contents: read
