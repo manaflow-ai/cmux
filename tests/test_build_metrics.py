@@ -285,6 +285,29 @@ class BuildMetricsTests(unittest.TestCase):
         self.assertEqual(sidecar["run_id"], "123")
         self.assertEqual(sidecar["run_attempt"], "2")
 
+    def test_next_compile_receipts_use_only_current_attempt(self):
+        for name in ("check-release-compile.sh", "check-cmux-scheme-compile.sh"):
+            with self.subTest(script=name):
+                script = (ROOT / "scripts/cmux-next" / name).read_text()
+                self.assertIn(
+                    'metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS" --build-log "$log")',
+                    script,
+                )
+        with tempfile.TemporaryDirectory() as directory:
+            derived = Path(directory)
+            (derived / "old-build.log").write_text("note: 1000 hits / 1000 cacheable tasks\\n")
+            (derived / "cmux-next-build.log").write_text("note: 800 hits / 800 cacheable tasks\\n")
+            current = derived / "xcodebuild-attempt-2.log"
+            current.write_text("note: 2 hits / 5 cacheable tasks\\n")
+            receipt = build_metrics.build_receipt(derived, 4.0, compile_outcome="success", build_log=current)
+            self.assertEqual(receipt["derived_data_log_count"], 1)
+            self.assertEqual(receipt["compiler_cache"]["hits"], 2)
+            self.assertEqual(receipt["compiler_cache"]["misses"], 3)
+            self.assertEqual(receipt["compiler_cache"]["cacheable_tasks"], 5)
+            current.unlink()
+            with self.assertRaises(FileNotFoundError):
+                build_metrics.build_receipt(derived, 4.0, compile_outcome="success", build_log=current)
+
 
 if __name__ == "__main__":
     unittest.main()
