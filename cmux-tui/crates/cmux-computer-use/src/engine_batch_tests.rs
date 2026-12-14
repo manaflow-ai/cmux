@@ -27,8 +27,15 @@ fn rig_with(
     d: Arc<FakeDesktop>,
     on_sleep: impl Fn(Duration, &Stops) + Send + Sync + 'static,
 ) -> (Engine, Arc<Mutex<Vec<Duration>>>) {
+    rig_with_clock(d, Arc::new(AtomicU64::new(0)), on_sleep)
+}
+
+fn rig_with_clock(
+    d: Arc<FakeDesktop>,
+    now: Arc<AtomicU64>,
+    on_sleep: impl Fn(Duration, &Stops) + Send + Sync + 'static,
+) -> (Engine, Arc<Mutex<Vec<Duration>>>) {
     let mut parts = EngineParts::new(d);
-    let now = Arc::new(AtomicU64::new(0));
     let slept = Arc::new(Mutex::new(Vec::new()));
     let (a, b, rec, stops) = (now.clone(), now, slept.clone(), parts.stops.clone());
     parts.sleep = Arc::new(move |t| {
@@ -366,6 +373,116 @@ fn a_watched_wait_for_rechecks_less_often() {
     assert_eq!(step(&out, 0)["reads"], 2, "{}", out.body);
     // The one sleep before the batch's own state: a recheck of 500 ms.
     assert_eq!(slept.lock().unwrap()[0], Duration::from_millis(500));
+}
+
+/// A blocking watch driven by the same clock as the engine. The event
+/// schedule is independent of reads; advancing time can also change the UI.
+struct ScheduledWatch {
+    now: Arc<AtomicU64>,
+    events: Vec<u64>,
+    on_advance: Box<dyn Fn(u64) + Send>,
+}
+
+impl Watch for ScheduledWatch {
+    fn signals(&self) -> Signals {
+        let now = self.now.load(Ordering::SeqCst);
+        let count = self.events.partition_point(|at| *at <= now);
+        let last = self.events.get(count.saturating_sub(1)).copied().filter(|at| *at <= now);
+        Signals {
+            in_window: count as u32,
+            last_ms: last,
+            since_last_ms: last.map(|at| now.saturating_sub(at)),
+            ..Signals::default()
+        }
+    }
+
+    fn listening(&self) -> bool {
+        true
+    }
+
+    fn wait_for_signal(&self, seen: u32, limit: Duration) -> bool {
+        let now = self.now.load(Ordering::SeqCst);
+        let end = now.saturating_add(limit.as_millis() as u64);
+        let next = self.events.get(seen as usize).copied().filter(|at| *at <= end);
+        let at = next.map_or(end, |at| at.max(now));
+        self.now.store(at, Ordering::SeqCst);
+        (self.on_advance)(at);
+        next.is_some()
+    }
+}
+
+/// A predicate is checked at the first useful wake, including when the
+/// app continues producing unrelated accessibility notifications.
+#[test]
+fn wait_for_reads_on_signal_without_waiting_for_quiet() {
+    for (ready_at, events, expected_ms, expected_reads) in [
+        (0, vec![], 0, 1),
+        (40, vec![40, 50, 60, 80, 100, 120, 140, 160, 180, 200], 40, 2),
+        (320, vec![20, 320], 320, 3),
+        (320, vec![], 500, 2),
+    ] {
+        let d = desktop_with(doc(ready_at == 0, "", "Save"));
+        let now = Arc::new(AtomicU64::new(0));
+        let (e, _) = rig_with_clock(d.clone(), now.clone(), |_, _| {});
+        let target = Arc::downgrade(&d);
+        *d.watch_override.lock().unwrap() = Some(Box::new(ScheduledWatch {
+            now,
+            events,
+            on_advance: Box::new(move |at| {
+                if at >= ready_at
+                    && let Some(d) = target.upgrade()
+                {
+                    *d.tree.lock().unwrap() = Some(doc(true, "", "Save"));
+                }
+            }),
+        }));
+        let out = batch(
+            &e,
+            json!([{"action": "wait_for", "target": {"role": "sheet"}, "timeout_ms": 1000}]),
+        );
+        let s = step(&out, 0);
+        assert_eq!(s["status"], "done", "{}", out.body);
+        assert_eq!(s["waited_ms"], expected_ms, "{}", out.body);
+        assert_eq!(s["reads"], expected_reads, "{}", out.body);
+    }
+}
+
+/// Even a burst at the end of a settling slice cannot extend its budget.
+#[test]
+fn adaptive_signal_burst_stays_inside_the_wait_slice() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let now = Arc::new(AtomicU64::new(0));
+    let (e, _) = rig_with_clock(d, now.clone(), |_, _| {});
+    let watch = ScheduledWatch {
+        now: now.clone(),
+        events: vec![110, 115, 119],
+        on_advance: Box::new(|_| {}),
+    };
+    assert!(e.wait_change(Some(&watch), 0, Duration::from_millis(120)));
+    assert_eq!(now.load(Ordering::SeqCst), 120);
+}
+
+/// A signal delivered while the action ran is already useful when the
+/// action returns. Once quiet, the engine need only capture the changed state.
+#[test]
+fn adaptive_settle_uses_an_already_quiet_action_signal() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let now = Arc::new(AtomicU64::new(100));
+    let (e, _) = rig_with_clock(d.clone(), now.clone(), |_, _| {});
+    assert!(!e.call(&ctx(), "screenshot", &json!({"window_id": "1"})).is_error);
+    *d.repaint_from.lock().unwrap() = Some((2, 77));
+    let watch = ScheduledWatch {
+        now,
+        events: vec![20],
+        on_advance: Box::new(|_| {}),
+    };
+    let app = e.app_of(&e.window("1").unwrap());
+    let mut out = ToolOutput::ok(json!({"evidence": "delivered"}));
+    let settled =
+        e.attach_state(&ctx(), "1", &app, &mut out, SettleMode::Adaptive, false, Some(&watch));
+    assert_eq!(settled, Some(0), "{}", out.body);
+    assert_eq!(out.body["state"]["captures"], 1, "{}", out.body);
+    assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
 }
 
 #[test]

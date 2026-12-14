@@ -150,6 +150,9 @@ pub struct FakeDesktop {
     pub shows: Mutex<Option<String>>,
     /// Set: a watch listens and reports these signals ([`Desktop::watch`]).
     pub signals: std::sync::Arc<Mutex<Option<Signals>>>,
+    /// A deterministic blocking watch for engine tests; consumed by the next watch.
+    #[cfg(test)]
+    pub(crate) watch_override: Mutex<Option<Box<dyn Watch>>>,
     /// The pasteboard's change count ([`Desktop::world`]).
     pub pasteboard: Mutex<i64>,
     /// The next input writes to the pasteboard.
@@ -270,6 +273,8 @@ impl FakeDesktop {
             locked: Mutex::new(false),
             shows: Mutex::new(None),
             signals: std::sync::Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            watch_override: Mutex::new(None),
             pasteboard: Mutex::new(0),
             copies_on_input: Mutex::new(false),
             reads_back: Mutex::new(None),
@@ -556,6 +561,10 @@ impl Desktop for FakeDesktop {
             .ok_or_else(|| DesktopError::TargetNotFound(format!("window {window_id}")))
     }
     fn watch(&self, _window_id: &str) -> Option<Box<dyn Watch>> {
+        #[cfg(test)]
+        if let Some(watch) = lock(&self.watch_override).take() {
+            return Some(watch);
+        }
         Some(Box::new(FakeWatch(self.signals.clone())))
     }
     fn read_back(&self, expect: &Expect) -> Option<bool> {
