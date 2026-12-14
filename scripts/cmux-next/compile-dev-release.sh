@@ -95,7 +95,10 @@ if [[ "$dev_product" == 1 ]]; then
   rm -rf -- "$product_state"
   mkdir -p "$product_state"
   trap '"$here/dev-product-components.sh" stop "$product_state"' EXIT
-  env ${cef_r2_env[@]+"${cef_r2_env[@]}"} "$here/dev-product-components.sh" start "$product_state"
+  (
+    if (( ${#cef_r2_env[@]} )); then export "${cef_r2_env[@]}"; fi
+    exec "$here/dev-product-components.sh" start "$product_state"
+  )
   # The compile's embed phases read the fetched engine and remote browser host from this cache, and
   # fail rather than ship the DEV app without them (embed-cef.sh, embed-remote-browser-host.sh).
   # check-cmux-scheme-compile.sh embeds the engine only when it sees CMUX_NEXT_DEV_PRODUCT=1.

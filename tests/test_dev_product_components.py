@@ -83,6 +83,38 @@ class DevProductComponentsTest(unittest.TestCase):
         self.assertIn("dev-product-components.sh\" bundle", text)
         self.assertIn("dev-product-components.sh\" verify", text)
 
+    def test_only_engine_downloads_inherit_r2_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / "scripts/cmux-next"
+            scripts.mkdir(parents=True)
+            (root / "ghostty-next/src/shell-integration").mkdir(parents=True)
+            (root / "cmux-tui").mkdir()
+            (root / "cmux-tui/rust-toolchain.toml").touch()
+            (root / "scripts/lib").mkdir()
+            # Stop before installing a toolchain. Check both the shell and a child.
+            (root / "scripts/lib/rust-targets.sh").write_text(
+                '[[ -z "${CMUX_CEF_R2_SECRET_ACCESS_KEY:-}" ]] || exit 42\n'
+                'echo helpers >> steps\nexit 0\n'
+            )
+            cache = scripts / "cef-cache-root.sh"
+            cache.write_text('#!/bin/bash\n[[ -z "$CMUX_CEF_R2_SECRET_ACCESS_KEY" ]] && echo cache >> steps\n')
+            cache.chmod(0o755)
+            for name in ("ensure-cef.sh", "ensure-remote-browser-host.sh"):
+                stub = scripts / name
+                stub.write_text('#!/bin/bash\n[[ "$CMUX_CEF_R2_SECRET_ACCESS_KEY" == dummy && -z "$GH_TOKEN" ]] '
+                                '&& echo "${0##*/}" >> steps\n')
+                stub.chmod(0o755)
+            script = scripts / SCRIPT.name
+            script.write_bytes(SCRIPT.read_bytes())
+            env = dict(os.environ, CMUX_CEF_R2_SECRET_ACCESS_KEY="dummy", GH_TOKEN="dummy",
+                       CMUX_DEV_PRODUCT_RETRY_UNIT="0")
+            result = subprocess.run(["bash", str(script), "start", str(root / "state")],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / "steps").read_text().splitlines(),
+                             ["cache", "ensure-cef.sh", "ensure-remote-browser-host.sh", "helpers"])
+
     def test_required_parts_name_what_nightly_ships(self):
         parts = required_parts()
         for part in ("Contents/Frameworks/Chromium Embedded Framework.framework",

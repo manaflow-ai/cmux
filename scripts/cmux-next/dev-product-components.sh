@@ -73,8 +73,16 @@ retry() {
   return 1
 }
 
+fetch_component() (
+  unset GH_TOKEN GITHUB_TOKEN
+  export CMUX_CEF_R2_ACCOUNT_ID CMUX_CEF_R2_ACCESS_KEY_ID CMUX_CEF_R2_SECRET_ACCESS_KEY
+  "$@"
+)
+
 cmd_start() {
   local state="${1:?usage: start STATE_DIR}"
+  # Only the engine downloads need these. Keep them out of git and helper builds.
+  export -n CMUX_CEF_R2_ACCOUNT_ID CMUX_CEF_R2_ACCESS_KEY_ID CMUX_CEF_R2_SECRET_ACCESS_KEY
   mkdir -p "$state"
   cd "$root"
   # Ghostty's shell integration (bundle-ghostty-resources.sh reads ghostty-next/src/shell-integration;
@@ -101,14 +109,15 @@ cmd_start() {
     done
   fi
   export CMUX_CEF_CACHE_DIR="$cache"
-  retry env -u GH_TOKEN -u GITHUB_TOKEN "$here/ensure-cef.sh" >/dev/null || {
+  retry fetch_component "$here/ensure-cef.sh" >/dev/null || {
     echo "error: the pinned Chromium engine is not readable here (no fleet artifact store, no R2 read credentials); the DEV app does not ship without its browser" >&2
     return 1
   }
-  retry env -u GH_TOKEN -u GITHUB_TOKEN "$here/ensure-remote-browser-host.sh" >/dev/null || {
+  retry fetch_component "$here/ensure-remote-browser-host.sh" >/dev/null || {
     echo "error: the pinned remote browser host is not readable here" >&2
     return 1
   }
+  unset CMUX_CEF_R2_ACCOUNT_ID CMUX_CEF_R2_ACCESS_KEY_ID CMUX_CEF_R2_SECRET_ACCESS_KEY
   # The helpers the NIGHTLY builds beside its Release compile (chief-build.sh, app-build-mobile-host.sh):
   # each script runs Cargo only on a build host, and keeps an input-keyed cache, so an app-only commit
   # reuses the last build. One toolchain install first, so no two builds install into it at once.
