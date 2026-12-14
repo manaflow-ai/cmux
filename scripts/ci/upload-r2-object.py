@@ -37,7 +37,39 @@ def _upload_idle_seconds() -> float:
     return float(os.environ.get("CMUX_R2_UPLOAD_IDLE_SECONDS", "30"))
 
 
-def _stream_body(request: urllib.request.Request, body: bytes) -> urllib.request.Request:
+class _DmgPutTiming:
+    """Measure client phases of a conditional DMG upload, including failed attempts."""
+
+    def __init__(self):
+        self.phases = [("preflight", time.monotonic())]
+        self.sent = 0
+        self.slowest = 0.0
+
+    def sending(self, chunks):
+        # http.client pulls each chunk after the preceding sendall returns.
+        # This measures local socket handoff. Buffered bytes may still be in
+        # flight when the client starts waiting for the response.
+        previous = time.monotonic()
+        self.phases.append(("send", previous))
+        for chunk in chunks:
+            yield chunk
+            now = time.monotonic()
+            self.sent += len(chunk)
+            self.slowest = max(self.slowest, now - previous)
+            previous = now
+        self.phases.append(("response", previous))
+
+    def report(self, key: str, attempt: int, size: int) -> None:
+        ends = [start for _, start in self.phases[1:]] + [time.monotonic()]
+        elapsed = " ".join(f"{name}={end - start:.3f}s" for (name, start), end in zip(self.phases, ends))
+        # A broken log pipe must never cause a second PUT or mask the upload error.
+        with contextlib.suppress(OSError, ValueError):
+            print(f"R2 DMG {key} attempt={attempt} {elapsed} sent={self.sent}/{size} "
+                  f"slowest_completed_chunk={self.slowest:.3f}s", file=sys.stderr, flush=True)
+
+
+def _stream_body(request: urllib.request.Request, body: bytes,
+                 timing: _DmgPutTiming | None = None) -> urllib.request.Request:
     """Send a PUT body in 1 MiB pieces, so the socket timeout bounds each idle
     gap, not the whole transfer. Since Python 3.5 a socket timeout bounds one
     whole sendall(), and http.client sends a bytes body in one sendall: with
@@ -45,7 +77,8 @@ def _stream_body(request: urllib.request.Request, body: bytes) -> urllib.request
     attempt with "The write operation timed out" (run 41814490749), while small
     appcasts passed. The signature covers the body's SHA-256, not its framing."""
     view = memoryview(body)
-    request.data = (view[offset:offset + _UPLOAD_CHUNK] for offset in range(0, len(view), _UPLOAD_CHUNK))
+    chunks = (view[offset:offset + _UPLOAD_CHUNK] for offset in range(0, len(view), _UPLOAD_CHUNK))
+    request.data = timing.sending(chunks) if timing else chunks
     # Set after data: assigning data drops a Content-Length header. Without it
     # urllib would send an iterable body chunked, which R2's PUT refuses.
     request.add_unredirected_header("Content-Length", str(len(body)))
@@ -386,6 +419,8 @@ def main() -> int:
             sys.stderr.write(f"R2 upload failed: {error}\n")
             return 1
 
+    name = os.path.basename(args.key)
+    trace = args.write_once and name.startswith("cmux-nightly-next-macos-") and name.endswith(".dmg")
     # A transfer that stalls or drops (a write timeout, a reset, a 5xx) is
     # retried: one stalled PUT failed the whole cmux-tui tree publication
     # (run 40629788539, "The write operation timed out"). Each attempt signs
@@ -397,7 +432,12 @@ def main() -> int:
         if attempt > 1 and not os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE"):
             amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         try:
-            return _upload_once(args, body, amz_date, body_digest)
+            timing = _DmgPutTiming() if trace else None
+            try:
+                return _upload_once(args, body, amz_date, body_digest, timing)
+            finally:
+                if timing:
+                    timing.report(args.key, attempt, len(body))
         except (urllib.error.HTTPError, OSError, http.client.HTTPException, DownloadDeadline) as error:
             if attempt == attempts or not _transient(error):
                 return _report_upload_error(args, error, amz_date, body_digest)
@@ -548,7 +588,8 @@ def _transient(error: BaseException) -> bool:
     return isinstance(error, (OSError, http.client.HTTPException, DownloadDeadline))
 
 
-def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_digest: str) -> int:
+def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_digest: str,
+                 timing: _DmgPutTiming | None = None) -> int:
     if args.write_once and _read_existing_object(
         args,
         amz_date=amz_date,
@@ -557,6 +598,8 @@ def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_dige
         print(f"Already present with matching digest: s3://{args.bucket}/{args.key}")
         return 0
 
+    if timing:
+        timing.phases.append(("setup", time.monotonic()))
     request = _stream_body(
         _build_signed_request(
             args,
@@ -566,6 +609,7 @@ def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_dige
             body_digest=body_digest,
         ),
         body,
+        timing,
     )
     with _open_signed_request(request, timeout=_upload_idle_seconds()) as response:
         response.read()

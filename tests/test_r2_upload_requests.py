@@ -329,6 +329,65 @@ class R2UploadRequestsTests(unittest.TestCase):
                     self.assertEqual([r[0] for r in requests].count("PUT"), len(failures) + 1)
                     self.assertIn(f"attempt 1 of 4 failed", result.stderr)
 
+    def test_dmg_put_timing_separates_setup_socket_and_response(self):
+        import importlib.util
+        import io
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        clock = [0.0]
+        args = mock.Mock(write_once=True, key="nightly-next/cmux-nightly-next-macos-arm64-10.dmg",
+                         endpoint_url="https://example.invalid", bucket="bucket",
+                         cache_control=CACHE_CONTROL, content_type="application/x-apple-diskimage")
+        body = b"a" * (1 << 20) + b"b"
+
+        def absent(*_args, **_kwargs):
+            clock[0] += 1
+            return False
+
+        def send(request, *, timeout):
+            clock[0] += 2
+            chunks = iter(request.data)
+            self.assertEqual(next(chunks), body[:-1])
+            clock[0] += 3
+            self.assertEqual(next(chunks), body[-1:])
+            clock[0] += 4
+            self.assertEqual(list(chunks), [])
+            clock[0] += 5
+            return mock.MagicMock()
+
+        log = io.StringIO()
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(sys, "stderr", log), \
+                mock.patch.object(module.time, "monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(module, "_read_existing_object", side_effect=absent), \
+                mock.patch.object(module, "_open_signed_request", side_effect=send):
+            timing = module._DmgPutTiming()
+            module._upload_once(args, body, self.env["CMUX_R2_UPLOAD_AMZ_DATE"], hashlib.sha256(body).hexdigest(), timing)
+            timing.report(args.key, 1, len(body))
+        self.assertEqual(log.getvalue(), f"R2 DMG {args.key} attempt=1 preflight=1.000s setup=2.000s "
+                         "send=7.000s response=5.000s sent=1048577/1048577 slowest_completed_chunk=4.000s\n")
+
+    def test_dmg_put_timing_reports_lost_response_then_only_preflight(self):
+        self.env["CMUX_R2_UPLOAD_RETRY_DELAY"] = "0"
+        endpoint, requests, stored = self.start_flaky_endpoint(["503", "lost"])
+        name = "cmux-nightly-next-macos-arm64-10.dmg"
+        result = self.upload(name, "--write-once", endpoint=endpoint)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r[0] for r in requests], ["HEAD", "PUT", "HEAD", "PUT", "HEAD", "GET"])
+        self.assertEqual(stored, {f"/cmux-binaries/nightly/{name}": BODY})
+        lines = [line for line in result.stderr.splitlines() if line.startswith("R2 DMG ")]
+        self.assertEqual(len(lines), 3, result.stderr)
+        for attempt, line in enumerate(lines, 1):
+            self.assertIn(f"attempt={attempt} preflight=", line)
+            self.assertIn(f"sent={len(BODY) if attempt < 3 else 0}/{len(BODY)} ", line)
+            self.assertEqual(" response=" in line, attempt < 3)
+        self.assertNotIn(self.env["AWS_ACCESS_KEY_ID"], result.stderr)
+        self.assertNotIn(self.env["AWS_SECRET_ACCESS_KEY"], result.stderr)
+        self.assertNotIn("R2 DMG ", self.upload(name + ".signature.json", "--write-once", endpoint=endpoint).stderr)
+
     def test_a_slow_large_put_is_bounded_by_idle_gaps_not_total_time(self):
         # Run 41814490749: the nightly DMG's PUT failed four times with "The
         # write operation timed out" because one sendall() of the whole body

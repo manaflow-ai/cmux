@@ -13,7 +13,13 @@ module it had with `sleep` replaced, so only MOD's sleeps are recorded.
 The copy is taken on entry, so a patch of mod.time.monotonic made before it (outside) is carried over, and one made
 after it (inside) patches the copy only. tools/shared_sleep_lint.py is its detector; docs/handbook/shared-sleep-patch.md
 is the pattern page.
+
+ends_within(bound, call): a deadline proved by a join, not by an elapsed-time assert (tools/test_timing_asserts.py).
+CALL runs on a thread that must end within BOUND seconds; its value comes back, and what it raised is raised again.
+
+    got = ends_within(10, lambda: tool.run(...))         AssertionError if still running at 10 s
 """
+import threading
 import types
 from unittest import mock
 
@@ -46,3 +52,23 @@ class own_sleep:
 
     def stop(self):
         return self.__exit__(None, None, None)
+
+
+def ends_within(bound: float, call):
+    """CALL() on a daemon thread joined for BOUND seconds: its value, or what it raised raised again here. A call
+    still running at BOUND fails the test (AssertionError), with the deadline under test as the bound."""
+    got: dict = {}
+
+    def run() -> None:
+        try:
+            got["value"] = call()
+        except BaseException as err:  # noqa: BLE001  handed back to the caller's thread
+            got["error"] = err
+    worker = threading.Thread(target=run, daemon=True, name="ends-within")
+    worker.start()
+    worker.join(bound)
+    if worker.is_alive():
+        raise AssertionError(f"still running past its {bound:g} s deadline")
+    if "error" in got:
+        raise got["error"]
+    return got.get("value")
