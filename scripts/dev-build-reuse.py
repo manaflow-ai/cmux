@@ -119,7 +119,7 @@ def compute_checkout_dedup_key(repo: Path, configuration: str = "Debug") -> Dict
     observed = status is not None and bool(head_sha) and bool(tree_sha)
     dirty = bool(lines) or status is None
     dirty_fp = ""
-    if dirty:
+    if dirty and observed:
         h = hashlib.sha256()
         diff_head = _git_bytes(repo, "diff", "--no-ext-diff", "HEAD")
         if diff_head is not None:
