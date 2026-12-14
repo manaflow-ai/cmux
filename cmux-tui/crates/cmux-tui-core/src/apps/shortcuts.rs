@@ -69,8 +69,6 @@ mod tests {
         let entry = json!({ "keyboard": [
             { "key": "cmd+shift+k" },
             { "key": "alt+/", "when": "browserFocused" },
-            { "key": "opt+.", "when": "browserFocused" },
-            { "key": "option+1", "when": "browserFocused" },
             { "key": "f", "when": "browserFocused" },
             { "key": "shift+f" },
             { "key": "cmd+enter" },
@@ -83,12 +81,25 @@ mod tests {
             vec![
                 json!({ "key": "k", "modifiers": ["cmd", "shift"] }),
                 json!({ "key": "/", "modifiers": ["opt"] }),
-                json!({ "key": ".", "modifiers": ["opt"] }),
-                json!({ "key": "1", "modifiers": ["opt"] }),
                 json!({ "key": " ", "modifiers": ["ctrl"] }),
                 json!({ "key": "+", "modifiers": ["cmd"] }),
             ]
         );
         assert!(shortcuts(&json!({ "palette": { "title": "Go" } })).is_empty());
+    }
+
+    #[test]
+    fn option_aliases_are_shortcuts() {
+        let entry = json!({ "keyboard": [
+            { "key": "opt+." },
+            { "key": "option+1" }
+        ] });
+        assert_eq!(
+            shortcuts(&entry),
+            vec![
+                json!({ "key": ".", "modifiers": ["opt"] }),
+                json!({ "key": "1", "modifiers": ["opt"] }),
+            ]
+        );
     }
 }
