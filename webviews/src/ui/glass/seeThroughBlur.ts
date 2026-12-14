@@ -330,7 +330,8 @@ export function attachSeeThroughBlur(
       const box = child.getBoundingClientRect();
       if (!overlaps(rect, box)) continue;
       const hole = holeIn(rect, box, look);
-      under.push({ target: child, box, hole, key: JSON.stringify([box.width, box.height, hole]) });
+      const key = `${box.width},${box.height},${hole.x},${hole.y},${hole.width},${hole.height},${hole.radius},${hole.blur},${hole.refraction.band},${hole.refraction.shift},${hole.refraction.blur}`;
+      under.push({ target: child, box, hole, key });
     }
     let unblurrable = false;
     if (shown && keepUnderlayOver)
@@ -341,10 +342,15 @@ export function attachSeeThroughBlur(
         // dropped the App's glass for the opaque underlay (Lucas, 2026-12-01).
         if (overlaps(rect, element.getBoundingClientRect()) && paints(element, view)) unblurrable = true;
       }
-    surface.toggleAttribute(OVER_ATTRIBUTE, blurrable && !unblurrable);
-    surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);
-    const keep = new Set(under.map((entry) => entry.target));
-    for (const target of covered.keys()) if (!keep.has(target)) release(target);
+    const over = blurrable && !unblurrable;
+    if (surface.hasAttribute(OVER_ATTRIBUTE) !== over) surface.toggleAttribute(OVER_ATTRIBUTE, over);
+    if (surface.hasAttribute(KEEPS_UNDERLAY_ATTRIBUTE) !== unblurrable) {
+      surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);
+    }
+    if (covered.size > 0) {
+      const keep = new Set(under.map((entry) => entry.target));
+      for (const target of covered.keys()) if (!keep.has(target)) release(target);
+    }
     for (const { target, box, hole, key } of under) {
       let entry = covered.get(target);
       if (!entry) {

@@ -104,7 +104,7 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
       if (node === host) break;
     }
     window.addEventListener("resize", place);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     // The list's rows change as the query narrows it: its natural height decides the side.
     const rows = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(place);
     rows?.observe(node, { childList: true, subtree: true });

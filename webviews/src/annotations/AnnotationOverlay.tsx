@@ -275,7 +275,13 @@ function useSurfaceChanges(
         latest.current.measure();
       });
     };
-    if (onScroll) view.addEventListener("scroll", schedule, true);
+    const onScrollEvent = (event: Event) => {
+      const target = event.target;
+      const root = latest.current.watched().root;
+      if (root && target instanceof view.Node && !target.contains(root) && !root.contains(target)) return;
+      schedule();
+    };
+    if (onScroll) view.addEventListener("scroll", onScrollEvent, { capture: true, passive: true });
     view.addEventListener("resize", schedule);
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
@@ -326,7 +332,7 @@ function useSurfaceChanges(
     schedule();
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
-      view.removeEventListener("scroll", schedule, true);
+      view.removeEventListener("scroll", onScrollEvent, true);
       view.removeEventListener("resize", schedule);
       waiting?.disconnect();
       unwatch?.();
@@ -410,7 +416,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       if (following.current) schedule();
     };
     view.addEventListener("resize", schedule);
-    view.addEventListener("scroll", scrolled, true);
+    view.addEventListener("scroll", scrolled, { capture: true, passive: true });
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
       doc.removeEventListener("pointerdown", pointerDown, true);

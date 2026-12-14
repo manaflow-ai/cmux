@@ -118,7 +118,9 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
   return (
     <EnvironmentPickerRows
       {...props}
-      environments={props.environments.filter((environment) => environment.kind !== "cloud" || environment.id === props.current)}
+      environments={props.environments.filter(
+        (environment) => environment.kind !== "cloud" || environment.id === props.current,
+      )}
       onConnect={onConnect ? (kind) => (CLOUD_CONNECT_KINDS.has(kind) ? undefined : onConnect(kind)) : undefined}
       cloudSignedIn={undefined}
       saved={undefined}
@@ -361,13 +363,19 @@ function EnvironmentPickerRows({
   const offersSandbox = runMode !== undefined && runMode.sandbox !== false;
   useEffect(() => {
     if (!open || !offersSandbox) return;
-    setAlternate(altAtPress.current);
-    const onKey = (event: KeyboardEvent | PointerEvent) => setAlternate(event.altKey);
-    const onBlur = () => setAlternate(false);
+    let current = altAtPress.current;
+    setAlternate(current);
+    const sync = (next: boolean) => {
+      if (next === current) return;
+      current = next;
+      setAlternate(next);
+    };
+    const onKey = (event: KeyboardEvent | PointerEvent) => sync(event.altKey);
+    const onBlur = () => sync(false);
     // ui-allow: ⌥ shows a menu row's alternate while open, like a Mac menu.
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKey, true);
-    window.addEventListener("pointermove", onKey, true);
+    window.addEventListener("pointermove", onKey, { capture: true, passive: true });
     window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey, true);
