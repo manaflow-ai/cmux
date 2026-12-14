@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49377947676",
+  "recorded_at": "2026-12-14T20:06:31Z",
+  "reason": "cmux-tui d57ba7d8eafc changes the image's cmux-tui (pinned 617b0a8981f0)",
+  "dry_run": false,
+  "cmux_tui": "d57ba7d8eafcc51a67507bb77960ff03e58c14f9",
+  "fixes": [
+    {
+      "sha": "d57ba7d8eafcc51a67507bb77960ff03e58c14f9",
+      "mergedAt": "2026-12-14T19:04:50Z",
+      "subject": "fix(transcript): invalidate cached wraps when glyph metrics change (#83059)"
+    },
+    {
+      "sha": "7dfabe6167b4f59b988b4ff2f17a2e24ccf34b9a",
+      "mergedAt": "2026-12-14T18:59:09Z",
+      "subject": "fix(motion): preserve the actual near-critical spring trajectory (#83608)"
+    },
+    {
+      "sha": "abae487979e1bb8e19703bcba6fb3c12fa5c4977",
+      "mergedAt": "2026-12-14T18:40:33Z",
+      "subject": "perf(computer-use): avoid duplicate wide accessibility walks during waits (#83409)"
+    },
+    {
+      "sha": "5c0cee78999d41466fb0be140c3eab52c01f9101",
+      "mergedAt": "2026-12-14T18:40:09Z",
+      "subject": "perf(computer-use): defer predicate observer registration until needed (#83506)"
+    },
+    {
+      "sha": "6427327fc3094780008dba46fc55760bbfe14f54",
+      "mergedAt": "2026-12-14T18:38:55Z",
+      "subject": "Computer Use: exclude clipped display suffixes from value wait evidence (#83567)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T20:06:31Z",
+    "snapshot_id": "sh-c1ca9784919741c38df43aaf4770edcd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49377947676): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4aa6f2783c1cf1a5c299e3906c1957195a476786",
+    "image": "cloud-native-auto-d57ba7d8-49377947676-1",
+    "revision": "ci-49377947676-1",
+    "at": "2026-12-14T20:06:31Z"
+  },
+  "rolled_back": false
+}
