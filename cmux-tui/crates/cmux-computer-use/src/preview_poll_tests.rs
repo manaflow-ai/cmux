@@ -136,3 +136,36 @@ fn encode_scales_the_long_side_down() {
     let width = u16::from_be_bytes([jpeg[sof + 7], jpeg[sof + 8]]);
     assert_eq!((width, height), (960, 480));
 }
+
+#[test]
+fn unchanged_preview_never_invokes_jpeg_encoder() {
+    let mut frame = RawFrame {
+        width: 40,
+        height: 20,
+        rgba: vec![90; 40 * 20 * 4],
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+    };
+    let (hash, _) = super::encode(&frame, 960).unwrap();
+    assert!(super::encode_with(&frame, 960, Some(hash), |_, _, _| {
+        panic!("an unchanged preview must not invoke the JPEG encoder")
+    })
+    .is_none());
+
+    // Identical bytes with a different width/height still need a new JPEG.
+    frame.width = 20;
+    frame.height = 40;
+    let (rotated, _) = super::encode_with(&frame, 960, Some(hash), |w, h, _| {
+        assert_eq!((w, h), (20, 40));
+        Some(vec![1])
+    })
+    .unwrap();
+    assert_ne!(rotated, hash);
+
+    // A changed image invokes the encoder even with the same dimensions.
+    frame.rgba[0] = 100;
+    let (changed, _) =
+        super::encode_with(&frame, 960, Some(rotated), |_, _, _| Some(vec![2])).unwrap();
+    assert_ne!(changed, rotated);
+    assert!(super::encode_with(&frame, 960, Some(rotated), |_, _, _| None).is_none());
+}

@@ -97,7 +97,7 @@ fn refusal_caption(code: &str) -> Option<&'static str> {
 }
 
 /// The tools a `batch` may run (and `wait_for`, which only a batch has).
-const BATCHABLE: &[&str] =
+pub(crate) const BATCHABLE: &[&str] =
     &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
 
 pub struct EngineParts {
@@ -1253,6 +1253,7 @@ impl Engine {
                 width: window.frame.width as u32,
                 height: window.frame.height as u32,
                 points_per_pixel: 1.0,
+                points_per_pixel_y: 1.0,
                 origin: Point { x: window.frame.x, y: window.frame.y },
             })
     }
@@ -1276,7 +1277,8 @@ impl Engine {
                 ),
             ));
         };
-        let (w, h) = (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel);
+        let (w, h) =
+            (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel_y);
         if (w - window.frame.width).abs() > 2.0 || (h - window.frame.height).abs() > 2.0 {
             return Err(ToolOutput::error(
                 "window_resized",
@@ -1968,9 +1970,10 @@ impl Engine {
                 }
             }
         }
-        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).map(|(_, d)| *d);
-        let encoded = frame::process(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
-            .map_err(|e| ToolOutput::error("failed", e))?;
+        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).copied();
+        let encoded =
+            frame::process_observation(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
+                .map_err(|e| ToolOutput::error("failed", e))?;
         lock(&self.seen)
             .insert((ctx.session.clone(), key.clone()), (encoded.geometry, encoded.digest));
         if key.starts_with("d:") {

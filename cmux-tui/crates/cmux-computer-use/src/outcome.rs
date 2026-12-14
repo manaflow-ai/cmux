@@ -139,38 +139,36 @@ fn seen(f: &Facts) -> (Vec<String>, Vec<String>) {
 fn unknowns(f: &Facts) -> Vec<&'static str> {
     let mut unknown = Vec::new();
     if f.shows.is_none() {
-        unknown.push(
-            "this action's effect may not show anywhere the engine can look (a button, a menu item, a key chord or a click on drawn content can act invisibly)",
-        );
+        unknown.push("effect may not show (button, menu item, key chord or drawn content)");
     }
     if f.settled_ms.is_none() {
-        unknown.push("the window was not watched through a settle wait");
+        unknown.push("no settle wait");
     }
     match &f.changes {
-        None => unknown.push("the window's elements and pixels were not compared"),
+        None => unknown.push("elements and pixels not compared"),
         Some(c) => {
             if c.get("pixels").and_then(Value::as_str) != Some("same") {
-                unknown.push("its pixels were not compared with a screenshot from before");
+                unknown.push("no prior screenshot comparison");
             }
             if c.get("elements_read").and_then(Value::as_str) != Some("all") {
-                unknown.push("not every element of the window was read");
+                unknown.push("not every element read");
             }
             // A first look has nothing to compare its elements with.
             if c.get("first_look") == Some(&Value::Bool(true))
                 || ["added", "changed", "removed"].iter().any(|k| c.get(*k).is_none())
             {
-                unknown.push("there was no earlier look at the window's elements to compare with");
+                unknown.push("no earlier look for element comparison");
             }
         }
     }
     if f.signals.is_none() {
-        unknown.push("the app's accessibility signals could not be watched");
+        unknown.push("accessibility signals unwatched");
     }
     if f.outside.is_none() {
-        unknown.push("windows of other processes and the pasteboard could not be read");
+        unknown.push("other-process windows and pasteboard unread");
     }
     if f.responsive != Some(true) {
-        unknown.push("the app did not answer an accessibility request after the settle");
+        unknown.push("app did not answer accessibility after settling");
     }
     unknown
 }
@@ -190,14 +188,14 @@ pub fn decide(f: &Facts) -> Verdict {
     if f.already {
         return Verdict {
             outcome: Outcome::Uncertain,
-            reason: "the state already matched before the action, so nothing had to change and nothing shows it was done".into(),
+            reason: "state already matched before action; execution unconfirmed".into(),
         };
     }
     if !seen.is_empty() {
         return Verdict {
             outcome: Outcome::Uncertain,
             reason: format!(
-                "something changed ({}), but nothing reads back that it is the intended effect: check the state before relying on it",
+                "something changed ({}); intended effect unconfirmed: check before relying",
                 seen.join("; ")
             ),
         };
@@ -208,13 +206,13 @@ pub fn decide(f: &Facts) -> Verdict {
         return Verdict {
             outcome: Outcome::NoEffect,
             reason: format!(
-                "nothing changed within {ms} ms: the window's pixels and elements stayed the same, no window opened or closed, the pasteboard and the front app stayed, and the app reported no change"
+                "nothing changed within {ms} ms (pixels, elements, windows, pasteboard, front app, app signals)"
             ),
         };
     }
     Verdict {
         outcome: Outcome::Uncertain,
-        reason: format!("nothing visible changed, but {}", unknown.join("; ")),
+        reason: format!("nothing visible changed, but {}; check before relying", unknown.join("; ")),
     }
 }
 

@@ -130,36 +130,39 @@ def _cases() -> list[Case]:
     @case
     def case_click_exactly_once(c: Ctx):
         w = c.ensure_frame("form", "CU Eval Form")
-        for _ in range(3):
-            c.ad.click(w, *c.point("form", "increment"))
+        results = [c.ad.click(w, *c.point("form", "increment")) for _ in range(3)]
         s = c.wait_state("form", lambda s: s["counter"] >= 3)
         time.sleep(c.settle)
         s = c.state("form")
-        return s["counter"] == 3, f"counter={s['counter']} after 3 clicks"
+        errors = sum(r.is_error for r in results)
+        return s["counter"] == 3 and errors == 0, f"counter={s['counter']} after 3 clicks; reported_errors={errors}"
 
     @case
     def case_type_into_field(c: Ctx):
         w = c.ensure_frame("form", "CU Eval Form")
-        c.ad.click(w, *c.point("form", "name"))
+        focus = c.ad.click(w, *c.point("form", "name"))
         r = c.ad.type_text(w, "Ada Lovelace")
         s = c.wait_state("form", lambda s: s["name"] == "Ada Lovelace")
-        return s["name"] == "Ada Lovelace", f"name={s['name']!r} {r.text()[:120]}"
+        errors = int(focus.is_error) + int(r.is_error)
+        return s["name"] == "Ada Lovelace" and errors == 0, f"name={s['name']!r} reported_errors={errors} {r.text()[:120]}"
 
     @case
     def case_press_key_in_window(c: Ctx):
         w = c.window("CU Eval Form")
         r = c.ad.press_key(w, "Return")
         s = c.wait_state("form", lambda s: s["saved"])
-        return s["saved"] and s["saved_name"] == "Ada Lovelace", f"saved={s['saved']} saved_name={s['saved_name']!r} {r.text()[:120]}"
+        return (s["saved"] and s["saved_name"] == "Ada Lovelace" and not r.is_error,
+                f"saved={s['saved']} saved_name={s['saved_name']!r} reported_errors={int(r.is_error)} {r.text()[:120]}")
 
     @case
     def case_scroll_list(c: Ctx):
         w = c.ensure_frame("form", "CU Eval Form")
         before = c.state("form")["first_visible"]
-        c.ad.scroll(w, *c.point("form", "list"), 5)
+        r = c.ad.scroll(w, *c.point("form", "list"), 5)
         # Tk records the list's first visible row on a wheel event; a click after it reads the row.
         s = c.wait_state("form", lambda s: s["first_visible"] > before)
-        return s["first_visible"] > before, f"first_visible {before} -> {s['first_visible']}"
+        return (s["first_visible"] > before and not r.is_error,
+                f"first_visible {before} -> {s['first_visible']} reported_errors={int(r.is_error)}")
 
     @case
     def case_denied_app_refused(c: Ctx):
