@@ -89,11 +89,11 @@ test("the machine row offers only the page's Mac moves: no place choices, no Run
     cloud: cloud({ blocked: { why: "no-plan" } }),
     machineMenu: [
       { id: "device:here", label: "Studio Mac", checked: true, disabled: true, run: () => undefined },
-      { id: "device:huge-blue", label: "huge-blue · Connected", run: () => undefined },
+      { id: "device:studio-mac", label: "studio-mac · Connected", run: () => undefined },
     ],
   });
   const machine = all.find((row) => row.id === "machine");
-  expect(machine?.menu?.map((item) => item.label)).toEqual(["Studio Mac", "huge-blue · Connected"]);
+  expect(machine?.menu?.map((item) => item.label)).toEqual(["Studio Mac", "studio-mac · Connected"]);
   expect(machine?.menu?.[0]).toMatchObject({ disabled: true, symbol: "checkmark" });
   expect(all.some((row) => row.id === "runsOn")).toBe(false);
   expect(all.some((row) => row.id === "place-gate")).toBe(false);

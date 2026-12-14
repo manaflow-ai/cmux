@@ -10,35 +10,35 @@ const t = ((key: string) =>
   key === "place.thisMac" ? "This Mac" : key === "composer.envConnected" ? "Connected" : key) as Translate;
 const TARGETS: HeaderMoveTarget[] = [
   { id: "local", label: "", kind: "local" },
-  { id: "huge-blue", label: "huge-blue", kind: "ssh" },
+  { id: "studio-mac", label: "studio-mac", kind: "ssh" },
   { id: "vm-1", label: "Medium", kind: "cloud" },
 ];
 
 test("a chat on this Mac lists the other Macs, not Cloud, and a pick moves it there", () => {
   const moved: string[] = [];
   const rows = deviceEntries(
-    { targets: TARGETS, where: { kind: "local" }, name: "cosmic-gray" },
+    { targets: TARGETS, where: { kind: "local" }, name: "laptop-mac" },
     { moveTo: (id) => moved.push(id) },
     false,
-    "cosmic-gray",
+    "laptop-mac",
     t,
   );
-  expect(rows.map((row) => row.label)).toEqual(["cosmic-gray", "huge-blue · Connected"]);
+  expect(rows.map((row) => row.label)).toEqual(["laptop-mac", "studio-mac · Connected"]);
   expect(rows[0]).toMatchObject({ checked: true, disabled: true });
   rows[1]?.run();
-  expect(moved).toEqual(["huge-blue"]);
+  expect(moved).toEqual(["studio-mac"]);
 });
 
 test("a chat moved to another Mac offers the move back with the same list", () => {
   const moved: string[] = [];
   const rows = deviceEntries(
-    { targets: [TARGETS[0]!], where: { kind: "ssh", name: "huge-blue" }, name: "huge-blue" },
+    { targets: [TARGETS[0]!], where: { kind: "ssh", name: "studio-mac" }, name: "studio-mac" },
     { moveTo: (id) => moved.push(id) },
     false,
-    "cosmic-gray",
+    "laptop-mac",
     t,
   );
-  expect(rows.map((row) => row.label)).toEqual(["huge-blue", "cosmic-gray · Connected"]);
+  expect(rows.map((row) => row.label)).toEqual(["studio-mac", "laptop-mac · Connected"]);
   rows[1]?.run();
   expect(moved).toEqual(["local"]);
 });
