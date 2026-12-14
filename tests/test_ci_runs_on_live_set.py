@@ -38,6 +38,15 @@ RETIRED_LABELS: frozenset[str] = frozenset({
     "cmux-gcp-lane-x64",
     "cmux-gcp-lane-build-x64",
     "cmux-gcp-nightly-x64",
+    # The rest of GCP's runner pool labels (2026-12-14, GCP retired, ask-e173f033a8): no runner serves them.
+    "cmux-gcp-repair-jit-x64",
+    "cmux-gcp-deploy-jit-x64",
+    "cmux-gcp-autoland-jit-x64",
+    "cmux-gcp-queue-jit-x64",
+    "cmux-gcp-perf-jit-x64",
+    "cmux-gcp-highmem-jit-x64",
+    "cmux-gcp-overflow-jit-x64",
+    "cmux-gcp-linux-arm64",
     "cmux-lane-host-linux",  # the agent hosts' old alias; cmux-agent-host-linux (cmux#82883)
     "cmux-lane-host-rollup",  # never carried by a runner
 })

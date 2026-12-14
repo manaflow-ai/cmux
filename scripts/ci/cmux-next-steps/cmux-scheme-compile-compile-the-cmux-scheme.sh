@@ -8,6 +8,7 @@ set -euo pipefail
 # A cold scheme build exceeds its 16 GiB quota even when the host has space.
 # Keep DerivedData in the existing per-runner cache on such a host.
 runner_temp_mount=""
+throwaway=0
 if [[ "$CMUX_NEXT_RUNNER" != glaeda-* ]]; then
   runner_temp_mount="$(df -P "${RUNNER_TEMP:-/tmp}" 2>/dev/null | awk 'NR==2 {print $NF}')" || runner_temp_mount=""
 fi
@@ -22,8 +23,12 @@ if [[ "$CMUX_NEXT_RUNNER" == glaeda-* || "$runner_temp_mount" == /Volumes/glaeda
   scripts/ci/prune-cmux-scheme-derived-data.sh "$(dirname "$derived_data")" "$derived_data" || true
 else
   derived_data="$RUNNER_TEMP/cmux-scheme-compile"
+  throwaway=1
 fi
 scripts/cmux-next/check-cmux-scheme-compile.sh "$derived_data"
 echo "CMUX_NEXT_DERIVED_DATA=$derived_data" >> "$GITHUB_ENV"
 # Why: note-500
 scripts/cmux-next/check-app-personalities.sh "$(find "$derived_data/Build/Products/Debug" -maxdepth 1 -name 'cmux DEV*.app' -print -quit)"
+# The throwaway tree is never reused and later steps read only its Debug app, while a push run's DEV Release
+# compile adds a second ~13 GiB tree in this job: keep only Build/Products and Logs (28 GiB in one _temp, 2026-12-14).
+(( ! throwaway )) || scripts/ci/trim-scheme-derived-data.sh "$derived_data" || true
