@@ -3,6 +3,7 @@
 //! not after `ANSWER_SUSPECT`; one that hears anything (it is only slow) opens none.
 
 use super::hedge::{KEPT_HEDGE, RIDE_THROUGH, Ride, ride_through};
+use super::kept::UNANSWERED_FRESH;
 use super::*;
 
 /// Counts Connect asks and refuses them: a fresh circuit's dial ends at its ticket.

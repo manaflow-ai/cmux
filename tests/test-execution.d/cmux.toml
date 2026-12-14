@@ -518,6 +518,10 @@ path = "tests/test_cmux_tui_daemon_tests_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_darwin_only_variant.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_dispatch_points_channel.py"
 lane = "linux-guard"
 
@@ -623,6 +627,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_key_verb.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_loop_completion_gate.py"
 lane = "linux-guard"
 
 [[test]]
