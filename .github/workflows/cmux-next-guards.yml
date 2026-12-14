@@ -748,7 +748,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # setup-python installs 3.9 on Linux; a runner without it takes the one uv installs, if any.
       # The head and the base run on the same machine, so either way they compare like for like.
@@ -802,10 +802,13 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: ".guard-base/scripts/ci"
+      # The copied tests go over the base's tests/, as the head's go over tests/: laid over scripts/ci, a base
+      # re-run (base verdicts unread, HTTP 403) ran the base's own tests against the head's ci-stable copies, and
+      # 57 steps were called new reds on runs whose changes held no test (runs 49159009303, 49160336776).
       - name: Lay ci-stable copied tests
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: ".guard-base/scripts/ci"
+          path: ".guard-base/tests"
           what: tests
       # A pull request routes release-notary by its paths like the other groups (classify_feat,
       # RELEASE_NOTARY_INPUTS). A push runs every routed group, release-notary included, so every guard step a pull
@@ -1090,7 +1093,7 @@ jobs:
         run: python3 cmux-tui/dist/scripts/package_notices.py check-data
 
       # Pull-request dry runs of the nightly's Ghostty notice steps
-      # (.github/nightly-step-coverage.json), on fixtures: the license collector
+      # (.github/nightly-step-coverage.d/), on fixtures: the license collector
       # and verify-ghostty-license-bundle.py behind "Inject the Ghostty
       # dependency licenses", and check_ghostty_vt_notices.py's --license-manifest
       # mode behind "libghostty-vt Zig packages are covered by the notices".
@@ -2468,7 +2471,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - name: Set up Rust for the tailnet build-script fixture
         if: ${{ !cancelled() }}
         uses: ./.github/actions/setup-cmux-tui-rust

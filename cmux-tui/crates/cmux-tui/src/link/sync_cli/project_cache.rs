@@ -269,8 +269,11 @@ fn try_load_fresh(
     if want_base && !meta.has_base {
         return None;
     }
-    let ttl = max_age_override
-        .unwrap_or_else(|| if meta.build_ms >= SLOW_BUILD_MS { SLOW_TTL } else { FAST_TTL });
+    let ttl = max_age_override.unwrap_or(if meta.build_ms >= SLOW_BUILD_MS {
+        SLOW_TTL
+    } else {
+        FAST_TTL
+    });
     let age_ms = now_epoch_ms().saturating_sub(meta.built_at_ms);
     if age_ms > u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX) {
         return None;
@@ -407,7 +410,7 @@ fn prune_old_folders(keep: &Path) {
     if dirs.len() <= MAX_CACHED_FOLDERS {
         return;
     }
-    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    dirs.sort_by_key(|b| std::cmp::Reverse(b.0));
     for (_, path) in dirs.into_iter().skip(MAX_CACHED_FOLDERS) {
         if path != keep {
             let _ = std::fs::remove_dir_all(path);

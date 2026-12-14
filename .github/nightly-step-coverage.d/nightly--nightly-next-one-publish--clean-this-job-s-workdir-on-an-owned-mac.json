@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one-publish",
+  "step": "Clean this job's workdir on an owned Mac",
+  "plumbing": true,
+  "note": "clears a stale workdir before checkout; it checks nothing"
+}

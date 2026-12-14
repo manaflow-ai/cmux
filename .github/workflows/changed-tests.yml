@@ -106,6 +106,7 @@ jobs:
           fetch-depth: 2
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /.github/workflows/
             /ci/
             /scripts/ci/
@@ -148,7 +149,14 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
-        run: python3 tests/test_ci_changed_tests_full_tree.py
+        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router
+        # (scripts/ci/detect_ci_change_areas.py _tree_is_complete) read this tree as narrow, narrowed it to
+        # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
+        # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
+        # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
+        run: |
+          git sparse-checkout disable
+          python3 tests/test_ci_changed_tests_full_tree.py
 
       # Every attempt lays ci-infra/stable (or CI_INFRA_PIN) here, the same source the land gates test against: the
       # checkout's tests come back to the commit's bytes, then the current copies are laid, less any the commit holds
@@ -162,6 +170,7 @@ jobs:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
           GIT_TERMINAL_PROMPT: "0"
           GIT_CONFIG_COUNT: "0"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           ref=ci-infra/stable
@@ -171,8 +180,18 @@ jobs:
           git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
           git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
           timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
+          # A changed test ci-stable still replaces (its staged copy went stale after a push, cmux#82289, or it was
+          # never staged) fails this step naming "staged copy stale, restage" and the one-line restage, instead of
+          # running ci-stable's copy as if it were the edit. The head's own copy is never trusted (RFD 0284).
           if [ -f "$d/scripts/ci/staged_tests.py" ]; then
-            python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+            if grep -q -- '--changed-file' "$d/scripts/ci/staged_tests.py" 2>/dev/null && grep -q 'stale_errors' "$d/scripts/ci/staged_tests.py"; then
+              rc=0; python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" \
+                --changed-file "$RUNNER_TEMP/changed-tests-paths" --pr "${PR_NUMBER:-PR}" || rc=$?
+              if [ "$rc" = 1 ]; then echo "::error::a changed test would run ci-stable's copy, not this pull request's edit: restage it (above)"; exit 1; fi
+              [ "$rc" = 0 ] || stale "staged_tests.py keep failed"
+            else
+              python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+            fi
           fi
           git checkout -q HEAD -- tests
           cp -a "$d/scripts/ci/." scripts/ci/

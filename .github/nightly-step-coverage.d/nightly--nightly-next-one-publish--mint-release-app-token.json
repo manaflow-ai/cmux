@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one-publish",
+  "step": "Mint release App token",
+  "nightly_only": "mints release GitHub App token"
+}
