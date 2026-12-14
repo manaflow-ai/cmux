@@ -57,6 +57,7 @@ struct Wanted {
     long_side: u32,
     fps: u32,
     generation: u64,
+    stopped: bool,
 }
 
 #[derive(Default)]
@@ -82,8 +83,13 @@ impl PollingPreview {
     /// Connects it to the engine it was given to (the hub exists only once
     /// the engine does). Frames stop when the engine goes.
     pub fn attach(&self, hub: &Arc<PreviewHub>, frames: Weak<dyn FrameSource>) {
-        let _ = self.shared.hub.set(Arc::downgrade(hub));
-        let _ = self.shared.frames.set(frames);
+        {
+            // Publish attachment under the same mutex as the wait predicate
+            // so the notification cannot race the worker entering its wait.
+            let _wanted = self.shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = self.shared.hub.set(Arc::downgrade(hub));
+            let _ = self.shared.frames.set(frames);
+        }
         self.shared.changed.notify_all();
     }
 
@@ -100,11 +106,27 @@ impl PollingPreview {
     }
 }
 
+impl Drop for PollingPreview {
+    fn drop(&mut self) {
+        {
+            let mut wanted = self.shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+            wanted.stopped = true;
+        }
+        // The worker may be sleeping with no windows and no more stream
+        // updates will arrive. Wake it without joining (the last owner can
+        // be released by the polling thread itself).
+        self.shared.changed.notify_all();
+    }
+}
+
 impl PreviewSource for PollingPreview {
     fn stream(&self, windows: &[String], long_side: u32, fps: u32, generation: u64) {
         {
             let mut wanted = self.shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
-            *wanted = Wanted { windows: windows.to_vec(), long_side, fps, generation };
+            wanted.windows = windows.to_vec();
+            wanted.long_side = long_side;
+            wanted.fps = fps;
+            wanted.generation = generation;
         }
         self.shared.changed.notify_all();
         if !windows.is_empty() {
@@ -218,11 +240,15 @@ fn run(shared: &Shared) {
     loop {
         let (windows, long_side, fps, generation) = {
             let mut wanted = shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
-            while wanted.windows.is_empty()
-                || shared.hub.get().is_none()
-                || shared.frames.get().is_none()
+            while !wanted.stopped
+                && (wanted.windows.is_empty()
+                    || shared.hub.get().is_none()
+                    || shared.frames.get().is_none())
             {
                 wanted = shared.changed.wait(wanted).unwrap_or_else(PoisonError::into_inner);
+            }
+            if wanted.stopped {
+                return;
             }
             (wanted.windows.clone(), wanted.long_side, wanted.fps, wanted.generation)
         };
@@ -244,11 +270,11 @@ fn run(shared: &Shared) {
         let period = Duration::from_millis(1000 / u64::from(fps.clamp(1, POLL_FPS)));
         let wanted = shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
         let left = period.saturating_sub(started.elapsed());
-        if !left.is_zero() && wanted.generation == generation {
+        if !wanted.stopped && !left.is_zero() && wanted.generation == generation {
             // A new set wakes it early.
             let _ = shared
                 .changed
-                .wait_timeout_while(wanted, left, |w| w.generation == generation)
+                .wait_timeout_while(wanted, left, |w| !w.stopped && w.generation == generation)
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }

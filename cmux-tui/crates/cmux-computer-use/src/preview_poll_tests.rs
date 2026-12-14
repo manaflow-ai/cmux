@@ -244,3 +244,28 @@ fn unchanged_preview_never_invokes_jpeg_encoder() {
     assert_ne!(changed, rotated);
     assert!(super::encode_with(&frame, 960, Some(rotated), |_, _, _| None).is_none());
 }
+
+#[test]
+fn preview_poller_exits_when_its_owner_is_dropped() {
+    use std::sync::mpsc;
+
+    // Exercise both idle wait predicates: no requested windows, and a
+    // request made before the frame source and hub have been attached.
+    for requested in [false, true] {
+        let poll = PollingPreview::new();
+        if requested {
+            poll.shared.wanted.lock().unwrap().windows.push("fixture".into());
+        }
+        let shared = Arc::clone(&poll.shared);
+        let (exited, done) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            super::run(&shared);
+            let _ = exited.send(());
+        });
+        drop(poll);
+        // A deadline is only a deadlock watchdog; successful shutdown is
+        // observed through the exit event, independent of thread timing.
+        done.recv_timeout(Duration::from_secs(5)).expect("preview poller did not exit");
+        thread.join().expect("preview poller panicked");
+    }
+}
