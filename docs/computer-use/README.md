@@ -9,6 +9,50 @@ any more.
 
 How we measure it: [evals.md](evals.md).
 
+## Get started and check readiness
+
+In cmux NEXT, open Settings > Computer Use to check the mode and follow the
+setup guidance. On macOS, grant the permissions to the helper named in the
+setup window using System Settings. A grant for the main cmux app does not
+establish that its helper has the same grant. If setup remains stuck after
+a grant, check the helper's status before repeating the setup.
+
+From a terminal in cmux NEXT:
+
+```sh
+cmux computer-use doctor
+```
+
+The doctor is read-only and never opens a permission prompt. It checks the
+worker, permissions, mode and display availability, and prints a fix for each
+failed check. On macOS, the setup report can help distinguish an unavailable
+helper from a missing grant:
+
+```sh
+cmux setup computer-use --dry-run --json
+```
+
+Read the report's `state` and `user_action` as well as the process exit
+status. `needs_user` can exit successfully because the report was produced;
+it means setup still has a next step. The helper's `phase: ready` means it
+answered the status request, not that both grants are present. Check
+`accessibility` and `screen_recording` in the returned status. Follow the
+person-facing setup guidance, then run the doctor again.
+
+For scripts, `cmux computer-use doctor --json` returns `ok` and a
+`checks` array, with `name`, `ok`, `detail` and `fix` for each check.
+Exit 0 means every doctor check passed. This is a preflight, not a test of
+an action in a particular app or permission to use that app.
+
+A macOS grant and the separate act-as-me consent in cmux are different
+decisions. Finishing setup does not answer an act-as-me request. The person
+must make that decision themselves. Agents should report a permission or
+consent blocker to the person and stop retrying until it is resolved.
+
+When reporting a stuck setup, include the cmux build, macOS version (if
+applicable), the setup state and the failed doctor check names. Remove
+personal paths, machine names and other private details from any report.
+
 ## Pieces
 
 ```
