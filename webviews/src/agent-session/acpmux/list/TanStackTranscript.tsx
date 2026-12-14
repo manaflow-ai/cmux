@@ -671,9 +671,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, []);
   // True while the stream-follow chase owns the live edge: "follow" pins become the chase's bounded step.
   const chaseActiveRef = useRef(false);
+  // Whether the chase is allowed to step (following, no send floor, nothing pending): only then does it own "follow" pins.
+  const chaseWantedRef = useRef(false);
   const writeProgrammaticScrollTop = useCallback(
     (node: HTMLElement, target: number, reason: Parameters<typeof writeScrollTop>[2]) => {
-      if (reason === "follow" && chaseActiveRef.current && target > node.scrollTop) return node.scrollTop;
+      if (reason === "follow" && chaseActiveRef.current && chaseWantedRef.current && target > node.scrollTop)
+        return node.scrollTop;
       writeScrollTop(node, target, reason);
       const landed = node.scrollTop;
       recordProgrammaticWrite(landed);
@@ -985,7 +988,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const now = /^translateY\((-?[\d.]+)px\)/.exec(live.style.transform);
     if (now && Math.abs(Number(now[1]) - target) > 0.01) live.style.transform = `translateY(${target}px)`;
   });
-  const chaseWantedRef = useRef(false);
   chaseWantedRef.current = following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer;
   const chaseWorkingRef = useRef(working);
   chaseWorkingRef.current = working;
@@ -994,8 +996,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     let raf = 0;
     let lastClient = scroller.current?.clientHeight ?? 0;
     let settleFrames = 0;
+    let lastTick = 0;
     chaseActiveRef.current = true;
-    const tick = () => {
+    const tick = (now: number = performance.now()) => {
+      // A long gap between frames (hidden tab, stalled main thread) piled content up: catch up in a few frames, not at the per-frame cap.
+      const stalled = lastTick > 0 && now - lastTick > 100;
+      lastTick = now;
       const el = scroller.current;
       if (!el) {
         chaseActiveRef.current = false;
@@ -1019,7 +1025,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           return;
         }
       } else if (gap > 0.5) {
-        const step = Math.min(gap, CHASE_MAX_FRAME_PX, Math.max(1, gap * 0.3));
+        const step = stalled
+          ? Math.min(gap, Math.max(CHASE_MAX_FRAME_PX, gap * 0.5))
+          : Math.min(gap, CHASE_MAX_FRAME_PX, Math.max(1, gap * 0.3));
         const landed = writeProgrammaticScrollTop(el, el.scrollTop + step, "anchor");
         virtualApi.syncOffset(landed);
         minimapPlaced.current?.(landed);
