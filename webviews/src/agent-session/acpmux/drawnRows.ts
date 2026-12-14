@@ -46,15 +46,45 @@ export const drewEmptyFold = (): boolean => foldDrawnEmpty;
 /// Whether the transcript last drew the running turn's work under its closed "Working for".
 export const drewUnderClosedFold = (): boolean => shownUnderFold !== undefined;
 
+/// The suffix of each immutable client snapshot already inspected for its most recent prompt.
+/// Without a found prompt, every row strictly after boundary is known to be a non-prompt;
+/// boundary itself is still unchecked. No snapshot or row is retained by the value.
+const promptTails = new WeakMap<readonly AcpmuxRow[], { boundary: number; foundPrompt: boolean }>();
+
 /// Whether `rows[index]` is one of the running turn's rows that its closed "Working for" hides
 /// (`shownUnderFold`): no prompt after it, so it is that turn's, and the transcript drew no row of
 /// its id. In a long chat nearly every thought chunk and tool call lands there (the default arm,
 /// fold shut), and each one drew the whole pane for a row nobody sees. Opening the fold draws the
 /// rows from the pane's newest snapshot (each bypass's store hands it over).
-export function hiddenUnderFold(rows: readonly AcpmuxRow[], index: number): boolean {
+export function hiddenUnderFold(
+  rows: readonly AcpmuxRow[],
+  index: number,
+  previous?: readonly AcpmuxRow[],
+): boolean {
   const row = rows[index];
   if (!shownUnderFold || !row || shownUnderFold.has(row.id)) return false;
-  for (let at = rows.length - 1; at > index; at -= 1) if (rows[at]!.kind === "user") return false;
+  let tail = promptTails.get(rows);
+  // Only a producer-proven in-place change with the same prompt classification can
+  // reuse another snapshot's result. Paging and structural changes scan afresh.
+  if (
+    !tail &&
+    previous &&
+    rows.length === previous.length &&
+    oneRowChangeFrom(rows, previous) === index &&
+    (previous[index]?.kind === "user") === (row.kind === "user")
+  ) {
+    tail = promptTails.get(previous);
+    if (tail) promptTails.set(rows, tail);
+  }
+  if (tail?.foundPrompt) return index >= tail.boundary;
+  const start = tail?.boundary ?? rows.length - 1;
+  for (let at = start; at > index; at -= 1) {
+    if (rows[at]!.kind === "user") {
+      promptTails.set(rows, { boundary: at, foundPrompt: true });
+      return false;
+    }
+  }
+  if (!tail || index < start) promptTails.set(rows, { boundary: Math.min(index, start), foundPrompt: false });
   return true;
 }
 
@@ -63,5 +93,5 @@ export function hiddenUnderFold(rows: readonly AcpmuxRow[], index: number): bool
 /// `pane:row-hidden` when one still redraws the pane) for the replay bench's per-kind table.
 export function changeHidden(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   const index = oneRowChangeFrom(next.rows, previous.rows);
-  return index !== undefined && hiddenUnderFold(next.rows, index);
+  return index !== undefined && hiddenUnderFold(next.rows, index, previous.rows);
 }
