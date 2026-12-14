@@ -88,8 +88,8 @@ pub struct Plan {
     /// What the checkout uses past the included disk after the plan's build output went.
     pub over_included_after: u64,
     pub entries: usize,
-    /// The walk stopped at [`Options::max_entries`], or git could not be asked: the plan is a
-    /// lower bound.
+    /// The walk hit its bound, cache inspection failed or Git could not be asked.
+    /// The plan is a lower bound.
     pub partial: bool,
     /// Why build output was not planned (`notGit`, `gitFailed`), when it was not.
     pub build_output_skipped: Option<&'static str>,
@@ -102,24 +102,36 @@ struct Walk {
     stopped: bool,
 }
 
-/// Bytes and newest change under `path`, links not followed.
-fn measure(path: &Path, walk: &mut Walk) -> (u64, u64) {
+/// Bytes and newest change under `path`, links not followed. A partial byte
+/// count is useful for sizing, but only a complete walk can establish age.
+fn measure(path: &Path, walk: &mut Walk) -> (u64, Option<u64>) {
     let mut bytes = 0u64;
-    let mut newest = 0u64;
+    let mut newest = Some(0u64);
     let mut stack = vec![path.to_path_buf()];
     while let Some(p) = stack.pop() {
-        let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
-        walk.entries += 1;
-        if walk.entries > walk.max {
+        if walk.entries >= walk.max {
             walk.stopped = true;
-            break;
+            return (bytes, None);
         }
-        if let Some(ms) = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()) {
-            newest = newest.max(ms.as_millis() as u64);
-        }
+        walk.entries += 1;
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            newest = None;
+            continue;
+        };
+        newest = newest.and_then(|seen| {
+            let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+            Some(seen.max(modified.as_millis() as u64))
+        });
         if meta.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(&p) {
-                stack.extend(rd.flatten().map(|e| e.path()));
+            let Ok(rd) = std::fs::read_dir(&p) else {
+                newest = None;
+                continue;
+            };
+            for entry in rd {
+                match entry {
+                    Ok(child) => stack.push(child.path()),
+                    Err(_) => newest = None,
+                }
             }
         } else if meta.is_file() {
             bytes = bytes.saturating_add(meta.len());
@@ -244,15 +256,42 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
             items.push(Item { path: root.join(c), bytes, why: Why::BuildOutput });
         }
     }
-    for cache in &options.cache_roots {
-        let Ok(rd) = std::fs::read_dir(cache) else { continue };
-        let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for entry in entries {
-            if std::fs::symlink_metadata(&entry).map_or(true, |m| m.file_type().is_symlink()) {
+    let mut cache_partial = false;
+    'caches: for cache in &options.cache_roots {
+        if walk.stopped {
+            break;
+        }
+        let rd = match std::fs::read_dir(cache) {
+            Ok(rd) => rd,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                cache_partial = true;
                 continue;
             }
-            let (bytes, newest) = measure(&entry, &mut walk);
+        };
+        let mut entries = Vec::new();
+        for entry in rd {
+            match entry {
+                Ok(child) => entries.push(child.path()),
+                Err(_) => cache_partial = true,
+            }
+        }
+        entries.sort();
+        for entry in entries {
+            let Ok(meta) = std::fs::symlink_metadata(&entry) else {
+                cache_partial = true;
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let (bytes, Some(newest)) = measure(&entry, &mut walk) else {
+                if walk.stopped {
+                    break 'caches;
+                }
+                cache_partial = true;
+                continue;
+            };
             if options.now_ms.saturating_sub(newest) >= options.cache_idle_ms {
                 items.push(Item { path: entry, bytes, why: Why::StaleCache });
             }
@@ -277,7 +316,7 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
             .saturating_sub(build_bytes)
             .saturating_sub(INCLUDED_BYTES),
         entries: walk.entries,
-        partial: walk.stopped || git_partial,
+        partial: walk.stopped || git_partial || cache_partial,
         build_output_skipped: skipped,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     }
