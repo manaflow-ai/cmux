@@ -481,6 +481,7 @@ class TaskEnv:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
+                p.wait(timeout=5)
         for app in self.apps:
             penv.stop_app(app)
 

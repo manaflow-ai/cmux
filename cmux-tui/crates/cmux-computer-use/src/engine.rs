@@ -290,11 +290,15 @@ impl Engine {
     }
 
     /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke): no agent's Computer Use is active any more, so
-    /// every cursor hides and every preview turns done.
+    /// person's Revoke). Discard the cached observations and geometry as
+    /// well as the cursors, so the next authorized look is fresh.
     pub fn revoke_sessions(&self) {
         self.sessions.revoke_all(None);
         self.cursor.end_where(|_| true);
+        lock(&self.seen).clear();
+        lock(&self.last_display).clear();
+        lock(&self.agent_front).clear();
+        self.forget_all_session_seen();
     }
 
     /// The live preview's cards and watchers.
