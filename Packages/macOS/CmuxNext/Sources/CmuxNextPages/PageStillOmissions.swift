@@ -16,7 +16,8 @@ public import WebKit
 /// of a page (``PageWebView/snapshot()``, ``PageWebView/clearAreaSnapshot()``, ``PageWebView/picture(maxPixelWidth:)``,
 /// and a bare WebKit view's, ``WKWebView/stillWithoutOmissions()``) is taken with the rail's strip left clear, so only
 /// the live rail ever draws.
-public enum PageStillOmissions {
+public struct PageStillOmissions {
+    public init() {}
     /// The parts a picture leaves out: the agent chat's scroll rail (webviews threadMinimap `.acpmux-minimap__rail`),
     /// and anything a page marks `data-cmux-still-omit`.
     static let selector = ".acpmux-minimap__rail, [data-cmux-still-omit]"
