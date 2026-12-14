@@ -33,6 +33,8 @@ type RowSnapshot = {
   harness: string;
   words: string;
   modes: string;
+  efforts: string;
+  fast: boolean | undefined;
   own: boolean;
 };
 type CatalogCache = {
@@ -59,7 +61,7 @@ const MODEL_SEARCH: SearchConfig<SearchRow<QueryModel, unknown>> = {
 };
 
 /// The last index made: the next one (a live catalog update makes every model object again) reuses
-/// its prepared fields for every model whose harness, id and name did not change.
+/// its prepared fields and query rankings when every input they read did not change.
 let lastText: SearchIndex<SearchRow<QueryModel, unknown>> | undefined;
 let lastCatalog: CatalogCache | undefined;
 /// The model picker's search over a catalog of any size (a router's thousands of models), through the
@@ -113,6 +115,8 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       harness: row.harness,
       words: row.words,
       modes: row.modes.join("\u0000"),
+      efforts: row.model.efforts?.join("\u0000") ?? "",
+      fast: row.model.fast,
       own: this.own(row.entry),
     }));
     const reusable =
@@ -247,6 +251,8 @@ function sameCatalog(a: readonly RowSnapshot[], b: readonly RowSnapshot[]): bool
       left.harness !== right.harness ||
       left.words !== right.words ||
       left.modes !== right.modes ||
+      left.efforts !== right.efforts ||
+      left.fast !== right.fast ||
       left.own !== right.own
     )
       return false;

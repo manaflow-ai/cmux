@@ -256,3 +256,30 @@ test("cached results do not cross entry boundaries", () => {
   );
   expect(split.find(parseQuery("fable", efforts)).map((row) => row.model.id)).toEqual(["fable-5", "fable-5-2"]);
 });
+
+test("cached rankings invalidate when effort or Fast support changes", () => {
+  const local = { id: "fable-5", name: "Fable 5", efforts: ["medium"], fast: true };
+  const router = { id: "router/fable-5", name: "Fable 5", efforts: ["low"], fast: false };
+  const catalog = [
+    { name: "Local", models: [local] },
+    { name: "Router", models: [router] },
+  ];
+  const query = parseQuery("fable medium fast", effortWords(catalog.flatMap((entry) => entry.models)));
+  const first = new ModelSearchIndex(
+    catalog,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(first.find(query).map((row) => row.entry.name)).toEqual(["Local", "Router"]);
+
+  local.efforts = ["low"];
+  router.efforts = ["medium"];
+  local.fast = false;
+  router.fast = true;
+  const swapped = new ModelSearchIndex(
+    catalog,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(swapped.find(query).map((row) => row.entry.name)).toEqual(["Router", "Local"]);
+});
