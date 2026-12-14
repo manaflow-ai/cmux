@@ -49,6 +49,18 @@ class RoutingMetricsTests(unittest.TestCase):
         ])
         self.assertEqual(r["adjacent_unchanged_native_reads"], 1)
 
+    def test_codex_normalized_server_names(self):
+        r = route_summary([
+            call("cmux.browser_repl_eval"), call("cmux_computer_use.screenshot", window="1"),
+            call("cmux_computer_use.screenshot", window="1", unchanged=True),
+            call("cmux.browser_repl_eval"), call("cua_driver.screenshot", window="1"),
+            call("cua_driver.screenshot", window="1", unchanged=True),
+            call("unrelated_driver.screenshot", window="1", unchanged=True),
+        ])
+        self.assertEqual(r["route_calls"], dict(browser=2, native=4, opaque=0, other=1))
+        self.assertEqual(r["route_switches"], dict(browser_to_native=2, native_to_browser=1))
+        self.assertEqual(r["adjacent_unchanged_native_reads"], 2)
+
     def test_empty(self):
         self.assertEqual(route_summary([]), {"route_calls": dict(browser=0, native=0, opaque=0, other=0),
                          "route_switches": dict(browser_to_native=0, native_to_browser=0),
