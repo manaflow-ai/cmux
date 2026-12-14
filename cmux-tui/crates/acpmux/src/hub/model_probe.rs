@@ -637,7 +637,7 @@ impl Hub {
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
-        let family_name = family.clone();
+        let walks = super::model_probe_efforts::probe_walks(name, profile);
         let env = profile.env.clone();
         let (binary, auth) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
@@ -685,7 +685,7 @@ impl Hub {
             }
             // A harness that names a model's levels only once it is selected (OpenCode): each
             // listed model's, asked on this session before it ends (`model_probe_efforts`).
-            let walked = if super::model_probe_efforts::walks_models(&family_name) {
+            let walked = if walks {
                 super::model_probe_efforts::walk(&child, &res).await
             } else {
                 Default::default()

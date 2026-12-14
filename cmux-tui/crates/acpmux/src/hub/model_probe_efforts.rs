@@ -29,6 +29,11 @@ pub(super) fn walks_models(family: &str) -> bool {
     PER_MODEL_FAMILIES.contains(&family)
 }
 
+/// Whether the probe of harness `name` running `profile` walks its models.
+pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -> bool {
+    walks_models(&crate::config::derive_family(name, profile))
+}
+
 /// The model ids `session/new` lists in its `model` option, except the one it runs now (its
 /// levels are already in the answer).
 fn listed_models(config_options: &[Value]) -> Vec<String> {
@@ -71,7 +76,8 @@ pub(super) async fn walk(
         let Some(answered) = answer.get("configOptions").and_then(Value::as_array) else {
             continue;
         };
-        if let Some((selected, levels)) = crate::model_catalog::option_efforts(answered)
+        if let Some((selected, levels)) =
+            crate::model_catalog::option_efforts(answered, answer.get("models"))
             && selected == model
         {
             out.insert(model, levels);
