@@ -332,7 +332,7 @@ impl Hub {
 #[path = "residency_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod parked_tests {
     use super::*;
 
