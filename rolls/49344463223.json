@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49344463223",
+  "recorded_at": "2026-12-14T17:22:56Z",
+  "reason": "cmux-tui d18c667a0f31 changes the image's cmux-tui (pinned e2c501e51085)",
+  "dry_run": false,
+  "cmux_tui": "d18c667a0f316a6ff22b747cea59b42eafe2a068",
+  "fixes": [
+    {
+      "sha": "17fd52582ac3e5c9a4115b9eca667e76f9e62d46",
+      "mergedAt": "2026-12-14T16:05:26Z",
+      "subject": "computer-use: publish completed recordings atomically and prune abandoned partials (#83329)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T17:22:56Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49344463223#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
