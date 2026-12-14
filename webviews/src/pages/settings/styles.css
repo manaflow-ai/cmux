@@ -1367,6 +1367,20 @@ mark {
   color: var(--muted-text);
 }
 
+/* Settings > Models: a connection's name, then where it serves chats (Local, Cloud, Both). The refined look sets
+   its own title line (look.css); the badge never shrinks or wraps under the name. */
+.models-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.models-place {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .accounts-facts {
   display: flex;
   flex-wrap: wrap;
