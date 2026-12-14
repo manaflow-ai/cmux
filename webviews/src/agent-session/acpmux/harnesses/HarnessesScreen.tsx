@@ -1,3 +1,4 @@
+import { loginTerminal } from "../loginTerminal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { AgentMark } from "../../shared/AgentMark";
@@ -8,7 +9,7 @@ import { Icon } from "../icons/Icon";
 import { openModelSettings } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
-import { harnessRows, type HarnessRow, type HarnessStatus, SETUP_COMMANDS } from "./harnessRows";
+import { harnessRows, type HarnessRow, type HarnessStatus, setupHarnesses } from "./harnessRows";
 import { HostCommandFailed, runHostCommand } from "./hostCommand";
 import { installFailure, installProgress } from "./installRetry";
 import "./harnesses.css";
@@ -331,7 +332,7 @@ export function HarnessesScreen({
     launch(
       row,
       "tab.open",
-      { kind: "terminal", text: login, ...inFolder, run: true, keep: true },
+      loginTerminal(login, cwd),
       () => mark(row.harness, { kind: "waiting" }),
       { retrySignIn: true, login },
     );
@@ -441,7 +442,7 @@ export function HarnessesScreen({
                       ? { label: t("harnesses.checkAgain"), run: () => checkAgain(row) }
                       : otherFix
               : undefined;
-          const setup = (!doing || stuck) && row.login && SETUP_COMMANDS[row.harness] &&
+          const setup = (!doing || stuck) && row.login && setupHarnesses.has(row.harness) &&
             (row.status === "ready" || row.status === "unavailable") && health[row.harness]?.auth !== "signedIn"
             ? { label: t("harnesses.signIn"), run: () => retrySignIn(row, row.login!) }
             : undefined;

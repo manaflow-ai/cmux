@@ -198,9 +198,19 @@ const providerHarnesses: CatalogHarness[] = [
     ],
   },
   {
+    id: "github-copilot-cli",
+    // l10n-allow: product name
+    name: "GitHub Copilot CLI",
+    brand: "copilot",
+    families: ["github-copilot-cli", "copilot"],
+    modelSource: "probe",
+    docsUrl: "https://docs.github.com/copilot/how-tos/copilot-cli/install-copilot-cli",
+    models: [],
+  },
+  {
     id: "github-copilot",
     // l10n-allow: a product's name
-    name: "GitHub Copilot",
+    name: "GitHub Copilot (OpenCode)",
     brand: "opencode",
     families: ["github-copilot"],
     modelSource: "catalog",
@@ -244,6 +254,9 @@ function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
         models: fallback.models,
       });
   }
+  const provider = byId.get("github-copilot");
+  if (provider?.name === "GitHub Copilot" && provider.brand === "opencode")
+    byId.set(provider.id, { ...provider, name: "GitHub Copilot (OpenCode)" });
   return [...byId.values()];
 }
 

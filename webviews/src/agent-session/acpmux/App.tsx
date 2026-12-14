@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
@@ -2443,21 +2444,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       },
       logIn: (_harness, login) => {
         healthStale.current = true;
-        void callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).catch(() => undefined);
+        void callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).catch(() => undefined);
       },
       openLogIn: (_harness, login) => {
         healthStale.current = true;
-        return callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).then(
+        return callNative("tab.open", loginTerminal(login, snapshot.summary?.cwd)).then(
           () => true,
           () => false,
         );

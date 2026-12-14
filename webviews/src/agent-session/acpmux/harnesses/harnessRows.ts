@@ -40,6 +40,27 @@ const npmOrNative = (program: string, npmPackage: string, native: string, probe:
     { probeUrl: probe },
   );
 
+const nativeAgent = (url: string, shell: string) =>
+  withNetworkRetry(vendorScript(url, shell), { probeUrl: new URL(url).origin });
+
+function nodeAgent(packages: string, program: string) {
+  const install = npmInstall("--engine-strict " + packages, program);
+  const adapter = program === "pi" ? ' && test -x "$prefix/bin/pi-acp"' : "";
+  return withNetworkRetry(
+    `if ! command -v npm >/dev/null 2>&1; then brew install node || exit $?; fi
+     ${install}${adapter}`,
+    { probeUrl: "https://registry.npmjs.org" },
+  );
+}
+
+const copilotInstall = nodeAgent("@github/copilot", "copilot");
+const openCodeInstall = npmOrNative(
+  "opencode",
+  "opencode-ai",
+  vendorScript("https://opencode.ai/install", "bash"),
+  "https://opencode.ai",
+);
+
 /// The command that installs a harness's CLI, run in place by Install (the rest open their setup
 /// page). Keyed by the acpmux harness id.
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
@@ -56,25 +77,21 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     vendorScript("https://chatgpt.com/codex/install.sh", "CODEX_NON_INTERACTIVE=1 sh"),
     "https://chatgpt.com",
   ),
-  muse: withNetworkRetry("curl -fsSL https://dev.meta.ai/install.sh | bash", { probeUrl: "https://dev.meta.ai" }),
-  opencode: npmOrNative(
-    "opencode",
-    "opencode-ai",
-    vendorScript("https://opencode.ai/install", "bash"),
-    "https://opencode.ai",
-  ),
-  "github-copilot": npmOrNative("opencode", "opencode-ai", vendorScript("https://opencode.ai/install", "bash"), "https://opencode.ai"),
-  openrouter: npmOrNative("opencode", "opencode-ai", vendorScript("https://opencode.ai/install", "bash"), "https://opencode.ai"),
+  muse: nativeAgent("https://dev.meta.ai/install.sh", "bash"),
+  opencode: openCodeInstall,
+  "github-copilot": openCodeInstall,
+  openrouter: openCodeInstall,
+  "github-copilot-cli": copilotInstall,
+  copilot: copilotInstall,
   gemini: npmOrNative("gemini", "@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
-  deepseek: withNetworkRetry("if command -v npm >/dev/null 2>&1; then npm install -g --engine-strict @deepseek-ai/dsh; else brew install node && npm install -g --engine-strict @deepseek-ai/dsh; fi", { probeUrl: "https://registry.npmjs.org" }),
-  prime: withNetworkRetry("curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh", { probeUrl: "https://app.primeintellect.ai" }),
-  omp: withNetworkRetry("curl -fsSL https://omp.sh/install | sh", { probeUrl: "https://omp.sh" }),
-  hermes: withNetworkRetry("curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash -s -- --non-interactive", { probeUrl: "https://raw.githubusercontent.com" }),
-  // The adapter speaks ACP over stdin. Probe its CLI and check the adapter separately.
-  pi: withNetworkRetry(
-    `if command -v npm >/dev/null 2>&1; then npm install -g @earendil-works/pi-coding-agent pi-acp; else if command -v brew >/dev/null 2>&1; then brew install node || exit $?; else echo "Install Node.js with npm and retry." >&2; exit 1; fi; npm install -g @earendil-works/pi-coding-agent pi-acp; fi`,
-    { probeUrl: "https://registry.npmjs.org" },
+  deepseek: nodeAgent("@deepseek-ai/dsh", "dsh"),
+  prime: nativeAgent("https://app.primeintellect.ai/prime-agent/install.sh", "sh"),
+  omp: nativeAgent("https://omp.sh/install", "sh"),
+  hermes: nativeAgent(
+    "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh",
+    "bash -s -- --non-interactive",
   ),
+  pi: nodeAgent("@earendil-works/pi-coding-agent pi-acp", "pi"),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
@@ -100,12 +117,10 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   ),
 };
 
-export const SETUP_COMMANDS: Readonly<Record<string, string>> = {
-  muse: "muse login", "muse-code": "muse login", grok: "grok login", prime: "prime-agent",
-  pi: "pi", deepseek: "dsh web", kiro: "kiro-cli login", openclaw: "openclaw onboard",
-  cursor: "cursor-agent login", hermes: "hermes model", omp: "omp login",
-  "github-copilot": "opencode auth login", openrouter: "opencode auth login",
-};
+export const setupHarnesses = new Set([
+  "muse", "muse-code", "grok", "prime", "pi", "deepseek", "kiro", "openclaw", "cursor", "hermes", "omp",
+  "github-copilot", "openrouter", "copilot", "github-copilot-cli",
+]);
 
 export type HarnessRow = {
   /** The id acpmux runs it under (`chat.new`'s harness, `harness.health`'s id). */
@@ -184,7 +199,7 @@ export function harnessRows(
       const checked = health[harness];
       // Health carries the account-home-qualified command; catalog auth.login
       // is the unqualified fallback while health has not answered.
-      const login = checked?.login?.trim() || loginFor([], acpmux, harness) || (!entry.endpoint ? SETUP_COMMANDS[harness] : undefined);
+      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
       const verdict = checked?.verdict;
       const status: HarnessStatus = verdict
         ? verdictStatus(verdict, entry.unavailable)

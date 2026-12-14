@@ -7,6 +7,7 @@
 // same progress however often the menu opens and closes; a new pick replaces it.
 import { useSyncExternalStore } from "react";
 import { confirmedLogin, discoverAfterInstall, type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
+import { loginFor } from "./localAccountSignIn";
 import { HostCommandFailed, runHostCommand } from "./harnesses/hostCommand";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -170,7 +171,7 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
     phase(run, { kind: "ready" });
     return;
   }
-  login = checked?.login?.trim() || setup.login || SETUP_COMMANDS[id];
+  login = checked?.login?.trim() || setup.login || loginFor([], [], id);
   if (!login) {
     phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
     return;

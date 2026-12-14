@@ -59,7 +59,7 @@ afterEach(async () => {
   saved.clear();
 });
 
-type Opened = { kind: string; text: string; cwd?: string; run: boolean };
+type Opened = { kind: string; text: string; cwd?: string; run: boolean; keep?: boolean; beside?: boolean };
 type Call = {
   method: string;
   params: Record<string, unknown>;

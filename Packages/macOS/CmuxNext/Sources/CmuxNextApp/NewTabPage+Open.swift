@@ -162,6 +162,9 @@ extension NewTabPage {
             if docksChat, let pane { MainPaneLayout.dockChat(of: pane, keeping: surface, focus: true, services: services) }
         }
         if case .terminal = request.kind, request.run, command(request.text) == nil { return }; if request.cloudTerminal != nil { return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: false) } // opens nothing; a Cloud v2 chat's Terminal opens on the chat's right and the chat stays
+        if request.kind == .terminal, request.keep, request.beside {
+            return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: false)
+        }
         // The pick lands where links do, in the pane on the right (Lawrence 2026-10-19); the Debug toggle
         // `newTab.picksFollowLinks` off keeps it in the page's place, like a browser's new tab (Leo 2026-10-20), as do the page's create buttons (`inPlace`)
         // and a browser pick, a navigation (Lawrence 2026-11-11: `navigatesInPlace`; Option-Return's `beside` opens where links go).
@@ -242,6 +245,12 @@ extension NewTabPage {
         }
         let make: LinkOpener.Make = { makeTab($0, $1, nil) }
         if request.cloudTerminal != nil, CloudChatFocus.placeHeldTerminal(ofChat: key, services: services, make: makeTab) { return } // asked for from a machine tab: in its pane
+        // Keep the login source visible even when ordinary links open in the same pane.
+        if request.kind == .terminal, request.keep, request.beside, request.cloudTerminal == nil,
+           ChatColumnPlacement.pagePick(from: pane) == nil {
+            _ = services.linkOpener.openInSplit(of: pane, edge: .right, make)
+            return
+        }
         services.linkOpener.open(from: pane, kind: request.kind.rightColumnKind, opening: .tool, make)
     }
 

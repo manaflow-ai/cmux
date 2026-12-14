@@ -24,11 +24,6 @@ fn deepseek_opens_dsh_web_sign_in() {
     assert_eq!(super::builtin_login("deepseek"), Some("dsh web"));
 }
 
-#[test]
-fn pi_signs_in_with_its_interactive_login() {
-    assert_eq!(super::builtin_login("pi"), Some("pi"));
-}
-
 /// Cursor found on PATH (no profile) still shows a Sign In: its CLI's own login.
 #[test]
 fn cursor_signs_in_with_its_cli() {

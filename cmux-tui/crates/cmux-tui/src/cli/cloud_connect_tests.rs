@@ -151,7 +151,7 @@ fn parses_every_verb() {
 fn refuses_bad_usage_and_never_takes_a_secret_in_argv() {
     for args in [
         &["api-key"][..],
-        &["api-key", "--provider", "google"],
+        &["api-key", "--provider", "unknown"],
         &["api-key", "--provider", "openai", "--key", "sk-x"],
         &["claude", "sk-ant-oat01-x"],
         &["claude", "--token", "sk-ant-oat01-x"],

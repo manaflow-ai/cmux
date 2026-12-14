@@ -1,3 +1,4 @@
+import { loginTerminal } from "../loginTerminal";
 // Post-onboarding one-time inline agent list below the New Tab composer.
 // Reuses the real Harnesses health, in-place CLI install, and terminal login pipeline,
 // renders as bare hairline rows with an X dismiss button, and adapts its heading based on
@@ -7,7 +8,7 @@ import { Button } from "../../../ui/Button";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
 import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
-import { SETUP_COMMANDS, harnessRows, type HarnessRow } from "../harnesses/harnessRows";
+import { setupHarnesses, harnessRows, type HarnessRow } from "../harnesses/harnessRows";
 import { HostCommandFailed, runHostCommand } from "../harnesses/hostCommand";
 import { installFailure, installProgress } from "../harnesses/installRetry";
 import { useT } from "../i18n";
@@ -243,7 +244,7 @@ export function PostOnboardingAgents({
     if (launching.current.has(row.harness)) return;
     launching.current.add(row.harness);
     mark(row.harness, { kind: "launching" });
-    void callNative("tab.open", { kind: "terminal", text: login, ...inFolder, run: true, keep: true }).then(
+    void callNative("tab.open", loginTerminal(login, cwd)).then(
       () => {
         launching.current.delete(row.harness);
         if (live.current) mark(row.harness, { kind: "waiting" });
@@ -326,7 +327,7 @@ export function PostOnboardingAgents({
                   >
                     {t("harnesses.retry")}
                   </Button>
-                ) : row.login && SETUP_COMMANDS[row.harness] &&
+                ) : row.login && setupHarnesses.has(row.harness) &&
                   ((row.status === "ready" && raw?.kind === "done") || row.status === "unavailable") &&
                   effectiveHealth[row.harness]?.auth !== "signedIn" ? (
                   <Button bare type="button" className="nt-post-agents-btn" onClick={() => runSignIn(row, row.login!)}>

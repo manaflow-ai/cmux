@@ -1,6 +1,5 @@
 //! OpenRouter OAuth exchanges the loopback callback for a normal provider key.
 //! The client that starts approval owns the verifier and its loopback listener.
-//! The code, verifier and returned key stay in the daemon.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use std::sync::Arc;

@@ -1,3 +1,4 @@
+import { loginTerminal } from "../loginTerminal";
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
 import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
@@ -833,13 +834,7 @@ export function drawPaneComposer({
                     if (action === "signIn") {
                       if (switchLoginCommand && !startsElsewhere) {
                         healthStale.current = true;
-                        void callNative("tab.open", {
-                          kind: "terminal",
-                          text: switchLoginCommand,
-                          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-                          run: true,
-                          keep: true,
-                        }).catch(() => undefined);
+                        void callNative("tab.open", loginTerminal(switchLoginCommand, snapshot.summary?.cwd)).catch(() => undefined);
                       }
                       return;
                     }

@@ -55,14 +55,10 @@ if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi
     "sh",
     `IFS= read -r script; if [ -n "$CODEX_NON_INTERACTIVE" ]; then echo "sh <$script> CODEX_NON_INTERACTIVE=$CODEX_NON_INTERACTIVE" >> "${log}"; else echo "sh <$script>" >> "${log}"; fi`,
   );
-  if (withNpm) {
-    stub("npm", `if [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi`);
-    mkdirSync(join(dir, "bin"));
-    for (const name of ["claude", "codex", "opencode", "gemini", "openclaw", "pi", "pi-acp"])
-      stub(`bin/${name}`, `[ "$1" = --version ] || exit 2; exit ${broken ? 126 : 0}`);
-  } else {
-    stub("pending-npm", `echo "npm $*" >> "${log}"`);
-  }
+  stub(withNpm ? "npm" : "pending-npm", `if [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi`);
+  mkdirSync(join(dir, "bin"));
+  for (const name of ["claude", "codex", "opencode", "gemini", "openclaw", "pi", "pi-acp", "dsh", "copilot"])
+    stub(`bin/${name}`, `[ "$1" = --version ] || exit 2; exit ${broken ? 126 : 0}`);
   const result = Bun.spawnSync(["/bin/sh", "-c", command], { env: { PATH: dir, HOME: dir } });
   return {
     code: result.exitCode,
@@ -128,20 +124,21 @@ test("without npm, a download the network dropped waits for the network, then in
   }
 });
 
-const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro", "cursor"] as const;
+const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro", "cursor", "muse", "hermes", "prime", "omp"] as const;
 
 test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capable dsh", () => {
   for (const [id, packages] of [
     ["pi", "@earendil-works/pi-coding-agent pi-acp"],
     ["deepseek", "@deepseek-ai/dsh"],
+    ["github-copilot-cli", "@github/copilot"],
   ] as const) {
     expect(run(INSTALL_COMMANDS[id]!, true)).toEqual({
       code: 0,
-      log: [`npm install -g${id === "deepseek" ? " --engine-strict" : ""} ${packages}`],
+      log: [`npm install -g --engine-strict ${packages}`],
     });
     expect(run(INSTALL_COMMANDS[id]!, false)).toEqual({
       code: 0,
-      log: ["brew install node", `npm install -g${id === "deepseek" ? " --engine-strict" : ""} ${packages}`],
+      log: ["brew install node", `npm install -g --engine-strict ${packages}`],
     });
   }
 });
@@ -162,7 +159,7 @@ for (const harness of vendorScripts) {
   });
 }
 
-for (const id of ["claude", "codex", "gemini", "opencode", "openclaw"]) {
+for (const id of ["claude", "codex", "gemini", "opencode", "openclaw", "pi", "deepseek", "github-copilot-cli"]) {
   test(`${id} rejects an npm install that left a broken launcher`, () => {
     expect(run(INSTALL_COMMANDS[id]!, true, 0, 0, true).code).toBe(126);
   });
@@ -171,6 +168,6 @@ for (const id of ["claude", "codex", "gemini", "opencode", "openclaw"]) {
 test("Pi installs the maintained CLI together with its ACP adapter", () => {
   expect(run(INSTALL_COMMANDS.pi!, true)).toEqual({
     code: 0,
-    log: ["npm install -g @earendil-works/pi-coding-agent pi-acp"],
+    log: ["npm install -g --engine-strict @earendil-works/pi-coding-agent pi-acp"],
   });
 });

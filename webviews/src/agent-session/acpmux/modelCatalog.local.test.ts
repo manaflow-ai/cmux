@@ -575,7 +575,7 @@ test("the live Grok reasoning option applies to the selected model only", async 
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [{ id: "grok", name: "Grok", models: [{ id: "grok-4.7" }, { id: "grok-build-0.1" }] }],
     session: { harness: "grok", model: "grok-4.7", configOptions: [
-      { id: "reasoning", name: "Reasoning", type: "select", currentValue: "high", options: [
+      { id: "reasoning", currentValue: "high", options: [
         { value: "low", name: "Low" }, { value: "high", name: "High" },
       ] },
     ] },
