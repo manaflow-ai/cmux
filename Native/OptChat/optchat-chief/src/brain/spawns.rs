@@ -4260,15 +4260,17 @@ pub(super) const BRIEF_WAIT: std::time::Duration = std::time::Duration::from_sec
 pub(super) const BRIEF_SENDS: u32 = 3;
 
 /// Whether acpmux took any send of subagent `id`'s brief: a prompt or turn
-/// start with one of its brief prompt ids (`optchat-sub:<id>:`), or one with
-/// no prompt id at all (an acpmux that does not echo ids).
+/// start with one of its prompt ids (`optchat-sub:<id>`, alone or followed by
+/// `:`), or one with no prompt id at all (an acpmux that does not echo ids).
 pub(super) fn brief_landed(events: &[AcpmuxEvent], id: &str) -> bool {
-    let ours = format!("{PROMPT_PREFIX}sub:{id}:");
+    let ours = format!("{PROMPT_PREFIX}sub:{id}");
     events.iter().any(|e| {
         e.dir == "mux"
             && matches!(e.kind.as_str(), "user_message" | "turn_started")
             && match e.msg.get("promptId").and_then(Value::as_str) {
-                Some(p) => p.starts_with(&ours),
+                Some(p) => p
+                    .strip_prefix(&ours)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(':')),
                 None => true,
             }
     })
