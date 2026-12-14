@@ -740,6 +740,32 @@ class PlanTest(unittest.TestCase):
         self.assertEqual((result["side"], result["copy"]), ("try-test", None))
         self.assertEqual(made, [])
 
+    def test_failed_run_plan_preserves_the_existing_copy(self):
+        app = self.fake_app(self.fx.base)
+        with unittest.mock.patch.object(hv, "plan", side_effect=hv.LookError("plan unavailable")), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop:
+            code, text = self.cli("run", "--source", f"sha:{self.fx.base}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("plan unavailable", text)
+        stop.assert_not_called()
+
+    def test_failed_copy_inspection_preserves_the_existing_copy(self):
+        app = self.fake_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        with unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "state", side_effect=OSError("state unavailable")), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop, \
+                unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("state unavailable", text)
+        stop.assert_not_called()
+
     def test_swift_app_fallback_is_only_for_the_carried_swift_layer(self):
         self.assertTrue(hv.can_build_swift_app({"needs_build": True, "build": {"Swift": ["App.swift"]}}))
         self.assertFalse(hv.can_build_swift_app({
@@ -1136,6 +1162,7 @@ class PlanTest(unittest.TestCase):
         app = self.fake_app(self.fx.base)
         head = self.fx.change({"cmux-tui/crates/cmux-tui/src/lib.rs": "pub fn broken() {}\n"})
         launched = []
+        stopped = []
         tmp = self.tmp.name
 
         class FakeSide:
@@ -1157,6 +1184,7 @@ class PlanTest(unittest.TestCase):
                 return Path(tmp) / "try-test.app"
 
             def stop(self, keep_dev_server_of=None):
+                stopped.append(self.name)
                 return []
 
         with unittest.mock.patch.object(hv, "Side", FakeSide), \
@@ -1168,6 +1196,7 @@ class PlanTest(unittest.TestCase):
                                   "--repo", str(self.fx.repo), "--side", "try-test")
         self.assertEqual(code, hv.EXIT_FAILED)
         self.assertEqual(launched, [])
+        self.assertEqual(stopped, ["try-test"])
         self.assertIn("no published daemon", text)
 
     def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False):
