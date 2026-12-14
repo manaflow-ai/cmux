@@ -50,7 +50,6 @@ class ReactFleetHandoff(unittest.TestCase):
             ("browser job held", "full", "full", "1", self.browser_paths, "actions"),
             ("browser job and step routed", "full", "full", "0", self.browser_paths, "fleet"),
             ("unrelated path", "full", "full", "0", ["cmux-tui/Cargo.toml"], "actions"),
-            ("unknown head tier", "", "full", "0", self.browser_paths, "actions"),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             payload = Path(tmp) / "event.json"
@@ -74,6 +73,17 @@ class ReactFleetHandoff(unittest.TestCase):
                     for override in ({"CI_FULL_CI": "true"}, {"GITHUB_EVENT_NAME": "push"}):
                         where, _ = react_apps_fleet.decide("sampled", matrix, direct, env | override, routed)
                         self.assertEqual(where, "actions")
+
+    def test_no_head_tier_keeps_the_step_table_route(self):
+        # A ci-web.yml that passes no head tier (absent or empty) keeps the step-table route (cmux-infra#8206),
+        # so no PR's React check moves to Actions before the workflow sends the tier.
+        for tier in (None, "", " "):
+            for routed in (True, False):
+                env = {} if tier is None else {"CI_PR_HEAD_TIER": tier}
+                with self.subTest(tier=tier, routed=routed), patch.dict(os.environ, env, clear=True), \
+                        patch.object(react_apps_fleet, "diff_step_routed", return_value=routed) as legacy:
+                    self.assertIs(react_apps_fleet.step_routed(ROOT), routed)
+                    legacy.assert_called_once_with(ROOT)
 
     def test_aggregate_requires_affected_landing_and_caches_test_success(self):
         workflow = (ROOT / ".github/workflows/ci-web.yml").read_text()
