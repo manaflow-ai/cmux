@@ -2744,7 +2744,7 @@ impl PushedTurn {
         // Felt time (machine clock): prompt to first output and to the turn's end.
         let mut turn_ms = json!({"first_output": self.first_output_ms, "end": self.turn_ms, "prompt_at": self.prompt_at});
         if let Some(t) = turn_ms.as_object_mut() {
-            t.extend(self.marks)
+            t.extend(self.marks);
         }
         answer.set("turn_ms", turn_ms);
         if let Some(text) = &self.reply {
