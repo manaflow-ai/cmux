@@ -118,6 +118,7 @@ const NOOP_QUEUE_DRAWN: QueueDrawn = () => NOOP;
 
 /// Distance from the bottom considered "at the live edge" by TanStack Virtual's end-anchoring.
 const FOLLOW_END_THRESHOLD = 64;
+const CHASE_MAX_FRAME_PX = 22;
 /// Tighter distance required to automatically re-engage following when scrolling down to the bottom.
 const REENGAGE_END_THRESHOLD = 20;
 /// Distance from the bottom before showing the Jump to latest pill.
@@ -930,6 +931,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const [rowSizeTracker] = useState(() => new RowSizeChangeTracker());
   const itemSizeChanges = rowSizeTracker.changesOf(sessionId, rows, estimate.heights, estimateGaps, estimate.rough);
 
+  // While a turn streams the list follows by a bounded per-frame step (the legacy spring chase's
+  // contract: at most one line a frame, so Thinking trails Working closely and never lurches), not by
+  // the virtualizer's instant end-follow, which lands each block's growth in one frame.
+  const chaseOwnsFollow =
+    working && motionMode(typeof document === "undefined" ? undefined : document, scroller.current) === "full";
+
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
     // and scrollTop stay preserved; `mountedRanges` unmounts row DOM while hidden.
@@ -939,11 +946,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     getItemKey: getRowKey,
     itemKeyVersion,
     measureElement: measureRowElement,
-    followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "smooth" : false,
+    followOnAppend:
+      following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer && !chaseOwnsFollow ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
     // streaming growth near the bottom never pulls the reader back down after follow is released,
     // while keeping `anchorTo: "end"` active for prepend anchoring.
-    scrollEndThreshold: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? FOLLOW_END_THRESHOLD : -1,
+    scrollEndThreshold:
+      following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer && !chaseOwnsFollow ? FOLLOW_END_THRESHOLD : -1,
     overscan: OVERSCAN,
     paddingStart,
     paddingEnd,
@@ -951,6 +960,29 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     initialRect,
     onProgrammaticWrite: noteProgrammaticWrite,
   });
+
+  const chaseActiveRef = useRef(false);
+  const chaseWantedRef = useRef(false);
+  chaseWantedRef.current = following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer;
+  useEffect(() => {
+    if (!chaseOwnsFollow) return;
+    let raf = 0;
+    chaseActiveRef.current = true;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const el = scroller.current;
+      if (!el || !chaseWantedRef.current) return;
+      const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+      if (gap <= 0.5) return;
+      const step = Math.min(gap, CHASE_MAX_FRAME_PX, Math.max(1, gap * 0.3));
+      writeScrollTop(el, el.scrollTop + step, "anchor");
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      chaseActiveRef.current = false;
+      cancelAnimationFrame(raf);
+    };
+  }, [chaseOwnsFollow]);
 
   const virtualItems = virtualizer.virtualItems;
   const totalSize = virtualizer.totalSize;
