@@ -56,6 +56,11 @@ if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi
     `IFS= read -r script; if [ -n "$CODEX_NON_INTERACTIVE" ]; then echo "sh <$script> CODEX_NON_INTERACTIVE=$CODEX_NON_INTERACTIVE" >> "${log}"; else echo "sh <$script>" >> "${log}"; fi`,
   );
   stub(withNpm ? "npm" : "pending-npm", `if [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi`);
+  if (!withNpm) {
+    // The Node an earlier Install fetched from nodejs.org (nodeBootstrap): npm installs with it.
+    mkdirSync(join(dir, ".local/share/cmux-node/current/bin"), { recursive: true });
+    stub(".local/share/cmux-node/current/bin/npm", `if [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi`);
+  }
   mkdirSync(join(dir, "bin"));
   for (const name of ["claude", "codex", "opencode", "gemini", "openclaw", "pi", "pi-acp", "dsh", "copilot"])
     stub(`bin/${name}`, `[ "$1" = --version ] || exit 2; exit ${broken ? 126 : 0}`);
@@ -125,7 +130,7 @@ test("without npm, a download the network dropped waits for the network, then in
   }
 });
 
-const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro", "cursor", "muse", "hermes", "prime", "omp"] as const;
+const vendorScripts = ["claude", "codex", "opencode", "antigravity", "grok", "kiro", "cursor", "muse", "hermes", "prime", "omp"] as const;
 
 test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capable dsh", () => {
   for (const [id, packages] of [
@@ -195,4 +200,74 @@ for (const id of ["gemini", "openclaw", "pi", "deepseek", "github-copilot-cli"])
 // adds them later), so Install skips them.
 test("Hermes installs without its optional browser and computer-use downloads", () => {
   expect(INSTALL_COMMANDS.hermes).toContain("--non-interactive --skip-browser --skip-computer-use");
+});
+
+/// Runs the Pi install with no npm and no Node yet, against a nodejs.org stub serving `index.tab`,
+/// a real archive holding a stub npm, and `SHASUMS256.txt` with the archive's digest, or a wrong
+/// one when `tampered`.
+function fromNodejsOrg(tampered: boolean): { code: number; log: string[]; output: string } {
+  const dir = mkdtempSync(join(tmpdir(), "harness-node-"));
+  dirs.push(dir);
+  const log = join(dir, "log");
+  writeFileSync(log, "");
+  const version = "v26.15.0";
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const name = `node-${version}-darwin-${arch}`;
+  const dist = join(dir, "dist");
+  mkdirSync(join(dist, name, "bin"), { recursive: true });
+  writeFileSync(
+    join(dist, name, "bin/npm"),
+    `#!/bin/sh\nif [ "$1" = prefix ]; then echo "$HOME"; else echo "npm $*" >> "${log}"; fi\n`,
+  );
+  chmodSync(join(dist, name, "bin/npm"), 0o755);
+  Bun.spawnSync(["/usr/bin/tar", "-czf", join(dist, `${name}.tar.gz`), "-C", dist, name]);
+  const digest = new Bun.CryptoHasher("sha256").update(readFileSync(join(dist, `${name}.tar.gz`))).digest("hex");
+  writeFileSync(
+    join(dist, "index.tab"),
+    "version\tdate\tfiles\tnpm\tv8\tuv\tzlib\topenssl\tmodules\tlts\tsecurity\n" +
+      "v27.0.0\t2026-12-09\tosx-arm64-tar\t-\t-\t-\t-\t-\t-\t-\tfalse\n" +
+      `${version}\t2026-12-08\tosx-arm64-tar\t-\t-\t-\t-\t-\t-\tLithium\tfalse\n`,
+  );
+  writeFileSync(join(dist, "SHASUMS256.txt"), `${tampered ? "0".repeat(64) : digest}  ${name}.tar.gz\n`);
+  const bin = join(dir, "stubs");
+  mkdirSync(bin);
+  // curl URL -o FILE: the file of that name from the stub dist; the network check answers.
+  writeFileSync(
+    join(bin, "curl"),
+    `#!/bin/bash\nout=; url=; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift;; https://*) url=$1;; esac; shift; done\n` +
+      `[ "$out" = /dev/null ] && exit 0\necho "curl $url" >> "${log}"\n/bin/cp "${dist}/\${url##*/}" "$out"\n`,
+  );
+  chmodSync(join(bin, "curl"), 0o755);
+  mkdirSync(join(dir, "home/bin"), { recursive: true });
+  for (const program of ["pi", "pi-acp"]) {
+    writeFileSync(join(dir, "home/bin", program), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(dir, "home/bin", program), 0o755);
+  }
+  const result = Bun.spawnSync(["/bin/sh", "-c", INSTALL_COMMANDS.pi!], {
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(dir, "home"), TMPDIR: dir },
+  });
+  return {
+    code: result.exitCode,
+    log: readFileSync(log, "utf8").trim().split("\n").filter(Boolean),
+    output: result.stdout.toString() + result.stderr.toString(),
+  };
+}
+
+test("with no npm, Install fetches the current Node LTS, checks it, then installs with its npm", () => {
+  const result = fromNodejsOrg(false);
+  expect(result.code).toBe(0);
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  expect(result.log).toEqual([
+    "curl https://nodejs.org/dist/index.tab",
+    `curl https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-${arch}.tar.gz`,
+    "curl https://nodejs.org/dist/v26.15.0/SHASUMS256.txt",
+    "npm install -g --engine-strict @earendil-works/pi-coding-agent pi-acp",
+  ]);
+});
+
+test("a Node archive that does not match nodejs.org's checksum is never unpacked or run", () => {
+  const result = fromNodejsOrg(true);
+  expect(result.code).toBe(1);
+  expect(result.output).toContain("did not match its checksum");
+  expect(result.log.filter((line) => line.startsWith("npm "))).toEqual([]);
 });
