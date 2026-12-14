@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49284845408",
+  "recorded_at": "2026-12-14T12:34:58Z",
+  "reason": "cmux-tui 49639729f326 changes the image's cmux-tui (pinned cbccdace3d65)",
+  "dry_run": false,
+  "cmux_tui": "49639729f3266f98842f0428aee0acad17bdf046",
+  "fixes": [
+    {
+      "sha": "49639729f3266f98842f0428aee0acad17bdf046",
+      "mergedAt": "2026-12-14T04:02:13-08:00",
+      "subject": "acpmux: desktop app chats are listed by default (Claude and Codex desktop) (#82801)"
+    },
+    {
+      "sha": "d8b190621518bf75ed458b9fa4c02f5cd4867d2f",
+      "mergedAt": "2026-12-14T11:49:09Z",
+      "subject": "perf(markdown): merge adjacent styled spans in place (#83201)"
+    },
+    {
+      "sha": "2e6c6626e8e0d9b7300217c5d65383cfb07bb261",
+      "mergedAt": "2026-12-14T11:48:38Z",
+      "subject": "cmux-pty: the re-run descriptor test proves it ran (1 passed) (#83172)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T12:34:58Z",
+    "snapshot_id": "sh-f0bb35b09c544ac4842c436d19631663",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49284845408): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8959e6fa26593a082c25da9df1dbfbdf4859c402",
+    "image": "cloud-native-auto-49639729-49284845408-1",
+    "revision": "ci-49284845408-1",
+    "at": "2026-12-14T12:34:58Z"
+  },
+  "rolled_back": false
+}
