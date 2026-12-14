@@ -63,6 +63,20 @@ Start with diagnostics for a user's broken installation; use debugging when
 investigating or changing the source implementation. Similarly, Cloud VM operations
 belong to `cmux-cloud-vm`, while its service implementation belongs to `cmux-backend`.
 
+## Checking instruction links
+
+Before sending changes to a skill or navigation page, check its relative inline
+link targets from the repository root:
+
+```sh
+python3 scripts/ci/agent_instructions.py --check-links docs/agent-index.md skills/README.md
+```
+
+Supply the actual pages you edited (including new files). This mode reports
+missing pages or relative link targets; it does not validate heading fragments,
+external URLs, or whether a command still works. Run it in a trusted checkout.
+The ordinary instruction checker and its existing CI scope are unchanged.
+
 ## Adding a skill
 
 Claude Code finds a repo skill only through `.claude/skills/<name>`, a link to `../../skills/<name>`
