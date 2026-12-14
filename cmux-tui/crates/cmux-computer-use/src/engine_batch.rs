@@ -117,6 +117,14 @@ struct Match {
     text: Option<String>,
 }
 
+/// Recognize the existing native clipped-value representation. A genuine
+/// ellipsis at this exact length is conservatively ambiguous.
+fn clipped_value_prefix(value: &str) -> Option<&str> {
+    value
+        .strip_suffix('…')
+        .filter(|prefix| prefix.chars().count() == crate::desktop::MAX_AX_VALUE_CHARS)
+}
+
 fn lower(s: &str) -> String {
     s.trim().to_lowercase()
 }
@@ -1058,17 +1066,21 @@ impl Engine {
             (Until::ValueEquals(_) | Until::ValueContains(_), None) => {
                 Probe::Not("no element matched".into())
             }
-            (Until::ValueEquals(v), Some(e)) if e.value == *v => {
+            (Until::ValueEquals(v), Some(e))
+                if e.value == *v && clipped_value_prefix(&e.value).is_none() =>
+            {
                 Probe::Met(format!("{} = {}", element_line(e), outline::quote(&outline::clip(&e.value, 120))))
             }
-            (Until::ValueContains(v), Some(e)) if e.value.contains(v.as_str()) => {
+            (Until::ValueContains(v), Some(e))
+                if clipped_value_prefix(&e.value).unwrap_or(&e.value).contains(v.as_str()) =>
+            {
                 Probe::Met(format!("{} = {}", element_line(e), outline::quote(&outline::clip(&e.value, 120))))
             }
             (_, Some(e)) => Probe::Not(format!(
                 "{}'s value is {}{}",
                 element_line(e),
                 outline::quote(&outline::clip(&e.value, 120)),
-                if e.value.ends_with('…') {
+                if clipped_value_prefix(&e.value).is_some() {
                     " (a long value is read cut short, at about 2000 characters on macOS, so text past that cannot match: wait on a shorter element or value)"
                 } else {
                     ""
