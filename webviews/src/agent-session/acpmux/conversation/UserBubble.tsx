@@ -128,7 +128,7 @@ export function UserBubble({
   const { edit, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
   const [editing, setEditing] = useState(false);
   // A prompt still on its way says so in its footer's time slot only (PromptDelivery.tsx).
-  const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.delivery?.queued));
+  const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.queued || row.delivery?.queued));
   const through = edit?.seqs.get(row.id);
   // Fork goes through the prompt's own turn, as right-click Fork does, so the new chat keeps it.
   const own = promptTurns?.get(row.id);
@@ -258,8 +258,11 @@ export function UserBubble({
   const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
   const showsLegacyFiles = legacyBands && Boolean(files?.length);
   // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
-  // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift").
-  const footer = (!row.failed || resendsItself(row.delivery)) && Boolean(text || hasAttachment || pending);
+  // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift"). An annotation-only prompt
+  // keeps its footer too (both while queued and once landed).
+  const footer =
+    (!row.failed || resendsItself(row.delivery)) &&
+    Boolean(text || hasAttachment || annotated?.annotations.length || pending);
   // A prompt with no recorded place for its attachments (sent before placing, or from a composer in
   // the strip view) draws them at the end of its bubble in the inline view, never in a band over it.
   const legacyInBubble = view === "inline" && legacyBands && hasBubble;

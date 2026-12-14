@@ -39,7 +39,7 @@ pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
     match id {
         "opencode" => &[("opencode", "opencode-ai")],
         // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
-        "pi" => &[("pi", "@mariozechner/pi-coding-agent"), ("pi-acp", "pi-acp")],
+        "pi" => &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")],
         _ => &[],
     }
 }
@@ -89,7 +89,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", CLAUDE_INSTALLER);
             let script = fetch(CLAUDE_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -108,7 +108,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", ANTIGRAVITY_INSTALLER);
             let script = fetch(ANTIGRAVITY_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -127,7 +127,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", MUSE_INSTALLER);
             let script = fetch(MUSE_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -146,7 +146,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", KIRO_INSTALLER);
             let script = fetch(KIRO_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
@@ -171,7 +171,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             if let Some(npm) = local_bin_path("npm") {
                 let names: Vec<&str> = packages.iter().map(|(_, pkg)| *pkg).collect();
@@ -206,12 +206,28 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
         // agent() admits only AGENTS, so no other id gets here.
         other => bail!("acpmux harness install has no installer for `{other}`"),
     };
-    Ok(result)
+    result
 }
 
-fn result_line(id: &str, path: &Path) -> Value {
-    let version = crate::harness_health::probe::installed_version(&path.display().to_string()).ok();
-    json!({"id": id, "installed": true, "path": path, "version": version})
+fn result_line(id: &str, path: &Path) -> Result<Value> {
+    use crate::harness_health::probe;
+    // pi-acp speaks ACP on stdin. Its companion CLI owns the version.
+    let cli = if id == "pi" {
+        let sibling = path.with_file_name("pi");
+        if is_executable(&sibling) {
+            sibling
+        } else {
+            local_bin_path("pi").ok_or_else(|| anyhow!("pi-acp needs the pi CLI"))?
+        }
+    } else {
+        path.to_owned()
+    };
+    let program = cli.to_string_lossy();
+    let version = match id {
+        "claude" | "codex" => probe::installed_version(&program).ok(),
+        _ => Some(probe::verified_install_version(&program).map_err(anyhow::Error::msg)?),
+    };
+    Ok(json!({"id": id, "installed": true, "path": path, "version": version}))
 }
 
 /// `claude` on PATH, else the native installer's `~/.local/bin/claude` (`machine-join.sh`'s `find_claude`).
