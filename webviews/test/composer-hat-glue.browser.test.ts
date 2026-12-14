@@ -3,11 +3,12 @@
 //
 // The tray is an in-flow sibling immediately above the composer. Its visual bottom must stay on the
 // same edge of the composer's visual top while the field grows and shrinks. Read both rects on every
-// requestAnimationFrame so a one-frame transform or measurement lag cannot hide between settled states.
+// painted frame so a one-frame transform or measurement lag cannot hide between settled states.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
+import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("composer-hat-glue.browser.test.ts", async () => {
@@ -50,6 +51,7 @@ await requireBrowserLane("composer-hat-glue.browser.test.ts", async () => {
     const port = (server.httpServer!.address() as { port: number }).port;
     const page = await browser.newPage({ viewport: { width: 760, height: 520 }, deviceScaleFactor: 1 });
     try {
+      await installPaintedFrames(page);
       await page.goto(`http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant: VARIANT })}`);
       await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
       await page.waitForSelector(".acpmux-running-tray");
@@ -70,8 +72,9 @@ await requireBrowserLane("composer-hat-glue.browser.test.ts", async () => {
         };
         state.__hatFrames = [];
         state.__hatSampling = true;
-        const sample = () => {
-          if (!state.__hatSampling) return;
+        // Each frame as it painted (paintedFrames.ts): the hats bottom against the composers top.
+        window.cmuxAfterPaint(() => {
+          if (!state.__hatSampling) return false;
           const tray = document.querySelector<HTMLElement>(".acpmux-dock > .acpmux-running-tray");
           const composer = document.querySelector<HTMLElement>(".acpmux-composer-box");
           if (tray && composer) {
@@ -84,9 +87,7 @@ await requireBrowserLane("composer-hat-glue.browser.test.ts", async () => {
               composerTop: composerRect.top,
             });
           }
-          requestAnimationFrame(sample);
-        };
-        requestAnimationFrame(sample);
+        });
       });
 
       for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Enter");

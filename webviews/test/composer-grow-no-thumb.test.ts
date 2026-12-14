@@ -60,6 +60,7 @@ await requireBrowserLane("composer-grow-no-thumb.test.ts", async () => {
     // first height, and the clip slid onto the box's rounded corner (ink 39 in the dark theme: the box's
     // fill against the page, no thumb pixel).
     const lane = await page.evaluate(async (selector) => {
+      // raf-read: the read matches the screenshot taken after these frames (see above); the field holds its first motion height across them.
       for (let frame = 0; frame < 2; frame++) await new Promise((done) => requestAnimationFrame(done));
       const field = document.querySelector<HTMLElement>(selector)!;
       const r = field.getBoundingClientRect();
