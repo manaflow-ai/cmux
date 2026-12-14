@@ -187,6 +187,15 @@ SERVED_KEY = "_served"
 # load a probe can wait out its PROBE_MINUTES on a size that keeps starting jobs: at 02:00:26Z on 2026-11-18
 # RUNNER_POOLS marked blacksmith-4vcpu-ubuntu-2404 dead while it had completed 11 jobs and ran 6 since 01:05Z.
 RECENT_START = dt.timedelta(minutes=15)
+# A controller need-class label (cmux-need-<words>) a job asks for literally, as CMUX_CHANNEL_X86_64_RUNNER's value
+# does: its runners register per job from one controller, so while that controller's host is down the label starts
+# nothing and every job on it waits for good (2026-12-11..14, the x86_64 channel's fat runner). The janitor writes
+# each such label's queue under NEED_KEY (queue_janitor.need_queues()); one that started no job in NEED_STALL while a
+# job waited, and runs none, is marked dead (label_evidence()), so a reader that checks `_dead`
+# (cmux-machine-channel.yml's linux_fat_runner) takes its fallback. A pattern, never a name: every need label alike.
+NEED_LABEL = re.compile(r"^cmux-need-[a-z0-9]+(?:-[a-z0-9]+)*$")
+NEED_KEY = "need"
+NEED_STALL = RECENT_START
 LINUX_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+(?:-arm)?)$")
 # A dead mark lasts this long unless seen again. The probe runs every 10 minutes and the janitor
 # sweeps about as often, so a label that is still dead is marked again before its mark expires,
@@ -1115,6 +1124,22 @@ def label_evidence(health: Mapping[str, Any] | None, snapshot: Mapping[str, Any]
                 # Positive evidence: it runs a job or started one while its oldest job waited, so a
                 # dead mark an older rule wrote from the wait alone is cleared now, not at DEAD_TTL.
                 started.add(label)
+        for label, load in (snapshot.get(NEED_KEY) or {}).items():
+            # A need label (NEED_LABEL): dead once a job waited NEED_STALL there with nothing started or running.
+            if not (isinstance(label, str) and NEED_LABEL.fullmatch(label) and isinstance(load, Mapping)):
+                continue
+            try:
+                queued = int(load.get("queued") or 0)
+                oldest = float(load.get("oldest_queued_minutes") or 0)
+            except (TypeError, ValueError):
+                continue
+            if queued <= 0 or oldest + age < NEED_STALL.total_seconds() / 60:
+                continue
+            if started_nothing_while_queued(snapshot, label, load, oldest, generated):
+                dead.add(label)
+                notes.append(f"{label}: {queued} queued, oldest {oldest:g} min, nothing started or running; dead")
+            elif isinstance(snapshot.get(LABEL_STARTED_KEY), Mapping):
+                started.add(label)
         for entry in snapshot.get("dead_labels") or ():
             if isinstance(entry, Mapping):
                 dead |= _labels(entry.get("label"))
@@ -1291,7 +1316,9 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         seen = parse_time(since)
         if seen is not None and now - seen < DEAD_TTL:
             marks[label] = since
-        elif seen is not None and known_now is not None and label not in known_now:
+        elif seen is not None and known_now is not None and label not in known_now \
+                and not NEED_LABEL.fullmatch(label):
+            # A need label's mark is judged again each pass (label_evidence()), so it expires at DEAD_TTL.
             # No fresh evidence about this label: it stays dead rather than taking jobs again on a guess.
             marks[label] = since
             lines.append(f"{label}: dead mark past {DEAD_TTL} kept; no fresh evidence about it this pass")
@@ -1307,7 +1334,7 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
             lines.append(f"{label}: dead (no job started there while one waited)")
         marks[label] = iso(now)
     known = {label for spec in pools.values() for label in members(spec)}
-    marks = {label: since for label, since in marks.items() if label in known}
+    marks = {label: since for label, since in marks.items() if label in known or NEED_LABEL.fullmatch(label)}
     served = {label: since for label, since in (current.get(SERVED_KEY) or {}).items() if label in known}
     for label in sorted(set(served_now)):
         if owned_ephemeral(label) and label in known and label not in served:
