@@ -81,6 +81,7 @@ import {
   HEADER_GLYPH,
   type ChatMenuItem,
   menuGroups,
+  drawnMenuRows,
   type ChatMenuChild,
   menuKeycap,
   menuItemForShortcut,
@@ -941,7 +942,7 @@ export function ChatMenu({
       >
         {children
           ? childRows(children)
-          : rows.map((row, index) =>
+          : drawnMenuRows(rows).map((row, index) =>
               row === "separator" ? (
                 // oxlint-disable-next-line react/no-array-index-key
                 <MenuSeparator key={`separator-${index}`} />

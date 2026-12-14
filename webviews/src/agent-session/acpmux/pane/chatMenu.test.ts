@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { setLinkScheme } from "../links";
 import type { AcpmuxSnapshot } from "../model";
+import { drawnMenuRows } from "../header/chatHeaderToolsModel";
 import { chatMenuItems, type ChatMenuDeps } from "./chatMenu";
 
 const t = ((key: string) => key) as ChatMenuDeps["t"];
@@ -8,6 +9,7 @@ const t = ((key: string) => key) as ChatMenuDeps["t"];
 function buildDeps(overrides: Partial<ChatMenuDeps> = {}): ChatMenuDeps {
   const snapshot = {
     sessionId: "sess-1",
+    canFork: true,
     canHandoff: true,
     isWorking: false,
     connection: "connected",
@@ -48,18 +50,10 @@ describe("chatMenuItems bloat guardrail", () => {
   test("stays at or below 10 top-level rows with the exact 8 conversation-level actions", () => {
     setLinkScheme("cmux");
     const items = chatMenuItems(buildDeps());
-    const rows = items.filter((item) => item !== "separator");
+    const rows = drawnMenuRows(items).filter((item) => item !== "separator");
 
     expect(rows.length).toBeLessThanOrEqual(10);
-    expect(rows.map((row) => row.key)).toEqual([
-      "fork",
-      "continue",
-      "copy",
-      "transcriptView",
-      "markUnread",
-      "archive",
-      "delete",
-    ]);
+    expect(rows.map((row) => row.key)).toEqual(["fork", "copy", "transcriptView", "markUnread", "archive", "delete"]);
 
     const deleteRow = rows.find((row) => row.key === "delete");
     expect(deleteRow?.destructive).toBe(true);
@@ -123,5 +117,67 @@ describe("chatMenuItems bloat guardrail", () => {
     ]) {
       expect(keys).not.toContain(forbidden);
     }
+  });
+});
+
+const keysOf = (items: ReturnType<typeof chatMenuItems>) =>
+  drawnMenuRows(items).map((row) => (row === "separator" ? "-" : row.key));
+
+describe("one chat menu for every agent", () => {
+  const snapshotWith = (deps: ChatMenuDeps, patch: Record<string, unknown>) =>
+    ({ ...deps.snapshot, ...patch }) as unknown as AcpmuxSnapshot;
+
+  test("Claude, Codex, Antigravity and opencode chats draw the same rows in the same order", () => {
+    setLinkScheme("cmux");
+    const base = buildDeps();
+    const keys = ["claude", "codex", "antigravity", "gemini", "opencode"].map((harness) =>
+      keysOf(
+        chatMenuItems({
+          ...base,
+          snapshot: snapshotWith(base, {
+            summary: { sessionId: "sess-1", title: "t", harness, family: harness },
+          }),
+        }),
+      ),
+    );
+    for (const each of keys) expect(each).toEqual(keys[0]!);
+    setLinkScheme(undefined);
+  });
+
+  test("Hand off to… is never drawn; a bare /continue still opens on its agents", () => {
+    const items = chatMenuItems(buildDeps());
+    expect(keysOf(items)).not.toContain("continue");
+    const handoff = items.find((row) => row !== "separator" && row.key === "continue");
+    expect(handoff !== "separator" && handoff?.expandOnly).toBe(true);
+    expect(handoff !== "separator" && handoff?.children?.map((child) => child.key)).toEqual(["codex"]);
+    // It sits after every group, so the drawn menu never ends on a line.
+    expect(drawnMenuRows(items).at(-1)).not.toBe("separator");
+  });
+
+  test("a turn running or nothing answered yet disables Fork and Copy rows instead of dropping them", () => {
+    const base = buildDeps();
+    const fresh = chatMenuItems({
+      ...base,
+      lastForkSeq: undefined,
+      snapshot: snapshotWith(base, { rows: [{ id: "u1", version: 1, at: 1, kind: "user", text: "hi" }] }),
+    });
+    expect(keysOf(fresh)).toEqual(keysOf(chatMenuItems(base)));
+    const fork = fresh.find((row) => row !== "separator" && row.key === "fork");
+    expect(fork !== "separator" && fork?.disabled).toBe(true);
+    const working = chatMenuItems({
+      ...base,
+      snapshot: snapshotWith(base, {
+        isWorking: true,
+        summary: { sessionId: "sess-1", title: "t", harness: "antigravity", family: "antigravity" },
+      }),
+    });
+    expect(keysOf(working)).toEqual(keysOf(chatMenuItems(base)));
+  });
+
+  test("Fork is left out only where acpmux serves no forks for the chat", () => {
+    const base = buildDeps();
+    const items = chatMenuItems({ ...base, snapshot: snapshotWith(base, { canFork: false }) });
+    expect(keysOf(items)).not.toContain("fork");
+    expect(keysOf(items)[0]).toBe("copy");
   });
 });

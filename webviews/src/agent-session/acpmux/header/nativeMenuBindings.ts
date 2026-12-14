@@ -24,6 +24,8 @@ export function nativeChatMenu(rows: readonly ChatMenuItem[]): NativeMenuBinding
       separatorBefore = items.length > 0;
       continue;
     }
+    // Only a web menu opened on it draws an `expandOnly` row's children (chatHeaderToolsModel.ts).
+    if (row.expandOnly) continue;
     if (items.length >= 32 || ++count > 256 || !validId(row.key)) return;
     const id = row.key;
     const item: NativeRowMenuItem = {

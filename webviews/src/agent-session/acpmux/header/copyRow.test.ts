@@ -95,18 +95,17 @@ describe("conversationMarkdown", () => {
     expect(keys(withSave)).toEqual(["copyResponse", "copyMarkdown", "saveMarkdown"]);
     withSave?.children?.find((child) => child.key === "saveMarkdown")?.onSelect?.();
     expect(saved).toBe(1);
-    // No host save, or nothing answered yet: no row.
+    // No host save: no row.
     expect(keys(copyRow({ link: undefined, sessionId: "chat-1", rows }, () => {}))).not.toContain("saveMarkdown");
-    expect(
-      keys(
-        copyRow(
-          { link: undefined, sessionId: "chat-1", rows: rows.slice(0, 1) },
-          () => {},
-          undefined,
-          undefined,
-          () => {},
-        ),
-      ),
-    ).not.toContain("saveMarkdown");
+    // Nothing answered yet: the same rows, disabled (one menu shape for every chat, pane/chatMenu.ts).
+    const unanswered = copyRow(
+      { link: undefined, sessionId: "chat-1", rows: rows.slice(0, 1) },
+      () => {},
+      undefined,
+      undefined,
+      () => {},
+    );
+    expect(keys(unanswered)).toEqual(["copyResponse", "copyMarkdown", "saveMarkdown"]);
+    expect(unanswered?.children?.every((child) => child.disabled)).toBe(true);
   });
 });
