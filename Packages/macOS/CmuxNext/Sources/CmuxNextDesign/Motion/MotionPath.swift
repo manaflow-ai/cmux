@@ -113,13 +113,15 @@ public struct MotionPath {
     /// Conservative horizontal (`x`) bounds of ``value(at:)`` over `[start, end]`, or nil when an
     /// active segment may overshoot its endpoints in a way that requires sampling (e.g., an underdamped spring).
     public func xBounds(from start: CFTimeInterval, to end: CFTimeInterval) -> ClosedRange<CGFloat>? {
+        guard isExact else { return nil }
         var lo = model.x, hi = model.x
         for segment in segments {
-            guard segment.component != .y, let curve = segment.curve else { continue }
+            guard segment.component != .y else { continue }
             let segEnd = segment.end
             if segEnd <= start && !segment.holds { continue }
             if segment.begin > end { continue }
-            guard let (segLo, segHi) = Self.xCurveBounds(curve) else { return nil }
+            // An active horizontal animation with undecodable values cannot certify a bound.
+            guard let curve = segment.curve, let (segLo, segHi) = Self.xCurveBounds(curve) else { return nil }
             let canBeInactive = segment.begin > start || (!segment.holds && segEnd <= end)
             if segment.additive {
                 lo += canBeInactive ? min(0, segLo) : segLo
