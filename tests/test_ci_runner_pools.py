@@ -702,6 +702,37 @@ class Evidence(unittest.TestCase):
         dead, _, _ = runner_pools.label_evidence(None, snapshot, now=NOW)
         self.assertEqual(dead, {"blacksmith-6vcpu-macos-26"})
 
+    def test_a_need_label_that_started_nothing_while_a_job_waited_is_dead(self) -> None:
+        # 2026-12-11..14: CMUX_CHANNEL_X86_64_RUNNER named a controller need-class label whose one host was offline;
+        # its jobs waited with nothing started, `_dead` never named it, so cmux-machine-channel.yml's
+        # linux_fat_runner never fell back to linux_16. The rule reads the cmux-need-* pattern, never a name.
+        label = "cmux-need-made-up-shape"
+        snapshot = copy.deepcopy(RECORDED)
+        snapshot["label_started"] = {}
+        snapshot["need"] = {label: {"queued": 2, "running": 0, "oldest_queued_minutes": 16}}
+        dead, _, _ = runner_pools.label_evidence(None, snapshot, now=NOW)
+        self.assertIn(label, dead)
+        for name, change in [("waited under 15 min", {"oldest_queued_minutes": 5}), ("a job runs", {"running": 1}),
+                             ("nothing queued", {"queued": 0})]:
+            with self.subTest(name):
+                busy = copy.deepcopy(snapshot)
+                busy["need"][label].update(change)
+                dead, _, _ = runner_pools.label_evidence(None, busy, now=NOW)
+                self.assertNotIn(label, dead)
+        served = copy.deepcopy(snapshot)
+        served["label_started"] = {label: runner_pools.iso(SNAPSHOT_AT - dt.timedelta(minutes=2))}
+        dead, started, _ = runner_pools.label_evidence(None, served, now=NOW)
+        self.assertNotIn(label, dead)
+        self.assertIn(label, started)
+        # No pool names the label, yet the mark is written, and it is judged again every pass: past DEAD_TTL it
+        # expires even without coverage (the next pass marks it again while it still starts nothing).
+        value, _ = runner_pools.reconcile({runner_pools.DEAD_KEY: {}}, POOLS, dead_now={label}, served_now=set(),
+                                          now=NOW, covered=set())
+        self.assertIn(label, value[runner_pools.DEAD_KEY])
+        value, _ = runner_pools.reconcile(value, POOLS, dead_now=set(), served_now=set(),
+                                          now=NOW + runner_pools.DEAD_TTL, covered=set())
+        self.assertNotIn(label, value[runner_pools.DEAD_KEY])
+
     def test_a_busy_blacksmith_mac_that_starts_jobs_is_not_dead(self) -> None:
         # 2026-11-08: blacksmith-6vcpu-macos-15 started four jobs of run 42503576472 at 17:28-17:31Z, one
         # still running, yet RUNNER_POOLS marked it dead at 17:34:13Z: other jobs had queued there over 10

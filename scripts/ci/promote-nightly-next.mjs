@@ -197,7 +197,7 @@ export function budgetRequest({ core, spares = [], memo = true, now, sleep, maxW
           }
           continue;
         }
-        if (why !== 'rate limit') throw error;
+        if (why !== 'rate limit' || options.request?.skipQuotaWait) throw error;
         return wait(go, options, error);
       }
     }
@@ -1172,7 +1172,46 @@ export async function decideRequest({ requested, actor, minGapMinutes = 0, ...re
     const wait = await tickGapWait({ ...rest, minGapMinutes });
     if (wait) return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick };
   }
-  return { ...(await decideNewest({ ...rest, sha })), dryRun, tick };
+  const result = await decideNewest({ ...rest, sha });
+  const { decision } = result;
+  if (tick && actor?.endsWith('[bot]') && Number.isFinite(minGapMinutes) && minGapMinutes > 0 &&
+      decision.action === 'promote' && decision.current) {
+    const reason = await queuedResolverWait({ ...rest, current: decision.current });
+    if (reason) return { ...result, decision: { action: 'skip', reason, sha: decision.sha, current: decision.current }, dryRun, tick };
+  }
+  return { ...result, dryRun, tick };
+}
+
+// The tick can spend longer in the writer queue than the cadence. Moving
+// the ref before the current resolver starts makes it yield without a build
+// (49331473183, 49334635853, 49337388434). Give an already queued resolver
+// one normal cadence (10 min) to show pressure, then protect it only through
+// the first 30 min of its push. A started job, a retry or an unreadable
+// queue leaves the normal decision alone. Never wait for a quota reset here.
+async function queuedResolverWait({ github, core, owner, repo, current, now = () => Date.now() }) {
+  try {
+    const request = { signal: AbortSignal.timeout(5000), skipQuotaWait: true };
+    const { data } = await github.request('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
+      owner, repo, workflow_id: 'nightly.yml', branch: TARGET, event: 'push', per_page: 1, request,
+    });
+    const run = data.workflow_runs?.[0];
+    if (!run?.id || run.head_branch !== TARGET || run.head_sha !== current || run.event !== 'push' ||
+        run.run_attempt !== 1 || run.status !== 'in_progress') return '';
+    const created = Date.parse(run.created_at);
+    const age = now() - created;
+    if (!(age >= 10 * 60_000 && age < 30 * 60_000)) return '';
+    const jobs = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs', {
+      owner, repo, run_id: run.id, filter: 'latest', per_page: 100, request,
+    });
+    const resolver = jobs.data.jobs.find(job => job.name === 'resolve-nightly-cmux-tui-client');
+    const queued = Date.parse(resolver?.created_at);
+    if (resolver?.status === 'queued' && queued >= created && now() - queued >= 10 * 60_000 && now() - created < 30 * 60_000) {
+      return `${TARGET} run ${run.id} still has its resolver queued; recheck on the next tick (30 min limit from push)`;
+    }
+  } catch (error) {
+    core?.warning?.(`Could not read the ${TARGET} resolver queue (${error.status || error.message}); keeping the promotion decision.`);
+  }
+  return '';
 }
 
 // The tick's even cadence, held in the one writer. The rolling rule in
