@@ -60,6 +60,8 @@ public struct AccountSignOut {
                     MacHomeFeed.shared.discardForSignOut()
                     AgentChatsMemory.shared.removeAll()
                     AgentTranscriptCache.standard.removeAll()
+                    // Each chat's older pages kept ahead (Caches).
+                    Task { await AgentChatPageCache.standard.removeAll() }
                     // Each Mac's agents, models and modes kept for a new chat's picker.
                     AgentCatalogCache.standard.removeAll()
                 }) {

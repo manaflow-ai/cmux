@@ -515,6 +515,22 @@ impl Punches {
             .insert((daemon.to_owned(), lane), now);
     }
 
+    /// The punched circuit to `daemon` on `lane` ended because the far machine closed it (its
+    /// acpmux restarted, as a self-update does). That says the path carried the close, not that
+    /// the punch failed to last, so the next punch for it is not churn: before, a far restart
+    /// within `PUNCH_STABLE` of a punch counted as a miss, the hold doubled toward
+    /// `PUNCH_HOLD_MAX`, and every call to that machine rode the relay meanwhile.
+    pub(crate) fn far_closed(&self, daemon: &str, lane: CircuitLane) {
+        let key = (daemon.to_owned(), lane);
+        if self.punched_at.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).is_some() {
+            tracing::info!(
+                "hub carrier punch: {daemon}'s punched {} circuit was closed by the far machine; \
+                 the next punch is not churn",
+                lane.name()
+            );
+        }
+    }
+
     /// A punch to `daemon` on `lane` is wanted at `now`: whether it may start. One asked for
     /// within `PUNCH_STABLE` of the last that connected is churn (that link did not last): a
     /// miss, and no punch. One after a link that lasted forgets the misses.
@@ -667,6 +683,9 @@ impl HubCarrier {
             return None;
         }
         let carrier = punch.carrier.read().unwrap_or_else(|e| e.into_inner()).upgrade()?;
+        if self.direct.kept.take_far_closed(daemon, lane) {
+            punch.far_closed(daemon, lane);
+        }
         if !punch.claim(daemon, lane) {
             return None;
         }
@@ -807,7 +826,7 @@ impl HubCarrier {
     async fn serve_offer_now(self: Arc<Self>, io: tokio::io::DuplexStream) {
         let Some(port) = self.direct.punch.listen_port() else { return };
         // At the cap the offer goes unanswered: the dialer's punch fails and holds it off.
-        let Some(_slot) = self.direct.punch.answer_slot() else { return };
+        let Some(slot) = self.direct.punch.answer_slot() else { return };
         let (read, mut write) = tokio::io::split(io);
         let mut read = tokio::io::BufReader::new(read);
         let theirs = match tokio::time::timeout(OFFER_BOUND, read_offer(&mut read)).await {
@@ -827,6 +846,11 @@ impl HubCarrier {
         let Some((tcp, from)) = open_toward(port, &toward, PUNCH_WINDOW, claim).await else {
             return;
         };
+        // The slot bounds offers being answered, not links carried: `accept` serves the kept
+        // circuit for as long as it lives, and a slot held that long left an answerer with
+        // `MAX_ANSWERS_AT_ONCE` live punched links closing every later offer unanswered (the
+        // dialer's "offer: EOF while parsing a value", then a relay hold of up to an hour).
+        drop(slot);
         tracing::info!("hub carrier punch: answered, {from} connected");
         let Some(incoming) = self.direct.incoming() else { return };
         let _ = tcp.set_nodelay(true);

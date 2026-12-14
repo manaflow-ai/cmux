@@ -21,6 +21,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / ".github/nightly-publish-gates.json"
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
+SUMMARY_SCRIPT = ROOT / "scripts/ci/nightly-steps/shipping-summary.sh"
 PUBLISHING_JOBS = ("nightly-next-one", "publish-nightly")
 # A step that can stop a publication and is not plumbing: a gate, a verdict, a smoke, a check that fails the job.
 GATE_NAME = re.compile(r"\bgate\b|verdict|smoke|Finish the .*checks|did not check|syspolicy", re.I)
@@ -98,7 +99,8 @@ class PublishGatesTest(unittest.TestCase):
 class ShippingSummaryTest(unittest.TestCase):
     def test_summary_requires_this_attempts_publisher(self) -> None:
         job = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]["nightly-shipping-summary"]
-        step = job["steps"][0]
+        step = next(s for s in job["steps"] if s.get("name") == "Summarize this attempt's shipping result")
+        self.assertEqual(step["run"], "bash .publish-tooling/scripts/ci/nightly-steps/shipping-summary.sh")
         self.assertIn("publish-nightly", job["needs"])
         self.assertEqual(step["env"]["PUBLISH_RESULT"], "${{ needs.publish-nightly.result }}")
         self.assertEqual(step["env"]["PUBLISH_ATTEMPT"], "${{ needs.publish-nightly.outputs.attempt }}")
@@ -133,7 +135,7 @@ class ShippingSummaryTest(unittest.TestCase):
                            "PUBLISH_RESULT": "skipped", "PREREQUISITE_FAILED": "false", "DECIDE_RESULT": "success",
                            "SHOULD_PUBLISH": "true", "TAG_STATUS": "updated",
                            **overrides}
-                    subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
+                    subprocess.run(["bash", str(SUMMARY_SCRIPT)], env=env, check=True)
                     report = summary.read_text()
                     self.assertIn(expected, report)
                     self.assertEqual("Green for shipping" in report, green)

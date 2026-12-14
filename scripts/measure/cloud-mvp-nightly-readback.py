@@ -6,7 +6,7 @@
 
 Prepare stages the step's agent session (CMUX_CI_SIGNIN_FILE) in the copy's own token store file before launch
 (stage-signin.py's way). The token is in no argv, environment, stdout or artifact. Legacy MVP mode also enables
-experiments.cloudToggle, labs.autoCloud and cloud.autoCloud in the copy's own cmux-next.json.
+experiments.cloudToggle, labs.autoCloud, cloud.autoCloudEnroll and cloud.autoCloud in the copy's own cmux-next.json.
 The cloud-start-timing proof uses the signed-in Cloud v2 New Tab picker and measures Cmd-N to picker, Cloud selection,
 folder-ready setup, and Return to the first visible matching reply. It verifies that reply on the Cloud machine.
 
@@ -47,9 +47,10 @@ spec = importlib.util.spec_from_file_location("lkr", HERE / "look-keys-readback.
 lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
-# AutoCloud is behind the labs.autoCloud flag (#74266, off by default): cloud.autoCloud alone leaves it off, and a
-# move to AutoCloud answers autocloud.unavailable. The copy opts in, as the Auto journeys do (#75345).
-SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True, "cloud.autoCloud": True}
+# The current Settings > Machines enrollment key is paired with the legacy placement and Labs keys while older
+# NIGHTLIES are still in the fleet. The Cloud Toggle experiment remains explicit for the full MVP journey.
+SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True,
+            "cloud.autoCloudEnroll": True, "cloud.autoCloud": True}
 # The server's plan answer for this run (server_plan), for the failure line.
 PLAN: dict = {}
 
@@ -115,9 +116,13 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
         # With an explicit state root, CloudConfiguration and the bundled CLI scope credentials to that root.
+        # Else the app's FileManager home: CFFIXED_USER_HOME when set, the account's home otherwise. Never HOME:
+        # Foundation ignores it, so a fleet step's HOME (which `open` hands the copy) held a session the copy
+        # never read, and its device hub never started (screen-share-vs-pair app=nightly: signed_in false).
         state_root = env.get("CMUX_NEXT_STATE_ROOT", "").strip()
+        fixed_home = env.get("CFFIXED_USER_HOME", "").strip()
         home = (state_root.rstrip("/") or "/") if state_root.startswith("/") else (
-            env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+            fixed_home if fixed_home.startswith("/") else pwd.getpwuid(os.getuid()).pw_dir
         )
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
                                     home)
@@ -924,7 +929,7 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             fields = texts(item)
             if target.name in fields or f"Folder: {target.name}" in fields:
                 return True
-            if str(item.get("role", "")).lower() in ("button", "axbutton") and (
+            if str(item.get("role", "")).lower() in ("button", "axbutton", "axpopupbutton") and (
                 ("Folder" in fields and str(target) in fields) or f"Folder: {target}" in fields
             ):
                 return True
@@ -940,17 +945,28 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
         shown = []
         for item in seen:
             fields = texts(item)
-            button = str(item.get("role", "")).lower() in ("button", "axbutton")
+            button = str(item.get("role", "")).lower() in ("button", "axbutton", "axpopupbutton")
             if (button and any(f.startswith("Folder") for f in fields)) or any(
                     "/" in f or target.name in f for f in fields):
                 shown.append([redact(f) for f in dict.fromkeys(fields)])
         return shown[:6]
 
+    def outline_row(item):
+        # The row as read, minus descriptions (an account's words sit there) and with the run's paths replaced.
+        fields = [str(item[k]).strip() for k in ("label", "title", "value", "name", "help", "placeholder")
+                  if isinstance(item.get(k), (str, int, float)) and str(item[k]).strip()]
+        text = " | ".join(dict.fromkeys(fields))
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>", text)
+        text = re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)
+        return f"{item.get('role')} | {text}"[:200] if fields else ""
+
     def wait_for_folder(timeout, *, before_send):
         failure = RigFailure("no accessibility read for the Cloud folder")
+        last_seen: list = []
 
         def picked():
-            nonlocal failure
+            nonlocal failure, last_seen
             seen = nodes(pid, wid)
             if LAST_READ.get("truncated") or LAST_READ.get("errors") or not any(texts(item) for item in seen):
                 failure = RigFailure(f"incomplete accessibility read for the Cloud folder ({len(seen)} AX nodes)")
@@ -962,12 +978,20 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
                 return seen
             phase = "before send" if before_send else "after reply"
             proof["folder_shown"] = folder_controls(seen)
+            last_seen = seen
             failure = ProductFailure(f"could not verify the Cloud folder {phase} ({len(seen)} AX nodes; "
                                      f"cloud={cloud_selected}, folder={folder_visible}, picker_open={picker_open})")
             return None
 
         selected = lkr.wait_for(picked, timeout, step=0.5)
         if not selected:
+            if isinstance(failure, ProductFailure) and last_seen:
+                # Runs 49061035355 and 49076594830 showed no Folder button after the pick; folder_shown alone could
+                # not say what the composer drew instead. The whole outline goes in the report beside result.json.
+                rows = [row for row in map(outline_row, last_seen) if row]
+                Path(args.out).mkdir(parents=True, exist_ok=True)
+                (Path(args.out) / "outline-folder-miss.txt").write_text("\n".join(rows) + "\n")
+                proof["outline"] = "outline-folder-miss.txt"
             raise failure
         return selected
 

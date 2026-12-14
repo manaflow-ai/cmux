@@ -32,6 +32,12 @@ LIMIT = 512_000
 # changes before GitHub refuses the file. 8,192 was one large change away from the limit.
 MARGIN = 32_000
 WARN_HEADROOM = 10_000
+# Warn once a file passes 90% of the guard's budget (432,000 bytes of 480,000), not only in its last 10,000 bytes.
+# Every trim of nightly.yml left 1-10 KB and was used up within hours (490,649 -> 479,328 by cmux#80393 on 12-11, back
+# to 489,874 by 15:00; 476,387 on 12-13 with cmux#81940 at 479,665), so a 10,000-byte warning fired only after the
+# file was already one or two PRs from red. At 90% the warning names the extraction candidates while there is still
+# room for a real split (a job into its own or a reusable workflow), not another comment move.
+WARN_RATIO = 0.9
 
 
 RUN_BLOCK = re.compile(r"^(\s*)(?:- )?run: *(?:&[\w-]+ +)?[|>][-+]?\s*$")
@@ -84,19 +90,22 @@ def oversized(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN) -> li
 
 
 def headroom_warnings(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN,
-                      warn_headroom: int = WARN_HEADROOM) -> list[str]:
-    """Warn before the existing hard guard; it already reports files over budget."""
+                      warn_headroom: int = WARN_HEADROOM, warn_ratio: float = WARN_RATIO) -> list[str]:
+    """Warn before the existing hard guard (it already reports files over budget): a file at or past WARN_RATIO of
+    the budget, or within WARN_HEADROOM bytes of it."""
     budget = limit - margin
     findings = []
     for path in sorted(paths):
-        remaining = budget - path.stat().st_size
-        if not 0 <= remaining <= warn_headroom:
+        size = path.stat().st_size
+        remaining = budget - size
+        if remaining < 0 or (remaining > warn_headroom and size < warn_ratio * budget):
             continue
         rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
         pieces = largest_pieces(path.read_text(encoding="utf-8", errors="replace"))
         candidates = "".join(f" {rel}:{ln} {kind}, {n:,} bytes;" for ln, kind, n in pieces).rstrip(";")
         findings.append(
-            f"{rel}: {remaining:,} bytes left before the {budget:,}-byte workflow guard."
+            f"{rel}: {remaining:,} bytes left before the {budget:,}-byte workflow guard "
+            f"({size / budget:.0%} of it; warns from {warn_ratio:.0%})."
             + (f" Largest extraction candidates:{candidates}." if candidates else "")
         )
     return findings
@@ -150,6 +159,20 @@ class WorkflowFileSize(unittest.TestCase):
             self.assertIn("threshold.yaml: 10 bytes left", warnings[1])
             self.assertIn("threshold.yaml:1 comment, 80 bytes", warnings[1])
             self.assertEqual(len(oversized([safe, threshold, full, over], 100, 10)), 1)
+
+    def test_a_file_past_ninety_percent_of_the_budget_warns(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            under, at, near = root / "under.yml", root / "at.yml", root / "near.yml"
+            # budget 1,000 bytes (limit 1,100, margin 100); headroom 10 alone would warn only from 990
+            for path, size in ((under, 899), (at, 900), (near, 950)):
+                path.write_bytes(b"#" * size)
+            warnings = headroom_warnings([under, at, near], 1_100, 100, 10)
+        self.assertEqual(len(warnings), 2, warnings)
+        self.assertIn("at.yml: 100 bytes left before the 1,000-byte workflow guard (90% of it; warns from 90%)",
+                      warnings[0])
+        self.assertIn("near.yml: 50 bytes left", warnings[1])
 
     def test_warning_commands_escape_checkout_text(self) -> None:
         self.assertEqual(warning_command("a%\r\nb"), "::warning::a%25%0D%0Ab")
