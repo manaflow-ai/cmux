@@ -28,7 +28,8 @@ import Security
 ///
 /// One identity per channel: every DEV build's helper is `com.cmuxterm.app.debug.screen-sharing`
 /// (bundle-screen-sharing-helper.sh), and a NIGHTLY side build's carries NIGHTLY's, so the folder is
-/// named by the source helper's own bundle id, never the app's. Copies of the old per-app layout
+/// named by the source helper's own bundle id; a build other than the channel's own app (a side build,
+/// a tagged DEV build) stages in its own folder inside it (``buildFolder(root:helperBundleID:appBundleID:)``). Copies of the old per-app layout
 /// (`cmux-next/screen-sharing/<16 hex>/`, one per build, never removed) and of per-tag DEV helper
 /// ids are removed once they are an hour old, and a per-tag DEV id's privacy rows are reset
 /// (`tccutil reset All <id>`), so System Settings keeps one row per channel.
@@ -149,8 +150,22 @@ nonisolated struct SignedHelperStaging: Sendable {
         let legacy = support.folder.appending(path: "screen-sharing", directoryHint: .isDirectory)
             .appending(path: NextSupport.computerUseScope(bundleID), directoryHint: .isDirectory)
         let id = helperBundleID.flatMap { isPlainBundleID($0) ? $0 : nil } ?? channelHelperBundleID(forApp: bundleID)
-        return SignedHelperStaging(folder: root.appending(path: id, directoryHint: .isDirectory),
+        return SignedHelperStaging(folder: buildFolder(root: root, helperBundleID: id, appBundleID: bundleID),
                                    home: home, root: root, legacy: legacy)
+    }
+
+    /// The folder of the copy of helper `helperBundleID` that app `appBundleID` carries, as Rust's
+    /// `cmux_signed_bundle::build_helper_folder` names it: the channel's own app (`<app id>.screen-sharing`
+    /// is the helper's id: Release, NIGHTLY, untagged DEV) keeps `<root>/<helper id>`, so its path and
+    /// the screen-capture approval macOS keeps for it stay; every other build (a side build, a tagged
+    /// DEV build) gets its own `<root>/<helper id>/<app id>`. Two builds whose helpers differ so never
+    /// take turns replacing one copy (each swap was a LaunchServices re-registration whose old database
+    /// WindowServer kept until logout).
+    static func buildFolder(root: URL, helperBundleID: String, appBundleID: String) -> URL {
+        let folder = root.appending(path: helperBundleID, directoryHint: .isDirectory)
+        guard isPlainBundleID(appBundleID), !isLegacyScopeName(appBundleID),
+              "\(appBundleID).screen-sharing" != helperBundleID else { return folder }
+        return folder.appending(path: appBundleID, directoryHint: .isDirectory)
     }
 
     /// Where the copy of `source` goes.
