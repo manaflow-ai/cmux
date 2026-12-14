@@ -1015,7 +1015,7 @@ impl WorkFold {
             ("out", "response") if current => {
                 if let Some(id) = e.msg.get("id").map(Value::to_string) {
                     self.open_request_ids.remove(&id);
-                    self.requests.retain(|(r, ..)| r.to_string() != id);
+                    self.requests.retain(|(r, ..)| *r != id);
                     self.answered.insert(id);
                 }
             }
