@@ -180,6 +180,8 @@ fn live_turn(id: &str) -> Turn {
         live: true,
         capturing: false,
         again: None,
+        ending: false,
+        settle_waiter: None,
         debounce: 0,
         kinds: HashMap::new(),
         chrome: false,
@@ -439,4 +441,78 @@ fn a_delayed_build_cannot_queue_after_the_turn_ends() {
     let turn = turns().remove(session).unwrap();
     assert_eq!(turn.again, None);
     assert!(turn.capturing);
+}
+
+#[test]
+fn history_reads_a_committed_current_frame_before_the_index_is_written() {
+    let session = "turn-frames-history-current";
+    let dir = tempfile::tempdir().unwrap();
+    let mut turn = live_turn("t1");
+    turn.live = false;
+    let frame = Frame {
+        index: 0,
+        seq: 8,
+        trigger: "turn-end".into(),
+        at: 1,
+        width: 1,
+        height: 1,
+        distance: 0.0,
+        moved: 0.0,
+        hash: 0,
+        url: None,
+        shape: None,
+        change: None,
+    };
+    turn.frames.push(frame);
+    let path = turn_dir(dir.path(), session, "t1").unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("0.thumb.png"), b"thumbnail").unwrap();
+    turns().insert(session.to_owned(), turn);
+    let reply = read_at(dir.path(), session, &json!({"turnId": "t1"}));
+    turns().remove(session);
+    assert_eq!(reply["frames"][0]["seq"], 8);
+    assert_eq!(reply["pending"], false);
+}
+
+#[test]
+fn an_ended_turn_reports_pending_until_its_final_capture_has_settled() {
+    let session = "turn-frames-history-pending";
+    let dir = tempfile::tempdir().unwrap();
+    let mut turn = live_turn("t1");
+    turn.live = false;
+    turn.ending = true;
+    turns().insert(session.to_owned(), turn);
+    let history = || read_at(dir.path(), session, &json!({"turnId": "t1"}));
+    let latest = || read_at(dir.path(), session, &json!({"sinceSeq": 0}));
+    assert_eq!(history()["pending"], true);
+    assert_eq!(latest()["live"], false);
+    assert_eq!(latest()["pending"], true);
+    let mut receiver = pending_capture(session, "t1").unwrap();
+    {
+        let mut all = turns();
+        let turn = all.get_mut(session).unwrap();
+        turn.ending = false;
+        turn.capturing = true;
+        turn.notify_settled();
+    }
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(history()["pending"], true);
+    run_captures(session, "t1", "turn-end", |_| {});
+    assert!(*receiver.borrow_and_update());
+    assert_eq!(history()["pending"], false);
+    assert_eq!(latest()["pending"], false);
+    assert!(pending_capture(session, "t1").is_none());
+    turns().remove(session);
+}
+
+#[test]
+fn replacing_a_turn_releases_its_waiter_and_leaves_the_new_turn_pending() {
+    let session = "turn-frames-history-replaced";
+    turns().insert(session.to_owned(), live_turn("old"));
+    let receiver = pending_capture(session, "old").unwrap();
+    turns().insert(session.to_owned(), live_turn("new"));
+    assert!(receiver.has_changed().is_err());
+    assert!(pending_capture(session, "old").is_none());
+    assert!(pending_capture(session, "new").is_some());
+    turns().remove(session);
 }

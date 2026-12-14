@@ -296,13 +296,13 @@ import {
   frameFullParams,
   latestFrameParams,
   pictureOf,
-  readFrames,
   readLatest,
   TURN_FRAMES_CAPABILITY,
   TURN_FRAMES_METHOD,
   turnFramesParams,
   type TurnFrame,
 } from "./liveFrames/turnFrames";
+import { readSettledTurnFrames } from "./liveFrames/settledFrames";
 import { showsChatSnapshot } from "./chatSnapshot/live";
 import { keyFrame } from "./schedule/keyFrame";
 import { afterNextPaint } from "./afterNextPaint";
@@ -14314,7 +14314,9 @@ export class AcpmuxDirectClient {
   async turnFrames(turnId: string): Promise<TurnFrame[]> {
     const sessionId = this.selectedSession;
     if (!sessionId || !this.servesTurnFrames) return [];
-    return readFrames(await this.request(TURN_FRAMES_METHOD, turnFramesParams(sessionId, turnId)));
+    return readSettledTurnFrames(() =>
+      this.request(TURN_FRAMES_METHOD, { ...turnFramesParams(sessionId, turnId), waitForSettled: true }),
+    );
   }
   /// Full picture; undefined when absent.
   async turnFrameFull(turnId: string, index: number): Promise<string | undefined> {
