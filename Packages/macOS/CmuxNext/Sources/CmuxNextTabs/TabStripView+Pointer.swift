@@ -313,9 +313,7 @@ extension TabStripView {
         if abs(event.scrollingDeltaY) > abs(delta) { delta = event.scrollingDeltaY }
         if !event.hasPreciseScrollingDeltas { delta *= 12 }
         settleScroll()
-        let next = TabScrollMath.clamp(scrollOffset - delta, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
-        guard next != scrollOffset else { return }
-        scrollOffset = next
+        scrollOffset = TabScrollMath.clamp(scrollOffset - delta, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
         hoverCards.dismiss(.action)
         applyFrames()
     }

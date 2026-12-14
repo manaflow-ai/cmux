@@ -68,7 +68,6 @@ public final class VerticalTabListView: NSView {
     private var trackingArea: NSTrackingArea?
     var lastSelectedID: TabID?
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]
-    var accessibilityFramesDirty = false
     /// Set while a menu from the list is open (`trackMenu`): its end-of-tracking notice (``MenuTracking``).
     var menuEnd: MenuTracking?
     let groupEditor = TabGroupEditorController()
@@ -200,15 +199,13 @@ public final class VerticalTabListView: NSView {
     /// Scrolls the least that shows tab `id`'s row whole.
     func reveal(_ id: TabID) {
         guard let frame = listLayout.frame(of: id) else { return }
-        let before = scrollOffset
         if frame.minY < scrollOffset {
             scrollOffset = max(0, frame.minY - metrics.verticalPadding)
         } else if frame.maxY > scrollOffset + bounds.height {
             scrollOffset = frame.maxY + metrics.verticalPadding - bounds.height
         }
         clampScroll()
-        guard scrollOffset != before else { return }
-        accessibilityFramesDirty = true
+        updateAccessibilityRows()
         needsDisplay = true
     }
 
@@ -275,11 +272,7 @@ public final class VerticalTabListView: NSView {
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        var kept = false
-        for area in trackingAreas {
-            if area === trackingArea { kept = true } else { removeTrackingArea(area) }
-        }
-        guard !kept else { return }
+        if let trackingArea { removeTrackingArea(trackingArea) }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
