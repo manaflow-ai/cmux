@@ -300,7 +300,7 @@ function jsonOf(item: ResponseAnnotation, bytes: boolean, marked: boolean): stri
   const cache = bytes ? fullJson : wordsJson;
   let text = marked ? undefined : cache.get(item);
   if (text === undefined) {
-    const { image, attachments, ...words } = item;
+    const { image: _image, attachments: _attachments, ...words } = item;
     const body = bytes ? item : words;
     text = JSON.stringify(marked ? { ...body, [BYTES_DROPPED]: true } : body);
     if (!marked) cache.set(item, text);
