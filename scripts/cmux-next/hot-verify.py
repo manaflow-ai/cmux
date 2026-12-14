@@ -3595,6 +3595,19 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
     return flow, steps, info
 
 
+# The start both sides of a look with no route take (cmux#82857, 2026-12-14): a launch lands on Chief Home or on
+# workspace-1's New Tab page (cmux-window-rules launch.rs fresh_landing), and the head's fresh copy and NIGHTLY's
+# need not land alike, so a look shot two different screens and read the launch's difference as the change's. These
+# steps make the sidebar Chief plus workspace-1 and show a New Tab page whatever the launch opened: a bulk close never
+# closes the home workspace (layout_bulk.rs).
+LOOK_START = [
+    {"cmux": ["workspace", "create", "--empty", "--focus", "--name", "look-start"], "wait": 1.5},
+    {"cmux": ["workspace", "look-start", "close", "--others"], "wait": 1.0},
+    {"cmux": ["workspace", "look-start", "rename", "workspace-1"], "wait": 0.5},
+    {"cmux": ["tab", "new-page"], "wait": 2.0},
+]
+
+
 def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
     """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
     scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
@@ -3609,8 +3622,9 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
         table = ui_routes.load()
         entry, paths = ui_routes.pick(table, list(planned.get("changed") or []))
         if entry is None:
-            info["note"] = "no ui goto route shows the change's paths"
-            return [], info
+            info.update(id="look-start", note="no ui goto route shows the change's paths: both sides start from the "
+                        "same screen (Chief plus workspace-1, on a New Tab page)")
+            return list(LOOK_START), info
         shown, steps, skipped = ui_routes.expand(table, entry["id"])
     except ui_routes.RouteError as error:
         info["note"] = f"ui goto routes: {error}"
