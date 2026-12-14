@@ -17,7 +17,7 @@ public final class LaunchPageDeferral {
 
     public init() {}
 
-    /// Pages wait for `gate`'s first frame from now on; `mark` gets `pages.deferred_until_frame` and `pages.created`.
+    /// Pages wait for `gate`'s first frame from now on; `mark` records when they defer, resume and finish.
     public func bind(_ gate: FirstFrameGate, mark: @escaping @MainActor (String) -> Void) { self.gate = gate; self.mark = mark }
 
     /// Pages wait now (the gate is bound and not open yet).
@@ -38,6 +38,7 @@ public final class LaunchPageDeferral {
     private func showWaiting() {
         let shows = waiting
         waiting.removeAll()
+        mark("launch.deferred_pages_resume")
         for entry in shows { entry.show() }
         mark("pages.created")
     }
