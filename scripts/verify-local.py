@@ -253,12 +253,15 @@ def execute(repo, item, timeout):
 
 
 def swift_paths(repo, names):
+    root = repo.resolve()
     paths = []
+    seen = set()
     for name in names:
-        path = (repo / name).resolve()
-        if not path.is_relative_to(repo.resolve()) or not path.is_file() or path.suffix != ".swift":
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or not path.is_file() or path.suffix != ".swift":
             raise ValueError(f"--swift requires an existing .swift file inside the checkout: {name}")
-        if path not in paths:
+        if path not in seen:
+            seen.add(path)
             paths.append(path)
     return paths
 

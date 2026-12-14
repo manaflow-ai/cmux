@@ -404,6 +404,32 @@ class SwiftSyntaxTests(unittest.TestCase):
             self.assertEqual(len(result["evidence"]["swift_inputs"]["before"]), 1)
             self.assertIn("--swift", result["recipe"]["argv"])
 
+    def test_swift_selection_resolves_root_once_and_preserves_canonical_order(self):
+        with repo_fixture() as repo, tempfile.TemporaryDirectory() as other:
+            for name in ("First.swift", "Second.swift"):
+                (repo / name).write_text("let value = 1\n")
+            (repo / "Alias.swift").symlink_to("Second.swift")
+            outside = Path(other) / "Outside.swift"
+            outside.write_text("let value = 2\n")
+            (repo / "Outside.swift").symlink_to(outside)
+            root = repo.resolve()
+            original = Path.resolve
+            root_resolutions = []
+
+            def count_resolve(path, *args, **kwargs):
+                if path == repo:
+                    root_resolutions.append(path)
+                return original(path, *args, **kwargs)
+
+            with patch.object(Path, "resolve", count_resolve):
+                selected = verify.swift_paths(repo, [
+                    "Alias.swift", "First.swift", "Second.swift", "First.swift",
+                ])
+            self.assertEqual(selected, [root / "Second.swift", root / "First.swift"])
+            self.assertEqual(len(root_resolutions), 1)
+            with self.assertRaisesRegex(ValueError, "inside the checkout"):
+                verify.swift_paths(repo, ["First.swift", "Outside.swift"])
+
     def test_no_files_is_an_error_not_a_passing_parse(self):
         with repo_fixture() as repo:
             result = cli(repo, "--only", "swift-syntax")
