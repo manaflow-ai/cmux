@@ -141,6 +141,14 @@ pub(super) fn evaluate_with(
             let reason = state.get("reason").and_then(Value::as_str).unwrap_or("");
             checks.push(match s {
                 "ready" => pass("worker", "the Computer Use worker is up"),
+                "starting"
+                    if matches!(status, Reply::Ok(body) if matches!(
+                        body.get("mode").and_then(Value::as_str),
+                        Some("lookOnly" | "askEveryTime" | "approvedApps" | "fullAccess")
+                    )) =>
+                {
+                    pass("worker", "the Computer Use worker answered status after starting")
+                }
                 "starting" => fail(
                     "worker",
                     "the worker is starting",
@@ -162,6 +170,19 @@ pub(super) fn evaluate_with(
 
     // 2. The engine's own status.
     let body = match status {
+        Reply::Ok(body) if body.get("mode").and_then(Value::as_str) == Some("not_running") => {
+            let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
+            checks.push(fail(
+                "status",
+                format!("the cmux daemon is unavailable on {here}{}", suffix(reason)),
+                if machine.is_some() {
+                    "Open cmux on that machine and run the doctor again."
+                } else {
+                    "Open cmux and run the doctor again."
+                },
+            ));
+            return checks;
+        }
         Reply::Ok(body) if body.get("mode").and_then(Value::as_str) != Some("off") => body,
         Reply::Ok(body) => {
             let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");

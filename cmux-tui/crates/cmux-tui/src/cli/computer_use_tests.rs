@@ -331,6 +331,48 @@ mod doctor_checks {
     }
 
     #[test]
+    fn a_worker_that_finishes_starting_during_doctor_passes() {
+        let endpoint = Endpoint::State(json!({"state": "starting"}));
+        let checks = evaluate(None, &endpoint, &Reply::Ok(healthy_status()), &one_display());
+        assert!(failing(&checks).is_empty(), "{checks:?}");
+
+        // A later grant failure still fails the report even though the worker answered.
+        let mut status = healthy_status();
+        status["permissions"]["accessibility"] = json!("denied");
+        let checks = evaluate(None, &endpoint, &Reply::Ok(status), &one_display());
+        assert_eq!(failing(&checks), ["accessibility"]);
+
+        let unavailable = Reply::Failed {
+            code: "computer_use_unavailable".into(),
+            message: "worker still starting".into(),
+        };
+        let checks = evaluate(None, &endpoint, &unavailable, &unavailable);
+        assert_eq!(failing(&checks), ["worker", "status"]);
+    }
+
+    #[test]
+    fn a_daemon_that_disappears_during_doctor_reports_the_actual_failure() {
+        let status = Reply::Ok(json!({
+            "mode": "not_running",
+            "reason": "no daemon socket",
+        }));
+        let unavailable = Reply::Failed {
+            code: "daemon_not_running".into(),
+            message: "no daemon socket".into(),
+        };
+        let checks = evaluate(None, &ready(), &status, &unavailable);
+        assert_eq!(failing(&checks), ["status"]);
+        let check = checks.iter().find(|c| c.name == "status").unwrap();
+        assert!(check.detail.contains("no daemon socket"));
+        assert!(check.fix.as_deref().is_some_and(|fix| fix.contains("Open cmux")));
+        assert!(!checks.iter().any(|c| c.name == "helper" || c.name == "screen_locked"));
+
+        let checks = evaluate(Some("fixture"), &Endpoint::Skipped, &status, &unavailable);
+        assert_eq!(failing(&checks), ["status"]);
+        assert!(checks[0].detail.contains("fixture"));
+    }
+
+    #[test]
     fn off_and_other_machines() {
         let checks = evaluate(
             None,
