@@ -143,8 +143,9 @@ struct OverviewLayout: Equatable, Sendable {
         guard seenWidth > cardWidth, cardWidth > 0 else { return 0 }
         return min(1, max(0, (seenWidth - width) / (seenWidth - cardWidth)))
     }
-    /// 18 pt at 177 pt wide, scaled with the card.
-    var cardRadius: CGFloat { Self.baseCardRadius * cardWidth / 177 }
+    /// On iPad Safari keeps the same corner on a lone tab and in every column.
+    /// Its 22 pt close and selection circles sit 4 pt in, concentric with the corner.
+    var cardRadius: CGFloat { adaptiveColumns ? 15 : Self.baseCardRadius * cardWidth / 177 }
     var pitch: CGFloat { cardHeight + Self.titleRow + Self.rowGap }
     /// Card top of the first row (122 on a 62 pt safe area).
     var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) }

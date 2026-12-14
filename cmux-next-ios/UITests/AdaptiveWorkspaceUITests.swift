@@ -32,11 +32,13 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
         defer { app.terminate() }
         app.passFirstRunSetup()
 
-        func capture(_ name: String) {
-            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        @discardableResult func capture(_ name: String) -> XCUIScreenshot {
+            let screen = XCUIScreen.main.screenshot()
+            let shot = XCTAttachment(screenshot: screen)
             shot.name = "workspaces-\(look)-\(name)"
             shot.lifetime = .keepAlways
             add(shot)
+            return screen
         }
         func ready(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
             XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 15),
@@ -115,6 +117,8 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(card.frame.minX, row.frame.maxX)
             XCTAssertLessThanOrEqual(card.frame.maxX, next.frame.minX)
             XCTAssertLessThanOrEqual(next.frame.maxX, app.windows.firstMatch.frame.maxX)
+            let firstFrame = card.frame
+            let nextFrame = next.frame
             card.press(forDuration: 0.9)
             let select = app.buttons["Select Tabs"].firstMatch
             ready(select)
@@ -125,11 +129,30 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             XCTAssertTrue(title.waitForNonExistence(timeout: 5))
             XCTAssertEqual(finish.frame.midY, teams.frame.midY, accuracy: 2)
             XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertFalse(next.isSelected)
+            capture("selection-one")
             next.tap()
             XCTAssertTrue(next.wait(for: \.isSelected, toEqual: true, timeout: 5))
-            capture("selection")
+            XCTAssertTrue(card.isSelected)
+            XCTAssertEqual(card.frame, firstFrame)
+            XCTAssertEqual(next.frame, nextFrame)
+            let selected = capture("selection")
+            checkSelection(selected, cards: [firstFrame, nextFrame], screenWidth: app.frame.width)
+            device.orientation = .landscapeLeft
+            ready(finish)
+            XCTAssertTrue(card.isSelected && next.isSelected)
+            XCTAssertEqual(finish.frame.midY, teams.frame.midY, accuracy: 2)
+            capture("selection-landscape")
+            next.tap()
+            XCTAssertTrue(next.wait(for: \.isSelected, toEqual: false, timeout: 5))
+            XCTAssertTrue(card.isSelected)
+            capture("selection-removed")
+            device.orientation = .portrait
+            ready(finish)
             tapCheckmark(finish)
             ready(done)
+            XCTAssertFalse(card.isSelected)
+            capture("selection-finished")
         }
         tapCheckmark(done)
         ready(tabs)
@@ -141,6 +164,35 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             edge.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
             ready(row)
             capture("back")
+        }
+    }
+
+    /// The interaction frames can stay correct even when a trailing-aligned
+    /// outline is shifted into the sidebar. Check the rendered edges too.
+    @MainActor
+    private func checkSelection(_ shot: XCUIScreenshot, cards: [CGRect], screenWidth: CGFloat) {
+        let pixels = RowPixels(shot.image)
+        let scale = CGFloat(pixels.width) / screenWidth
+        func blue(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            let i = (Int(y * scale) * pixels.width + Int(x * scale)) * 4
+            guard i >= 0, i + 2 < pixels.data.count else { return false }
+            let b = Int(pixels.data[i + 2])
+            return b - Int(pixels.data[i]) > 100 && b - Int(pixels.data[i + 1]) > 55
+        }
+        for frame in cards {
+            // Safari's 3 pt stroke sits immediately outside both sides.
+            let y = frame.minY + 48
+            for edge in [frame.minX, frame.maxX] {
+                let direction: CGFloat = edge == frame.minX ? -1 : 1
+                XCTAssertTrue(blue(edge + direction * 1.5, y), "Missing ring at \(edge), \(y)")
+                XCTAssertFalse(blue(edge + direction * 4.5, y), "Ring crosses the gutter at \(edge), \(y)")
+            }
+            // Four points of clear space above and beside the 22 pt circle.
+            let x = frame.maxX - 15
+            XCTAssertFalse(blue(x, frame.minY + 2))
+            XCTAssertTrue(blue(x, frame.minY + 6))
+            XCTAssertFalse(blue(frame.maxX - 2, frame.minY + 15))
+            XCTAssertTrue(blue(frame.maxX - 6, frame.minY + 15))
         }
     }
 }

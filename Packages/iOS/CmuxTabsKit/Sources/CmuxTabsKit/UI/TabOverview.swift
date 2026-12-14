@@ -483,7 +483,14 @@ struct TabOverview<Source: TabsDataSource>: View {
         // another slot (the dragged card is the card), the card is hidden.
         .opacity(swipes.menuCard == tab.id || dragging == tab.id ? 0 : 1)
         .overlay(alignment: .topLeading) {
-            if selecting { SelectionMark(selected: selection.contains(tab.id), width: r.width, height: r.height, radius: layout.cardRadius) }
+            if selecting {
+                let selected = selection.contains(tab.id)
+                if layout.adaptiveColumns {
+                    IPadSelectionMark(selected: selected, size: r.size, radius: layout.cardRadius, inset: closeInset)
+                } else {
+                    SelectionMark(selected: selected, width: r.width, height: r.height, radius: layout.cardRadius)
+                }
+            }
         }
         // Tap, swipe, the system context menu (the card lifts into its
         // preview) and a drag from the lifted preview, in UIKit.
@@ -855,6 +862,45 @@ struct PinnedCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), Pinned")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// iPad Safari draws a 3 pt ring just outside the preview. The badge replaces
+/// the close button in place, independent of the ring and the card's title.
+private struct IPadSelectionMark: View {
+    let selected: Bool
+    let size: CGSize
+    let radius: CGFloat
+    let inset: CGFloat
+    @Environment(\.tabsKitTheme) private var theme
+
+    var body: some View {
+        let diameter = theme.metrics.cardClose
+        let line: CGFloat = 3
+        Group {
+            if selected {
+                Circle().fill(Color(uiColor: .systemBlue))
+                    .overlay {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+            } else {
+                Circle().strokeBorder(Color(uiColor: .systemFill), lineWidth: 2)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .padding([.top, .trailing], inset)
+        .frame(width: size.width, height: size.height, alignment: .topTrailing)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: radius + line, style: .continuous)
+                    .strokeBorder(Color(uiColor: .systemBlue), lineWidth: line)
+                    .padding(-line)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
