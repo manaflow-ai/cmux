@@ -132,9 +132,11 @@ guard; a scripting sandbox was considered and decided against.
   window again whenever the app's AXObserver watch reports a signal (after
   the burst ends), every 500 ms as a backstop (not every change sends a
   signal), or every 150 ms when the app cannot be watched, within its timeout.
-  The person's Stop ends it at its next read. Values are compared as the walk
-  reads them; a value cut short (macOS: 2000 characters) says so when the wait
-  times out.
+  The person's Stop ends it at its next read. A value cut short (macOS:
+  2000 characters plus a display ellipsis) cannot establish exact equality.
+  A substring condition may use the observed prefix, excluding the display
+  ellipsis. The current representation conservatively treats a real ellipsis
+  at that exact boundary as ambiguous, too. The timeout explains the limit.
 - `target: {role, label, text}` is resolved when its step runs, from a fresh
   read of the window (read wider when the default read is cut short). Exactly
   one match is recorded as shown and acted on through the same use-time

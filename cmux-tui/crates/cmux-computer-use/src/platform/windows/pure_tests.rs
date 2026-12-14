@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn dib_byte_length_preserves_axis_limits_and_checks_slice_size() {
+    for (width, height, expected) in [
+        (1, 1, Some(4)),
+        (1920, 1080, Some(8_294_400)),
+        (3840, 2160, Some(33_177_600)),
+        (7680, 4320, Some(132_710_400)),
+        (15360, 4320, Some(265_420_800)),
+        (32768, 1, Some(131_072)),
+        (1, 32768, Some(131_072)),
+        (32769, 1, None),
+        (1, 32769, None),
+        (0, 1, None),
+        (1, 0, None),
+        (-1, 1, None),
+        (1, -1, None),
+        (i32::MIN, i32::MAX, None),
+    ] {
+        assert_eq!(dib_byte_len(width, height), expected);
+    }
+    let max_area = 4_294_967_296u64;
+    let expected = usize::try_from(max_area).ok().filter(|&n| n <= isize::MAX as usize);
+    assert_eq!(dib_byte_len(32768, 32768), expected);
+}
+
+#[test]
 fn named_keys_map_to_virtual_keys() {
     assert_eq!(named_vk("return"), Some((0x0D, false)));
     assert_eq!(named_vk("left"), Some((0x25, true)));
