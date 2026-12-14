@@ -147,6 +147,11 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// up with it (false). While it reads, the chat shows what it already has (kept rows) or a
     /// loading state, never the empty new-chat screen (``AgentChatStore/isLoadingHistory``).
     case historyLoading(Bool)
+    /// The source's read of the chat from the Mac is failing on a link that is up (the words to
+    /// say), or is not failing any more (nil: it caught up, or the link dropped and the
+    /// connection's own line speaks). A state the source takes back, unlike ``clientError(_:)``,
+    /// which answers something the person did and stays until they dismiss it or send again.
+    case loadFailed(String?)
     case modelsAvailable([ACPModelInfo], current: String?)
     case modesAvailable([ACPMode], current: String?)
     /// A chat that has not started yet (an agent tab no one sent a message in): its picker shows
@@ -355,10 +360,6 @@ public protocol AgentSessionSource: AnyObject {
     /// The source can't reach its Mac now (a dropped link): a chat still loading says it is
     /// connecting, not starting. Observable.
     var isOffline: Bool { get }
-    /// The source knows, before any of the history is read, that the chat has no turn (the Mac's
-    /// list of chats says so): its composer is the empty chat's from the first frame
-    /// (`devswitch.chat.openEmpty`). False when it does not know. Not observable: read as the chat opens.
-    var opensEmpty: Bool { get }
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
@@ -429,9 +430,6 @@ extension AgentSessionSource {
 }
 
 extension AgentSessionSource {
-    /// Not known, unless a source has the Mac's word for it.
-    public var opensEmpty: Bool { false }
-
     /// Off unless a source lists and restores checkpoints itself (the phone
     /// link does not carry them yet).
     public var supportsCheckpoints: Bool { false }

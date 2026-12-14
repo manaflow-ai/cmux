@@ -41,7 +41,9 @@ struct FileOperatorTests {
         #expect(try Data(contentsOf: copies[0]).count == 5)
     }
 
-    @Test func trashThenPutBack() async throws {
+    /// The one test of the real system Trash. Its move can hang in the kernel on a
+    /// runner's work volume (job 150666008546), so a minute's limit names it.
+    @Test(.timeLimit(.minutes(1))) func trashThenPutBack() async throws {
         let temp = try TempFolder()
         let doc = try temp.file("gone.txt", bytes: 3)
         let trashed = try await files.trash([doc])

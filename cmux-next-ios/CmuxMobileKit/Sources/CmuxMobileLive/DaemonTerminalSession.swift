@@ -232,8 +232,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var nextInputBatch = 0
     /// Batches of the failed channel, held until its sends all settle.
     /// `key`: the batch's `send` key (nil: the Mac takes none); `resent`: it
-    /// was already a resend under that key.
-    private var inputFailed: [(number: Int, bytes: Data, at: TimeInterval, written: Bool, typed: Int, key: String?, resent: Bool, paste: Int?)] = []
+    /// was already a resend under that key; `spent`: a resend the input lane
+    /// left unanswered, which does not go again (``inputSettled()``).
+    private var inputFailed: [(number: Int, bytes: Data, at: TimeInterval, written: Bool, typed: Int, key: String?, resent: Bool, spent: Bool, paste: Int?)] = []
     private var inputDrainScheduled = false
     private var handler: (@MainActor (TerminalSessionEvent) -> Void)?
     /// Decodes lines given to `handle(_:)` (the attach stream has its own, off the main actor).
@@ -1747,11 +1748,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 lastError = Self.diagnostic(error)
                 inputRecovering = true
                 if written || target === abandonedInputLane || Self.inputDeliveryUncertain(error) {
-                    inputFailed.append((number, batch, typedAt, written: true, typed: typedBytes, key: key, resent: resent, paste: paste))
+                    inputFailed.append((number, batch, typedAt, written: true, typed: typedBytes, key: key, resent: resent, spent: false, paste: paste))
                 } else {
                     // Never written: safe to send again (on the attach channel
                     // when the lane failed, or after the reattach).
-                    inputFailed.append((number, batch, typedAt, written: false, typed: typedBytes, key: key, resent: resent, paste: paste))
+                    inputFailed.append((number, batch, typedAt, written: false, typed: typedBytes, key: key, resent: resent, spent: false, paste: paste))
                 }
                 if inputClient === target {
                     dropInputLane()
@@ -1786,7 +1787,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         log.error("send on the input lane got no answer; using the attach channel")
         abandonedInputLane = lane
         inputRecovering = true
-        inputFailed.append((number, batch, now(), written: true, typed: typed, key: key, resent: resent, paste: paste))
+        inputFailed.append((number, batch, now(), written: true, typed: typed, key: key, resent: resent, spent: resent, paste: paste))
         if wasWriting { inputWriting = false }
         if inputClient === lane { dropInputLane() }
         inputSettled()
@@ -1796,8 +1797,19 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Once a failed channel's sends have all settled, its failed batches go
     /// back before newer keys, in order, unless one of them may have been
     /// typed already: then all of them are dropped and the screen is told,
-    /// or, when the Mac takes `send` keys, that one goes again once under
-    /// its key (the Mac types it at most once).
+    /// or, when the Mac takes `send` keys, that one goes again under its key
+    /// (the Mac types a key at most once, and remembers it far longer than
+    /// the hold).
+    ///
+    /// A resend whose channel failed too goes again under the same key, for
+    /// as long as the hold from when it was typed lasts (``expireInput()``):
+    /// when the Mac's terminal daemon dies, the input lane fails first and
+    /// the attach channel is still the dead daemon's, so the first resend
+    /// is written into it and fails at once (pair run L2: 1 of 50 keys lost
+    /// in 1 of 3 kills, with nothing on screen for long enough to read).
+    /// Only a resend the input lane left unanswered for its ten seconds
+    /// does not go again: its hold restarted there, and a second round
+    /// could type a command long after it was typed.
     private func inputSettled() {
         inputInFlight -= 1
         inputProgress += 1
@@ -1823,10 +1835,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let back = failed.filter { $0.typed > 0 }.map {
                 (bytes: $0.bytes, at: $0.at, detached: true, typed: true, key: $0.written || $0.resent ? $0.key : nil, paste: $0.paste)
             }
-            if !uncertain.isEmpty, sendKeys, uncertain.allSatisfy({ $0.key != nil && !$0.resent }) {
-                // Sent again once, from when it was typed: the hold still
-                // drops it if the terminal stays away (``expireInput()``).
-                log.notice("surface \(self.surface, privacy: .public): \(uncertain.count, privacy: .public) batch(es) that may have arrived go again once under their send keys")
+            if !uncertain.isEmpty, sendKeys, uncertain.allSatisfy({ $0.key != nil && !$0.spent }) {
+                // Sent again, from when it was typed: the hold still drops
+                // it if the terminal stays away (``expireInput()``).
+                log.notice("surface \(self.surface, privacy: .public): \(uncertain.count, privacy: .public) batch(es) that may have arrived go again under their send keys")
                 input.insert(contentsOf: back, at: 0)
                 markInputDetached()
             } else if !uncertain.isEmpty {
@@ -2089,7 +2101,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                         position = await client.receivedPosition
                         continue
                     case .linkSilent:
-                        log.notice("surface \(self.surface, privacy: .public): ping unanswered and the link's own ping too; the link is checked, the channel stays")
+                        log.notice("surface \(self.surface, privacy: .public): ping unanswered and a second channel's too; the link is checked, the channel stays")
                         self.onLinkSuspect?()
                         continue
                     }

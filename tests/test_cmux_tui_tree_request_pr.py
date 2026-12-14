@@ -56,10 +56,26 @@ class TreeRequestPr(unittest.TestCase):
     def test_an_open_lane_pr_head_is_dispatched_on_its_branch(self) -> None:
         code, calls, summary = run_step("123", open_pr(), live=False)
         self.assertEqual(code, 0)
+        # #78473: a try build builds only the darwin leg (mac_live_only), in one dispatch.
         self.assertIn("gh workflow run cmux-tui-artifacts.yml --repo manaflow-ai/cmux --ref lane/daemon-fix "
-                      "-f daemon_tests=false", calls)
+                      "-f daemon_tests=false -f mac_live_only=true", calls)
+        self.assertEqual(len([c for c in calls if "workflow run" in c]), 1, calls)
         self.assertIn(f"cmux-tui/{SHA}/mac-live.json", summary)
         self.assertIn("cmux app try 123", summary)
+
+    def test_a_branch_older_than_the_mac_live_only_input_takes_the_full_build(self) -> None:
+        # GitHub refuses an input the branch's workflow does not declare (HTTP 422 "Unexpected inputs provided"):
+        # only that refusal dispatches again, without the input.
+        code, calls, summary = run_step("123", open_pr(), live=False,
+                                        limited='Unexpected inputs provided: ["mac_live_only"]')
+        self.assertEqual(code, 0, summary)
+        dispatches = [c for c in calls if "workflow run" in c]
+        self.assertEqual(dispatches, [
+            "gh workflow run cmux-tui-artifacts.yml --repo manaflow-ai/cmux --ref lane/daemon-fix "
+            "-f daemon_tests=false -f mac_live_only=true",
+            "gh workflow run cmux-tui-artifacts.yml --repo manaflow-ai/cmux --ref lane/daemon-fix "
+            "-f daemon_tests=false"])
+        self.assertFalse([c for c in calls if "rate_limit" in c])
 
     def test_a_dispatch_past_the_installation_limit_waits_for_its_reset(self) -> None:
         code, calls, summary = run_step("123", open_pr(), live=False,

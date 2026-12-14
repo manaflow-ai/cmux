@@ -81,15 +81,14 @@ pub struct RebalanceArgs {
 /// `session move` (and its flat spelling `move-sessions`): which chats move, and where.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 pub struct MoveSessionsArgs {
-    /// The chats to move (ids or names). Use HOST/CHAT for a chat on another hub machine,
-    /// with --machine local to bring it here. Omit with --all-idle.
-    #[arg(required_unless_present = "all_idle")]
+    /// The chats to move (ids or names; omit inside a chat to move it, or pass --all-idle).
+    /// Use HOST/CHAT for a chat on another hub machine, with --machine local to bring it here.
     pub sessions: Vec<String>,
     /// The machine to move them to, or `auto`: `machine pick`'s choice among your machines
-    /// (never a reserved one), one machine per checkout. `--host` still works.
+    /// (never a reserved one), one machine per checkout. `--host` and `--to` work too.
     #[arg(
         long = "machine",
-        alias = "host",
+        aliases = ["host", "to"],
         value_name = "MACHINE",
         required_unless_present = "abort"
     )]
@@ -176,9 +175,71 @@ pub struct Cli {
 }
 
 /// Whether the engine accepts this root command name or alias.
+///
+/// Checks the fast static set of hot verbs and root aliases first (zero allocation), then falls
+/// back to a process-cached set extracted once from `Cli::command()` so newly added subcommands
+/// are recognized automatically without rebuilding clap's grammar tree on every call.
 pub fn owns_word(word: &str) -> bool {
-    use clap::CommandFactory as _;
-    Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
+    if matches!(
+        word,
+        "stop"
+            | "--skill"
+            | "--guide"
+            | "ls"
+            | "send"
+            | "status"
+            | "info"
+            | "last"
+            | "last-message"
+            | "pending"
+            | "session"
+            | "daemon"
+            | "new"
+            | "wait"
+            | "cancel"
+            | "kill"
+            | "rename"
+            | "bg"
+            | "notices"
+            | "models"
+            | "preset"
+            | "who"
+            | "who-else"
+            | "resolve"
+            | "search"
+            | "history"
+            | "care"
+            | "worktree"
+            | "harness"
+            | "host"
+            | "forum"
+            | "task"
+            | "channel"
+            | "ledger"
+            | "capabilities"
+            | "gh"
+            | "gh-read"
+            | "gh-write"
+            | "pr-wait"
+            | "ci"
+    ) || aliases::GROUPS.iter().any(|group| group.contains(&word))
+    {
+        return true;
+    }
+    static ENGINE_WORDS: std::sync::LazyLock<std::collections::HashSet<String>> =
+        std::sync::LazyLock::new(|| {
+            use clap::CommandFactory as _;
+            let cmd = Cli::command();
+            let mut words = std::collections::HashSet::new();
+            for sub in cmd.get_subcommands() {
+                words.insert(sub.get_name().to_owned());
+                for alias in sub.get_all_aliases() {
+                    words.insert(alias.to_owned());
+                }
+            }
+            words
+        });
+    ENGINE_WORDS.contains(word)
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

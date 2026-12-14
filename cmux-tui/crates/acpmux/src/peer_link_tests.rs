@@ -111,7 +111,8 @@ fn a_peer_never_reached_is_offline_and_a_saved_one_is_reconnecting() {
 fn retry_parking_survives_cache_seed_and_ends_at_a_successful_handshake() {
     let mut link = Link::default();
     let mut backoff = Backoff::default();
-    let day = 86_400_000;
+    // Retries park once a link is down `COLD_AFTER_MS` (#74142), not a day.
+    let day = COLD_AFTER_MS;
     link.seed(Some(1_000));
     assert!(link.retry_delay(&mut backoff, 1_000 + day, 0.0) <= Backoff::CAP);
     link.seed_outage(Some(1_000));
@@ -145,6 +146,38 @@ fn parked_schedule_retains_only_the_remaining_wait_and_recovery_clears_it() {
     link.ready(now + 2_001);
     assert_eq!(link.next_retry_at, None);
     assert_eq!(link.parked_retry_wait(now + 2_001), None);
+}
+
+/// A computer that slept through an outage starts its retry clock over at the wake: the hour
+/// asleep is not an hour of a machine that is gone, so the next attempts are the quick ladder,
+/// not the cold park. The outage itself (`down_since`, what a list shows) is kept.
+#[test]
+fn a_wake_starts_the_retry_clock_over_and_keeps_the_outage() {
+    let mut link = Link::default();
+    let mut backoff = Backoff::default();
+    link.down(0, STABLE);
+    let woke = 70 * 60 * 1_000;
+    assert_eq!(link.retry_delay(&mut backoff, woke, 0.0), Duration::from_secs(3_600));
+    link.woke(woke);
+    assert_eq!(link.down_since, Some(0), "the outage is kept");
+    assert!(link.cold(woke), "still cold for its rows");
+    let mut fresh = Backoff::default();
+    assert_eq!(link.retry_delay(&mut fresh, woke + 1, 0.0), Backoff::BASE / 2);
+    assert!(link.retry_delay(&mut fresh, woke + COLD_AFTER_MS - 1, 0.0) <= Backoff::CAP);
+    assert_eq!(
+        link.retry_delay(&mut fresh, woke + COLD_AFTER_MS, 0.0),
+        Duration::from_secs(3_600),
+        "down a whole cold span awake: parked again"
+    );
+    link.opened(woke + COLD_AFTER_MS + 1);
+    link.ready(woke + COLD_AFTER_MS + 2);
+    link.down(woke + COLD_AFTER_MS + 3, STABLE);
+    let later = woke + 2 * COLD_AFTER_MS + 3;
+    assert_eq!(
+        link.retry_delay(&mut fresh, later, 0.0),
+        Duration::from_secs(3_600),
+        "a handshake ends the wake's restart: the next outage counts from its own start"
+    );
 }
 
 #[test]
@@ -680,4 +713,17 @@ fn a_young_outage_keeps_a_wanted_peer_on_the_fast_cap() {
     // A 60 s blackout: the doubling delay is bounded by the 1 s cap through all of it.
     let wait = Backoff::wanted_after(Backoff::CAP, 0.999_999, Backoff::outage_failures(9, young));
     assert!(wait <= Backoff::WANTED_CAP, "{wait:?}");
+}
+
+#[test]
+fn a_150_s_network_drop_is_still_retried_on_the_fast_cap() {
+    // remote-ssh-reconnect drops the network for 20, 90 and 150 s and wants the link back within
+    // 5 s of its return; past the fast window the bound grows to `WANTED_SLOW_CAP` (15 s), and the
+    // 150 s drop came back in 12.3 s (2026-12-14).
+    let drop = Some(Duration::from_secs(150));
+    assert_eq!(Backoff::outage_failures(12, drop), 0);
+    let wait = Backoff::wanted_after(Backoff::CAP, 0.999_999, Backoff::outage_failures(12, drop));
+    assert!(wait <= Backoff::WANTED_CAP, "{wait:?}");
+    // A machine that is off for good still slows down past the window.
+    assert_eq!(Backoff::outage_failures(12, Some(Backoff::WANTED_FAST_OUTAGE)), 12);
 }

@@ -53,6 +53,7 @@ Windows). Windows `%APPDATA%` and `%LOCALAPPDATA%` fall back to
 | Continue (`continue`) | `CONTINUE_GLOBAL_DIR`/sessions | `~/.continue/sessions` | same | `home\.continue\sessions` |
 | OpenHands (`openhands`) | `OPENHANDS_CONVERSATIONS_DIR`, `OPENHANDS_PERSISTENCE_DIR`/conversations | `~/.openhands/conversations` | same | `home\.openhands\conversations` |
 | Muse Code (`muse`) | `XDG_DATA_HOME`/muse | `~/.local/share/muse` | same | `home\.local\share\muse` (unverified) |
+| Antigravity (`antigravity`) | none | `~/.gemini/antigravity` | same | `home\.gemini\antigravity` (unverified) |
 
 VS Code globalStorage is `<user data>/User/globalStorage/<extension id>` for
 the editors Code, Code - Insiders, Cursor, Windsurf, VSCodium and Code - OSS.
@@ -228,12 +229,24 @@ Auggie `sessions/<id>.json` (backups skipped). Continue `sessions.json` index
 + `<uuid>.json`. OpenHands `conversations/<hex>/base_state.json` +
 `events/event-*.json`. Tests: `auggie.rs`, `continue_dev.rs`, `openhands.rs`.
 
+### Antigravity (Google; closed; app 2026-11)
+
+A desktop app (and its CLI), listed only: rows open read only, no transcript is read, and it
+has no route to take a message from another program. The newest 200 are listed.
+
+`conversation_summaries.db`, table `conversation_summaries`: `conversation_id`, `title`,
+`preview`, `step_count`, `last_modified_time` (RFC 3339 with a space), `workspace_uris` (a JSON
+list of `file://` URIs), `nesting_depth` (sub-agent conversations are left to their parent).
+Never read: `raw_summary`, the search tables, `conversations/<id>.db`. Tests:
+`antigravity_tests.rs`.
+
 ## Not supported, with the reason
 
 | Harness or store | Reason |
 |---|---|
 | Aider | One markdown log per repo (`.aider.chat.history.md`), no global index and no ids. |
 | Warp | Closed source; store in a protected Group Container. |
+| Capy (desktop app) | Its chats live on its service: the app keeps a browser cache and a settings folder on disk, and no session record to read. |
 | Amp threads after 2026-03-31 | Server only; reading them needs `amp threads list` with the user's login. |
 | OpenCode experimental Go (v0.0.1-v0.0.52) | A different program. |
 | Pi experimental `session.sqlite` runtimes | Not the default; schema unverified. |

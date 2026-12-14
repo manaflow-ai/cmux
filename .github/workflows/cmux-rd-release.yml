@@ -50,14 +50,8 @@ env:
   FEATURES: openh264,link
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-rd-release
-      public: true
-
   tag:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: release tag
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # The tag step bounds its own waits by TAG_DEADLINE_MIN (below) and fails
@@ -71,6 +65,7 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: github.ref_type == 'branch' && github.event_name == 'push'
         with:
           persist-credentials: false
@@ -211,7 +206,7 @@ jobs:
 
   build:
     name: build x86_64-unknown-linux-gnu
-    needs: [ci-infra-overlay, tag]
+    needs: [tag]
     if: needs.tag.outputs.tag != ''
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
@@ -224,6 +219,7 @@ jobs:
       sha: ${{ steps.version.outputs.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -268,10 +264,8 @@ jobs:
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install cargo-zigbuild
         shell: bash

@@ -1,7 +1,8 @@
 name: nightly speed budget
 
 # The nightly speed budget of cmux NEXT (scripts/ci/nightly_speed.py). Leo, 2026-11-12: "we need to start freaking
-# enforcing, like, the speed, you know?" Budget: merge to feed p95 under 30 min (8 builds on 2026-11-12: p50 104,
+# enforcing, like, the speed, you know?" Budget: merge to feed p95 under 15 min (Leo, 2026-12-13: "It is 15"), a goal
+# that is reported, never a gate: nightlies keep publishing when a run goes over (8 builds on 2026-11-12: p50 104,
 # p95 151). On each push to nightly-next it records every nightly published since the last record (stage walls, and
 # each job's queue and "Set up runner" hook minutes by runner host), checks the newest against the budget and every
 # stage's trailing median, and writes the one cmuxterm-hq issue "cmux NEXT nightly speed budget", whose hidden JSON
@@ -51,6 +52,21 @@ jobs:
             .gitmodules
             scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
+
+      # scripts/ci is cmux-infra's (cmux/scripts/ci); this checkout's copy can lag it. 2026-12-14: cmux-infra#7491 set
+      # BUDGET_MIN to 15 and cmux#83020's ShippedBudget test pinned 15, while the in-tree copy still said 30, so every
+      # run went red on "30.0 != 15.0". Run the scripts ci-infra/stable publishes, as BASH_ENV above already does; an
+      # unreachable branch keeps the in-tree copy.
+      - name: Lay ci-infra/stable's scripts
+        timeout-minutes: 2
+        run: |
+          for f in nightly_speed.py ci_process_tree.py; do
+            if curl -fsSL --max-time 20 -o "$RUNNER_TEMP/$f" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/$f"; then
+              mv "$RUNNER_TEMP/$f" "scripts/ci/$f"
+            else
+              echo "::warning::ci-infra/stable's scripts/ci/$f was unreachable: the in-tree copy runs"
+            fi
+          done
 
       - name: Fetch feat-cmux-next's recent history
         continue-on-error: true

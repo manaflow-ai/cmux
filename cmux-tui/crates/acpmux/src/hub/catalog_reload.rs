@@ -111,6 +111,7 @@ impl Hub {
                 hold_agent_starts_to_starter,
                 auto_resume_delays_ms,
                 capacity_fallback_after,
+                capacity_fallback_models,
                 auto_resume_disk_free_bytes,
                 login_env_allow,
                 machine_wake,
@@ -236,6 +237,7 @@ impl Hub {
                 std::sync::atomic::Ordering::SeqCst,
             );
             current.capacity_fallback_after = capacity_fallback_after;
+            current.capacity_fallback_models = capacity_fallback_models;
             // The disk waiter reads it at each re-check (`auto_resume/disk_wait.rs`).
             current.auto_resume_disk_free_bytes = auto_resume_disk_free_bytes;
             current.machine_wake = machine_wake;
