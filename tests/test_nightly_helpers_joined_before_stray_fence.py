@@ -46,15 +46,17 @@ def case_arm(text: str, arm: str) -> str | None:
     return body[: end.start()] if end else body
 
 
-def step_text(run: str) -> str:
-    """The step's run block, then the body of each nightly-steps script it calls (only the arm it names)."""
+def step_text(run: str, seen: frozenset[tuple[str, str]] = frozenset()) -> str:
+    """The step's run block, then the body of each nightly-steps script it calls (only the arm it names),
+    and so on down: a step script that runs another one (sign-app-bundle-step.sh joins the Chromium fetch
+    in sign-fetch-published-chromium.sh) hides nothing from the fences."""
     parts = [run]
     for script, arm in STEP_SCRIPT.findall(run):
         path = STEPS_DIR / script
-        if not path.is_file():
+        if (script, arm) in seen or not path.is_file():
             continue
         text = path.read_text()
-        parts.append(case_arm(text, arm) or text if arm else text)
+        parts.append(step_text(case_arm(text, arm) or text if arm else text, seen | {(script, arm)}))
     return "\n".join(parts)
 
 

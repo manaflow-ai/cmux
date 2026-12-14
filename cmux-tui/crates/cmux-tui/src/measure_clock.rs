@@ -30,7 +30,7 @@ pub(crate) fn start_measure_freeing_clock(
                 let Some(owner) = mux.upgrade() else { return };
                 match line.trim().parse::<u64>() {
                     Ok(seconds) => {
-                        owner.advance_freeing_clock(std::time::Duration::from_secs(seconds))
+                        owner.advance_freeing_clock(std::time::Duration::from_secs(seconds));
                     }
                     Err(_) => eprintln!("cmux-tui: measure freeing clock: not seconds: {line:?}"),
                 }

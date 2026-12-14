@@ -24,38 +24,29 @@ nonisolated struct CEFHostGeometry: Equatable, Sendable {
     var hidden: Bool
 
     /// `view`'s geometry now. Counts itself (`geometryBuilds`); the clip memo
-    /// counts the fork's reads.
+    /// counts the fork's reads. When `placement` was already built in this turn
+    /// (`CEFHostView.pagesNeedUpdate`), reuses its window rect, scale, hidden state,
+    /// and pre-filtered window occluders instead of scanning them again.
     @MainActor
-    init(of view: CEFHostView) {
+    init(of view: CEFHostView, placement: CEFHostView.PlacementKey? = nil) {
         CEFHostView.trackerStats.geometryBuilds += 1
         let window = view.window
-        let inWindow = view.convert(view.bounds, to: nil)
-        screenRect = window?.convertToScreen(inWindow) ?? inWindow
-        visibleInWindow = Self.visibleRectInWindow(of: view)
-        clip = CEFClipShape.Inputs(around: view)
-        occlusion = view.occlusionRects
         let bounds = view.bounds
-        windowOcclusion = ((window as? any BrowserWindowOcclusionProviding)?.browserOcclusionRectsInWindow ?? []).compactMap { rect in
+        let inWindow = placement?.inWindow ?? view.convert(bounds, to: nil)
+        screenRect = window?.convertToScreen(inWindow) ?? inWindow
+        let walked = CEFClipShape.walk(around: view, visibleInWindow: inWindow)
+        visibleInWindow = walked.visibleInWindow
+        clip = CEFClipShape.Inputs(bounds: bounds, clips: walked.clips, cutouts: walked.cutouts,
+                                   roundedHoles: placement?.rounded ?? view.roundedOcclusions)
+        occlusion = placement?.occlusion ?? view.occlusionRects
+        let sourceOccluders = placement?.windowOcclusion
+            ?? (window as? any BrowserWindowOcclusionProviding)?.browserOcclusionRectsInWindow
+            ?? []
+        windowOcclusion = sourceOccluders.compactMap { rect in
             let local = view.convert(rect, from: nil).intersection(bounds)
             return local.isNull || local.isEmpty ? nil : local
         }
-        backingScale = window?.backingScaleFactor ?? 0
-        hidden = view.isHiddenOrHasHiddenAncestor
-    }
-
-    /// The fork's visible rect: the view's rect in its window cut by every
-    /// ancestor that clips (a clip view, the content view, a layer that masks
-    /// to its bounds, a view that clips to its bounds).
-    @MainActor
-    private static func visibleRectInWindow(of view: NSView) -> CGRect {
-        var rect = view.convert(view.bounds, to: nil)
-        var ancestor = view.superview
-        while let current = ancestor, !rect.isEmpty {
-            let clips = current is NSClipView || current === current.window?.contentView || current.superview == nil
-                || current.layer?.masksToBounds == true || current.clipsToBounds
-            if clips { rect = rect.intersection(current.convert(current.bounds, to: nil)) }
-            ancestor = current.superview
-        }
-        return rect
+        backingScale = placement?.scale ?? window?.backingScaleFactor ?? 0
+        hidden = placement?.hidden ?? view.isHiddenOrHasHiddenAncestor
     }
 }

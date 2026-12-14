@@ -45,7 +45,7 @@ fn scratch(tag: &str) -> PathBuf {
 fn with_home(mut cmd: Command, dir: &Path) -> Command {
     cmd.env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(crate::daemon_env::chat_folder(&dir));
+        .current_dir(crate::daemon_env::chat_folder(dir));
     cmd
 }
 

@@ -80,7 +80,8 @@
 {"file":"agent-session/acpmux/conversation/BackgroundMark.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/BackgroundTaskNote.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/conversation/BlockParts.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/conversation/CloudSignIn.tsx","kind":"raw-button","count":14}
+{"file":"agent-session/acpmux/conversation/CloudSignIn.tsx","kind":"raw-button","count":13}
+{"file":"agent-session/acpmux/conversation/CloudSignInDeviceCard.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/CommandRow.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/conversation.css","kind":"own-shell","count":20}
 {"file":"agent-session/acpmux/conversation/CopyButton.tsx","kind":"raw-button","count":1}

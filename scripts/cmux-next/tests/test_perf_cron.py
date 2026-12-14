@@ -932,6 +932,20 @@ class FinishTests(OneRunRule):
         self.assertEqual(state["last_good"]["sha"], "d" * 40)
         self.assertEqual(state["regressions"], [])
 
+    def test_an_open_regression_keeps_its_newest_reading_beside_first_bad(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)
+        self.measured(state, "b" * 40, {"t.e2e": row(9.0)}, 1)
+        self.assertEqual(self.measured(state, "c" * 40, {"t.e2e": row(9.4)}, 50), "still")
+        reg = state["regressions"][0]
+        self.assertEqual(reg["first_bad"]["sha"], "b" * 40, "the detection stays")
+        self.assertEqual(reg["first_bad"]["measured_at"], cron.iso(at(1)))
+        self.assertEqual(reg["latest"]["sha"], "c" * 40)
+        self.assertEqual(reg["latest"]["p95"], 9.4)
+        self.assertEqual(reg["latest"]["measured_at"], cron.iso(at(50)), "a newer tip shows its own date")
+        self.bisected(state, "d" * 40, {"t.e2e": row(9.1)}, 51)
+        self.assertEqual(state["regressions"][0]["latest"]["sha"], "c" * 40, "a bisect step is no newer reading")
+
     def test_a_rows_history_is_dated_when_its_part_ran_not_when_the_tip_was_judged(self):
         # 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262, the tip was judged at 18:17Z, and NOW kept
         # that pre-fix 10 ms for 48 h from 18:17Z. A row's history value is dated by its part's store.
@@ -4894,6 +4908,39 @@ class NoHostTipTests(OneRunRule):
         self.assertIn("Chrome printed no DevTools endpoint", cur["parts"]["web-ui-ladder"]["setup_retried"])
         cron.record_part(cur, "web-ui-ladder", no_devtools, "r")
         self.assertNotIn("web-ui-ladder", cur["parts_todo"], "a second Chrome setup failure ends it")
+
+
+class LateNoHostResultTests(unittest.TestCase):
+    """2026-12-13: tip 01b3712c asked the controller for its Mac batch at 09:38Z. At 12:37Z no_host_for_tip ended every
+    Mac part still to do as no_host, but the controller kept the batch and ran it on
+    another bench host: tabs, switch, chat-anim and seven more finished between 13:20Z and 17:55Z, and result_refusal dropped
+    each one ("not for the measurement in flight") because no_host had taken it out of parts_todo. tabs-keep-speed had
+    no row since 12-08 while its part ran green. A done result of a part the measurement in flight ended as no_host
+    measured it after all: it is stored."""
+
+    PARTS = ["build", "motion", "tabs", "web-ui-flat"]
+    SHA = "a" * 40
+
+    def ended_no_host(self):
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.SHA, None, lambda sha: self.PARTS, None, controller_route=True)
+        cur = state["current"]
+        for name in ("motion", "tabs"):
+            cur["parts"][name] = {"state": "no_host", "reason": "no measure host took a Mac part for 2 h"}
+            cur["parts_todo"].remove(name)
+        return state
+
+    def test_a_late_done_result_of_a_no_host_part_is_stored_not_dropped(self):
+        state = self.ended_no_host()
+        value = {"part": "tabs", "sha": self.SHA, "state": "done", "step_id": "late-1", "ended_at": cron.iso(at(6))}
+        self.assertIsNone(cron.result_refusal(state, value))
+        self.assertIn("not for the measurement in flight",
+                      cron.result_refusal(state, {**value, "sha": "b" * 40}), "another commit's result is still dropped")
+        cur = state["current"]
+        self.assertTrue(cron.reopen_late_no_host(cur, "tabs"))
+        self.assertIn("tabs", cur["parts_todo"])
+        self.assertFalse(cron.reopen_late_no_host(cur, "tabs"), "reopened once")
+        self.assertFalse(cron.reopen_late_no_host(cur, "web-ui-flat"), "a Linux part is never no_host-reopened")
 
 
 class PendingAndBuildingTests(unittest.TestCase):

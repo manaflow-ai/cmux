@@ -261,14 +261,13 @@ fn rows() -> anyhow::Result<Vec<Value>> {
                     set(row, "last_seen_at", field(line, "last_at_ms").clone());
                 }
             }
-            Some("end") => {
+            Some("end")
                 if field(row, "ended_at")
                     .as_u64()
-                    .is_none_or(|known| at.is_some_and(|at| at > known))
-                {
-                    set(row, "ended_at", json!(at));
-                    set(row, "end_reason", field(line, "reason").clone());
-                }
+                    .is_none_or(|known| at.is_some_and(|at| at > known)) =>
+            {
+                set(row, "ended_at", json!(at));
+                set(row, "end_reason", field(line, "reason").clone());
             }
             // How the daemon's last resume of it after a crash went.
             Some("resume") => {
@@ -279,10 +278,10 @@ fn rows() -> anyhow::Result<Vec<Value>> {
                 );
             }
             Some("resume_exit") => {
-                if field(row, "last_resume").is_object() {
-                    if let Some(last) = row.get_mut("last_resume") {
-                        set(last, "ran_ms", field(line, "ran_ms").clone());
-                    }
+                if field(row, "last_resume").is_object()
+                    && let Some(last) = row.get_mut("last_resume")
+                {
+                    set(last, "ran_ms", field(line, "ran_ms").clone());
                 }
             }
             _ => {}
