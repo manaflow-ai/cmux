@@ -311,3 +311,13 @@ test("GitHub's own Copilot CLI is offered with Install when this Mac lacks it", 
   expect(isOpen()).toBe(true);
   expect(shell.runs[0]?.command).toContain("@github/copilot");
 });
+
+// The person's DeepSeek tab, 2026-12-13: its footer read "Not signed in" for a harness this Mac does
+// not have. Until it installs, it has no sign-in to speak of.
+test("a harness this Mac lacks reads Not installed in the footer, never Not signed in", async () => {
+  await mount(() => ({}));
+  await open();
+  await showTab("DeepSeek");
+  const footer = menu()!.querySelector(".acpmux-cols-profile-name")?.textContent;
+  expect(footer).toBe("Not installed");
+});
