@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49205509109",
+  "recorded_at": "2026-12-14T03:40:31Z",
+  "reason": "cmux-tui 280b3ded9ae3 changes the image's cmux-tui (pinned 70936747c4f7)",
+  "dry_run": false,
+  "cmux_tui": "280b3ded9ae35fc42dbc13d7cd1227ebbd29f3e9",
+  "fixes": [
+    {
+      "sha": "280b3ded9ae35fc42dbc13d7cd1227ebbd29f3e9",
+      "mergedAt": "2026-12-13T18:24:21-08:00",
+      "subject": "Complete harness install and sign-in flows in NEXT (#82738)"
+    },
+    {
+      "sha": "7c6ac8dda3edbb1c240dff2a4f175ce351f6bc41",
+      "mergedAt": "2026-12-13T18:22:00-08:00",
+      "subject": "acpmux: usage_open_at holds a fixed pass clock so a slow host never zeroes its stats (#82695)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T03:40:31Z",
+    "snapshot_id": "sh-6c54150d10fa40dfa963ad9661c6cb3b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49205509109): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "999f832540ef2581f7a3e0bfd4dc24667141a1f7",
+    "image": "cloud-native-auto-280b3ded-49205509109-1",
+    "revision": "ci-49205509109-1",
+    "at": "2026-12-14T03:40:31Z"
+  },
+  "rolled_back": false
+}
