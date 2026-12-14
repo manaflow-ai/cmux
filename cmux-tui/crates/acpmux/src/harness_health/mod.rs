@@ -219,6 +219,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "unii" => crate::uniichat_endpoint::LOGIN,
         "hermes" => "hermes model",
         "openclaw" => "openclaw onboard",
+        "deepseek" => "dsh web",
         "kiro" => "kiro-cli login",
         // oh-my-pi's terminal counterpart of `/login` (can1357/oh-my-pi
         // `docs/cli-reference.md`, `commands/login.ts`).
