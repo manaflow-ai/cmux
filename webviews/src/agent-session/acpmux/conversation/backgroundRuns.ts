@@ -154,7 +154,15 @@ function hatSaysEnd(row: AcpmuxRow): boolean {
 
 /// `rows` less the ends the hat says (`hatSaysEnd`), or `rows` itself when there are none.
 function withoutHatEnds(rows: AcpmuxRow[]): AcpmuxRow[] {
-  if (!rows.some(hatSaysEnd) || experimentArm(trayFoldHeadLook) !== "line") return rows;
+  let hasHatEnd = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if ((row.kind === SUBAGENT_DONE || row.kind === "backgroundTask") && hatSaysEnd(row)) {
+      hasHatEnd = true;
+      break;
+    }
+  }
+  if (!hasHatEnd || experimentArm(trayFoldHeadLook) !== "line") return rows;
   return rows.filter((row) => !hatSaysEnd(row));
 }
 
@@ -167,15 +175,24 @@ export function foldBackgroundRuns(all: AcpmuxRow[], expanded: Folds, live = fal
   // Inline, a background turn's calls draw as they came, as a tool call's row does
   // (backgroundTurnLook.experiment.ts); a run of shell ends still folds.
   const inline = backgroundTurnsInline(experimentArm(backgroundTurnLook));
-  const harness = (row: AcpmuxRow) => (live ? undefined : harnessWork(row));
-  const memberOf = (row: AcpmuxRow) => memberKind(row, inline) ?? harness(row);
   let out: AcpmuxRow[] | undefined;
   let index = 0;
   let outerOpen = false;
   while (index < rows.length) {
     const first = rows[index]!;
-    if (first.kind === "worked") outerOpen = first.foldOpen === true;
-    if (!memberOf(first)) {
+    const kind = first.kind;
+    if (kind === "worked") {
+      outerOpen = first.foldOpen === true;
+      out?.push(first);
+      index += 1;
+      continue;
+    }
+    if (kind !== SUBAGENT_DONE && kind !== "backgroundTask" && kind !== BACKGROUND_TURN && (live || kind !== "user")) {
+      out?.push(first);
+      index += 1;
+      continue;
+    }
+    if (!memberKind(first, inline) && (live || !harnessWork(first))) {
       out?.push(first);
       index += 1;
       continue;
@@ -192,7 +209,7 @@ export function foldBackgroundRuns(all: AcpmuxRow[], expanded: Folds, live = fal
     for (; end < rows.length; end += 1) {
       const row = rows[end]!;
       const kind = memberKind(row, inline);
-      const written = kind ? undefined : harness(row);
+      const written = kind || live ? undefined : harnessWork(row);
       // A failed subagent end waits on Retry in sight (lane/failed-subagents-group): harness rows never
       // join a run with it, so a burst around it does not take it away.
       if (
