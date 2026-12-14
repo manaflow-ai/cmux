@@ -27,7 +27,10 @@ class LiveCodeSignerAdmission(unittest.TestCase):
         self.assertEqual(step["run"], "python3 -I scripts/live-code/yield-signer.py")
 
         def replay(*states):
-            runs = [{"id": i} for i in range(len(states) + 1)]
+            runs = [{"id": 0, "status": "in_progress"}]
+            runs.extend({"id": i, "status": "queued" if status == "queued" else "in_progress"}
+                        for i, (_, status) in enumerate(states, 1))
+            runs.insert(0, {"id": 999, "status": "completed"})
             paths = []
 
             def read(cmd, **kwargs):
@@ -37,6 +40,7 @@ class LiveCodeSignerAdmission(unittest.TestCase):
                 paths.append(path)
                 if "workflows/nightly.yml/runs" in path:
                     self.assertIn("branch=nightly-next", path)
+                    self.assertNotIn("status=", path)
                     return json.dumps({"workflow_runs": runs})
                 index = int(path.split("/runs/")[1].split("/")[0])
                 self.assertNotEqual(index, 0)  # this variant's own run
@@ -50,6 +54,7 @@ class LiveCodeSignerAdmission(unittest.TestCase):
                     patch("time.sleep") as sleep:
                 runpy.run_path(str(ROOT / step["run"].split()[-1]), run_name="__main__")
                 self.assertTrue(paths)
+                self.assertLessEqual(len(paths), 9)
                 return [call.args[0] for call in sleep.call_args_list]
 
         primary = "nightly-next-one"
@@ -61,6 +66,7 @@ class LiveCodeSignerAdmission(unittest.TestCase):
         self.assertEqual(replay((primary, "unreadable")), [])
         self.assertEqual(replay(("nightly-next-one-presign", "in_progress")), [])
         self.assertEqual(replay(), [])
+        self.assertEqual(replay(*[("unrelated", "in_progress")] * 10), [])
 
 
 if __name__ == "__main__":

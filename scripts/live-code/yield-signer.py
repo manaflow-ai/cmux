@@ -6,6 +6,9 @@ import subprocess
 import time
 
 
+OPEN = ("queued", "requested", "pending", "waiting", "in_progress")
+
+
 def read(path):
     return json.loads(subprocess.check_output(
         ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/{path}"], timeout=5,
@@ -14,13 +17,14 @@ def read(path):
 
 def primary_pressure():
     # A single snapshot after the unsigned upload. No runner administration or signing credentials.
-    runs = read("workflows/nightly.yml/runs?branch=nightly-next&status=in_progress&per_page=8")
+    # A run can itself be queued while its primary job waits for the signer.
+    runs = read("workflows/nightly.yml/runs?branch=nightly-next&per_page=30")
+    others = [run for run in runs["workflow_runs"]
+              if run["status"] in OPEN and str(run["id"]) != os.environ["GITHUB_RUN_ID"]]
     active = 0
-    for run in runs["workflow_runs"][:8]:
-        if str(run["id"]) == os.environ["GITHUB_RUN_ID"]:
-            continue
+    for run in others[:8]:
         for job in read(f"runs/{run['id']}/jobs?per_page=100")["jobs"]:
-            if job["status"] not in ("queued", "requested", "pending", "waiting", "in_progress"):
+            if job["status"] not in OPEN:
                 continue
             if job["name"] == "pick-nightly-next-signer":
                 return True
