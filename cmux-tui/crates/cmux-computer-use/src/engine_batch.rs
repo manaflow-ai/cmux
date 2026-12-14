@@ -896,9 +896,11 @@ impl Engine {
         self.authorize(&config, ctx, Access::Observe, Some(&app), false)?;
         let capped = w.timeout > left;
         let timeout = w.timeout.min(left);
-        let watch = self.desktop.watch(window_id).filter(|w| w.listening());
-        let recheck = if watch.is_some() { RECHECK_LISTENING } else { RECHECK_POLL };
+        // A satisfied predicate needs no observer. Start the budget before
+        // the initial probe so later observer registration counts against it.
         let start = (self.clock)();
+        let mut watch: Option<Box<dyn Watch>> = None;
+        let mut watch_attempted = false;
         let mut reads = 0u32;
         let mut woken = 0u32;
         let mut first = true;
@@ -915,7 +917,7 @@ impl Engine {
                 Probe::Met(what) => break (what, tree),
                 Probe::Not(now) => now,
             };
-            let elapsed = (self.clock)().saturating_sub(start);
+            let mut elapsed = (self.clock)().saturating_sub(start);
             if elapsed >= timeout {
                 let limit = if capped {
                     format!(" (cut to what was left of the batch's {} s)", BATCH_TIME_MAX.as_secs())
@@ -928,6 +930,25 @@ impl Engine {
                     w.describe(),
                 );
                 return Err(ToolOutput::error("wait_timeout", message));
+            }
+            let mut recheck = if watch.is_some() { RECHECK_LISTENING } else { RECHECK_POLL };
+            if !watch_attempted {
+                self.stops.check(&ctx.session)?;
+                watch_attempted = true;
+                watch = self.desktop.watch(window_id).filter(|w| w.listening());
+                let after_registration = (self.clock)().saturating_sub(start);
+                // A change between the first probe and registration may
+                // have sent no observed signal. Probe again before waiting.
+                if watch.is_some() || after_registration >= timeout {
+                    continue;
+                }
+                // No listener: registration already consumed part (or all)
+                // of the polling interval. Do not pay it a second time.
+                recheck = recheck.saturating_sub(after_registration.saturating_sub(elapsed));
+                elapsed = after_registration;
+                if recheck.is_zero() {
+                    continue;
+                }
             }
             // A signal is a hint to test the predicate now. Waiting for the
             // app to go quiet can delay a condition that already holds.

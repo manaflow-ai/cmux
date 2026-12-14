@@ -153,6 +153,12 @@ pub struct FakeDesktop {
     pub shows: Mutex<Option<String>>,
     /// Set: a watch listens and reports these signals ([`Desktop::watch`]).
     pub signals: std::sync::Arc<Mutex<Option<Signals>>>,
+    /// Count observer registrations, including failed registrations.
+    #[cfg(test)]
+    pub(crate) watch_starts: Mutex<u32>,
+    /// An effect delivered during observer registration, before its first signal.
+    #[cfg(test)]
+    pub(crate) tree_on_watch: Mutex<Option<Element>>,
     /// A deterministic blocking watch for engine tests; consumed by the next watch.
     #[cfg(test)]
     pub(crate) watch_override: Mutex<Option<Box<dyn Watch>>>,
@@ -280,6 +286,10 @@ impl FakeDesktop {
             locked: Mutex::new(false),
             shows: Mutex::new(None),
             signals: std::sync::Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            watch_starts: Mutex::new(0),
+            #[cfg(test)]
+            tree_on_watch: Mutex::new(None),
             #[cfg(test)]
             watch_override: Mutex::new(None),
             pasteboard: Mutex::new(0),
@@ -569,6 +579,13 @@ impl Desktop for FakeDesktop {
             .ok_or_else(|| DesktopError::TargetNotFound(format!("window {window_id}")))
     }
     fn watch(&self, _window_id: &str) -> Option<Box<dyn Watch>> {
+        #[cfg(test)]
+        {
+            *lock(&self.watch_starts) += 1;
+            if let Some(tree) = lock(&self.tree_on_watch).take() {
+                *lock(&self.tree) = Some(tree);
+            }
+        }
         #[cfg(test)]
         if let Some(watch) = lock(&self.watch_override).take() {
             return Some(watch);
