@@ -175,9 +175,10 @@ export function useRefreshOnPickerOpen(shown: boolean) {
           predicate: (query) => {
             if (includeStale && query.isStale()) return true;
             const rows = query.state.data as HarnessCatalog | undefined;
-            return rows?.some((row) =>
-              row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row)),
-            ) ?? false;
+            return (
+              rows?.some((row) => row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row))) ??
+              false
+            );
           },
         },
         { cancelRefetch: false },

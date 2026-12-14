@@ -549,12 +549,19 @@ test("a fresh provider menu replaces stale ids and preserves per-model reasoning
 
 test("Grok keeps each live model's own reasoning levels on its bundled identity", async () => {
   const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
-  const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: [{
-    id: "grok", name: "Grok", models: [
-      { id: "grok-build-0.1", name: "Grok Build", efforts: ["low", "high"] },
-      { id: "grok-4.7", name: "Grok 4.7", efforts: ["medium"] },
+  const picker = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [
+      {
+        id: "grok",
+        name: "Grok",
+        models: [
+          { id: "grok-build-0.1", name: "Grok Build", efforts: ["low", "high"] },
+          { id: "grok-4.7", name: "Grok 4.7", efforts: ["medium"] },
+        ],
+      },
     ],
-  }] });
+  });
   const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
   expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual(["low", "high"]);
   expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["medium"]);
@@ -574,11 +581,20 @@ test("the live Grok reasoning option applies to the selected model only", async 
   const picker = buildPickerCatalog({
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [{ id: "grok", name: "Grok", models: [{ id: "grok-4.7" }, { id: "grok-build-0.1" }] }],
-    session: { harness: "grok", model: "grok-4.7", configOptions: [
-      { id: "reasoning", currentValue: "high", options: [
-        { value: "low", name: "Low" }, { value: "high", name: "High" },
-      ] },
-    ] },
+    session: {
+      harness: "grok",
+      model: "grok-4.7",
+      configOptions: [
+        {
+          id: "reasoning",
+          currentValue: "high",
+          options: [
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ],
+    },
   });
   const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
   expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["low", "high"]);

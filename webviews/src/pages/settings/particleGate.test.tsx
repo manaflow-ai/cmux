@@ -99,7 +99,10 @@ const modelsText = async (connections: ModelConnection[]) => {
     setup: (provider) => {
       provider.models = structuredClone({
         ...mockModels.macOnly,
-        personal: { ...mockModels.macOnly.personal, connections: [...mockModels.macOnly.personal.connections, ...connections] },
+        personal: {
+          ...mockModels.macOnly.personal,
+          connections: [...mockModels.macOnly.personal.connections, ...connections],
+        },
       });
     },
   });
@@ -128,7 +131,10 @@ const harnessIds = async () => {
   const page = await renderCard(<HarnessesCard />, {
     setup: (provider) => {
       const base = provider.harnesses.harnesses[0]!;
-      provider.harnesses = { ...provider.harnesses, harnesses: [...provider.harnesses.harnesses, particleHarnessRow(base)] };
+      provider.harnesses = {
+        ...provider.harnesses,
+        harnesses: [...provider.harnesses.harnesses, particleHarnessRow(base)],
+      };
     },
   });
   await settle();
@@ -172,7 +178,9 @@ const agentIds = async () => {
     },
   );
   await settle();
-  const ids = [...page.container.querySelectorAll<HTMLElement>("[data-agent-harness]")].map((row) => row.dataset.agentHarness);
+  const ids = [...page.container.querySelectorAll<HTMLElement>("[data-agent-harness]")].map(
+    (row) => row.dataset.agentHarness,
+  );
   page.unmount();
   return ids;
 };

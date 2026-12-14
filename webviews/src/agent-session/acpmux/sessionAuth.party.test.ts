@@ -150,7 +150,9 @@ test("Replace key runs the agent's own key entry; Sign in to cmux runs the app's
   let cmux = 0;
   const signInCmux = async () => void cmux++;
   await sessionLogin(cases[0]!.auth, open, "/work", signInCmux);
-  expect(opened).toEqual([{ kind: "terminal", text: "opencode auth login", cwd: "/work", run: true, keep: true, beside: true }]);
+  expect(opened).toEqual([
+    { kind: "terminal", text: "opencode auth login", cwd: "/work", run: true, keep: true, beside: true },
+  ]);
   expect(cmux).toBe(0);
   const signedOutOfCmux = cases.find((c) => c.auth.credential === "cmux")!.auth;
   expect(canSessionLogin(signedOutOfCmux)).toBe(true);

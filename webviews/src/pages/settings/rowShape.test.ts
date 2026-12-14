@@ -75,7 +75,10 @@ function leadingText(node: ts.JsxElement): string {
 // (a whole row that picks its radio, Settings > Accounts' Teams) allows only phrasing content too.
 function insideButton(node: ts.Node): boolean {
   for (let parent = node.parent; parent; parent = parent.parent) {
-    if ((ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) && /^(button|Button|label)$/.test(tagName(parent)))
+    if (
+      (ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) &&
+      /^(button|Button|label)$/.test(tagName(parent))
+    )
       return true;
   }
   return false;
