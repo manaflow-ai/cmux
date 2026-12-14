@@ -271,3 +271,7 @@ impl Drop for AxWatch {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;
