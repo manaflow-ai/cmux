@@ -51,11 +51,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
+import plistlib
+import re
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cmux-next'))
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -841,12 +845,50 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     return row, process
 
 
+def installed_bundle_identity(app: Path) -> dict | None:
+    """Read only the identity fields from the actual launched bundle, never its checkout."""
+    try:
+        with (app / "Contents" / "Info.plist").open("rb") as handle:
+            info = plistlib.load(handle)
+    except (OSError, ValueError, OverflowError, ExpatError, plistlib.InvalidFileException):
+        return None
+    if not isinstance(info, dict):
+        return None
+
+    def field(key: str, pattern: str) -> str | None:
+        value = info.get(key)
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+
+    commit = field("CMUXCommit", r"[0-9a-f]{7,40}")
+    return {"bundle_id": field("CFBundleIdentifier", r"[A-Za-z0-9._-]{1,128}"),
+            "build": field("CFBundleVersion", r"[A-Za-z0-9._+-]{1,128}"),
+            "version": field("CFBundleShortVersionString", r"[A-Za-z0-9._+-]{1,128}"),
+            "bundle_commit": commit,
+            "source_commit": commit if commit is not None and len(commit) == 40 else None}
+
+
+def relaunch_artifact(dmg: str | None) -> dict:
+    """Identity observation only: a digest does not by itself verify signing or publication."""
+    receipt = {"input_kind": "dmg" if dmg else "app", "dmg_sha256": None,
+               "platform": sys.platform, "host_machine": platform.machine(), "bundle": None,
+               "relaunch_script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+    if dmg:
+        try:
+            from nightly_next_artifact_check import file_sha256
+            receipt["dmg_sha256"] = file_sha256(Path(dmg))
+        except (OSError, ImportError):
+            pass  # The launch still has its normal verdict; the identity stays unknown.
+    return receipt
+
+
 def check(args) -> int:
     import fresh_home_launch_smoke as smoke
     import stable_next_ui_journey as ui
-    result: dict = {"rounds": [], "budget_ms": args.budget_ms}
+    result: dict = {"rounds": [], "budget_ms": args.budget_ms, "artifact": relaunch_artifact(args.dmg)}
 
     def journey(process, socket_path, env, app, out, report):
+        result["artifact"]["bundle"] = installed_bundle_identity(Path(app))
+        safe_print("L5-ARTIFACT " + json.dumps(result["artifact"]), flush=True)
         out = Path(out) if out else Path(env["HOME"]).parent
         inst = Instance(str(socket_path), str(app), env["HOME"])
         try:
@@ -909,7 +951,7 @@ def check(args) -> int:
         with open(Path(args.out) / "l5.json", "w") as handle:
             json.dump(result, handle, indent=2, default=str)
     print("L5 " + json.dumps({k: result.get(k) for k in ("verdict", "quit_to_usable_ms_p50", "quit_to_usable_ms_max",
-                                                          "budget_ms", "seed_error")}), flush=True)
+                                                          "budget_ms", "seed_error", "artifact")}), flush=True)
     return 0 if passed else (status if status not in (0, None) else 1)
 
 
