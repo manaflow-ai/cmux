@@ -58,7 +58,7 @@ class LaunchedTagDerivedDataTests(unittest.TestCase):
         text = (WORKFLOWS / "ios-e2e.yml").read_text(encoding="utf-8")
         job = text.split("\n  mac-ios-e2e:\n", 1)[1]
         job_env = job.split("\n    steps:\n", 1)[0]
-        self.assertRegex(job_env, r"\n      CMUX_DERIVED_DATA: \$\{\{ github\.workspace \}\}/\.ci-reload-derived-data\n")
+        self.assertRegex(job_env, r"(?m)^      CMUX_DERIVED_DATA: \$\{\{ github\.workspace \}\}/\.ci-reload-derived-data$")
 
 
 if __name__ == "__main__":
