@@ -84,8 +84,8 @@ class Workflow(unittest.TestCase):
                 self.assertIn("steps.fleet-app.outputs.ok != 'true'", self.step(self.mac, name)["if"])
         names = [s.get("name") for s in self.mac["steps"]]
         self.assertLess(names.index("Take the app the build fleet built"), names.index("Fetch the same-tree cmux-tui"))
-        # The crash gate's app and the dogfood artifact still come from the fleet app.
-        for name in ("Pack the app for the crash gate", "Package the trusted cmux-next dogfood artifact"):
+        # The crash gate and the dogfood artifact still run on the fleet app.
+        for name in ("Crash ends the app", "Package the trusted cmux-next dogfood artifact"):
             self.assertNotIn("fleet-app", self.step(self.mac, name)["if"])
 
     def run_read(self, word, job_id="", knows_phase=True):

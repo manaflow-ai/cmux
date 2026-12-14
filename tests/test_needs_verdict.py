@@ -133,7 +133,7 @@ NOT_MERGE_GATES = {
 # themselves instead of calling it; each still never turns "nothing judged" into a pass or the PR's own red.
 MARKER_STEPS = {
     ("cmux-next.yml", "fast-tier"): "the fleet's own verdict output (pass/fail) decides, its result alone does not",
-    ("cmux-next.yml", "crash-ends-app"): "the gate step's outcome decides; the compile's result only says why it is empty",
+    ("cmux-next.yml", "crash-ends-app"): "the compile's crash_gate output decides; its result only says why it is empty",
 }
 # Summary jobs whose job-level `if:` reads a needs result (the gate is skipped, so it reads as passed), with why that
 # skip is a route and not a verdict.
