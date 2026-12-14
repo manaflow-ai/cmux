@@ -807,9 +807,12 @@ where
             fields.insert("after".into(), json!(delivery));
         }
         let status = row.get("status").and_then(Value::as_str).unwrap_or_default();
-        before = (!matches!(status, "delivered" | "failed" | "held"))
-            .then(|| row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned())
-            .filter(|id| !id.is_empty());
+        // A refused middle send does not settle the earlier delivery it was waiting behind.
+        if !matches!(status, "failed" | "held") {
+            before = (status != "delivered")
+                .then(|| row.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned())
+                .filter(|id| !id.is_empty());
+        }
         rows.push((seat, row));
     }
     rows
@@ -1097,8 +1100,13 @@ fn sent_line(row: &Value) -> String {
         }
         return format!("Not sent to {to}: {}", s("error"));
     }
+    let accepted = row.get("accepted").unwrap_or(&Value::Null);
     let how = match s("delivery") {
         "next_step" => "steered into its running turn: it reads it at its next tool step",
+        "queued" if accepted.get(crate::rpc::HELD_IN_INBOX) == Some(&json!(true)) => {
+            "held in its inbox (receiver idle, not woken)"
+        }
+        "queued" if accepted.get("inbox") == Some(&json!(true)) => "accepted into its inbox",
         "queued" => "queued behind its running turn: it reads it when that turn ends",
         "started" => "it started a turn with it",
         "relayed" => {
