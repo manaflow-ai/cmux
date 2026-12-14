@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49411287582",
+  "recorded_at": "2026-12-14T23:02:07Z",
+  "reason": "cmux-tui 1a01323f67d7 changes the image's cmux-tui (pinned b4d3f91e00ae)",
+  "dry_run": false,
+  "cmux_tui": "1a01323f67d7354f829799e500f58e620d381425",
+  "fixes": [
+    {
+      "sha": "1a01323f67d7354f829799e500f58e620d381425",
+      "mergedAt": "2026-12-14T22:19:23Z",
+      "subject": "Computer Use: preserve preview stream request ordering (#83563)"
+    },
+    {
+      "sha": "1a14d49b1588bd2c54af19655848ced18eaeb4dd",
+      "mergedAt": "2026-12-14T21:46:06Z",
+      "subject": "golden keys: key iOS Rust by FFI reach, not cmux-tui/crates/** (#63115)"
+    },
+    {
+      "sha": "afd55c9d8b470323acf63c266a9ebb0cd9cc5b41",
+      "mergedAt": "2026-12-14T13:44:55-08:00",
+      "subject": "Show every model's reasoning levels for OpenCode, OpenRouter and Pi, and the harness on the chip (#82840)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T23:02:07Z",
+    "snapshot_id": "sh-4aaffc2549f74f549ab521e28f26ad26",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49411287582): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "dc4ec58dabf6221205b217f416342026579c052c",
+    "image": "cloud-native-auto-1a01323f-49411287582-1",
+    "revision": "ci-49411287582-1",
+    "at": "2026-12-14T23:02:07Z"
+  },
+  "rolled_back": false
+}
