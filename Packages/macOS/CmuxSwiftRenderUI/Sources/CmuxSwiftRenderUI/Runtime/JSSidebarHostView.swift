@@ -193,8 +193,7 @@ final class JSSidebarEngine {
 
     /// Updates exactly one signal; no source evaluation or workspace sync.
     func tickClock(now: Date = Date(), calendar: Calendar = .current) {
-        guard let runtime, runtime.errorMessage == nil,
-              runtime.activeDataKeys.contains("clock") else { return }
+        guard let runtime, runtime.errorMessage == nil else { return }
         runtime.updateData(key: "clock", value: SwiftValue.sidebarClock(now: now, calendar: calendar))
     }
 
