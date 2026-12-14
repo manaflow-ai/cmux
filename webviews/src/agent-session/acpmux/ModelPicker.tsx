@@ -2213,15 +2213,10 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   const chipFace = (
     <>
-      {/* The provider's logo left of the model's name (cmux#38053): Claude for Claude models, OpenAI
-          for Codex and GPT, each harness's own mark, in its brand colors as the model menu draws it. The
-          harness that runs it comes first when another brand makes the model (chipFace.ts `harness`).
-          The chip's right-click hides it (modelChipIcon.ts). */}
-      {showChipIcon && face.harness && (
-        <span className="acpmux-model-harness" data-chip-harness={agentBrand(face.harness) ?? face.harness}>
-          <AgentMark agent={face.harness} size={16} />
-        </span>
-      )}
+      {/* One logo left of the model's name (cmux#38053), in its brand colors as the model menu draws it:
+          the harness that runs the chat when another brand makes the model (OpenCode, Antigravity, Grok on
+          Opus), else the model's provider (chipFace.ts `modelFace`). The chip's right-click hides it
+          (modelChipIcon.ts). */}
       {showChipIcon && <AgentMark agent={chipHarness} size={16} />}
       <span
         className="acpmux-model-name"
