@@ -199,12 +199,12 @@ mod tests {
                 let start = Instant::now();
                 for _ in 0..ITERATIONS {
                     let windows: Vec<_> = fixture.items().iter().filter_map(parse).collect();
-                    black_box(windows.into_iter().find(|w| w.id == black_box(id)));
+                    let _ = black_box(windows.into_iter().find(|w| w.id == black_box(id)));
                 }
                 let full = start.elapsed() / ITERATIONS;
                 let start = Instant::now();
                 for _ in 0..ITERATIONS {
-                    black_box(find_window(black_box(&fixture), black_box(id)));
+                    let _ = black_box(find_window(black_box(&fixture), black_box(id)));
                 }
                 let selective = start.elapsed() / ITERATIONS;
                 println!("windows={count} target={id} full={full:?} selective={selective:?}");
