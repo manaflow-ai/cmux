@@ -1844,6 +1844,8 @@ jobs:
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
+          # Cache transport is optional; the pinned installer and PATH check remain below.
+          CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: "90"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.web-node-pin.outputs.node_version }}" || true
       - &x27
         name: Setup Node (cmux-next web bundles)
