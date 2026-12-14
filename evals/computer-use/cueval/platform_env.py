@@ -110,6 +110,8 @@ def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.P
     elif kind == "web":
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_form.py"),
                "--port", str(opts.get("port", 8765)), "--state", state_path]
+        if opts.get("code") is not None:
+            cmd += ["--code", str(opts["code"])]
     else:
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "fixture_app.py"),
                "--mode", kind, "--state", state_path]
