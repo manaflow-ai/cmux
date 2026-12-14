@@ -46,11 +46,7 @@ export function useNativeRowPopupClose(request: NativeRowPopupRequest | null | u
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") escaped.current = true;
     };
-    const onBlur = () => {
-      // DIAG(session-menu-unify): revert before review.
-      (globalThis as { __menuDiag?: string }).__menuDiag = `window-blur hasFocus:${document.hasFocus()}`;
-      closeNativeRowPopup("outside");
-    };
+    const onBlur = () => closeNativeRowPopup("outside");
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", onBlur);
     return () => {

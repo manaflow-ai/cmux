@@ -53,6 +53,7 @@ import {
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuAnchorTrigger,
   MenuSeparator,
   Submenu,
 } from "../../../ui/Menu";
@@ -922,6 +923,8 @@ export function ChatMenu({
   if (nativeOpen && !nativeFailed) return null;
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
+      {/* The native "..." opens it (no web button): its submenus need a trigger in the menu's tree. */}
+      {anchored && <MenuAnchorTrigger />}
       {!anchored && (
         <MenuButton
           className={triggerClassName ?? "acpmux-header-tool acpmux-header-more"}
@@ -940,8 +943,6 @@ export function ChatMenu({
           ? { side: "bottom" as const, anchor: nativeRowPopupAnchor(anchored.rect), finalFocus: false }
           : {})}
       >
-        {/* DIAG(session-menu-unify): revert before review. */}
-        <MenuItem disabled>{`diag ${(globalThis as { __menuDiag?: string }).__menuDiag ?? "none"}`}</MenuItem>
         {children
           ? childRows(children)
           : drawnMenuRows(rows).map((row, index) =>
