@@ -15,6 +15,7 @@ import {
 } from "./categories";
 import { hasIcon } from "./icons";
 import strings from "./generated/strings.json";
+import { PHASE1_LAYOUT } from "./phase1Overhaul";
 import { parseLocation } from "./router";
 import { schema, sections } from "./schema";
 
@@ -25,52 +26,110 @@ test("every page row has exactly one home", () => {
   expect(homes.size).toBe(schema.rows.length);
 });
 
-// In sidebar-section order (user 2026-10-30, "sections"): General and Updates, then Look and Feel,
-// Tools, AI, Interaction, Accounts and Devices, Data and System.
+// Two layouts place each row: the schema's (page-layout.json, which deep links, the CLI, the docs and
+// the GPUI client follow) and the web page's (phase1Layout.json, what the page draws). When they named
+// different pages for Borders, a link to it opened Appearance while the page drew it on Tabs and Panes.
+// Every row the web page draws is on the page the schema layout homes it on, but for the DEV-only
+// Developer page, which also draws two rows the schema keeps on Advanced and Development.
+const KNOWN_DRIFT = new Set(["developerTools.appPages", "app.internalDeveloperMode"]);
+test("the web page draws every row on the page the schema layout homes it on", () => {
+  const drift: string[] = [];
+  for (const [page, layout] of Object.entries(PHASE1_LAYOUT.pages)) {
+    for (const section of layout.sections) {
+      for (const row of section.rows) {
+        const home = homes.get(row.key);
+        if (home && home.category !== page && !KNOWN_DRIFT.has(row.key))
+          drift.push(`${row.key}: drawn on ${page}, homed on ${home.category}`);
+      }
+    }
+  }
+  expect(drift).toEqual([]);
+});
+
+// User 2026-12-08: "move Borders to the Panes and Splits area at the bottom".
+test("Borders is the last row of Panes and Splits on Tabs and Panes", () => {
+  expect(homes.get("appearance.borders")?.category).toBe("tabs");
+  const panes = PHASE1_LAYOUT.pages.tabs?.sections.find((section) => section.id === "panes-splits");
+  expect(panes?.rows.at(-1)?.key).toBe("appearance.borders");
+  const appearance = PHASE1_LAYOUT.pages.appearance?.sections.flatMap((section) => section.rows.map((row) => row.key));
+  expect(appearance).not.toContain("appearance.borders");
+});
+
+test("Window style is above New panes in Panes and Splits on Tabs and Panes", () => {
+  expect(homes.get("appearance.chromeStyle")?.category).toBe("tabs");
+  const panes = PHASE1_LAYOUT.pages.tabs?.sections.find((section) => section.id === "panes-splits");
+  expect(panes?.rows.slice(0, 2).map((row) => row.key)).toEqual(["appearance.chromeStyle", "layout.newPanePlacement"]);
+  const appearance = PHASE1_LAYOUT.pages.appearance?.sections.flatMap((section) => section.rows.map((row) => row.key));
+  expect(appearance).not.toContain("appearance.chromeStyle");
+});
+
+// In sidebar-section order (user 2026-10-30, "sections"): General, Customize (every customization
+// one click away, Leo 2026-11-22) and Updates, then Look and Feel,
+// Tools, AI, Interaction, Accounts and Devices, then More, closed until opened (one settings area,
+// David Beyer 2026-11-20: Settings felt overwhelming).
 test("the categories are the approved ones, in order", () => {
   expect(categories.map((category) => category.id)).toEqual([
     "general",
+    "customize",
     "updates",
-    // Personalization holds the theme; old Theme links open it (next tests).
-    "personalization",
+    // Appearance holds the theme, the background and density; old Theme and Personalization links
+    // open it (next tests).
     "appearance",
-    // Settings overhaul (2026-11-07): the sidebar, tabs and panes, and the New Tab page have pages.
+    // Settings overhaul (2026-11-07): the sidebar and tabs have pages.
     "sidebar",
     "tabs",
-    "newTab",
     "terminal",
     "editor",
     "browser",
     "chat",
     "agents",
-    // Settings > MCP Servers: the services agents use for the person (user 2026-11-18).
-    "mcpServers",
+    "chief",
     // Settings > Models: which subscription or key each Cloud thread runs on (model-connections.md).
     "models",
-    // Settings > Cloud: what Cloud chats run on, Cloud Environments and Cloud Workspaces.
+    // Settings > Cloud: what Cloud chats run on and Cloud Workspaces; under AI, next to Models (#69330).
     "cloud",
-    "chief",
+    // Settings > Projects & Setup: how new Cloud machines start (environments, setup script, variables,
+    // secrets, network), its own page (2026-12-04).
+    "projects",
+    // Settings > Automations: cloud automations, what sets an agent off and what it does (Leo
+    // 2026-11-24: "having people be able to set up their own conditions for when autocloud will go off").
+    "automations",
     "notifications",
     "keyboard",
+    "accounts",
+    // Mobile stays its own page (Lucas 2026-11-11).
+    "mobile",
+    // Devices holds what Server showed, and its old id opens it (next test). It sits under Accounts
+    // and Devices, where the join prompt's "Settings > Devices" points (Leo 2026-11-22: "i also
+    // couldnt find settings devices control").
+    "devices",
+    // More: the pages a person opens less often.
+    "newTab",
     // Settings > Menus: every right-click menu's arrangement (Customize Menu… opens it).
     "menus",
-    "accounts",
+    "computerUse",
+    // Settings > MCP Servers: the services agents use for the person (user 2026-11-18).
+    "mcpServers",
+    // Settings > Extensions: each installed extension's own declared settings.
+    "extensions",
     // Keys: the keys agents keep and ask the person for (design/settings-keys.md).
     "keys",
-    // Mobile stays its own page (Lucas 2026-11-11); Devices holds what Server showed, and its old
-    // id opens it (next test).
-    "mobile",
-    "devices",
+    // Integrations: the integrations hub, linked accounts agents act through (Leo 2026-11-23: "an
+    // aggregator of integrations. linking up things like e.g. stripe so that your agents can refund for you").
+    "integrations",
+    // Developer: API tokens for scripts, CI and GitHub Actions (Leo 2026-11-25: "Convienient beats all.
+    // Just make good ui for it so people flow.").
+    "developer",
     "import",
     "privacy",
     "advanced",
     "experimental",
-    "development",
   ]);
 });
 
-test("old Theme links open Personalization", () => {
-  expect(categoryOf("theme")).toBe("personalization");
+test("old Theme and Personalization links open Appearance", () => {
+  expect(categoryOf("theme")).toBe("appearance");
+  expect(categoryOf("personalization")).toBe("appearance");
 });
 
 test("Mobile opens its own page, and old Server links open Devices", () => {
@@ -78,21 +137,28 @@ test("Mobile opens its own page, and old Server links open Devices", () => {
   expect(categoryOf("server")).toBe("devices");
 });
 
-test("a route to the Development category opens the default category outside DEV builds", () => {
-  expect(shownSection("development", false)).toBe(defaultCategory);
-  expect(shownSection("development", true)).toBe("development");
+test('the Development page is cut: its links and rows open Developer (Leo 2026-12-08: "agree development/developer")', () => {
+  expect(categoryOf("development")).toBe("developer");
   expect(shownSection("advanced", false)).toBe("advanced");
-  // The relay key's own focus link lands in Development, which a non-DEV build does not show.
-  expect(shownSection(parseLocation("/settings/development?focus=macScreen.debug.relayOnly").section, false)).toBe(
-    defaultCategory,
-  );
-});
-
-test("the Development category shows only in DEV builds", () => {
+  expect(homes.get("macScreen.debug.relayOnly")?.category).toBe("developer");
+  expect(homes.get("deviceHub.url")?.category).toBe("developer");
+  expect(homes.get("app.internalDeveloperMode")?.category).toBe("developer");
   const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);
   expect(ids(false)).not.toContain("development");
-  expect(ids(true)).toContain("development");
-  expect(categories.filter((category) => category.devOnly).map((category) => category.id)).toEqual(["development"]);
+  expect(ids(true)).not.toContain("development");
+  expect(categories.filter((category) => category.devOnly).map((category) => category.id)).toEqual([]);
+});
+
+test('Show Feature Tips lives on General, not Updates (Leo 2026-12-08: "agreed updates")', () => {
+  expect(homes.get("updates.showFeatureTips")?.category).toBe("general");
+});
+
+test("the Customize category is hidden from Settings navigation and redirects to General", () => {
+  const ids = (devBuild: boolean) => shownCategories(devBuild).map((category) => category.id);
+  expect(ids(false)).not.toContain("customize");
+  expect(ids(true)).not.toContain("customize");
+  expect(shownSection("customize", false)).toBe(defaultCategory);
+  expect(shownSection("customize", true)).toBe(defaultCategory);
 });
 
 test("Devices shows in every build: NIGHTLY and Release use the built-in device hub", () => {

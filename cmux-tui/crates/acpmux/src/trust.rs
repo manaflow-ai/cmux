@@ -33,7 +33,6 @@
 //! These rules serve `get` and the trust gate (`session_level`) alike.
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -107,10 +106,11 @@ impl Paths {
     }
 }
 
-/// `~/Library/Application Support/cmux/agent-home` on macOS (the app's `AgentHome.standard`):
-/// the app makes each workspace's agent-home folder there.
+/// `~/Library/Application Support/cmux-next/agent-home` on macOS (the app's
+/// `AgentHome.standard`; `<data dir>/cmux/agent-home` elsewhere): the app makes each workspace's
+/// agent-home folder there.
 pub fn agent_home_root() -> Option<PathBuf> {
-    dirs::data_dir().map(|data| data.join("cmux").join("agent-home"))
+    dirs::data_dir().map(|data| data.join(cmux_config::NEXT_DIR).join("agent-home"))
 }
 
 /// `~/.cmux/worktrees` (`cmux_git::worktree_root`), where cmux makes the worktrees for its chats
@@ -136,7 +136,8 @@ pub fn peer_scratch_root() -> PathBuf {
 }
 
 /// The file the app writes in each agent-home folder it makes (`AgentHome.ensure`), and acpmux
-/// in each peer scratch folder it makes (`peer_scratch_root`).
+/// in each peer scratch folder it makes (`peer_scratch_root`) and each Cloud peer chat folder
+/// (`~/chats/<name>`, which `hub/remote_cwd.rs` then takes as a remote session's scratch).
 pub const AGENT_HOME_MARKER: &str = ".cmux-agent-home";
 
 /// A folder path the record can key: absolute, without a trailing slash.
@@ -262,11 +263,12 @@ pub enum Failure {
 /// acpmux's record; a missing file is empty, an unreadable one is an error, so a
 /// damaged record is never overwritten with a fresh one.
 fn read_record(path: &Path) -> Result<BTreeMap<String, String>, Failure> {
-    let mut file = match crate::config::private_state_file(path) {
-        Ok(file) => file,
-        Err(_)
-            if std::fs::symlink_metadata(path)
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+    let bytes = match crate::state_read_cache::read(path) {
+        Ok(bytes) => bytes,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
         {
             return Ok(BTreeMap::new());
         }
@@ -274,13 +276,10 @@ fn read_record(path: &Path) -> Result<BTreeMap<String, String>, Failure> {
             return Err(Failure::Record(format!("trust record {}: {error:#}", path.display())));
         }
     };
-    let mut text = String::new();
-    match file.read_to_string(&mut text) {
-        Ok(_) => serde_json::from_str(&text).map_err(|e| {
-            Failure::Record(format!("trust record {} is damaged: {e}", path.display()))
-        }),
-        Err(e) => Err(Failure::Record(format!("trust record {}: {e}", path.display()))),
-    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|e| Failure::Record(format!("trust record {}: {e}", path.display())))?;
+    serde_json::from_str(text)
+        .map_err(|e| Failure::Record(format!("trust record {} is damaged: {e}", path.display())))
 }
 
 /// The git repository that holds a folder: its main working tree's root, and for a linked
@@ -576,7 +575,7 @@ pub fn set(paths: &Paths, cwd: &str, level: &str) -> Result<Value, Failure> {
     Ok(json!({"cwd": cwd, "level": level.as_str()}))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod security_tests {
     use super::*;
 
@@ -608,7 +607,7 @@ mod security_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod scope_tests {
     use super::*;
 
@@ -906,6 +905,6 @@ mod scope_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "trust_torn_tests.rs"]
 mod torn_tests;

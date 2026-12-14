@@ -16,15 +16,14 @@ extension AppServices: AgentShareHost {
     func shareConnection(holding tab: TabModel) -> DaemonConnection? { locateTab(tab.id).map(\.1).map(daemon(for:))?.connection }
     func shareIsOnThisMac(_ tab: TabModel) -> Bool { machines.local.store.tab(idOrResource: tab.id) === tab }
     var shareLocalConnection: DaemonConnection? { machines.local.connection }
-    func shareCloudOwner(_ tab: TabModel) -> (@MainActor @Sendable () async -> Bool)? {
-        (try? machines.agentDaemon(forTab: tab)).flatMap { $0.isLocal ? nil : machines.session($0.machineID) }.map { AgentShareActions.ownsCloudMachine(CloudMachineLinks(appLink: $0.appLink)) }
-    }
+    func shareCloudOwner(_ tab: TabModel) -> (@MainActor @Sendable () async -> Bool)? { nil }
     func shareOwnerToken(api: URL?) async -> String? { await cloud.shareOwnerToken(api: api) }
     func shareLinkOpener() async -> (connection: DaemonConnection?, token: String?) { (await machines.local.connectionOnceStarted(), await cloud.auth.restoredAccessToken()) }
     func shareCopy(_ text: String) { AppActionContext(services: self).copy(text) }
     func shareNotice(_ message: String) { BrowserFileImport.toast(self, id: "agent-share", message) }
     func shareAskOwner(_ ask: AgentShareConsentAsk) async -> Bool { await AgentShareConsentSheet.ask(ask, feed: feed) }
     func shareShowInvites(_ model: AgentShareInviteSheetModel) { AgentShareInviteSheetPresenter.present(model, services: self) }
+    func shareChanges(_ changed: @escaping @MainActor (String) -> Void) -> @MainActor () -> Void { machines.local.store.sideEvents.agentSessionShareChanges(changed) }
     func shareOpenSettings(route: String) { try? settingsWindow.show(section: nil, route: route) }
     func shareTitle(of tab: TabModel) -> String { TabTitleResolver(services: self).title(tab) }
 }

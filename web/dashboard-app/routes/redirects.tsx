@@ -14,7 +14,7 @@ const aiAccountsRoute = createRoute({
   },
 });
 
-const subrouterRoute = createRoute({
+const modelPoolRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/dashboard/subrouter",
   beforeLoad: ({ search }) => {
@@ -53,4 +53,4 @@ const legacyTeamRoute = createRoute({
   },
 });
 
-export const redirectRoutes = [aiAccountsRoute, subrouterRoute, irohRoute, cloudRoute, legacyTeamRoute] as const;
+export const redirectRoutes = [aiAccountsRoute, modelPoolRoute, irohRoute, cloudRoute, legacyTeamRoute] as const;

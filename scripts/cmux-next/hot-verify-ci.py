@@ -12,6 +12,10 @@ one comment with what it looks like.
     hot-verify-ci.py queue-bound STATUS_JSON        the controller's /v1/status -> seconds a look waits for a Mac
     hot-verify-ci.py pack --pr N --head SHA --nonce NONCE [--video]
                                                     the fleet step's inputs as z-chunks, one per line
+    hot-verify-ci.py nightly-commit FEED_XML        the NEXT feed -> the CMUXCommit of the nightly a look copies, or nothing
+    LOOK_RESULT=JSON hot-verify-ci.py result --pr N --head SHA
+                                                    the build fleet controller's look_result -> state, step, url
+                                                    (the signed out.tar link, or empty) and reason lines
     hot-verify-ci.py unpack OUT_TAR DIR             the step's out.tar into DIR (data only: no links, no ..)
     hot-verify-ci.py stage DIR --pr N --head SHA --stage STAGE --text TEXT
                                                     check the receipt names HEAD; copy the media into STAGE under
@@ -30,10 +34,31 @@ it) comes from the engine's receipt.json and must name the head this run tested:
     <!-- cmux-hot-verify sha=<PR head 40> app=<CMUXCommit> layers=<web,rust,customize> source=<worktree|pr> -->
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import base64
+import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -53,6 +78,14 @@ MARKER_PREFIX = "<!-- cmux-hot-verify "
 MARKER = re.compile(r"<!-- cmux-hot-verify sha=([0-9a-f]{40}) app=(\S+) layers=([a-z,]+) source=(worktree|pr) -->")
 # The layers a look puts onto a running copy with no build (hot-verify.py plan). "daemon" is the same Rust layer.
 LOOK_LAYERS = {"web": "web", "rust": "rust", "daemon": "rust", "customize": "customize"}
+# "app": the look builds the head's complete app on the fleet first (hot-verify.py can_build_swift_app, cmux#62832).
+# The request carries it so the controller gives the look a build's bound; the engine plans again and builds itself.
+APP_LAYER = "app"
+# The build reasons a fleet app build covers (hot-verify.py can_build_swift_app; cmuxterm-hq ci-client.py
+# hot_verify_swift_look): a Swift change, its strings copy beside it, data files bundled from Resources/.
+APP_BUILD_REASONS = {"Swift", "Swift, resources or manifests", "strings"}
+# hot-verify.py RESOURCE_NOT_DATA: Resources/ files that change what the app is, not what it shows.
+RESOURCE_NOT_DATA = (".plist", ".entitlements", ".sh", ".py", ".dylib", ".so", ".a")
 # pr-capture step_args (cmuxterm-hq build-fleet/pr-capture): zlib 9, base64url without padding, "z" chunks.
 CHUNK_PREFIX = "z"
 CHUNK_CHARS = 2000
@@ -65,6 +98,11 @@ THEMES = ("light", "dark")
 
 class Refused(Exception):
     """A step result this side will not publish (the message says why, with no file content in it)."""
+
+
+class NoReceipt(Refused):
+    """The worker stopped before it wrote a receipt (its step.json says why): the look never judged the change, so
+    the workflow looks again once (main exits 3)."""
 
 
 # ---------------------------------------------------------------- plan
@@ -91,6 +129,13 @@ def verdict(text: str) -> dict:
     layers = sorted({LOOK_LAYERS.get(str(layer), str(layer)) for layer in raw}) if isinstance(raw, list) else []
     needs_build = plan.get("needs_build") is True
     other = [layer for layer in layers if layer not in LOOK_LAYERS.values()]
+    app = needs_build and app_buildable(plan)
+    if app and not other:
+        # A Swift change (with web or Rust beside it): the look builds the head's app on the fleet. Before this every
+        # Swift PR planned needs_build, got no request, and cmux/ui-proof held it pending (cmux#61533, 2026-11-27).
+        layers = sorted({*layers, APP_LAYER})
+        return {"eligible": True, "layers": layers, "needs_build": True,
+                "reason": f"looks with a fleet app build of the head: {', '.join(layers)}"}
     if needs_build:
         reason = "this change needs a build; the build path (pr-capture, the gallery, the dev build) covers it"
     elif not layers:
@@ -101,6 +146,45 @@ def verdict(text: str) -> dict:
         reason = f"looks without a build: {', '.join(layers)}"
     return {"eligible": not needs_build and bool(layers) and not other, "layers": layers,
             "needs_build": needs_build, "reason": reason}
+
+
+def app_buildable(plan: dict) -> bool:
+    """Whether a fleet app build of the head covers every build reason in PLAN (the engine's --json plan): the same
+    test as hot-verify.py can_build_swift_app. The text plan cuts each reason's paths at 5, so it never qualifies.
+    A plan that carries the engine's own answer (fleet_app, hot-verify.py plan) is decided by it, so the rule lives
+    in the engine once (cmux#78616: a Native/ helper source the engine builds, this copy refused)."""
+    if isinstance(plan.get("fleet_app"), bool):
+        return plan["fleet_app"] and plan.get("needs_build") is True
+    build = plan.get("build")
+    if not (isinstance(build, dict) and build and set(build) <= APP_BUILD_REASONS):
+        return False
+    swift = (lambda path: path.endswith(".swift") and not path.endswith("Package.swift"))
+    copy = (lambda path: path.endswith((".xcstrings", ".strings")))
+    return all(isinstance(paths, list) and paths and all(isinstance(path, str) and (copy(path) if reason == "strings"
+                                                                                    else swift(path)
+                                                                                    or bundled_resource(path)
+                                                                                    or helper_source(path))
+                                                         for path in paths)
+               for reason, paths in build.items())
+
+
+def bundled_resource(path: str) -> bool:
+    """hot-verify.py bundled_resource: a data file the complete app bundles from a Resources/ folder (cmux#47278)."""
+    parts = path.split("/")
+    return ("Resources" in parts[:-1] and "bin" not in parts[:-1] and not parts[-1].startswith(".")
+            and not parts[-1].endswith(RESOURCE_NOT_DATA))
+
+
+def helper_source(path: str) -> bool:
+    """hot-verify.py helper_source: source of a helper the complete app builds from Native/ (cmux#78616)."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("Native/") and not name.startswith(".") and not name.endswith(RESOURCE_NOT_DATA)
+
+
+def app_built(receipt: dict) -> bool:
+    """Whether the look built the head's app itself (hot-verify.py marks it with layer app in its marker)."""
+    found = MARKER.fullmatch(str(receipt.get("marker") or ""))
+    return bool(found) and APP_LAYER in found.group(3).split(",")
 
 
 def output_lines(found: dict) -> str:
@@ -235,10 +319,18 @@ def stage(out: Path, pr: int, head: str, staging: Path, text_path: Path) -> dict
     the worker's own reader flagged."""
     receipt = read_json(out / "receipt.json")
     step = read_json(out / "step.json")
-    if step.get("needs_build") or receipt.get("plan", {}).get("needs_build"):
+    # A look that built the head's app (marker layer app) planned needs_build and is still a look to publish.
+    if step.get("needs_build") or (receipt.get("plan", {}).get("needs_build") and not app_built(receipt)):
         return {"needs_build": True, "staged": [], "withheld": []}
+    # The worker's plan found nothing to look at (hq hot_verify_run.py `nothing`: e.g. "the app already contains
+    # SHA", a merge look whose NIGHTLY already ships the merge): a result, not a missing receipt. It failed `post the
+    # look` as "the receipt has no hot-verify marker" (runs 46054808380, 46008620288, 46007530167, 2026-11-27).
+    if step.get("nothing") and not receipt.get("marker"):
+        notes = (read_json(out / "plan.json").get("notes") or [])
+        reason = "; ".join(str(note) for note in notes if isinstance(note, str))[:300] or "nothing to look at"
+        return {"needs_build": False, "nothing": True, "reason": reason, "staged": [], "withheld": []}
     if not receipt.get("marker") and step.get("error"):
-        raise Refused(worker_stop(step))
+        raise NoReceipt(worker_stop(step))
     check_marker(receipt, head)
     if step and str(step.get("head") or head) != head:
         raise Refused("step.json names another head")
@@ -268,8 +360,10 @@ def stage(out: Path, pr: int, head: str, staging: Path, text_path: Path) -> dict
 # ---------------------------------------------------------------- the comment
 
 
-def uploaded_names(staged: dict) -> list[str]:
-    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4."""
+def uploaded_names(staged: dict, said: str | None = None) -> list[str]:
+    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4. SAID (its
+    output, `uploaded PR/NAME` per file) narrows them to what it reports uploaded: it drops a gif it could not
+    make and uploads the rest, so a gif named from STAGED alone would be a broken image in the comment."""
     names = []
     for item in staged.get("staged") or []:
         name = str(item.get("name") or "") if isinstance(item, dict) else ""
@@ -277,7 +371,11 @@ def uploaded_names(staged: dict) -> list[str]:
             names.append(name)
             if name.endswith(".mp4"):
                 names.append(name[:-4] + ".gif")
-    return names
+    if said is None:
+        return names
+    landed = {line.split("/", 1)[1].strip() for line in said.splitlines()
+              if line.startswith("uploaded ") and "/" in line}
+    return [name for name in names if name in landed]
 
 
 def raw_url(repo: str, pr: int, name: str) -> str:
@@ -380,6 +478,8 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
 QUOTA_WAIT_SECONDS = 1800
 QUOTA_RETRY_SECONDS = 60  # a secondary limit, or the reset unreadable: try again after this
 RATE_LIMITED = re.compile(r"rate limit", re.IGNORECASE)
+GH_TIMEOUT_SECONDS = 120
+GH_TIMEOUT_ATTEMPTS = 3  # one initial call and at most two retries for an idempotent read
 
 
 def quota_wait() -> float:
@@ -393,10 +493,45 @@ def quota_wait() -> float:
     return max(5.0, reset - time.time() + 5) if remaining == 0 else QUOTA_RETRY_SECONDS
 
 
+def gh_read_only(args: tuple[str, ...], body: str | None) -> bool:
+    """Whether a timed-out call can be retried without risking a duplicate GitHub write."""
+    if body is not None:
+        return False
+    return not any(arg in {"-X", "--method", "--input", "--field", "--raw-field", "-f"} for arg in args)
+
+
+def gh_timeout_tokens() -> list[str]:
+    """The alternate identities a timed-out read may try, without exposing tokens in logs."""
+    current = os.environ.get("GH_TOKEN", "")
+    return list(dict.fromkeys(token for token in (
+        os.environ.get("GH_TOKEN_SPARE", ""), *os.environ.get("GH_TOKEN_SPARES", "").split()
+    ) if token and token != current))
+
+
 def gh(*args: str, body: str | None = None) -> str:
     waited = 0.0
+    timed_out = 0
+    alternate_tokens = gh_timeout_tokens()
+    retry_env = None
+    read_only = gh_read_only(args, body)
     while True:
-        done = subprocess.run(["gh", *args], input=body, capture_output=True, text=True, timeout=120)
+        try:
+            done = subprocess.run(["gh", *args], input=body, capture_output=True, text=True,
+                                  timeout=GH_TIMEOUT_SECONDS, env=retry_env)
+        except subprocess.TimeoutExpired as error:
+            what = f"gh {args[0]} {args[1] if len(args) > 1 else ''}"
+            timed_out += 1
+            if not read_only or timed_out >= GH_TIMEOUT_ATTEMPTS:
+                raise Refused(f"{what} timed out after {GH_TIMEOUT_SECONDS}s on attempt {timed_out}") from error
+            if timed_out <= len(alternate_tokens):
+                retry_env = os.environ.copy()
+                retry_env["GH_TOKEN"] = alternate_tokens[timed_out - 1]
+                identity = "an alternate GitHub token"
+            else:
+                retry_env = None
+                identity = "the original GitHub token"
+            print(f"hot-verify-ci: {what} timed out; retrying the read with {identity}", file=sys.stderr)
+            continue
         if done.returncode == 0:
             return done.stdout
         why = (done.stderr or "").strip()[:300]
@@ -405,7 +540,7 @@ def gh(*args: str, body: str | None = None) -> str:
         if wait is None or waited + wait > QUOTA_WAIT_SECONDS:
             raise Refused(f"{what} failed: {why}" + (f" (after {int(waited)}s waiting for quota)" if waited else ""))
         print(f"hot-verify-ci: {what} is out of quota; trying again in {int(wait)}s", file=sys.stderr)
-        time.sleep(wait)
+        job_deadline.sleep(wait, "GitHub read (rate limit)")
         waited += wait
 
 
@@ -475,6 +610,65 @@ def queue_bound(text: str, step_class: str = "light") -> int:
     return int(max(QUEUE_FLOOR, min(QUEUE_CAP, -(-value // 1))))  # clamped before int(): inf stays out of it
 
 
+# ---------------------------------------------------------------- the nightly and the controller's result
+
+PICKER = Path(__file__).resolve().parents[1] / "ci" / "nightly_next_launch_smoke.py"
+# The writer binds cmux: inline (<cmux:sourceCommit xmlns:cmux="...">), so attributes must match too.
+SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit(?:\s[^>]*)?>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>")
+
+
+def nightly_commit(feed: str, picker: Path = PICKER) -> str:
+    """The CMUXCommit of the nightly a fleet look copies: the NEXT feed's item cmux's own pick() chooses (the item
+    the worker's hot_verify_run.py takes), its cmux:sourceCommit; "" when the feed or the item names none."""
+    try:
+        spec = importlib.util.spec_from_file_location("hot_verify_nightly_pick", picker)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        build = module.pick(feed)[0]
+    except (OSError, ValueError, AttributeError, ImportError, SyntaxError):
+        return ""
+    for item in module.ITEM.findall(feed):
+        version = module.VERSION.search(item)
+        if version and int(version.group(1)) == build:
+            found = SOURCE_COMMIT.search(item)
+            return found.group(1) if found else ""
+    return ""
+
+
+RESULT_STATES = ("done", "failed", "cancelled", "unsubmitted")
+
+
+def look_result(text: str, pr: int, head: str) -> dict:
+    """The controller's look_result (cmuxterm-hq build-fleet/cmd/controller/hot_verify_look.go) for PR at HEAD:
+    {state, step, url (the signed out.tar GET, or ""), lost ("queue" or ""), reason}. Refused when it names another PR or head."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise Refused("look_result is not JSON") from None
+    if not isinstance(data, dict) or data.get("pr") != pr or data.get("head") != head:
+        raise Refused("look_result names another pull request or head")
+    state = data.get("state")
+    if state not in RESULT_STATES:
+        raise Refused(f"look_result has no known state: {str(state)[:40]!r}")
+    url = str(data.get("artifact_url") or "")
+    if url and not url.startswith("https://"):
+        raise Refused("look_result's out.tar link is not https")
+    step = str(data.get("step_id") or "")
+    step = step if re.fullmatch(r"[0-9a-f]{1,64}", step) else ""
+    code = data.get("exit_code")
+    reason = " ".join(str(data.get("error") or "").split())[:300]
+    waited = data.get("queued_s")
+    # queue: the controller cancelled the step because no fleet Mac started it within its queue bound
+    # (hot_verify_look.go hotLookQueueFor). The pool the look waits for was full the whole time; a second look
+    # queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 9 of 19 GUI Macs claim-paused by runner
+    # jobs), so the result run starts none.
+    capped = state == "cancelled" and reason.startswith("no fleet Mac took the look within")
+    return {"state": state, "step": step, "url": url, "lost": "queue" if capped else "",
+            "reason": f"step {step or 'none'} {state}" + (f" (exit {code})" if isinstance(code, int) else "")
+                      + (f" after {waited} s in the queue" if isinstance(waited, int) and waited > 0 else "")
+                      + (f": {reason}" if reason else "")}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
@@ -493,6 +687,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("unpack")
     p.add_argument("tar", type=Path)
     p.add_argument("dir", type=Path)
+    p = sub.add_parser("nightly-commit")
+    p.add_argument("feed", type=Path)
+    p = sub.add_parser("result")
+    p.add_argument("--pr", type=int, required=True)
+    p.add_argument("--head", required=True)
     for name in ("stage", "render", "post"):
         p = sub.add_parser(name)
         p.add_argument("path", type=Path)
@@ -507,6 +706,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--gallery", action="store_true")
             p.add_argument("--event-at", type=float)
             p.add_argument("--uploaded", action="store_true")
+            p.add_argument("--uploaded-log", type=Path, help="pr-media.py's output: only the files it uploaded")
             p.add_argument("--stage-json", type=Path, required=True)
     a = ap.parse_args(argv)
     try:
@@ -521,18 +721,23 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(pack(step_inputs(a.pr, a.head, a.nonce, a.video))))
         elif a.command == "unpack":
             print(unpack(a.tar, a.dir))
+        elif a.command == "nightly-commit":
+            print(nightly_commit(a.feed.read_text(errors="replace") if a.feed.is_file() else ""))
+        elif a.command == "result":
+            found = look_result(os.environ.get("LOOK_RESULT", ""), a.pr, a.head)
+            print("".join(f"{key}={found[key]}\n" for key in ("state", "step", "url", "lost", "reason")), end="")
         elif a.command == "stage":
             print(json.dumps(stage(a.path, a.pr, a.head, a.stage, a.text)))
         elif a.command == "render":
             staged = read_json(a.stage_json)
             withheld = staged.get("withheld")
-            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged) if a.uploaded else [], a.run_url,
+            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged, a.uploaded_log.read_text(errors="replace") if a.uploaded_log and a.uploaded_log.is_file() else None) if a.uploaded else [], a.run_url,
                          a.gallery, a.event_at, withheld if isinstance(withheld, list) else None, time.time()), end="")
         elif a.command == "post":
             print(post(a.path.read_text(), a.pr, a.head, a.repo))
     except Refused as error:
         print(f"hot-verify-ci: {error}", file=sys.stderr)
-        return 1
+        return 3 if isinstance(error, NoReceipt) else 1
     return 0
 
 

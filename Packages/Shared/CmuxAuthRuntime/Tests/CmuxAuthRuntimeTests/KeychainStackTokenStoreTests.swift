@@ -8,7 +8,7 @@ import Testing
 @Suite(.serialized)
 struct KeychainStackTokenStoreTests {
     #if canImport(Security)
-    /// Whether this process can write the login keychain. A CI step on a
+    /// Whether this process can write the login keychain and read the item back. A CI step on a
     /// host with no GUI login session gets -60008 (errAuthorizationInternal)
     /// from every SecItemAdd, so the test runs only where a keychain exists
     /// (developer Macs, the GUI build host); it exercises the real keychain
@@ -26,8 +26,21 @@ struct KeychainStackTokenStoreTests {
             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
         ]
         let keys: Set<String> = [kSecClass as String, kSecAttrService as String, kSecAttrAccount as String]
-        let status = SecItemAdd(query as CFDictionary, nil)
-        _ = SecItemDelete(query.filter { keys.contains($0.key) } as CFDictionary)
+        let scope = query.filter { keys.contains($0.key) }
+        var status = SecItemAdd(query as CFDictionary, nil)
+        if status == errSecSuccess {
+            // A write is not enough: SecItemAdd writes the user's default keychain and lookups read
+            // the user's search list. On a runner whose default is not in its search list (a CI
+            // Mac workspace with no job keychain, run 46382017116), the add succeeds and
+            // every lookup returns -25300, so the test below failed on the keychain, not the store.
+            var lookup = scope
+            lookup[kSecReturnData as String] = true
+            lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+            lookup[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+            var result: CFTypeRef?
+            status = SecItemCopyMatching(lookup as CFDictionary, &result)
+        }
+        _ = SecItemDelete(scope as CFDictionary)
         return status
     }
 
@@ -67,7 +80,7 @@ struct KeychainStackTokenStoreTests {
         )
     }
 
-    @Test(.enabled(if: keychainWritable, "no writable keychain (no GUI login session)"))
+    @Test(.enabled(if: keychainWritable, "no keychain that reads back what it writes (no GUI login session, or a default keychain outside the search list)"))
     func clearingLegacyTokensPreservesSameAccountInAnotherService() async throws {
         let projectID = UUID().uuidString
         let account = "stack-auth-access-\(projectID)"

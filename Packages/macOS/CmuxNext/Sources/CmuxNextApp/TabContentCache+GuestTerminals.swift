@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextDaemon
 import CmuxNextTerminal
 
@@ -12,18 +13,19 @@ import CmuxNextTerminal
 /// take the surface of the window that owns the workspace.
 extension TabContentCache {
     /// A new view of `tab`'s terminal, attached over `daemon`. `visible`: its pane is on screen.
-    func guestTerminal(for tab: TabModel, daemon: DaemonService, visible: Bool) -> TerminalEntry {
+    func guestTerminal(for tab: TabModel, daemon: DaemonService, visible: Bool,
+                       targetSize: CellSize? = nil, initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) -> TerminalEntry {
         let attach = TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID,
                                                generation: daemon.store.generation)
-        let target = DaemonTerminalIO.Target(attachment: attach, initialSize: tab.size ?? CellSize(cols: 80, rows: 24),
-                                             cursorDefault: .user)
+        let target = DaemonTerminalIO.Target(attachment: attach, initialSize: targetSize ?? tab.size ?? CellSize(cols: 80, rows: 24),
+                                             targetSize: visible ? targetSize : nil, cursorDefault: .user)
         let io = DaemonTerminalIO(target: target, resizes: resizes, visible: visible, remoteShell: !daemon.isLocal,
                                   uploadsPasteboardFiles: daemon.machineID != "local", policyBlocked: daemon.policyBlock.check,
                                   endpoint: { try await daemon.endpoint() })
-        let session = makeSession(io: io, tab: tab, daemon: daemon)
+        let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(daemon.terminalIdentity(of: tab), carrying: nil)
         let entry = TerminalEntry(validity: daemon.terminalViewValidity(of: tab), session: session, io: io,
-                                  themeKey: TerminalThemeKey(machine: daemon.machineID, tab: tab), store: daemon.store, surface: tab.surface)
+                                  store: daemon.store, surface: tab.surface)
         guestTerminals[ObjectIdentifier(session)] = (tab.id, entry)
         session.delegate = sessionDelegate // after the session resolves to its tab (`tabKey(for:)`)
         session.isRenderingSuspended = !visible

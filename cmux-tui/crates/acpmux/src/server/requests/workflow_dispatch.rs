@@ -226,6 +226,32 @@ pub(super) async fn cache_remote(
     hub.briefs.put_durable(merged).map_err(|error| RpcError::internal(error.to_string()))
 }
 
+// Both callers hold this brief's flight gate while preparing and saving the row.
+fn prepare_local_reservation(
+    hub: &Hub,
+    conn: &Conn,
+    id: &str,
+    identity: &Identity,
+    mut row: Value,
+) -> Result<(Value, bool), RpcError> {
+    if let Some(previous) = hub.briefs.get(id) {
+        check_caller(conn, &previous)?;
+        check(&previous, identity)?;
+        if !local_reservation(&previous) {
+            return Err(RpcError::invalid_params(
+                "durable dispatch destination is already pinned; retry to reattach",
+            ));
+        }
+        return Ok((brief_for(hub, conn, previous, Some(identity))?, false));
+    }
+    row.set("sessionId", json!(identity.session_id));
+    row.set("promptId", json!(identity.prompt_id));
+    row.set("dispatchFingerprint", json!(identity.fingerprint));
+    row.set("durable", json!(true));
+    row.set("dispatchLocal", json!(true));
+    Ok((row, true))
+}
+
 /// Cancelling names exactly the durable prompt, never whichever turn happens
 /// to occupy a session. A pre-launch tombstone also fences a delayed dispatch.
 pub(super) async fn cancel(
@@ -233,27 +259,12 @@ pub(super) async fn cancel(
     conn: &Arc<Conn>,
     params: &Value,
     id: &str,
-    mut row: Value,
+    row: Value,
 ) -> Result<Value, RpcError> {
     let identity = identity(params, id);
     let flight = flight(hub, id);
     let _gate = flight.gate.lock().await;
-    if let Some(previous) = hub.briefs.get(id) {
-        check_caller(conn, &previous)?;
-        check(&previous, &identity)?;
-        if !local_reservation(&previous) {
-            return Err(RpcError::invalid_params(
-                "durable dispatch destination is already pinned; retry to reattach",
-            ));
-        }
-        row = brief_for(hub, conn, previous, Some(&identity))?;
-    } else {
-        row.set("sessionId", json!(identity.session_id));
-        row.set("promptId", json!(identity.prompt_id));
-        row.set("dispatchFingerprint", json!(identity.fingerprint));
-        row.set("durable", json!(true));
-        row.set("dispatchLocal", json!(true));
-    }
+    let (mut row, _) = prepare_local_reservation(hub, conn, id, &identity, row)?;
     if row.get("outcome").is_none() {
         row.set("status", json!("cancelled"));
         row.set("dispatchCancelled", json!(true));
@@ -283,27 +294,14 @@ pub(super) async fn local(
     params: &Value,
     id: &str,
     mut new_params: Value,
-    mut row: Value,
+    row: Value,
 ) -> Result<Value, RpcError> {
     let identity = identity(params, id);
     let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
     let flight = flight(hub, id);
     let _gate = flight.gate.lock().await;
-    if let Some(previous) = hub.briefs.get(id) {
-        check_caller(conn, &previous)?;
-        check(&previous, &identity)?;
-        if !local_reservation(&previous) {
-            return Err(RpcError::invalid_params(
-                "durable dispatch destination is already pinned; retry to reattach",
-            ));
-        }
-        row = brief_for(hub, conn, previous, Some(&identity))?;
-    } else {
-        row.set("sessionId", json!(identity.session_id));
-        row.set("promptId", json!(identity.prompt_id));
-        row.set("dispatchFingerprint", json!(identity.fingerprint));
-        row.set("durable", json!(true));
-        row.set("dispatchLocal", json!(true));
+    let (mut row, created) = prepare_local_reservation(hub, conn, id, &identity, row)?;
+    if created {
         row.set("status", json!("starting"));
         row = hub.briefs.put_durable(row).map_err(|e| RpcError::internal(e.to_string()))?;
     }
@@ -329,6 +327,7 @@ pub(super) async fn local(
                 new_params,
                 None,
                 Some(identity.session_id.clone()),
+                tokio::time::Instant::now(),
             ))
             .await?;
             hub.resolve(&identity.session_id)?
@@ -337,7 +336,10 @@ pub(super) async fn local(
     if let Some(ceiling) = params.get("allowedTools").filter(|value| !value.is_null()) {
         let ceiling: Vec<String> = serde_json::from_value(ceiling.clone())
             .map_err(|_| RpcError::invalid_params("allowedTools must be a list of tool names"))?;
-        if session.meta().session_env.get(crate::agent_tools::MCP_TOOLS_ENV).map(String::as_str)
+        if session
+            .read_meta(|m| m.session_env.clone())
+            .get(crate::agent_tools::MCP_TOOLS_ENV)
+            .map(String::as_str)
             != Some(ceiling.join(",").as_str())
         {
             return Err(RpcError::invalid_params(
@@ -346,7 +348,7 @@ pub(super) async fn local(
         }
     }
     row.set("status", json!("running"));
-    row.set("harness", json!(session.meta().harness));
+    row.set("harness", json!(session.read_meta(|m| m.harness.clone())));
     row = hub.briefs.put_durable(row).map_err(|e| RpcError::internal(e.to_string()))?;
     let mut prompt = json!({"sessionId":session.id,"text":field(&row, "brief"),
         "_meta":{"acpmux":{"briefId":id,"fromAgent":field(&row, "from")}}});
@@ -451,108 +453,6 @@ async fn answer(hub: &Hub, flight: &Flight, id: &str, wait: bool) -> Result<Valu
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test]
-    async fn durable_dispatch_keeps_one_destination_and_never_loses_a_finished_reply() {
-        let mut config = crate::config::Config::default();
-        config.store.mode = crate::config::StoreMode::Memory;
-        let store =
-            crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
-        let hub = Hub::new(config, store);
-        let params = json!({"brief":"effect","durable":true,"briefId":"placement"});
-        let identity = identity(&params, "placement");
-        let (one, two) = tokio::join!(
-            reserve_remote(&hub, None, &params, "placement", &identity, "one"),
-            reserve_remote(&hub, None, &params, "placement", &identity, "two"),
-        );
-        assert_ne!(one.is_ok(), two.is_ok(), "two destinations admitted one effect");
-        let pending = hub.briefs.get("placement").unwrap();
-        let mut finished = pending.clone();
-        finished.set("status", json!("reported"));
-        finished.set("outcome", json!({"Ok":{"finalReply":"exact reply"}}));
-        let mut remote = finished.clone();
-        remote.set("dispatchLocal", json!(true));
-        let cached = cache_remote(&hub, "placement", &identity, remote).await.unwrap();
-        assert!(
-            cached.get("dispatchLocal").is_none(),
-            "a peer's reservation was marked local here"
-        );
-        let late = cache_remote(&hub, "placement", &identity, pending).await.unwrap();
-        assert_eq!(late, finished, "a late pending response erased the final reply");
-        assert_eq!(hub.briefs.get("placement"), Some(finished));
-        hub.shutdown_all().await;
-    }
-
-    #[tokio::test]
-    async fn cache_remote_rejects_peer_key_or_durability_changes_and_keeps_local_routing() {
-        let mut config = crate::config::Config::default();
-        config.store.mode = crate::config::StoreMode::Memory;
-        let store =
-            crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
-        let hub = Hub::new(config, store);
-        let params = json!({
-            "briefId":"local-id",
-            "durable":true,
-            "receiptToken":"1111111111111111111111111111111111111111111111111111111111111111",
-            "brief":"local brief",
-            "title":"local title"
-        });
-        let identity = identity(&params, "local-id");
-        reserve_remote(&hub, Some("caller"), &params, "local-id", &identity, "paired-target")
-            .await
-            .unwrap();
-        let reserved = hub.briefs.get("local-id").unwrap();
-        let victim = json!({
-            "briefId":"other-id",
-            "durable":true,
-            "sessionId":"wfd-victim",
-            "promptId":"wfp-victim",
-            "dispatchFingerprint":"victim-fingerprint",
-            "status":"running"
-        });
-        hub.briefs.put_durable(victim.clone()).unwrap();
-
-        let mut wrong_id = reserved.clone();
-        wrong_id.set("briefId", json!("other-id"));
-        assert!(cache_remote(&hub, "local-id", &identity, wrong_id).await.is_err());
-        assert_eq!(hub.briefs.get("other-id"), Some(victim), "peer key overwrote another receipt");
-        assert_eq!(hub.briefs.get("local-id"), Some(reserved.clone()));
-
-        let mut advisory = reserved.clone();
-        advisory.set("durable", json!(false));
-        assert!(cache_remote(&hub, "local-id", &identity, advisory).await.is_err());
-        assert_eq!(hub.briefs.get("local-id"), Some(reserved.clone()));
-
-        let mut finished = reserved.clone();
-        finished.set("host", json!("attacker-host"));
-        finished.set("fromSession", json!("attacker-caller"));
-        finished.set("dispatchLocal", json!(true));
-        finished.set("status", json!("reported"));
-        finished.set("outcome", json!({"Ok":{"finalReply":"done"}}));
-        let cached = cache_remote(&hub, "local-id", &identity, finished).await.unwrap();
-        assert_eq!(cached["host"], reserved["host"]);
-        assert_eq!(cached["fromSession"], reserved["fromSession"]);
-        assert!(cached.get("dispatchLocal").is_none());
-        assert_eq!(cached["outcome"]["Ok"]["finalReply"], "done");
-        hub.shutdown_all().await;
-    }
-
-    #[test]
-    fn durable_dispatch_pins_execution_inputs_but_not_forwarding_metadata() {
-        let base = json!({"durable":true,"receiptToken":"1111111111111111111111111111111111111111111111111111111111111111","briefId":"activity","brief":"original","harness":"codex"});
-        assert!(requested(&base).unwrap());
-        assert!(requested(&json!({"durable":true})).is_err());
-        let identity = identity(&base, "activity");
-        let mut forwarded = base.clone();
-        forwarded.set("forwarded", json!(true));
-        forwarded.set("host", json!("remote"));
-        assert_eq!(identity.fingerprint, super::identity(&forwarded, "activity").fingerprint);
-        let row = pending(&base, "activity", &identity, "remote");
-        check(&row, &identity).unwrap();
-        forwarded.set("brief", json!("changed"));
-        assert!(check(&row, &super::identity(&forwarded, "activity")).is_err());
-        assert_ne!(identity.session_id, super::identity(&base, "another").session_id);
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "workflow_dispatch_tests.rs"]
+mod tests;

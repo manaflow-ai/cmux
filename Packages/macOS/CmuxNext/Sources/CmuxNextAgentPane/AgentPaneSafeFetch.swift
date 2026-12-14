@@ -1,3 +1,4 @@
+import CmuxEgress
 import CmuxNextRemoteFetch
 import Foundation
 
@@ -20,19 +21,34 @@ nonisolated struct AgentPaneSafeFetch: AgentPaneImageFetching {
     static let maximumBytes = 10 << 20
     static let timeout: Duration = .seconds(10)
     /// The cap and timeout of a web video or audio file (``media``).
-    static let maximumMediaBytes = 200 << 20
-    static let mediaTimeout: Duration = .seconds(120)
+    static let maximumMediaBytes = WebMedia.maximumBytes
+    static let mediaTimeout: Duration = .seconds(WebMedia.timeoutSeconds)
 
     /// The guarded fetch; tests replace its resolver (the one lookup) or its timeout.
     var guarded = GuardedRemoteFetch(maximumBytes: AgentPaneSafeFetch.maximumBytes, timeout: AgentPaneSafeFetch.timeout,
                                      accept: GuardedRemoteFetch.imageAccept)
 
-    /// The fetch for a reply's web video or audio: the same rules, a larger cap, a longer timeout.
+    /// The cap of a web video or audio file fetched without a click (``clickFreeMediaHops(_:)``):
+    /// a PR clip is a few megabytes, and a file past this waits for the person's Load, which
+    /// fetches up to ``maximumMediaBytes``. The page asks for metadata and the first frame only, from
+    /// the host's copy; the cap bounds what a reply can make this Mac download on its own.
+    static let maximumAutoMediaBytes = WebMedia.autoMaximumBytes
+    static let autoMediaTimeout: Duration = .seconds(WebMedia.autoTimeoutSeconds)
+
+    /// The cap and timeout of a fetch held to listed hosts (``fetch(_:within:)``, the loads that
+    /// need no click); nil: the same as any fetch.
+    var withinMaximumBytes: Int?
+    var withinTimeout: Duration?
+
+    /// The fetch for a reply's web video or audio: the same rules, a larger cap, a longer timeout;
+    /// one with no click (``fetch(_:within:)``) the smaller ``maximumAutoMediaBytes``.
     static var media: AgentPaneSafeFetch {
         var fetch = AgentPaneSafeFetch()
         fetch.guarded.maximumBytes = maximumMediaBytes
         fetch.guarded.timeout = mediaTimeout
         fetch.guarded.accept = GuardedRemoteFetch.mediaAccept
+        fetch.withinMaximumBytes = maximumAutoMediaBytes
+        fetch.withinTimeout = autoMediaTimeout
         return fetch
     }
 
@@ -72,6 +88,22 @@ nonisolated struct AgentPaneSafeFetch: AgentPaneImageFetching {
         return GuardedRemoteFetch.isListed(url, in: clickFreeImageHosts)
     }
 
+    /// Web video and audio that load in a chat without a click under `agentPane.images.remote` =
+    /// `click`, by the address they are written as (the page gets these prefixes from
+    /// `link.inspect`'s policy and asks with `auto: true`; ``clickFreeMediaHops(_:)`` decides).
+    /// The rule is CmuxEgress's ``WebMedia`` (schemas/web-media/policy.json), which the Chief pane
+    /// follows too: a PR's clip on raw.githubusercontent.com and a GitHub user attachment tell no
+    /// one but GitHub that a chat was read.
+    static let clickFreeMediaSources: [String] = WebMedia.clickFreeSources
+
+    /// The hosts a click-free load of web media `src` may reach (its first request and each
+    /// redirect), nil when `src` is not one that loads without a click (``WebMedia/clickFreeHops(_:)``,
+    /// and the URL passes ``GuardedRemoteFetch/allows(_:)``).
+    static func clickFreeMediaHops(_ src: String) -> Set<String>? {
+        guard let hops = WebMedia.clickFreeHops(src), let url = URL(string: src), GuardedRemoteFetch.allows(url) else { return nil }
+        return hops
+    }
+
     func fetch(_ url: URL) async -> Result<Data, AgentPaneReplyError> {
         await Self.fetch(url, with: guarded)
     }
@@ -79,6 +111,8 @@ nonisolated struct AgentPaneSafeFetch: AgentPaneImageFetching {
     func fetch(_ url: URL, within hosts: Set<String>) async -> Result<Data, AgentPaneReplyError> {
         var restricted = guarded
         restricted.hosts = hosts
+        if let withinMaximumBytes { restricted.maximumBytes = min(restricted.maximumBytes, withinMaximumBytes) }
+        if let withinTimeout { restricted.timeout = min(restricted.timeout, withinTimeout) }
         return await Self.fetch(url, with: restricted)
     }
 

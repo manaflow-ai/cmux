@@ -28,6 +28,12 @@
 #[cfg(unix)]
 pub mod descriptor;
 
+/// The uid of a socket peer, read without its pid.
+#[cfg(unix)]
+mod peer;
+#[cfg(unix)]
+pub use peer::peer_uid;
+
 use std::io;
 use std::path::Path;
 
@@ -52,6 +58,12 @@ pub const PORTABLE_MAX_PATH_BYTES: usize = 103;
 pub fn fits(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     path.as_os_str().as_bytes().len() <= MAX_PATH_BYTES
+}
+
+/// True when `path` fits the portable socket path limit (no `sun_path` to measure here).
+#[cfg(not(unix))]
+pub fn fits(path: &Path) -> bool {
+    path.as_os_str().len() <= PORTABLE_MAX_PATH_BYTES
 }
 
 /// `Ok` when `path` fits `sun_path`; otherwise an `InvalidInput` error that

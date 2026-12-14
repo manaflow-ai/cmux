@@ -1,29 +1,126 @@
 // The Harnesses page's rows (cx-uj5g8): every harness the model catalog names and every one acpmux
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
+import { loginFor } from "../localAccountSignIn";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
+import { withNetworkRetry } from "./installRetry";
 
 export type HarnessStatus = "ready" | "signIn" | "unavailable" | "notInstalled" | "checking";
 
-/// npm where this machine has it (an npm setup keeps its channel), else the vendor's own installer,
-/// which needs no Node. Bash ships with macOS; pipefail preserves a failed download's exit
-/// status even when the installer reading the empty pipe exits successfully. The explicit shell
-/// also works when the user's login shell is fish.
-const npmOrNative = (npmPackage: string, native: string) =>
-  // l10n-allow: a shell command Install runs, never shown as text
-  `/bin/bash -o pipefail -c 'if command -v npm >/dev/null 2>&1; then npm install -g ${npmPackage}; else ${native}; fi'`;
+/// Keep the script private to this attempt. A pipe can run a partial script before curl
+/// reports a dropped connection, then run those steps again on retry. Only fixed commands
+/// from INSTALL_COMMANDS reach this helper.
+function vendorScript(url: string, interpreter: string): string {
+  // l10n-allow: shell command, never displayed
+  return [
+    "(",
+    `file=$(mktemp "\${TMPDIR:-/tmp}/cmux-installer.XXXXXX") || exit 1`,
+    `cleanup() { rm -f "$file"; }`,
+    "trap cleanup EXIT",
+    `curl -fsSL ${url} > "$file" && ${interpreter} < "$file"`,
+    ")",
+  ].join("\n");
+}
+
+/// Probe the executable in the prefix npm just wrote. A different copy on PATH
+/// can mask a failed postinstall. These package and program names are fixed below.
+function npmInstall(packages: string, program: string): string {
+  // l10n-allow: fixed shell command
+  return `npm install -g ${packages} && prefix=$(npm prefix -g) && [[ "$prefix" = /* ]] && "$prefix/bin/${program}" --version`;
+}
+
+/// Keep an existing npm setup on its channel, otherwise use the native installer.
+/// The probe tells withNetworkRetry when the installer's server is reachable again.
+const npmOrNative = (program: string, npmPackage: string, native: string, probe: string) =>
+  withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    `if command -v npm >/dev/null 2>&1; then ${npmInstall(npmPackage, program)}; else ${native}; fi`,
+    { probeUrl: probe },
+  );
+
+const nativeAgent = (url: string, shell: string) =>
+  withNetworkRetry(vendorScript(url, shell), { probeUrl: new URL(url).origin });
+
+function nodeAgent(packages: string, program: string) {
+  const install = npmInstall("--engine-strict " + packages, program);
+  const adapter = program === "pi" ? ' && test -x "$prefix/bin/pi-acp"' : "";
+  return withNetworkRetry(
+    `if ! command -v npm >/dev/null 2>&1; then brew install node || exit $?; fi
+     ${install}${adapter}`,
+    { probeUrl: "https://registry.npmjs.org" },
+  );
+}
+
+const copilotInstall = nodeAgent("@github/copilot", "copilot");
+const openCodeInstall = npmOrNative(
+  "opencode",
+  "opencode-ai",
+  vendorScript("https://opencode.ai/install", "bash"),
+  "https://opencode.ai",
+);
 
 /// The command that installs a harness's CLI, run in place by Install (the rest open their setup
 /// page). Keyed by the acpmux harness id.
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
-  claude: npmOrNative("@anthropic-ai/claude-code", "curl -fsSL https://claude.ai/install.sh | bash"),
+  claude: npmOrNative(
+    "claude",
+    "@anthropic-ai/claude-code",
+    vendorScript("https://claude.ai/install.sh", "bash"),
+    "https://claude.ai",
+  ),
   // No tty here: never ask to start Codex or to remove another install.
-  codex: npmOrNative("@openai/codex", "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"),
-  opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash"),
-  gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli"),
+  codex: npmOrNative(
+    "codex",
+    "@openai/codex",
+    vendorScript("https://chatgpt.com/codex/install.sh", "CODEX_NON_INTERACTIVE=1 sh"),
+    "https://chatgpt.com",
+  ),
+  muse: nativeAgent("https://dev.meta.ai/install.sh", "bash"),
+  opencode: openCodeInstall,
+  "github-copilot": openCodeInstall,
+  openrouter: openCodeInstall,
+  "github-copilot-cli": copilotInstall,
+  copilot: copilotInstall,
+  gemini: npmOrNative("gemini", "@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  deepseek: nodeAgent("@deepseek-ai/dsh", "dsh"),
+  prime: nativeAgent("https://app.primeintellect.ai/prime-agent/install.sh", "sh"),
+  omp: nativeAgent("https://omp.sh/install", "sh"),
+  hermes: nativeAgent(
+    "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh",
+    "bash -s -- --non-interactive",
+  ),
+  pi: nodeAgent("@earendil-works/pi-coding-agent pi-acp", "pi"),
+  // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
+  antigravity: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    vendorScript("https://antigravity.google/cli/install.sh", "bash"),
+    { probeUrl: "https://antigravity.google" },
+  ),
+  openclaw: npmOrNative(
+    "openclaw",
+    "openclaw",
+    vendorScript("https://openclaw.ai/install.sh", "bash -s -- --runtime bun"),
+    "https://openclaw.ai",
+  ),
+  cursor: withNetworkRetry(vendorScript("https://cursor.com/install", "bash"), { probeUrl: "https://cursor.com" }),
+  grok: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    vendorScript("https://x.ai/cli/unified/install.sh", "bash"),
+    { probeUrl: "https://x.ai" },
+  ),
+  kiro: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    vendorScript("https://cli.kiro.dev/install", "bash -s -- --force"),
+    { probeUrl: "https://cli.kiro.dev" },
+  ),
 };
+
+export const setupHarnesses = new Set([
+  "muse", "muse-code", "grok", "prime", "pi", "deepseek", "kiro", "openclaw", "cursor", "hermes", "omp",
+  "github-copilot", "openrouter", "copilot", "github-copilot-cli",
+]);
 
 export type HarnessRow = {
   /** The id acpmux runs it under (`chat.new`'s harness, `harness.health`'s id). */
@@ -40,7 +137,49 @@ export type HarnessRow = {
   docsUrl?: string;
   /** The command that installs it, run in place. */
   install?: string;
+  /** The harness this row needs before it can run (Chief needs Claude Code): its install, sign-in and
+   * checks are that harness's, and the row's own state is that harness's. */
+  needs?: { harness: string; name: string };
 };
+
+/** acpmux's family of the built-in Chief harness (acpmux `CHIEF_FAMILY`). */
+const CHIEF_FAMILY = "chief";
+/** The Chief's own Claude routes: with one configured the Chief answers through it (optchat-chief
+ * `host::default_harness`), so its row is left as acpmux reports it. */
+const CHIEF_ROUTES = ["claude-cr", "claude-sr2"];
+/** The harness a Chief answers through when no route is configured: the person's own Claude Code. */
+const CHIEF_AGENT = "claude";
+
+/// The Chief row as what it answers through, Claude Code (first-run findings row 7: "Chief: Ready" on a
+/// Mac with no Claude Code while Chief refused every message). Ready only when Claude Code is; else
+/// Claude Code's own fix: install it, or sign in to it. Its row is the evidence, so a check that has not
+/// answered leaves Chief checking too.
+function chiefRow(chief: HarnessRow, agent: HarnessRow): HarnessRow {
+  const needs = { harness: agent.harness, name: agent.name };
+  const { detail: _detail, login: _login, install: _install, docsUrl: _docs, ...base } = chief;
+  return {
+    ...base,
+    status: agent.status,
+    needs,
+    ...(agent.detail ? { detail: agent.detail } : {}),
+    ...(agent.login ? { login: agent.login } : {}),
+    ...(agent.install ? { install: agent.install } : {}),
+    ...(agent.docsUrl ? { docsUrl: agent.docsUrl } : {}),
+  };
+}
+
+/// A row's state from acpmux's one verdict (harness_health/verdict.rs), as the picker and Settings read it.
+function verdictStatus(verdict: HarnessVerdict, unavailable: string | undefined): HarnessStatus {
+  if (verdict === "missing") return "notInstalled";
+  if (verdict === "installed-signed-out") return "signIn";
+  return unavailable ? "unavailable" : "ready";
+}
+
+/// A failed launch can leave an installed, unpickable catalog row even after
+/// discovery reports the binary missing. Only known installers can repair it.
+export function missingInstaller(id: string, health: HarnessHealth | undefined): boolean {
+  return health?.verdict === "missing" && Object.hasOwn(INSTALL_COMMANDS, id);
+}
 
 export function harnessRows(
   catalog: PickerCatalog,
@@ -51,27 +190,32 @@ export function harnessRows(
 ): HarnessRow[] {
   const rows = catalog.harnesses
     // A routing entry (a terminal harness) is not something to connect.
-    .filter((entry) => entry.pickable || !entry.installed)
+    .filter((entry) => {
+      const id = entry.acpmuxHarness ?? entry.id;
+      return entry.pickable || !entry.installed || missingInstaller(id, health[id]);
+    })
     .map((entry): HarnessRow => {
       const harness = entry.acpmuxHarness ?? entry.id;
       const checked = health[harness];
       // Health carries the account-home-qualified command; catalog auth.login
       // is the unqualified fallback while health has not answered.
-      const login =
-        checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
-      const status: HarnessStatus = !entry.installed
-        ? checking
-          ? "checking"
-          : "notInstalled"
-        : !checked
-          ? "checking"
-          : needsLogin(checked.auth)
-            ? "signIn"
-            : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
-              // state this page does not know) is not ready, and the row offers its fix instead.
-              checked.auth !== "signedIn" || entry.unavailable
-              ? "unavailable"
-              : "ready";
+      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
+      const verdict = checked?.verdict;
+      const status: HarnessStatus = verdict
+        ? verdictStatus(verdict, entry.unavailable)
+        : !entry.installed
+          ? checking
+            ? "checking"
+            : "notInstalled"
+          : !checked
+            ? "checking"
+            : needsLogin(checked.auth)
+              ? "signIn"
+              : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
+                // state this page does not know) is not ready, and the row offers its fix instead.
+                checked.auth !== "signedIn" || entry.unavailable
+                ? "unavailable"
+                : "ready";
       return {
         harness,
         name: entry.name,
@@ -87,5 +231,12 @@ export function harnessRows(
   const installed = new Set(
     catalog.harnesses.filter((entry) => entry.installed).map((entry) => entry.acpmuxHarness ?? entry.id),
   );
-  return [...rows.filter((row) => installed.has(row.harness)), ...rows.filter((row) => !installed.has(row.harness))];
+  const chief = catalog.harnesses.find((entry) => entry.family === CHIEF_FAMILY);
+  const agent = rows.find((row) => row.harness === CHIEF_AGENT);
+  const routed = acpmux.some((entry) => CHIEF_ROUTES.includes(entry.id));
+  const shown =
+    chief && agent && !routed
+      ? rows.map((row) => (row.harness === (chief.acpmuxHarness ?? chief.id) ? chiefRow(row, agent) : row))
+      : rows;
+  return [...shown.filter((row) => installed.has(row.harness)), ...shown.filter((row) => !installed.has(row.harness))];
 }

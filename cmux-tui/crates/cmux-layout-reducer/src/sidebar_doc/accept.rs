@@ -15,6 +15,21 @@
 //! after the group, so taking the member row's parent there nested a group
 //! the user only meant to reorder. It goes into a group through that group's
 //! header (`into`), the one drop that highlights the group taking it.
+//!
+//! The top region is its own tier for workspaces and groups, as pinned
+//! workspaces are in classic cmux (`pinned`): a drag never pins or unpins. A
+//! pinned row is a workspace or group at the top level of a top section
+//! (Pinned, or the Top section above it, which Add to Top fills). It lands
+//! only at the top level of that same section, so it reorders there and never
+//! crosses between Pinned and Top. Every other workspace or group is an
+//! unpinned row, a member of a pinned group too (pinning-DESIGN rule 6: "a
+//! member of a pinned tree is not pinned itself"): it lands in the list and
+//! inside any group, pinned or not, and never at the top level of a top
+//! section. So a workspace of the list dropped into a pinned group is its
+//! member and not pinned, and a member dragged out of one is a plain
+//! workspace of the list. A drag that holds both kinds, or pinned rows of two
+//! top sections, refuses everywhere. Pin, Unpin and Add to Top are menu
+//! actions. Links, tabs and apps are not in the tier.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -43,6 +58,19 @@ struct Dragged {
     /// every group above it, and the top level (`None`). `None` when no group is
     /// dragged (a workspace or link lands beside any row it is allowed by).
     group_levels: Option<HashSet<Option<String>>>,
+    /// Some dragged workspace or group is a pinned row (the top level of a top section).
+    top: bool,
+    /// The top sections the dragged pinned rows sit in: such a drag lands only in its one section.
+    top_sections: HashSet<String>,
+    /// Some dragged workspace or group is not (a member of a pinned group and an unplaced live workspace count).
+    below: bool,
+}
+
+/// Whether `item` is a pinned row: at the top level of a section of the top region. A member of a group there is
+/// not (see the module doc).
+fn is_top(doc: &Doc, item: &Item) -> bool {
+    item.parent.is_none()
+        && doc.section(&item.section).is_some_and(|section| matches!(section.region, Region::Top))
 }
 
 fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
@@ -51,10 +79,21 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         machines: HashSet::new(),
         group_height: 0,
         group_levels: None,
+        top: false,
+        top_sections: HashSet::new(),
+        below: false,
     };
     for key in items {
         result.keys.insert(key.clone());
         if let Some(item) = doc.item(key) {
+            if item.body.is_group() || item.body.workspace().is_some() {
+                if is_top(doc, item) {
+                    result.top = true;
+                    result.top_sections.insert(item.section.clone());
+                } else {
+                    result.below = true;
+                }
+            }
             if item.body.is_group() {
                 result.group_height = result.group_height.max(doc.group_height(item));
                 let mut levels: HashSet<Option<String>> =
@@ -71,11 +110,14 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
             if let Some(machine) = doc.item_machine(item) {
                 result.machines.insert(machine);
             }
-        } else if let Some(reference) =
-            rows.iter().find(|row| row.key == *key).and_then(|row| row.reference.as_ref())
-        {
-            // An unplaced live workspace (its row has no item yet).
-            result.machines.insert(reference.session_id.clone());
+        } else {
+            // An unplaced live workspace (its row has no item yet): never pinned, whether or not its row is found.
+            result.below = true;
+            if let Some(reference) =
+                rows.iter().find(|row| row.key == *key).and_then(|row| row.reference.as_ref())
+            {
+                result.machines.insert(reference.session_id.clone());
+            }
         }
     }
     result
@@ -115,6 +157,7 @@ fn can_place<'a>(
     let Some(target) = doc.section(section) else {
         // A stand-in machine section (no stored section yet).
         return match section.strip_prefix(MACHINE_SECTION_PREFIX) {
+            Some(_) if dragged.top => Err(Refusal::Pinned),
             Some(session) if dragged.machines.iter().all(|m| m == session) => Ok(()),
             Some(_) => Err(Refusal::CrossMachine),
             None => Err(Refusal::UnknownSection),
@@ -122,6 +165,18 @@ fn can_place<'a>(
     };
     if matches!(target.kind, SectionKind::App { .. }) {
         return Err(Refusal::ProviderOwned);
+    }
+    // The top tier: a workspace or group lands only in its own tier (see the module doc). The tier is the top
+    // level of a top section; inside a group there (a pinned group's members) is not.
+    let into_top = matches!(target.region, Region::Top) && parent.is_none();
+    if (into_top && dragged.below) || (!into_top && dragged.top) {
+        return Err(Refusal::Pinned);
+    }
+    // A top drag stays in its own top section: Pinned and Top never trade a workspace by a drag.
+    if dragged.top
+        && !(dragged.top_sections.len() == 1 && dragged.top_sections.contains(target.id.as_str()))
+    {
+        return Err(Refusal::Pinned);
     }
     if let Some(machine) = target.kind.machine()
         && dragged.machines.iter().any(|m| m != machine)

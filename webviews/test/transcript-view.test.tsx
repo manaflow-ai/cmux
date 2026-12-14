@@ -1,29 +1,30 @@
 // l10n-allow-file: test fixture labels, not shipped UI.
-// The chat menu's Transcript view (conversation/transcriptView.ts): Normal keeps today's defaults,
-// Thinking opens thoughts, Verbose also opens tool output; each chat keeps its own view, a chat
-// with none follows `agentPane.display.transcriptView`, and a row reads the view once per render
+// The chat menu's Transcript view (conversation/transcriptView.ts), the upper rungs of the detail
+// ladder (chatDetail.ts): Normal keeps today's defaults, Thinking opens thoughts, Verbose also opens
+// tool output; each chat keeps its own level (`cmux.acpmux.detail`), a chat with none follows
+// `agentPane.display.detail` (the old `agentPane.display.transcriptView` still reads), and a row reads the view once per render
 // from context, so a streamed update does no new work.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, memo } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { TranscriptDisclosureProvider } from "../src/agent-session/acpmux/conversation/transcriptDisclosure";
-import {
-  resetTranscriptDisclosure,
-  useTranscriptDisclosure,
-  useTranscriptViewContext,
-  viewChat,
-} from "../src/agent-session/acpmux/conversation/transcriptDisclosureModel";
-import {
-  makeTranscriptViewDefault,
-  resetTranscriptViews,
-  setTranscriptView,
-  transcriptViewOf,
-} from "../src/agent-session/acpmux/conversation/transcriptView";
-import { chatDisplayValues, setChatDisplay, TRANSCRIPT_VIEW_KEY } from "../src/agent-session/acpmux/chatDisplay";
-import { transcriptViewRow } from "../src/agent-session/acpmux/header/transcriptViewRow";
-import { translate } from "../src/agent-session/acpmux/i18n";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { TranscriptDisclosureProvider } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosure"),
+);
+const { resetTranscriptDisclosure, useTranscriptDisclosure, useTranscriptViewContext, viewChat } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+);
+const { makeTranscriptViewDefault, resetTranscriptViews, setTranscriptView, transcriptViewOf } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/transcriptView"),
+);
+const { chatDisplayValues, DETAIL_KEY, setChatDisplay, TRANSCRIPT_VIEW_KEY } = await importWithDom(
+  () => import("../src/agent-session/acpmux/chatDisplay"),
+);
+const { transcriptViewRow } = await importWithDom(() => import("../src/agent-session/acpmux/header/transcriptViewRow"));
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -115,7 +116,7 @@ test("each chat keeps its own view; a chat with none follows the default setting
   act(() => setTranscriptView("chat-a", "verbose"));
   expect(transcriptViewOf("chat-a")).toBe("verbose");
   expect(transcriptViewOf("chat-b")).toBe("normal");
-  expect(JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.transcriptView")!)).toEqual({ "chat-a": "verbose" });
+  expect(JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.detail")!)).toEqual({ "chat-a": "verbose" });
   setChatDisplay({ [TRANSCRIPT_VIEW_KEY]: "thinking" });
   expect(transcriptViewOf("chat-b")).toBe("thinking");
   render("chat-b");
@@ -128,44 +129,40 @@ test("each chat keeps its own view; a chat with none follows the default setting
 test("Make … the default writes the setting and the chat follows it", () => {
   act(() => setTranscriptView("chat-a", "verbose"));
   act(() => makeTranscriptViewDefault("chat-a", "verbose"));
-  expect(chatDisplayValues()[TRANSCRIPT_VIEW_KEY]).toBe("verbose");
+  expect(chatDisplayValues()[DETAIL_KEY]).toBe("verbose");
   expect(transcriptViewOf("chat-a")).toBe("verbose");
   expect(transcriptViewOf("chat-z")).toBe("verbose");
   // Normal is the setting's default: making it the default removes the key.
   act(() => makeTranscriptViewDefault("chat-a", "normal"));
-  expect(TRANSCRIPT_VIEW_KEY in chatDisplayValues()).toBe(false);
+  expect(DETAIL_KEY in chatDisplayValues()).toBe(false);
 });
 
 test("the menu row checks the chat's view and offers Make … the default only off the default", () => {
   const row = transcriptViewRow("chat-a", translate)!;
   const children = row.children!;
   const checked = children.filter((child) => child.checked).map((child) => child.key);
-  expect(checked).toEqual(["transcriptView.normal"]);
+  expect(checked).toEqual(["detail.normal"]);
   const last = children.at(-1)!;
   expect(last.disabled).toBe(true);
   expect(last.separatorBefore).toBe(true);
   act(() => setTranscriptView("chat-a", "thinking"));
   const after = transcriptViewRow("chat-a", translate)!.children!;
   const make = after.at(-1)!;
-  expect(make.label).toBe("Make Thinking the default");
+  expect(make.label).toBe("Make Thinking the Default");
   expect(make.disabled).toBe(false);
   expect(transcriptViewRow(undefined, translate)).toBeUndefined();
 });
 
-test("a chat's own view that equals the default can still be cleared, so it follows later defaults", () => {
-  // Picking Normal (the default) by hand makes it the chat's own view.
+test("picking the default's own view keeps the chat on the default, so it follows later defaults", () => {
+  // Picking Normal (the default) by hand gives the chat no view of its own: before, it pinned the chat
+  // at Normal, and a later change of the setting never reached it.
   act(() => setTranscriptView("chat-a", "normal"));
-  const make = transcriptViewRow("chat-a", translate)!.children!.at(-1)!;
-  expect(make.label).toBe("Make Normal the default");
-  // Enabled: it is the only way to drop the chat's own view and follow the setting again.
-  expect(make.disabled).toBe(false);
-  act(() => make.onSelect());
-  expect(JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.transcriptView") ?? "{}")).toEqual({});
-  // The chat now follows a later default.
-  act(() => setChatDisplay({ [TRANSCRIPT_VIEW_KEY]: "verbose" }));
-  expect(transcriptViewOf("chat-a")).toBe("verbose");
+  expect(JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.detail") ?? "{}")).toEqual({});
   // Following the default with no view of its own, there is nothing to make or clear.
   expect(transcriptViewRow("chat-a", translate)!.children!.at(-1)!.disabled).toBe(true);
+  // The chat follows a later default.
+  act(() => setChatDisplay({ [TRANSCRIPT_VIEW_KEY]: "verbose" }));
+  expect(transcriptViewOf("chat-a")).toBe("verbose");
 });
 
 test("a streamed update renders a row once, as before; only a switch adds a render", () => {
@@ -200,24 +197,42 @@ test("a subagent's transcript and a replay follow their chat's view", () => {
 test("two panes' choices both survive: each write reads storage fresh, and a storage event refreshes", () => {
   act(() => setTranscriptView("chat-a", "thinking"));
   // Another pane (its own copy of the map) sets chat-b's view and writes storage.
-  const other = JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.transcriptView")!);
-  dom!.window.localStorage.setItem("cmux.acpmux.transcriptView", JSON.stringify({ ...other, "chat-b": "verbose" }));
+  const other = JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.detail")!);
+  dom!.window.localStorage.setItem("cmux.acpmux.detail", JSON.stringify({ ...other, "chat-b": "verbose" }));
   // This pane, before hearing of it, sets chat-c: chat-b's choice must stay.
   act(() => setTranscriptView("chat-c", "verbose"));
-  expect(JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.transcriptView")!)).toEqual({
+  expect(JSON.parse(dom!.window.localStorage.getItem("cmux.acpmux.detail")!)).toEqual({
     "chat-a": "thinking",
     "chat-b": "verbose",
     "chat-c": "verbose",
   });
   // A storage event from the other pane updates what this pane shows.
   dom!.window.localStorage.setItem(
-    "cmux.acpmux.transcriptView",
+    "cmux.acpmux.detail",
     JSON.stringify({ "chat-a": "thinking", "chat-b": "normal", "chat-c": "verbose" }),
   );
   // The store listens on the page's global (transcriptView.ts), where a storage event arrives.
   act(() => {
-    const event = Object.assign(new Event("storage"), { key: "cmux.acpmux.transcriptView" });
+    const event = Object.assign(new Event("storage"), { key: "cmux.acpmux.detail" });
     globalThis.dispatchEvent(event);
   });
   expect(transcriptViewOf("chat-b")).toBe("normal");
+});
+
+// Settings > Chat Detail on an open chat whose own menu had set it (user, 2026-12-08: "I feel like this
+// doesn't work?"): the drawn rows follow each level of the setting at once, with no reload.
+test("an open chat set from its own menu redraws at each level the setting changes to", () => {
+  act(() => setTranscriptView("chat-a", "thinking"));
+  render("chat-a");
+  expect(thought()).toBe("open");
+  const drawn = () => [command().getAttribute("aria-expanded"), thought()];
+  act(() => setChatDisplay({ [DETAIL_KEY]: "verbose" }));
+  expect(drawn()).toEqual(["true", "open"]);
+  act(() => setChatDisplay({ [DETAIL_KEY]: "normal" }));
+  expect(drawn()).toEqual(["false", "folded"]);
+  act(() => setChatDisplay({ [DETAIL_KEY]: "thinking" }));
+  expect(drawn()).toEqual(["false", "open"]);
+  // Back to Normal: the chat's old Thinking pick, superseded by the setting, does not come back.
+  act(() => setChatDisplay({ [DETAIL_KEY]: "normal" }));
+  expect(drawn()).toEqual(["false", "folded"]);
 });

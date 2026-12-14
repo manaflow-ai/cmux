@@ -1,22 +1,66 @@
 // A Chief's backend as people say it, never by its raw id: a model by the name its harness's catalog
-// gives it (`cmux.chief.backend.list`), else a name read off the id as the composer reads one
-// ("claude-opus-5-5" is "Opus 5.5"), else the id itself; an effort by the composer's level names
-// ("xhigh" is "Extra High").
+// gives it (`cmux.chief.backend.list` + bundled model catalog), else a name read off the id as the
+// composer reads one ("claude-opus-5-5" is "Opus 5.5"), else the id itself; an effort by the
+// composer's level names ("xhigh" is "Extra High").
+import { agentName } from "../../agent-session/acpmux/agents";
 import { modelIdName } from "../../agent-session/acpmux/defaultChoice";
+import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/modelCatalogData";
 import type { HomeChiefBackend } from "./types";
 
 type Text = { t: (key: string) => string; format: (key: string, ...args: string[]) => string };
 
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const CATALOG_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const EXTRA_EFFORTS: Record<string, string> = {
+  none: "None",
+  minimal: "Minimal",
+  ultra: "Ultra",
+};
+const KNOWN_BACKEND_NAMES: Record<string, string> = {
+  unii: "UniiChat",
+  antigravity: "Antigravity",
+  openrouter: "OpenRouter",
+  "github-copilot": "GitHub Copilot",
+};
 
-/** The model's name: the catalog's (when it is more than the id), else one read off the id. */
+/** Properly capitalized display name for a Chief backend harness id. */
+export function chiefBackendDisplayName(id: string, givenName?: string): string {
+  const trimmed = givenName?.trim();
+  const normalized = id.trim().toLowerCase();
+  if (trimmed && trimmed.toLowerCase() !== normalized) return trimmed;
+  const catalog = BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === normalized);
+  if (catalog?.name) return catalog.name;
+  if (Object.hasOwn(KNOWN_BACKEND_NAMES, normalized)) return KNOWN_BACKEND_NAMES[normalized]!;
+  return agentName(id, trimmed);
+}
+
+const MODEL_PROVIDER_PREFIX =
+  /^(?:claude(?:\s+code)?|anthropic|codex|openai|gemini(?:\s+cli)?|google|opencode|grok(?:\s+build)?)\s+/i;
+
+/** Strips redundant provider/harness prefixes from a model display name ("Claude Opus 5.5" -> "Opus 5.5"). */
+export function chiefShortModelName(name: string, harnessName?: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return trimmed;
+  if (harnessName) {
+    const escaped = harnessName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (escaped) {
+      const stripped = trimmed.replace(new RegExp(`^${escaped}\\s+`, "i"), "").trim();
+      if (stripped && stripped !== trimmed) return stripped;
+    }
+  }
+  const stripped = trimmed.replace(MODEL_PROVIDER_PREFIX, "").trim();
+  return stripped || trimmed;
+}
+
+/** The model's name: the catalog's short name (when it is more than the id), else one read off the id. */
 export function chiefModelName(id: string, models: HomeChiefBackend["models"] | undefined, text: Text): string {
   const listed = models?.find((model) => model.id === id)?.name;
-  if (listed && listed !== id) return listed;
+  if (listed && listed !== id) return chiefShortModelName(listed);
   return modelIdName(id, (_key, values) => text.format("chief.model.wideContext", String(values?.name ?? id)));
 }
 
-/** The effort's name: the level's own for a level the composer names, else the harness's word. */
+/** The effort's name: the level's own for a level the composer names, else title-cased. */
 export function chiefEffortName(effort: string, text: Pick<Text, "t">): string {
-  return EFFORTS.has(effort) ? text.t(`chief.effort.${effort}`) : effort;
+  if (CATALOG_EFFORTS.has(effort)) return text.t(`chief.effort.${effort}`);
+  if (Object.hasOwn(EXTRA_EFFORTS, effort)) return EXTRA_EFFORTS[effort]!;
+  return effort ? effort[0]!.toUpperCase() + effort.slice(1) : effort;
 }

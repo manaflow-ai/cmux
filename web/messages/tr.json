@@ -527,6 +527,8 @@
         }
       },
       "banners": {
+        "payment_updated": "Ödeme yönteminiz güncellendi ve bekleyen ödeme tamamlandı.",
+        "payment_failed": "Yeni ödeme yönteminiz kaydedildi ancak bekleyen ödeme reddedildi. Başka bir kart deneyin.",
         "team_admin_required": "Bu ekibin faturalandırmasını yalnızca ekip yöneticileri yönetebilir.",
         "team_not_found": "Bu ekip kullanılamıyor. Ekipten ayrılmış olabilirsiniz veya ekip silinmiş olabilir.",
         "authorization_unavailable": "Ekip izinleri kontrol edilemedi. Biraz sonra tekrar deneyin.",
@@ -3364,7 +3366,8 @@
       "darkArt": "Karanlık Sanat",
       "museumIcons": "Müze İkonları",
       "calm": "Sakin",
-      "dore": "Doré"
+      "dore": "Doré",
+      "eastAsian": "Doğu Asya Resmi"
     }
   },
   "testimonials": {
@@ -3475,6 +3478,7 @@
     "brandPage": "Marka varlıkları"
   },
   "afterSignIn": {
+    "confirmBody": "Yalnızca oturum açmayı bu uygulamadan az önce başlattıysanız devam edin.",
     "title": "cmux oturumu açıldı",
     "body": "cmux otomatik olarak açılmadıysa aşağıdaki düğmeyi kullanın.",
     "button": "cmux’a dön",
@@ -5495,7 +5499,9 @@
     "errorInvalidTotp": "Bu iki adımlı doğrulama kodu geçersiz.",
     "errorSignUpNotAllowed": "Şu anda yeni hesap oluşturulamıyor.",
     "errorPasskey": "Geçiş anahtarıyla giriş tamamlanmadı. Tekrar dene veya başka bir yöntem kullan.",
-    "errorGeneric": "Bir sorun oluştu. Tekrar dene."
+    "errorGeneric": "Bir sorun oluştu. Tekrar dene.",
+    "errorRedirectNotAllowed": "Bu derlemenin giriş adresine {backend} üzerinde izin verilmiyor.",
+    "backendDevelopment": "geliştirme arka ucu"
   },
   "MobileRelease106": {
     "title": "1.0.6 sürümündeki yenilikler",
@@ -5531,5 +5537,15 @@
     "unavailableTitle": "Oturum açmanız doğrulanamadı",
     "unavailableBody": "Oturum açma sağlayıcımız yoğun. Birkaç saniye bekleyin, ardından daveti yeniden açın. Yeniden oturum açmanız gerekmez.",
     "retry": "Tekrar dene"
+  },
+  "connected": {
+    "title": "{app} hesabına giriş yaptın",
+    "titleGeneric": "Giriş yaptın",
+    "errorTitle": "{app} hesabına giriş yapılamadı",
+    "errorTitleGeneric": "Giriş tamamlanmadı",
+    "body": "Devam etmek için cmux'a dön.",
+    "errorBody": "cmux'a dön ve tekrar dene.",
+    "button": "cmux'a dön",
+    "closeHint": "Bu sekmeyi kapatabilirsin."
   }
 }

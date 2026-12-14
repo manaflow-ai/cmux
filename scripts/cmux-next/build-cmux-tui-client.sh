@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds this checkout's cmux-tui client set on a build host whose tree is not
 # published: cmux-tui and the companions the bundle scripts install beside it
-# (cmux-tui-host, cmux-cloud, cmux-holder,
-# cmux-agent-screen-detection).
+# (cmux-tui-host, the Cloud app server as cmux-cloud-plugin, cmux-holder,
+# cmux-agent-screen-detection, cmux-launch-preread).
 # reload.sh uses it for an
 # nx-remote build (NX_JOB_ID) or a cmux-ci fleet step (CMUX_CI_PHASE_FILE: the
 # scripts/measure/ benches) when pin-cmux-tui.sh probe does not report the
@@ -14,8 +14,8 @@
 #
 #   build-cmux-tui-client.sh [--print-path] [--check-build-allowed]
 #
-# Output: cmux-tui/target/client-local/<tree key>/ (reused while the tree key
-# and the build commit's tree key match). Cargo builds in the persistent
+# Output: cmux-tui/target/client-local/<tree key>/<profile key>/ (reused when
+# the source tree and explicit compiler-profile environment match). Cargo builds in the persistent
 # cmux-tui/target/client-app (CMUX_TUI_CLIENT_TARGET_DIR), so the next commit
 # compiles incrementally. A developer Mac never runs Cargo (same rule as
 # build-acpmux.sh).
@@ -25,7 +25,9 @@ pin="$repo_root/scripts/cmux-next/pin-cmux-tui.sh"
 
 # CMUX_CI_PHASE_FILE: a cmux-ci fleet job or step (the worker sets it for both), such as a
 # scripts/measure/ bench that runs reload.sh.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}${CMUX_CI_PHASE_FILE:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}${CMUX_CI_PHASE_FILE:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 
 print_path=0
 while [[ $# -gt 0 ]]; do
@@ -41,10 +43,31 @@ say() { if [[ "$print_path" -eq 1 ]]; then echo "$@" >&2; else echo "$@"; fi; }
 
 key="$("$pin" key)"
 [[ "$key" =~ ^[0-9a-f]{40,64}$ ]] || { echo "error: no cmux-tui tree key for this checkout" >&2; exit 1; }
-out="$repo_root/cmux-tui/target/client-local/$key"
+# The published tree key identifies source, not environment profile overrides.
+# Keep local output variants separate so switching LTO/CGUs/incremental settings
+# cannot return a previously built executable before Cargo sees the new settings.
+profile_key="$(python3 - <<'PY'
+import hashlib, json, os
+
+extra = {
+    "CARGO_INCREMENTAL", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS",
+    "RUSTUP_TOOLCHAIN", "RUSTC", "CARGO_BUILD_RUSTC", "CARGO_BUILD_TARGET",
+    "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+}
+inputs = {k: v for k, v in os.environ.items()
+          if k.startswith("CARGO_PROFILE_RELEASE_") or k in extra}
+print(hashlib.sha256(json.dumps({"schema": 2, "overrides": inputs}, sort_keys=True).encode()).hexdigest())
+PY
+)"
+out="$repo_root/cmux-tui/target/client-local/$key/$profile_key"
 # Uncommitted edits (an nx-remote warm tree syncs them) are not in the key:
-# such a tree always rebuilds, incrementally.
-dirty="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- cmux-tui first-party-apps/cloud/server ghostty-next 2>/dev/null | grep -v ' cmux-tui/target/' || true)"
+# such a tree always rebuilds, incrementally, and never replaces the clean set.
+dirty="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- cmux-tui first-party-apps/cloud/server workers/cmux-vm/cli ghostty ghostty-next)"
+dirty="$(printf '%s\n' "$dirty" | grep -v ' cmux-tui/target/' || true)"
+if [[ -n "$dirty" ]]; then
+  out="$repo_root/cmux-tui/target/client-local/$key/dirty-$profile_key"
+fi
 if [[ -z "$dirty" ]] && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1; then
   say "cmux-tui client set for tree $key already built: $out"
   [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
@@ -70,20 +93,62 @@ mkdir -p "$target_dir" "$repo_root/cmux-tui/target"
 stage="$(mktemp -d "$repo_root/cmux-tui/target/.client-local.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
+# One target folder serves every checkout on a fleet host (warm slots and step
+# checkouts at different paths), and Cargo calls a workspace crate fresh when
+# its sources are older than the last build of the same (path-independent)
+# fingerprint. A tree checked out before another tree's build would get that
+# tree's artifacts, build scripts included: step 76c434d3 (cmux25, ref 744a93ed)
+# ran a cmux-wallpaper build script compiled for a deleted step checkout and
+# failed with "wallpapers/scene-engine/engine.wgsl: missing". So when the
+# target last built another checkout, this tree's Rust sources are touched:
+# Cargo rebuilds its own crates (what a new checkout path costs anyway) and
+# keeps the registry crates. A lock keeps two checkouts from interleaving.
+# The roots are the Rust sources this script builds: cmux-tui, the cmux-cloud
+# workspace, and the path dependencies they reach outside it.
+rust_roots=(cmux-tui first-party-apps/cloud/server workers/cmux-vm/cli)
+exec 9>>"$target_dir/.cmux-build-lock"
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' \
+  || { echo "error: could not lock $target_dir" >&2; exit 1; }
+root_mark="$target_dir/.cmux-last-root"
+if [[ "$(cat "$root_mark" 2>/dev/null || true)" != "$repo_root" ]]; then
+  # No mark but a used target: a build before this rule, from any checkout.
+  if [[ -f "$root_mark" || -d "$target_dir/release" ]]; then
+    say "==> $target_dir last built $(cat "$root_mark" 2>/dev/null || echo 'an unmarked checkout'): rebuilding this checkout's crates"
+    (cd "$repo_root" && git ls-files -z -- "${rust_roots[@]}" | xargs -0 -r touch -c --)
+  fi
+  printf '%s\n' "$repo_root" > "$root_mark"
+fi
+
+# shellcheck source=scripts/lib/cargo-heal.sh
+source "$repo_root/scripts/lib/cargo-heal.sh"
 say "==> building cmux-tui for tree $key ($commit)"
-(cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
-  CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked >&2)
+# CARGO_PROFILE_RELEASE_CODEGEN_UNITS (the pool's fast dev builds) does not reach the crates
+# cmux-tui/Cargo.toml holds at one unit by package, plus cmux-tui-lib (the large library): cargo reads no
+# environment variable for a [profile.release.package.NAME] entry. `--config` arguments do
+# (cmuxterm-hq docs/handbook/release-build-is-one-thread.md).
+giant_units_config=()
+if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
+  for giant in acpmux cmux-tui-core cmux-tui-lib cmux-tui; do
+    giant_units_config+=(--config "profile.release.package.$giant.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
+  done
+fi
+# A kept target that lost a build script's output fails every later build the
+# same way; its release tree is wiped and built once more (scripts/lib/cargo-heal.sh).
+(cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+  env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
+  CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
+  ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
 install -m 755 "$target_dir/release/cmux-tui" "$stage/cmux-tui"
 # The slim terminal host of the same build (one cargo invocation, one identity).
 install -m 755 "$target_dir/release/cmux-tui-host" "$stage/cmux-tui-host"
 
 # The companions this source bundles beside cmux-tui: the ones its bundle
 # scripts name (the fleet recipe decides the same way).
-# The terminal holder builds on its own (std and libc only): with cmux-tui its
-# libc features would unify with the daemon's.
+# The terminal holder and the login-time pre-read build on their own (std and
+# libc only): with cmux-tui their libc features would unify with the daemon's.
 # The app host and the browser host are not built here: cmux-tui runs both by
 # argv[0], and the bundle scripts link them to it (link-folded-hosts.sh).
-for name in cmux-cloud cmux-holder cmux-agent-screen-detection; do
+for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-preread; do
   named=0
   for script in scripts/cmux-next/bundle-cmux-tui.sh scripts/install-cmux-tui-client.sh; do
     if [[ -f "$repo_root/$script" ]] && grep -q -- "$name" "$repo_root/$script"; then named=1; fi
@@ -95,15 +160,23 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection; do
     cmux-agent-screen-detection) dir="cmux-tui/bindings/examples/rust-agent-screen-detection" ;;
     *) dir="cmux-tui/crates/$name" ;;
   esac
+  # The pre-read reader lands in its own cmux-tui change: a tree without it bundles none.
+  [[ "$name" == cmux-launch-preread && ! -f "$repo_root/$dir/Cargo.toml" ]] && continue
   [[ -f "$repo_root/$dir/Cargo.toml" ]] || { echo "error: this source bundles $name but has no $dir/Cargo.toml" >&2; exit 1; }
   say "==> building $name beside cmux-tui"
   if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
-    (cd "$repo_root/$dir" && CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
+    (cd "$repo_root/$dir" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+      env CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
   else
-    (cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
+    (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
+      env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
       cargo build -p "$name" --bin "$name" --release --locked >&2)
   fi
-  install -m 755 "$target_dir/release/$name" "$stage/$name"
+  # The Cloud server's Cargo binary is cmux-cloud; the bundle names it cmux-cloud-plugin
+  # (cmux-cloud is the cmux Cloud CLI people type, CMUX-938).
+  staged="$name"
+  [[ "$name" == cmux-cloud ]] && staged=cmux-cloud-plugin
+  install -m 755 "$target_dir/release/$name" "$stage/$staged"
 done
 
 rm -rf "$out"

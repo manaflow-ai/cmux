@@ -92,7 +92,7 @@ fetched="$( { ls "$src/zig-pkg" 2>/dev/null; ls "$ZIG_GLOBAL_CACHE_DIR/p" 2>/dev
 printf '  %s\n' $fetched
 bad=0
 for dir in $(forbidden_dirs "$src"); do
-  if grep -qxF "$dir" <<<"$fetched"; then
+  if grep -qxF "$dir" < <(printf '%s\n' "$fetched"); then
     echo "error: the $mode build fetched iterm2_themes ($dir), which it does not use" >&2
     bad=1
   fi

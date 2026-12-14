@@ -1,4 +1,5 @@
 import AppKit
+@testable import CmuxNextAccounts
 @testable import CmuxNextApp
 import CmuxNextSidebar
 import Testing
@@ -39,8 +40,24 @@ import Testing
         images.load(url)
         for _ in 0..<50 where images.data[url] == nil { await Task.yield() }
         let bytes = try #require(images.data[url], "the inline picture loads")
+        let dataURL = try #require(images.dataURL(for: url), "the web data URL is populated alongside the raw bytes")
+        #expect(dataURL.hasPrefix("data:image/png;base64,"))
         let account = try #require(SidebarAccount(name: nil, email: "leo@cmux.com", imageData: bytes))
         #expect(account.avatar.imageData == png, "the footer avatar draws the picture, not the initial")
         #expect(account.avatar.initial == "L", "the initial stays the fallback")
+    }
+
+    @Test func webDataURLDownscalesLargeAvatarsToCompactPNG() throws {
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let largePNG = try #require(rep.representation(using: .png, properties: [:]))
+        let encoded = try #require(AccountAvatarImages.webDataURL(from: largePNG))
+        #expect(encoded.hasPrefix("data:image/png;base64,"))
+        let payload = try #require(AccountAvatarImages.inlineURL(encoded))
+        let thumbBytes = try #require(AccountAvatarImages.decodeInline(payload))
+        let thumbRep = try #require(NSBitmapImageRep(data: thumbBytes))
+        #expect(thumbRep.pixelsWide <= 128)
+        #expect(thumbRep.pixelsHigh <= 128)
     }
 }

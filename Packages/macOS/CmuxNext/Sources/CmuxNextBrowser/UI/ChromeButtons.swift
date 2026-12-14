@@ -5,7 +5,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// Borderless icon button with gray hover and press fills (no accent color).
-final class ChromeIconButton: ClickableButton {
+final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private let density = DensityBinding()
     /// The pack icon the button draws (`BrowserToolbarReport.icons`).
     private(set) var iconName = IconName.placeholder
@@ -24,9 +24,24 @@ final class ChromeIconButton: ClickableButton {
     }
     /// A menu for right-click and long-press (Back / Forward entries).
     var menuProvider: (() -> NSMenu?)?
+    /// A middle click (button 2) released on the enabled button (Back and Forward open their entry in a new tab).
+    /// Without it a middle click goes on up the responder chain, as on any button.
+    var onMiddleClick: ((NSEvent) -> Void)?
     var onPointerEnter: (() -> Void)?  // the pointer came onto it (the Extensions button's bubble is made then)
+    var onDensityChange: (() -> Void)?  // the density changed (the profile button sizes its avatar again)
     private let holdTimer = DemandTimer(owner: "ChromeIconButton.hold")
     private var showedHoldMenu = false
+    /// A press opens the button's menu at once instead of on the release (the toolbar's media,
+    /// Downloads, profile, theme and More), as a pop-up button's `NSMenu` and Chrome's toolbar menus do,
+    /// so press, drag onto a row and release picks it (Leo: "so he click and hold on the context menu
+    /// start and then it goes over and then release should go"). A native menu tracks the held press
+    /// itself; a glass one follows it through ``pressTracker``.
+    var opensOnPress = false
+    /// The glass menu this button's held press opened (``GlassMenu/trackPress(_:)``): the button keeps
+    /// the mouse, so it hands the press's drags and its release on. Cleared at each press and release.
+    var pressTracker: ((NSEvent) -> Void)?
+    /// Whether a press that opened the menu (``opensOnPress``) is still held.
+    private(set) var holdsPress = false
 
     init(icon: IconName, label: String, action: Selector?, target: AnyObject?, toolbar: Bool = false, toolTip: Bool = true) {
         isToolbar = toolbar
@@ -44,14 +59,15 @@ final class ChromeIconButton: ClickableButton {
         setAccessibilityLabel(label)
         wantsLayer = true
         NSLayoutConstraint.activate([
-            density.bind(widthAnchor.constraint(equalToConstant: 0)) { toolbar ? OmnibarStyle.buttonSize : BrowserMetrics.controlHeight },
-            density.bind(heightAnchor.constraint(equalToConstant: 0)) { toolbar ? OmnibarStyle.buttonSize : BrowserMetrics.controlHeight },
+            density.bind(widthAnchor.constraint(equalToConstant: 0)) { [weak self] in self?.side(toolbar: toolbar) ?? 0 },
+            density.bind(heightAnchor.constraint(equalToConstant: 0)) { [weak self] in self?.side(toolbar: toolbar) ?? 0 },
         ])
         density.update { [weak self] in
             guard let self else { return }
             // The tab's ratio on its own side (Lucas 2026-11-15: one shape at every density).
-            layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: toolbar ? OmnibarStyle.buttonSize : BrowserMetrics.controlHeight)
+            layer?.cornerRadius = OmnibarStyle.toolbarButtonCornerRadius(for: self, isToolbar: toolbar, side: side(toolbar: toolbar))
             applyIcon()
+            onDensityChange?(); updateFill()
         }
         density.start()
         hover = PointerHover(self) { [weak self] in self?.updateFill(animated: true); if $0 { self?.onPointerEnter?() } }
@@ -60,6 +76,17 @@ final class ChromeIconButton: ClickableButton {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The button's side: a toolbar button's on the window's pixels (square on a 1x display too), else the overlay's.
+    private func side(toolbar: Bool) -> CGFloat {
+        toolbar ? OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: self)) : BrowserMetrics.controlHeight
+    }
+
+    /// A move to a screen with another scale snaps the side again.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        density.reapply()
+    }
 
     /// Unchanged icon and label keep the current image: a new NSImage
     /// makes AppKit lay out and redraw the button.
@@ -82,6 +109,21 @@ final class ChromeIconButton: ClickableButton {
         addSubview(view)
         return view
     }()
+
+    /// A view the button draws in place of its glyph, centered (the profile button's avatar): the glyph hides
+    /// while it is set, and the button keeps the press, the hover fill, the tooltip and the label.
+    var glyphReplacement: NSView? {
+        didSet {
+            guard glyphReplacement !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let view = glyphReplacement {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(view)
+                NSLayoutConstraint.activate([view.centerXAnchor.constraint(equalTo: centerXAnchor), view.centerYAnchor.constraint(equalTo: centerYAnchor)])
+            }
+            if isToolbar { glyphView.isHidden = glyphReplacement != nil }
+        }
+    }
 
     /// The glyph the button draws: the toolbar's in ``glyphView``, an overlay's as the cell's image.
     var drawnGlyph: NSImage? { isToolbar ? glyphView.glyph : image }
@@ -107,7 +149,6 @@ final class ChromeIconButton: ClickableButton {
     override var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
-            alphaValue = isEnabled ? 1 : 0.35
             hover?.refresh()
             updateFill()
         }
@@ -189,7 +230,7 @@ final class ChromeIconButton: ClickableButton {
     var isMenuOpen = false {
         didSet {
             guard isMenuOpen != oldValue else { return }
-            if !isMenuOpen { hover?.refresh() }
+            if !isMenuOpen { if pressTracker == nil { holdsPress = false }; hover?.refresh() }
             updateFill()
         }
     }
@@ -207,12 +248,21 @@ final class ChromeIconButton: ClickableButton {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        menuProvider?() ?? super.menu(for: event)
+        isEnabled ? NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event)) : nil
     }
 
     /// A right-click presses a button whose press opens a menu (the toolbar's
     /// profile, theme and More, cx-2lm4): right-click shows the same menu.
     var rightClickPresses = false
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard onMiddleClick != nil, event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard let onMiddleClick, event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onMiddleClick(event) }
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         guard rightClickPresses, isEnabled else { return super.rightMouseDown(with: event) }
@@ -223,11 +273,35 @@ final class ChromeIconButton: ClickableButton {
     /// clicking (long-press Back and Forward).
     override func mouseDown(with event: NSEvent) {
         showedHoldMenu = false
+        pressTracker = nil
+        holdsPress = false
+        // Control-click stays a right-click (`menu(for:)`); every other press opens the menu now.
+        if opensOnPress, isEnabled, !event.modifierFlags.contains(.control) {
+            holdsPress = true
+            _ = sendAction(action, to: target)
+            return
+        }
         if menuProvider != nil, isEnabled {
             holdTimer.schedule(after: .milliseconds(400)) { @MainActor [weak self] in self?.showHoldMenu() }
         }
         super.mouseDown(with: event)
         holdTimer.cancel()
+    }
+
+    /// The held press's drags go to the menu it opened (``pressTracker``).
+    override func mouseDragged(with event: NSEvent) {
+        guard holdsPress else { return super.mouseDragged(with: event) }
+        pressTracker?(event)
+    }
+
+    /// The held press's release goes to the menu it opened: on a row it runs it, on the button it is a
+    /// click and the menu stays open, anywhere else it closes the menu (``GlassMenu/trackPress(_:)``).
+    override func mouseUp(with event: NSEvent) {
+        guard holdsPress else { return super.mouseUp(with: event) }
+        holdsPress = false
+        let tracker = pressTracker
+        pressTracker = nil
+        tracker?(event)
     }
 
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
@@ -240,11 +314,11 @@ final class ChromeIconButton: ClickableButton {
         showedHoldMenu = true
         // From a run-loop callout, not the timer's main-actor job: a menu tracking inside a main-queue
         // job holds the main queue until it closes, and the click that closes it waits on everything
-        // queued meanwhile (Leo, 2026-10-29: "clicking out of a fucking context menu is sometimes slow").
+        // queued meanwhile (Leo, 2026-10-29: "clicking out of a context menu is sometimes slow").
         MainRunLoopBlock.perform { [weak self] in
             guard let self, window != nil else { return }
             isMenuOpen = true
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: 2), in: self)
+            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: PopupPlacement.defaultGap), in: self)
             isMenuOpen = false
         }
     }
@@ -260,7 +334,9 @@ final class ChromeIconButton: ClickableButton {
         updateFill()
     }
 
-    private func updateFill(animated: Bool = false) {
+    func updateFill(animated: Bool = false) {
+        let newTab = isToolbar && isInNewTabRow
+        alphaValue = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledIconAlpha(for: self, isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
         performWithTheme {
             let color: NSColor = if !isEnabled {
                 .clear
@@ -271,12 +347,11 @@ final class ChromeIconButton: ClickableButton {
             } else {
                 .clear
             }
-            // Hover eases in and clears at once; a press shows at once (ChromeHover.fade).
             if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
-            contentTintColor = isToolbar ? Palette.textPrimary : Palette.textSecondary
+            let active = isHovering || isHighlighted || isOn || isMenuOpen
+            contentTintColor = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarIconRestTint(for: self, isNewTab: newTab)) : Palette.textSecondary
             if isToolbar { glyphView.contentTintColor = contentTintColor }
         }
-        // The ring's colors follow the theme with the fill.
         if progress != nil { updateProgressRing() }
     }
 }
@@ -372,83 +447,5 @@ class ChromeTextButton: ClickableButton {
             if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
         }
         applyTitle()
-    }
-}
-
-/// Plain single-line field with no bezel, no focus ring, and a gray
-/// selection instead of the accent-colored one.
-class ChromeTextField: NSTextField {
-    private let density = DensityBinding()
-    private var placeholderText = ""
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        isBordered = false
-        isBezeled = false
-        drawsBackground = false
-        focusRingType = .none
-        usesSingleLineMode = true
-        lineBreakMode = .byTruncatingTail
-        cell?.isScrollable = true
-        cell?.wraps = false
-        density.update { [weak self] in
-            guard let self else { return }
-            font = densityFont
-            applyPlaceholder()
-        }
-        density.start()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    /// The font the field takes at every density change. A subclass with its own size (the omnibar's field) returns it,
-    /// so this binding and the subclass's never race to set two fonts (Lucas 2026-11-16: the omnibar's text came back
-    /// at the body size after some density switches).
-    var densityFont: NSFont { BrowserMetrics.bodyFont }
-
-    func setPlaceholder(_ text: String) {
-        placeholderText = text
-        applyPlaceholder()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        applyColors()
-    }
-
-    private func applyColors() {
-        performWithTheme { textColor = Palette.textPrimary }
-        applyPlaceholder()
-        applyEditorColors()
-    }
-
-    private func applyPlaceholder() {
-        guard !placeholderText.isEmpty else { return }
-        performWithTheme {
-            setPlaceholderKeepingEdit(NSAttributedString(string: placeholderText, attributes: [
-                .foregroundColor: Palette.textSecondary,
-                .font: font ?? BrowserMetrics.bodyFont,
-            ]))
-        }
-    }
-
-    private func applyEditorColors() {
-        guard let editor = currentEditor() as? NSTextView else { return }
-        performWithTheme {
-            editor.insertionPointColor = Palette.caret
-            editor.selectedTextAttributes = [.backgroundColor: Palette.textSelection]
-        }
-    }
-
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        if accepted { applyEditorColors() }
-        return accepted
     }
 }

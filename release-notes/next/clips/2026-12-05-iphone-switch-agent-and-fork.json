@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, a new chat's model picker offers your Mac's other agents: pick Codex's model and the chat starts on Codex.",
+  "launch_args": ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "harness-switch"],
+  "env": {"CMUX_MOBILE_MOCK_AUTH": "1"},
+  "steps": [
+    {"title": "An empty Claude Code chat with its picker", "wait": 3},
+    {"title": "Codex's model picked: the chat asks Codex", "wait": 3, "clip": true}
+  ],
+  "crop": [0, 0.6, 1, 0.4]
+}

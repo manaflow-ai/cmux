@@ -8,15 +8,19 @@ extension SidebarLayout {
     /// The list's extent as `ListViewport` sees it in a viewport `height` tall, with no row: `clamp`, `reveal` and
     /// `isFullyVisible` read the viewport and the content only. The rules that read rows take them from the layout
     /// itself (`viewportChange`), the rows in view, never a copy of every row.
-    func viewportFrame(height: CGFloat) -> ListViewport<SidebarRowKey> {
-        ListViewport(items: [], viewport: height, content: max(totalHeight, height))
+    /// `scrollsPast`: how far the clip scrolls past the last row (the scroll view's bottom content inset, the Needs You
+    /// tray's room), so the list's end can come up out from under what covers the clip's bottom.
+    func viewportFrame(height: CGFloat, scrollsPast: CGFloat = 0) -> ListViewport<SidebarRowKey> {
+        ListViewport(items: [], viewport: height, content: max(totalHeight + scrollsPast, height))
     }
 
     /// The scroll rules for the list's change from this layout to `next` in a viewport `height` tall
     /// (`ListViewportChange`): the anchor, the settle and a row's own move, read from the rows in view.
-    func viewportChange(to next: SidebarLayout, height: CGFloat) -> ListViewportChange<SidebarLayoutViewportRows, SidebarLayoutViewportRows> {
-        ListViewportChange(from: SidebarLayoutViewportRows(layout: self), content: max(totalHeight, height), viewport: height,
-                           to: SidebarLayoutViewportRows(layout: next), content: max(next.totalHeight, height), viewport: height)
+    /// `scrollsPast` as `viewportFrame(height:scrollsPast:)`.
+    func viewportChange(to next: SidebarLayout, height: CGFloat,
+                        scrollsPast: CGFloat = 0) -> ListViewportChange<SidebarLayoutViewportRows, SidebarLayoutViewportRows> {
+        ListViewportChange(from: SidebarLayoutViewportRows(layout: self), content: max(totalHeight + scrollsPast, height), viewport: height,
+                           to: SidebarLayoutViewportRows(layout: next), content: max(next.totalHeight + scrollsPast, height), viewport: height)
     }
 
     /// The extent a reveal of the selection shows (u2605: "Command-1 doesn't scroll all the way up"):
@@ -124,6 +128,19 @@ private extension SidebarRowKey {
     var isBlock: Bool { if case .block = self { true } else { false } }
 }
 
+extension SidebarLayout {
+    /// Whether a scroll from `offset` to `target` slides there (`Motion.move`) or jumps, with `height` of rows in
+    /// sight. A move shorter than that keeps rows in sight all the way, and they carry the eye. One as long, or
+    /// longer, shows only rows that were not in sight and will not be: at `move`'s speed they pass as a blur, and
+    /// every frame of it realized the rows of the place it passed (a switch to a workspace 765 rows away set up 344
+    /// rows for about 40 in view, the more the farther it went and the faster the display). It jumps, in the turn
+    /// that asked: a scroll sets up the rows of one place at most, at any distance and list length, and the frame
+    /// that shows a new selection shows its row (`SidebarListView.scrollClip`).
+    static func slides(from offset: CGFloat, to target: CGFloat, height: CGFloat) -> Bool {
+        abs(target - offset) < height
+    }
+}
+
 extension NSScrollView {
     /// Moves the content to `y`, animated with `Motion.move` (instant under
     /// Reduce Motion or when not `animated`); `moved` runs after each change.
@@ -140,5 +157,16 @@ extension NSScrollView {
             reflectScrolledClipView(clip)
         }
         moved()
+    }
+
+    /// Puts the content at `y` in this turn, whatever slide of it is under way (`scrollContent`): a zero-length
+    /// animation takes the slide's place first, as it ends a fade AppKit still runs (`RowMotion.fade`), so no later
+    /// frame of the slide carries the content on to the slide's own end.
+    func jumpContent(toY y: CGFloat) {
+        let clip = contentView
+        let origin = NSPoint(x: clip.bounds.minX, y: y)
+        Motion.withoutAnimation { clip.animator().setBoundsOrigin(origin) }
+        clip.setBoundsOrigin(origin)
+        reflectScrolledClipView(clip)
     }
 }

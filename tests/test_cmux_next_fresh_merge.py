@@ -8,7 +8,7 @@ a local bare origin and a fake gh that serves pull request state and the
 canary result, and records merges: the test never reaches GitHub.
 
 The fake gh can lag like GitHub does after a push: for state["lag"] reads it
-keeps showing the head it showed last (state["shown"]). A fake glaeda-gh and a
+keeps showing the head it showed last (state["shown"]). A fake cmux-gh and a
 git wrapper that fails a fetch the way a racing worktree does cover
 --wait-checks and the fetch retry.
 """
@@ -27,6 +27,9 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from real_git import real_git, run_bounded  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/cmux-next/fresh-merge.py"
 
@@ -59,9 +62,9 @@ else:
     sys.exit("unexpected gh call: %%r" %% args)
 """
 
-FAKE_GLAEDA = """#!/usr/bin/env python3
+FAKE_CMUX_GH = """#!/usr/bin/env python3
 import json, sys
-open(%(log)r, "a").write(json.dumps(["glaeda-gh", *sys.argv[1:]]) + "\\n")
+open(%(log)r, "a").write(json.dumps(["cmux-gh", *sys.argv[1:]]) + "\\n")
 """
 
 # Fails the first fetch the way a fetch racing another worktree's does.
@@ -76,7 +79,7 @@ exec %(git)s "$@"
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+    return run_bounded(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True, timeout=60).stdout.strip()
 
 
 class FreshMergeTests(unittest.TestCase):
@@ -87,8 +90,8 @@ class FreshMergeTests(unittest.TestCase):
         self.state, self.log = root / "state.json", root / "gh.log"
         bin_dir.mkdir()
         git_fixture_env.init_repo(self.origin, "--bare", "-b", "feat-cmux-next")
-        subprocess.run(["git", "clone", "-q", str(self.origin), str(self.work)], check=True,
-                       capture_output=True)
+        run_bounded(["git", "clone", "-q", str(self.origin), str(self.work)], check=True, capture_output=True,
+                    timeout=60)
         git(self.work, "config", "user.email", "t@example.com")
         git(self.work, "config", "user.name", "t")
         git(self.work, "config", "core.hooksPath", "/dev/null")
@@ -100,9 +103,9 @@ class FreshMergeTests(unittest.TestCase):
         gh.write_text(FAKE_GH % {"state": str(self.state), "log": str(self.log), "origin": str(self.origin)})
         gh.chmod(0o755)
         self.env = git_fixture_env.fixture_env({key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
-        glaeda = bin_dir / "glaeda-gh"
-        glaeda.write_text(FAKE_GLAEDA % {"log": str(self.log)})
-        glaeda.chmod(0o755)
+        client = bin_dir / "cmux-gh"
+        client.write_text(FAKE_CMUX_GH % {"log": str(self.log)})
+        client.chmod(0o755)
         self.bin_dir = bin_dir
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FRESH_MERGE_POLL_SECONDS="0",
                         FRESH_MERGE_GRACE_SECONDS="0", FRESH_MERGE_HEAD_POLL_SECONDS="0",
@@ -135,8 +138,8 @@ class FreshMergeTests(unittest.TestCase):
         git(self.work, "push", "-q", "origin", "feat-cmux-next")
 
     def run_script(self, *args):
-        return subprocess.run([sys.executable, str(SCRIPT), "7", *args], cwd=self.work, env=self.env,
-                              capture_output=True, text=True, timeout=120)
+        return run_bounded([sys.executable, str(SCRIPT), "7", *args], cwd=self.work, env=self.env,
+                           capture_output=True, text=True, timeout=120)
 
     def calls(self):
         if not self.log.exists():
@@ -146,8 +149,8 @@ class FreshMergeTests(unittest.TestCase):
     def merges(self):
         return [call for call in self.calls() if call[:2] == ["pr", "merge"]]
 
-    def glaeda_waits(self):
-        return [call for call in self.calls() if call[:1] == ["glaeda-gh"]]
+    def client_waits(self):
+        return [call for call in self.calls() if call[:1] == ["cmux-gh"]]
 
     def update_state(self, **changes):
         state = json.loads(self.state.read_text())
@@ -261,7 +264,7 @@ class FreshMergeTests(unittest.TestCase):
         head = self.open_pull_request("App/B.swift")
         racy = self.bin_dir / "git"
         racy.write_text(RACY_GIT % {"marker": str(Path(self.temporary.name) / "raced"),
-                                    "git": shutil.which("git")})
+                                    "git": real_git()})  # never a wrapper that execs this fake again
         racy.chmod(0o755)
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -282,7 +285,7 @@ class FreshMergeTests(unittest.TestCase):
         self.assertEqual(self.merges(), [])
         self.assertIn("react-apps-check", result.stderr)
         self.assertNotIn("Tour the app", result.stderr)
-        self.assertEqual(len(self.glaeda_waits()), 1)
+        self.assertEqual(len(self.client_waits()), 1)
 
     def test_wait_checks_merges_when_only_waived_checks_are_red(self):
         head = self.open_pull_request("docs/c.md")
@@ -297,7 +300,7 @@ class FreshMergeTests(unittest.TestCase):
         result = self.run_script("--wait-checks")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(head, self.merges()[0])
-        wait = self.glaeda_waits()[0]
+        wait = self.client_waits()[0]
         self.assertEqual(wait[1:6], ["wait", "pr", "manaflow-ai/cmux#7", "--until", "done"])
         self.assertEqual(wait[wait.index("--sha") + 1], head)
 
@@ -333,11 +336,11 @@ class FreshMergeTests(unittest.TestCase):
     def test_wait_checks_refuses_a_head_with_no_checks(self):
         self.assert_wait_checks_refuses([])
 
-    def test_without_wait_checks_it_never_calls_glaeda(self):
+    def test_without_wait_checks_it_never_calls_wait_client(self):
         self.open_pull_request("docs/c.md")
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.glaeda_waits(), [])
+        self.assertEqual(self.client_waits(), [])
 
 
 if __name__ == "__main__":

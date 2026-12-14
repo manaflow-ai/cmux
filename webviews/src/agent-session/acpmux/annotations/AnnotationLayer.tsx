@@ -1,0 +1,111 @@
+// The transcript's annotation layer (annotationModel.ts): the shared overlay (annotations/
+// AnnotationOverlay.tsx) on the agent's replies, with the chat's draft as its store. Mounted once per
+// pane (App.tsx). Annotations from a viewer (a file) are in the same draft: the transcript draws no
+// marker for them, since their words are not in it.
+import { useT } from "../i18n";
+import { readAttachments } from "../attachments";
+import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
+import { COMPOSER_LABELS } from "../composerModel";
+import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
+import {
+  AnnotationOverlay,
+  type AnnotationLabels,
+  type AnnotationOverlayStore,
+  type AnnotationSurface,
+} from "../../../annotations/AnnotationOverlay";
+import {
+  addAnnotation,
+  addAnnotationAttachments,
+  removeAnnotationAttachment,
+  annotationComposer,
+  focusAnnotationEditor,
+  openAnnotationEditor,
+  removeAnnotation,
+  setAnnotationComment,
+  numberedAnnotations,
+  useAnnotationNumberVersion,
+  useAnnotationDraft,
+  type ResponseAnnotation,
+} from "./annotationModel";
+import { selectionCandidate, sourceRange, type SelectionCandidate } from "./textAnchor";
+import { useViewerAnnotationBridge } from "./viewerAnnotationBridge";
+
+/** The agent's replies, as the overlay reads them. */
+const transcriptSurface: AnnotationSurface<ResponseAnnotation, SelectionCandidate> = {
+  candidate: selectionCandidate,
+  range: (doc, annotation) => (annotation.where ? undefined : sourceRange(doc, annotation.source)),
+  clip: (doc, node) => transcriptClip(doc, node),
+  bounds: (doc, node) => {
+    const box = transcriptRoot(doc, node)?.getBoundingClientRect();
+    return { left: box?.left ?? 0, right: box?.right ?? doc.defaultView?.innerWidth ?? 0 };
+  },
+  watched: (doc) => {
+    const root = transcriptRoot(doc, doc.querySelector(".acpmux-row")) ?? doc.querySelector(".acpmux-scroll");
+    return { root, rows: "[data-row-id]", mounts: root?.querySelector(".acpmux-thread") ?? root };
+  },
+  keeps: (target) => Boolean(target.closest(".acpmux-composer-box, .acpmux-dock, .acpmux-row.acpmux-assistant")),
+  scroller: (doc, node) => transcriptRoot(doc, node),
+};
+
+export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: string; doc?: Document }) {
+  const t = useT();
+  const draft = useAnnotationDraft(sessionId);
+  useAnnotationNumberVersion();
+  const numberedDraft = { ...draft, annotations: numberedAnnotations(draft.annotations, sessionId) };
+  useViewerAnnotationBridge(sessionId, draft);
+  const labels: AnnotationLabels = {
+    addToChat: t("annotation.addToChat"),
+    marker: (number) => t("annotation.markerLabel", { number }),
+    note: t("annotation.noteLabel"),
+    placeholder: t("annotation.placeholder"),
+    send: t("annotation.send"),
+    comment: t("annotation.comment"),
+    add: t("annotation.add"),
+    delete: t("annotation.delete"),
+    cancel: t("annotation.cancel"),
+    save: t("annotation.save"),
+    attach: t(COMPOSER_LABELS.attachFiles),
+    removeAttachment: (name) => t(ATTACHMENT_LABELS.removeAttachment, { name }),
+  };
+  const session = sessionId ?? "";
+  const store: AnnotationOverlayStore<ResponseAnnotation, SelectionCandidate> = {
+    draft: numberedDraft,
+    add: (candidate) => void addAnnotation(session, candidate.text, candidate.source),
+    setComment: (id, comment) => setAnnotationComment(session, id, comment),
+    remove: (id) => removeAnnotation(session, id),
+    open: (editing) => openAnnotationEditor(session, editing),
+    focus: () => focusAnnotationEditor(session),
+    send: (annotation, comment) => {
+      const { annotation: _, ...rest } = annotation;
+      const one = comment ? { ...rest, annotation: comment } : rest;
+      // Dropped from the draft once the chat takes it; a refusal keeps it.
+      annotationComposer(session)?.send([one], () => removeAnnotation(session, annotation.id));
+    },
+    closed: () => annotationComposer(session)?.focusPrompt(),
+    // Files on a comment are read as the composer reads its own (attachments.ts: its size and type
+    // rules, images metadata-free), then kept within the draft's caps (Leo, 2026-12-12: "i also think
+    // attachment support for the annotations should be doable").
+    attach: async (id, files) => {
+      const { attachments, errors } = await readAttachments(
+        files,
+        annotationComposer(session)?.takesImages?.() ?? true,
+      );
+      const { refused } = addAnnotationAttachments(session, id, attachments);
+      const notes = [
+        ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
+        ...refused.map((name) => t(ATTACHMENT_LABELS.tooLarge, { name })),
+      ];
+      return notes.length ? notes.join(" · ") : undefined;
+    },
+    detach: (id, attachmentId) => removeAnnotationAttachment(session, id, attachmentId),
+  };
+  return (
+    <AnnotationOverlay
+      doc={doc}
+      enabled={Boolean(sessionId)}
+      surface={transcriptSurface}
+      store={store}
+      labels={labels}
+    />
+  );
+}

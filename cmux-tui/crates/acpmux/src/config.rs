@@ -2,51 +2,21 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::Read;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 static HOME_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-pub const V2_SURFACES: [&str; 5] = ["books", "list", "chat", "peers", "start"];
+// Harness profiles and the family/permission types used by Config.
+mod harness_profiles;
+pub use harness_profiles::{
+    DeclaredModel, HarnessKind, HarnessProfile, PermissionPolicy, SessionDefaults, TurnCut,
+    base_agent, derive_family, name_agent, store_family, turn_cut,
+};
 
-/// The opt-in v2 surfaces. Unknown names are intentionally ignored so a newer
-/// config remains readable by an older daemon.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(transparent)]
-pub struct V2Surfaces(pub Vec<String>);
-
-impl V2Surfaces {
-    pub fn enabled(&self) -> BTreeSet<&str> {
-        let mut known = BTreeSet::new();
-        for name in &self.0 {
-            if V2_SURFACES.contains(&name.as_str()) {
-                known.insert(name.as_str());
-            } else {
-                log_unknown_surface(name);
-            }
-        }
-        if known.contains("chat") || known.contains("start") {
-            known.insert("books");
-        }
-        known
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-fn log_unknown_surface(name: &str) {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
-        std::sync::OnceLock::new();
-    let seen = SEEN.get_or_init(|| std::sync::Mutex::new(HashSet::new()));
-    if let Ok(mut names) = seen.lock()
-        && names.insert(name.to_owned())
-    {
-        tracing::warn!(surface = name, "ignoring unknown acpmux.v2 surface");
-    }
-}
+// The opt-in `acpmux.v2` surfaces (`config/v2_surfaces.rs`).
+mod v2_surfaces;
+pub use v2_surfaces::{V2_SURFACES, V2Surfaces};
 
 /// Set the state directory for this process, below `ACPMUX_HOME` in
 /// precedence. A host binary uses it to keep a tagged build's daemon apart
@@ -56,14 +26,28 @@ pub fn set_home_override(path: PathBuf) {
 }
 
 pub fn home() -> PathBuf {
-    if let Ok(v) = std::env::var("ACPMUX_HOME") {
+    // A value that is not UTF-8 is ignored, as before (`std::env::var`).
+    if let Some(v) = env_path("ACPMUX_HOME").and_then(|v| v.into_string().ok()) {
         return PathBuf::from(v);
     }
     if let Some(path) = HOME_OVERRIDE.get() {
         return path.clone();
     }
+    #[cfg(test)]
+    return test_home().to_path_buf();
+    #[cfg(not(test))]
     default_home()
 }
+
+// `ACPMUX_HOME` and `ACPMUX_SOCKET` as the environment has them (`config/env_path.rs`).
+mod env_path;
+pub(crate) use env_path::env_path;
+
+// The implicit test home (`config/test_home.rs`): a test-only module, as its setup may panic.
+#[cfg(test)]
+mod test_home;
+#[cfg(test)]
+pub(crate) use test_home::test_home;
 
 /// The daemon's panic log, `$ACPMUX_HOME/panics.jsonl` (cmux-panic-log):
 /// a panic in a request task ends only that task and used to leave just
@@ -76,7 +60,38 @@ pub fn panic_log_path() -> std::path::PathBuf {
 /// The default state directory, with no ACPMUX_HOME and no override: the
 /// person's own daemon home (a hand, which runs its own daemon, protects it).
 pub fn default_home() -> PathBuf {
-    default_home_in(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
+    // Callers that need the shared daemon's state must use a fixture in tests too.
+    #[cfg(test)]
+    return default_home_in(test_home());
+    #[cfg(not(test))]
+    resolve_supervised_home(&dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")))
+}
+
+/// `<account_home>/.acpmux`, or the real directory it links to when it is a symlink to the
+/// person's own supervised home (`<account_home>/.acpmux-supervised/<name>`, what a supervised
+/// daemon's `ACPMUX_HOME` names). The private-state directory opens with O_NOFOLLOW and the
+/// consent check refuses redirection, so both must see the real path. A link anywhere else is
+/// returned unresolved and keeps being refused.
+pub fn resolve_supervised_home(account_home: &Path) -> PathBuf {
+    let link = default_home_in(account_home);
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    if !is_link(&link) {
+        return link;
+    }
+    let supervised = account_home.join(".acpmux-supervised");
+    if is_link(&supervised) {
+        return link;
+    }
+    let (Ok(real), Ok(account)) =
+        (std::fs::canonicalize(&link), std::fs::canonicalize(account_home))
+    else {
+        return link;
+    };
+    if real.parent() == Some(account.join(".acpmux-supervised").as_path()) && real.is_dir() {
+        real
+    } else {
+        link
+    }
 }
 
 /// [`default_home`] for the OS account whose home folder is `account_home`.
@@ -403,10 +418,9 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// Every namespace owner above an acpmux state directory must be this user
-/// or root, and no other account may replace a child. A root/current-user
-/// sticky temporary directory is safe because another account cannot rename
-/// this user's entry there.
+/// Every namespace owner above an acpmux state directory must be this user or root
+/// ([`state_ancestor`]), and no other account may replace a child. A root/current-user
+/// sticky temporary directory is safe: another account cannot rename this user's entry.
 #[cfg(unix)]
 pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -416,7 +430,7 @@ pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     let uid = unsafe { libc::getuid() };
     let check = |path: &Path, metadata: &std::fs::Metadata| -> Result<()> {
         anyhow::ensure!(
-            metadata.uid() == uid || metadata.uid() == 0,
+            state_ancestor::owner_trusted(uid, metadata.uid(), metadata.mode()),
             "{} is a state path ancestor owned by another user",
             path.display()
         );
@@ -486,12 +500,54 @@ pub(crate) fn validate_private_state_file(file: &std::fs::File, path: &Path) -> 
         "{}",
         writable_refusal(path, metadata.mode(), "600")
     );
-    refuse_extended_acl(file, path)?;
+    if !acl_checked(&metadata) {
+        refuse_extended_acl(file, path)?;
+        if metadata.mode() & 0o077 == 0 {
+            remember_acl_checked(&metadata);
+        }
+    }
     if metadata.mode() & 0o077 != 0 {
         file.set_permissions(std::fs::Permissions::from_mode(0o600))
             .with_context(|| format!("make {} owner-only", path.display()))?;
     }
     Ok(())
+}
+
+/// The files whose extended ACL was checked, by file and change time: a state file read again
+/// (each page of a chat's log opens its segments) is checked once, not on each open. Any change
+/// to a file's ACL, mode or owner moves its change time (`ctime`), so a file changed since is
+/// checked again. The owner and mode checks above still run on every open: they read the
+/// `fstat` the open already needs. Leo's daemon, 2026-11-18: an attach spent a tenth of its
+/// reads in `acl_get_fd_np` (`store/segment_starts.rs`).
+#[cfg(unix)]
+type AclKey = (u64, u64);
+
+#[cfg(unix)]
+static ACL_CHECKED: std::sync::Mutex<Option<std::collections::HashMap<AclKey, (i64, i64)>>> =
+    std::sync::Mutex::new(None);
+
+/// The most files remembered; past it the memo starts over.
+#[cfg(unix)]
+const ACL_CHECKED_MAX: usize = 65_536;
+
+#[cfg(unix)]
+fn acl_checked(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let memo = ACL_CHECKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    memo.as_ref()
+        .and_then(|memo| memo.get(&(metadata.dev(), metadata.ino())))
+        .is_some_and(|&changed| changed == (metadata.ctime(), metadata.ctime_nsec()))
+}
+
+#[cfg(unix)]
+fn remember_acl_checked(metadata: &std::fs::Metadata) {
+    use std::os::unix::fs::MetadataExt;
+    let mut memo = ACL_CHECKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let memo = memo.get_or_insert_with(Default::default);
+    if memo.len() >= ACL_CHECKED_MAX {
+        memo.clear();
+    }
+    memo.insert((metadata.dev(), metadata.ino()), (metadata.ctime(), metadata.ctime_nsec()));
 }
 
 /// Open or create an owner-only regular state file for read/write without
@@ -671,7 +727,8 @@ pub(crate) fn private_state_append(path: &Path) -> Result<std::fs::File> {
 /// path so daemon and clients agree.
 #[cfg(unix)]
 pub fn socket_path() -> PathBuf {
-    let configured = std::env::var("ACPMUX_SOCKET").ok().filter(|v| !v.is_empty());
+    let configured =
+        env_path("ACPMUX_SOCKET").and_then(|v| v.into_string().ok()).filter(|v| !v.is_empty());
     socket_path_for(&home(), configured.as_deref())
 }
 
@@ -714,7 +771,10 @@ fn socket_inputs(
     (configured, absolute(home))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest))]
+mod home_tests;
+
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod autostart_pair_tests {
     use super::*;
 
@@ -753,7 +813,7 @@ mod autostart_pair_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod socket_input_tests {
     use super::*;
 
@@ -796,7 +856,9 @@ fn absolute(path: PathBuf) -> PathBuf {
 /// so daemon and clients agree.
 #[cfg(windows)]
 pub fn socket_path() -> PathBuf {
-    if let Some(v) = std::env::var("ACPMUX_SOCKET").ok().filter(|v| !v.is_empty()) {
+    if let Some(v) =
+        env_path("ACPMUX_SOCKET").and_then(|v| v.into_string().ok()).filter(|v| !v.is_empty())
+    {
         return absolute(PathBuf::from(v));
     }
     let preferred = home().join("acpmux.sock");
@@ -824,278 +886,6 @@ fn private_dir(dir: &Path, uid: u32) -> bool {
     uid == unsafe { libc::getuid() } && private_state_dir(dir).is_ok()
 }
 
-/// How acpmux talks to the agent process.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "kebab-case")]
-pub enum HarnessKind {
-    /// Agent Client Protocol over stdio (default).
-    #[default]
-    Acp,
-    /// Claude Code's own `-p --input-format stream-json` protocol.
-    ClaudeStdio,
-    /// A CLI or TUI without ACP (`protocol = "terminal"` in a profile file): listed, but run in a
-    /// terminal tab (`cmux harness run`), never as an acpmux session.
-    Terminal,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct HarnessProfile {
-    #[serde(default, skip_serializing_if = "is_default_kind")]
-    pub kind: HarnessKind,
-    pub argv: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    /// Profile to move a session onto when this one's account reports a
-    /// usage or rate limit mid-turn. Discovery sets `claude-cr` for
-    /// `claude` only when a CodeRouter route is configured
-    /// (`coderouterClaudeRoute`); never the subrouter pool.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fallback: Option<String>,
-    /// Model family this profile belongs to (`claude`, `codex`, `opencode`,
-    /// `pi`, `gemini`). Derived from the kind and argv when absent. Family
-    /// names are what `defaults` and `-u FAMILY` resolve against.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub family: Option<String>,
-    /// Models this harness can run, declared here when the harness reports
-    /// none over ACP (or reports too many): shown in pickers and `daemon
-    /// models` ahead of the reported catalog. A string or `{id, name}`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub models: Vec<DeclaredModel>,
-    /// Defaults for this profile, the same as a `defaults` entry named
-    /// after it; kept inline so one block describes a harness completely.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<PermissionPolicy>,
-}
-
-/// A model in a profile's `models` list: `"id"` or `{"id": …, "name": …}`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(untagged)]
-pub enum DeclaredModel {
-    Id(String),
-    Full {
-        id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-    },
-}
-
-impl DeclaredModel {
-    pub fn id(&self) -> &str {
-        match self {
-            DeclaredModel::Id(s) => s,
-            DeclaredModel::Full { id, .. } => id,
-        }
-    }
-    pub fn name(&self) -> &str {
-        match self {
-            DeclaredModel::Id(s) => s,
-            DeclaredModel::Full { id, name } => name.as_deref().unwrap_or(id),
-        }
-    }
-}
-
-impl HarnessProfile {
-    /// The hex SHA-256 of what starts the harness: its argv and env, never its name, models,
-    /// defaults or kind (how acpmux speaks to it, which an adopted agent's host answers for
-    /// itself). A session keeps the digest its agent started from (`SessionMeta::launch_digest`),
-    /// and a profile reload that changes it respawns the agent at its turn end
-    /// (`hub/profile_respawn.rs`). A hash, so the env's values are not kept.
-    pub fn launch_digest(&self) -> String {
-        // A list and a BTreeMap of strings: the JSON is stable.
-        let launch = serde_json::json!({"argv": self.argv, "env": self.env});
-        crate::sha256::sha256_hex(launch.to_string().as_bytes())
-    }
-}
-
-/// Session defaults for a family or a single profile (`defaults` in
-/// config.json). Precedence at `session/new`: explicit request, then the
-/// profile's own entry, then its family's entry, then the daemon defaults.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionDefaults {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<PermissionPolicy>,
-    /// Profiles to use, in order, when a session asks for this family:
-    /// `["claude-cr", "claude"]` sends `-m claude` to the CodeRouter route
-    /// first. Absent: the family's only profile, else the profile named
-    /// like the family, else the request is refused.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prefer: Vec<String>,
-    /// Extra environment for every process in the family (an API base URL,
-    /// a router key variable). The profile's own `env` wins on conflicts.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env: BTreeMap<String, String>,
-    /// `permissionMode`: the permission mode a new chat of this family or
-    /// profile starts in, over the daemon-wide `defaultPermissionMode`
-    /// (`hub/start_mode.rs`): `fullAccess` (alias `yolo`), `standard` or `ask`.
-    #[serde(default, alias = "permission_mode", skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<String>,
-}
-
-impl SessionDefaults {
-    pub fn overlay(&mut self, top: &SessionDefaults) {
-        if top.model.is_some() {
-            self.model = top.model.clone();
-        }
-        if top.effort.is_some() {
-            self.effort = top.effort.clone();
-        }
-        if top.policy.is_some() {
-            self.policy = top.policy;
-        }
-        if !top.prefer.is_empty() {
-            self.prefer = top.prefer.clone();
-        }
-        for (k, v) in &top.env {
-            self.env.insert(k.clone(), v.clone());
-        }
-        if top.permission_mode.is_some() {
-            self.permission_mode = top.permission_mode.clone();
-        }
-    }
-    pub fn is_empty(&self) -> bool {
-        *self == SessionDefaults::default()
-    }
-}
-
-/// The family a profile belongs to: its explicit `family`, else derived
-/// from the harness kind and the argv basenames, else the first word of
-/// the profile name (`claude-sr` → `claude`, `fake-pool` → `fake`).
-pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
-    if let Some(f) = &profile.family {
-        return f.clone();
-    }
-    if profile.kind == HarnessKind::ClaudeStdio {
-        return "claude".into();
-    }
-    let words: Vec<String> = profile
-        .argv
-        .iter()
-        .map(|a| {
-            Path::new(a).file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default()
-        })
-        .collect();
-    // A fork is its own family (omp, prime): `-m pi` never lands on one.
-    for (needle, family) in [
-        ("codex", "codex"),
-        ("opencode", "opencode"),
-        ("gemini", "gemini"),
-        ("pi-acp", "pi"),
-        ("omp", "omp"),
-        ("prime-agent", "prime"),
-        ("claude", "claude"),
-    ] {
-        if words.iter().any(|w| w.contains(needle)) {
-            return family.into();
-        }
-    }
-    name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()
-}
-
-/// The harness store a profile's conversations live in, which adopt reads (`adopt::find`):
-/// its family when that names one, else `claude` for any Claude Code profile (`claude-sr2`,
-/// a router's), whatever family it declares. All of those run Claude Code on one store layout.
-pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
-    let family = derive_family(name, profile);
-    if !matches!(family.as_str(), "claude" | "codex" | "opencode")
-        && profile.kind == HarnessKind::ClaudeStdio
-    {
-        return "claude".into();
-    }
-    family
-}
-
-/// Which agent store a fork through an earlier turn copies (`hub/fork_at.rs`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnCut {
-    /// Claude Code's transcript (`claude -p`, Claude Code's own protocol).
-    Claude,
-    /// Codex's rollout (codex-acp, which forks a thread only at its end).
-    Codex,
-}
-
-/// How profile `name` forks through an earlier turn; None when its agent
-/// forks only at a chat's end.
-pub fn turn_cut(name: &str, profile: &HarnessProfile) -> Option<TurnCut> {
-    match profile.kind {
-        HarnessKind::ClaudeStdio => Some(TurnCut::Claude),
-        HarnessKind::Acp if derive_family(name, profile) == "codex" => Some(TurnCut::Codex),
-        _ => None,
-    }
-}
-
-/// Permission policy applied when no attached client answers. Read from config.json through
-/// `FromStr`: a value this build does not know (one a newer build added and saved, read after a
-/// rollback) reads as `ask` rather than failing the whole config, which stopped the daemon.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "kebab-case")]
-pub enum PermissionPolicy {
-    /// Ask attached clients; wait without limit when none is attached.
-    #[default]
-    Ask,
-    ApproveAll,
-    ApproveReads,
-    /// Reads plus edits auto-approved; shell, delete and move still ask.
-    /// Claude Code's "accept edits" without needing Claude's own mode.
-    ApproveEdits,
-    DenyAll,
-    /// A reviewer's read-only shell: what approve-reads approves runs unasked (reads, searches
-    /// and read-only shell commands such as `git log`, `git diff`, `grep`, `rg`, `ls`, `cat`,
-    /// `sed -n`, `hub/shell_readonly.rs`), and every other tool call is denied at once, so a
-    /// session with no person to ask never waits.
-    Review,
-}
-
-impl std::str::FromStr for PermissionPolicy {
-    type Err = String;
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s {
-            "ask" => Ok(Self::Ask),
-            "approve-all" | "yolo" => Ok(Self::ApproveAll),
-            "approve-reads" => Ok(Self::ApproveReads),
-            "approve-edits" | "accept-edits" => Ok(Self::ApproveEdits),
-            "deny-all" => Ok(Self::DenyAll),
-            "review" => Ok(Self::Review),
-            other => Err(format!("unknown permission policy: {other}")),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for PermissionPolicy {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let text = String::deserialize(d)?;
-        Ok(text.parse().unwrap_or_else(|_| {
-            tracing::warn!("permission policy {text:?} is not one this build knows; using ask");
-            Self::Ask
-        }))
-    }
-}
-
-impl std::fmt::Display for PermissionPolicy {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let s = match self {
-            Self::Ask => "ask",
-            Self::ApproveAll => "approve-all",
-            Self::ApproveReads => "approve-reads",
-            Self::ApproveEdits => "approve-edits",
-            Self::DenyAll => "deny-all",
-            Self::Review => "review",
-        };
-        f.write_str(s)
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSocketConfig {
@@ -1108,7 +898,8 @@ pub struct WebSocketConfig {
     pub allowed_origins: Vec<String>,
     /// `Host` names allowed besides loopback (a proxy that keeps a public
     /// name, or the name peers dial on a non-loopback `listen`, where every
-    /// other name is refused). Both lists are read when the listener starts.
+    /// other name is refused). Both lists apply from the next connection after
+    /// `_acpmux/reload_config` (`acpmux config --set` and `acpmux web --tailnet` send it).
     #[serde(default, alias = "allowed_hosts", skip_serializing_if = "Vec::is_empty")]
     pub allowed_hosts: Vec<String>,
     /// `tokenRotated`: the saved token was replaced at the first start of a
@@ -1187,6 +978,20 @@ impl Default for TuiConfig {
     }
 }
 
+/// The `artifacts` and `meshRelay` keys of config.json, read on their own (the server loads no
+/// profiles to answer `tools/list`).
+pub fn artifacts_settings_from(
+    text: &str,
+) -> (ArtifactsConfig, Option<crate::mesh_http::MeshRelayConfig>) {
+    let value: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
+    let artifacts = value
+        .get("artifacts")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let relay = value.get("meshRelay").and_then(|v| serde_json::from_value(v.clone()).ok());
+    (artifacts, relay)
+}
+
 /// `artifacts` in the config: the agent artifact tools (`acpmux_mcp_artifacts.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1221,7 +1026,8 @@ pub struct TitlesConfig {
     /// then keeps its first-prompt title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
-    /// `model`: the Claude model of the default command. Default `haiku`.
+    /// `model`: the Claude model of the default command. Unset: the cmux setting
+    /// `agents.titles.model` (`model_settings.rs`), else `haiku`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
@@ -1250,15 +1056,46 @@ pub struct SessionResourceConfig {
     /// kernel's `threads-max`, between 16384 and 262144.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sessions_tasks_max: Option<u64>,
+    /// `lanes`: the host's lane cap each session's default memory ceiling is sized from
+    /// (RAM / lanes x 2, `session_budget.rs`). Unset: `ACPMUX_HOST_LANES`, else this host's
+    /// fleet-registry.json `lanes.max_lanes`, else none (half the RAM). 0 is unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lanes: Option<u64>,
+    /// `diskMb`: each session's disk budget in MiB, which the daemon's watcher measures
+    /// (`hub/session_budget_watch.rs`); 0 is off. Unset: `ACPMUX_SESSION_DISK_MB`, else the
+    /// registry's `lanes.disk_per_lane_gb`, else a tenth of the home filesystem (2 to 64 GiB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_mb: Option<u64>,
     /// `cpuClass`: the CPU class a macOS session's harness runs at once its
-    /// start is over (it starts at normal), `background` or `normal` (`cpu_class.rs`). Env `ACPMUX_SESSION_CPU_CLASS`
-    /// overrides it, a profile's env overrides both. Unset: `background`, or `normal` for a
-    /// Claude Code launcher or a Codex app-server (`cpu_class::default_for`).
+    /// start is over (it starts at normal), `dynamic`, `background` or `normal` (`cpu_class.rs`). Env `ACPMUX_SESSION_CPU_CLASS`
+    /// overrides it, a profile's env overrides both. Unset: `normal`, a terminal shell's
+    /// priority and disk tier (`cpu_class::default_for`). `dynamic` is opt-in and yields only
+    /// during measured contention.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_class: Option<crate::cpu_class::CpuClass>,
 }
 
 impl SessionResourceConfig {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// `remotePipe`: loopback services beside `remoteDaemon` that this person's other machines may
+/// reach over the hub carrier (`_acpmux/remote.pipe`, `cmux_tui_service.rs`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePipeConfig {
+    /// `remotePipe.ssh`: a circuit may also reach this machine's sshd on loopback port 22, so
+    /// ssh rides the carrier as a ProxyCommand (leo-workspace `tools/carrier-pipe`) with no
+    /// inbound port. `remoteDaemon` keeps its own port. Off by default; sshd still checks every
+    /// login, and a joined machine still needs its "control" consent. Set with
+    /// `acpmux config --set remote_pipe.ssh=true`.
+    #[serde(default)]
+    pub ssh: bool,
+}
+
+impl RemotePipeConfig {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -1275,7 +1112,7 @@ pub struct TransportConfig {
     pub wireguard: bool,
     /// Static Labs mesh interface; ignored while wireguard is disabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wireguard_static: Option<crate::wireguard::StaticConfig>,
+    pub wireguard_static: Option<crate::wireguard_config::StaticConfig>,
 }
 
 impl TitlesConfig {
@@ -1319,6 +1156,26 @@ impl Default for ArtifactsSyncConfig {
 }
 
 impl ArtifactsSyncConfig {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// The fleet memory mount (`memory_mount.rs`): `~/.cmux/memory/{private,team}` kept in sync with
+/// the memory store on cmux-platform. On by default on a machine joined to cmux Cloud ("autocloud
+/// default on"); `"memory": {"sync": false}` turns it off.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySyncConfig {
+    /// Unset: on. `false`: the daemon never syncs (`acpmux memory sync` still does, by hand).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<bool>,
+    /// The mount's root, `~/.cmux/memory` when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+}
+
+impl MemorySyncConfig {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -1429,6 +1286,31 @@ impl ContextOverrides {
     }
 }
 
+/// `personHold` (`hub/person_hold.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonHoldConfig {
+    /// The chats, by name, whose person's prompts wait.
+    #[serde(default)]
+    pub sessions: Vec<String>,
+    /// How long, in ms, from the first prompt's arrival. Default 30000; 0 turns it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
+}
+
+/// `pageRule` (`hub/inbox_page_rule.rs`): the coordinator list. Another agent's message to one of
+/// these chats starts a turn only when it is a page (a block or question from a session, a
+/// first-seen FIRE or program block, a message from or tagged for the person); the rest waits
+/// for the next notice, at most `inbox.rs` `FLUSH_MS`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRuleConfig {
+    /// The chats, by name (`NAME`, or `HOST/NAME` as fleet-registry.json `coordinators` writes
+    /// them), that only a page wakes.
+    #[serde(default)]
+    pub sessions: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -1443,10 +1325,19 @@ pub struct Config {
     /// Optional platform artifact and memory synchronization.
     #[serde(default, skip_serializing_if = "ArtifactsSyncConfig::is_default")]
     pub artifacts_sync: ArtifactsSyncConfig,
+    #[serde(default, skip_serializing_if = "MemorySyncConfig::is_default")]
+    pub memory: MemorySyncConfig,
     /// Opt-in cmux-platform wake-on-message integration. Absent/disabled keeps
     /// the normal peer route and send behavior unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_wake: Option<MachineWakeConfig>,
+    /// `peerWake`: `{"argv": [...]}`, the command run once when a message for a session on a
+    /// peer finds its link down (`Peer::wake`), with the peer's name appended: the machine
+    /// layer's resume for whatever provider the peer's machine is on (a paused VM, a
+    /// stopped VM). Unset (the default): only the route's own ProxyCommand sees the wake
+    /// mark (`peer_wanted.rs` WAKE_ENV), as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_wake: Option<PeerWake>,
     /// The read replica and write journal for paused machines (`crate::write_journal`). Off
     /// unless `writeJournal.enabled` is true; off changes nothing.
     #[serde(default, skip_serializing_if = "WriteJournalConfig::is_default")]
@@ -1520,6 +1411,14 @@ pub struct Config {
     /// a switch to roll the inbox back without a new build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_inbox: Option<bool>,
+    /// `personHold`: the chats whose person's prompts wait a while to go in together, unless the
+    /// small model reads one as urgent (`hub/person_hold.rs`). Unset: none wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_hold: Option<PersonHoldConfig>,
+    /// `pageRule`: the coordinator chats only a page wakes (`hub/inbox_page_rule.rs`). Unset:
+    /// none, every chat wakes as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_rule: Option<PageRuleConfig>,
     /// `mcpStore`: the machine's one store of MCP connections, shared with every Chief
     /// (cmux-mcp-connect `shared`). Unset: `$CMUX_MCP_HOME`, else `$ACPMUX_HOME/mcp`.
     #[serde(rename = "mcpStore", default, skip_serializing_if = "Option::is_none")]
@@ -1571,6 +1470,22 @@ pub struct Config {
         deserialize_with = "crate::hub::auto_resume::delays_from_config"
     )]
     pub auto_resume_delays_ms: Option<Vec<u64>>,
+    /// `capacityFallbackAfter`: after this many capacity attempts on one cut prompt (HTTP 529,
+    /// "overloaded"), the next runs on a smaller model of the same harness, and the chat's own
+    /// model comes back once a turn there ends well (`hub/auto_resume/capacity_failover.rs`).
+    /// 0 never switches. Unset: Settings' `agents.autoRetry.capacityFallbackAfter`, default 0 (off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_fallback_after: Option<u64>,
+    /// `capacityFallbackModels`: the models a capacity cut may move a chat to, in order (the first
+    /// that is not the chat's own model). Empty (the default) never switches: a capacity cut
+    /// retries the chat's own model with backoff and says so (`capacity_retry`). Set, switching
+    /// starts at `capacityFallbackAfter` (1 when that is 0 or unset). Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: "uh. should we even do that tho? it feels a bit opinionated."
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capacity_fallback_models: Vec<String>,
+    /// `autoResumeDiskFreeBytes`: how much free space a chat a full disk cut waits for before
+    /// it goes on (`hub/auto_resume/disk_wait.rs`). Default 16 MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_resume_disk_free_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub websocket: Option<WebSocketConfig>,
     #[serde(default)]
@@ -1588,6 +1503,10 @@ pub struct Config {
     /// `_acpmux/vm_host {on: false}` writes `false`, `{on: true}` removes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vm_host: Option<bool>,
+    /// `autoCloudEnroll`: this machine's AutoCloud enrollment as `_acpmux/autocloud_enroll` last
+    /// set it (`autocloud_enroll.rs`); absent, the settings key `cloud.autoCloudEnroll` decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_cloud_enroll: Option<serde_json::Value>,
     /// `pool`: hidden pre-created sessions that make a harness switch instant (`hub/pool/`).
     #[serde(default, skip_serializing_if = "PoolConfig::is_default")]
     pub pool: PoolConfig,
@@ -1600,6 +1519,10 @@ pub struct Config {
     /// `usageWarnings`: when a session's usage gets a visible warning (`hub/usage_warnings.rs`).
     #[serde(default, skip_serializing_if = "UsageWarningsConfig::is_default")]
     pub usage_warnings: UsageWarningsConfig,
+    /// `autoEvacuate`: idle chats leave this machine on their own while it stays over its budget
+    /// (`hub/auto_evacuate.rs`). Off unless `autoEvacuate.enabled` is true.
+    #[serde(default, skip_serializing_if = "AutoEvacuateConfig::is_default")]
+    pub auto_evacuate: AutoEvacuateConfig,
     /// Labs-only transport switches (`transport.wireguard`, which needs `wireguardStatic`). The
     /// hub carrier does not need them.
     #[serde(default)]
@@ -1611,19 +1534,69 @@ pub struct Config {
     /// (`cmux_tui_service.rs`). Set with `acpmux config --set remote_daemon=127.0.0.1:PORT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_daemon: Option<String>,
-    /// `coderouterClaudeRoute`: the CodeRouter CLI subcommand that runs
-    /// Claude Code through a CodeRouter route. When it is set (env
-    /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` wins) and `coderouter` or `cr` is on
-    /// PATH, discovery adds the `claude-cr` profile and `-m claude` prefers
-    /// it. Unset (the default): no CodeRouter profile, and `claude` is the
-    /// user's own login. The binary names no route.
+    /// `remotePipe`: what else a circuit may reach beside `remoteDaemon`
+    /// (`cmux_tui_service.rs`). Off unless set.
+    #[serde(default, skip_serializing_if = "RemotePipeConfig::is_default")]
+    pub remote_pipe: RemotePipeConfig,
+    /// `laneGhBroker`: the lane-gh broker's unix socket on this machine (its `socket`, e.g.
+    /// `~/.cache/lane-gh-broker/broker.sock`), which the person's other machines reach as a
+    /// carrier service, each its own `client-<machine>.sock` beside it (RFD 0127 cut 2,
+    /// `hub_carrier_broker.rs`). Unset (the default): no stream reaches it. Set with
+    /// `acpmux config --set lane_gh_broker=PATH`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coderouter_claude_route: Option<String>,
+    pub lane_gh_broker: Option<String>,
+    /// `laneGhCarrier`: the machines (names in the hub's address book, in order of preference)
+    /// whose lane-gh broker this lane machine reaches over the held carrier link instead of the
+    /// broker's `ssh -R` forward (RFD 0060 Weft move 3). Set, the daemon holds the forward
+    /// `acpmux machine broker-forward` runs, at [`crate::host_broker_forward::held_socket_path`]
+    /// (`~/.cache/lane-gh/carrier.sock`), and an agent session it starts gets `LANE_GH_SOCKET` set
+    /// to it while one owner's broker answered its last progress check; with none answering, a new
+    /// session keeps `lane-gh`'s default (the `ssh -R` socket). Unset (the default): nothing
+    /// changes. Set with `acpmux config --set lane_gh_carrier=OWNER[,OWNER...]`; a restart applies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_gh_carrier: Option<Vec<String>>,
+    /// `laneGhFallback`: on a lane-gh broker client (`~/.cache/lane-gh/` exists), the daemon
+    /// serves `~/.cache/lane-gh/broker.sock` over the carrier once it has had no listener for two
+    /// reads 30 s apart, and yields it when the broker's `ssh -R` forward rebinds it
+    /// (`cli/host_broker_forward.rs`, `fallback`). Owners: `laneGhCarrier`, else the peers whose
+    /// ticket advertises the broker service. Unset: on there; `false` turns it off. Set with
+    /// `acpmux config --set lane_gh_fallback=true|false|none`; a restart applies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_gh_fallback: Option<bool>,
+    /// `directPort`: the carrier's direct TCP path. Set, peers on a private network use it before
+    /// the relay and the carrier also punches toward peers on other networks. Unset enables
+    /// punching only; `0` disables direct paths. See `hub_carrier_direct.rs`.
+    /// Set with `acpmux config --set direct_port=PORT`; the carrier takes it at its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_port: Option<u16>,
+    /// `irohDirect`: the carrier's QUIC path for peers without a private route. Unset follows
+    /// `directPort`; `false` disables it. See `hub_carrier_iroh.rs` and [`Self::iroh_on`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iroh_direct: Option<bool>,
+    /// `hubByName`: a saved peer with no hub `daemonId` in its config (a plain `ssh://`
+    /// entry a fleet tool wrote) also takes the hub carrier to the machine the hub lists under
+    /// the same name, relay first, its `ssh://` URL kept as the fallback that idles once the
+    /// hub path is alive (docs/design/autocloud-hub.md). Off unless `true`: a new default for
+    /// the person's links, so it stays behind this switch until tested on their Mac and phone.
+    /// Set with `acpmux config --set hub_by_name=true|false`; peers take it at the daemon's start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hub_by_name: bool,
     /// `sendRelay`: `{"argv": [...]}`, the command `acpmux send` hands a message to when its
     /// target names no session here and no peer lists it (`cli/send_relay.rs`). Unset (the
     /// default): such a send is refused as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_relay: Option<SendRelay>,
+    /// `sendHop`: `true` lets a paired peer daemon hand this daemon a send for a host this
+    /// daemon peers and that peer does not (one hop, `server/send_hop.rs`); the far chat names
+    /// the true sender (`fromRelay`). Unset (the default): such a hop is refused, and a peer
+    /// never selects another peer through this daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_hop: Option<bool>,
+    /// `newRelay`: `{"argv": [...]}`, the command `acpmux new --machine HOST` hands the start to
+    /// when this daemon refuses it because HOST names no peer (`cli/new_relay.rs`). Unset (the
+    /// default): such a start is refused as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_relay: Option<NewRelay>,
     /// `meshRelay`: `{"url", "tokenCommand", "controlFrom", "teamMessaging"}`, the team hub this
     /// daemon heartbeats its sessions to, takes messages for them from, and sends a message to a
     /// name nobody here resolves through (`mesh_http.rs`, `server/mesh_relay.rs`). Unset (the
@@ -1652,8 +1625,8 @@ pub struct Config {
     /// No config.json was there at load (`hub/policy_source.rs`: absence proves nothing).
     #[serde(skip)]
     pub file_missing: bool,
-    /// This machine is a cmux Cloud VM (`cloud_host.rs`), read at load: a chat here never fails
-    /// over onto the local CodeRouter, and a sign-in failure says only how to sign it in.
+    /// This machine is a cmux Cloud VM (`cloud_host.rs`), read at load: a sign-in failure here
+    /// says only how to sign it in.
     #[serde(skip)]
     pub cloud_host: bool,
     /// The `defaults.claude.prefer` list discovery filled in, not the user.
@@ -1711,18 +1684,14 @@ pub struct MachineWakeConfig {
     pub token: Option<String>,
 }
 
-/// `writeJournal` in config.json: off by default; new, and not yet a default anyone asked for.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WriteJournalConfig {
-    #[serde(default)]
-    pub enabled: bool,
-}
+mod write_journal;
+pub use write_journal::WriteJournalConfig;
 
-impl WriteJournalConfig {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
+/// `peerWake`: the wake command's argv; `Peer::wake` appends the peer's name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerWake {
+    pub argv: Vec<String>,
 }
 
 /// `sendRelay`: the relay command's argv; the CLI appends the session and `-`. `lsArgv`, when
@@ -1736,25 +1705,52 @@ pub struct SendRelay {
     pub ls_argv: Option<Vec<String>>,
 }
 
-mod config_impl;
-
-fn is_default_kind(k: &HarnessKind) -> bool {
-    *k == HarnessKind::Acp
+/// `newRelay`: the relay command's argv; the CLI appends `--machine HOST` and the caller's other
+/// `new` words (see the module doc of `cli/new_relay.rs`, which re-exports it).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRelay {
+    pub argv: Vec<String>,
 }
 
+mod config_impl;
+
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    // A copy of this file still waiting for the disk writer is older: it never lands after this.
+    crate::disk_writer::settle(path);
+    write_atomic_now(path, bytes)
+}
+
+/// [`write_atomic`] on the disk writer's thread (`disk_writer.rs`): the caller never waits on the
+/// disk, and newer bytes for `path` replace older ones still waiting. A failed write is logged,
+/// not returned: only for a file holding the latest state of something its next write (or a
+/// rebuild) makes up for, never one a caller must know is on disk before it goes on.
+pub fn write_atomic_later(path: &Path, bytes: Vec<u8>) {
+    crate::disk_writer::write_later(path, bytes);
+}
+
+/// [`write_atomic`] with no wait for the disk writer: the writer's own write.
+pub(crate) fn write_atomic_now(path: &Path, bytes: &[u8]) -> Result<()> {
     refuse_lost_home(path)?;
-    write_atomic_checked(path, bytes)
+    write_atomic_synced(path, bytes)
 }
 
 /// [`write_atomic`] for a writer that checked `path` with [`refuse_lost_home`] itself before
 /// preparing its folder: a second check would refuse a home replaced since the first, which the
 /// writer's held folder (`home_fs`) already keeps the file out of.
 pub(crate) fn write_atomic_checked(path: &Path, bytes: &[u8]) -> Result<()> {
+    crate::disk_writer::settle(path);
+    write_atomic_synced(path, bytes)
+}
+
+fn write_atomic_synced(path: &Path, bytes: &[u8]) -> Result<()> {
     // Sync before rename so a power loss cannot leave empty chat metadata behind.
     write_atomic_with(path, bytes, |file, tmp| {
         #[cfg(test)]
         startup_seams::sync(tmp);
+        // The fault harness's slow disk (`cmux-fault` `disk.rs`) slows these syncs too.
+        #[cfg(debug_assertions)]
+        crate::store::disk_fault::sync();
         file.sync_all().with_context(|| format!("sync {}", tmp.display()))
     })?;
     // The rename itself is durable once its directory is synced.
@@ -1843,38 +1839,91 @@ fn write_then_rename(
     Ok(())
 }
 
+/// Lane-only variables (set in a throwaway lane volume with its own HOME). A shared host process a lane's command
+/// starts (the daemon, the Codex pool keeper) must not keep them: a daemon that kept a lane's HOME pinned and wrote
+/// into the lane's volume after the lane ended.
+pub(crate) const LANE_ONLY_KEYS: [&str; 3] = ["LANE_SPACE", "LANE_SPACE_CAP_GIB", "LANE_REAL_HOME"];
+
+/// What a shared host process starts with instead of its starter's lane env: the keys to drop, and the real
+/// `HOME` (the lane env's `LANE_REAL_HOME`) when the starter is in a lane. `None` outside a lane: HOME stays.
+pub(crate) fn lane_env_reset(
+    get: impl Fn(&str) -> Option<String>,
+) -> (&'static [&'static str], Option<PathBuf>) {
+    let real = get("LANE_REAL_HOME").filter(|h| !h.is_empty() && Path::new(h).is_absolute());
+    (&LANE_ONLY_KEYS, real.map(PathBuf::from))
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod lane_env_reset_tests {
+    use super::*;
+
+    #[test]
+    fn a_lane_starter_gives_the_real_home_and_drops_the_lane_keys() {
+        let env = |k: &str| (k == "LANE_REAL_HOME").then(|| "/home/user".to_owned());
+        let (drop, home) = lane_env_reset(env);
+        assert_eq!(home, Some(PathBuf::from("/home/user")));
+        assert!(drop.contains(&"LANE_SPACE") && drop.contains(&"LANE_REAL_HOME"));
+    }
+
+    #[test]
+    fn outside_a_lane_home_is_left_alone() {
+        assert_eq!(lane_env_reset(|_| None).1, None);
+        assert_eq!(lane_env_reset(|_| Some("relative".into())).1, None);
+    }
+
+    #[test]
+    fn a_lane_reset_does_not_drop_unrelated_environment() {
+        let (drop, home) = lane_env_reset(|key| match key {
+            "LANE_REAL_HOME" => Some("/Users/cmux".into()),
+            "TMPDIR" => Some("/var/folders/lane".into()),
+            "ACPMUX_QOS" => Some("interactive".into()),
+            "CMUX_BUILD_SPACE" => Some("lane-build".into()),
+            _ => None,
+        });
+        assert_eq!(home, Some(PathBuf::from("/Users/cmux")));
+        for key in ["TMPDIR", "ACPMUX_QOS", "CMUX_BUILD_SPACE"] {
+            assert!(!drop.contains(&key), "{key} must remain in the daemon environment");
+        }
+    }
+}
+
 mod nested_env;
 pub(crate) use nested_env::inherited_caller_scoped_keys;
 #[cfg(windows)]
 pub(crate) use nested_env::nested_claude_keys;
 pub use nested_env::{
     CHIEF_CREDENTIAL_ENV, LAUNCH_CREDENTIAL_ENV, scrub_nested_claude_env,
-    scrub_nested_claude_env_for, scrub_nested_claude_env_tokio, scrub_nested_claude_env_tokio_for,
+    scrub_nested_claude_env_for, scrub_nested_claude_env_process, scrub_nested_claude_env_tokio,
+    scrub_nested_claude_env_tokio_for,
 };
-pub use nested_env::{is_caller_scoped_key, is_nested_claude_key};
+pub use nested_env::{
+    CHIEF_TOOL_SCOPE_ENV, daemon_start_scrub, is_caller_scoped_key, is_nested_claude_key,
+};
 mod launchers;
-pub(crate) use launchers::which;
+pub(crate) use launchers::{cursor_agent_launcher, user_program, which, which_in};
 pub use launchers::{is_subrouter_proxy, subrouter_route, verify_launchers, verify_launchers_with};
 mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, CMUX_ROUTER_MODEL_SETTING, CMUX_ROUTER_PROFILE,
-    CODEROUTER_CLAUDE_PROFILE, CODEROUTER_CLAUDE_ROUTE_ENV, UNIICHAT_PROFILE, add_chief,
-    add_cmux_router, add_cmux_router_with, add_coderouter_route, cmux_router_model_setting,
-    coderouter_claude_route, discover_harnesses, discover_harnesses_from, discoverable,
+    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, CMUX_MODELS_DEFAULT_MODEL, CMUX_MODELS_PROFILE,
+    UNIICHAT_PROFILE, add_chief, add_cmux_models, bundled_cloud_v2, discover_harnesses,
+    discover_harnesses_from, discoverable,
 };
 mod peer;
 pub use peer::PeerConfig;
 mod save_merge;
 mod start_check;
+mod state_ancestor;
 mod store_config;
 pub use store_config::{StoreConfig, StoreMode};
 mod pool;
-pub use pool::PoolConfig;
+pub use pool::{PoolConfig, spare_personal_enabled, spare_warm_enabled};
 mod btw;
 pub use btw::BtwConfig;
+mod auto_evacuate;
 mod usage_warnings;
+pub use auto_evacuate::AutoEvacuateConfig;
 pub use usage_warnings::{ContextLimit, FALLBACK_CONTEXT_TOKENS, UsageLimits, UsageWarningsConfig};
 pub mod folder_profiles;
 pub mod harness_icon;
@@ -1951,17 +2000,5 @@ pub fn web_url_for_session(url: &str, session: &str) -> String {
 }
 
 #[cfg(test)]
-mod web_url_tests {
-    use super::web_url_for_session;
-
-    #[test]
-    fn a_session_link_puts_the_session_in_the_query_and_keeps_the_fragment() {
-        let url = web_url_for_session("http://127.0.0.1:1/#token=t", "s1");
-        assert_eq!(url, "http://127.0.0.1:1/?session=s1#token=t");
-        assert_eq!(web_url_for_session("http://h/", "s1"), "http://h/?session=s1");
-        assert_eq!(
-            web_url_for_session("http://h/?a=1#token=t", "s"),
-            "http://h/?a=1&session=s#token=t"
-        );
-    }
-}
+#[path = "config_web_url_tests.rs"]
+mod web_url_tests;

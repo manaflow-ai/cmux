@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -23,8 +24,11 @@ use serde_json::{Value, json};
 
 use crate::protocol::{AppInfo, FatalReason, FromHost};
 
+mod streams;
+
 /// The engine-neutral runtime, built from `js/src` by `js/build.ts`.
-pub const RUNTIME_JS: &str = include_str!("../js/dist/cmux-app-runtime.js");
+pub static RUNTIME_JS: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../js/dist/cmux-app-runtime.js"));
 
 /// Longest log message kept; longer ones are cut.
 const MAX_LOG_CHARS: usize = 4096;
@@ -40,6 +44,10 @@ const MAX_SUBSCRIPTIONS: usize = 256;
 /// One-shot timers fire no sooner than this, so a self-rearming timer cannot
 /// spin the host.
 const MIN_TIMER: Duration = Duration::from_millis(50);
+/// Repeating timers, and a one-shot armed while a timer fires (a chain of one-shots, the
+/// `after` loop), fire no sooner than this: no timer path runs faster than once a second
+/// (extensions DESIGN.md section 5, "Timers").
+const SLOW_TIMER: Duration = Duration::from_secs(1);
 
 /// Per-VM limits (plans/cmux-next/app-platform.md section 13.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,11 +138,17 @@ struct Shared {
     next_sub: u64,
     next_timer: u64,
     timers: BTreeMap<u64, Timer>,
+    /// A timer entry is running: a one-shot armed now is a chained one and gets [`SLOW_TIMER`].
+    in_timer: bool,
     pending_calls: BTreeSet<u64>,
     /// Calls refused by the pending-call cap; answered after the entry.
     overflow: Vec<u64>,
     max_pending_calls: usize,
     subscriptions: BTreeSet<u64>,
+    /// Live watches of the daemon's signals cache (`watch`), under the same cap.
+    watches: BTreeSet<u64>,
+    /// Open streams (`openStream`, [`streams`]), under the same cap.
+    streams: BTreeSet<u64>,
     outbox_bytes: usize,
     /// The VM produced more messages, timers or subscriptions than allowed.
     flooded: bool,
@@ -356,10 +370,12 @@ unsafe impl Allocator for CountingAllocator {
 }
 
 /// One app's VM.
+///
+/// The engine is freed on drop only while no limit ever stopped it: see [`AppVm::engine_poisoned`].
 pub struct AppVm {
-    // Field order matters: the context must drop before the runtime.
-    context: Context,
-    runtime: Runtime,
+    // Dropped by hand in `Drop`, the context before the runtime.
+    context: ManuallyDrop<Context>,
+    runtime: ManuallyDrop<Runtime>,
     shared: Rc<RefCell<Shared>>,
     /// The VM clock (`base`, plus `skipped`: nanoseconds it is ahead of `base.elapsed()`,
     /// [`AppVm::advance_clock`]), the entry deadline and the stop flags.
@@ -407,8 +423,8 @@ impl AppVm {
             ..Shared::default()
         }));
         let mut vm = Self {
-            context,
-            runtime,
+            context: ManuallyDrop::new(context),
+            runtime: ManuallyDrop::new(runtime),
             shared,
             gate,
             cpu: limits.cpu.map(CpuWindow::new),
@@ -421,23 +437,42 @@ impl AppVm {
         let (shared, gate) = (vm.shared.clone(), vm.gate.clone());
         vm.enter("runtime", move |ctx| {
             install_native(ctx, &shared, &gate)?;
-            ctx.eval::<(), _>(RUNTIME_JS)
+            ctx.eval::<(), _>(RUNTIME_JS.get())
         })
         .map_err(|e| format!("{e:?}"))?
         .map_err(|e| format!("runtime: {e}"))?;
         Ok(vm)
     }
 
-    /// Evaluates the app's main script and calls `__cmuxAppInit`.
+    /// Calls `__cmuxAppInit`, then evaluates the app's main script: the app's
+    /// identity, settings (the manifest defaults under the person's values), the ops
+    /// it may call, locale and strings are set before its first line runs, so a
+    /// top-level `cmux.app.settings()` reads them, as a render does.
     pub fn init(&mut self, params: InitParams) -> Result<(), VmError> {
+        self.init_with_state(params, None)
+    }
+
+    /// [`Self::init`] with the values a previous host kept (`cmux.state`):
+    /// `init.state` seeds them. A value over the caps
+    /// ([`crate::protocol::kept_state_refusal`]) is dropped with a log line.
+    pub fn init_with_state(
+        &mut self,
+        params: InitParams,
+        state: Option<Value>,
+    ) -> Result<(), VmError> {
+        let state = state.filter(|values| {
+            let bytes = values.to_string().len();
+            match crate::protocol::kept_state_refusal(values, bytes) {
+                Some(why) => {
+                    self.shared.borrow_mut().log("warn", &why);
+                    false
+                }
+                None => true,
+            }
+        });
         let main = params.main;
         let mut options = rquickjs::context::EvalOptions::default();
         options.filename = params.main_name;
-        if let Err(error) =
-            self.enter("main", move |ctx| ctx.eval_with_options::<(), _>(main, options))?
-        {
-            return Err(VmError::Init(format!("main: {error}")));
-        }
         let init = json!({
             "app": params.app,
             "settings": params.settings,
@@ -446,15 +481,22 @@ impl AppVm {
             "knownOps": params.known_ops,
             "locale": params.locale.unwrap_or_else(|| "en".to_string()),
             "strings": if params.strings.is_object() { params.strings } else { json!({}) },
+            "state": state.unwrap_or_else(|| json!({})),
         })
         .to_string();
         match self
             .enter("init", move |ctx| call_global::<_, String>(ctx, "__cmuxAppInit", (init,)))?
         {
-            Ok(result) if result.is_empty() => Ok(()),
-            Ok(result) => Err(VmError::Init(result)),
-            Err(error) => Err(VmError::Init(error)),
+            Ok(result) if result.is_empty() => {}
+            Ok(result) => return Err(VmError::Init(result)),
+            Err(error) => return Err(VmError::Init(error)),
         }
+        if let Err(error) =
+            self.enter("main", move |ctx| ctx.eval_with_options::<(), _>(main, options))?
+        {
+            return Err(VmError::Init(format!("main: {error}")));
+        }
+        Ok(())
     }
 
     /// Mounts an export; `Ok(None)` when it rendered, `Ok(Some(message))` when the app refused.
@@ -506,8 +548,23 @@ impl AppVm {
     }
 
     pub fn event(&mut self, sub: u64, body: &Value) -> Result<(), VmError> {
+        let item = streams::before_event(&mut self.shared.borrow_mut(), sub, body);
         let args = (sub as f64, body.to_string());
-        self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args))
+        let outcome =
+            self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args));
+        if item && outcome.is_ok() {
+            streams::after_item(&mut self.shared.borrow_mut(), sub);
+        }
+        outcome
+    }
+
+    /// A daemon signals cache state for watch `watch` (`__cmuxAppWatch`).
+    pub fn watch_state(&mut self, watch: u64, state: &Value) -> Result<(), VmError> {
+        if !self.shared.borrow().watches.contains(&watch) {
+            return Ok(());
+        }
+        let args = (watch as f64, state.to_string());
+        self.entry_unit("watch", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppWatch", args))
     }
 
     pub fn set_settings(&mut self, values: &Value) -> Result<(), VmError> {
@@ -557,9 +614,12 @@ impl AppVm {
             ids
         };
         for id in due {
-            self.entry_unit("timer", move |ctx| {
+            self.shared.borrow_mut().in_timer = true;
+            let fired = self.entry_unit("timer", move |ctx| {
                 call_global::<_, ()>(ctx, "__cmuxAppTimer", (id as f64,))
-            })?;
+            });
+            self.shared.borrow_mut().in_timer = false;
+            fired?;
         }
         Ok(())
     }
@@ -597,6 +657,24 @@ impl AppVm {
     /// Why the VM died, if it did. A dead VM refuses every entry.
     pub fn dead(&self) -> Option<FatalReason> {
         self.dead
+    }
+
+    /// True once a limit (the deadline, memory, the outbox) stopped the engine, possibly in the
+    /// middle of a builtin. QuickJS's error paths there are not all sound: an interrupt inside
+    /// `Array.prototype.find` frees the element it already freed (fixed upstream in quickjs-ng
+    /// e22ce4de4, after the release rquickjs ships), so the heap can hold an object that
+    /// is referenced more times than it is counted. Freeing that runtime walks the heap and
+    /// aborts the process (`gc_decref_child: JS_REF_COUNT(p) > 0`, cmuxterm-hq#15405), or
+    /// reads freed memory with assertions off. Such an engine is never freed: [`Drop`]
+    /// leaks it, bounded by the VM's memory limit.
+    pub fn engine_poisoned(&self) -> bool {
+        self.gate.stopping.load(Ordering::Relaxed)
+    }
+
+    /// Ends the VM without freeing its engine, for a process about to exit: the OS takes the
+    /// memory back, and no engine bug can abort the exit (cmuxterm-hq#15405).
+    pub fn leak(self) {
+        std::mem::forget(self);
     }
 
     /// Evaluates source in the VM (tests and diagnostics); returns its JSON.
@@ -735,6 +813,21 @@ impl AppVm {
     }
 }
 
+impl Drop for AppVm {
+    fn drop(&mut self) {
+        if self.engine_poisoned() {
+            // Leaked: see `engine_poisoned`.
+            return;
+        }
+        // SAFETY: each field is dropped once, here, and `self` is not used afterwards; the
+        // context goes before the runtime it belongs to.
+        unsafe {
+            ManuallyDrop::drop(&mut self.context);
+            ManuallyDrop::drop(&mut self.runtime);
+        }
+    }
+}
+
 /// The VM clock: nanoseconds since `base`, plus any time skipped by [`AppVm::advance_clock`].
 fn clock(base: Instant, skipped: &AtomicU64) -> u64 {
     (base.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64)
@@ -837,9 +930,63 @@ fn install_native<'js>(
                 return;
             }
             let mut shared = s.borrow_mut();
-            if shared.subscriptions.remove(&(sub as u64)) {
-                shared.push(FromHost::Unsubscribe { sub: sub as u64 }, 16);
+            let sub = sub as u64;
+            if shared.subscriptions.remove(&sub) || shared.streams.remove(&sub) {
+                shared.push(FromHost::Unsubscribe { sub }, 16);
             }
+        })?,
+    )?;
+    let (s, g) = (shared.clone(), gate.clone());
+    native.set(
+        "watch",
+        Function::new(
+            ctx.clone(),
+            move |name: V<'js>,
+                  params: V<'js>,
+                  mount: V<'js>,
+                  every: f64|
+                  -> rquickjs::Result<f64> {
+                if g.stopped() {
+                    return Ok(0.0);
+                }
+                let (name, params, mount) = (text(&name)?, text(&params)?, text(&mount)?);
+                let mut shared = s.borrow_mut();
+                let watch = shared.next_sub;
+                shared.next_sub += 1;
+                if shared.subscriptions.len() + shared.watches.len() >= MAX_SUBSCRIPTIONS {
+                    shared.flood();
+                    return Ok(watch as f64);
+                }
+                shared.watches.insert(watch);
+                let bytes = name.len() + params.len() + mount.len();
+                let message = FromHost::Watch {
+                    watch,
+                    name,
+                    params: parse(&params),
+                    mount: (!mount.is_empty()).then_some(mount),
+                    every_seconds: (every.is_finite() && every > 0.0).then_some(every),
+                };
+                shared.push(message, bytes);
+                Ok(watch as f64)
+            },
+        )?,
+    )?;
+    let (s, g) = (shared.clone(), gate.clone());
+    native.set(
+        "unwatch",
+        Function::new(ctx.clone(), move |watch: f64, refresh: bool| {
+            if g.stopped() {
+                return;
+            }
+            let mut shared = s.borrow_mut();
+            let watch = watch as u64;
+            if !shared.watches.contains(&watch) {
+                return;
+            }
+            if !refresh {
+                shared.watches.remove(&watch);
+            }
+            shared.push(FromHost::Unwatch { watch, refresh }, 16);
         })?,
     )?;
     let (s, g) = (shared.clone(), gate.clone());
@@ -851,7 +998,17 @@ fn install_native<'js>(
             }
             let (mount, ops) = (text(&mount)?, text(&ops)?);
             let bytes = mount.len() + ops.len();
-            s.borrow_mut().push(FromHost::Scene { mount, ops: parse(&ops) }, bytes);
+            let mut ops = parse(&ops);
+            // `Particles {choreography}` (particles.rs): a refused document goes out as null,
+            // with a log line naming the first bad path.
+            let mut refused = crate::particles::sanitize_scene_ops(&mut ops);
+            // Motion props (motion.rs, `cmux.motion/1`): canonical values, an invalid one as null.
+            refused.extend(crate::motion::sanitize_scene_ops(&mut ops));
+            let mut shared = s.borrow_mut();
+            for message in refused {
+                shared.log("warn", &message);
+            }
+            shared.push(FromHost::Scene { mount, ops }, bytes);
             Ok(())
         })?,
     )?;
@@ -871,8 +1028,8 @@ fn install_native<'js>(
             }
             let every =
                 Duration::from_millis(if ms.is_finite() && ms > 0.0 { ms as u64 } else { 0 });
-            let every =
-                if repeat { every.max(Duration::from_millis(1000)) } else { every.max(MIN_TIMER) };
+            let floor = if repeat || shared.in_timer { SLOW_TIMER } else { MIN_TIMER };
+            let every = every.max(floor);
             shared
                 .timers
                 .insert(id, Timer { due: Instant::now() + every, repeat: repeat.then_some(every) });
@@ -907,6 +1064,25 @@ fn install_native<'js>(
     )?;
     let (s, g) = (shared.clone(), gate.clone());
     native.set(
+        "keepState",
+        Function::new(ctx.clone(), move |json: V<'js>| -> rquickjs::Result<()> {
+            if g.stopped() {
+                return Ok(());
+            }
+            let json = text(&json)?;
+            let bytes = json.len();
+            let values = parse(&json);
+            let mut shared = s.borrow_mut();
+            // Over a cap: a log line, and the supervisor keeps the last state it got.
+            match crate::protocol::kept_state_refusal(&values, bytes) {
+                Some(why) => shared.log("warn", &why),
+                None => shared.push(FromHost::State { values }, bytes),
+            }
+            Ok(())
+        })?,
+    )?;
+    let (s, g) = (shared.clone(), gate.clone());
+    native.set(
         "commandDone",
         Function::new(
             ctx.clone(),
@@ -933,6 +1109,7 @@ fn install_native<'js>(
             Ok(zone_json(&text(&name)?, at))
         })?,
     )?;
+    streams::install(ctx, &native, shared, gate)?;
     ctx.globals().set("__cmuxAppNative", native)?;
     Ok(())
 }

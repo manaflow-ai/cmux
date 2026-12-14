@@ -4,6 +4,7 @@ import agentKeys from "../../migrations/0016_cmux_vm_agent_keys.sql?raw";
  * on an in-process Postgres (PGlite). No network database is involved.
  */
 import { PGlite } from "@electric-sql/pglite";
+import { freshPg } from "./fresh-pglite.ts";
 import { Effect, Layer, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import ownership from "../../migrations/0001_cmux_vm_ownership.sql?raw";
@@ -27,7 +28,7 @@ const TENANT_A = TenantId.make("team_alpha");
 const TENANT_B = TenantId.make("team_bravo");
 
 beforeEach(async () => {
-  pg = new PGlite();
+  pg = await freshPg();
   await pg.exec(ownership);
   await pg.exec(s2);
   await pg.exec(snapshots);
@@ -200,5 +201,35 @@ describe("API key management store", () => {
     );
     const rows = await pg.query<{ cmux_id: string }>("SELECT cmux_id FROM cmux_vm.audit_log");
     expect(rows.rows).toEqual([{ cmux_id: id }]);
+  });
+});
+
+describe("classic imports", () => {
+  it("lists only rows labelled classic.migration_id that carry every asked label, live or also deleted", async () => {
+    const marker = { "classic.imported_by": "service:importer" };
+    const imported = await run(record(TENANT_A, 1, { "classic.vm_id": "cvm-1", "classic.migration_id": "mig-1", role: "platform", ...marker }));
+    const other = await run(record(TENANT_A, 2, { "classic.vm_id": "cvm-2", "classic.migration_id": "mig-1", role: "platform", ...marker }));
+    await run(record(TENANT_A, 3, { "classic.vm_id": "cvm-1", role: "platform", ...marker }));
+    await run(record(TENANT_A, 5, { "classic.vm_id": "cvm-1", "classic.migration_id": "mig-1", role: "platform" }));
+    await run(record(TENANT_B, 4, { "classic.vm_id": "cvm-1", "classic.migration_id": "mig-1", role: "platform", ...marker }));
+    const list = (labels: Record<string, string>, includeDeleted = false) =>
+      run(Effect.flatMap(SnapshotStore, (store) => store.listClassicImports(TENANT_A, { labels, includeDeleted, limit: 10 })));
+
+    expect((await list({ role: "platform" })).map((row) => row.id)).toEqual([other, imported]);
+    const [row] = await list({ "classic.vm_id": "cvm-1", "classic.migration_id": "mig-1" });
+    expect(row).toMatchObject({ id: imported, createdBy: "key:test", deleted: false });
+    expect(row?.upstreamId).toMatch(/^sc-/);
+
+    const bind = (label: string) => run(Effect.flatMap(SnapshotStore, (store) => store.bindClassicImportKey(TENANT_A, imported, label)));
+    expect(await bind("classic.import_key/abc")).toBe(true);
+    expect(await bind("classic.import_key/abc")).toBe(true);
+    expect((await list({ "classic.import_key/abc": "1" })).map((found) => found.id)).toEqual([imported]);
+    for (let n = 0; n < 11; n += 1) expect(await bind(`classic.import_key/k${n}`)).toBe(true);
+    expect(await bind("classic.import_key/over")).toBe(false);
+
+    await run(Effect.flatMap(SnapshotStore, (store) => store.markDeleted(TENANT_A, imported, new Date())));
+    expect(await bind("classic.import_key/late")).toBe(false);
+    expect(await list({ "classic.vm_id": "cvm-1" })).toEqual([]);
+    expect(await list({ "classic.vm_id": "cvm-1" }, true)).toEqual([expect.objectContaining({ id: imported, deleted: true })]);
   });
 });

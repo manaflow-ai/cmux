@@ -1,7 +1,7 @@
 //! A Claude turn that ends with a steer unread (`claude_stdio/carry.rs`): the host reads
 //! nothing more of Claude Code's output until the next turn's prompt comes, so what Claude says
 //! in that turn is logged in it, never in the turn that ended (Leo, 2026-10-29: "you clearly
-//! just ended some fucking turns, and it still fucking shows this.").
+//! just ended some turns, and it still shows this.").
 
 use super::*;
 
@@ -20,6 +20,8 @@ fn claude_spec(dir: &Path, session: &str) -> SpawnSpec {
         prompt_suggestions: true,
         recap: None,
         claude_session_id: None,
+        stop_condition: false,
+        resumes_cut_turn: false,
     });
     spec
 }

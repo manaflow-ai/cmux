@@ -1,6 +1,7 @@
 package import AppKit
 import CmuxNextBrowser
 package import CmuxNextBrowserAutomation
+import CmuxNextWakeups
 package import WebKit
 
 /// Off-screen render windows for agent-driven WebKit tabs that no pane shows
@@ -23,15 +24,43 @@ package import WebKit
 /// minimized or covered window goes back to its pane (``AgentRenderHome``)
 /// when that window draws again (``windowDidChangeOcclusion(_:)``, from the
 /// window's delegate).
+///
+/// Parked render windows are bounded in count (``defaultMaxParked``, LRU) and
+/// released after ``defaultIdleTimeout`` without an agent call, so long-running
+/// sessions never accumulate idle off-screen panels in WindowServer. Evicting
+/// or suspending a panel restores WebKit occlusion detection, closes the
+/// off-screen panel, and returns a tab that left a hidden pane back to its
+/// ``AgentRenderHome``; a subsequent agent call re-parks it transparently.
 @MainActor
 package final class AgentRenderWindows {
-    /// - Parameter windowDraws: Whether a window draws its content; the
-    ///   default reads AppKit (`NSWindow.drawsContent`). Tests pass a fixed answer.
-    package init(windowDraws: @escaping @MainActor (NSWindow) -> Bool = { $0.drawsContent }) {
+    /// Maximum number of concurrent off-screen render panels kept for hidden
+    /// agent-driven tabs before the least recently used panel is suspended.
+    package static let defaultMaxParked = 4
+    /// How long an idle off-screen render panel stays alive after its last
+    /// agent touch before being suspended automatically.
+    package static let defaultIdleTimeout: Duration = .seconds(30)
+
+    /// - Parameters:
+    ///   - windowDraws: Whether a window draws its content; the
+    ///     default reads AppKit (`NSWindow.drawsContent`). Tests pass a fixed answer.
+    ///   - maxParked: Upper bound on concurrent parked render panels (clamped to at least 1).
+    ///   - idleTimeout: Idle duration after which a parked panel is automatically suspended;
+    ///     `nil` disables automatic idle suspension (used by tests that check occlusion alone).
+    ///   - clock: Clock for idle suspension timers (injectable in tests).
+    package init(windowDraws: @escaping @MainActor (NSWindow) -> Bool = { $0.drawsContent },
+                 maxParked: Int = AgentRenderWindows.defaultMaxParked,
+                 idleTimeout: Duration? = AgentRenderWindows.defaultIdleTimeout,
+                 clock: any Clock<Duration> = ContinuousClock()) {
         self.windowDraws = windowDraws
+        self.maxParked = max(1, maxParked)
+        self.idleTimeout = idleTimeout
+        self.clock = clock
     }
 
     private let windowDraws: @MainActor (NSWindow) -> Bool
+    private let maxParked: Int
+    private let idleTimeout: Duration?
+    private let clock: any Clock<Duration>
     /// Per parked tab that left a window that did not draw: where it goes back when that window draws.
     private var returns: [String: Return] = [:]
 
@@ -47,8 +76,15 @@ package final class AgentRenderWindows {
     package static let viewport = NSSize(width: 1280, height: 800)
 
     private var parked: [String: AgentRenderPanel] = [:]
+    /// LRU order of parked tab IDs: oldest (eviction candidate) first, most recently used last.
+    private var order: [String] = []
+    /// Per parked tab idle release timer.
+    private var idleTimers: [String: DemandTimer] = [:]
     /// WebKit private calls (occlusion detection) for the parked pages.
     package let privateCalls = WebKitPrivateCalls()
+
+    /// Number of off-screen render panels currently alive.
+    package var parkedCount: Int { parked.count }
 
     /// Moves a hidden tab's `chrome` into its render window, with `webView`
     /// (a WebKit page) first responder there. A Chromium tab's content view
@@ -56,6 +92,11 @@ package final class AgentRenderWindows {
     /// there and activates it). True when it moved; false when a window
     /// shows the tab (a pane, or this render window already).
     package func keepRendering(tabID: String, chrome: NSView, webView: WKWebView?) -> Bool {
+        // Already parked in its own render window: refresh LRU recency and idle timer.
+        if let existing = parked[tabID], chrome.window === existing {
+            touch(tabID)
+            return false
+        }
         // A chrome its pane parked hidden (`PaneContentView+Parking`) is a
         // background tab too, and so is one in a parked workspace (hidden in
         // place, still in the window): its pane takes it back when the
@@ -65,23 +106,64 @@ package final class AgentRenderWindows {
         // Also a parked workspace's window: its pane, shown while the window drew nothing, waits for it to draw.
         let source = chrome.window
         let home = Self.home(of: chrome)
+        clearTracking(tabID: tabID)
         parked.removeValue(forKey: tabID)?.finish()
+        evictIfNeeded(excluding: tabID)
         let panel = AgentRenderPanel(viewport: Self.viewport, screens: NSScreen.screens.map(\.frame), privateCalls: privateCalls)
         panel.onRelease = { [weak self, weak panel] in
             guard let self, let panel, self.parked[tabID] === panel else { return }
             self.parked[tabID] = nil
             self.returns[tabID] = nil
+            self.clearTracking(tabID: tabID)
         }
         panel.park(chrome, webView: webView)
         parked[tabID] = panel
         returns[tabID] = source.map { Return(chrome: chrome, home: home, window: $0) }
+        touch(tabID)
         return true
+    }
+
+    /// Suspends and releases a parked tab's off-screen render window (LRU
+    /// eviction or idle timeout). Restores occlusion detection, closes the
+    /// panel, and returns the chrome to its pane when it left one.
+    package func suspend(tabID: String) {
+        clearTracking(tabID: tabID)
+        let way = returns.removeValue(forKey: tabID)
+        guard let panel = parked.removeValue(forKey: tabID) else { return }
+        panel.finish()
+        if let chrome = way?.chrome, let home = way?.home {
+            home.takeBack(chrome)
+        }
     }
 
     /// The tab closed: its render window goes.
     package func release(tabID: String) {
+        clearTracking(tabID: tabID)
         returns[tabID] = nil
         parked.removeValue(forKey: tabID)?.finish()
+    }
+
+    private func touch(_ tabID: String) {
+        order.removeAll { $0 == tabID }
+        order.append(tabID)
+        guard let idleTimeout else { return }
+        let timer = idleTimers[tabID] ?? DemandTimer(owner: "browser-host.agent-render-idle", clock: clock)
+        idleTimers[tabID] = timer
+        timer.schedule(after: idleTimeout, reason: "idle-suspend") { @MainActor [weak self] in
+            self?.suspend(tabID: tabID)
+        }
+    }
+
+    private func clearTracking(tabID: String) {
+        order.removeAll { $0 == tabID }
+        idleTimers.removeValue(forKey: tabID)?.cancel()
+    }
+
+    private func evictIfNeeded(excluding tabID: String) {
+        while parked.count >= maxParked {
+            guard let victim = order.first(where: { $0 != tabID }) ?? parked.keys.first(where: { $0 != tabID }) else { break }
+            suspend(tabID: victim)
+        }
     }
 
     /// The nearest ancestor of `chrome` that takes tabs back (a pane).
@@ -104,6 +186,9 @@ package final class AgentRenderWindows {
             if let chrome = way.chrome, let home = way.home { home.takeBack(chrome) }
         }
     }
+
+    /// The parked render window of `tabID`, for tests.
+    package func panel(for tabID: String) -> AgentRenderPanel? { parked[tabID] }
 
     /// The frame of a render window of `size`: left of and below every
     /// screen, with a margin, so a screen added later at the old edge does
@@ -154,6 +239,29 @@ package final class AgentRenderPanel: NSPanel {
         contentView = content
     }
 
+    /// The parked page's input window sits with this panel, off every screen: out of Mission Control (cmux#48535).
+    /// The child is optional: macOS 14.0's AppKit sends nil (ShellWindow.addChildWindow), and AppKit ignores it.
+    package override func addChildWindow(_ childWin: NSWindow?, ordered place: NSWindow.OrderingMode) {
+        guard let childWin else { return }
+        ChromiumPageWindowMissionControl.keepOut(childWin)
+        super.addChildWindow(childWin, ordered: place)
+    }
+
+    /// Off every screen, always. A render window on a screen showed its page over the person's
+    /// windows, the other apps' too: the panel draws nothing, but the Chromium page window it
+    /// carries draws the page (cmux#56429: a chat's question card, "Answered in chat", over Slack).
+    /// AppKit's constraint pulls a window that lies on no screen back onto one when it orders it,
+    /// and a display change (an external display waking, a lid opening) moves it with a new frame:
+    /// the constraint keeps the frame, and every frame set keeps its size and goes off the screens
+    /// there are now.
+    package override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    package override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(AgentRenderWindows.frame(for: frameRect.size, screens: NSScreen.screens.map(\.frame)), display: flag)
+    }
+
+    package override func setFrameOrigin(_ point: NSPoint) { setFrame(NSRect(origin: point, size: frame.size), display: false) }
+
     // WebKit reads these from framework callbacks; the panel stays main-thread owned.
     package nonisolated override var canBecomeKey: Bool { false }
     package nonisolated override var canBecomeMain: Bool { false }
@@ -185,6 +293,7 @@ package final class AgentRenderPanel: NSPanel {
         if let webView { privateCalls.setOcclusionDetection(true, on: webView) }
         (contentView as? AgentRenderContentView)?.onSubviewLeave = nil
         contentView?.subviews.forEach { $0.removeFromSuperview() }
+        contentView = nil
         orderOut(nil)
         close()
         let release = onRelease

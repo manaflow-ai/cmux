@@ -15,6 +15,12 @@ use crate::agent_link::AgentLink;
 const OWNER_QUERY_BYTES: usize = 1024;
 const OWNER_REPLY_BYTES: usize = 32 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    /// The rows of this daemon's own chats a lookup built (`located_summaries_for`).
+    static LOCATED_OWN_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl Hub {
     /// Validates the selector on the owner-query `_acpmux/resolve` ingress.
     pub(crate) fn validate_owner_selector(query: &str) -> Result<&str, RpcError> {
@@ -80,9 +86,11 @@ impl Hub {
         }
         let parsed = if bead_only { None } else { crate::agent_link::find(query) };
         let named = parsed.as_ref().and_then(|link| link.as_ref().ok());
-        let names = Names::new(query, named, bead_only);
+        let alias = if bead_only || named.is_some() { None } else { self.reply_to_name(query) };
+        let names = Names::new(query, named, bead_only, alias.clone());
         let keep = |r: &RemoteSession| names.may_name(r);
-        let mut summaries = self.located_summaries_for(&keep, false, own_only);
+        let keep_own = |s: &Session| s.read_meta(|m| names.may_name_own(m));
+        let mut summaries = self.located_summaries_for(&keep_own, &keep, false, own_only);
         // Whether `summaries` holds closed chats too (moved chats' targets are read as it was).
         let mut all = false;
         if bead_only {
@@ -93,7 +101,7 @@ impl Hub {
             if found.is_empty() {
                 // Closed records are retained for explicit history lookups, but are not part of
                 // the repeated live index walk.
-                summaries = self.located_summaries_for(&keep, true, own_only);
+                summaries = self.located_summaries_for(&keep_own, &keep, true, own_only);
                 found = by_bead(&summaries, query);
             }
             if found.is_empty() {
@@ -111,7 +119,7 @@ impl Hub {
                 return Err(RpcError::invalid_params(format!("not a usable agent link: {e}")));
             }
             Some(Ok(link)) => {
-                let found = by_link(&summaries, &link, &own);
+                let found = by_link(&summaries, &link, &own)?;
                 (Some(link), found)
             }
             None => {
@@ -119,7 +127,8 @@ impl Hub {
                 if !exact_live.is_empty() {
                     (None, exact_live)
                 } else {
-                    (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+                    (summaries, all) =
+                        (self.located_summaries_for(&keep_own, &keep, true, own_only), true);
                     let exact_all = by_key_exact(&summaries, query, &own);
                     if !exact_all.is_empty() {
                         (None, exact_all)
@@ -142,21 +151,39 @@ impl Hub {
         if found.is_empty() && link.is_some() {
             // A name or id that explicitly asks for a closed chat is resolved on demand. The
             // common live lookup above never walks those records.
-            (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+            (summaries, all) = (self.located_summaries_for(&keep_own, &keep, true, own_only), true);
             (link, found) = match parsed.clone() {
                 Some(Err(e)) => {
                     return Err(RpcError::invalid_params(format!("not a usable agent link: {e}")));
                 }
                 Some(Ok(link)) => {
-                    let found = by_link(&summaries, &link, &own);
+                    let found = by_link(&summaries, &link, &own)?;
                     (Some(link), found)
                 }
                 None => (None, by_key(&summaries, query, &own)),
             };
         }
         if found.is_empty() && link.is_none() && !all {
-            (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+            (summaries, all) = (self.located_summaries_for(&keep_own, &keep, true, own_only), true);
             found = by_key(&summaries, query, &own);
+        }
+        if link.is_none() {
+            found = answering_rows(&summaries, found, &own);
+            if found.is_empty()
+                && let Some(target) = self.reply_to_name(query)
+            {
+                // A name a deleted session had: its answering session here (`reply_to.rs`).
+                found = by_key_exact(&summaries, &target, &own)
+                    .into_iter()
+                    .filter(|r| r["peer"].as_str().is_none() && is_live(r))
+                    .collect();
+            }
+            // A name whose own session is closed or gone: the newest live session on its host
+            // that answers for it, before any peer's namesake.
+            if let Some(row) = standing_in(&summaries, &found, query, &own, alias.as_deref()) {
+                found = vec![row];
+            }
+            found = prefer_live_local(found, query);
         }
         if found.is_empty() {
             let e = RpcError::not_found(self.unfound(query, link.as_ref(), shown));
@@ -198,7 +225,8 @@ impl Hub {
             Vec::new()
         } else {
             let to = |r: &RemoteSession| targets.contains(&r.receipt.mux_session_id.as_str());
-            self.located_summaries_for(&to, all, own_only)
+            let to_own = |s: &Session| targets.contains(&s.id.as_str());
+            self.located_summaries_for(&to_own, &to, all, own_only)
         };
         let found = follow_moves(found, &moved, own);
         let matches: Vec<Value> = found.iter().map(|s| card(s, shown)).collect();
@@ -257,8 +285,18 @@ impl Hub {
             })
         };
         let here: Vec<&str> = here.iter().map(String::as_str).collect();
+        let keep_own = |s: &Session| {
+            s.read_meta(|m| {
+                let family = m.family.as_deref().unwrap_or(m.harness.as_str());
+                m.agent_session_id.as_deref().is_some_and(|session| {
+                    here.iter().any(|h| {
+                        minted_harnesses(family).any(|harness| key.id(h, harness, session) == id)
+                    })
+                })
+            })
+        };
         for all in [false, true] {
-            let summaries = self.located_summaries_for(&keep, all, own_only);
+            let summaries = self.located_summaries_for(&keep_own, &keep, all, own_only);
             let found: Vec<&Value> = summaries
                 .iter()
                 .filter(|s| match s["peer"].as_str() {
@@ -273,20 +311,47 @@ impl Hub {
         Err(unfound())
     }
 
+    /// The rows `keep_own` (this daemon's chats, judged from their records) and `keep` (peers'
+    /// rows, judged in place) take, newest first: no other row is built or copied.
     fn located_summaries_for(
         &self,
+        keep_own: &dyn Fn(&Session) -> bool,
         keep: &dyn Fn(&RemoteSession) -> bool,
         closed: bool,
         own_only: bool,
     ) -> Vec<Value> {
+        #[cfg(test)]
+        let counted = |_: &Arc<Session>| LOCATED_OWN_ROWS.with(|c| c.set(c.get() + 1));
+        #[cfg(not(test))]
+        let counted = |_: &Arc<Session>| ();
         let mut v: Vec<Value> = if closed {
-            self.sessions().iter().map(|s| self.cached_closed_summary(s, true)).collect()
+            self.sessions()
+                .iter()
+                .filter(|s| keep_own(s))
+                .inspect(|s| counted(s))
+                .map(|s| self.cached_closed_summary(s, true))
+                .collect()
         } else {
-            self.indexed_live_sessions().iter().map(|s| self.session_summary(s)).collect()
+            self.indexed_live_sessions()
+                .iter()
+                .filter(|s| keep_own(s))
+                .inspect(|s| counted(s))
+                .map(|s| self.session_summary(s))
+                .collect()
         };
         if !own_only {
+            // A hub move keeps the chat's id, so a peer's or the hub's row with the id of a chat
+            // live here is the copy it left there (or one still arriving): that machine's next
+            // heartbeat drops it, and until then the chat here is the one a key names. Without
+            // this, a bare id right after a move back named two live chats and every control
+            // command refused it as ambiguous (2026-11-29 00:52Z: each return's purge exited 2).
+            let here: std::collections::HashSet<String> =
+                self.live_session_handles().iter().map(|s| s.id.clone()).collect();
             let open = |r: &RemoteSession| !r.summary.closed();
-            self.visit_remote_sessions(|r| (closed || open(r)) && keep(r), |row| v.push(row));
+            self.visit_remote_sessions(
+                |r| (closed || open(r)) && keep(r) && !here.contains(&r.receipt.mux_session_id),
+                |row| v.push(row),
+            );
         }
         super::session_pages::sort_session_summaries(&mut v);
         v
@@ -299,9 +364,11 @@ impl Hub {
             .sessions()
             .iter()
             .filter_map(|s| {
-                self.cached_closed_summary(s, true).get("name")?.as_str().map(str::to_owned)
+                s.read_meta(|m| {
+                    crate::session_name::contains_ignore_case(&m.name, lower)
+                        .then(|| m.name.clone())
+                })
             })
-            .filter(|n| crate::session_name::contains_ignore_case(n, lower))
             .collect();
         names.extend(self.remote_names_containing(lower));
         names
@@ -432,6 +499,100 @@ fn host_of<'a>(summary: &'a Value, own: &'a str) -> &'a str {
     summary["peer"].as_str().unwrap_or(own)
 }
 
+/// Not closed, and not a peer's stale or unreachable copy.
+fn is_live(row: &Value) -> bool {
+    row["status"].as_str() != Some("closed")
+        && row["stale"].as_bool() != Some(true)
+        && !matches!(row["peerState"].as_str(), Some("offline" | "reconnecting" | "disconnected"))
+}
+
+/// `found` with each session that named an answering session and runs no turn replaced by that
+/// session on the same host, when it is listed and live (`reply_to.rs`).
+fn answering_rows<'a>(summaries: &'a [Value], found: Vec<&'a Value>, own: &str) -> Vec<&'a Value> {
+    let mut out: Vec<&Value> = Vec::with_capacity(found.len());
+    for row in found {
+        let answerer = crate::reply_to::of_row(row)
+            .filter(|_| crate::reply_to::is_resting(row["status"].as_str().unwrap_or_default()))
+            .and_then(|target| {
+                let key = match row["peer"].as_str() {
+                    Some(peer) => format!("{peer}/{target}"),
+                    None => format!("{own}/{target}"),
+                };
+                by_key_exact(summaries, &key, own)
+                    .into_iter()
+                    .find(|r| r["peer"] == row["peer"] && is_live(r))
+            });
+        let row = answerer.unwrap_or(row);
+        if !out.iter().any(|r| std::ptr::eq(*r, row)) {
+            out.push(row);
+        }
+    }
+    out
+}
+
+/// A bare `query` that a live session of this machine has as its whole name or its
+/// `session.alias`: those sessions only, never peers' namesakes (`reply_to.rs`). With none here,
+/// the live peers' sessions that have it (`HOST/query`), never a stale or unreachable copy: a
+/// bare `chief` reached one peer's unreachable Chief while another peer's answered (2026-12-09).
+fn prefer_live_local<'a>(found: Vec<&'a Value>, query: &str) -> Vec<&'a Value> {
+    if found.len() < 2 || query.contains('/') {
+        return found;
+    }
+    let names = |r: &Value| {
+        let short = match (r["name"].as_str(), r["peer"].as_str()) {
+            (Some(name), Some(peer)) => {
+                name.strip_prefix(peer).and_then(|rest| rest.strip_prefix('/')).or(Some(name))
+            }
+            (name, _) => name,
+        };
+        short == Some(query)
+            || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(query)
+    };
+    let live: Vec<&Value> = found.iter().copied().filter(|r| is_live(r) && names(r)).collect();
+    let local: Vec<&Value> =
+        live.iter().copied().filter(|r| r["peer"].as_str().is_none()).collect();
+    if !local.is_empty() {
+        local
+    } else if !live.is_empty() {
+        live
+    } else {
+        found
+    }
+}
+
+/// The live session that answers for `query` when no live session on its host has it as its
+/// name or `session.alias`: the newest one there tagged `session.reply_to=<that name>` (ids are
+/// time-ordered). `alias` is the table's target for an old name here (`reply_to.rs`). The Chief
+/// app tags each turn `session.reply_to=chief`; with this machine's `chief` session closed,
+/// `chief` reached a peer's Chief, `HOST/chief` the closed one and old turn names nothing
+/// (2026-12-11).
+fn standing_in<'a>(
+    summaries: &'a [Value],
+    found: &[&'a Value],
+    query: &str,
+    own: &str,
+    alias: Option<&str>,
+) -> Option<&'a Value> {
+    let (peer, name) = match query.split_once('/') {
+        Some((host, name)) if !name.contains('/') => ((host != own).then_some(host), name),
+        Some(_) => return None,
+        None => (None, query),
+    };
+    // The table names this machine's old names only.
+    let wanted = if peer.is_none() { alias.unwrap_or(name) } else { name };
+    let on_host = |r: &Value| r["peer"].as_str() == peer;
+    let has = |r: &Value, key: &str| {
+        bare_name(r) == key || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(key)
+    };
+    if found.iter().any(|r| is_live(r) && on_host(r) && (has(r, name) || has(r, wanted))) {
+        return None;
+    }
+    summaries
+        .iter()
+        .filter(|r| is_live(r) && on_host(r) && crate::reply_to::of_row(r) == Some(wanted))
+        .max_by(|a, b| a["sessionId"].as_str().cmp(&b["sessionId"].as_str()))
+}
+
 /// A summary's name without its peer's `peer/` prefix.
 fn bare_name(summary: &Value) -> &str {
     let name = summary["name"].as_str().unwrap_or_default();
@@ -458,18 +619,60 @@ fn minted_harnesses(family: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The sessions whose harness session id and family are the link's, those on the host the link
-/// names first, then this daemon's, newest first within.
-fn by_link<'a>(summaries: &'a [Value], link: &AgentLink, own: &str) -> Vec<&'a Value> {
+/// names first, then this daemon's, newest first within. An explicit `handle:` selector is
+/// mutable. The legacy id form never falls back to a handle after its chat disappears.
+fn by_link<'a>(
+    summaries: &'a [Value],
+    link: &AgentLink,
+    own: &str,
+) -> Result<Vec<&'a Value>, RpcError> {
+    // The app's tab rows mint a link under the tab's harness (`claude-opus`), acpmux's own rows
+    // under its family (`claude`): either names the session (cmux-tui-core `tab_agent.rs`).
+    let names = |s: &Value| {
+        family_of(s) == link.harness || s["harness"].as_str() == Some(link.harness.as_str())
+    };
     let mut found: Vec<&Value> = summaries
         .iter()
         .filter(|s| s["agentSessionId"].as_str() == Some(link.session.as_str()))
-        .filter(|s| family_of(s) == link.harness)
+        .filter(|s| names(s))
         .collect();
+    // A sender may issue a link before its harness assigns a native ID.
+    // Keep those links usable after that ID arrives. Native IDs win collisions.
+    if found.is_empty() && !link.session.starts_with("handle:") {
+        found.extend(summaries.iter().filter(|s| {
+            let Some(id) = s["sessionId"].as_str() else { return false };
+            let bare = s["peer"]
+                .as_str()
+                .and_then(|peer| id.strip_prefix(peer)?.strip_prefix('/'))
+                .unwrap_or(id);
+            bare == link.session && names(s)
+        }));
+    }
     let on_hint =
         |s: &Value| link.host.as_deref().is_some_and(|h| host_of(s, own).eq_ignore_ascii_case(h));
+    if found.is_empty()
+        && let Some(handle) = link.session.strip_prefix("handle:")
+        && crate::session_handle::valid(handle)
+    {
+        found.extend(summaries.iter().filter(|s| {
+            family_of(s) == link.harness
+                && (link.host.is_none() || on_hint(s))
+                && handle_matches(s, handle)
+        }));
+        if found.iter().any(|s| s["status"] != "closed") {
+            found.retain(|s| s["status"] != "closed");
+        }
+        if found.len() > 1 {
+            return Err(RpcError::invalid_params(format!(
+                "handle {:?} names multiple sessions; add the host or use the session's ID link",
+                handle,
+            ))
+            .with_data(json!({"reason": super::key_route::AMBIGUOUS})));
+        }
+    }
     // Stable: the newest-first order of `all_session_summaries` stays within each rank.
     found.sort_by_key(|s| (!on_hint(s), s["peer"].is_string()));
-    found
+    Ok(found)
 }
 
 /// `found`, with each chat that moved away (`movedTo`) after where it went: the copy it moved to
@@ -590,7 +793,9 @@ fn by_key_exact<'a>(summaries: &'a [Value], key: &str, own: &str) -> Vec<&'a Val
         return summaries
             .iter()
             .filter(|s| host_of(s, own).eq_ignore_ascii_case(host))
-            .filter(|s| bare_name(s) == rest || s["name"].as_str() == Some(key))
+            .filter(|s| {
+                bare_name(s) == rest || s["name"].as_str() == Some(key) || handle_matches(s, rest)
+            })
             .collect();
     }
     summaries
@@ -601,6 +806,7 @@ fn by_key_exact<'a>(summaries: &'a [Value], key: &str, own: &str) -> Vec<&'a Val
                 .any(|field| s[*field].as_str() == Some(key))
                 || s["name"].as_str() == Some(key)
                 || bare_name(s) == key
+                || handle_matches(s, key)
         })
         .collect()
 }
@@ -614,14 +820,21 @@ struct Names<'q> {
     bead: Option<String>,
     /// The host a `HOST/...` key names.
     host: Option<&'q str>,
+    /// The session the reply-to table says answers for the query here (`reply_to.rs`).
+    alias: Option<String>,
 }
 
 impl<'q> Names<'q> {
-    fn new(query: &'q str, link: Option<&'q AgentLink>, bead_only: bool) -> Self {
+    fn new(
+        query: &'q str,
+        link: Option<&'q AgentLink>,
+        bead_only: bool,
+        alias: Option<String>,
+    ) -> Self {
         let bead =
             (bead_only || crate::beads::is_bead_id(query)).then(|| crate::beads::tag_key(query));
         let host = query.split_once('/').map(|(host, _)| host);
-        Self { query, link, bead_only, bead, host }
+        Self { query, link, bead_only, bead, host, alias }
     }
 
     /// Whether peer row `r` could be among the matches: whatever `by_bead` (`bead_only`),
@@ -638,7 +851,11 @@ impl<'q> Names<'q> {
             return bead();
         }
         if let Some(link) = self.link {
-            return s.agent_session_id() == Some(link.session.as_str());
+            return s.agent_session_id() == Some(link.session.as_str())
+                || r.receipt.mux_session_id == link.session
+                || link.session.strip_prefix("handle:").is_some_and(|handle| {
+                    crate::session_handle::matches(s.handle(), &r.receipt.mux_session_id, handle)
+                });
         }
         let q = self.query;
         let mux = r.receipt.mux_session_id.as_str();
@@ -646,6 +863,7 @@ impl<'q> Names<'q> {
         let bare =
             name.strip_prefix(r.peer.as_str()).and_then(|n| n.strip_prefix('/')).unwrap_or(name);
         mux.starts_with(q)
+            || crate::session_handle::matches(s.handle(), mux, q)
             || bare.starts_with(q)
             || name == q
             || crate::session_name::ends_with_segments(bare, q)
@@ -654,6 +872,56 @@ impl<'q> Names<'q> {
             || s.agent_session_id() == Some(q)
             || bead()
     }
+}
+
+impl Names<'_> {
+    /// Whether chat `m` here answers for the query (`session.reply_to` is its name, its
+    /// `HOST/NAME`'s name, or the table's target for it), so `standing_in` can pick it when the
+    /// session of that name is closed or gone.
+    fn answers_for(&self, m: &crate::store::SessionMeta) -> bool {
+        let Some(tag) = m.tags.get(crate::reply_to::TAG) else { return false };
+        let target = tag.value.trim();
+        let rest = self.query.split_once('/').map(|(_, rest)| rest);
+        !target.is_empty()
+            && (target == self.query
+                || Some(target) == rest
+                || self.alias.as_deref() == Some(target))
+    }
+
+    /// Whether this daemon's chat of record `m` could be among the matches: `may_name` for a
+    /// row here, read from the fields its row copies (`sessionId`, `name`, `handle`,
+    /// `agentSessionId`, `tags`), so a chat no matcher could take has no row built. A
+    /// `HOST/REST` key names a chat here by `REST` too, so both are tried.
+    fn may_name_own(&self, m: &crate::store::SessionMeta) -> bool {
+        let bead = || self.bead.as_ref().is_some_and(|tag| m.tags.contains_key(tag));
+        if self.bead_only {
+            return bead();
+        }
+        let handle = m.spoken_handle();
+        if let Some(link) = self.link {
+            return m.agent_session_id.as_deref() == Some(link.session.as_str())
+                || m.id == link.session
+                || link
+                    .session
+                    .strip_prefix("handle:")
+                    .is_some_and(|key| crate::session_handle::matches(Some(&handle), &m.id, key));
+        }
+        let rest = self.query.split_once('/').map(|(_, rest)| rest);
+        std::iter::once(self.query).chain(rest).any(|key| {
+            m.id.starts_with(key)
+                || m.name.starts_with(key)
+                || crate::session_name::ends_with_segments(&m.name, key)
+                || crate::session_handle::matches(Some(&handle), &m.id, key)
+                || m.agent_session_id.as_deref() == Some(key)
+        }) || bead()
+            || self.answers_for(m)
+    }
+}
+
+fn handle_matches(summary: &Value, key: &str) -> bool {
+    summary["sessionId"]
+        .as_str()
+        .is_some_and(|id| crate::session_handle::matches(summary["handle"].as_str(), id, key))
 }
 
 /// The sessions whose last name segment is `key` (`session_name::ends_with_segments`).
@@ -689,6 +957,9 @@ fn card(s: &Value, own: Option<&str>) -> Value {
         "qualifiedSessionId": s["qualifiedSessionId"],
         "agentSessionId": s["agentSessionId"],
         "name": s["name"],
+        "handle": s["sessionId"].as_str().map(|id| {
+            crate::session_handle::display(s["handle"].as_str(), id)
+        }),
         "harness": s["harness"],
         "family": s["family"],
         "model": s["model"],
@@ -728,247 +999,6 @@ fn link_of(s: &Value, host: Option<&str>) -> Value {
     link.web_url().map_or(Value::Null, Value::String)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn link(text: &str) -> AgentLink {
-        crate::agent_link::find(text).unwrap().unwrap()
-    }
-
-    fn rows() -> Vec<Value> {
-        vec![
-            json!({"sessionId": "m1", "qualifiedSessionId": "local/m1", "agentSessionId": "a1",
-                   "name": "review", "family": "claude", "harness": "claude"}),
-            json!({"sessionId": "m2", "qualifiedSessionId": "hb/m2", "agentSessionId": "a2",
-                   "name": "hb/builder", "family": "codex", "harness": "codex", "peer": "hb"}),
-            json!({"sessionId": "m3", "qualifiedSessionId": "hb/m3", "agentSessionId": "a1",
-                   "name": "hb/review", "family": "claude", "harness": "claude", "peer": "hb",
-                   "tags": {"bead:cx-ab1.2": "1"}}),
-        ]
-    }
-
-    fn ids(found: &[&Value]) -> Vec<String> {
-        found.iter().map(|s| s["sessionId"].as_str().unwrap().to_owned()).collect()
-    }
-
-    #[test]
-    fn a_link_finds_its_harness_session_on_the_host_it_names_first() {
-        let rows = rows();
-        let here = link("https://cmux.com/deeplink/agent?harness=claude&session=a1");
-        assert_eq!(ids(&by_link(&rows, &here, "big-red")), ["m1", "m3"]);
-        let on_hb = link("https://cmux.com/deeplink/agent?harness=claude&session=a1&host=hb");
-        assert_eq!(ids(&by_link(&rows, &on_hb, "big-red")), ["m3", "m1"]);
-        // The link's harness must be the session's family, or an older peer's harness.
-        let wrong = link("https://cmux.com/deeplink/agent?harness=codex&session=a1");
-        assert!(by_link(&rows, &wrong, "big-red").is_empty());
-        let old = [
-            json!({"sessionId": "o1", "agentSessionId": "a7", "name": "x", "harness": "codex"}),
-            json!({"sessionId": "o2", "agentSessionId": "a7", "name": "y", "harness": "claude"}),
-        ];
-        let claude = link("https://cmux.com/deeplink/agent?harness=claude&session=a7");
-        assert_eq!(ids(&by_link(&old, &claude, "big-red")), ["o2"]);
-    }
-
-    /// A peer's connection reads a card's session text masked, as it reads a summary's.
-    #[test]
-    fn a_card_reads_masked_on_a_peers_connection() {
-        let token = format!("gh{}_{}", "p", "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jS1234");
-        let summary = json!({
-            "sessionId": "m1", "harness": "claude", "lastSeq": 3, "name": "deploy",
-            "title": format!("rotate {token}"), "lastPrompt": format!("push {token}"),
-            "lastMessage": {"role": "agent", "text": format!("used {token}")},
-            "lastTurn": {"status": "failed", "errorText": format!("bad {token}")},
-        });
-        let reply = json!({"session": card(&summary, Some("big-red")), "matches": [card(&summary, Some("big-red"))]});
-        let msg = crate::rpc::Message::ok(json!(1), reply);
-        let Some(crate::rpc::Message::Response { result: Some(masked), .. }) =
-            crate::server::peer_text::masked(&msg)
-        else {
-            panic!("a card with a secret is not masked for a peer");
-        };
-        assert!(!masked.to_string().contains("ghp_"), "{masked}");
-        assert_eq!(masked["session"]["lastMessage"]["text"], "used [GitHub Personal Access Token]");
-        assert_eq!(masked["session"]["name"], "deploy");
-    }
-
-    #[test]
-    fn a_link_to_a_moved_chat_leads_to_where_it_runs_now() {
-        // m1 ran on desk-mac and moved to gcp-1, keeping its ids (`transfer_in.rs`).
-        let rows = vec![
-            json!({"sessionId": "m1", "agentSessionId": "a1", "name": "fix", "family": "codex",
-                   "harness": "codex", "status": "closed",
-                   "movedTo": {"host": "gcp-1", "sessionId": "m1", "cwd": "/home/cmux/w"}}),
-            json!({"sessionId": "m1", "agentSessionId": "a1", "name": "gcp-1/fix",
-                   "family": "codex", "harness": "codex", "peer": "gcp-1", "status": "idle"}),
-        ];
-        let footer = link("https://cmux.com/deeplink/agent?harness=codex&session=a1&host=desk-mac");
-        let found = follow_moves(by_link(&rows, &footer, "desk-mac"), &rows, "desk-mac");
-        assert_eq!(found[0]["peer"], "gcp-1", "the live copy first: {found:?}");
-        assert!(found[1]["movedTo"].is_object());
-        // By id or name too, and the target joins even when only the moved copy matched.
-        let found = follow_moves(by_key(&rows, "desk-mac/fix", "desk-mac"), &rows, "desk-mac");
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert_eq!(found[0]["peer"], "gcp-1");
-        // A target not listed (its peer is gone): the moved copy answers, saying where it went.
-        let alone = &rows[..1];
-        let found = follow_moves(by_key(alone, "m1", "desk-mac"), alone, "desk-mac");
-        assert_eq!(found.len(), 1);
-        assert_eq!(card(found[0], Some("desk-mac"))["movedTo"]["host"], "gcp-1");
-    }
-
-    #[test]
-    fn a_key_finds_by_id_then_host_and_name_then_bare_name() {
-        let rows = rows();
-        assert_eq!(ids(&by_key(&rows, "hb/m2", "big-red")), ["m2"]);
-        assert_eq!(ids(&by_key(&rows, "a2", "big-red")), ["m2"]);
-        assert_eq!(ids(&by_key(&rows, "review", "big-red")), ["m1", "m3"]);
-        assert_eq!(ids(&by_key(&rows, "big-red/review", "big-red")), ["m1"]);
-        assert_eq!(ids(&by_key(&rows, "builder", "big-red")), ["m2"]);
-        assert!(by_key(&rows, "nobody", "big-red").is_empty());
-    }
-
-    #[test]
-    fn locate_prefers_a_closed_exact_name_over_a_live_prefix() {
-        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
-        for (id, name, status) in [("closed", "review", "closed"), ("live", "review-2", "idle")] {
-            let meta = serde_json::from_value(json!({
-                "schema": crate::store::META_SCHEMA,
-                "id": id,
-                "name": name,
-                "harness": "claude",
-                "family": "claude",
-                "cwd": "/tmp",
-                "status": status,
-                "createdAt": 1,
-                "updatedAt": 1
-            }))
-            .unwrap();
-            hub.insert_test_session(meta);
-        }
-        let found = hub.locate("review", false, false).unwrap();
-        assert_eq!(found["session"]["sessionId"], "closed");
-    }
-
-    #[test]
-    fn a_bead_id_finds_the_sessions_that_carry_it() {
-        let rows = rows();
-        assert_eq!(ids(&by_key(&rows, "cx-ab1.2", "big-red")), ["m3"]);
-        assert!(by_key(&rows, "cx-ab1", "big-red").is_empty());
-        // A session named like the bead wins a plain lookup, never a bead-only one.
-        let mut named = rows.clone();
-        named.push(json!({"sessionId": "m4", "name": "cx-ab1.2", "harness": "claude"}));
-        assert_eq!(ids(&by_key(&named, "cx-ab1.2", "big-red")), ["m4"]);
-        assert_eq!(ids(&by_bead(&named, "cx-ab1.2")), ["m3"]);
-        assert_eq!(card(&rows[2], Some("big-red"))["beads"], json!(["cx-ab1.2"]));
-        assert_eq!(card(&rows[0], Some("big-red"))["beads"], json!([]));
-    }
-
-    /// A sub-session (`PARENT/SHORT`) is found by its short name, here or on a peer, on a `/`
-    /// boundary only, and only when no whole name matches.
-    #[test]
-    fn a_sub_session_is_found_by_its_short_name() {
-        let mut rows = rows();
-        rows.push(json!({"sessionId": "m5", "name": "claude-sr2/mac-ci-3", "harness": "claude"}));
-        rows.push(json!({"sessionId": "m6", "name": "hb/claude-sr2/mac-ci-4", "peer": "hb",
-                         "harness": "claude"}));
-        assert_eq!(ids(&by_key(&rows, "mac-ci-3", "mac-a")), ["m5"]);
-        assert_eq!(ids(&by_key(&rows, "mac-ci-4", "mac-a")), ["m6"]);
-        assert_eq!(ids(&by_key(&rows, "hb/mac-ci-4", "mac-a")), ["m6"]);
-        assert_eq!(ids(&by_key(&rows, "mac-a/mac-ci-3", "mac-a")), ["m5"]);
-        assert!(by_key(&rows, "ci-3", "mac-a").is_empty());
-        rows.push(json!({"sessionId": "m7", "name": "mac-ci-3", "harness": "claude"}));
-        assert_eq!(ids(&by_key(&rows, "mac-ci-3", "mac-a")), ["m7"], "a whole name wins");
-    }
-
-    /// Review of #27791: a host-qualified key keeps that host's exact name first, and a short
-    /// name never crosses to another host.
-    #[test]
-    fn a_host_qualified_short_name_stays_on_its_host_after_its_exact_names() {
-        let rows = vec![
-            json!({"sessionId": "m1", "name": "lane", "harness": "claude"}),
-            json!({"sessionId": "m2", "name": "parent/hb/lane", "harness": "claude"}),
-            json!({"sessionId": "m3", "name": "cg/parent/hb/x", "peer": "cg", "harness": "claude"}),
-            json!({"sessionId": "m4", "name": "a/x", "harness": "claude"}),
-        ];
-        assert_eq!(ids(&by_key(&rows, "hb/lane", "hb")), ["m1"]);
-        assert!(by_key(&rows, "nohost/x", "hb").is_empty());
-        assert_eq!(ids(&by_key(&rows, "hb/x", "hb")), ["m4"], "on host hb only, not cg's m3");
-        assert_eq!(ids(&by_key(&rows, "x", "hb")), ["m3", "m4"], "a bare one: both, a tie");
-        // A prefix still wins, as before short names.
-        let mut rows = rows;
-        rows.push(json!({"sessionId": "m5", "name": "xy", "harness": "claude"}));
-        assert_eq!(ids(&by_key(&rows, "x", "hb")), ["m5"]);
-    }
-
-    #[test]
-    fn a_card_carries_the_sessions_own_link() {
-        let rows = rows();
-        let card = card(&rows[2], Some("big-red"));
-        assert_eq!(card["host"], "hb");
-        assert_eq!(
-            card["link"],
-            "https://cmux.com/deeplink/agent?harness=claude&session=a1&host=hb&name=review"
-        );
-        let none = card_without_agent_id();
-        assert_eq!(none["link"], Value::Null);
-    }
-
-    fn card_without_agent_id() -> Value {
-        card(&json!({"sessionId": "m9", "name": "new one", "harness": "claude"}), Some("big-red"))
-    }
-
-    #[test]
-    fn owner_selector_bound_is_checked_in_bytes() {
-        assert!(validate_owner_query(&"a".repeat(OWNER_QUERY_BYTES)).is_ok());
-        let error = validate_owner_query(&"é".repeat(OWNER_QUERY_BYTES / 2 + 1)).unwrap_err();
-        assert_eq!(error.code, -32602);
-        assert_eq!(error.data.unwrap()["limit"], OWNER_QUERY_BYTES);
-    }
-
-    #[test]
-    fn owner_reply_bound_reports_ambiguous_instead_of_missing() {
-        let error =
-            enforce_owner_reply(&json!({"matches": ["x".repeat(OWNER_REPLY_BYTES)]})).unwrap_err();
-        assert_eq!(error.code, -32602);
-        assert_eq!(error.data.unwrap()["state"], "ambiguous");
-    }
-
-    #[test]
-    fn exact_owner_reads_one_session_without_building_other_summaries() {
-        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
-        for i in 0..1_000 {
-            let meta = serde_json::from_value(json!({
-                "schema": crate::store::META_SCHEMA,
-                "id": format!("other-{i}"),
-                "name": format!("other-{i}"),
-                "harness": "claude",
-                "family": "claude",
-                "cwd": "/tmp",
-                "status": "idle",
-                "createdAt": i + 1,
-                "updatedAt": i + 1
-            }))
-            .unwrap();
-            hub.insert_test_session(meta);
-        }
-        let target = serde_json::from_value(json!({
-            "schema": crate::store::META_SCHEMA,
-            "id": "target",
-            "name": "target",
-            "harness": "claude",
-            "family": "claude",
-            "cwd": "/tmp",
-            "status": "idle",
-            "createdAt": 2_000,
-            "updatedAt": 2_000
-        }))
-        .unwrap();
-        hub.insert_test_session(target);
-        let before = hub.summaries_built.load(std::sync::atomic::Ordering::SeqCst);
-        let reply = hub.locate_owner("target", false, true, false).unwrap();
-        let after = hub.summaries_built.load(std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(reply["session"]["sessionId"], "target");
-        assert_eq!(after - before, 1, "exact owner lookup built unrelated summaries");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "locate_tests.rs"]
+mod tests;
