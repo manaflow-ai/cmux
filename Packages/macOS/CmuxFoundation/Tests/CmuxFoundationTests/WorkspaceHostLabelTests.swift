@@ -122,4 +122,19 @@ struct WorkspaceHostLabelTests {
         #expect(host.windowTitle(appendingTo: "big-redis") == "big-redis · big-red")
         #expect(host.windowTitle(appendingTo: "not-big-red") == "not-big-red · big-red")
     }
+
+    @Test("IPv6 title detection requires a complete address")
+    func ipv6WindowTitle() throws {
+        let host = try #require(WorkspaceHostLabel.ssh(destination: "2001:db8::1"))
+        #expect(host.windowTitle(appendingTo: "build 2001:db8::1:2") == "build 2001:db8::1:2 · 2001:db8::1")
+        #expect(host.windowTitle(appendingTo: "build 2:2001:db8::1") == "build 2:2001:db8::1 · 2001:db8::1")
+        #expect(host.windowTitle(appendingTo: "build [2001:DB8::1]:2222") == "build [2001:DB8::1]:2222")
+        #expect(host.windowTitle(appendingTo: "build 2001:db8::1") == "build 2001:db8::1")
+
+        let linkLocal = try #require(WorkspaceHostLabel.ssh(destination: "fe80::1"))
+        #expect(linkLocal.windowTitle(appendingTo: "build fe80::1%en0") == "build fe80::1%en0 · fe80::1")
+
+        let dns = try #require(WorkspaceHostLabel.ssh(destination: "dev.example.com"))
+        #expect(dns.windowTitle(appendingTo: "build dev.example.com:2222") == "build dev.example.com:2222")
+    }
 }
