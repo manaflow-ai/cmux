@@ -47,7 +47,8 @@ extension LiveCoordinator: HeldSendMailbox {
         while !Task.isCancelled {
             if let state = await mailboxState(of: reply) {
                 if let outcome = signedMailboxOutcome(reply, state: state) {
-                    log.notice("held send \(send.promptID, privacy: .public) mailbox: \(outcome.applied ? \"applied\" : \"rejected\")")
+                    let result = outcome.applied ? "applied" : "rejected"
+                    log.notice("held send \(send.promptID, privacy: .public) mailbox: \(result, privacy: .public)")
                     return outcome.applied
                 }
                 if state.state == "expired" { return false }

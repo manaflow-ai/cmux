@@ -992,4 +992,53 @@ mod tests {
         third.answered("b".into());
         assert!(!std::path::Path::new(&path).exists(), "nothing held, nothing kept");
     }
+
+    #[test]
+    fn next_request_persists_the_crash_window_and_keeps_an_empty_payload() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chat.json").to_string_lossy().into_owned();
+        let first = ChatPromptOutbox::new(30_000, 1);
+        first.open_store(path.clone(), 0, 1_700_000_000_000);
+        first.set_link(true, 0);
+        assert!(first.push("a".into(), "typed".into(), vec![], false, 0, 0));
+        assert_eq!(first.next_request(1).unwrap().prompt_id, "a");
+        drop(first);
+
+        let next = ChatPromptOutbox::new(30_000, 2);
+        let restored = next.open_store(path, 0, 1_700_000_000_001);
+        assert_eq!(restored.len(), 1, "a crash after handing off the write must not lose it");
+        assert_eq!(restored[0].prompt_id, "a");
+        assert_eq!(restored[0].payload, "", "payload state is preserved even before preparation fills it");
+        assert!(restored[0].resend, "a prompt in the write window must come back safely");
+    }
+
+    #[test]
+    fn malformed_store_is_preserved_and_not_replaced() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chat.json");
+        let malformed = "{not-json";
+        std::fs::write(&path, malformed).expect("malformed store");
+
+        let outbox = ChatPromptOutbox::new(30_000, 1);
+        assert!(outbox.open_store(path.to_string_lossy().into_owned(), 0, 1_700_000_000_000).is_empty());
+        outbox.push("a".into(), "typed".into(), vec![], false, 0, 0);
+        drop(outbox);
+
+        assert_eq!(std::fs::read_to_string(path).expect("store remains"), malformed);
+    }
+
+    #[test]
+    fn unsupported_store_version_is_preserved_and_not_replaced() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chat.json");
+        let unsupported = r#"{"v":99,"prompts":[]}"#;
+        std::fs::write(&path, unsupported).expect("unsupported store");
+
+        let outbox = ChatPromptOutbox::new(30_000, 1);
+        assert!(outbox.open_store(path.to_string_lossy().into_owned(), 0, 1_700_000_000_000).is_empty());
+        outbox.push("a".into(), "typed".into(), vec![], false, 0, 0);
+        drop(outbox);
+
+        assert_eq!(std::fs::read_to_string(path).expect("store remains"), unsupported);
+    }
 }
