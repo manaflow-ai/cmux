@@ -87,13 +87,19 @@ class McpClient:
 
     def list_tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
+        seen_cursors: set[str] = set()
         cursor = None
         while True:
             result = self.request("tools/list", {"cursor": cursor} if cursor else {})
             tools.extend(result.get("tools", []))
             cursor = result.get("nextCursor")
-            if not cursor:
+            if cursor is None or cursor == "":
                 break
+            if not isinstance(cursor, str):
+                raise McpError("tools/list: invalid pagination cursor")
+            if cursor in seen_cursors:
+                raise McpError("tools/list: repeated pagination cursor")
+            seen_cursors.add(cursor)
         self.tools = tools
         return tools
 
