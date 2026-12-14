@@ -8,6 +8,9 @@ import Testing
 /// "reconnecting to mac should start with capital R". The chat's catch-up read timed out, and the
 /// chat said the link's lower-case status-line fragment on its own. It says the line instead,
 /// with the chat's Mac: "Reconnecting to mini…".
+///
+/// It is the chat's failing read (``AgentChatStore/loadFailure``), which the source takes back
+/// when a read catches up, not a refused send (`clientError`), which stays until dismissed.
 @MainActor
 @Suite struct ChatLinkNoticeCopyTests {
     /// acpmux's channel that answers the hello and the list, then fails the chat's attach with
@@ -51,7 +54,7 @@ import Testing
         let hub = AcpmuxHub()
         await hub.bind(TimingOutChannel(code: code))
         let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Self.summary))
-        for _ in 0..<2000 where store.clientError == nil { await Task.yield() }
+        for _ in 0..<2000 where store.loadFailure == nil { await Task.yield() }
         return (hub, store)
     }
 
@@ -59,7 +62,7 @@ import Testing
         for code in ["timeout", "reply_timeout", "write_timeout"] {
             let (hub, store) = await open(failing: code)
             defer { withExtendedLifetime(hub) {} }
-            #expect(store.clientError == "Reconnecting to mini…", "\(code)")
+            #expect(store.loadFailure == "Reconnecting to mini…", "\(code)")
             #if os(iOS)
             #expect(store.pageNotice?.state.text == "Reconnecting to mini…", "the top toast says it")
             #endif
@@ -70,7 +73,7 @@ import Testing
         for code in ["offline", "not_admitted", "eof", LinkError.tailscaleOffMac] {
             let (hub, store) = await open(failing: code)
             defer { withExtendedLifetime(hub) {} }
-            let said = store.clientError ?? ""
+            let said = store.loadFailure ?? ""
             #expect(said.first?.isUppercase == true || said.hasPrefix("mini"), "\(code): \(said)")
             #expect(said == LinkError(code: code, message: "").displayLine(macName: "mini"), "\(code): \(said)")
         }

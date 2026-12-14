@@ -512,8 +512,8 @@ class Fallback(unittest.TestCase):
                          "the fallback listens for every event a filtered one does but a description edit")
         self.assertTrue({"synchronize", "labeled"} <= set(config["types"]))
         gate = jobs["gate"]
-        # Its only need is the ci-stable scripts/ci it lays before the planner runs (RFD 0284).
-        self.assertEqual(gate.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
+        # It lays ci-stable scripts/ci itself before the planner runs (RFD 0284), so it needs no job.
+        self.assertNotIn("needs", gate)
         self.assertIn("--fallback-plan", gate["steps"][-1]["run"])
         self.assertEqual(__import__("json").loads(gate["steps"][-1]["env"]["CALLS"]), self.calls)
         group = fallback["concurrency"]["group"]
