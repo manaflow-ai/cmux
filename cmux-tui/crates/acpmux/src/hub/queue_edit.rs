@@ -13,6 +13,11 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+/// `MUX_STEP_NOW`'s `held` when Claude's adapter did not stop the step because a foreground
+/// subagent runs in it (`claude_stdio/outbound.rs`, `interrupt_ends_work`): Send now moves that
+/// work to the background instead (`step_now`).
+const HELD_FOREGROUND_WORK: &str = "foreground_work";
+
 /// How long Send now waits for the agent to stop its step for a steer.
 const STEP_NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -662,7 +667,7 @@ impl Hub {
         // `steer` (taken), the button went away and the message sat unread until the subagent
         // ended (Leo, 2026-12-13: "the send now button currently isn'tworking").
         let held = matches!(&answer, Ok(Ok(v))
-            if v["held"] == crate::claude_stdio::HELD_FOREGROUND_WORK);
+            if v["held"] == HELD_FOREGROUND_WORK);
         if held
             && session.backgrounds_work.load(Ordering::SeqCst)
             && self.move_blocking_work(session, &child, std::time::Duration::ZERO, true).await > 0

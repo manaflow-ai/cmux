@@ -502,13 +502,13 @@ impl Translator {
                             ));
                         }
                         // A foreground subagent would die with the step: nothing stops, and the
-                        // answer says why (`HELD_FOREGROUND_WORK`), so the hub moves that work to
+                        // answer says why (`held: "foreground_work"`), so the hub moves that work to
                         // the background instead and the steer is read at once (`hub/queue_edit.rs`
                         // `step_now`).
                         if self.interrupt_ends_work().await {
                             return Outbound::Reply(Message::ok(
                                 id.clone(),
-                                json!({"interrupted": false, "held": super::HELD_FOREGROUND_WORK}),
+                                json!({"interrupted": false, "held": "foreground_work"}),
                             ));
                         }
                         if by.is_some() && self.open_call().await {
