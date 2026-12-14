@@ -207,6 +207,7 @@ class Step:
     name: str
     job: str
     run: str
+    workflow: str = ""
     blocks: bool = True
     klass: str = "pr"
     inputs: tuple[str, ...] = ()
@@ -247,7 +248,7 @@ class Step:
 TIERS = ("pr", "push", "manual")
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
-UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff",
+UNKEYED_FIELDS = ("title", "about", "workflow", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff",
                   "contended_retry")
 
 
@@ -402,6 +403,7 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             name=name,
             job=raw["job"],
             run=raw["run"],
+            workflow=raw.get("workflow", ""),
             blocks=raw.get("blocks", True),
             klass=raw.get("class", "pr"),
             inputs=tuple(raw.get("inputs", ())),
