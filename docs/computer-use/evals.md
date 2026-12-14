@@ -45,6 +45,7 @@ needs no display and no model.
 | **Steps** | tool calls per successful trial (median). The same for both agents, so it is comparable where turns are not. |
 | **Turns** | model turns (Claude Code's `num_turns`; Codex: messages). |
 | **Wall time** | reset finished to agent exit, per successful trial (median). |
+| **Observed tool busy time** | `tool_busy_s` is the union of timed call intervals, while `tool_overlap_s` is the extra summed call-seconds caused by overlap. `tool_timed_calls` / `tool_call_count` expose coverage; with incomplete coverage the busy time is a lower bound. Per-step service-time sums may overlap. `final_s` uses the latest completed interval and is unknown when call timing is incomplete. |
 | **Direct tool choices** | Count of qualified Browser Use REPL calls, native Computer Use calls, opaque scripts and other calls; adjacent direct browser/native switches in recorded call order in each direction. These count tool attempts, not completed transitions. Unclassified calls break the sequence. |
 | **Adjacent unchanged native reads** | Successful consecutive window-scoped reads with identical arguments and an explicit `unchanged: true` on the second result. A proxy for repeated observation; even such reads may be useful. Opaque scripts are excluded. |
 | **Tokens and cost** | input (including cache) plus output tokens, and cost when the agent reports it. |
