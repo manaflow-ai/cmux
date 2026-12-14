@@ -56,7 +56,7 @@ function withPrefix(heads: PromptHeads, omitted: number, omittedOthers = 0, omit
         ...heads,
         totalLength: heads.length + omitted,
         omittedOthers,
-        ...(omittedHeads ?? heads.omitted ? { omitted: omittedHeads ?? heads.omitted } : {}),
+        ...((omittedHeads ?? heads.omitted) ? { omitted: omittedHeads ?? heads.omitted } : {}),
       }
     : heads;
 }
@@ -156,7 +156,8 @@ function personMetadata(heads: PromptHeads): PromptHeads {
   const unknownPeople = unknownCount - unknownOthers;
   const people: PromptHead[] = [];
   for (let index = 0; index < omitted.length; index += 1)
-    if (Number.isFinite(omitted.seqs[index]) && !isOthers(omitted, index)) people.push(PromptHeads.head(omitted, index));
+    if (Number.isFinite(omitted.seqs[index]) && !isOthers(omitted, index))
+      people.push(PromptHeads.head(omitted, index));
   return appendMetadata(unknownMetadata(unknownPeople), metadata(of(people)));
 }
 
@@ -501,12 +502,7 @@ export const PromptHeads = {
     const end = countBefore(heads, seq);
     return end === heads.length
       ? heads
-      : withPrefix(
-          { ...heads, length: end },
-          logicalLength(heads) - heads.length,
-          heads.omittedOthers,
-          heads.omitted,
-        );
+      : withPrefix({ ...heads, length: end }, logicalLength(heads) - heads.length, heads.omittedOthers, heads.omitted);
   },
   /// Retain the newest `max` heads while preserving the logical count for a count-only rail prefix.
   tail(heads: PromptHeads, max: number): PromptHeads {

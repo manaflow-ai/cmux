@@ -275,7 +275,7 @@ git_q -c uploadpack.allowFilter=true clone --filter=blob:none --no-checkout "fil
 git_q -C "$TMP/partial" config remote.origin.uploadpack "$TMP/upload-pack"
 git_q -C "$TMP/partial" config uploadpack.allowFilter true
 mkdir -p "$TMP/partial/scripts/ci" "$TMP/partial/scripts/cmux-next"
-cp "$src/scripts/ci/cmux_tui_tree_key.py" "$TMP/partial/scripts/ci/"
+cp "$src/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/ci_process_tree.py" "$TMP/partial/scripts/ci/"
 cp "$src/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$TMP/partial/scripts/cmux-next/"
 rm -f "$TMP/lazy-fetched"
 missing=$(printf 'a%.0s' {1..40})

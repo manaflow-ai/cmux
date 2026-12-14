@@ -88,6 +88,7 @@ test("bounded older prompts retain compact identity keys without text or replies
   expect(older.prompt).toBe("");
   expect(older.reply).toEqual([]);
   expect(rows.keyIndex(older.key)).toBe(0);
+  expect(rows.keyIndex("chat#user-1")).toBeUndefined();
   expect(rows.at(4)!.key).toBe("chat#prompt-p-4");
   expect(PromptHeads.text(bounded.omitted!, 0)).toBe("");
   expect(PromptHeads.reply(bounded.omitted!, 0)).toBe("");

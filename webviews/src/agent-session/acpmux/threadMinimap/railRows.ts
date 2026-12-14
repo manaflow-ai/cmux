@@ -146,7 +146,7 @@ function omittedKeyIndex(heads: PromptHeads, sessionId: string, key: string): nu
     const seq = Number(rest.slice("user-".length));
     if (Number.isFinite(seq)) {
       for (let index = 0; index < Math.min(prefix, omitted.length); index += 1)
-        if (PromptHeads.seq(omitted, index) === seq) {
+        if (PromptHeads.seq(omitted, index) === seq && !PromptHeads.promptId(omitted, index)) {
           at = index;
           break;
         }
