@@ -361,6 +361,16 @@ jobs:
             /.gitmodules
             .gitignore
           submodules: false
+      # apt-ensure.sh is cmux-infra's: this job ran cmux's stale copy, whose 80 s bound covered the whole install and
+      # killed dpkg mid-unpack, breaking the runner for every later apt job (job 151484925016, 2026-12-14). ci-stable's
+      # copy goes through apt-retry.sh, which finishes an interrupted dpkg before every try. Laid before the driver
+      # step so the merge ref's nightly_pr_build.py still wins. tests/test_ci_jobs_lay_before_ci_copy.py.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 2
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: scripts/ci
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:

@@ -48,7 +48,8 @@ impl Translator {
     }
 
     /// [`FOREGROUND_WORK`]'s answer: the calls still in the foreground, a shell not moved and a
-    /// subagent not in the background, with how long each has run. One lock at a time.
+    /// subagent not in the background, with how long each has run and whether it is a subagent
+    /// (the work a step's stop would end, `interrupt_ends_work`). One lock at a time.
     pub(super) async fn foreground_work(&self) -> Value {
         let since: Vec<(String, std::time::Instant)> =
             self.foreground_since.lock().await.iter().map(|(t, at)| (t.clone(), *at)).collect();
@@ -72,7 +73,7 @@ impl Translator {
             })
             .map(|(t, at)| {
                 let ms = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
-                json!({"toolCallId": t, "runningMs": ms})
+                json!({"toolCallId": t, "runningMs": ms, "subagent": agents.contains(t)})
             })
             .collect();
         json!({"work": work})
