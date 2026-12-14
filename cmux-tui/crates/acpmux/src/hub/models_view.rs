@@ -334,7 +334,9 @@ impl Hub {
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let probe_errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        // The base's store: a failed probe bars update-only Codex models whether or not it is
+        // being retried (only the picker's status reads the retry overlay).
+        let probe_errors = self.probe_failures_raw();
         let catalog = self.catalog.current();
         let health = self.health.rows();
         let mut out = Vec::new();
@@ -371,22 +373,46 @@ impl Hub {
             // A live model (including an explicit profile declaration) always wins over
             // a release note. A newer bundle alone cannot prove account access.
             let mut added = Vec::new();
-            if live.is_some()
+            if let Some(live) = &live
                 && !probe_errors.contains_key(name)
                 && profile.models.is_empty()
                 && crate::codex_app_server::is_profile_launch(&profile.argv)
                 && let Some(row) = health.iter().find(|r| r.id == *name && r.outdated)
                 && let (Some(new), Some(version)) = (&row.new_codex_models, &row.latest)
             {
+                let reason = format!(
+                    "Included in Codex {version}. Update Codex to check availability for this account."
+                );
                 for (id, display) in new {
-                    if !models.iter().any(|m| {
+                    let existing = models.iter_mut().find(|m| {
                         m["id"].as_str() == Some(id)
                             || m["aliases"]
                                 .as_array()
                                 .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(id)))
-                    }) {
-                        models.push(json!({"id": id, "name": display, "curated": false, "codexUpdateVersion": version,
-                            "unavailable": format!("Included in Codex {version}. Update Codex to check availability for this account.")}));
+                    });
+                    let live_has = live.iter().any(|m| {
+                        m.id == *id
+                            || existing.as_deref().is_some_and(|e| {
+                                e["id"].as_str() == Some(m.id.as_str())
+                                    || e["aliases"].as_array().is_some_and(|a| {
+                                        a.iter().any(|v| v.as_str() == Some(m.id.as_str()))
+                                    })
+                            })
+                    });
+                    if live_has {
+                        continue;
+                    }
+                    if let Some(existing) = existing {
+                        existing.set("codexUpdateVersion", json!(version));
+                        existing.set("unavailable", json!(reason));
+                    } else {
+                        models.push(json!({
+                            "id": id,
+                            "name": display,
+                            "curated": false,
+                            "codexUpdateVersion": version,
+                            "unavailable": reason,
+                        }));
                         added.push(id.clone());
                     }
                 }
@@ -422,8 +448,16 @@ impl Hub {
             if let Some(top) = top {
                 entry.set("topModels", json!(top));
             }
-            if let Some(reason) = probe_errors.get(name) {
+            let (probe_error, confirmed, checking) = self.probe_view(name);
+            if let Some(reason) = probe_error {
                 entry.set("probeError", json!(reason));
+                if confirmed {
+                    // A chat start was refused (sign-in): it stands until an answer, never checking.
+                    entry.set("probeErrorConfirmed", json!(true));
+                }
+            } else if checking {
+                // A failed probe is being retried (`probe_retry.rs`): unknown, not unavailable.
+                entry.set("probeChecking", json!(true));
             }
             if let Some(curated) = &curated {
                 entry.set("catalog", harness_catalog_json(curated));

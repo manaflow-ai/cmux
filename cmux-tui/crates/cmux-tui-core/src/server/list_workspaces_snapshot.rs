@@ -118,7 +118,7 @@ struct Held {
     /// The delta cursor each of the last [`PAGE_ORDERS`] snapshots gave, its mux, and the digest
     /// of the ids its pages have, in their order: what the catch-up from that cursor compares
     /// the order now with. Kept past the snapshot (the catch-up comes after its last page).
-    orders: std::collections::VecDeque<(usize, DeltaCursor, u64)>,
+    orders: VecDeque<(usize, DeltaCursor, u64)>,
 }
 
 /// How many snapshots' page orders are remembered for their catch-ups.

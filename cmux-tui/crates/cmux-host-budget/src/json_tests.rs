@@ -4,9 +4,9 @@ use super::*;
 use crate::tests::gray;
 
 /// acpmux's `host_pressure` as `daemon status` reports it, with its session facts.
-const DAEMON: &str = r#"{"host":"gray","cores":12,"cores_kind":"performance","load1":146.2,"load_limit":12,
+const DAEMON: &str = r#"{"host":"gray","cores":12,"cores_kind":"performance","cpu_busy_pct":99.0,"cpu_limit_pct":90,
     "pressure":"warn","available_ram_fraction":0.04,"swap_mb_per_min":90,
-    "over":["load1 146.2 >= 12 (12 P-cores)","memory pressure warn","available RAM 4% < 10%","swap +90 MB/min"],
+    "over":["CPU 99% busy >= 90%","memory pressure warn","available RAM 4% < 10%","swap +90 MB/min"],
     "ok":false,"warning":"host-budget: gray over its CPU/RAM budget: ...","enforce":false,
     "local_turns":39,"background_processes":1298,
     "top":[{"session_id":"s1","name":"app-efficiency","turns":3,"processes":410}]}"#;
@@ -15,14 +15,14 @@ const DAEMON: &str = r#"{"host":"gray","cores":12,"cores_kind":"performance","lo
 fn a_daemons_verdict_reads() {
     assert_eq!(level_of(DAEMON, Level::Normal), Some(Level::Critical));
     let r = reading(DAEMON).unwrap();
-    assert_eq!((r.pressure.as_str(), r.load1, r.load_limit), ("warn", Some(146.2), 12.0));
+    assert_eq!((r.pressure.as_str(), r.cpu_busy_pct, r.cpu_limit_pct), ("warn", Some(99.0), 90.0));
 }
 
 /// acpmux judged with `pressure: warn` allowed: a warn event adds no reason.
 #[test]
 fn a_daemons_allowance_holds_for_an_event() {
-    let v = r#"{"host":"gray","cores":12,"load1":13,"load_limit":12,"pressure":"normal","swap_mb_per_min":0,
-        "over":["load1 13.0 >= 12 (12 P-cores)"],"ok":false,"formula":{"load1_per_core":1,"pressure":"warn"}}"#;
+    let v = r#"{"host":"gray","cores":12,"cpu_busy_pct":95,"cpu_limit_pct":90,"pressure":"normal","swap_mb_per_min":0,
+        "over":["CPU 95% busy >= 90%"],"ok":false,"formula":{"cpu_busy_pct":90,"pressure":"warn"}}"#;
     let warned = verdict_with_pressure(v, 2).unwrap();
     let parsed: Value = serde_json::from_str(&warned).unwrap();
     assert_eq!(parsed["over"].as_array().unwrap().len(), 1);
@@ -33,10 +33,10 @@ fn a_daemons_allowance_holds_for_an_event() {
 /// Before its second sample acpmux has no swap rate, and it may not read the load or pressure.
 #[test]
 fn a_daemons_unread_numbers_read() {
-    let v = r#"{"host":"gray","cores":12,"load1":null,"load_limit":12,"pressure":"unknown",
+    let v = r#"{"host":"gray","cores":12,"cpu_busy_pct":null,"cpu_limit_pct":90,"pressure":"unknown",
         "swap_mb_per_min":null,"over":[],"ok":true}"#;
     let r = reading(v).unwrap();
-    assert_eq!(r.load1, None);
+    assert_eq!(r.cpu_busy_pct, None);
     assert!(!crate::pressure_is_over(&r.pressure, "normal"));
     assert_eq!(level_of(v, Level::Normal), Some(Level::Normal));
 }
@@ -54,7 +54,7 @@ fn an_event_keeps_the_session_facts() {
 
 #[test]
 fn the_dispatch_levels_are_the_sysctls() {
-    let fine = serde_json::to_string(&gray(2.0, 1, 0.5, 0.0, &Budget::default())).unwrap();
+    let fine = serde_json::to_string(&gray(20.0, 1, 0.5, 0.0, &Budget::default())).unwrap();
     let pressure = |level| {
         let v: Value = serde_json::from_str(&verdict_with_pressure(&fine, level).unwrap()).unwrap();
         v["pressure"].as_str().unwrap().to_owned()
@@ -69,7 +69,7 @@ fn the_dispatch_levels_are_the_sysctls() {
 #[test]
 fn the_tracker_reads_json() {
     let mut tracker = Tracker::new(1);
-    let critical = serde_json::to_string(&gray(2.0, 4, 0.5, 0.0, &Budget::default())).unwrap();
+    let critical = serde_json::to_string(&gray(20.0, 4, 0.5, 0.0, &Budget::default())).unwrap();
     assert_eq!(feed(&mut tracker, &critical), Some(Some(Level::Critical)));
     assert_eq!(feed(&mut tracker, &critical), Some(None));
     assert_eq!(feed(&mut tracker, "not json"), None);
@@ -77,22 +77,22 @@ fn the_tracker_reads_json() {
     assert_eq!(tracker.level(), Level::Critical);
 }
 
-/// The Debug Settings sample: the cosmic-gray incident's numbers on 12 performance cores.
+/// The Debug Settings sample: a past overload incident's numbers on 12 performance cores.
 #[test]
 fn given_numbers_are_judged_with_the_built_in_formula() {
-    let input = r#"{"host":"cosmic-gray","sample":{"load1":146,"performance_cores":12,"logical_cpus":12,
+    let input = r#"{"host":"studio-a","sample":{"cpu_busy":0.99,"performance_cores":12,"logical_cpus":12,
         "vm_pressure_level":2,"available_ram_fraction":0.04},"swap_mb_per_min":410}"#;
     let v: Value = serde_json::from_str(&judge(input).unwrap()).unwrap();
     assert_eq!(
         v["over"],
         serde_json::json!([
-            "load1 146.0 >= 12 (12 P-cores)",
+            "CPU 99% busy >= 90%",
             "memory pressure warn",
             "available RAM 4% < 10%",
             "swap +410 MB/min"
         ])
     );
-    assert_eq!(v["load_limit"], 12.0);
+    assert_eq!(v["cpu_limit_pct"], 90.0);
     assert_eq!(judge("{}"), None);
     assert_eq!(judge("[]"), None);
 }
@@ -114,6 +114,6 @@ fn local() -> String {
 fn the_local_verdict_is_this_hosts() {
     let v: Value = serde_json::from_str(&local()).unwrap();
     assert_eq!(v["host"], crate::host_name());
-    assert!(v["load_limit"].as_f64().unwrap() > 0.0);
+    assert!(v["cpu_limit_pct"].as_f64().unwrap() > 0.0);
     assert!(reading(&local()).is_some());
 }

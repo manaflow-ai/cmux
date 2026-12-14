@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-live-code-variant",
+  "step": "Select the SDK of the selected Xcode",
+  "plumbing": true
+}

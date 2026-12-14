@@ -185,7 +185,7 @@ fn computer_use_upgrade_from_nightly_never_downgrades_the_helper() {
         .join(HELPER_NAME)
         .join("Contents/MacOS")
         .join(helper::EXECUTABLE);
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    let later = std::time::SystemTime::now() + Duration::from_secs(3600);
     fs::File::options().write(true).open(&installed).unwrap().set_modified(later).unwrap();
     let receipt = cu_upgrade::upgrade_with(
         &fixture.app,

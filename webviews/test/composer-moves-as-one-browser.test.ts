@@ -410,25 +410,6 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
       await installPaintedFrames(page);
       await page.addInitScript(() => {
-        // dbg: each height animation the field starts, for a split's account.
-        const log: unknown[] = ((window as unknown as { __anims: unknown[] }).__anims = []);
-        const animate = Element.prototype.animate;
-        Element.prototype.animate = function (this: Element, frames, options) {
-          const animation = animate.call(this, frames, options);
-          const list = Array.isArray(frames) ? (frames as Keyframe[]) : [];
-          const entry = {
-            at: Math.round(performance.now() * 10) / 10,
-            timeline: document.timeline.currentTime,
-            cls: String((this as HTMLElement).className).split(" ")[0],
-            from: list[0]?.height,
-            to: list[list.length - 1]?.height,
-            duration: typeof options === "object" ? options.duration : options,
-            cancelledAt: undefined as number | undefined,
-          };
-          log.push(entry);
-          animation.addEventListener("cancel", () => (entry.cancelledAt = Math.round(performance.now() * 10) / 10));
-          return animation;
-        };
         const read = Blob.prototype.arrayBuffer;
         Blob.prototype.arrayBuffer = function (this: Blob) {
           const bytes = read.call(this);
@@ -470,9 +451,6 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       // fixed-wait: the placement's motion comes to rest.
       await page.waitForTimeout(700);
       const result = await judge(page, `${name}/tanstack/late-header`);
-      console.log(
-        `MOVES_AS_ONE_ANIMS ${JSON.stringify(await page.evaluate(() => (window as unknown as { __anims: unknown[] }).__anims))}`,
-      );
       await page.close();
       expect(result.frames).toBeGreaterThan(20);
       expect(result.splits).toEqual([]);

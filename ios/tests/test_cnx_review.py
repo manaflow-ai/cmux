@@ -1004,7 +1004,9 @@ fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci), 'CNX_REVIEW_FFI_P
     def test_a_head_that_changes_nothing_in_the_mac_app_builds_its_base(self):
         # Leo, 2026-11-24: "examine if his recent prs have actually needed dev builds". #53007 changed 7
         # CmuxMobileKit files and queued a full Mac build of its head for 3+ hours. build_select.py says when the
-        # Mac app is the base's: the tag gets the base's build, which --any-tag answers from one the fleet made.
+        # Mac app is the base's: the tag gets a build of the base. Never --any-tag: another tag's equal build is
+        # that tag's app, in that tag's build space, where this tag's iPhone app does not find it (2026-12-11;
+        # tests/test_ios_review_mac_build_space.py).
         for mac, want_base in (('none', True), ('build', False)):
             with self.subTest(mac=mac), tempfile.TemporaryDirectory() as temp:
                 repo = Path(temp) / 'repo'
@@ -1030,7 +1032,8 @@ fleet_submit_mac; echo "JOB=$MAC_JOB"''', {'CMUX_CI': str(ci), 'CNX_REVIEW_BUILD
                 args = (Path(temp) / 'args').read_text().splitlines()
                 ref = args[args.index('--ref') + 1]
                 self.assertEqual(ref, base if want_base else head)
-                self.assertEqual('--any-tag' in args, want_base)
+                self.assertNotIn('--any-tag', args)
+                self.assertEqual(args[args.index('--tag') + 1], TAG)
                 # The fleet client's swap-first default queues nothing for a change it can swap; the hand-off
                 # needs the tagged Mac app itself, for its head as for its base (vfix1125, 2026-11-25).
                 self.assertIn('--build', args)
@@ -1670,8 +1673,8 @@ mac_sees_phone {PHONE} && echo SEES || echo NOT"""
 
 
 class MacInstallTests(unittest.TestCase):
-    """The tag's Mac app: reused for the same head, replaced for this tool's earlier head, never
-    touched when this tool did not install it."""
+    """The tag's Mac app: reused for the same head and fleet job, replaced for this tool's earlier head or
+    job, never touched when this tool did not install it."""
 
     def install(self, record, app_exists=True, sealed=False):
         with tempfile.TemporaryDirectory() as temp:
@@ -1694,7 +1697,7 @@ class MacInstallTests(unittest.TestCase):
 source "{REVIEW}"
 HOME="{home}" SLUG={TAG} SHA={SHA} MAC_JOB=job2 STATE="{state}" TAG_STATE="{root / 'state'}"
 safe_unzip() {{ :; }}
-mac_py() {{ case "$1" in socket) echo /tmp/s ;; *) return 0 ;; esac; }}
+mac_py() {{ case "$1" in socket) echo /tmp/s ;; space) echo dev:{TAG} ;; *) return 0 ;; esac; }}
 mac_quit_installed() {{ echo QUIT_CALLED; }}
 if mac_install; then echo OK; else echo "BLOCKED $REPORT_MAC"; fi
 ls "$MAC_APP/Contents"; cat "{root / 'state/mac-installed'}" 2>/dev/null
@@ -1723,6 +1726,16 @@ find "{root}" -type d -exec chmod u+w {{}} + 2>/dev/null"""
         out = self.install(f'{SHA} job2\n')
         self.assertNotIn('QUIT_CALLED', out)
         self.assertIn('old', out)
+
+    def test_the_same_head_from_another_fleet_job_is_quit_and_replaced(self):
+        # The record is "<head> <job>" and only the head was compared: a new build for the same head (the
+        # first job's app was another tag's) counted as already installed, and the wrong app stayed (2026-12-11).
+        out = self.install(f'{SHA} job1\n')
+        self.assertIn('QUIT_CALLED', out)
+        self.assertIn('OK', out)
+        self.assertIn('new', out)
+        self.assertNotIn('old', out)
+        self.assertIn(f'{SHA} job2', out)
 
     def test_an_install_this_tool_did_not_make_is_refused(self):
         out = self.install(None)

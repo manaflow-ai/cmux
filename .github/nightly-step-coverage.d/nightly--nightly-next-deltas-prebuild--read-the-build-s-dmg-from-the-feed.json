@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas-prebuild",
+  "step": "Read the build's DMG from the feed",
+  "plumbing": true,
+  "note": "downloads the build's DMG from the feed; continue-on-error, the artifact download is the fallback"
+}

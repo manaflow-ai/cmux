@@ -36,8 +36,9 @@ POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
 # Secret-free guard jobs #78308 moved to the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"). Those
-# slots take only container jobs, so each must carry a job container; CI_CTL_LINUX is the overflow tail.
-CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
+# slots take only container jobs, so each must carry a job container. The label is named, not read from a variable
+# (goal linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py).
+CTL_TAIL = "|| 'cmux-ctl-linux-x64' }}"
 CTL_POOL_JOBS = {("web-validation.yml", "changes")}
 TARGETS = {
     "app-platform.yml": {"check"},
@@ -90,6 +91,13 @@ class RunnerSetTests(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
+        # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
+        # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
+        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
+        # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
+        # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line
+        # only the cmux-need-secret re-run spill). If the job stops holding a secret, this has to be revisited.
         # Before: "A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too";
         # cmux#80361); the route below is attempt 1's." cmux#80765 asserted that spill for this job. Why it changed:
         # the job holds a secret and its runs-on line is `# frozen-label`, and secret jobs stay on owned labels
@@ -103,6 +111,7 @@ class RunnerSetTests(unittest.TestCase):
         self.assertIn("# frozen-label", raw_runs_on_line(WORKFLOWS / "ci.yml", "changes"))
         self.assertFalse(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
         self.assertNotIn("CI_OVERFLOW", runs_on)
+        # The route below is attempt 1's.
         runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
@@ -131,7 +140,8 @@ class RunnerSetTests(unittest.TestCase):
             ("cmux-next.yml", "path_route"): OWNED_LIGHT_TAILS,
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
+            # cmux#82883 names that pool by its current label, cmux-agent-host-linux.
+            ("ci-guards.yml", "guard-status"): "|| 'cmux-agent-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):
@@ -176,6 +186,7 @@ class RunnerSetTests(unittest.TestCase):
                     elif (workflow, name) in CTL_POOL_JOBS:
                         self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
+                        self.assertNotIn("needs.", runs_on)
                         container = str(jobs[name].get("container") or "")
                         self.assertIn("vars.CI_CTL_LINUX_IMAGE", container, f"{workflow}#{name}: ctl-linux slots take only container jobs")
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
@@ -293,8 +304,10 @@ class RunnerSetTests(unittest.TestCase):
         for name in sorted(mac):
             with self.subTest(job=name):
                 self.assertIn("macos-placement", ancestors(name), f"{name} takes a Mac before the quiet period ends")
-        self.assertTrue(jobs["dev-landing-place"]["if"].startswith("${{ github.event_name == 'push'"))
-        self.assertEqual(needs("dev-landing-compile"), ["dev-landing-place"])
+        # The DEV landing compile is push only, in its own file (cmux-next-dev-landing.yml, split out of cmux-next.yml).
+        landing = yaml.safe_load((WORKFLOWS / "cmux-next-dev-landing.yml").read_text())["jobs"]
+        self.assertTrue(landing["dev-landing-place"]["if"].startswith("${{ github.event_name == 'push'"))
+        self.assertEqual(landing["dev-landing-compile"]["needs"], "dev-landing-place")
         # The Linux work starts at once: none of it waits for the sleep.
         for name in ("push-head-preflight", "path_route", "checks", "fast-tier-cargo",
                      "web-bundles", "app-compile-placement", "app-compile-fleet"):

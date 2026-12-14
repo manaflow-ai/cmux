@@ -938,7 +938,35 @@ except OSError: pass
 os.set_inheritable(held[0], True)
 os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
 redirect()
-os.execvp(argv[0], argv)
+# SILENCE WATCHDOG: the build is a supervised child, not an exec. A build whose log goes quiet for
+# IOS_LIVE_SILENCE_S (default 1200 s) is killed and this leg fails with a named stop (exit 124); a bigger
+# timeout is not the fix (an xcodebuild sat 18.7 h, 2026-12-12). A leg with no watched log runs unwatched.
+import subprocess
+watch = log if log != "-" else os.environ.get("IOS_LIVE_SILENCE_FILE", "")
+silence = float(os.environ.get("IOS_LIVE_SILENCE_S") or 1200)
+if not watch or silence <= 0:
+    os.execvp(argv[0], argv)
+start = time.time()
+child = subprocess.Popen(argv, preexec_fn=os.setpgrp, pass_fds=(held[0],))
+def stop_group(sig):
+    try: os.killpg(child.pid, sig)
+    except OSError: pass
+for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(s, lambda n, f: stop_group(n))
+while child.poll() is None:
+    time.sleep(min(10, max(0.05, silence / 4)))
+    try: last = max(os.stat(watch).st_mtime, start)
+    except OSError: last = start
+    if child.poll() is None and time.time() - last > silence:
+        sys.stderr.write("ios-live: STOPPED %s: %s quiet for %d s (silence watchdog, IOS_LIVE_SILENCE_S=%d)\n" % (label or "build", watch, time.time() - last, silence))
+        stop_group(signal.SIGTERM)
+        for _ in range(100):
+            if child.poll() is not None: break
+            time.sleep(0.1)
+        stop_group(signal.SIGKILL)
+        child.wait()
+        sys.exit(124)
+sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 '
 # build_slot_run LABEL LOG CMD...: CMD under a build slot (build_slot_py run); its wait goes to build_wait_file.
 build_wait_file="$root/logs/build-wait.ms"
@@ -965,8 +993,8 @@ build_shims() {
   mkdir -p "$bin"
   printf '%s\n' "$build_slot_py" >"$bin/build-slot.py"
   for t in xcodebuild cargo; do
-    printf '#!/bin/bash\nexec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
-      "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
+    printf '#!/bin/bash\nIOS_LIVE_SILENCE_FILE=${IOS_LIVE_SILENCE_FILE:-%q} exec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
+      "$1/run.log" "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
     chmod +x "$bin/$t"
   done
 }
@@ -1666,8 +1694,23 @@ supervise_one() {
 # Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock. The disk
 # cap first: a relaunch on a loaded host can take 40 min (cmux11s-mac-mini, 2026-12-04: 2303611 ms), and the cap must not
 # wait behind it (its trim runs detached).
+# The pairs' launchd hold runs bin/pair-host.sh, a copy only pair-install wrote, and pair-install runs only after a
+# pair-up that built: a copy from before a build fix failed at every tip and so was never replaced (a pair host's
+# pair 1 ran its 2026-12-01 copy for 13 days, "not built (failed at ...)" every 5 min). The supervisor is the copy every
+# take keeps at the newest supervisor_version, so it puts itself in the keeper's place when the keeper's is older; the
+# running hold keeps its open file (a new inode) and its next start, or its heal's pair-start, runs this one.
+pair_keeper_sync() {
+  local keeper="$base_root/bin/pair-host.sh" v
+  [[ -f "$keeper" && "$self" != "$keeper" ]] || return 0
+  v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$keeper" 2>/dev/null || true; } | head -n 1)"
+  (( ${v:-0} < supervisor_version )) || return 0
+  cp "$self" "$keeper.tmp" && mv "$keeper.tmp" "$keeper" || { rm -f "$keeper.tmp"; return 0; }
+  echo "ios-live supervise: $(date -u +%FT%TZ) pair keeper bin/pair-host.sh: version ${v:-0} -> $supervisor_version (the supervisor's copy)"
+}
+
 supervise_all() {
   local d n
+  pair_keeper_sync
   # The disk cap before each supervise-one too: a relaunch can hold the pass for half an hour, and launchd starts no
   # other pass meanwhile, so holds are renewed and released on time.
   disk_cap_tick
@@ -1733,14 +1776,18 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
 #     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then pair-e2e's kept Mac
 #     DerivedData (test-dd/mac-dd, ~14 GiB, cmux-next-ios-sim.sh), the test tree's host-side cargo target
 #     (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
-#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build;
+#     takes, so no build or run is using it. Never a held slot, a person slot, a checkout or a running app's build;
 #   - a slot the cap has held for a day (parked: nobody can take it) gives up the rest first: its app and test DerivedData
 #     (dd, test-dd) and its checkouts (test-src, src), which no other phase takes, so slots held for days kept them
-#     (2026-12-08). A cold take checks it out again.
+#     (2026-12-08). A cold take checks it out again;
+#   - then the pairs, each only while the trim takes its drive and test locks (pair_gone, pair_light, pair_floor in
+#     disk_py): an abandoned pair's builds, then Index.noindex and SourcePackages kept twice (APFS clones), and only
+#     under the floor itself ModuleCache.noindex and Build/Intermediates.noindex. Never a pair's Build/Products,
+#     checkout, phone or state (supervisor_version 13).
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim
   python3 -I -c '
-import fcntl, json, os, subprocess, sys, time
+import fcntl, filecmp, json, os, stat, subprocess, sys, time
 base, n, floor, cold, cap, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
 LOG_BASE = base
 '"$lease_log_py"'
@@ -1900,12 +1947,102 @@ def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so no
     for rel in ("dd", "test-dd", "test-src", "src"):
         if done(): return
         remove(i, os.path.join(s, rel), "%s (parked %.0f h)" % (rel, (now - cur.get("since", now)) / 3600))
+# Pairs (pairs/N). A pair runs all the time (its launchd agent keeps the hold), so the slot phases above never take
+# one, and a host whose only big user was a running pair stayed under its floor while every trim freed nothing. Leo: "we need tohave infinitely sustaining cleanups
+# that automatically go ... these need to be on everywhere. there is too much duplication". Only while the pair takes
+# its own drive and test locks here (no pair-up build, no test run), and never its running apps (Build/Products), its
+# checkout, its phone (sims), its home or its state:
+#   - pair_gone: a pair no launchd agent runs whose state is a day old: its DerivedData and cargo targets;
+#   - pair_light (under the mark): Index.noindex (no IDE reads it on a host), and each SourcePackages file of mac-dd
+#     that is byte for byte the one in dd becomes an APFS clone of it (cp -c), once per built base (about 4 GiB the
+#     two builds kept twice);
+#   - pair_floor (under the floor itself only, as each costs the next pair build its warm start): ModuleCache.noindex,
+#     then Build/Intermediates.noindex, of dd and then mac-dd.
+CLONE_MIN = 16384
+def pair_nums():
+    try: return sorted(int(x) for x in os.listdir(os.path.join(base, "pairs")) if x.isdigit() and int(x) < 100)
+    except OSError: return []
+def premove(p, path, what):
+    if not os.path.lexists(path): return
+    mb = size_mb(path)
+    subprocess.run(["rm", "-rf", path], capture_output=True)
+    say("pair %d: removed %s (%s MB)" % (p, what, mb if mb >= 0 else "?"))
+def in_pair(p, fn):  # fn(pair, dir) while this pass holds the pair drive and test locks: nothing builds or runs tests in it
+    d = os.path.join(base, "pairs", str(p))
+    if not os.path.isdir(d): return
+    os.makedirs(os.path.join(d, "lease"), exist_ok=True)
+    fds = []
+    try:
+        for name in ("drive.lock", "test.lock"):
+            fd = os.open(os.path.join(d, "lease", name), os.O_RDWR | os.O_CREAT, 0o644); fds.append(fd)
+            try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError: say("pair %d: kept: its %s is held (a build or a test runs)" % (p, name)); return
+        fn(p, d)
+    finally:
+        for fd in fds: os.close(fd)
+def under_floor():
+    f = free_gib(); return f is not None and f < floor
+def pair_gone(p, d):
+    if os.path.exists(os.path.join(os.path.expanduser("~"), "Library", "LaunchAgents", "com.cmux.ios-live.pair-%d.plist" % p)): return
+    try: age = now - os.stat(os.path.join(d, "state.json")).st_mtime
+    except OSError: age = now - os.stat(d).st_mtime
+    if age < PARKED_S: return
+    for rel in ("mac-dd", "dd", "src/cmux-tui/target", "src/cmux-next-ios/rust/target", "rig-out"):
+        if done(): return
+        premove(p, os.path.join(d, rel), "%s (no pair agent, idle %.0f h)" % (rel, age / 3600))
+def clone_dupes(p, d):
+    a, b = os.path.join(d, "dd", "SourcePackages"), os.path.join(d, "mac-dd", "SourcePackages")
+    if not (os.path.isdir(a) and os.path.isdir(b)): return
+    stamp_file = os.path.join(d, "logs", "spm-clones.base")
+    try: key = json.load(open(os.path.join(d, "state.json"))).get("base") or ""
+    except Exception: key = ""
+    try:
+        if key and open(stamp_file).read().strip() == key: return
+    except OSError: pass
+    n_files = saved = failed = 0
+    for top, dirs, files in os.walk(b):
+        for f in files:
+            dst = os.path.join(top, f); src = os.path.join(a, os.path.relpath(dst, b))
+            try: sd, ss = os.lstat(dst), os.lstat(src)
+            except OSError: continue
+            if not (stat.S_ISREG(sd.st_mode) and stat.S_ISREG(ss.st_mode)) or sd.st_size != ss.st_size \
+                    or sd.st_size < CLONE_MIN or (sd.st_dev, sd.st_ino) == (ss.st_dev, ss.st_ino):
+                continue
+            try:
+                if not filecmp.cmp(src, dst, shallow=False): continue
+            except OSError: continue
+            tmp = dst + ".ios-live-clone"
+            if subprocess.run(["cp", "-c", "-p", src, tmp], capture_output=True).returncode != 0:
+                failed += 1
+                try: os.remove(tmp)
+                except OSError: pass
+                if failed >= 3 and not n_files: say("pair %d: no APFS clone here (cp -c failed); SourcePackages kept as they are" % p); return
+                continue
+            os.replace(tmp, dst); n_files += 1; saved += sd.st_size
+    say("pair %d: %d SourcePackages files of mac-dd are now APFS clones of dd (%d MB no longer stored twice)" % (p, n_files, saved >> 20))
+    if key:
+        os.makedirs(os.path.dirname(stamp_file), exist_ok=True)
+        with open(stamp_file, "w") as fh: fh.write(key + "\n")
+def pair_light(p, d):
+    for dd in ("mac-dd", "dd"):
+        if done(): return
+        premove(p, os.path.join(d, dd, "Index.noindex"), dd + "/Index.noindex")
+    if not done(): clone_dupes(p, d)
+def pair_floor(p, d):
+    for rel in ("dd/ModuleCache.noindex", "mac-dd/ModuleCache.noindex", "dd/Build/Intermediates.noindex",
+                "mac-dd/Build/Intermediates.noindex"):
+        if not under_floor(): return
+        premove(p, os.path.join(d, rel), rel)
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
 for phase in (old_runs, parked, leftovers, builds):
     for i in sorted(slot_nums(), reverse=True):
         if done(): break
         in_slot(i, phase)
+for phase in (pair_gone, pair_light, pair_floor):
+    for i in pair_nums():
+        if done(): break
+        in_pair(i, phase)
 say("end: Data %s GiB free (was %s)" % (free_gib(), f0))
 ' "$base_root" "$slot_count" "$min_free" "$cold_gib" "$cap_owner" "$@"
 }
@@ -2138,7 +2275,10 @@ plist_label=com.cmux.ios-live.supervise
 # disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
 # 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
 # launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
-supervisor_version=12
+# 14: the pairs' keeper copy (bin/pair-host.sh, which only pair-install wrote) follows this one (pair_keeper_sync): a
+# copy from before a fix never builds at the tip, so pair-install never ran again to replace it (a pair host's
+# pair 1 ran its 2026-12-01 copy, without submodule_at_gitlink, and failed at every tip until 2026-12-14).
+supervisor_version=14
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -2687,7 +2827,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
     # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
     # (failed_base) so the hold's keeper builds again only once the tip moves past it.
-    if ! build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
+    if ! IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
       mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
       if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
         git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
@@ -2700,7 +2840,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
       (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
         >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
-      build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
+      IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
