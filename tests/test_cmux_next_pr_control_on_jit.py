@@ -26,6 +26,8 @@ import yaml
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
+from cmux_next_expr import evaluate  # noqa: E402
+
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml"
 LABEL = "cmux-linux"
 JIT_LABEL = "cmux-need-gate-control"
@@ -55,6 +57,27 @@ class PrControlOnJit(unittest.TestCase):
                     continue
                 head = self.jobs[name]["runs-on"].removeprefix("${{ ").removeprefix(FORK).removeprefix(PUSH)
                 self.assertTrue(head.startswith(ARM), f"{name}: the PR control arm comes before any pool")
+
+    def test_only_the_first_integration_push_routes_on_the_owned_secret_pool(self) -> None:
+        repo = "manaflow-ai/cmux"
+        push = {
+            "github.repository_owner": "manaflow-ai", "github.repository": repo,
+            "github.ref": "refs/heads/feat-cmux-next", "github.event_name": "push",
+            "github.run_attempt": 1, "github.event.pull_request.head.repo.full_name": repo,
+        }
+        for overrides, expected in (
+            ({}, "cmux-need-secret"),
+            ({"github.run_attempt": 2}, LABEL),
+            ({"github.ref": "refs/heads/main"}, LABEL),
+            ({"github.event_name": "workflow_dispatch"}, LABEL),
+            ({"github.repository": "manaflow-ai/other"}, LABEL),
+            ({"github.event_name": "pull_request"}, LABEL),
+            ({"github.event_name": "pull_request",
+              "github.event.pull_request.head.repo.full_name": "fork/cmux"}, "ubuntu-24.04"),
+            ({"github.repository_owner": "fork", "github.repository": "fork/cmux"}, "ubuntu-24.04"),
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(evaluate(self.jobs["path_route"]["runs-on"], push | overrides), expected)
 
     def test_a_fork_never_reaches_the_label(self) -> None:
         for name in HOPS:
