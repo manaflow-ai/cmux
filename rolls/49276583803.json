@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49276583803",
+  "recorded_at": "2026-12-14T11:53:13Z",
+  "reason": "cmux-tui dea3cc2f4093 changes the image's cmux-tui (pinned 444ba28f1a32)",
+  "dry_run": false,
+  "cmux_tui": "dea3cc2f4093d7597142d7a3513661819ff9494e",
+  "fixes": [
+    {
+      "sha": "dea3cc2f4093d7597142d7a3513661819ff9494e",
+      "mergedAt": "2026-12-14T11:07:57Z",
+      "subject": "refactor(tui): isolate restore progress with startup timings (#83157)"
+    },
+    {
+      "sha": "7c585c93eb322411c1e7d6a7734a6237085597c7",
+      "mergedAt": "2026-12-14T11:07:18Z",
+      "subject": "Hold down a relay that took no socket, so connections stop bouncing back to it (#82981)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T11:53:13Z",
+    "snapshot_id": "sh-a139cd5f459c42869deddb1d4a56fb72",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49276583803): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cfa919741740ef26e0bcd60b565156ad8fba5ce6",
+    "image": "cloud-native-auto-dea3cc2f-49276583803-1",
+    "revision": "ci-49276583803-1",
+    "at": "2026-12-14T11:53:13Z"
+  },
+  "rolled_back": false
+}
