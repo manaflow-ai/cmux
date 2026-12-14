@@ -26,8 +26,12 @@ struct ChiefPaneRoute: Hashable {
 struct ChiefPanesContext {
     let shell: ShellModel
 
-    /// The focused Mac's area, else the first Mac's that listed one (mock data has no focus).
-    var area: Workspace? { shell.store.chiefArea(macID: shell.live?.focusedMacID) ?? shell.store.chiefArea(macID: nil) }
+    /// The focused Mac's area (whose Chief the tab shows), never another Mac's; mock data, with no
+    /// link and so no focus, shows the one area it has.
+    var area: Workspace? {
+        guard let live = shell.live else { return shell.store.chiefArea(macID: nil) }
+        return live.focusedMacID.flatMap { shell.store.chiefArea(macID: $0) }
+    }
     var panes: [ChiefArea.PaneTabs] { area.map(ChiefArea.panes) ?? [] }
     var tabCount: Int { panes.reduce(0) { $0 + $1.tabs.count } }
 
@@ -62,6 +66,15 @@ struct ChiefPanesContainer<Chat: View>: View {
     private var context: ChiefPanesContext { ChiefPanesContext(shell: shell) }
 
     var body: some View {
+        content
+            // DEBUG captures of B on a phone open Chief's tab grid once its area is listed.
+            .task(id: context.area?.id) {
+                guard Self.startsOpen, style == .dock, layoutClass != .wide, context.area != nil, shell.chiefPath.isEmpty else { return }
+                context.open(nil)
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         switch (style, layoutClass) {
         case (.off, _):
             chat(.none)

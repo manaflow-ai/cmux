@@ -41,6 +41,8 @@ public enum ChiefArea {
         }
         let kept = Set(screens.flatMap { $0.panes.flatMap(\.tabIDs) })
         var area = home
+        // The Mac names its Home "Home" inside; the person knows it as Chief's (the sidebar's "Chief").
+        area.title = "Chief"
         area.tabs = home.tabs.filter { kept.contains($0.id) }
         area.layout = WorkspaceLayout(screens: screens)
         return area
@@ -92,10 +94,11 @@ public enum ChiefArea {
 }
 
 extension AppStore {
-    /// Chief's area on `macID` (``ChiefArea``), nil before that Mac listed its Home.
+    /// Chief's area on `macID` (``ChiefArea``), nil before that Mac listed its Home. With no Mac
+    /// named, the area of the first Mac by id (mock data, one Mac).
     public func chiefArea(macID: String?) -> Workspace? {
-        if let macID, let area = chiefHomes[macID] { return area }
-        return macID == nil ? chiefHomes.values.min { $0.macID < $1.macID } : nil
+        guard let macID else { return chiefHomes.values.min { $0.macID < $1.macID } }
+        return chiefHomes[macID]
     }
 
     /// Keeps `macID`'s Home as Chief's area (its chat dock left out), or forgets it.
