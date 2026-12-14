@@ -12,6 +12,8 @@ for path in sys.argv[1:]:
         if not line.startswith("{"):
             continue
         d = json.loads(line)
+        if "stages" in d:
+            continue  # The timing footer describes the run, not another attempt.
         row = d.get("row", "")
         if not row and d.get("drop_s") is not None:
             row = f"drop-{d['drop_s']:g}s"
@@ -31,8 +33,9 @@ for (label, row), ds in sorted(rows.items()):
     back = [d["recovery_ms"] for d in ds if d.get("recovery_ms") is not None]
     fps = [d["frames_per_s"] for d in ds if d.get("frames_per_s") is not None]
     mbit = [d["mbit_per_s"] for d in ds if d.get("mbit_per_s") is not None]
+    bitrate = f"{statistics.median(mbit):.2f}" if mbit else "-"
     print(f"| {label} | {row} | {len(conn)}/{len(ds)} | {recovered}/{len(ds)} | {n_keys}/{n_keys + lost} | {fmt(pct(conn,50))}/{fmt(pct(conn,95))} "
           f"| {fmt(pct(ff,50))}/{fmt(pct(ff,95))} | {fmt(statistics.median(g50) if g50 else None)}/{fmt(pct(g95,95))} "
           f"| {fmt(pct(stalls,50))}/{fmt(max(stalls) if stalls else None)} "
           f"| {fmt(pct(back,50))}/{fmt(max(back) if back else None)} | {fmt(statistics.median(fps) if fps else None)} "
-          f"| {statistics.median(mbit):.2f} |" if mbit else "|")
+          f"| {bitrate} |")
