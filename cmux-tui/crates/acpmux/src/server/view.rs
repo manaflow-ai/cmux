@@ -260,7 +260,7 @@ pub(super) fn set_page_visible(hub: &Hub, conn: &Conn, visible: bool) {
         return;
     }
     let subs = conn.subs.lock().unwrap_or_else(|e| e.into_inner());
-    conn.page_hidden.store(!visible, Ordering::SeqCst);
+    conn.hidden.page.store(!visible, Ordering::SeqCst);
     let rows = conn.sync_list_hidden_locked(hub, &subs);
     conn.send_hidden_list_catchup(rows);
 }
@@ -284,7 +284,8 @@ pub(super) fn view_remote(hub: &Hub, conn: &Conn, id: &str, visible: bool) {
 /// watched, as before). `seenSeq` is the log seq the client had at its person's last input, where
 /// a chat they stopped attending was left off (`hub/seen.rs`). `cutoverSeq` is a transient recap
 /// pin for the visible, attending pane. Answers `{lastReturn}` when the person's return put
-/// "New since you looked" on the chat.
+/// "New since you looked" on the chat, and `{readThrough}`, the person's seen cursor, when it shows
+/// the chat to them: they may have read on another client what this one is about to draw as new.
 pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     let s = hub.resolve(session_key(params)?)?;
     let visible = params
@@ -353,7 +354,10 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
         // every chunk left out (direct.ts `lagCursor` reads from the older of the two).
         // Other chats' rows left out while every chat here was hidden (`Conn::sync_list_hidden_locked`)
         // are in the same notice, as `watch: true`: the page reads the list and its asks again.
-        let rows = conn.sync_list_hidden_locked(hub, &subs);
+        // A hide syncs after its own look change below: that change stamps this chat's row, and
+        // a list cursor noted before it read as one row missed at the next show, so a pane shown
+        // again with nothing missed was told to read the whole list (`watch: true`).
+        let rows = if visible { conn.sync_list_hidden_locked(hub, &subs) } else { 0 };
         if (visible && stream > 0) || rows > 0 {
             let mut notice = json!({"dropped": stream + rows, "reason": "hidden",
                 "sessionIds": if stream > 0 { json!([s.id]) } else { json!([]) }});
@@ -367,11 +371,24 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
         }
         // Under the lock, so a detach racing this one counts the same look.
         back = hub.look_changed(&s, before, after_look, seen_through);
+        if !visible {
+            let rows = conn.sync_list_hidden_locked(hub, &subs);
+            conn.send_hidden_list_catchup(rows);
+        }
     }
-    Ok(match back {
+    let mut done = match back {
         Some(back) => json!({"lastReturn": back}),
         None => json!({}),
-    })
+    };
+    // Only a person's client shows them the chat (`shows_person`, cmux#66105).
+    if visible
+        && attending
+        && (author.is_some() || a_person(conn))
+        && let Some(through) = hub.read_through(&s, crate::hub::reader_of(author.as_ref()))
+    {
+        done.set("readThrough", json!(through));
+    }
+    Ok(done)
 }
 
 /// `_acpmux/typing {sessionId, on}`: the caller's author (or the owner) starts or stops typing

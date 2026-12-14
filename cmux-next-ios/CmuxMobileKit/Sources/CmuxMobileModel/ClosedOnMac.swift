@@ -178,13 +178,16 @@ public struct CloseNotice: Equatable, Sendable, Identifiable {
         draft == nil ? .seconds(min(12, max(6, Double(text.split(whereSeparator: \.isWhitespace).count) / 3))) : nil
     }
 
-    /// The symbol beside the line.
-    public var symbol: String {
-        switch reason {
-        case .closed(.processExited): "terminal"
-        default: subject == .tab ? "xmark.square" : "xmark.rectangle"
-        }
-    }
+    /// The symbol beside the line: the warning triangle for every close, a tab's or a workspace's,
+    /// named or not, closed on the Mac, gone, or its program ended (T64, Aziz 2026-12-07: "better
+    /// off being a triangle /!\ as it's simpler and more familiar"): one familiar symbol for
+    /// "what you were looking at went away". The same name as CmuxMobileDesign's
+    /// `ToastSymbol.warning` (this module does not link the design module), which reads "Warning"
+    /// to VoiceOver.
+    public var symbol: String { Self.warningSymbol }
+
+    /// `ToastSymbol.warning`'s name, pinned equal to it by `ToastWarningSymbolTests`.
+    public static let warningSymbol = "exclamationmark.triangle"
 }
 
 extension AppStore {

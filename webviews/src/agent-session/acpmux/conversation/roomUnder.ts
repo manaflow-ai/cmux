@@ -105,6 +105,9 @@ export type RoomUnderInput = {
   running?: boolean;
   /// The last pass's tail (`tailHold`), undefined for none.
   tailBase?: TailBase;
+  /// A disclosure fold is active (`foldAnchor` or `bottomStackFold`): suppresses `rowsMoved` / `released`
+  /// so toggling a disclosure never abruptly releases dock holds (`trayHold`, `cardHold`, `noticeHold`).
+  folding?: boolean;
 };
 
 export type RoomUnder = {
@@ -182,8 +185,10 @@ export const HELD_ROOM_QUIET_MS = 600;
 
 /// The one release rule: rows grew in a pass after the chat opened at its latest row, in the chat
 /// drawn last. Holds the stack keeps let go in that pass.
-export function rowsMoved(input: Pick<RoomUnderInput, "openedAtLatest" | "sessionSwitched" | "rowsGrew">): boolean {
-  return input.openedAtLatest && !input.sessionSwitched && input.rowsGrew > ROWS_MOVED_PX;
+export function rowsMoved(
+  input: Pick<RoomUnderInput, "openedAtLatest" | "sessionSwitched" | "rowsGrew" | "folding">,
+): boolean {
+  return input.openedAtLatest && !input.sessionSwitched && !input.folding && input.rowsGrew > ROWS_MOVED_PX;
 }
 
 /// Room under the last row this pass, and what of it is kept for the reader (`heldRoom.reader`):
@@ -257,6 +262,7 @@ export type StackHoldsInput = Pick<
   | "rowsGrew"
   | "bases"
   | "running"
+  | "folding"
 >;
 
 /// The stack's holds (`trayHold`, `cardHold`, `noticeHold`, `copyHold`): the one rule of both lists

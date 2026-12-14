@@ -10,7 +10,8 @@ subscription, and a thread with none unloads (`thread/closed`). `turn/start` sen
 after its prompt item (`STALLTOOL-<n>` after a command item) the first time any server runs it,
 so a test can end the server mid-turn, and completes when run again. Every request is written to
 FAKE_POOL_LOG (one JSON line each, with the connection's number and this process's pid);
-`initialize` answers the pid and the keeper's (the parent's).
+`initialize` answers the pid, the keeper's (the parent's) and `env`: this process's own
+`ACPMUX_*` and `CMUX_*` variables, so a test reads which chat's marks a server carries.
 
 Without `--listen` it is a plain stdio app-server whose `initialize` answers `{"mode": "stdio"}`.
 FAKE_POOL_NO_LISTEN=1 exits at once when asked to listen (a Codex too old for it), and its
@@ -26,6 +27,7 @@ import struct
 import sys
 
 LOG = os.environ.get("FAKE_POOL_LOG")
+ENV = {k: v for k, v in os.environ.items() if k.startswith(("ACPMUX_", "CMUX_"))}
 
 
 def log(entry):
@@ -39,7 +41,7 @@ def stdio():
         msg = json.loads(line)
         if "id" not in msg:
             continue
-        result = {"mode": "stdio", "pid": os.getpid()} if msg.get("method") == "initialize" else {}
+        result = {"mode": "stdio", "pid": os.getpid(), "env": ENV} if msg.get("method") == "initialize" else {}
         if msg.get("method") == "thread/start":
             result = {"thread": {"id": f"stdio-thread-{os.getpid()}"}}
         log({"conn": "stdio", "pid": os.getpid(), "msg": msg})
@@ -118,7 +120,7 @@ class Server:
                 method, params = msg.get("method"), msg.get("params") or {}
                 result = {}
                 if method == "initialize":
-                    result = {"mode": "shared", "pid": os.getpid(), "keeper": os.getppid(), "conn": c.n}
+                    result = {"mode": "shared", "pid": os.getpid(), "keeper": os.getppid(), "conn": c.n, "env": ENV}
                 elif method == "thread/start":
                     self.threads += 1
                     tid = f"pool-thread-{self.threads}"

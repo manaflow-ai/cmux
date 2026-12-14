@@ -5,6 +5,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import shlex
 import types
@@ -108,13 +109,88 @@ class SyntheticSource(unittest.TestCase):
     def test_the_presented_leg_is_skipped_without_the_rig(self):
         o = orchestrator(presented_pid=1, presented_window=2, presented_origin="0,0",
                          presented_at="300,16")
+        calls = []
 
-        def no_rig(*_a, **_k):
-            raise AssertionError("a synthetic run never calls the rig")
+        def no_rig(req, timeout=30):
+            calls.append(req["cmd"])
+            raise ConnectionRefusedError("no rig.sock")
 
         o.rig = no_rig
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(o.run_presented())
+        self.assertEqual(calls, ["ping"])  # no app to start it in: no marker, no observe
+        self.assertIn("no rig runs it", o.presented_source["null"])
+        self.assertIn("--rig-launch", o.presented_source["null"])
+
+    def test_the_presented_leg_starts_the_rig_in_the_sharing_app(self):
+        o = orchestrator()
+        # Set after construction: the constructor's --app-viewer check wants --tools' locate binary.
+        o.a.app_viewer = o.a.app_host_app = "/Applications/cmux NIGHTLY.app"
+        pings = []
+
+        def rig(req, timeout=30):
+            pings.append(req["cmd"])
+            if len(pings) == 1:
+                raise ConnectionRefusedError("no rig.sock yet")
+            return {"ok": True, "pid": 7}
+
+        host_cmds = []
+        o.rig = rig
+        o.host = types.SimpleNamespace(run=lambda cmd, timeout=120: host_cmds.append(cmd) or "")
+        o.open_app_pane = lambda rec: (_ for _ in ()).throw(RuntimeError("stop after the rig"))
+        o.close_app_pane = lambda rec: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(o.run_presented())
+        # The failed pane's evidence reads the host too (its hub row and log): the rig's start is first.
+        self.assertTrue(host_cmds[0].startswith(
+            shlex.quote("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux")
+            + " workspace create --name rd-share-rig -- "), host_cmds[0])
+        self.assertEqual(pings[:2], ["ping", "ping"])
+        # Past the rig, the leg went on to open the pane (and its error is the leg's reason).
+        self.assertIn("stop after the rig", o.presented_source["null"])
+
+    def test_a_pane_with_no_picture_keeps_the_hub_row_and_both_macs_logs(self):
+        # A pane that ends stream_failed with no hub_reason names neither end: the leg keeps the host
+        # app's whole hub row and each Mac's Mac Screen log lines so the cause is in the report.
+        o = orchestrator()
+        o.a.app_viewer = "/Applications/viewer copy.app"
+        o.a.app_host_app = "/Applications/host copy.app"
+        o.a.timeout = 30
+        o.app_release = True
+        o.rig = lambda req, timeout=30: {"ok": True, "pid": 7}
+        o.log = lambda rec: recs.append(rec)
+        recs, calls = [], []
+
+        def remote(side):
+            def run(cmd, timeout=120, stdin=None):
+                calls.append((side, cmd, timeout))
+                if " app logs " in cmd:
+                    return json.dumps({"lines": [f"{side} screen host failed: denied"], "count": 1}) + "\n"
+                if "mac_screen.state" in cmd:
+                    return json.dumps({"hub": {"sharing": True, "last_error": "capture denied"}}) + "\n"
+                return json.dumps({"error": "method_not_found"}) + "\n"
+            return types.SimpleNamespace(run=run)
+
+        o.host, o.viewer = remote("host"), remote("viewer")
+        o.open_app_pane = lambda rec: (_ for _ in ()).throw(RuntimeError("showed no frame"))
+        o.close_app_pane = lambda rec: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(o.run_presented())
+        ev = recs[-1]["evidence"]
+        self.assertEqual(ev["host_hub"]["last_error"], "capture denied")
+        self.assertEqual(ev["viewer_log"]["lines"], ["viewer screen host failed: denied"])
+        self.assertEqual(ev["host_log"]["lines"], ["host screen host failed: denied"])
+        logs = {side: cmd for side, cmd, _ in calls if " app logs " in cmd}
+        # Each Mac reads its own app's log: the host's copy is not the viewer's path.
+        self.assertIn(shlex.quote("/Applications/host copy.app"), logs["host"])
+        self.assertIn(shlex.quote("/Applications/viewer copy.app"), logs["viewer"])
+
+    def test_the_log_lines_keep_the_newest_and_drop_the_header(self):
+        text = "Timestamp               Ty Process[PID:TID]\n" + "".join(f"line {i}\n" for i in range(5))
+        lines, n = vs.app_diag_lines(text, max_lines=2, line_chars=4)
+        self.assertEqual((lines, n), (["line", "line"], 5))
+        pred = vs.app_diag_predicate(("mac-screen", "device-hub"))
+        self.assertEqual(pred, 'subsystem == "com.cmuxterm.app.next" AND category IN {"mac-screen", "device-hub"}')
 
     def test_a_synthetic_run_emits_the_budget_table_and_compares(self):
         row = {"up": 1.0, "inject": 0.5, "draw": None, "sck": None, "gate": None, "encode": 5.0,

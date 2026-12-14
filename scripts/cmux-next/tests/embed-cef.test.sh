@@ -75,6 +75,7 @@ echo "$TMP/shim"
 STUB
   chmod +x "$TMP/scripts/"*.sh
   printf 'precomputed cache\n' > "$fw/Resources/gpu_shader_cache.bin"
+  printf 'webui code cache\n' > "$fw/Resources/webui_code_cache.arm64.pak"
   for swiftshader in libvk_swiftshader.dylib vk_swiftshader_icd.json libvulkan.dylib libvulkan.1.dylib; do
     printf 'swiftshader\n' > "$fw/Libraries/$swiftshader"
   done
@@ -88,6 +89,7 @@ STUB
     echo 'embedded resources.pak still has the intro sound, or lost the other resource' >&2; exit 1
   fi
   [[ ! -e "$shader_cache" ]] || { echo 'embedded CEF still carries gpu_shader_cache.bin' >&2; exit 1; }
+  [[ ! -e "$(dirname "$shader_cache")/webui_code_cache.arm64.pak" ]] || { echo 'embedded CEF still carries webui_code_cache.arm64.pak' >&2; exit 1; }
   for swiftshader in libvk_swiftshader.dylib vk_swiftshader_icd.json libvulkan.dylib libvulkan.1.dylib; do
     [[ ! -e "$(dirname "$lib")/$swiftshader" ]] || { echo "embedded CEF still carries $swiftshader" >&2; exit 1; }
   done
@@ -101,6 +103,46 @@ STUB
   # Apple's strip leaves one marker stab (radr://5614542) that says the file was stripped.
   if grep -v 'radr://5614542' < <(printf '%s\n' "$syms") | grep -qE ' - |hidden_helper'; then
     printf 'embedded CEF library keeps local symbols or debug stabs:\n%s\n' "$syms" >&2; exit 1
+  fi
+
+  # Ad-hoc dev builds share one prepared+signed framework in $cache/embedded/
+  # and APFS-clone it into subsequent dev apps without re-signing the framework.
+  sign_log="$TMP/sign.log"
+  cat > "$TMP/scripts/sign-cef.sh" <<STUB
+#!/usr/bin/env bash
+echo "skip=\${CMUX_CEF_SKIP_FRAMEWORK_SIGN:-0} args=\$*" >> "$sign_log"
+exit 0
+STUB
+  chmod +x "$TMP/scripts/sign-cef.sh"
+  rm -rf "$TMP/cache/embedded" "$TMP/build/app1.app" "$TMP/build/app2.app" "$TMP/derived1" "$TMP/derived2"
+  mkdir -p "$TMP/build/app1.app/Contents/Frameworks" "$TMP/build/app2.app/Contents/Frameworks"
+  for n in 1 2; do
+    out=$(env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" ARCHS=arm64 TARGET_BUILD_DIR="$TMP/build" WRAPPER_NAME="app${n}.app" \
+      PRODUCT_NAME="app${n}" PRODUCT_BUNDLE_IDENTIFIER="test.app${n}" DERIVED_FILE_DIR="$TMP/derived${n}" CMUX_NEXT_SKIP_UBLOCK=1 \
+      /bin/bash "$TMP/scripts/embed-cef.sh" 2>&1) || { printf 'embed-cef cache run %s failed:\n%s\n' "$n" "$out" >&2; exit 1; }
+  done
+  fw_sign_count=$(grep -c -- '--framework-only' "$sign_log" || true)
+  skip_sign_count=$(grep -c '^skip=1 ' "$sign_log" || true)
+  if [[ "$fw_sign_count" -ne 1 ]]; then
+    printf 'expected exactly 1 --framework-only cache sign, got %s:\n%s\n' "$fw_sign_count" "$(cat "$sign_log")" >&2; exit 1
+  fi
+  if [[ "$skip_sign_count" -ne 2 ]]; then
+    printf 'expected both dev apps to pass CMUX_CEF_SKIP_FRAMEWORK_SIGN=1, got %s:\n%s\n' "$skip_sign_count" "$(cat "$sign_log")" >&2; exit 1
+  fi
+  if [[ "$(uname)" == Darwin ]]; then
+    # Verify APFS physical extent sharing between the two embedded dev apps.
+    lib1="$TMP/build/app1.app/Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Libraries/libcef_sandbox.dylib"
+    lib2="$TMP/build/app2.app/Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Libraries/libcef_sandbox.dylib"
+    /usr/bin/python3 - "$lib1" "$lib2" <<'PY'
+import fcntl, os, struct, sys
+def phys(p):
+    with open(p, "rb") as fh:
+        req = struct.pack("=Iqq", 0, os.fstat(fh.fileno()).st_size, 0)
+        res = fcntl.fcntl(fh.fileno(), 65, req)
+        return struct.unpack("=Iqq", res)[2]
+p1, p2 = phys(sys.argv[1]), phys(sys.argv[2])
+assert p1 > 0 and p1 == p2, f"expected shared APFS physical extent, got {p1} vs {p2}"
+PY
   fi
 fi
 printf 'embed-cef tests: ok\n'

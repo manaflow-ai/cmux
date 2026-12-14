@@ -55,6 +55,38 @@ export DEBIAN_FRONTEND=noninteractive
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
+# A host that already carries every package needs no root. The owned elastic runners (cmux-fleet-linux, `-el-`) have
+# no sudo by design: on 2026-12-09 "Swift packages on Linux" failed CmuxDeviceHub, CmuxConnectivityTelemetry and
+# ios-kit there in under a second with "sudo: a password is required" (run 48213393579) while the same jobs passed on
+# cmux-owned-ci. Only plain package names are checked; any other argument (`pkg=version`, a .deb path, an `-o`
+# value) means installing as before.
+all_installed() {
+  command -v dpkg-query >/dev/null 2>&1 || return 1
+  local arg status pkgs=()
+  for arg in "$@"; do
+    case "$arg" in
+      -o|-t|-c) return 1 ;;
+      -*) continue ;;
+      *[=/:]*) return 1 ;;
+    esac
+    pkgs+=("$arg")
+  done
+  (( ${#pkgs[@]} > 0 )) || return 1
+  for arg in "${pkgs[@]}"; do
+    status="$(dpkg-query -W -f='${db:Status-Abbrev}' "$arg" 2>/dev/null)" || return 1
+    [[ "$status" == ii* ]] || return 1
+  done
+}
+if all_installed "$@"; then
+  echo "apt-retry: every package is installed already; nothing to do" >&2
+  exit 0
+fi
+# No root and something to install: say which runner cannot serve the step, once, instead of four sudo prompts.
+if (( ${#as_root[@]} > 0 )) && ! sudo -n true 2>/dev/null; then
+  echo "apt-retry: $(hostname) runs this job as $(id -un) with no passwordless sudo, and not every package of '$*' is installed; this runner cannot serve the step (handbook: root-step-on-a-no-sudo-runner)" >&2
+  exit 1
+fi
+
 # Point every Ubuntu archive or security source (and any mirror an earlier try chose) at $1.
 use_mirror() {
   local to="$1" from='https?://(([a-z0-9-]+\.)?archive\.ubuntu\.com|security\.ubuntu\.com)/ubuntu/?' m f

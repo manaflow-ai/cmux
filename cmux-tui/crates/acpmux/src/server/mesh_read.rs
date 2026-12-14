@@ -16,6 +16,19 @@
 //! user. The receiver checks the hub-stamped sender against its own `meshRelay.controlFrom`
 //! (`sameUser`, the entry `host join` writes) before anything runs (`MeshControlHook::control`).
 //!
+//! A read is carried on a hub carrier stream first when this daemon runs the carrier and the
+//! hub's book lists the machine (`machine_call_service.rs` [`MESH_READ`], [`run_from`]): one
+//! request and one answer on the person's own Noise circuit, about one round trip (45 ms p50
+//! measured to a fleet Mac), in place of a hub message the receiver leases from its long-polled
+//! inbox and acks into a receipt the sender long-polls (about 4 s each, and a 256 KiB first page
+//! in 45 KiB parts: 9 to 24 s; Leo, 2026-12-08: "it's very hard to read the remote subagents'
+//! stuf bc it loads really slow or maybe not at all"). The receiver runs the same read with the
+//! same authority: the circuit's proven key is one the platform admits for the person and its
+//! own book lists, and its own `controlFrom` must grant that sender `read`. Only reads cross it,
+//! never a [`WRITE_METHODS`] change. With no 64 KiB message to fit, a page comes whole. A far
+//! build without the method, a carrier that is off, or a stream that fails falls back to the hub
+//! message below, and that machine is not tried directly again for [`DIRECT_RETRY_AFTER`].
+//!
 //! An answer larger than one hub message (64 KiB) goes in parts (`mesh_read_parts.rs`): the
 //! receiver holds it and answers `{"_acpmuxParts": {"id", "count"}}`, and the sender reads each
 //! part with `_acpmux/readPart` and puts the answer together. A page always holds at least one
@@ -56,6 +69,11 @@ const READ_METHODS: &[&str] = &[
     method::MUX_HISTORY,
     method::MUX_LAST,
     method::MUX_SESSION_SEARCH,
+    // The chat's open permission asks, which the app's pane reads beside its page. Without it a
+    // chat only the hub reaches drew "Still trying to read this chat's permission requests"
+    // under its question forever (Leo, 2026-12-08, a Codex lane on another machine: "it's very hard to read
+    // the remote subagents' stuf bc it loads really slow or maybe not at all").
+    method::MUX_PERMISSION_GROUPS,
 ];
 
 /// The other reads of one session a client may ask of `HOST/KEY` (`pairing/read_only.rs`): no
@@ -82,13 +100,17 @@ const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
 /// A cancel of the running turn (`session/cancel`) too: cancelling twice leaves the session as
 /// once, and a lane hung in a tool call for hours could not be stopped from another host (2026-11-25:
 /// `acpmux cancel gcp-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
-/// The sender needs the same lifecycle trust as a rename or retry.
+/// The sender needs the same lifecycle trust as a rename or retry. The session's model and
+/// config-option picks use this same authorized write route, so settings in the app can control a
+/// chat whose machine is reachable only through the hub.
 const WRITE_METHODS: &[&str] = &[
     method::MUX_RENAME,
     method::MUX_RETRY,
     method::MUX_SESSION_HOLD,
     method::MUX_TAG,
     method::SESSION_CANCEL,
+    method::SESSION_SET_MODEL,
+    method::SESSION_SET_CONFIG_OPTION,
 ];
 
 /// Whether `m` reads a page of events, so its params cross and its budget halves.
@@ -107,6 +129,7 @@ const EVENT_PARAMS: &[&str] = &[
     "recordMaxBytes",
     "match",
     "promptIndex",
+    "includeReplies",
     "subagent",
     "waitLogs",
 ];
@@ -122,7 +145,10 @@ fn crossing(m: &str) -> &'static [&'static str] {
         method::MUX_SESSION_HOLD => &["held"],
         method::MUX_TAG => &["set", "remove", "ttlSeconds"],
         method::MUX_LAST => &["count"],
+        method::MUX_PERMISSION_GROUPS => &["groupId"],
         method::MUX_WAIT => hub_wait::CROSSING,
+        method::SESSION_SET_MODEL => &["modelId"],
+        method::SESSION_SET_CONFIG_OPTION => &["configId", "value"],
         _ => &[],
     }
 }
@@ -180,11 +206,23 @@ pub(super) async fn answer(hub: &Arc<Hub>, message: &InMessage, writes: bool) ->
 }
 
 async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String, String> {
-    if message.body.len() > MAX_READ_RESULT_BYTES {
+    run_read(hub, &message.to, &message.body, writes, MAX_READ_RESULT_BYTES).await
+}
+
+/// One read of `body` for the session `to` names, its answer at most `fits` bytes: a hub
+/// message's 64 KiB, or a carrier stream's [`DIRECT_READ_BYTES`].
+async fn run_read(
+    hub: &Arc<Hub>,
+    to: &Target,
+    body_text: &str,
+    writes: bool,
+    fits: usize,
+) -> Result<String, String> {
+    if body_text.len() > MAX_READ_RESULT_BYTES {
         return Err("read body exceeds 64 KiB".into());
     }
     let body: Value =
-        serde_json::from_str(&message.body).map_err(|e| format!("invalid read body: {e}"))?;
+        serde_json::from_str(body_text).map_err(|e| format!("invalid read body: {e}"))?;
     if body.get("version").and_then(Value::as_u64) != Some(1) {
         return Err("unsupported read body version".into());
     }
@@ -201,11 +239,8 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         return Err(format!("mesh.read_unsupported: {m:?} is not a read"));
     }
     // Only a session of this daemon, by its exact id or whole name, as a resume or stop does.
-    let target = Target {
-        session_id: message.to.session_id.clone(),
-        name: message.to.name.clone(),
-        ..Default::default()
-    };
+    let target =
+        Target { session_id: to.session_id.clone(), name: to.name.clone(), ..Default::default() };
     let session = hub.mesh_target(&target, None).map_err(|why| format!("{NO_SESSION}: {why}"))?;
     let mut params = json!({"sessionId": session.id});
     let asked = body.get("params").and_then(Value::as_object);
@@ -225,11 +260,13 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
             params[*key] = value.clone();
         }
     }
+    // A carrier stream takes the page the asker asked for, up to [`DIRECT_PAGE_BYTES`].
+    let page_cap = if fits > MAX_READ_RESULT_BYTES { DIRECT_PAGE_BYTES } else { READ_PAGE_BYTES };
     let mut budget = params
         .get("maxBytes")
         .and_then(Value::as_u64)
-        .unwrap_or(READ_PAGE_BYTES)
-        .clamp(MIN_READ_PAGE_BYTES, READ_PAGE_BYTES);
+        .unwrap_or(page_cap)
+        .clamp(MIN_READ_PAGE_BYTES, page_cap);
     if waits {
         hub_wait::receive(&mut params, &session.id);
     }
@@ -255,7 +292,7 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
             fit_info(&mut reply);
         }
         let text = reply.to_string();
-        if text.len() <= MAX_READ_RESULT_BYTES {
+        if text.len() <= fits {
             return Ok(text);
         }
         if pages(m) && budget > MIN_READ_PAGE_BYTES {
@@ -448,7 +485,7 @@ pub(crate) async fn forward(
         match kept.as_ref().and_then(|key| hub.mesh_read_flights.mirror.get(key)) {
             Some(page) => Ok(page),
             None => {
-                let reply = read_shared(hub, mesh, host, rest, m, params).await;
+                let reply = read_shared(hub, mesh, device.is_none(), host, rest, m, params).await;
                 if let (Some(key), Ok(reply)) = (&kept, &reply) {
                     hub.mesh_read_flights.mirror.keep(params, key, reply);
                 }
@@ -746,6 +783,32 @@ async fn read_body(
 pub(crate) struct Reads {
     flights: crate::single_flight::SingleFlight<ReadKey, Result<Value, RpcError>>,
     pub(crate) mirror: mirror::Mirror,
+    /// Machines whose carrier read failed, and when: read through the hub until
+    /// [`DIRECT_RETRY_AFTER`] has passed.
+    #[cfg(feature = "hub-carrier")]
+    direct_down: std::sync::Mutex<std::collections::HashMap<String, tokio::time::Instant>>,
+}
+
+#[cfg(feature = "hub-carrier")]
+impl Reads {
+    /// Whether a read of machine `key` may try its carrier now.
+    pub(crate) fn direct_may(&self, key: &str) -> bool {
+        let mut down = self.direct_down.lock().unwrap_or_else(|e| e.into_inner());
+        match down.get(key) {
+            Some(at) if at.elapsed() < DIRECT_RETRY_AFTER => false,
+            Some(_) => {
+                down.remove(key);
+                true
+            }
+            None => true,
+        }
+    }
+
+    /// Machine `key`'s carrier read failed: the hub reads it for a while.
+    pub(crate) fn direct_failed(&self, key: &str) {
+        let mut down = self.direct_down.lock().unwrap_or_else(|e| e.into_inner());
+        down.insert(key.to_owned(), tokio::time::Instant::now());
+    }
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -760,8 +823,9 @@ pub(crate) struct ReadKey {
 /// The mesh client's identity is part of the key so a browser device never joins the daemon's
 /// credentialed read or another device's read.
 async fn read_shared(
-    hub: &Hub,
+    hub: &Arc<Hub>,
     mesh: Arc<dyn crate::mesh::MeshHub>,
+    #[cfg_attr(not(feature = "hub-carrier"), allow(unused_variables))] direct: bool,
     host: &str,
     key: &str,
     m: &str,
@@ -775,10 +839,194 @@ async fn read_shared(
     };
     hub.mesh_read_flights
         .flights
-        .run(request.clone(), || async move {
-            read_body(mesh.as_ref(), &request.host, &request.session, request.body).await
+        .run(request.clone(), || {
+            let hub = hub.clone();
+            async move {
+                // This daemon's own read (never a device's: `direct` is false for one) goes on
+                // the person's carrier first; the hub message is its fallback.
+                if direct
+                    && let Some(reply) =
+                        read_direct(&hub, &request.host, &request.session, &request.body).await
+                {
+                    return reply;
+                }
+                read_body(mesh.as_ref(), &request.host, &request.session, request.body).await
+            }
         })
         .await
+}
+
+#[cfg(feature = "hub-carrier")]
+/// The most a read's answer holds on a carrier stream (`machine_call_service` reads 64 MiB).
+const DIRECT_READ_BYTES: usize = 8 << 20;
+
+/// The largest events page a carrier read runs: the pane's older pages ask 2 MiB.
+const DIRECT_PAGE_BYTES: u64 = 4 << 20;
+
+/// How long a carrier read waits for its answer before the hub message takes over.
+// timeout: the hub message after it still has its own READ_WAIT; a page is one round trip.
+#[cfg(feature = "hub-carrier")]
+const DIRECT_WAIT: Duration = Duration::from_secs(15);
+
+#[cfg(feature = "hub-carrier")]
+/// How long a machine whose carrier read failed (an older build, a carrier down, its gate)
+/// is read through the hub alone before its carrier is tried again.
+pub(crate) const DIRECT_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+#[cfg(feature = "hub-carrier")]
+/// The refusal of a read the receiver answered with `why`, as the hub path words it.
+fn refusal(host: &str, key: &str, why: String) -> RpcError {
+    if why.starts_with(NO_SESSION) {
+        RpcError::not_found(format!("no session matches \"{host}/{key}\""))
+    } else {
+        RpcError::new(-32003, why).with_data(json!({"reason": "mesh.read_refused"}))
+    }
+}
+
+/// `body` for `HOST/KEY` on the machine's carrier stream: None when it could not go that way
+/// (no carrier, the book names no one machine `host`, a recent failure, the stream failed or the
+/// far build has no such read), and the hub message takes it.
+#[cfg(feature = "hub-carrier")]
+async fn read_direct(
+    hub: &Arc<Hub>,
+    host: &str,
+    key: &str,
+    body: &str,
+) -> Option<Result<Value, RpcError>> {
+    hub.hub_carrier.get()?;
+    let machine = crate::machine_call_service::machine_key(&hub.mesh_book_machines(), host)?;
+    if !hub.mesh_read_flights.direct_may(&machine) {
+        return None;
+    }
+    let stream = match hub
+        .hub_carrier
+        .get()?
+        .dial_service(&machine, crate::hub_carrier::CircuitService::MachineCall)
+        .await
+    {
+        Ok(stream) => stream,
+        Err(e) => {
+            tracing::debug!(host, error = %e, "a carrier read could not dial; through the hub");
+            hub.mesh_read_flights.direct_failed(&machine);
+            return None;
+        }
+    };
+    let answer = ask_direct(stream, host, key, body).await;
+    if answer.is_none() {
+        hub.mesh_read_flights.direct_failed(&machine);
+    }
+    answer
+}
+
+#[cfg(not(feature = "hub-carrier"))]
+async fn read_direct(
+    _hub: &Arc<Hub>,
+    _host: &str,
+    _key: &str,
+    _body: &str,
+) -> Option<Result<Value, RpcError>> {
+    None
+}
+
+/// One read on an open machine-call stream (`machine_call_service::serve` at the far end): the
+/// answer as the hub path gives it (`peer`, `via`), the far end's refusal as the hub path words
+/// it, or None when the stream gave no answer to use (the hub message then takes the read).
+#[cfg(feature = "hub-carrier")]
+async fn ask_direct<S>(io: S, host: &str, key: &str, body: &str) -> Option<Result<Value, RpcError>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin,
+{
+    let params = json!({"to": recipient(host, key), "body": body});
+    let answer = match crate::machine_call_service::ask(io, MESH_READ, params, DIRECT_WAIT).await {
+        Ok(answer) => answer,
+        Err(e) => {
+            tracing::debug!(host, error = ?e, "a carrier read got no answer; through the hub");
+            return None;
+        }
+    };
+    if let Some(why) = answer.get("refused").and_then(Value::as_str) {
+        return Some(Err(refusal(host, key, why.to_owned())));
+    }
+    let text = answer.get("text").and_then(Value::as_str)?;
+    let Ok(mut reply) = serde_json::from_str::<Value>(text) else {
+        return Some(Err(RpcError::internal(format!("{host}'s answer to the read is not JSON"))));
+    };
+    // An answer held in parts is the hub's shape: that read goes through the hub.
+    if reply.get(PARTS).is_some() {
+        return None;
+    }
+    if let Some(object) = reply.as_object_mut() {
+        object.insert("peer".into(), json!(host));
+        object.insert("via".into(), json!("hub"));
+    }
+    Some(Ok(reply))
+}
+
+#[cfg(feature = "hub-carrier")]
+/// The machine-call method that carries a read (`machine_call_service::METHODS`).
+pub(crate) const MESH_READ: &str = "mesh_read";
+
+#[cfg(feature = "hub-carrier")]
+/// The receiving side of a carrier read from machine `from` (its Noise-proven hub `daemonId`):
+/// `{"text": ANSWER}` or `{"refused": WHY}`, as a hub read's ack carries them. Only a machine
+/// this daemon's book lists for its person, granted `read` by its own `controlFrom` as a hub
+/// read is, and only reads: never a [`WRITE_METHODS`] change.
+pub(crate) async fn run_from(
+    hub: &Arc<Hub>,
+    from: &str,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let refused = |code: &str, message: &str| {
+        RpcError::invalid_params(message.to_owned()).with_data(json!({"code": code}))
+    };
+    if hub.mesh_book_machine(from).is_none() {
+        return Err(refused(
+            "machine.unlisted",
+            "this machine's hub book does not list the reading machine",
+        ));
+    }
+    if !reads_allowed_from(hub, from).await {
+        return Err(refused(
+            "mesh.control_not_allowed",
+            "this machine's controlFrom grants no read",
+        ));
+    }
+    let to = params
+        .get("to")
+        .cloned()
+        .and_then(|to| serde_json::from_value::<Target>(to).ok())
+        .ok_or_else(|| refused("bad_request", "a carrier read names its session"))?;
+    let body = params
+        .get("body")
+        .and_then(Value::as_str)
+        .ok_or_else(|| refused("bad_request", "a carrier read carries its body"))?;
+    Ok(match run_read(hub, &to, body, false, DIRECT_READ_BYTES).await {
+        Ok(text) => json!({"text": text}),
+        Err(why) => json!({"refused": why}),
+    })
+}
+
+#[cfg(feature = "hub-carrier")]
+/// Whether this daemon's `controlFrom` grants `read` to machine `from`, the sender a hub read
+/// of it would carry: its `daemonId`, and this machine's own person, since the book lists only
+/// that person's machines (`mesh_book::mine`).
+async fn reads_allowed_from(hub: &Hub, from: &str) -> bool {
+    let Some(relay) = hub.config.read().await.mesh_relay.clone() else { return false };
+    let mut allowed = relay.control_from;
+    if relay.credential.as_deref() == Some("join") {
+        crate::mesh_relay_config::upgrade_join_entries(&mut allowed);
+    }
+    let own_user = if allowed.iter().any(|entry| entry.same_user) {
+        tokio::task::spawn_blocking(crate::cloud_join::machine_user_id).await.ok().flatten()
+    } else {
+        None
+    };
+    let sender = crate::mesh::Sender {
+        daemon_id: Some(from.to_owned()),
+        user: own_user.clone(),
+        ..Default::default()
+    };
+    allowed.iter().any(|entry| entry.allows(&sender, own_user.as_deref(), "read"))
 }
 
 /// An answer the receiver holds in parts, read part by part and put together. A page's answer

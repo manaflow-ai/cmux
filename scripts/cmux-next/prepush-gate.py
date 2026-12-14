@@ -293,9 +293,9 @@ APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 # keeps this list in step with the workflow.
 # The exit codes each scanner's verdicts use (audited 2026-11-11): 0 for none and 1 for findings, all of them. Exit 2
 # is a refusal to judge in check-crash-safety.sh (not a git checkout), check-state-roots.sh, check-no-process-scan.py,
-# check-no-raw-spawn.py, check-no-raw-flock.py and check-visible-only.py (a bad baseline row; for the last also an
-# ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts use other codes
-# names them here.
+# check-no-raw-spawn.py, check-no-raw-flock.py, check-display-writes.py and check-visible-only.py (a bad baseline row;
+# for the last also an ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts
+# use other codes names them here.
 SCANNER_VERDICT_CODES: dict[str, tuple[int, ...]] = {}
 DEFAULT_VERDICT_CODES = (0, 1)
 
@@ -310,6 +310,12 @@ SCANNERS = (
      # Only paths the gate diffs (SCOPES); CI's step reads the whole tree, the first-party apps and the Rust tokens.
      (PKG + "/", "webviews/src/", "cmux-tui/crates/acpmux/web/")),
     ("Overlays are glass, never solid", ["python3", "-I", "{s}/check-overlay-glass.py", "{root}"], (PKG + "/",)),
+    # Aziz 2026-12-05: "replace each with the real native API-backed scroll edge effect ... Add a guard so fake ones
+    # can't come back." A hand-drawn top or bottom scroll edge (a fade, mask, scrim or material strip) fails.
+    ("Scroll edges are the system's (no hand-drawn fades)",
+     ["python3", "-I", "{s}/check-native-scroll-edges.py", "{root}"],
+     (PKG + "/Sources/", "Packages/Shared/", "Packages/iOS/", "cmux-next-ios/",
+      "scripts/cmux-next/check-native-scroll-edges.py", "scripts/cmux-next/native-scroll-edges-baseline.tsv")),
     (SURFACE_MATERIALS_CHECK,
      ["python3", "-I", "{s}/check-surface-materials.py", "{root}"],
      (PKG + "/", "webviews/src/", "schemas/surface-materials/", "scripts/cmux-next/check-surface-materials.py")),
@@ -342,6 +348,12 @@ SCANNERS = (
      ["python3", "-I", "{s}/check-focus-routes.py", "{root}"], (PKG + "/", "webviews/src/", "scripts/cmux-next/focus-routes-baseline.tsv")),
     ("No raw file locks (cmux_file_lock::FileLock, lane c-agenthost lock audit)",
      ["python3", "-I", "{s}/check-no-raw-flock.py", "{root}"], ("cmux-tui/", "scripts/cmux-next/raw-flock-baseline.tsv")),
+    # The display-pass audit (2026-12-07): a view marked while Core Animation displays the layers (updateLayer,
+    # viewWillDraw, draw) makes AppKit display the window a second time in the same commit and walk every layer of
+    # the app: 28% of the main thread's busy samples in an idle sidebar flick.
+    ("A display hook writes layers only (display-pass audit)",
+     ["python3", "-I", "{s}/check-display-writes.py", "{root}"],
+     (PKG + "/Sources/", "scripts/cmux-next/check-display-writes.py", "scripts/cmux-next/display-writes-baseline.tsv")),
     ("No app id special cases (zero first-party privilege, docs/app-store-platonic-ideal.md 5)",
      ["python3", "-I", "{s}/check-app-id-special-cases.py", "{root}"],
      (PKG + "/", "cmux-tui/", "first-party-apps/", "scripts/cmux-next/app-id-special-cases-baseline.tsv")),
@@ -590,6 +602,7 @@ CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
 # system-blue, type-scale, app-size): their CI checks read the pushed tree's own copy.
 RATCHET_BASELINES = {
     "focus-routes-baseline.tsv": ((0,), 1),
+    "display-writes-baseline.tsv": ((0,), 1),
     "process-scan-baseline.tsv": ((0,), 1),
     "keychain-no-prompt-baseline.tsv": ((0,), 1),
     "state-roots-baseline.tsv": ((0,), 1),
@@ -602,6 +615,8 @@ RATCHET_BASELINES = {
     "app-id-special-cases-baseline.tsv": ((0,), 1),
     "swift-type-scale-baseline.tsv": ((0, 1), 2),
     "visible-only-baseline.tsv": ((0, 1), 2),
+    # check-native-scroll-edges.py: path, rule, hits (Aziz 2026-12-05: no hand-drawn scroll edges).
+    "native-scroll-edges-baseline.tsv": ((0, 1), 2),
 }
 
 
@@ -700,7 +715,7 @@ UI_FONT_GUARD = "which is not in INPUTS"
 HIGHLIGHTS_CHECK = "What's New highlights (scripts/whats-new/validate.py, the release-notary test)"
 HIGHLIGHTS_DIR = "release-notes/next/highlights/"
 HIGHLIGHTS_CODE = ("scripts/whats-new/digest.py", "scripts/whats-new/validate.py")
-HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, "
+HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, "
                    "240 characters (release-notes/next/WRITING.md).")
 # A New or Improved highlight the push adds names where its picture comes from (goal whats-new-pretty; Leo, 2026-10-20:
 # "tho i think vids and before/afters for our techincal stuff is p important... we want things to be PRETTY!!!!").
@@ -2689,13 +2704,28 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+            # Materialize only committed regular workflow files. Python 3.9 lacks tarfile's
+            # extraction filter; unrestricted extraction would let a workflow symlink read host files.
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            prefix = MAIN_TWIN_DIR.rstrip("/") + "/"
+            invalid = []
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    if not member.name.startswith(prefix):
+                        continue
+                    name = member.name[len(prefix):]
+                    if "/" in name or Path(name).suffix not in {".yml", ".yaml"} or member.isdir():
+                        continue
+                    if not member.isfile():
+                        invalid.append(f"{member.name}: workflow is not a regular file")
+                        continue
+                    with tar.extractfile(member) as stream:
+                        (workflows / name).write_bytes(stream.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return invalid + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return invalid or None
 
     ours = failures(head)
     if not ours:

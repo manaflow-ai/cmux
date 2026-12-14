@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Confirm the manual source reservation before signing",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+}

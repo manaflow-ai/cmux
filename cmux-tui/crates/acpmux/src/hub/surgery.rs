@@ -57,6 +57,10 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
+// A Claude chat's transcript past 256 MiB continues on a fresh one, with surgery's swap.
+#[path = "transcript_rollover.rs"]
+pub(crate) mod transcript_rollover;
+
 pub const SETTING_ENABLED: &str = "agents.harnessMagic.surgery.enabled";
 pub const SETTING_KEEP_TURNS: &str = "agents.harnessMagic.surgery.keepTurns";
 pub const SETTING_MIN_CHARS: &str = "agents.harnessMagic.surgery.minChars";
@@ -676,7 +680,13 @@ impl Hub {
 
     /// Moves `session`'s native id to `to`, keeping `from` out of its transcript history when it
     /// is a copy given up (a failed resume).
-    fn surgery_switch(&self, session: &Session, to: Option<String>, from: &str, family: &str) {
+    pub(super) fn surgery_switch(
+        &self,
+        session: &Session,
+        to: Option<String>,
+        from: &str,
+        family: &str,
+    ) {
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let back = m.previous_agent_session_ids.iter().any(|id| Some(id) == to.as_ref());

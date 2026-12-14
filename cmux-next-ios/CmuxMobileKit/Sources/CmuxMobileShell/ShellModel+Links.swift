@@ -82,7 +82,7 @@ extension NotificationTarget {
     /// Said when a link names nothing the phone lists (its Mac is offline, the
     /// tab closed, or it is on another account's Mac).
     static func linkNotFoundToast() -> CmuxMobileToast {
-        CmuxMobileToast(symbol: "link", text: String(localized: "Couldn't find that link on your Macs."))
+        CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Couldn't find that link on your Macs."))
     }
 }
 

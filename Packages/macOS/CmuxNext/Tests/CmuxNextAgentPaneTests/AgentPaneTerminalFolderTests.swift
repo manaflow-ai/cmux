@@ -124,6 +124,43 @@ struct AgentPaneTerminalFolderTests {
         #expect(chat.terminalFolder == later)
     }
 
+    /// An adopted New Tab page spare carries its inherited folder in `newTab.cwd` (its parked
+    /// handshake ran with `cwd: nil`): a terminal opened from it inherits that folder, while a
+    /// parked prepared spare (`newTabPrepared`) and a default home folder (`~`) name no folder.
+    @Test func anAdoptedNewTabPageInheritsItsNewTabFolder() throws {
+        let project = try Self.folder()
+        let page = AgentPaneModel(host: NoHost())
+        page.adoptNewTab(AgentPaneNewTab(kind: .agent, cwd: project))
+        #expect(page.terminalFolder == project)
+
+        page.adoptNewTab(AgentPaneNewTab(kind: .agent, cwd: NSHomeDirectory()))
+        #expect(page.terminalFolder == nil)
+
+        page.adoptNewTab(AgentPaneNewTab(kind: .agent, cwd: project))
+        page.newTabPrepared = true
+        #expect(page.terminalFolder == nil)
+    }
+
+    /// `pickedAgentHome` is true only when the user explicitly switched the folder chip to agent-home.
+    @Test func pickedAgentHomeTracksExplicitAgentHomeSelection() async throws {
+        let base = try Self.folder()
+        let project = try Self.folder()
+        let home = AgentHome(base: base)
+        let chat = AgentPaneModel(host: NoHost())
+        chat.transport.homeFolder = "/nonexistent-home-\(UUID().uuidString)"
+        chat.workspaceAgentHome = { AgentHomeFill(home: home, workspace: "w") }
+        chat.startFolders.resolve = { proposed in
+            proposed == base + "/w" ? AgentPaneStartFolder(kind: .agentHome, cwd: nil, agentHome: proposed)
+                : AgentPaneStartFolder(kind: .seed, cwd: proposed, agentHome: nil)
+        }
+        chat.transport.gestures.record(click: true)
+        _ = await chat.respond(to: .useFolder(project, confirm: false))
+        #expect(!chat.pickedAgentHome)
+        _ = await chat.respond(to: .useFolder(base + "/w", confirm: false))
+        #expect(chat.pickedAgentHome)
+        #expect(chat.terminalFolder == nil)
+    }
+
     private static func ok(_ cwd: String) -> [String: Any] { AgentPaneReply.success(["status": "ok", "cwd": cwd]) }
 
     private static func canonical(_ path: String) -> String { AcpmuxPathPolicy.canonical(path) ?? path }

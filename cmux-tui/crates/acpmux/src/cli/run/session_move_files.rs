@@ -76,8 +76,8 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     let input = format!("{}\n{MAX_BYTES}\n", dir.display());
     let out = match ssh {
         None => run_here(PACK_SCRIPT, input.as_bytes())?,
-        Some(ssh) => crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(ssh),
+        Some(ssh) => crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(ssh),
             PACK_SCRIPT,
             Some(input.as_bytes()),
         )?,
@@ -102,6 +102,10 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(lines.next().unwrap_or_default().trim())?;
+    eprintln!(
+        "move: the folder's files are packed: {}",
+        super::progress::megabytes(bytes.len() as u64)
+    );
     Ok(Packed::Files(bytes))
 }
 
@@ -133,7 +137,10 @@ fn unpack_with(script: &str, host: &str, cwd: &str, pack: &[u8]) -> Result<Strin
     let out = if host.is_empty() {
         run_here(script, &input)?
     } else {
-        crate::cli::hosts::Remote::exec(&crate::cli::hosts::SshRemote(host), script, Some(&input))?
+        super::progress::begin("the folder's files", input.len() as u64);
+        let out = crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input));
+        super::progress::end();
+        out?
     };
     let host = if host.is_empty() { "this machine" } else { host };
     if !out.ok {
@@ -143,7 +150,7 @@ fn unpack_with(script: &str, host: &str, cwd: &str, pack: &[u8]) -> Result<Strin
         eprintln!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("{host} answered no plain folder path for the chat");
     }
     Ok(path)

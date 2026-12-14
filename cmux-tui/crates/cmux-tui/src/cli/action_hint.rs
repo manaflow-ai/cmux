@@ -110,7 +110,7 @@ pub(super) fn positional_action(words: &[String]) -> Option<(String, Vec<String>
         return None;
     }
     (1..words.len()).rev().find_map(|n| {
-        let name = words[..n].join(" ");
+        let name = words.get(..n)?.join(" ");
         if !offered_app_action(&name) {
             return None;
         }
@@ -136,7 +136,7 @@ pub(super) fn extra_values(words: &[String]) -> Option<String> {
         return None;
     }
     (1..words.len()).rev().find_map(|n| {
-        let name = words[..n].join(" ");
+        let name = words.get(..n)?.join(" ");
         if !offered_app_action(&name) {
             return None;
         }

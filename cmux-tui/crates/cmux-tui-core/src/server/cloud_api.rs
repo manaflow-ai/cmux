@@ -4,7 +4,8 @@
 //! operation's wire name is `cloud.` and one name of `cmux_cloud_api::CALLS`.
 //!
 //! Fields (spec/resource-operations-v2.json): `api` (the API's base URL), `auth`
-//! (`stack|owner|worker`), `access_token`, and optionally `refresh_token`, `team`, `app_version`,
+//! (`stack|owner|worker`), `access_token` (empty only for `cloud.owner.flags`, which the app
+//! reads signed out), and optionally `refresh_token`, `team`, `app_version`,
 //! `local_only`, `args` (the call's object) and `key_base64` (`cloud.owner.acpmux_keyed_start`'s
 //! person key, decoded into a buffer the request body owns and wipes). The daemon keeps no
 //! credential and grants none: the call runs with the request's own. Only a local socket client
@@ -74,6 +75,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerSlack
             | Op::CloudOwnerSlackAwake
             | Op::CloudOwnerAccount
+            | Op::CloudOwnerFlags
             | Op::CloudOwnerTurnCheckpoint
             | Op::CloudOwnerTurnRewind
             | Op::CloudOwnerTurns
@@ -102,6 +104,14 @@ pub(super) fn handle(
     if let Err(error) = super::resource_trust::trusted_local_resource_client(mux, client, operation)
     {
         return send_resource_response(writer, id, operation, Err(error));
+    }
+    if operation == Op::CloudMachineChiefStart && !crate::chief_policy::multiple_chiefs_enabled() {
+        return send_resource_response(
+            writer,
+            id,
+            operation,
+            Err(crate::chief_policy::disabled_error(operation)),
+        );
     }
     #[cfg(unix)]
     {
@@ -306,9 +316,11 @@ mod calls {
             .and_then(|auth| serde_json::from_value(auth).ok())
             .ok_or_else(|| invalid("auth", "auth is stack, owner or worker"))?;
         let api = text(fields, "api").ok_or_else(|| invalid("api", "api is the API's base URL"))?;
+        // Every call takes a credential but the feature flags', which the app reads signed out
+        // (first-launch onboarding is gated by them): an empty one sends no Authorization.
         let credential = text(fields, "access_token")
             .map(|token| token.trim().to_owned())
-            .filter(|token| !token.is_empty())
+            .filter(|token| !token.is_empty() || operation == ResourceOperation::CloudOwnerFlags)
             .ok_or_else(|| invalid("access_token", "access_token is required"))?;
         let args = match fields.get("args") {
             None | Some(Value::Null) => Map::new(),
@@ -343,17 +355,7 @@ mod calls {
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
         let result = if request.call.starts_with("runs.") {
-            // The daemon's own sandboxed Runs (cloud_runs.rs): whose Run it is comes from the app's
-            // signed-in account, never from this call; its credential is not used. Offloaded to
-            // Tokio's blocking pool so long synchronous runs never block async HTTP tasks.
-            let mux = Arc::clone(mux);
-            let call = request.call.clone();
-            let args = request.args.clone();
-            tokio::task::spawn_blocking(move || {
-                super::super::cloud_runs::engine(&mux).perform(&call, &args)
-            })
-            .await
-            .unwrap_or_else(|e| Err(Failure::Transport(e.to_string())))
+            Err(Failure::Transport("cloud.runs.* is retired".to_owned()))
         } else {
             cmux_cloud_api::perform(request, key).await
         };

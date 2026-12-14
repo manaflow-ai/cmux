@@ -160,29 +160,28 @@ struct PaletteRowsKeptTests {
         }
     }
 
-    /// Results set after a header height change (a setting no window or text size follows) show headers at the new
-    /// height, as a list made for them does, not the height the rows on screen were laid out with.
+    /// Results set after a header height change (a density change, which this bare list does not follow) show
+    /// headers at the new height, as a list made for them does, not the height the rows on screen were laid out with.
+    /// The first header (4 pt above its text) and a later one (12 pt) each keep their own height.
     @Test func resultsAfterAHeightChangeShowTheNewHeight() throws {
-        let store = TunableStore.shared
-        let header = MetricTunables.sidebarHeaderHeight.descriptor
-        store.activate(file: nil)
-        store.register([header])
-        defer { _ = store.set(header.key, nil) }
         let (updated, updatedTable, updatedWindow) = try Self.host()
         defer { updatedWindow.closeAfterTest() }
         updated.setSections(Self.sections("a", [3, 4]))
         Self.settle(updated)
-        let before = updatedTable.rect(ofRow: 0).height
-        try #require(store.set(header.key, .number(Double(MetricTunables.sidebarHeaderHeight.value) + 10)) != nil)
-        try #require(PaletteLayout.headerRowHeight != before, "the header height did not change")
-
-        updated.setSections(Self.sections("b", [3, 4]))
-        Self.settle(updated)
-        let (fresh, freshTable, freshWindow) = try Self.host()
-        defer { freshWindow.closeAfterTest() }
-        fresh.setSections(Self.sections("b", [3, 4]))
-        Self.settle(fresh)
-        #expect(updatedTable.rect(ofRow: 0).height == PaletteLayout.headerRowHeight, "a kept header keeps its old height")
-        #expect(Self.shown(updatedTable) == Self.shown(freshTable), "the updated list shows other rows")
+        // Rows: the first header, its 3 rows, the second header.
+        let before = updatedTable.rect(ofRow: 4).height
+        #expect(updatedTable.rect(ofRow: 0).height < before, "the first header has less room above its text")
+        try DensityTokens.$scoped.withValue(DensityPreset.spacious.tokens) {
+            try #require(PaletteLayout.headerRowHeight != before, "the header height did not change")
+            updated.setSections(Self.sections("b", [3, 4]))
+            Self.settle(updated)
+            let (fresh, freshTable, freshWindow) = try Self.host()
+            defer { freshWindow.closeAfterTest() }
+            fresh.setSections(Self.sections("b", [3, 4]))
+            Self.settle(fresh)
+            #expect(updatedTable.rect(ofRow: 0).height == PaletteLayout.firstHeaderRowHeight, "the first header takes the new height")
+            #expect(updatedTable.rect(ofRow: 4).height == PaletteLayout.headerRowHeight, "a later header takes the new height")
+            #expect(Self.shown(updatedTable) == Self.shown(freshTable), "the updated list shows other rows")
+        }
     }
 }

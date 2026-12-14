@@ -71,6 +71,10 @@ func TestClaudeHookInstallKeepsUserSettingsAndIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The mode checked below, whatever the runner's umask (a 027 umask made it 0640).
+	if err := os.Chmod(settingsPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	for pass := 0; pass < 2; pass++ {
 		var stdout, stderr bytes.Buffer

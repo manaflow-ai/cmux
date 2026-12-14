@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cdFolder, cmuxCommandRefusal, composerCommand, mergedCommands } from "./cmuxCommands";
+import { cdFolder, cmuxCommandRefusal, composerCommand, mergedCommands, switchTargets } from "./cmuxCommands";
 import { type SessionAuth, slashLogin, UNKNOWN_AUTH } from "./sessionAuth";
 
 test("status is available before harness commands and stays cmux-owned", () => {
@@ -235,4 +235,14 @@ test("/try is cmux's own: it runs `cmux try` on this Mac, never in a Cloud chat"
     "composer.cmuxTryHere",
   );
   expect(composerCommand("/try", "claude")).toMatchObject({ kind: "cmux", command: { action: "try" }, args: "" });
+});
+
+test("a stale harness that still lists models is a switch target (Leo 2026-12-11: Gemini 4 Neon under Antigravity)", () => {
+  const catalog = [
+    { id: "codex", name: "Codex" },
+    { id: "antigravity", name: "Antigravity", unavailable: "model list is old", models: [{ id: "Gemini 4 Neon" }] },
+    { id: "gemini", name: "Gemini CLI", unavailable: "not signed in", models: [] },
+    { id: "grok", name: "Grok", pickable: false, models: [{ id: "grok-5" }] },
+  ];
+  expect(switchTargets(catalog, "codex").map((target) => target.id)).toEqual(["antigravity"]);
 });

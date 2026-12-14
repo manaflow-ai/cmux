@@ -24,6 +24,7 @@ import itertools
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -97,6 +98,12 @@ class _Token(NamedTuple):
 
 def _token_spans(expression: str) -> list[_Token]:
     """Each token of one expression body with where it sits in it (tokens)."""
+    return list(_cached_token_spans(expression))
+
+
+@lru_cache(maxsize=1024)
+def _cached_token_spans(expression: str) -> tuple[_Token, ...]:
+    """Reuse successful tokenization by exact expression text; callers own their lists."""
     out: list[_Token] = []
     position = 0
     while position < len(expression):
@@ -108,7 +115,7 @@ def _token_spans(expression: str) -> list[_Token]:
             raise Unreadable(f"unreadable character {match.group(kind)!r} in {expression!r}")
         out.append(_Token(kind, match.group(kind), match.start(kind), match.end(kind)))
         position = match.end()
-    return out
+    return tuple(out)
 
 
 def tokens(expression: str) -> list[tuple[str, str]]:
@@ -174,11 +181,15 @@ def _input_reads(text: str) -> list[str]:
     return list(names)
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+# Use LibYAML when PyYAML ships it, retaining the same duplicate-key constructor.
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _UniqueKeyLoader(_SafeLoader):
     """SafeLoader that refuses a repeated mapping key."""
 
 
-def _unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+def _unique_mapping(loader: yaml.constructor.SafeConstructor, node: yaml.MappingNode, deep: bool = False) -> dict:
     # Only the keys written in this mapping count: a `<<: *anchor` merge may supply a key the
     # mapping then overrides, which is how merges are meant to be used.
     seen = set()
@@ -252,6 +263,22 @@ def document(source: str | Path) -> dict[str, Any]:
     if not isinstance(loaded, dict):
         raise ValueError(f"workflow is not a mapping: {type(loaded).__name__}")
     return inheriting(loaded)
+
+
+# RFD 0284 step 2: each workflow's ci-infra-overlay job (a bare call of ci-infra-overlay.yml, the one holder of
+# CI_INFRA_DEPLOY_KEY, a read-only deploy key) and the steps that lay its upload over a checkout. tests/test_ci_infra_overlay_steps.py guards
+# both; a guard of a job's own shape or secrets reads the workflow without them.
+CI_INFRA_OVERLAY_JOB = "ci-infra-overlay"
+CI_INFRA_LAY_STEP = "Lay ci-stable scripts/ci (RFD 0284)"
+
+
+def without_ci_infra_overlay(source: Any) -> Any:
+    """A step list without its lay steps, or a workflow (path, text or document) without its ci-infra-overlay job."""
+    if isinstance(source, list):
+        return [s for s in source if not (isinstance(s, Mapping) and s.get("name") == CI_INFRA_LAY_STEP)]
+    loaded = dict(source) if isinstance(source, Mapping) else document(source)
+    loaded["jobs"] = {k: j for k, j in (loaded.get("jobs") or {}).items() if k != CI_INFRA_OVERLAY_JOB}
+    return loaded
 
 
 def jobs(source: str | Path | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -349,6 +376,37 @@ def holds_secret(job: Mapping[str, Any]) -> bool:
     """A job holds secrets if it reads any secret in any form, passes them all on with
     `secrets: inherit`, or runs under a deployment environment, which carries its own secrets."""
     return bool(secret_names(job)) or environment_spec(job) is not None
+
+
+# The generated ci-stable overlay step (`- &ci-infra-scripts`, cmux-infra cmux/live_ref_steps.py; cmux#78727,
+# cmux#78732) follows every warm checkout and lays cmux-infra's scripts/ci over it. Since cmux#79189 it reads no
+# secret (the ci-infra-overlay job fetches with the deploy key and hands the tree over), so a guard about a job's own steps (their order, the last one before X, which secrets the
+# job's work reads) reads them without it. tests/test_nightly_overlay_after_warm_checkout.py pins where it goes.
+CI_STABLE_OVERLAY_NAME = "Run cmux-infra's CI scripts at ci-stable"
+CI_STABLE_OVERLAY_SECRETS: frozenset[str] = frozenset()
+
+
+def is_ci_stable_overlay(step: Any) -> bool:
+    return isinstance(step, Mapping) and str(step.get("name", "")).startswith(CI_STABLE_OVERLAY_NAME)
+
+
+def without_ci_stable_overlay(steps: Any) -> list[Any]:
+    """A job's steps without the ci-stable overlay. Each dropped one must read exactly CI_STABLE_OVERLAY_SECRETS
+    (none), so a secret added to the overlay is never hidden from a guard."""
+    kept = []
+    for step in steps or []:
+        if is_ci_stable_overlay(step):
+            found = secret_names(step)
+            if found != CI_STABLE_OVERLAY_SECRETS:
+                raise AssertionError(f"the ci-stable overlay reads {sorted(found)}, not {sorted(CI_STABLE_OVERLAY_SECRETS)}")
+            continue
+        kept.append(step)
+    return kept
+
+
+def job_without_ci_stable_overlay(job: Mapping[str, Any]) -> Job:
+    """copy_job of `job` with the overlay steps dropped (see without_ci_stable_overlay)."""
+    return copy_job(job, {"steps": without_ci_stable_overlay(job.get("steps"))})
 
 
 def runs_on(job: Mapping[str, Any]) -> str:
@@ -530,41 +588,142 @@ def _matrix_shape(text: str) -> tuple[list[tuple[int, int, str]], bool] | None:
     return wholes, other
 
 
+# What an embedded `matrix.KEY` read is compared with, when nothing gives the key's values (a `fromJSON` of a job's
+# output): every value that equals none of the literals it is compared with takes the same branch, so the literals
+# and this one stand for all of them. A string, so it equals no number either (GitHub reads 'x' == 0 as NaN == 0).
+MATRIX_OTHER = "'(any other matrix value)'"
+_EQUALITY = {"==", "!="}
+_OPERAND_EDGE = {"(", ",", "&&", "||"}  # what may sit beside a `matrix.KEY == literal` that is one comparison
+
+
+def _expression_literal(token: _Token) -> bool:
+    return token.kind in ("string", "number") or (token.kind == "name" and token.text.lower() in ("true", "false", "null"))
+
+
+def _edge(stream: list[_Token], index: int) -> bool:
+    """`stream[index]` is outside the comparison: the body's edge, `(`, `,`, `&&` or `||`."""
+    if index < 0 or index >= len(stream):
+        return True
+    return stream[index].kind == "op" and stream[index].text in _OPERAND_EDGE
+
+
+def _value_literal(value: Any) -> str | None:
+    """A scalar matrix value as an expression literal; None for a value an expression would compute
+    (a mapping, a list, a string that holds `${{`)."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str) and "${{" not in value:
+        return "'" + value.replace("'", "''") + "'"
+    return None
+
+
+def _embedded_matrix_reads(body: str) -> list[tuple[int, int, str, str | None]] | None:
+    """Each `matrix.KEY` read inside a body that is not a whole `${{ matrix.KEY }}`: (start, end, key lowercased,
+    the literal it is compared with by `==` or `!=`, or None when it is used any other way). None when a read is
+    not `matrix.KEY` written in dot form (a computed index, `toJSON(matrix)`, `matrix.a.b`)."""
+    try:
+        stream = _token_spans(body)
+    except Unreadable:
+        return None
+    found: list[tuple[int, int, str, str | None]] = []
+    for index, token in enumerate(stream):
+        if token.kind != "name" or token.text.lower() != "matrix" or (index and stream[index - 1][:2] == ("op", ".")):
+            continue
+        after = stream[index + 1:index + 3]
+        if len(after) < 2 or after[0][:2] != ("op", ".") or after[1].kind != "name":
+            return None
+        last = index + 2
+        if last + 1 < len(stream) and stream[last + 1].kind == "op" and stream[last + 1].text in (".", "["):
+            return None  # a property of a matrix value: the value is no scalar
+        compared = None
+        # matrix.KEY == literal, or literal == matrix.KEY, as one whole comparison (nothing else binds to it).
+        if (last + 2 < len(stream) and stream[last + 1].text in _EQUALITY and stream[last + 1].kind == "op"
+                and _expression_literal(stream[last + 2]) and _edge(stream, index - 1) and _edge(stream, last + 3)):
+            compared = stream[last + 2].text
+        elif (index >= 2 and stream[index - 1].kind == "op" and stream[index - 1].text in _EQUALITY
+                and _expression_literal(stream[index - 2]) and _edge(stream, index - 3) and _edge(stream, last + 1)):
+            compared = stream[index - 2].text
+        found.append((token.start, stream[last].end, after[1].text.lower(), compared))
+    return found
+
+
 def expand_matrix(job: Mapping[str, Any], text: str, reads: "VarReads | None" = None) -> list[str] | None:
-    """`text` with each `${{ matrix.KEY }}` replaced by every value the matrix gives it, or None
-    when one of them cannot be resolved. `reads` records the variables each value it takes reads."""
+    """`text` with each `${{ matrix.KEY }}` replaced by every value the matrix gives it, and each `matrix.KEY` read
+    inside a larger expression (`matrix.i == 0 && needs.x.outputs.a || ...`) by that value as a literal, or None
+    when one of them cannot be resolved. A key the matrix does not give (a `fromJSON` of a job's output) resolves
+    only where every read of it is an `==` or `!=` comparison with a literal: it takes each of those literals and
+    MATRIX_OTHER, which branches as every other value does. `reads` records the variables each value it takes reads."""
     text = dotted(text)
-    shape = _matrix_shape(text)
-    if shape is None or shape[1]:
+    try:
+        spans = expression_spans(text, strict=True)
+    except Unreadable:
         return None
     # GitHub reads a context key in any case, so `matrix.os` and `matrix.OS` are one key: give every
     # spelling of a key the same value: keys are compared lowercased, never as written.
-    wholes = [(start, end, key.lower()) for start, end, key in shape[0]]
-    keys = list(dict.fromkeys(key for _, _, key in wholes))
+    whole: dict[int, str] = {}
+    embedded: dict[int, list[tuple[int, int, str, str | None]]] = {}
+    for number, (start, end) in enumerate(spans):
+        body = text[start + 3:end - 2]
+        try:
+            stream = tokens(body)
+            matrix_reads = context_reads(body, "matrix")
+        except Unreadable:
+            return None
+        if (len(stream) == 3 and stream[0][0] == "name" and stream[0][1].lower() == "matrix"
+                and stream[1] == ("op", ".") and stream[2][0] == "name"):
+            whole[number] = stream[2][1].lower()
+        elif matrix_reads:
+            found = _embedded_matrix_reads(body)
+            if found is None:
+                return None
+            embedded[number] = found
+    keys = list(dict.fromkeys([*whole.values(), *(key for found in embedded.values() for _, _, key, _ in found)]))
     if not keys:
         return [text]
-    choices = []
+    choices: list[list[tuple[str, str | None]]] = []  # per key: (the value as text, as an expression literal)
     for key in keys:
         cells = _matrix_cells(job, key)
-        if cells is None or any(isinstance(v, (Mapping, list)) for _, v in cells):
+        if cells is not None:
+            if any(isinstance(v, (Mapping, list)) for _, v in cells):
+                return None
+            if reads is not None:
+                for path, value in cells:
+                    reads.note(path, _scalar_text(value))
+            choices.append([(_scalar_text(v), _value_literal(v)) for _, v in cells])
+            continue
+        compared = [literal for found in embedded.values() for _, _, k, literal in found if k == key]
+        if key in whole.values() or not compared or None in compared:
             return None
-        if reads is not None:
-            for path, value in cells:
-                reads.note(path, _scalar_text(value))
-        choices.append([_scalar_text(v) for _, v in cells])
+        choices.append([("", literal) for literal in dict.fromkeys([*compared, MATRIX_OTHER])])
     out = []
     for combination in itertools.product(*choices):
         chosen = dict(zip(keys, combination))
         parts, at = [], 0
-        for start, end, key in wholes:
-            parts += [text[at:start], chosen[key]]
+        for number, (start, end) in enumerate(spans):
+            if number in whole:
+                parts += [text[at:start], chosen[whole[number]][0]]
+            elif number in embedded:
+                body, body_at, rebuilt = text[start + 3:end - 2], 0, []
+                for read_start, read_end, key, _ in embedded[number]:
+                    literal = chosen[key][1]
+                    if literal is None:
+                        return None  # a value an expression would compute, read inside another expression
+                    rebuilt += [body[body_at:read_start], literal]
+                    body_at = read_end
+                parts += [text[at:start], "${{", "".join(rebuilt) + body[body_at:], "}}"]
+            else:
+                continue
             at = end
         expanded = dotted("".join(parts) + text[at:])  # a matrix value may itself index: ${{ vars['X'] }}
         again = _matrix_shape(expanded)
         if again is None or again[0] or again[1]:
             return None
         out.append(expanded)
-    return out
+    return list(dict.fromkeys(out))
 
 
 def _split_top(expression: str, operator: str) -> list[str]:
@@ -1174,13 +1333,6 @@ UNRESOLVED_MATRICES: dict[tuple[str, str], str] = {
     ("cmux-next-fast-tier-seed.yml", "seed"):
         "due's step runs scripts/cmux-next/fast-tier-seed-due.py, which keeps the pools of the job env's literal "
         "SEED_POOLS list whose seed is old; the cmux-next checks workflow test (its SEED_DUE_SCRIPT case) checks it",
-    ("nightly.yml", "macos-matrix-vm"):
-        "runner-preflight's vm_routes (scripts/ci/nightly_runner_preflight.py) routes each major to a label of "
-        ".github/macos-vm-pool.json's ring or a census cmux-macos-vm-N label, online only; its failover is the "
-        "retry leg; tests/test_nightly_runner_preflight.py checks the routes",
-    ("nightly.yml", "macos-matrix-vm-fallback"):
-        "macos_matrix_gate.py retry-route moves a major whose primary leg had no room or no runner to the route's "
-        "fallback label (another online pool label); tests/test_ci_macos_matrix_gate.py checks it",
 }
 
 
