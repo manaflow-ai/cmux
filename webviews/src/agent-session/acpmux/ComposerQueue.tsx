@@ -977,7 +977,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       sendingNowRef.current = nextSending;
       setSendingNow(nextSending);
       void onChange(entry.id, { op: "steer" })
-        .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
+        .then(
+          (ok) => (ok ? true : onChange(entry.id, { op: "send_now" })),
+          (error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })),
+        )
         .then((ok) => {
           if (!ok || !mounted.current) return;
           setSentNow((current) => new Set(current).add(entry.id));

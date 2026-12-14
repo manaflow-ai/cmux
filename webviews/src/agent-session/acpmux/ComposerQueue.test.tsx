@@ -1827,3 +1827,39 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
   });
   expect(stopBtn()).toBeNull();
 });
+
+test("Stop & send falls back to send_now when steer is refused", async () => {
+  const host = installDom();
+  const target = document.createElement("div");
+  document.body.appendChild(target);
+  const edits: QueueEdit[] = [];
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
+      <ComposerQueue
+        queue={[{ id: "q-fallback", prompt: "Run this with the older bridge" }]}
+        chat="c"
+        running
+        canSteer={false}
+        transcriptTarget={target}
+        t={t}
+        onChange={async (_id, edit) => {
+          edits.push(edit);
+          return edit.op === "send_now";
+        }}
+        onCancelEdit={async () => true}
+        onRemove={async () => true}
+      />,
+    );
+  });
+  const row = target.querySelector<HTMLElement>('[data-prompt-id="q-fallback"]')!;
+  const stopBtn = () => row.querySelector<HTMLButtonElement>('[data-action="steer"]');
+  expect(stopBtn()!.disabled).toBe(false);
+
+  await act(async () => stopBtn()!.click());
+  expect(stopBtn()!.disabled).toBe(true);
+  await settle();
+
+  expect(edits).toEqual([{ op: "steer" }, { op: "send_now" }]);
+  expect(stopBtn()).toBeNull();
+});
