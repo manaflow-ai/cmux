@@ -467,6 +467,57 @@ class RoutingSimTest(unittest.TestCase):
 class CancellationInterleavings(unittest.TestCase):
     """Explore a cross-ref shared job queue while PR workflows supersede each other."""
 
+    def test_workflow_cancellation_preserves_only_completed_outputs(self):
+        from itertools import product
+        import sim
+
+        for arrival, setup_duration, build_duration, slots in product(
+                (2, 4, 6), (0, 1), (8, 16), (1, 2, 4)):
+            with self.subTest(arrival=arrival, setup_duration=setup_duration,
+                              build_duration=build_duration, slots=slots):
+                workflow = {
+                    "concurrency": {"group": "revision", "cancel-in-progress": True},
+                    "jobs": {
+                        "setup": {"runs-on": "linux"},
+                        "build": {"needs": "setup", "runs-on": "linux"},
+                        "consume": {"needs": "build", "runs-on": "linux",
+                                    "if": "${{ always() && needs.build.outputs.digest != '' }}"},
+                        "recover": {
+                            "needs": ["setup", "build"], "runs-on": "linux",
+                            "if": ("${{ always() && needs.build.result == 'cancelled' "
+                                   "&& needs.setup.outputs.receipt == 'ready' "
+                                   "&& needs.build.outputs.digest == '' }}"),
+                        },
+                    },
+                }
+                scenario = {
+                    "name": "cancelled-output-receipts",
+                    "runs": [
+                        {"id": "old", "event": "push", "sha": "a" * 40},
+                        {"id": "new", "event": "push", "sha": "b" * 40, "at": arrival},
+                    ],
+                    "jobs": {
+                        "setup": {"result": "success", "duration": setup_duration,
+                                  "outputs": {"receipt": "ready"}},
+                        "build": {"result": "success", "duration": build_duration,
+                                  "outputs": {"digest": "modeled-unfinished-artifact"}},
+                    },
+                    "runners": {"hosts": [{"served_labels": ["linux"], "slots": slots}]},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                old, new = replay.runs
+                self.assertEqual(old.jobs["setup"].outputs, {"receipt": "ready"})
+                self.assertEqual(old.jobs["build"].result, "cancelled")
+                self.assertEqual(old.jobs["build"].end, arrival)
+                self.assertEqual(old.jobs["build"].outputs, {})
+                self.assertEqual(old.jobs["consume"].result, "skipped")
+                self.assertEqual(old.jobs["recover"].result, "success")
+                self.assertEqual(new.jobs["build"].result, "success")
+                self.assertEqual(new.jobs["consume"].result, "success")
+                self.assertEqual(new.jobs["recover"].result, "skipped")
+                self.assertFalse(replay.runner_claims)
+
     def test_superseded_waiters_never_run_or_occupy_a_queue_slot(self):
         from itertools import product
         import sim
