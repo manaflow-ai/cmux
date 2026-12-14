@@ -773,10 +773,91 @@ fn clip(text: &str, n: usize) -> String {
     }
 }
 
-/// Whether `report` says its work is done ("landed", "fixed", "merged")
-/// without the range it landed as (`OLD..NEW`) and the proof it works.
-pub fn unproven(_report: &str) -> bool {
+/// The host's follow-up for a report that says its work is done without
+/// the range and the proof ([`unproven`]).
+pub const PROOF_FOLLOWUP: &str = "[follow-up] Your report says your work landed, is fixed or merged, but it gives no commit range or no proof. Report again with the range it landed as (OLD..NEW, both shas, and where: the branch or PR) and the proof you ran or read (a test command and its result, a link, a run): mark what you measured apart from what you assumed. If no commit was needed, say \"no commit\" and give the proof. If it has not landed, land it first as the user's landing rule says.";
+
+/// Whether `report` says its work is done ("landed", "fixed", "merged",
+/// not negated in its clause) without the range it landed as (`OLD..NEW`)
+/// or without proof (a link, a test result, "verified", "measured"). A report
+/// that says its code is not landed ([`unlanded`], which has its own
+/// follow-up), was kept local, or needed no commit never counts.
+/// Measured on a80-a104 (71 reports, Dec 11-13): 47 claimed done, 6 of them
+/// with no range.
+pub fn unproven(report: &str) -> bool {
+    let lower = report.to_lowercase();
+    if unlanded(report) || lower.contains(KEPT_LOCAL) {
+        return false;
+    }
+    const NO_CODE: [&str; 7] = [
+        "no commit",
+        "no code change",
+        "no new commit",
+        "nothing new landed",
+        "nothing to land",
+        "nothing has changed",
+        "nothing changed",
+    ];
+    if NO_CODE.iter().any(|w| lower.contains(w)) {
+        return false;
+    }
+    if !claims_done(&lower) {
+        return false;
+    }
+    const PROOF: [&str; 10] = [
+        "http://", "https://", "file://", "passed", "passes", "green", "exit 0", "verified",
+        "measured", "proof",
+    ];
+    !(has_range(report) && PROOF.iter().any(|w| lower.contains(w)))
+}
+
+/// Whether lowercased `text` says landed, fixed or merged in a clause with
+/// no negation before it ("Nothing is fixed, patched or landed" does not).
+fn claims_done(text: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    for clause in text.split(['.', ';', ':', '\n']) {
+        let ws = words(clause);
+        for (i, w) in ws.iter().enumerate() {
+            if !matches!(w.as_str(), "landed" | "fixed" | "merged") {
+                continue;
+            }
+            let negated = ws[..i].iter().any(|p| {
+                matches!(p.as_str(), "not" | "nothing" | "never" | "no" | "without")
+                    || p.ends_with("n't")
+            });
+            if !negated {
+                return true;
+            }
+        }
+    }
     false
+}
+
+/// Whether `text` names a commit range: two shas joined by `..` or `...`,
+/// also inside Markdown links (`1a2b3c4..[5d6e7f8](URL)`), compare URLs
+/// and with a `^` on the first.
+fn has_range(text: &str) -> bool {
+    let sha = |w: &str| {
+        (7..=40).contains(&w.len())
+            && w.chars().all(|c| c.is_ascii_hexdigit())
+            && w.chars().any(|c| c.is_ascii_digit())
+            && w.chars().any(|c| c.is_ascii_alphabetic())
+    };
+    let plain: String = text
+        .chars()
+        .filter(|c| !matches!(c, '[' | ']' | '`' | '^' | '*'))
+        .collect();
+    plain
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .any(|w| {
+            w.split_once("..")
+                .is_some_and(|(a, b)| sha(a) && sha(b.trim_matches('.')))
+        })
 }
 
 #[cfg(test)]

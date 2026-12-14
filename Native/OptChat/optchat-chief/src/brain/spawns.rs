@@ -1593,6 +1593,20 @@ impl Brain {
         if land_followup {
             stopped = true;
         }
+        // A report that says it landed or fixed something without the range
+        // and the proof gets the host's proof follow-up first, from the same
+        // once-per-agent allowance; its next report reaches the Chief.
+        let proof_followup = !held
+            && !resuming
+            && !stopped
+            && self
+                .state
+                .sub(id)
+                .is_some_and(|(_, s)| s.land_followups < crate::sub_watch::LAND_FOLLOWUPS)
+            && crate::sub_watch::unproven(&report);
+        if proof_followup {
+            stopped = true;
+        }
         let reported_at = self.now();
         let run_ms = if let Some(sub) = self.state.sub_mut(id) {
             sub.reported_ms = reported_at;
@@ -1606,10 +1620,15 @@ impl Brain {
             sub.continued_ms = 0;
             sub.report = Some(report.clone());
             sub.stopped = stopped;
-            if land_followup {
+            if land_followup || proof_followup {
                 sub.land_followups += 1;
                 sub.inbox.push(crate::state::InboxMessage {
-                    text: crate::sub_watch::LAND_FOLLOWUP.to_owned(),
+                    text: if land_followup {
+                        crate::sub_watch::LAND_FOLLOWUP
+                    } else {
+                        crate::sub_watch::PROOF_FOLLOWUP
+                    }
+                    .to_owned(),
                     at_ms: now_ms(),
                 });
             }
@@ -1657,6 +1676,13 @@ impl Brain {
         if land_followup {
             (self.log)(&format!("subagent {id}: not landed, followed up"));
             self.trace.emit("subagent.land_followup", json!({"id": id}));
+        }
+        if proof_followup {
+            (self.log)(&format!(
+                "subagent {id}: done without range or proof, followed up"
+            ));
+            self.trace
+                .emit("subagent.proof_followup", json!({"id": id}));
         }
         self.mark_workspace(id, true);
         self.deliver(&spawn);
