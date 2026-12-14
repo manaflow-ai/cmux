@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.util
-import hashlib
 import json
 import os
 import plistlib
@@ -34,6 +33,11 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+# Also support tools and tests that load this script by its file path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dev_build_identity import compute_checkout_identity
+
 
 CLONE_NOFOLLOW = 0x0001
 MANIFEST_REL_PATH = Path("Contents/Resources/cmux-build-manifest.json")
@@ -109,55 +113,8 @@ def _git_bytes(repo: Path, *args: str, timeout: float = 10.0) -> Optional[bytes]
 
 
 def compute_checkout_dedup_key(repo: Path, configuration: str = "Debug") -> Dict[str, Any]:
-    """Compute `(tree_sha, dirty, dirty_fingerprint, dedup_key)` purely locally."""
-    repo = repo.resolve()
-    head_sha = (_git(repo, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
-    tree_sha = (_git(repo, "rev-parse", "--verify", "-q", "HEAD^{tree}") or "").strip()
-
-    status = _git(repo, "status", "--porcelain=v1", "-uall")
-    lines = [ln for ln in (status or "").splitlines() if ln.strip()]
-    observed = status is not None and bool(head_sha) and bool(tree_sha)
-    dirty = bool(lines) or status is None
-    dirty_fp = ""
-    if dirty and observed:
-        h = hashlib.sha256()
-        diff_head = _git_bytes(repo, "diff", "--no-ext-diff", "HEAD")
-        if diff_head is not None:
-            h.update(b"DIFF_HEAD\0")
-            h.update(diff_head)
-        else:
-            observed = False
-        untracked = [ln[3:] for ln in lines if ln.startswith("?? ")]
-        if untracked:
-            h.update(b"\0UNTRACKED\0")
-            for rel in sorted(untracked):
-                h.update(rel.encode("utf-8", errors="surrogateescape") + b"\0")
-                p = repo / rel
-                try:
-                    st = os.lstat(p)
-                    if p.is_symlink():
-                        h.update(b"L:" + os.readlink(p).encode("utf-8", errors="surrogateescape") + b"\0")
-                    elif p.is_file() and st.st_size <= 8 * 1024 * 1024:
-                        h.update(f"F:{st.st_size}:".encode())
-                        h.update(p.read_bytes())
-                        h.update(b"\0")
-                    else:
-                        h.update(f"M:{st.st_size}:{st.st_mtime_ns}\0".encode())
-                except OSError:
-                    observed = False
-        if observed:
-            dirty_fp = h.hexdigest()[:16]
-
-    cfg = (configuration or "Debug").strip()
-    dedup_key = f"{tree_sha[:16]}:{dirty_fp or 'clean'}:{cfg.lower()}" if observed else ""
-    return {
-        "head_sha": head_sha,
-        "tree_sha": tree_sha,
-        "dirty": dirty,
-        "dirty_fingerprint": dirty_fp,
-        "configuration": cfg,
-        "dedup_key": dedup_key,
-    }
+    """Compute the same versioned checkout identity as the manifest generator."""
+    return compute_checkout_identity(repo, configuration, git=_git, git_bytes=_git_bytes)
 
 
 def read_manifest(app_path: Path) -> Optional[Dict[str, Any]]:
