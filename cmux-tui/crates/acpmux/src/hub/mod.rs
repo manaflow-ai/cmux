@@ -278,6 +278,7 @@ mod model_hint;
 mod model_lists;
 mod model_options;
 mod model_probe;
+mod model_probe_efforts;
 mod models_view;
 mod muse_effort;
 mod outside_hooks;

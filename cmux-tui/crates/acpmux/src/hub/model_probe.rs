@@ -113,6 +113,27 @@ impl Hub {
         fingerprint: Option<AcpFingerprint>,
         written: cmux_tag_cache::Stamp,
     ) -> ModelReport {
+        self.remember_models_from_walked(
+            agent,
+            config_options,
+            models,
+            Default::default(),
+            fingerprint,
+            written,
+        )
+    }
+
+    /// `walked`: the levels a probe learned by selecting each model (`model_probe_efforts`),
+    /// kept beside the ones the answer named.
+    fn remember_models_from_walked(
+        &self,
+        agent: &str,
+        config_options: Option<&Value>,
+        models: Option<&Value>,
+        walked: std::collections::HashMap<String, Vec<String>>,
+        fingerprint: Option<AcpFingerprint>,
+        written: cmux_tag_cache::Stamp,
+    ) -> ModelReport {
         let options = config_options.and_then(Value::as_array);
         let mut list = options
             .and_then(|opts| {
@@ -143,6 +164,9 @@ impl Hub {
         if let Some((model, levels)) =
             options.and_then(|opts| crate::model_catalog::option_efforts(opts, models))
         {
+            efforts.entry(model).or_insert(levels);
+        }
+        for (model, levels) in walked {
             efforts.entry(model).or_insert(levels);
         }
         // A resumed chat can omit availableModels. Keep the levels it did not report.
@@ -613,6 +637,7 @@ impl Hub {
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
+        let family_name = family.clone();
         let env = profile.env.clone();
         let (binary, auth) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
@@ -658,6 +683,13 @@ impl Hub {
             if latch.off() && super::full_access_bound::runs_full_access(&view).is_some() {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
+            // A harness that names a model's levels only once it is selected (OpenCode): each
+            // listed model's, asked on this session before it ends (`model_probe_efforts`).
+            let walked = if super::model_probe_efforts::walks_models(&family_name) {
+                super::model_probe_efforts::walk(&child, &res).await
+            } else {
+                Default::default()
+            };
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
@@ -670,10 +702,11 @@ impl Hub {
                         )
                     }))
                 .then(|| {
-                    self.remember_models_from_with(
+                    self.remember_models_from_walked(
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
+                        walked,
                         Some((binary, auth)),
                         written,
                     )

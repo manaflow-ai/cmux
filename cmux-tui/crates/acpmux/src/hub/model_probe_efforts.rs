@@ -1,0 +1,85 @@
+//! Part of `Hub`; see `hub/mod.rs`. The reasoning levels of every model a probe's harness lists,
+//! for a harness that names a model's levels only once that model is selected.
+//!
+//! OpenCode 1.19 lists every model in one `model` config option and adds its `effort` option
+//! (category `thought_level`) for the selected model alone: its default (`opencode/big-pickle`)
+//! has none, so a probe that read only `session/new` showed no levels for any OpenCode model
+//! (the person, 2026-12-13: "model evfforts don't show up for some rason for opencode"). The probe
+//! selects each listed model on its own throwaway session and keeps the levels the answer names.
+//! Selecting a model there runs nothing and writes nothing of the person's (checked on
+//! `opencode acp` 1.19.6 with its state in a temporary home).
+
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// The families whose effort option follows the selected model and whose model switch is only
+/// that session's: OpenCode and the provider harnesses it runs (GitHub Copilot, OpenRouter).
+const PER_MODEL_FAMILIES: [&str; 1] = ["opencode"];
+
+/// The longest the walk runs, inside the probe's own 50 s bound: about 60 selections a second
+/// were measured, so a few hundred models fit with room for a slow machine.
+const WALK_BUDGET: Duration = Duration::from_secs(20);
+
+/// The longest one selection waits for its answer.
+const STEP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether `family` names a model's levels only once that model is selected.
+pub(super) fn walks_models(family: &str) -> bool {
+    PER_MODEL_FAMILIES.contains(&family)
+}
+
+/// The model ids `session/new` lists in its `model` option, except the one it runs now (its
+/// levels are already in the answer).
+fn listed_models(config_options: &[Value]) -> Vec<String> {
+    let Some(option) =
+        config_options.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model"))
+    else {
+        return Vec::new();
+    };
+    let current = option.get("currentValue").and_then(Value::as_str);
+    crate::model_catalog::choices(option)
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| Some(id.as_str()) != current)
+        .collect()
+}
+
+/// Each listed model's levels, asked of `child`'s session `session_new` answered: select the model,
+/// read the effort option its answer (or nothing) names. A model the harness refuses or that has
+/// no levels gets no entry; the walk stops at its budget with what it learned.
+pub(super) async fn walk(
+    child: &crate::agent::ChildAgent,
+    session_new: &Value,
+) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    let Some(session) = session_new.get("sessionId").and_then(Value::as_str) else { return out };
+    let Some(options) = session_new.get("configOptions").and_then(Value::as_array) else {
+        return out;
+    };
+    let started = Instant::now();
+    for model in listed_models(options) {
+        if started.elapsed() >= WALK_BUDGET {
+            tracing::debug!(learned = out.len(), "model effort walk stopped at its budget");
+            break;
+        }
+        let asked = child.request(
+            crate::rpc::method::SESSION_SET_CONFIG_OPTION,
+            json!({"sessionId": session, "configId": "model", "value": model}),
+        );
+        let Ok(Ok(answer)) = tokio::time::timeout(STEP_TIMEOUT, asked).await else { continue };
+        let Some(answered) = answer.get("configOptions").and_then(Value::as_array) else {
+            continue;
+        };
+        if let Some((selected, levels)) = crate::model_catalog::option_efforts(answered)
+            && selected == model
+        {
+            out.insert(model, levels);
+        }
+    }
+    out
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_efforts_tests.rs"]
+mod tests;
