@@ -82,11 +82,21 @@ async function render(
   onChange: (id: string, edit: QueueEdit) => Promise<boolean>,
   onRemove: (id: string) => Promise<boolean>,
   entries: Parameters<typeof ComposerQueue>[0]["queue"] = queue,
+  options: { transcript?: boolean } = {},
 ) {
   const container = installDom();
   await act(async () => {
     root = createRoot(container);
-    root.render(<ComposerQueue queue={entries} chat="c" t={t} onChange={onChange} onRemove={onRemove} />);
+    root.render(
+      <ComposerQueue
+        queue={entries}
+        chat="c"
+        t={t}
+        onChange={onChange}
+        onRemove={onRemove}
+        transcriptTarget={options.transcript ? container : undefined}
+      />,
+    );
   });
   return container;
 }
@@ -245,6 +255,7 @@ test("a Steer whose answer was lost is not sent again as send_now", async () => 
   await act(async () => steer!.click());
   await settle();
   expect(edits).toEqual([{ op: "steer" }]);
+  expect(container.querySelector('[data-prompt-id="p-2"] .acpmux-queued-steer')?.dataset.pendingState).toBe("queued");
 });
 
 test("a successful Steer hides its action before the next queue snapshot", async () => {
@@ -269,6 +280,63 @@ test("a successful Steer hides its action before the next queue snapshot", async
     await Promise.resolve();
   });
   expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual(["delete"]);
+});
+
+test("Stop & send keeps the queued prompt's normal UserBubble visible while the bridge is pending", async () => {
+  const calls: Array<[string, QueueEdit]> = [];
+  let resolve: ((ok: boolean) => void) | undefined;
+  const container = await render(
+    async (id, edit) => {
+      calls.push([id, edit]);
+      return new Promise<boolean>((done) => (resolve = done));
+    },
+    async () => true,
+    queue,
+    { transcript: true },
+  );
+  expect(container.querySelector('[data-queued-prompt-id="p-2"]')).not.toBeNull();
+  const send = container.querySelector<HTMLButtonElement>('[data-queued-prompt-id="p-2"] .cv-user__send-now')!;
+
+  await act(async () => send.click());
+
+  // The transcript row is published at click time, before the deferred queue_edit answer arrives.
+  expect(container.querySelector('[data-queued-prompt-id="p-2"]')).not.toBeNull();
+  expect(send.dataset.pendingState).toBe("sending");
+  expect(send.disabled).toBe(true);
+  expect(calls).toEqual([["p-2", { op: "steer" }]]);
+  resolve!(true);
+  await settle();
+});
+
+test("a definitive refusal rolls back the immediate presentation and releases the duplicate-click lock", async () => {
+  const edits: QueueEdit[] = [];
+  let resolve: ((ok: boolean) => void) | undefined;
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      return new Promise<boolean>((done) => (resolve = done));
+    },
+    async () => true,
+    queue,
+    { transcript: true },
+  );
+  const send = () => container.querySelector<HTMLButtonElement>('[data-queued-prompt-id="p-2"] .cv-user__send-now')!;
+
+  await act(async () => send().click());
+  expect(send().dataset.pendingState).toBe("sending");
+  expect(send().disabled).toBe(true);
+
+  await act(async () => {
+    resolve!(false);
+    await Promise.resolve();
+  });
+  await settle();
+  expect(send().dataset.pendingState).toBe("queued");
+  expect(send().disabled).toBe(false);
+
+  // The definitive refusal makes this a new attempt; a second click is accepted once the first lock is released.
+  await act(async () => send().click());
+  expect(edits).toEqual([{ op: "steer" }, { op: "steer" }]);
 });
 
 test("the right-click menu holds Edit message and Turn off queueing; Edit message opens the text in its row", async () => {
