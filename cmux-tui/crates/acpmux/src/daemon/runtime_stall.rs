@@ -209,9 +209,32 @@ fn origin() -> Instant {
 /// The newest beat, in ms since [`origin`].
 static BEAT_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Monotonic ms since [`origin`] when the last runtime stall recovered, plus one (0: never).
+static RECOVERED_MS: AtomicU64 = AtomicU64::new(0);
+
 fn stamp() {
     let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX);
     BEAT_MS.store(ms, Ordering::Relaxed);
+}
+
+fn mark_recovered() {
+    let ms = u64::try_from(origin().elapsed().as_millis()).unwrap_or(u64::MAX - 1);
+    RECOVERED_MS.store(ms.saturating_add(1), Ordering::Release);
+}
+
+fn recovered_since_ms(recovered_plus_one: u64, since_ms: u64) -> bool {
+    recovered_plus_one > 0 && recovered_plus_one.saturating_sub(1) >= since_ms
+}
+
+/// Whether the daemon's runtime recovered from a stall at or after `since`.
+pub(crate) fn recovered_since(since: Instant) -> bool {
+    let recovered = RECOVERED_MS.load(Ordering::Acquire);
+    if recovered == 0 {
+        return false;
+    }
+    let since_ms =
+        u64::try_from(since.saturating_duration_since(origin()).as_millis()).unwrap_or(u64::MAX);
+    recovered_since_ms(recovered, since_ms)
 }
 
 /// The longest the watch sleeps on a parked runtime before it looks again, in case the unpark
@@ -438,6 +461,7 @@ fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
             );
         }
         Step::Recovered { stopped } => {
+            mark_recovered();
             tracing::warn!(
                 stopped_ms = stopped.as_millis() as u64,
                 "the daemon's runtime runs tasks again after a stall"

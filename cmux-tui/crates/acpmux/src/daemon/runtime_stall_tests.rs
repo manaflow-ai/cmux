@@ -516,3 +516,15 @@ fn a_worker_blocked_in_a_named_poll_is_named_while_blocked() {
     runtime.block_on(task).expect("joined");
     assert!(line.contains("rpc test/blocks on tokio-rt-worker for "), "{line}");
 }
+
+#[test]
+fn recovered_since_ms_reports_only_recoveries_at_or_after_since() {
+    assert!(!recovered_since_ms(0, 0));
+    assert!(!recovered_since_ms(0, 500));
+    // Stored as ms + 1: 1 represents recovery at t = 0 ms.
+    assert!(recovered_since_ms(1, 0));
+    assert!(!recovered_since_ms(1, 1));
+    assert!(recovered_since_ms(1001, 1000));
+    assert!(recovered_since_ms(1001, 500));
+    assert!(!recovered_since_ms(1001, 1001));
+}

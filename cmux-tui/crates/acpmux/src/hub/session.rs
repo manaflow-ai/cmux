@@ -408,6 +408,10 @@ pub struct Session {
     /// The turn a Stop is stopping and has not ended yet (`cancel.rs`): the row reads
     /// `stopping` until it ends, never ended while its agent still works on it.
     pub(super) stopping: StdMutex<Option<String>>,
+    /// What the first Stop delivered for the stopping turn (`cancel.rs`), so escalation knows
+    /// whether Antigravity already took a main-only stop (never escalate to `session/cancel` or
+    /// kill its process) and whether `session/cancel` has been sent yet.
+    pub(super) cancel_delivered: StdMutex<Option<super::cancel::CancelDelivered>>,
     /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
     /// that turn's prompt, failing as its process ends, answers as the forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,

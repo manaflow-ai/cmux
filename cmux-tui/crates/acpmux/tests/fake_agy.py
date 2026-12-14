@@ -13,10 +13,17 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 RECORD = os.environ["FAKE_AGY_RECORD"]
 LOCK = threading.Lock()
+MAIN_ONLY_CALLS = 0
+REFUSE_SECOND_MAIN_ONLY = os.environ.get("FAKE_AGY_REFUSE_SECOND_MAIN_ONLY") == "1"
+ALREADY_CANCELING = os.environ.get("FAKE_AGY_ALREADY_CANCELING") == "1"
+REFUSE_MAIN_ONLY = os.environ.get("FAKE_AGY_REFUSE_MAIN_ONLY") == "1"
+MAIN_ONLY_DELAY_MS = int(os.environ.get("FAKE_AGY_MAIN_ONLY_DELAY_MS", "0"))
+SESSION_CANCEL_DELAY_MS = int(os.environ.get("FAKE_AGY_SESSION_CANCEL_DELAY_MS", "0"))
 
 
 def record(line):
@@ -32,10 +39,23 @@ def send(msg):
 
 class LanguageServer(BaseHTTPRequestHandler):
     def do_POST(self):
+        global MAIN_ONLY_CALLS
         body = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
         if self.path.endswith("/CancelCascadeInvocation"):
+            if MAIN_ONLY_DELAY_MS > 0:
+                time.sleep(MAIN_ONLY_DELAY_MS / 1000.0)
+            with LOCK:
+                MAIN_ONLY_CALLS += 1
+                call_num = MAIN_ONLY_CALLS
             record("main_only " + body)
-            code, out = 200, b"{}"
+            if REFUSE_MAIN_ONLY:
+                code = 500
+                out = b'{"code":"internal","message":"language server unavailable"}'
+            elif ALREADY_CANCELING or (REFUSE_SECOND_MAIN_ONLY and call_num >= 2):
+                code = 412
+                out = b'{"code":"failed_precondition","message":"executor is already canceling"}'
+            else:
+                code, out = 200, b"{}"
         else:
             code, out = 404, b"{}"
         self.send_response(code)
@@ -77,7 +97,16 @@ for line in sys.stdin:
               "params": {"sessionId": "agy-1", "update": update}})
     elif method == "session/cancel":
         record("session/cancel")
-        while pending:
-            send({"jsonrpc": "2.0", "id": pending.pop(), "result": {"stopReason": "cancelled"}})
+        to_cancel = list(pending)
+        pending.clear()
+        def finish_cancel(ids):
+            if SESSION_CANCEL_DELAY_MS > 0:
+                time.sleep(SESSION_CANCEL_DELAY_MS / 1000.0)
+            for req_id in ids:
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+        if SESSION_CANCEL_DELAY_MS > 0:
+            threading.Thread(target=finish_cancel, args=(to_cancel,), daemon=True).start()
+        else:
+            finish_cancel(to_cancel)
     elif mid is not None and "result" not in msg and "error" not in msg:
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
