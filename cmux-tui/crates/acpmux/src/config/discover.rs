@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{HarnessKind, HarnessProfile, which};
+use super::{HarnessKind, HarnessProfile, cursor_agent_launcher, which};
 
 /// Look for agent adapters in the acpx config and on PATH.
 pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
@@ -344,6 +344,7 @@ pub fn discover_harnesses_from(
         ("claude", "claude"),
         ("gemini", "gemini"),
         ("opencode", "opencode"),
+        ("github-copilot-cli", "copilot"),
         ("opencode-v2", "opencode2"),
         ("deepseek", "dsh"),
         // pi (earendil-works/pi) speaks ACP through the pi-acp adapter,
@@ -386,6 +387,18 @@ pub fn discover_harnesses_from(
             continue;
         }
         if let Some(path) = which(bin) {
+            // Grok installs a cursor-agent compatibility link. It still answers
+            // ACP as Grok (grok.com), not as Cursor (cursor_login).
+            if name == "cursor"
+                && std::fs::canonicalize(&path).ok().is_some_and(|target| {
+                    target
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name == "agent-host" || name.starts_with("agent-host-"))
+                })
+            {
+                continue;
+            }
             if reserved && agents.contains_key(name) {
                 tracing::info!(
                     agent = name,
@@ -395,6 +408,7 @@ pub fn discover_harnesses_from(
             let (kind, argv) = match bin {
                 "claude" => (HarnessKind::ClaudeStdio, vec![path]),
                 "sr" => (HarnessKind::ClaudeStdio, vec![path, "claude".into(), "proxy".into()]),
+                "copilot" => (HarnessKind::Acp, vec![path, "--acp".into()]),
                 "omp" => (HarnessKind::Acp, vec![path, "acp".into()]),
                 "prime-agent" => (HarnessKind::Acp, vec![path, "--mode".into(), "acp".into()]),
                 "grok" => (HarnessKind::Acp, vec![path, "agent".into(), "stdio".into()]),
@@ -544,15 +558,6 @@ pub const CODEX_ACP: &str = "codex-acp";
 
 /// The bridge's name before the flip (kept for what recorded it).
 pub const CODEX_APP_SERVER: &str = "codex-app-server";
-
-/// True when the program at `path` resolves (through links) to Cursor's
-/// `cursor-agent` binary.
-fn cursor_agent_launcher(path: &str) -> bool {
-    std::fs::canonicalize(path)
-        .ok()
-        .and_then(|real| real.file_name().map(|n| n == "cursor-agent"))
-        .unwrap_or(false)
-}
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_uniichat_tests.rs"]

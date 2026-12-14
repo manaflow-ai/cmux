@@ -251,6 +251,9 @@ struct Connection {
     snd_max: Option<u32>,
     /// `snd_emitted` when an outage ended ([`Connection::mark_recovery`]).
     recover_to: Option<u32>,
+    /// Counted resends the peer has not acknowledged: the highest end, when the first was
+    /// made, and how many ([`Connection::spurious_resends`]).
+    resent_mark: Option<(u32, Instant, u64)>,
     snd_una: Option<u32>,
     /// The window the peer advertised with its latest `snd_una`.
     una_window: Option<u16>,
@@ -293,6 +296,7 @@ impl Connection {
             next_free: now,
             snd_emitted: None,
             recover_to: None,
+            resent_mark: None,
             snd_max: None,
             snd_una: None,
             una_window: None,
@@ -404,6 +408,7 @@ impl Connection {
     fn restart(&mut self) {
         self.snd_emitted = None;
         self.recover_to = None;
+        self.resent_mark = None;
         self.snd_max = None;
         self.snd_una = None;
         self.una_window = None;
@@ -816,6 +821,7 @@ impl Pacer {
             connection.delay.resent();
             if !self.resent.recovering(now, connection.timeout()) {
                 self.resent.count(now);
+                connection.note_resent(end, now);
             }
         }
         // Everything but fresh data goes ahead of the fresh data queued here
@@ -887,6 +893,11 @@ impl Pacer {
         self.resent.take(heard)
     }
 
+    /// Resends [`Pacer::take_loss_resent`] reported that were not loss after all.
+    pub(crate) fn take_spurious_resent(&mut self) -> u64 {
+        self.resent.take_spurious()
+    }
+
     /// A packet the stack received: its ACK feeds the sending connection.
     /// True when it is new traffic (new sequence space from the peer, or not
     /// TCP); a keepalive probe or a pure ACK is not.
@@ -904,6 +915,9 @@ impl Pacer {
             connection.acked(ack, segment.seq, segment.window, now);
             if connection.recovered() {
                 self.resent.recovered(now);
+            }
+            if let Some(count) = connection.spurious_resends(now) {
+                self.resent.spurious(count);
             }
         }
         let end = segment.seq.wrapping_add(segment.len);

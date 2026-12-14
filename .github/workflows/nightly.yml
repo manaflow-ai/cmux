@@ -1,8 +1,8 @@
 name: Nightly macOS build
 # Why: name.md
 run-name: >-
-  ${{ inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'
-      || inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
+  ${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
+      || inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'
       || github.event_name == 'schedule' && format('Nightly macOS build · {0}', github.event.schedule)
       || inputs.nightly_next_unsigned_run && format('Resume nightly-next run {0} attempt {1}', inputs.nightly_next_unsigned_run, inputs.nightly_next_unsigned_attempt)
       || inputs.nightly_next_loop_retry && format('Retry nightly-next ({0} of 2)', inputs.nightly_next_loop_retry)
@@ -1358,7 +1358,7 @@ jobs:
           POOL_TOKENS: *pool-tokens
           POOL_FLOOR: "1000"
         run: *run-pick-pool-token
-      - name: Mint the glaeda read token
+      - name: Mint the CI read token
         id: snapshot-read-token-mint
         if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))) && steps.snapshot-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -1397,7 +1397,7 @@ jobs:
         id: pick
         if: github.ref == 'refs/heads/nightly-next'
         continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
-        timeout-minutes: 8
+        timeout-minutes: 4
         env:
           VERIFY_XCODE_27_2: ${{ inputs.verify_xcode_27_2 && needs.decide.outputs.build_only == 'true' }}
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
@@ -1490,7 +1490,7 @@ jobs:
           # Why: 2026-11-30-ci-pool-tokens.md
         env: *nightly-env-dup-2
         run: *run-pick-pool-token
-      - name: Mint the glaeda read token for the unsigned restore
+      - name: Mint the CI read token for the unsigned restore
         id: resume-read-token-mint
         if: ${{ ((inputs.nightly_next_unsigned_run != '' || needs.decide.outputs.track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.resume-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -2082,6 +2082,18 @@ jobs:
         if: *same-if-26
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
+      # Why: 2026-11-26-build-nightly-app-7.md
+      - name: Stop when the run can no longer publish (before the compile)
+        if: *same-if-1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &check-publish-peers |
+          # An older resolved build_sha may predate the check: fail open.
+          check=scripts/ci/stop_if_publish_doomed.py
+          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
+          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
+          python3 "$check" "${peers[@]}"
+
       # Why: 2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
@@ -2110,18 +2122,6 @@ jobs:
           POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
-
-      # Why: 2026-11-26-build-nightly-app-7.md
-      - name: Stop when the run can no longer publish (before the compile)
-        if: *same-if-1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: &check-publish-peers |
-          # An older resolved build_sha may predate the check: fail open.
-          check=scripts/ci/stop_if_publish_doomed.py
-          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
-          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
-          python3 "$check" "${peers[@]}"
 
       - name: Build nightly app (Release)
         if: *same-if-1
@@ -2178,7 +2178,7 @@ jobs:
       - &x37
         name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
         if: success() && steps.release-derived-data.outputs.mode != '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        run: python3 scripts/ci/nightly_build_state.py mark-built
+        run: s="$PUBLISH_TOOLING/ci/nightly_build_state.py"; [[ -f "$s" ]] || s=scripts/ci/nightly_build_state.py; python3 "$s" mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
         if: *same-if-27
@@ -2710,7 +2710,7 @@ jobs:
           # Why: 2026-11-30-ci-pool-tokens.md
         env: *nightly-env-dup-2
         run: *run-pick-pool-token
-      - name: Mint the glaeda read token for the build-commit choice
+      - name: Mint the CI read token for the build-commit choice
         id: choose-read-token-mint
         if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && steps.choose-read-token-pool.outputs.token == '' }}
         continue-on-error: true
@@ -3661,8 +3661,10 @@ jobs:
           CMUX_NEXT_LANGUAGE_PACKS_OUT: ${{ runner.temp }}/language-packs
           CMUX_NEXT_LANGUAGE_PACKS_BASE_URL: https://files-next.cmux.com/language-packs
           # Why: 2026-11-26-build-sign-notarize-nightly-4.md
-          CMUX_NEXT_TOOL_PACKS: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' && vars.CMUX_NEXT_TOOL_PACKS == '1' && '1' || '' }}
+          # Why: 2026-12-13-cloud-bridge-tool-pack-on.md
+          CMUX_NEXT_TOOL_PACKS: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' && (vars.CMUX_NEXT_TOOL_PACKS || '1') != '0' && '1' || '' }}
           CMUX_NEXT_TOOL_PACKS_BASE_URL: https://files-next.cmux.com/tool-packs
+          CMUX_NEXT_TOOL_PACKS_TOOLS: ${{ vars.CMUX_NEXT_TOOL_PACKS == '1' && '' || 'cmux-cloud-v2-bridge' }}
           CMUX_CEF_REUSE_FRAMEWORK: ${{ runner.temp }}/cef-reuse/Chromium Embedded Framework.framework
         run: |
           if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
@@ -4997,6 +4999,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/ci/deadline_http.py
@@ -5155,6 +5158,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/fuzz/macos-matrix/images.json
@@ -7427,11 +7431,12 @@ jobs:
       - name: Compare the signer shadow with the live signed app
         if: *same-if-40
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 2
         uses: ./.github/actions/nightly-sign-shadow
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           mode: compare
+          deadline: 5s
           app: ${{ env.CHANNEL_APP_PATH }}
       - *x74
       - *x75
