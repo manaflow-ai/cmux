@@ -93,7 +93,8 @@ class PathsTest(unittest.TestCase):
                      "Packages/macOS/Tests/CmuxNextTests/RowTests.swift", "Packages/macOS/Sources/X/Localizable.xcstrings",
                      "scripts/ci/pr_router.py", ".github/workflows/pr-router.yml", "cmux-tui/crates/x/src/lib.rs",
                      "cmux-next-ios/App/Root.swift", "Packages/iOS/Kit/Sources/A.swift", "webviews/bench/a.bench.ts",
-                     "release-notes/next/x.md", "Resources/Info.plist", "Packages/macOS/CmuxNext/app-ffi-pin.json"):
+                     "release-notes/next/x.md", "Resources/Info.plist", "Packages/macOS/CmuxNext/app-ffi-pin.json",
+                     "Native/OptChat/optchat-chief/src/session_dir.rs", "Native/DiffSidecar/src/main.rs"):
             with self.subTest(path=path):
                 self.assertEqual(u.affects([path]), "")
 
