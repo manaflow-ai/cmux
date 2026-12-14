@@ -78,8 +78,28 @@ below do not:
 - Input never takes the user's focus. The app shows your input with the cmux
   agent cursor; it does not move the user's pointer.
 
-For desktop apps (not web pages) the tool is cmux Computer Use (the
-`cmux-cua` skill), for a task that needs an app on the computer; never `osascript`.
+## Browser and native steps in one task
+
+Keep web-page work in Browser Use. Use the page's locators, snapshots and
+waits to confirm the expected effect on the same tab. If the result already
+establishes the expected effect, move on without a second snapshot or screenshot.
+A timeout or an uncertain result is a reason to inspect that tab, not to repeat
+a possibly completed action.
+
+JavaScript dialogs and file choosers belonging to a browser tab stay with
+Browser Use (`page.dialog()` and `page.fileChooser()`; see
+[the REPL guide](references/repl-guide.md#dialogs-and-file-choosers)). A prompt
+owned by the person stays with the person. Never use desktop input to work
+around a browser refusal, protected capture, or consent prompt.
+
+For a task the person asked to perform in a separate native application, read
+the `cmux-computer-use` skill and follow its admission and approval rules.
+Identify the intended native window on the correct machine before acting;
+a browser tab id is not a desktop window id. Keep the original browser tab id
+for the return to Browser Use. Recheck the expected page state there before the
+next action, especially after a native dialog or navigation. Never change the
+person's focus or workspace to make a target accessible, and never use
+`osascript` or another driver to bypass Computer Use restrictions.
 
 ## Read the CLI contract first
 
