@@ -346,14 +346,14 @@ fn recording_readback_respects_session_ownership_and_current_policy() {
     assert!(other.body.get("data_base64").is_none());
 
     let mut config = e.config();
-    config.mode = crate::policy::Mode::Off;
+    config.mode = Mode::Off;
     e.set_config(config);
     let off = e.call(&owner, "record", &read);
     assert_eq!(off.code.as_deref(), Some("computer_use_off"));
     assert!(off.body.get("data_base64").is_none());
 
     let mut config = e.config();
-    config.mode = crate::policy::Mode::FullAccess;
+    config.mode = Mode::FullAccess;
     e.set_config(config);
     let resumed = e.call(&owner, "record", &read);
     assert!(!resumed.is_error, "{:?}", resumed.body);
