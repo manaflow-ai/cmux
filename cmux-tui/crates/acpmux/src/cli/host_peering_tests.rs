@@ -438,7 +438,7 @@ async fn a_peer_on_another_port_passes_peer_and_identity_and_fix_adds_it_with_it
     assert!(!fake.mutated_here());
     // Its daemon now listens on the default port: --fix points the peer there.
     assert_eq!(peer_with(&fake, &target(None), true).await.state, StepState::Fixed);
-    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://huge-blue");
+    assert_eq!(fake.peers.borrow()[0]["url"], format!("ssh://{}", target(None).host));
 
     // Missing: --fix adds it at its port, and it then passes.
     let fake = Fake::default();
