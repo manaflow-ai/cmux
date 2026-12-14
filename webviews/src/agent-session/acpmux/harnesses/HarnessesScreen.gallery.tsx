@@ -3,7 +3,8 @@ import { useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import type { AcpmuxSnapshot } from "../model";
-import { buildPickerCatalog, BUNDLED_MODEL_CATALOG } from "../modelCatalogData";
+import { buildPickerCatalog } from "../modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../bundledModelCatalog";
 import { HarnessesScreen } from "./HarnessesScreen";
 
 type Props = {

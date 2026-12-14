@@ -213,10 +213,20 @@ pub enum Input {
         made: Option<crate::action_lifetime::Made>,
         /// It starts under the goal (goal.rs).
         goal: bool,
+        /// Its first prompt (view and task) and that prompt's id, kept until
+        /// its session shows it (`Brain::confirm_brief`).
+        brief: Option<crate::state::Brief>,
     },
     /// A subagent's first prompt (view and task) is sent: its inbox follows.
     SubagentPrompted {
         id: String,
+    },
+    /// The answer of a subagent's first prompt `prompt_id` was lost with its
+    /// acpmux link (`TurnSignal::Lost`): whether the prompt arrived is read
+    /// from its session, and it goes again if not (`Brain::brief_lost`).
+    SubagentPromptLost {
+        id: String,
+        prompt_id: String,
     },
     /// A subagent's task turn started at acpmux: `turn_started` after the
     /// echo of its task prompt `prompt_id` (`Spawner::forward_answer`).
@@ -2009,7 +2019,9 @@ impl Brain {
                 harness,
                 made,
                 goal,
-            } => self.sub_started(&id, session_id, policy, harness, made, goal),
+                brief,
+            } => self.sub_started(&id, session_id, policy, harness, made, goal, brief),
+            Input::SubagentPromptLost { id, prompt_id } => self.brief_lost(&id, &prompt_id),
             Input::SubagentPrompted { id } => {
                 self.sub_prompted(&id);
                 self.stop_if_cancelled(&id);
