@@ -6005,7 +6005,8 @@ class StalePartFirstTests(unittest.TestCase):
                               "infinite_tabs.mac.memory_vs_empty@h": dict(state["part_stored"]["infinite-tabs"]),
                               "chat_snappy.none.send_paint@h": dict(state["part_stored"]["chat-snappy"]),
                               "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"]),
-                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"])}
+                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"]),
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": dict(state["part_stored"]["web-ui"])}
         return state, now
 
     def test_a_part_past_the_bound_runs_before_a_yielding_one(self):
