@@ -32,11 +32,35 @@ pub(super) fn watched(dirs: &[PathBuf]) -> Vec<PathBuf> {
     all
 }
 
+/// A path can name a new directory after rename/recreation. Vnode watches stay attached
+/// to the old inode, so compare identity as well as the spelling before keeping a watch.
+#[derive(Debug, PartialEq, Eq)]
+struct WatchedDirectory {
+    path: PathBuf,
+    #[cfg(unix)]
+    identity: Option<(u64, u64)>,
+}
+
+impl WatchedDirectory {
+    fn new(path: PathBuf) -> Self {
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&path).ok().map(|metadata| (metadata.dev(), metadata.ino()))
+        };
+        Self {
+            path,
+            #[cfg(unix)]
+            identity,
+        }
+    }
+}
+
 /// The live watch. Dropping it, or [`DesktopWatch::stop`], ends its thread.
 pub(super) struct DesktopWatch {
     signal: WakeTx,
     /// What the live watch is on.
-    armed: Vec<PathBuf>,
+    armed: Vec<WatchedDirectory>,
     #[cfg(target_os = "linux")]
     live: Option<crate::quiet_dirs::QuietDirs>,
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -63,11 +87,12 @@ impl DesktopWatch {
     pub(super) fn follow(&mut self, dirs: &[PathBuf]) {
         // A folder made between the look and its watch has no event: look again once armed.
         for _ in 0..3 {
-            let want = watched(dirs);
+            let paths = watched(dirs);
+            let want: Vec<_> = paths.iter().cloned().map(WatchedDirectory::new).collect();
             if self.live.is_some() && want == self.armed {
                 return;
             }
-            self.live = start(&want, self.signal.clone());
+            self.live = start(&paths, self.signal.clone());
             self.armed = if self.live.is_some() { want } else { Vec::new() };
             if self.live.is_none() {
                 return;

@@ -292,6 +292,31 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("environment", job)
         self.assertNotIn("blind", str(self.wf["jobs"]["rollback"].get("needs")))
 
+    def run_blind_step(self) -> subprocess.CompletedProcess:
+        step = next(s for s in self.wf["jobs"]["blind"]["steps"] if s.get("name") == "Keep one issue open and warn")
+        with tempfile.TemporaryDirectory() as tmp:
+            work, fake_bin = Path(tmp) / "work", Path(tmp) / "bin"
+            (work / "scripts" / "ci").mkdir(parents=True)
+            fake_bin.mkdir()
+            (work / "scripts" / "ci" / "nightly_next_health.py").write_text(SCRIPT.read_text())
+            gh = fake_bin / "gh"
+            # The token's hourly calls are spent (or held back for the nightly publish): every gh call fails.
+            gh.write_text("#!/bin/sh\necho 'gh: API rate limit exceeded' >&2\nexit 1\n")
+            gh.chmod(0o755)
+            env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}", "BUILD": "300",
+                   "WHY": "Sentry answered HTTP 403", "RUN_URL": "https://x/runs/3", "GITHUB_REPOSITORY": "o/r"}
+            return subprocess.run(["bash", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL)
+
+    def test_a_blind_gate_stays_green_when_github_refuses_the_issue_calls(self):
+        # 2026-12-13: the token's hour was spent (the gh shim held its last 200 calls for the nightly publish), so
+        # `gh issue list` exited 1 and the blind job turned nightly-next health red twice. The issue is a
+        # report; a refused report warns and the run stays green.
+        done = self.run_blind_step()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("::warning title=nightly-next health::the gate is blind: build 300", done.stdout)
+        self.assertIn("issue was not kept", done.stdout)
+
     def test_guard_lets_the_gate_write_health_files_and_keeps_the_drill_apart(self):
         env = {**os.environ, "NIGHTLY_NEXT_R2_BUCKET": "cmux-nightly-next", "NIGHTLY_NEXT_R2_PREFIX": "nightly-next/",
                "GITHUB_WORKFLOW_REF": "manaflow-ai/cmux/.github/workflows/nightly-next-health.yml@refs/heads/nightly-next"}

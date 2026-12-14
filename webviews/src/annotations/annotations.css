@@ -295,6 +295,99 @@
 .cv-annotation-editor__save:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
 }
+/* Attach: the composer's paperclip, a quiet 28 px disc left of Send (a new comment) or after Delete. */
+.cv-annotation-editor__attach {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--agent-muted);
+  cursor: default;
+}
+.cv-annotation-editor__body > .cv-annotation-editor__attach {
+  position: absolute;
+  right: calc(var(--ds-space-fixed-2) + var(--ds-control-row) + var(--ds-space-fixed-1));
+  bottom: 8px;
+}
+.cv-annotation-editor[data-attaches] .cv-annotation-editor__field:not([data-mode="edit"]) {
+  right: calc(2 * (var(--ds-space-fixed-2) + var(--ds-control-row)) + var(--ds-space-fixed-1));
+}
+.cv-annotation-editor__attach:hover {
+  background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
+  color: var(--agent-text);
+}
+/* The comment's files: one 28 px row of chips that scrolls sideways, 16 px in like the words. */
+.cv-annotation-editor__files {
+  display: flex;
+  flex-shrink: 0;
+  height: 28px;
+  margin-bottom: 8px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.cv-annotation-editor__file {
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 28px;
+  max-width: 160px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 var(--grid-half-step) 0 var(--ds-space-fixed-1);
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--acpmux-pill-fill, var(--cv-annotation-hover));
+  color: var(--agent-text);
+  font-size: var(--text-caption);
+}
+.cv-annotation-editor__file[data-reading] {
+  width: 48px;
+  opacity: 0.6;
+}
+.cv-annotation-editor__file-thumb {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.cv-annotation-editor__file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-annotation-editor__file-remove {
+  display: flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--agent-muted);
+}
+.cv-annotation-editor__file-remove:hover {
+  background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
+  color: var(--agent-text);
+}
+.cv-annotation-editor__file-note {
+  flex-shrink: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
 /* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
    their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */
 .cv-annotation-editor__footer {
@@ -479,6 +572,10 @@
 }
 .cv-annotation-list__row + .cv-annotation-list__row {
   border-top: 1px solid var(--cv-annotation-edge);
+}
+.cv-annotation-list__row--single .cv-annotation-list__quote,
+.cv-annotation-list__row--single .cv-annotation-list__comment {
+  margin-inline-start: 0;
 }
 /* One line: the pin's number, the crop, the tag, then edit and delete at the end. */
 /* The 20 px number and a 4 px gap put the quote and comment at 24, on the spacing scale. */

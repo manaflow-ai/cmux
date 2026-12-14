@@ -385,6 +385,17 @@ test("Codex release additions stay disabled until the running provider reports t
   expect(picker(preview, model)?.unavailable).toBeUndefined();
   expect(picker({ id: model })).toMatchObject({ id: model });
   expect(picker({ id: model })?.unavailable).toBeUndefined();
+
+  // A greyed-out unavailable release preview must not fold the user's working model into "More models".
+  const { olderInMenu } = await import("./relevantModels");
+  const working = { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", family: "Astra" };
+  const greyedOut = {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    family: "Astra",
+    unavailable: "Included in Codex 0.177.3. Update Codex to check availability for this account.",
+  };
+  expect(olderInMenu([working, greyedOut]).has(working)).toBe(false);
 });
 
 // Antigravity is agy's own list (no catalog row adds or hides one) under the Antigravity mark,
@@ -460,4 +471,56 @@ test("Kiro appears in the model picker with its mark, install guidance, and prob
     acpmuxHarness: "kiro",
   });
   expect(kiroInstalled.models.map(({ id }) => id)).toEqual(["auto", "claude-sonnet-4.5"]);
+});
+
+test("OpenCode aliases keep provider-qualified models and their own reasoning choices", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  for (const id of ["github-copilot", "openrouter"]) {
+    const model = id + "/vendor/a";
+    const models = [
+      { id: model, name: "A", efforts: ["low", "high"] },
+      { id: "opencode/b", name: "B" },
+    ];
+    const picker = (own: typeof models) =>
+      buildPickerCatalog({
+        catalog: BUNDLED_MODEL_CATALOG,
+        acpmux: [
+          { id: "opencode", name: "OpenCode", models, topModels: models.map((m) => m.id) },
+          { id, name: id, models: own, topModels: own.length ? own.map((m) => m.id) : undefined },
+        ],
+      }).harnesses.find((h) => h.id === id)!.models;
+    expect(picker([]).map((m) => m.id)).toEqual([model]);
+    expect(picker(models).map((m) => m.id)).toEqual([model]);
+    expect(picker(models)[0]?.efforts).toEqual(["low", "high"]);
+    expect(picker([{ id: id + "/limited", name: "limited" }]).map((m) => m.id)).toEqual([id + "/limited"]);
+  }
+});
+
+test("a fresh provider menu replaces stale ids and preserves per-model reasoning", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  for (const id of ["openrouter", "github-copilot"]) {
+    const old = id + "/removed",
+      current = id + "/active",
+      other = id + "/other";
+    const result = buildPickerCatalog({
+      catalog: BUNDLED_MODEL_CATALOG,
+      acpmux: [{ id, name: id, models: [{ id: old }, { id: other, efforts: ["low"] }], topModels: [old, other] }],
+      session: {
+        harness: id,
+        model: current,
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            currentValue: current,
+            options: [current, other, "opencode/free"].map((value) => ({ value })),
+          },
+          { id: "effort", category: "thought_level", currentValue: "high", options: [{ value: "high" }] },
+        ],
+      },
+    }).harnesses.find((h) => h.id === id)!;
+    expect(result.models.map((m) => m.id).sort()).toEqual([current, other]);
+    expect(result.models.find((m) => m.id === current)?.efforts).toEqual(["high"]);
+    expect(result.models.find((m) => m.id === other)?.efforts).toEqual(["low"]);
+  }
 });
