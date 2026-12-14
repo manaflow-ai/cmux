@@ -731,6 +731,24 @@ class NightlyGateTest(unittest.TestCase):
         self.assertIn("new_red_only.sh", run)
         self.assertIn("scripts/ci/new_red_only.sh", t.steps["persisted-formats"].inputs)
 
+    def test_startup_timings_unit_gate_routes_its_own_inputs(self) -> None:
+        table = ci_steps.load()
+        name = "cmux-startup-timings-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertIn("cargo test --locked -p cmux-startup-timings --lib", step.run)
+        for path in ("cmux-tui/crates/cmux-startup-timings/Cargo.toml",
+                     "cmux-tui/crates/cmux-startup-timings/src/lib.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/startup_timings_tests.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/startup_timings.rs",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     "ci/steps.d/cmux-startup-timings-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-tui-core/src/mux.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
     def test_view_rows_unit_gate_routes_its_crate_and_build_inputs(self) -> None:
         table = ci_steps.load()
         name = "cmux-view-rows-unit"
