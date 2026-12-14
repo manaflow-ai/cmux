@@ -11,7 +11,7 @@ import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
 import { artifactGallery } from "./artifactSandbox";
 import { InlinePreview } from "./InlinePreview";
-import { PlainCodeLines } from "./StreamingCode";
+import { CopyButton } from "./CopyButton";
 import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle } from "./icons";
 import "./cardFit.css";
@@ -33,16 +33,21 @@ export function RenderCard(props: RenderCardProps) {
   // A replay still has the page even when it has no execution endpoint. Only the gallery
   // supports passive previews here. Never read a local file or grant Run on a web origin.
   const { call, actions } = props;
+  const title = call.title ?? t("render.untitled");
+  const source = call.html || call.path || "";
   if (call.html && artifactGallery())
-    return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" actions={actions} />;
+    return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" label={title} actions={actions} />;
   return (
     <div className="acpmux-render-card cv-fit" data-running="false">
       <div className="acpmux-render-card-head cv-fit-row">
-        <span className="acpmux-render-card-title cv-fit-text">{call.title ?? t("render.untitled")}</span>
-        {actions}
+        <span className="acpmux-render-card-title cv-fit-text">{title}</span>
+        <span className="cv-fit-actions">
+          <CopyButton text={source} label={t("code.copy")} />
+          {actions}
+        </span>
       </div>
       <div className="cv-codeblock__body">
-        <PlainCodeLines code={call.html || call.path || ""} />
+        <pre className="cv-code-plain selectable">{source}</pre>
       </div>
     </div>
   );

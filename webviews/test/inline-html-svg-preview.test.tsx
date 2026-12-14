@@ -193,8 +193,9 @@ test("a page with no frame to draw in (the dev server) shows the source", async 
 });
 
 test("gallery replay previews static render output but never runs the page", async () => {
-  await show("```cmux-render\n<p>Build report</p>\n```\n", false, GALLERY);
+  await show("```cmux-render\n<title>Build times</title><p>Build report</p>\n```\n", false, GALLERY);
   const preview = frame()!;
+  expect(host.querySelector(".acpmux-render-card-title")?.textContent).toBe("Build times");
   expect(preview.getAttribute("srcdoc")).toContain("<p>Build report</p>");
   expect(preview.getAttribute("sandbox")).toBe("allow-scripts");
   expect(button("Run")).toBeUndefined();

@@ -1,7 +1,7 @@
 // Inline renders in a reply: an agent with no render tool writes its page in a ```cmux-render fence,
 // and the closed fence draws as a render card in the transcript, the same card a render tool call
-// gets (RenderCard.tsx). A fence still arriving stays code, and a page with no render frame (the dev
-// server, a gallery) shows the source. The card's Open hands the page to the side panel.
+// gets (RenderCard.tsx). A fence still arriving stays code, and a replay without a preview (the dev
+// server) shows the source. The card's Open hands the page to the side panel.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
