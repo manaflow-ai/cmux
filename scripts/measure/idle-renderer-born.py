@@ -5,8 +5,9 @@ ram-baseline (cmuxterm-hq goals/ram-baseline.md, 2026-11-28 rivals step 26aa99a2
 published NIGHTLY, two renderers were born at 162 s (90 MB and 25 MB) and one went, +25 MB/min with nobody
 touching the app. rivals.py names a process only by kind. This launches the same NIGHTLY the same way (scratch
 HOME, mock keychain, updates off), polls the app's process tree every POLL s for SOAK s, and for each process
-born or gone prints its full command line, its RSS and the app's own log lines within WINDOW s of the event
-(subsystem com.cmuxterm.app.next), so the spawner is named, not guessed.
+born or gone prints its full command line, its RSS and the app process tree's log lines within WINDOW s of the event,
+so the spawner is named, not guessed. The log query is process-scoped so another cmux app on the same host cannot
+contaminate the result.
 
 Every FOOTPRINT_EVERY s it also reads each process's physical footprint (top's MEM, what Activity Monitor and
 NOW's app_empty_footprint_mb count), and the summary prints the curve of the processes that grew most. RSS alone
@@ -15,8 +16,38 @@ cannot split a leak (footprint climbs in a line) from V8 or PartitionAlloc touch
 
 Usage: idle-renderer-born.py --app PATH.app [--soak 300] [--poll 2] [--window 6] [--footprint-every 30] [--out DIR]
 """
+from __future__ import annotations
+
 import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
+
+
+def update_policy() -> dict:
+    """Disable update checks and install-on-quit for this disposable measurement copy."""
+    return {"updates": {"automatic": "off", "installOnQuit": False}}
+
+
+def launch_environment(home: str, tmp: str, config: str, user: str | None = None) -> dict:
+    """Environment for the isolated app launch, including the hard update opt-out."""
+    return {"HOME": home, "CFFIXED_USER_HOME": home, "TMPDIR": tmp + "/", "USER": user or os.environ.get("USER", ""),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1",
+            "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1"}
+
+
+def log_start_arg(when: datetime) -> str:
+    """Format a timezone-explicit UTC start for `log show --start`.
+
+    A bare UTC wall-clock string is interpreted in the host's local timezone. The explicit offset keeps the query
+    anchored to the launch even on a fleet host outside UTC.
+    """
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S%z")
+
+
+def log_process_predicate(pids) -> str:
+    """Restrict unified-log reads to this app tree, avoiding another cmux app's subsystem records."""
+    ids = sorted({int(pid) for pid in pids})
+    # PID 0 is the kernel on macOS, so use an impossible negative PID for an empty tree.
+    return " OR ".join(f"processID == {pid}" for pid in ids) or "processID == -1"
 
 
 def tree(root: int) -> dict:
@@ -81,10 +112,9 @@ def main() -> int:
     os.makedirs(os.path.join(home, "Library"))
     os.makedirs(tmp)
     config = os.path.join(profile, "cmux.json")
-    json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, open(config, "w"))
-    env = {"HOME": home, "CFFIXED_USER_HOME": home, "TMPDIR": tmp + "/", "USER": os.environ.get("USER", ""),
-           "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1",
-           "CMUX_NEXT_NO_ACTIVATE": "1"}
+    with open(config, "w") as handle:
+        json.dump(update_policy(), handle)
+    env = launch_environment(home, tmp, config)
     exe_dir = os.path.join(a.app, "Contents", "MacOS")
     before = set(tree(1))
     start_wall = datetime.now(timezone.utc)
@@ -131,9 +161,11 @@ def main() -> int:
         time.sleep(a.poll)
     # the app's own log for the whole run
     log_path = os.path.join(a.out, "app.log")
-    start = start_wall.strftime("%Y-%m-%d %H:%M:%S")
-    subprocess.run(["log", "show", "--style", "compact", "--info", "--start", start, "--predicate",
-                    f'processID == {app_pid} OR subsystem BEGINSWITH "com.cmuxterm"'],
+    start = log_start_arg(start_wall)
+    # Query only the app tree. A subsystem-wide predicate also returns records from unrelated cmux processes on the
+    # same fleet host, which can make a renderer birth appear to have the wrong cause.
+    predicate = log_process_predicate(seen)
+    subprocess.run(["log", "show", "--style", "compact", "--info", "--start", start, "--predicate", predicate],
                    stdout=open(log_path, "w"), stderr=subprocess.DEVNULL, timeout=300)
     lines = open(log_path, errors="replace").read().splitlines()
 
