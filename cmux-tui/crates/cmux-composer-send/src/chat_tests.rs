@@ -1597,6 +1597,7 @@ fn mailbox_unapplied_comes_back_for_the_link_as_a_resend_and_never_reposts() {
             id: "x".into(),
             text: "y".into(),
             outcome: PromptOutcome::MaybeSent,
+            attachments: vec![],
             cancel_uploads: vec![],
         })
     );
