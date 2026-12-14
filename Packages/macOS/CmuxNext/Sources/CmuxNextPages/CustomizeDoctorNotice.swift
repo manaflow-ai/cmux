@@ -41,7 +41,7 @@ public final class CustomizeDoctorNotice {
     private var again = false
 
     /// `present` shows one announcement (tests record it; the app's is ``toast(review:)``).
-    init(cli: @escaping @MainActor () async -> URL?, settingsFile: @escaping @MainActor () -> URL?,
+    public init(cli: @escaping @MainActor () async -> URL?, settingsFile: @escaping @MainActor () -> URL?,
          runCLI: @escaping SettingsCustomizeLibrary.Runner, untilWindow: @escaping @MainActor () async -> Void,
          present: @escaping @MainActor (String) -> Void) {
         self.cli = cli
