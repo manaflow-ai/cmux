@@ -6158,7 +6158,14 @@ jobs:
         env: *r2-next-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/dsyms-keep-on-r2.sh
 
-      - *wipe-owned-credentials
+      # This job unpacks scripts/ci under .publish-tooling (its run's scripts,
+      # the host mirror or the tooling checkout), never at the workspace root,
+      # so the shared wipe step's root path is missing here (exit 127).
+      - name: Wipe this job's credentials and files from the owned Mac
+        id: wipe-credentials
+        if: always()
+        shell: bash
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
 
   # Why: docs/ci/nightly-workflow-notes.md#note-28
   sentry-dsyms-nightly:
@@ -7775,7 +7782,7 @@ jobs:
   # Why: nightly-next-prebuild.md
   nightly-next-prebuild:
     environment: &routing-agent-environment ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
+    needs: &build-needs [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER == 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     # Why: 2026-12-03-nightly-next-prebuild-runs-on.md
     runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
@@ -7784,7 +7791,7 @@ jobs:
       contents: read
       actions: read
     outputs: &prebuild-outputs
-      app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
+      app_sha256: &app-sha ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
       manifest: ${{ steps.prebuild-pack.outputs.manifest }}
@@ -7838,7 +7845,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # Why: 2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
           # Why: 2026-12-13-nightly-next-prebuild-l7859.md
           NIGHTLY_NEXT_PREBUILD: *off-signer-prebuild
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7900,27 +7907,33 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         env:
           # Why: 2026-12-11-build-clean-env.md
-          CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
+          CMUX_BUILD_CLEAN_ENV: &build-clean ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       # Why: 2026-12-11-signer-digest.md (checked here, off the signer)
       - name: Expect this job's digest
         if: ${{ !env.LEFT_SLOT }}
         env:
-          DIGEST: ${{ steps.prebuild-pack.outputs.sha256 }}
+          DIGEST: *app-sha
         run: '[[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=nightly build::the digest is not a sha256"; exit 1; }'
       # Why: 2026-12-12-nightly-next-prebuild.md
       - name: Seed the direct LAN handoff
-        if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
+        if: &packed ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
         continue-on-error: true
         env:
           ARTIFACT_ID: '1'
-          ARTIFACT_PROVIDER_DIGEST: ${{ steps.prebuild-pack.outputs.sha256 }}
-          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
+          ARTIFACT_PROVIDER_DIGEST: *app-sha
+          EXPECTED_SHA256: *app-sha
           CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
           CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
           CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
           CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
+      - name: Release the prebuild tree before upload
+        id: release-prebuild-tree
+        if: *packed
+        continue-on-error: true
+        timeout-minutes: 1
+        run: if [ -n "${RUNNER_TRACKING_ID:-}" ]; then python3 -I "$PUBLISH_TOOLING/ci/nightly_build_state.py" release; fi
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
@@ -7946,7 +7959,7 @@ jobs:
         env:
           BUILD_SHA: *build-sha
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
-          CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
+          CMUX_BUILD_CLEAN_ENV: *build-clean
           PREBUILT_MANIFEST: prebuilt-app-handoff/cmux-prebuilt-app.json
           PRODUCT_ARTIFACT: cmux-nightly-prebuilt-app-${{ github.run_id }}
           PRODUCER_JOB: ${{ github.job }}
@@ -7972,7 +7985,7 @@ jobs:
   # Why: 2026-12-11-the-build-half-of-the-signer.md
   nightly-next-build:
     environment: *routing-agent-environment
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
+    needs: *build-needs
     if: "!cancelled() && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     continue-on-error: true
     runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
