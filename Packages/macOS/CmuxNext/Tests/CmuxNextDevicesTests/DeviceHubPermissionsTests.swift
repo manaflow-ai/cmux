@@ -49,7 +49,31 @@ import Testing
         await hub.handle(.state(.reconnecting("network lost")))
         scopes.set([host.id: [me.id: "view"]])
         await hub.handle(.state(.connected))
+        await hub.caughtUp()
         #expect(hub.scope(host: host.id, viewer: me.id) == .view)
+    }
+
+    /// A connect's catch-up reads one permission list per shared device: on an account with many of
+    /// them it ran for minutes, and run in the socket's event stream it held every push meanwhile, so a host
+    /// registered then stayed off this viewer's list. The connect now returns before its catch-up reads
+    /// anything, and the next push is read at once.
+    @Test func aConnectReturnsBeforeItsCatchUpSoThePushAfterItIsRead() async {
+        let devices = Locked(devicesWithSharedHost())
+        let scopes = Locked<[String: [String: String]]>([host.id: [me.id: "full"]])
+        let hubStub = stub(scopes: scopes, devices: devices)
+        let hub = DeviceHub(client: makeClient(hubStub, identity: me), secrets: MemoryRelaySecretStore(),
+                            deviceName: "Studio", now: fixedNow)
+        await hub.refreshDevices()
+        await hub.handle(.state(.connected))
+        #expect(!hubStub.requests.contains { $0.url.path == "/v1/permissions" })
+        let rows = [(me, "Studio"), (host, "Host"), (viewer, "New Host")].map { identity, name in
+            #"{"id":"\#(identity.id)","name":"\#(name)","agreementKey":"\#(identity.agreementKey)","online":true,"macScreenShared":true}"#
+        }
+        devices.set(#"{"devices":[\#(rows.joined(separator: ","))]}"#)
+        await hub.handle(.push(.devicesChanged))
+        #expect(hub.devices.contains { $0.id == viewer.id })
+        await hub.caughtUp()
+        #expect(hubStub.requests.contains { $0.url.path == "/v1/permissions" })
     }
 
     /// Settings › Devices › Refresh reads every host's permissions again too.

@@ -97,6 +97,11 @@ public final class DeviceHub {
     @ObservationIgnored private var socketTask: Task<Void, Never>?
     /// Reads the device list on its own after registering, so Your Devices never waits on the socket alone.
     @ObservationIgnored private var listTask: Task<Void, Never>?
+    /// A connect's catch-up (``refreshAll()``), run beside the socket, never in its event stream: awaited there,
+    /// it held every push and the socket's pings until it ended (one permission read per shared device, a long time
+    /// on a large account), so a device registered meanwhile stayed unlisted and the hub closed the
+    /// silent socket. A newer connect or a stop cancels it.
+    @ObservationIgnored private var catchUpTask: Task<Void, Never>?
     /// How long one device-list read may take before Your Devices says why it has no list (`.failed`) and reads again.
     @ObservationIgnored public var listDeadline: Duration = .seconds(20)
     /// The pause before a failed device-list read is tried again.
@@ -351,6 +356,8 @@ public final class DeviceHub {
     private func stopSocket() -> Task<Void, Never>? {
         listTask?.cancel()
         listTask = nil
+        catchUpTask?.cancel()
+        catchUpTask = nil
         let task = socketTask
         task?.cancel()
         socketTask = nil
@@ -365,9 +372,11 @@ public final class DeviceHub {
             connection = state
             logger.info("device hub socket: \(String(describing: state), privacy: .public)")
             if state == .connected {
-                // Back on the hub: whatever changed while away (a relaunched host's history) is read again.
+                // Back on the hub: whatever changed while away (a relaunched host's history) is read again,
+                // beside the socket so its pushes and pings go on meanwhile (``catchUpTask``).
                 pushCount += 1
-                await refreshAll()
+                catchUpTask?.cancel()
+                catchUpTask = Task { [weak self] in await self?.refreshAll() } // task-owner: stopSocket and the next connect cancel it
             }
             if state == .removed { status = .failed("this device was removed") }
         case let .push(push):
@@ -410,9 +419,18 @@ public final class DeviceHub {
     public func refreshAll() async {
         await refreshMe()
         await refreshDevices()
-        for host in permissionHosts { await refreshPermissions(host: host) }
+        for host in permissionHosts {
+            guard !Task.isCancelled else { return }
+            await refreshPermissions(host: host)
+        }
+        guard !Task.isCancelled else { return }
         await refreshRelays()
         await refreshSettings()
+    }
+
+    /// Waits for the catch-up the last connect started (tests, and a caller that needs the reread done).
+    func caughtUp() async {
+        await catchUpTask?.value
     }
 
     /// The account's settings again (a push said they changed, a reconnect).
