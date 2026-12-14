@@ -47,12 +47,12 @@ public struct NewTerminalFolderPolicy {
 
     /// The folder a New Tab page opened beside a live New Tab page starts with (Cmd-D, Cmd-Shift-D, Cmd-T beside
     /// it; cmux#82720): the source page's exact folder (`exact`, its ``AgentPaneModel/terminalFolder``), else the
-    /// folder its own context names (`pageCwd`), home included, so both pages name the same project and a
-    /// folderless page gives a folderless one that starts on the same default. Never the window's trail: a
-    /// workspace holding only New Tab pages holds no work, so the trail reached another workspace's folder.
-    /// An agent-home pick (`pickedAgentHome`) gives no folder.
-    public nonisolated static func besidePage(exact: String?, pickedAgentHome: Bool, pageCwd: String?) -> String? {
-        exact ?? (pickedAgentHome ? nil : pageCwd)
+    /// project folder its own context names (`pageCwd`). A page with no project folder (home, above it, agent-home)
+    /// gives none, so the new page starts on the same default the source page shows and its terminals keep
+    /// Ghostty's `working-directory` and the daemon's default. Never the trail: it names whatever terminal or chat
+    /// was focused last (another workspace's, once a workspace holding only New Tab pages holds no work).
+    public nonisolated static func besidePage(exact: String?, pickedAgentHome: Bool, pageCwd: String?, agentHomes: AgentHome? = nil) -> String? {
+        exact ?? (pickedAgentHome ? nil : localPageFolder(pageCwd, agentHomes: agentHomes))
     }
 
     /// The start folder for a terminal opened via a new workspace's first New Tab page handler:
