@@ -37,9 +37,13 @@ public struct SessionStateMirror: Sendable, Hashable {
         public var markedUnread: Bool
         /// An agent needs the person to act in this tab (`extra.attention`, tab-attention-v1), or nil.
         public var attention: TabAttention?
+        /// Who made the tab (`extra.created_by`, created-by-detail-v1): an agent or script tab
+        /// (`cmux tab create browser`, MCP) is the agent's when its page mounts (cmux#76601).
+        public var createdBy: WorkspaceCreator?
 
         public init(zoom: Double? = nil, back: [String] = [], forward: [String] = [], icon: String? = nil,
-                    emulation: JSONValue? = nil, markedUnread: Bool = false, attention: TabAttention? = nil) {
+                    emulation: JSONValue? = nil, markedUnread: Bool = false, attention: TabAttention? = nil,
+                    createdBy: WorkspaceCreator? = nil) {
             self.zoom = zoom
             self.back = back
             self.forward = forward
@@ -47,10 +51,12 @@ public struct SessionStateMirror: Sendable, Hashable {
             self.emulation = emulation
             self.markedUnread = markedUnread
             self.attention = attention
+            self.createdBy = createdBy
         }
 
         var isEmpty: Bool {
             zoom == nil && back.isEmpty && forward.isEmpty && icon == nil && emulation == nil && !markedUnread && attention == nil
+                && createdBy == nil
         }
     }
 

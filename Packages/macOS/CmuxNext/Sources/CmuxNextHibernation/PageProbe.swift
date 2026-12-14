@@ -1,5 +1,6 @@
 package import CmuxNextBrowserCore
 package import CmuxNextCompat
+import Foundation
 
 /// What the page says right before it freezes or hibernates.
 ///
@@ -8,6 +9,12 @@ package import CmuxNextCompat
 /// that asks, a WebRTC connection or an open device is never discarded, at any memory pressure. Chrome lets an urgent discard take a page with form
 /// interaction; cmux does not.
 package struct PageProbe: Hashable, Sendable {
+    /// The page reply can grow with its input; decode it on the generic executor, never the UI actor.
+    @concurrent nonisolated package static func decodeFieldReply(_ json: String) async -> [String: Bool]? {
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Bool]
+    }
+
     /// What the tab's own media state says plays: its speaker (sound outside the document too, issue
     /// 38062), media its mute silences (cx-d0d.24), or a video in Picture in Picture, which plays on in its
     /// floating window, paused or muted alike.
