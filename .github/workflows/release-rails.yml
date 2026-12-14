@@ -93,6 +93,7 @@ jobs:
           fetch-depth: ${{ vars.RELEASE_RAILS_FULL_CLONE == '1' && 0 || 1 }}
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -145,6 +146,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

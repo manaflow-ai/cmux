@@ -84,15 +84,16 @@ CANDIDATE_WORDS_ANY_CASE = ("big-red", "big_red", "bigred", "big red")
 def candidate_files() -> tuple[str, ...]:
     found: set[str] = set()
     # --cached too: a sparse checkout's left-out files are tracked, and CI's full checkout scans them (read_text).
-    for flags, words in ((["-F"], CANDIDATE_WORDS), (["-F", "-i"], CANDIDATE_WORDS_ANY_CASE),
-                         (["--cached", "-F"], CANDIDATE_WORDS), (["--cached", "-F", "-i"], CANDIDATE_WORDS_ANY_CASE)):
-        argv = ["git", "-C", str(ROOT), "grep", "-I", "-l", "-z", *flags]
-        for word in words:
-            argv += ["-e", word]
-        p = subprocess.run(argv, capture_output=True)
-        if p.returncode not in (0, 1):
-            raise RuntimeError(p.stderr.decode(errors="replace"))
-        found.update(rel for rel in p.stdout.decode().split("\0") if rel)
+    # RFD 0284 lays scripts/ci outside the index. Include that directory in the same ratchet.
+    for mode, paths in (([], []), (["--cached"], []), (["--no-index"], ["scripts/ci"])):
+        for flags, words in ((["-F"], CANDIDATE_WORDS), (["-F", "-i"], CANDIDATE_WORDS_ANY_CASE)):
+            argv = ["git", "-C", str(ROOT), "grep", "-I", "-l", "-z", *mode, *flags]
+            for word in words:
+                argv += ["-e", word]
+            p = subprocess.run([*argv, "--", *paths], capture_output=True)
+            if p.returncode not in (0, 1):
+                raise RuntimeError(p.stderr.decode(errors="replace"))
+            found.update(rel for rel in p.stdout.decode().split("\0") if rel)
     return tuple(sorted(found))
 
 

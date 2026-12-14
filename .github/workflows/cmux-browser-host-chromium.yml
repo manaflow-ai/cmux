@@ -54,15 +54,16 @@ jobs:
         with:
           node-version-file: .node-version-22
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Cache Playwright's apt packages
         uses: ./.github/actions/playwright-apt-cache
         with:
           engines: chromium
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # System Google Chrome, not Playwright's bundled Chromium (older than the CVE-2026-118306 fix).
       - name: Install system Google Chrome
         working-directory: tests/browser-parity

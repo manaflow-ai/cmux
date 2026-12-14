@@ -10,45 +10,14 @@ decide/pick-nightly-build-runner/shadow-release-publisher from overlaying day-ol
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
-
-
-def extract_local_overlay_script() -> str:
-    lines = NIGHTLY.read_text().splitlines()
-    start = None
-    for idx, line in enumerate(lines):
-        if "&ci-infra-scripts-local" in line:
-            start = idx
-            break
-    if start is None:
-        raise AssertionError("&ci-infra-scripts-local anchor not found in nightly.yml")
-    run_idx = None
-    for idx in range(start, min(len(lines), start + 20)):
-        if lines[idx].strip() == "run: |":
-            run_idx = idx
-            break
-    if run_idx is None:
-        raise AssertionError("run: | block not found under &ci-infra-scripts-local")
-    body: list[str] = []
-    indent = None
-    for line in lines[run_idx + 1 :]:
-        if not line.strip():
-            body.append("")
-            continue
-        lead = len(line) - len(line.lstrip(" "))
-        if indent is None:
-            indent = lead
-        if lead < indent:
-            break
-        body.append(line[indent:])
-    return "\n".join(body) + "\n"
+BOOTSTRAP = ROOT / "scripts/ci-infra-local-overlay"
 
 
 def make_bare_mirror(mirror_dir: Path, sha: str, marker: str) -> None:
@@ -68,7 +37,6 @@ def make_bare_mirror(mirror_dir: Path, sha: str, marker: str) -> None:
 
 class NightlyLocalOverlayPrecedenceTest(unittest.TestCase):
     def test_local_git_mirror_beats_stale_tool_cache(self) -> None:
-        script = extract_local_overlay_script()
         stale_sha = "1" * 40
         fresh_sha = "a" * 40
         with tempfile.TemporaryDirectory() as tmp:
@@ -101,13 +69,14 @@ class NightlyLocalOverlayPrecedenceTest(unittest.TestCase):
                 CI_INFRA_PIN="",
             )
             (root / "tmp").mkdir()
-            proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
+            script = ws / "scripts/ci-infra-local-overlay"
+            shutil.copyfile(BOOTSTRAP, script)
+            proc = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=True)
             self.assertIn("local git mirror", proc.stdout)
             self.assertIn("fresh-mirror", (ws / "scripts" / "ci" / "probe.sh").read_text())
             self.assertIn(f"CI_INFRA_SHA={fresh_sha}", gh_env.read_text())
 
     def test_falls_back_to_tool_cache_when_mirror_absent(self) -> None:
-        script = extract_local_overlay_script()
         cache_sha = "2" * 40
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -135,7 +104,9 @@ class NightlyLocalOverlayPrecedenceTest(unittest.TestCase):
                 CI_INFRA_PIN="",
             )
             (root / "tmp").mkdir()
-            proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
+            script = ws / "scripts/ci-infra-local-overlay"
+            shutil.copyfile(BOOTSTRAP, script)
+            proc = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=True)
             self.assertIn("local tool-cache", proc.stdout)
             self.assertIn("from-tool-cache", (ws / "scripts" / "ci" / "probe.sh").read_text())
             self.assertIn(f"CI_INFRA_SHA={cache_sha}", gh_env.read_text())

@@ -61,6 +61,9 @@ CANONICAL = (
     "https://github.com/manaflow-ai/cmux",
 )
 BRANCH = "feat-cmux-next"
+OVERLAY_MARKER = "scripts/ci-infra-overlay"
+OVERLAY_BRANCH = "ci-infra/stable"
+OVERLAY_REF = "refs/cmux/ci-infra/stable"
 CHECKS = "cmux-next-checks"
 INPUTS = "scripts/git-hooks/checks-copy-inputs"  # what the copy is made from: the installer's list and this one's
 STAMP = ".source"  # "<commit> <digest of the copied pairs>" of the copy, or "worktree" for an unreviewed install
@@ -245,6 +248,41 @@ def tree_entries(repo: Path, commit: str, inputs: list[tuple[str, str | None]]) 
     return out
 
 
+def overlay_entries(repo: Path, sources: list[str], *, update: bool = False) -> dict[str, tuple[str, str]]:
+    """Read regular files from the canonical overlay. Keep fetched objects outside the checkout."""
+    if not sources:
+        return {}
+    ref = git(repo, "rev-parse", "--verify", "-q", f"{OVERLAY_REF}^{{commit}}", check=False).decode().strip()
+    if not ref and not update:
+        for remote in git(repo, "remote").decode().split():
+            if git(repo, "remote", "get-url", remote, check=False).decode().strip() not in CANONICAL:
+                continue
+            ref = git(repo, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{OVERLAY_BRANCH}^{{commit}}",
+                      check=False).decode().strip()
+            if ref:
+                break
+    if not ref or update:
+        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", CANONICAL[2],
+            f"+refs/heads/{OVERLAY_BRANCH}:{OVERLAY_REF}")
+        ref = git(repo, "rev-parse", "--verify", f"{OVERLAY_REF}^{{commit}}").decode().strip()
+    entries = tree_entries(repo, ref, [(source, None) for source in sources])
+    missing = sorted(set(sources) - entries.keys())
+    if missing:
+        raise RuntimeError(f"{OVERLAY_BRANCH} {ref[:12]} is missing: {', '.join(missing)}")
+    return entries
+
+
+def checks_overlay_sources(inputs: list[tuple[str, str | None]]) -> list[str]:
+    return [source for source, _ in inputs if source.startswith("scripts/ci/")]
+
+
+def checks_entries(repo: Path, commit: str, inputs: list[tuple[str, str | None]]) -> dict[str, tuple[str, str]]:
+    entries = tree_entries(repo, commit, inputs)
+    if ok(repo, "cat-file", "-e", f"{commit}:{OVERLAY_MARKER}"):
+        entries.update(overlay_entries(repo, checks_overlay_sources(inputs)))
+    return entries
+
+
 def stamp_of(commit: str, pairs: list[tuple[str, str]], entries: dict[str, tuple[str, str]]) -> str:
     """The .source stamp of a copy of PAIRS made from COMMIT: the commit and a digest of each pair with the blob it
     copies, so a change to any copied file, a new file, a removed one or a new destination changes it."""
@@ -307,20 +345,27 @@ def install_copy(repo: Path, stage: Path) -> list[tuple[str, str]]:
     listed = subprocess.run(["git", "ls-files", "-z", "--", *(source for source, _ in inputs)], cwd=repo,
                             capture_output=True, env=env, timeout=60, check=True, stdin=subprocess.DEVNULL)
     tracked = listed.stdout.decode().split("\0")
+    overlay = (overlay_entries(repo, checks_overlay_sources(inputs))
+               if ok(repo, "ls-files", "--error-unmatch", OVERLAY_MARKER) else {})
     present = [path for path in tracked if path] + [source for source, _ in inputs
                                                   if not source.endswith("/") and (repo / source).is_file()]
-    pairs = copy_pairs(inputs, present)
+    pairs = copy_pairs(inputs, [*present, *overlay])
     paths = confine_pairs(repo, stage, inputs, pairs)
+    overlay_contents = dict(zip(overlay, blobs(repo, [oid for _, oid in overlay.values()]))) if overlay else {}
     stage_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        for (_, destination), (source_path, destination_path) in zip(pairs, paths):
+        for (source, destination), (source_path, destination_path) in zip(pairs, paths):
             parts = destination.split("/")[:-1]
             for depth in range(1, len(parts) + 1):
                 try:
                     os.mkdir("/".join(parts[:depth]), dir_fd=stage_fd)
                 except FileExistsError:
                     pass
-            clone_file(source_path, destination_path)  # shares the checkout's blocks: no 23 MB per install
+            if source in overlay_contents:
+                destination_path.write_bytes(overlay_contents[source])
+                destination_path.chmod(0o755 if overlay[source][0] == "100755" else 0o644)
+            else:
+                clone_file(source_path, destination_path)  # shares the checkout's blocks: no 23 MB per install
     finally:
         os.close(stage_fd)
     (stage / PAIRS).write_text(pairs_text(pairs))
@@ -328,9 +373,10 @@ def install_copy(repo: Path, stage: Path) -> list[tuple[str, str]]:
     if ok(repo, "rev-parse", "-q", "--verify", "HEAD^{commit}"):
         head = git(repo, "rev-parse", "HEAD").decode().strip()
         entries = tree_entries(repo, head, inputs)
+        entries.update(overlay)
         sources = [source for source, _ in pairs]
         clean = (inputs_at(repo, head) == inputs and all(source in entries for source in sources)
-                 and ok(repo, "diff", "--quiet", "HEAD", "--", INPUTS, *(s for s, _ in inputs)))
+                 and ok(repo, "diff", "--quiet", "HEAD", "--", INPUTS, OVERLAY_MARKER, *(s for s, _ in inputs)))
         if clean and reviewed(repo, head):
             stamp = stamp_of(head, pairs, entries)
     (stage / STAMP).write_text(f"{stamp}\n")
@@ -343,7 +389,7 @@ def stamp_for(repo: Path, commit: str) -> str:
     inputs = inputs_at(repo, sha)
     if inputs is None:
         return "worktree"
-    entries = tree_entries(repo, sha, inputs)
+    entries = checks_entries(repo, sha, inputs)
     return stamp_of(sha, copy_pairs(inputs, entries), entries)
 
 
@@ -374,6 +420,8 @@ def stale(repo: Path, hook_dir: Path, commit: str, tree: str) -> bool:
         return True  # an unreviewed install (dirty, or a branch's own commit): the fetched feat-cmux-next is the rule
     if stamp[1] == tree:
         return False
+    if stamp[0] == commit:
+        return True  # the overlay can change independently of feat-cmux-next
     if not ok(repo, "cat-file", "-e", f"{stamp[0]}^{{commit}}"):
         return True  # made from a commit this clone does not have
     return not ok(repo, "merge-base", "--is-ancestor", commit, stamp[0])  # never back to an older rule
@@ -389,6 +437,16 @@ def write_atomic(path: Path, data: bytes, mode: int) -> None:
     tmp.write_bytes(data)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def install_overlay_files(repo: Path, target: Path, names: list[str], *, update: bool) -> None:
+    if any(not name or Path(name).name != name or name in (".", "..") for name in names):
+        raise ValueError("overlay helper names must be plain filenames")
+    sources = [f"scripts/ci/{name}" for name in names]
+    entries = overlay_entries(repo, sources, update=update)
+    contents = blobs(repo, [entries[source][1] for source in sources])
+    for name, data in zip(names, contents):
+        write_atomic(target / name, data, 0o644)
 
 
 def remove_unused(hook_dir: Path) -> None:
@@ -419,7 +477,7 @@ def refresh(repo: Path, hook_dir: Path, commit: str) -> str | None:
     inputs = inputs_at(repo, commit)
     if inputs is None:
         return None  # a feat-cmux-next from before the list: keep the copy this clone has
-    entries = tree_entries(repo, commit, inputs)
+    entries = checks_entries(repo, commit, inputs)
     pairs = copy_pairs(inputs, entries)
     stamp = stamp_of(commit, pairs, entries)
     tree = stamp.split()[1]
@@ -434,11 +492,19 @@ def refresh(repo: Path, hook_dir: Path, commit: str) -> str | None:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return "pre-push: an install of the hooks is running; this push runs the checks copy it has."
-        if not stale(repo, hook_dir, commit, tree):  # another push refreshed it while this one waited
+        if ok(repo, "cat-file", "-e", f"{commit}:{OVERLAY_MARKER}"):
+            # A reinstall can move the overlay ref without moving the base commit. Read it again while the
+            # install lock is held so this refresh cannot replace a newer installed copy with its old snapshot.
+            entries = checks_entries(repo, commit, inputs)
+            pairs = copy_pairs(inputs, entries)
+            stamp = stamp_of(commit, pairs, entries)
+            tree = stamp.split()[1]
+            paths = confine_pairs(repo, stage, inputs, pairs)
+        if not stale(repo, hook_dir, commit, tree):
             return None
         # Exactly the pairs the stamp is made from (INPUTS says why each file is there).
         modes = [entries[source][0] for source, _ in pairs]
-        contents = blobs(repo, [f"{commit}:{source}" for source, _ in pairs]) if pairs else []
+        contents = blobs(repo, [entries[source][1] for source, _ in pairs]) if pairs else []
         shutil.rmtree(stage, ignore_errors=True)
         stage.mkdir()
         (stage / ".in-use").write_bytes(b"")
@@ -471,6 +537,9 @@ def main() -> int:
     parser.add_argument("--stamp", metavar="COMMIT", help="print the .source stamp of a copy made from COMMIT and exit")
     parser.add_argument("--install-copy", metavar="STAGE", type=Path,
                         help="install-git-hooks.sh: copy the working tree's pairs into STAGE, stamp it, print the pairs")
+    parser.add_argument("--install-overlay-files", nargs="+", metavar="PATH",
+                        help="install-git-hooks.sh: install named overlay helpers into an existing directory")
+    parser.add_argument("--update-overlay", action="store_true", help="fetch the current overlay before copying helpers")
     parser.add_argument("--sources", action="store_true",
                         help="post-merge: print the source of every entry of the working tree's list, each confined")
     args = parser.parse_args()
@@ -481,12 +550,18 @@ def main() -> int:
         if args.install_copy:
             sys.stdout.write(pairs_text(install_copy(args.repo, args.install_copy)))
             return 0
+        if args.install_overlay_files:
+            target, *names = args.install_overlay_files
+            if not names:
+                parser.error("--install-overlay-files requires a directory followed by filenames")
+            install_overlay_files(args.repo, Path(target), names, update=args.update_overlay)
+            return 0
         if args.sources:
             inputs = read_inputs((args.repo / INPUTS).read_bytes()) or []
             confine_sources(args.repo, inputs)
             sys.stdout.write("".join(f"{source}\n" for source, _ in inputs))
             return 0
-    except UnsafeCopyInput as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     if args.hook_dir is None:

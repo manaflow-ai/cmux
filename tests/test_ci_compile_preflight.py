@@ -238,7 +238,9 @@ class FetchDeadline(unittest.TestCase):
             raise subprocess.TimeoutExpired(cmd, timeout)
 
         stderr = io.StringIO()
-        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr):
+        with mock.patch.object(cp, "run_bounded", fake_run, create=True), mock.patch.object(
+            cp.subprocess, "run", fake_run
+        ), contextlib.redirect_stderr(stderr):
             with self.assertRaises(SystemExit) as raised:
                 cp.git_run(Path("."), "fetch", "origin", "main")
         self.assertEqual(attempts, [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
@@ -459,9 +461,10 @@ class NeverWebCheck(unittest.TestCase):
     def test_an_ignored_web_input_is_named(self) -> None:
         ignored = cp.router_ignores(ROOT)
         self.assertTrue(ignored("cmuxd/src/main.rs"))
-        problems = cp.never_web_problems(ROOT, ["scripts/ci/compile_preflight.py", "webviews"],
+        # scripts/ci/language_boundaries.py: the one file cmux tracks under scripts/ci (RFD 0284 step 3).
+        problems = cp.never_web_problems(ROOT, ["scripts/ci/language_boundaries.py", "webviews"],
                                          lambda path: path.endswith((".py", ".rs")))
-        self.assertIn("scripts/ci/compile_preflight.py", problems)
+        self.assertIn("scripts/ci/language_boundaries.py", problems)
         self.assertIn("webviews/probe.rs", problems)
 
 
@@ -528,7 +531,8 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertLess(merge_at, lay_at)
         self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
         self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
-        self.assertIn("steps.touched-early.outputs.web != 'false'", lay["if"])
+        # No later scripts/ci consumer runs when the early check proves there are no web inputs.
+        self.assertEqual(lay["if"], "steps.touched-early.outputs.web != 'false'")
 
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml
@@ -570,7 +574,7 @@ class SharedWebArtifact(unittest.TestCase):
         compare = next(step for step in steps if step.get("id") == "live-web-key")
         need = next(step for step in steps if step.get("id") == "live-web")
         build = next(step for step in steps if step.get("name") == "Validate the different live-base web sources")
-        self.assertEqual(build["if"], "steps.live-web.outputs.build == 'true'")
+        self.assertEqual(build["if"], "steps.touched-early.outputs.web != 'false' && steps.live-web.outputs.build == 'true'")
         self.assertEqual(need["if"], "steps.live-web-key.outputs.differs == 'true'")
         # Execute the workflow's comparison, the reuse decision and the build command against a stand-in
         # bundler. A stale merge with distinct source inputs must build unless those exact sources already

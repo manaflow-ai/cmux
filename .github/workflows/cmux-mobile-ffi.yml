@@ -108,6 +108,11 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -122,6 +127,7 @@ jobs:
           key: cmux-mobile-ffi-rust-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -179,11 +185,21 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Select Xcode
         run: |
           set -euo pipefail
           ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
         with:
@@ -391,6 +407,7 @@ jobs:
         run: swift test
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -498,6 +515,11 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
         with:
@@ -535,6 +557,7 @@ jobs:
           add-to-path: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

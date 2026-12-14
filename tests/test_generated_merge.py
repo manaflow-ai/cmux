@@ -87,7 +87,7 @@ class TreeAuditTests(unittest.TestCase):
         self.assertEqual(commands, [])
         self.assertTrue(any("refuses uncovered breaks" in note for note in notes))
 
-    def test_every_here_command_names_a_tracked_script(self):
+    def test_every_here_command_names_an_available_script(self):
         tracked = set(generated_merge.tracked(ROOT))
         for family, entry in generated_merge.REGENERATE.items():
             ran = []
@@ -97,7 +97,10 @@ class TreeAuditTests(unittest.TestCase):
                 directory = command[4] if command[:2] == ("sh", "-c") else ""
                 for script in scripts:
                     path = f"{directory}/{script}" if directory else script
-                    self.assertIn(path, tracked, f"{family}: {path}")
+                    if path.startswith("scripts/ci/"):
+                        self.assertTrue((ROOT / path).is_file(), f"{family}: missing overlay script {path}")
+                    else:
+                        self.assertIn(path, tracked, f"{family}: {path}")
             if entry.where == "here":
                 self.assertTrue(ran, f"{family}: no command runs a generator")
 
@@ -185,6 +188,40 @@ class AuditFixtureTests(unittest.TestCase):
         self.base_tree("src/widgets.generated.ts merge=cmux-generated-v1\n"
                        "docs/settings.json merge=cmux-export-v1\n")
         self.assertEqual(self.audit(self.routed()), [])
+
+    def test_paths_lays_the_ci_overlay_in_a_fresh_local_checkout(self):
+        self.write("src/widgets.generated.ts")
+        (self.repo / "scripts/ci").rename(self.repo / "overlay-fixture")
+        (self.repo / "scripts/ci-infra-overlay").write_text(
+            "mkdir -p scripts/ci\ncp overlay-fixture/* scripts/ci/\necho 'laid the overlay'\n")
+        self.env.pop("GITHUB_ACTIONS", None)
+
+        result = self.subprocess(sys.executable, "scripts/cmux-next/generated_merge.py", "paths")
+
+        self.assertEqual(result.stdout, "src/widgets.generated.ts\twidgets\t?\t?\n")
+        self.assertIn("laid the overlay", result.stderr)
+
+    def test_overlay_uses_a_separate_git_directory_inside_a_hook(self):
+        source = self.tmp / "ci-infra"
+        self.subprocess("git", "init", "-q", "-b", "ci-infra/stable", str(source))
+        source_script = source / "scripts/ci/example.py"
+        source_script.parent.mkdir(parents=True)
+        source_script.write_text("# from CI infra\n")
+        self.subprocess("git", "-C", str(source), "add", "scripts/ci/example.py")
+        self.subprocess("git", "-C", str(source), "commit", "-qm", "Publish CI script")
+        self.subprocess("git", "config", "--global", f"url.{source.as_uri()}.insteadOf",
+                        "https://github.com/manaflow-ai/cmux.git")
+        self.subprocess("git", "remote", "add", "origin", "https://example.invalid/checkout")
+        script = self.repo / "scripts/ci-infra-overlay"
+        shutil.copyfile(ROOT / "scripts/ci-infra-overlay", script)
+        self.env["GIT_DIR"] = str(self.repo / ".git")
+        self.env["GIT_WORK_TREE"] = str(self.repo)
+
+        self.subprocess("bash", str(script))
+
+        self.assertEqual((self.repo / "scripts/ci/example.py").read_text(), "# from CI infra\n")
+        self.assertEqual(self.subprocess("git", "remote", "get-url", "origin").stdout.strip(),
+                         "https://example.invalid/checkout")
 
     def test_a_generated_file_that_merges_by_line_fails(self):
         self.base_tree("docs/settings.json merge=cmux-export-v1\n")

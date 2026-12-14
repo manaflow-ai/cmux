@@ -236,6 +236,25 @@ def _covered(rel: str, cover) -> bool:
     return hit
 
 
+def _laid_scripts_ci(step: dict) -> str | None:
+    """The workspace directory where this step lays cmux-infra's ci-stable scripts (RFD 0284)."""
+    uses, w = str(step.get("uses") or ""), step.get("with") or {}
+    path = _working_directory({}, {"working-directory": str(w.get("path") or ".")})
+    if path is None:
+        return None
+    path = posixpath.normpath(path)
+    if uses.startswith("actions/download-artifact@") and str(w.get("pattern", "")).startswith("ci-infra-overlay-"):
+        return path if path == "scripts/ci" or path.endswith("/scripts/ci") else None
+    action = uses.split("@", 1)[0]
+    if not action.startswith(("./", "manaflow-ai/cmux/")):
+        return None
+    if action.endswith("/.github/actions/ci-infra-stable"):
+        return posixpath.normpath(posixpath.join(path, "scripts/ci"))
+    if action.endswith("/.github/actions/ci-infra-lay") and w.get("what", "scripts") == "scripts":
+        return path if path == "scripts/ci" or path.endswith("/scripts/ci") else None
+    return None
+
+
 _PREFETCH_LIST = re.compile(r"prefetch-sparse-checkout\.sh\s*<\s*(\S+)")
 
 
@@ -285,7 +304,8 @@ def not_checked_out(job: dict, root: Path | None = None):
             continue
         if not alts:
             continue
-        laid = _laid_paths(step, root)
+        # The base's lays (download-artifact path, prefetch list) and the PR's ci-infra-stable action (RFD 0284 step 3).
+        laid = _laid_paths(step, root) + [d for d in (_laid_scripts_ci(step),) if d]
         if laid:
             alts = [(_widen(cover, laid), who) for cover, who in alts]
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
@@ -332,11 +352,35 @@ def _checkout_dirs(job: dict | None) -> set[str]:
                 out.add(str(w["path"]).removeprefix("./").strip("/"))
     return out
 
+def _from_ci_overlay(job: dict, step: dict, i: int, path: str) -> bool:
+    rel = sim.repo_path(path)
+    if rel is None or not rel.startswith("scripts/ci/"):
+        return False
+    directory = "" if path.startswith(("$GITHUB_WORKSPACE/", "${GITHUB_WORKSPACE}/")) else _working_directory(job, step)
+    if directory is None:
+        return False
+    workspace_path = posixpath.normpath(posixpath.join(directory, rel))
+    for earlier in reversed((job.get("steps") or [])[:i]):
+        if not isinstance(earlier, dict):
+            continue
+        laid = _laid_scripts_ci(earlier)
+        if laid and workspace_path.startswith(laid + "/"):
+            return True
+        if _root_checkout(earlier):
+            break
+        if str(earlier.get("uses") or "").startswith("actions/checkout@"):
+            checkout = str((earlier.get("with") or {}).get("path") or "").removeprefix("./").rstrip("/")
+            if checkout and workspace_path.startswith(checkout + "/"):
+                break
+    return False
+
+
 def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str] = frozenset()):
     """Find literal script invocations that fail because the repository file is absent."""
     for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
         rel = _script_repo_path(job, step, path)
-        if rel and not guarded and (rel in missing or not (root / rel).exists()):
+        if rel and not guarded and (rel in missing or
+                (not (root / rel).exists() and not _from_ci_overlay(job, step, i, path))):
             yield f"step {step.get('name') or i!r} runs {path}, not in the tree: exit {code} at run time"
 
 

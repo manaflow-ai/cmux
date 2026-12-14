@@ -457,6 +457,11 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 

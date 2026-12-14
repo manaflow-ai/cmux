@@ -356,6 +356,10 @@ jobs:
           fetch-depth: 0
           filter: tree:0
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Pin the new release (base, else the re-pin pull request)
         env:
           GH_TOKEN: ${{ steps.pr-token.outputs.token }}

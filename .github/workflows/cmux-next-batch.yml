@@ -299,6 +299,10 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        with:
+          path: .next-batch-tools/scripts/ci
       - name: Regenerate the Swift exports
         id: regen
         continue-on-error: true

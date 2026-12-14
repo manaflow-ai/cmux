@@ -1572,9 +1572,16 @@ mkdir -p node_modules/.bin
         python3 = os.path.realpath(sys.executable)
         script = f"set -euo pipefail\nGIT_COMMON_DIR={shlex.quote(str(mirror))}\nPYTHON3_BIN={shlex.quote(python3)}\n{section}"
         env = {key: value for key, value in self.env.items() if key not in ("TRUSTED_HOOK_DIR",)}
-        ran = subprocess.run(["bash", "-c", script], cwd=SOURCE, env={**env, "GIT_DIR": str(mirror)},
+        resolver = self.repo / "scripts/ci/merge_main_resolver.py"
+        resolver_bytes = resolver.read_bytes()
+        stable = self.commit_all("published overlay files")
+        subprocess.run(["git", "--git-dir", str(mirror), "fetch", "--no-tags", str(self.repo),
+                        f"{stable}:refs/cmux/ci-infra/stable"], env=env, check=True, capture_output=True)
+        resolver.unlink()
+        ran = subprocess.run(["bash", "-c", script], cwd=self.repo, env={**env, "GIT_DIR": str(mirror)},
                              text=True, capture_output=True)
         self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual((mirror / "cmux-merge-drivers/ci/merge_main_resolver.py").read_bytes(), resolver_bytes)
         configured = subprocess.run(["git", "--git-dir", str(mirror), "config", "--get-regexp", r"^merge\..*\.driver$"],
                                     env=self.env, text=True, capture_output=True, check=True).stdout
         drivers = dict(line.split(" ", 1) for line in configured.splitlines())
@@ -2438,6 +2445,54 @@ mkdir -p node_modules/.bin
         """The (source, destination) pairs the install or refresh says it copied (the copy's .pairs)."""
         rows = (self.installed_checks() / ".pairs").read_text(encoding="utf-8").splitlines()
         return [tuple(row.split("\t")) for row in rows if row]
+
+    def test_migrated_install_and_refresh_get_checks_from_overlay_objects(self):
+        guard_path = "scripts/ci/generated_files_guard.py"
+        rule = self.repo / guard_path
+        stable_guard = rule.read_bytes()
+        overlay = self.commit_all("publish CI tooling")
+        self.git("update-ref", "refs/heads/ci-infra/stable", overlay)
+        rule.write_bytes(stable_guard + b"\n# New overlay version\n")
+        newer_overlay = self.commit_all("publish updated CI tooling")
+        # Keep the stable fetch local while preserving the canonical base remote identity.
+        self.git("config", f"url.{self.repo.as_uri()}.insteadOf", self.CANONICAL)
+        self.git("remote", "add", "origin", "git@github.com:manaflow-ai/cmux.git")
+        self.git("rm", "-r", "--", "scripts/ci")
+        (self.repo / "scripts/ci-infra-overlay").write_text("#!/bin/bash\nexit 1\n")
+        base = self.commit_all("migrate to the overlay")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", base)
+        rule.parent.mkdir(exist_ok=True)
+        rule.write_bytes(b"# Untracked and not trusted\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        copy = self.installed_checks()
+        self.assertEqual((copy / rule.name).read_bytes(), stable_guard)
+        self.assertTrue((copy / "generated-files.json").is_file())
+        self.assertTrue((copy / "generated-files-baseline.txt").is_file())
+        self.assertEqual((copy / ".source").read_text().split()[0], base)
+        self.assertIn((guard_path, rule.name), self.installed_pairs())
+        self.assertEqual(self.refresh().stderr, "")
+
+        self.git("update-ref", "refs/cmux/ci-infra/stable", newer_overlay)
+        result = self.refresh()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(base[:12], result.stderr)
+        newer_guard = stable_guard + b"\n# New overlay version\n"
+        self.assertEqual((copy / rule.name).read_bytes(), newer_guard)
+
+        # A refresh read the old overlay just before a reinstall advanced the ref and published the new copy.
+        # Advance the ref when the refresh acquires the lock to reproduce that interleaving.
+        rc = _load_refresh_checks()
+        self.git("update-ref", rc.OVERLAY_REF, overlay)
+        real_flock = rc.fcntl.flock
+
+        def acquire_after_reinstall(fd, operation):
+            self.git("update-ref", rc.OVERLAY_REF, newer_overlay)
+            return real_flock(fd, operation)
+
+        with mock.patch.object(rc.fcntl, "flock", side_effect=acquire_after_reinstall):
+            self.assertIsNone(rc.refresh(self.repo, copy.parent, base))
+        self.assertEqual((copy / rule.name).read_bytes(), newer_guard)
 
     def test_a_change_to_the_resolver_alone_marks_the_install_stale(self):
         # Codex on #40894: the install copies tests/workflow_jobs.py beside the checks, but the stamp covered only

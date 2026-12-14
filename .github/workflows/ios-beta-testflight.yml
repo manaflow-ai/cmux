@@ -107,8 +107,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: .ci-pool-mint
-          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # The pool keys only reach the published CI scripts.
+          ref: ci-infra/stable
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
@@ -121,12 +121,6 @@ jobs:
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
-        continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -242,6 +236,7 @@ jobs:
         with:
           path: scripts/ci
       - name: Pick an idle Xcode 27 fleet Mac, else the signer's Mac
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         id: pick
         continue-on-error: true
         timeout-minutes: 8
@@ -289,8 +284,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: .ci-pool-mint
-          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # The pool keys only reach the published CI scripts.
+          ref: ci-infra/stable
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
@@ -303,12 +298,6 @@ jobs:
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
-        continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -612,8 +601,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: .ci-pool-mint
-          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # The pool keys only reach the published CI scripts.
+          ref: ci-infra/stable
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
@@ -627,12 +616,6 @@ jobs:
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
-        continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -776,8 +759,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: .ci-pool-mint
-          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # The pool keys only reach the published CI scripts.
+          ref: ci-infra/stable
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
@@ -791,12 +774,6 @@ jobs:
             scripts/ci/job_deadline.py
             scripts/select-ci-xcode.sh
           sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
-        continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -1068,8 +1045,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: .ci-pool-mint
-          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # The pool keys only reach the published CI scripts.
+          ref: ci-infra/stable
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
@@ -1082,12 +1059,6 @@ jobs:
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
-        continue-on-error: true
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true

@@ -193,6 +193,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         if: "(steps.decide.outputs.upload == 'true' && github.event_name == 'schedule' && steps.decide.outputs.last_upload_sha != '') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -294,6 +295,11 @@ jobs:
           LAST_UPLOAD_SHA: ${{ needs.decide.outputs.last_upload_sha }}
         run: ./ios/scripts/fetch-testflight-notes-history.sh "$LAST_UPLOAD_SHA"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         env:
           CMUX_CI_MAX_MACOS_SDK_MAJOR: "26"
@@ -455,6 +461,12 @@ jobs:
         if: ${{ (vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0' }}
         run: echo "toolchain=$(xcodebuild -version | shasum -a 256 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0'"
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Restore iOS compilation cache
         id: ios-compilation-cache-restore
         if: ${{ (vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0' }}
@@ -467,6 +479,11 @@ jobs:
           restore-keys: |
             xcode-compilation-ios-appstore-${{ runner.os }}-${{ runner.arch }}-${{ steps.ios-compilation-cache-key.outputs.toolchain }}-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Restore iOS SwiftPM cache
         id: ios-spm-restore
         continue-on-error: true
@@ -780,6 +797,11 @@ jobs:
           name: cmux-ios-source-archive
           path: source-archive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Publish the iOS source archive
         env:
           GH_TOKEN: ${{ github.token }}

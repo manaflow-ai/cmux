@@ -166,6 +166,18 @@ def test_cone_mode_directory_and_full_checkout_pass():
     assert "script-not-checked-out" in rules(w)
 
 
+def test_a_ci_stable_lay_after_a_sparse_checkout_supplies_scripts_ci():
+    # RFD 0284 step 3: cmux tracks no scripts/ci; the job lays cmux-infra's ci-stable copy after its checkout
+    # (swift-linux-packages.yml mac-fallback, whose sparse list names only scripts/ci).
+    lay = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}}
+    sparse = {"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}}
+    assert "script-not-checked-out" not in rules(wf(sparse, lay, {"name": "R", "run": INLINE01}))
+    composite = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "./.github/actions/ci-infra-stable"}
+    assert "script-not-checked-out" not in rules(wf(sparse, composite, {"name": "R", "run": INLINE01}))
+    elsewhere = {**lay, "with": {**lay["with"], "path": "other"}}
+    assert "script-not-checked-out" in rules(wf(sparse, elsewhere, {"name": "R", "run": INLINE01}))
+    assert "script-not-checked-out" in rules(wf(sparse, {"name": "R", "run": INLINE01}, lay))
 def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
     w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
                 "sparse-checkout": "scripts/ci/package-test-lane.sh",
@@ -404,6 +416,28 @@ def test_script_under_a_working_directory_default_is_read_there():
     # a working directory decided at run time is no claim either way
     dyn = {"working-directory": "${{ env.ROOT }}/webviews", "run": "bash scripts/gone.sh"}
     assert not [f for f in lint.lint(wf(dyn), d, None) if f["rule"] == "script-missing"]
+
+
+def test_missing_script_can_be_supplied_by_a_prior_ci_overlay():
+    from tempfile import TemporaryDirectory
+
+    checkout = {"uses": "actions/checkout@v6"}
+    lay = {"uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}
+    run = {"run": "python3 scripts/ci/delta_since_green.py"}
+
+    nested_lay = {"uses": "manaflow-ai/cmux/.github/actions/ci-infra-lay@sha",
+                  "with": {"path": "other/scripts/ci"}}
+    nested_run = {**run, "working-directory": "other"}
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for steps, expected in (([checkout, lay, run], 0), ([checkout, run, lay], 1),
+                                ([checkout, lay, checkout, run], 1)):
+            findings = lint.lint(wf(*steps), root, None)
+            assert sum(f["rule"] == "script-missing" for f in findings) == expected, findings
+        job = {"steps": [checkout, nested_lay, nested_run]}
+        assert not list(lint.missing_scripts(job, nested_run, 2, root))
+        assert list(lint.missing_scripts(job, run, 2, root))
 
 
 def test_script_under_a_working_directory_resolves_from_it():

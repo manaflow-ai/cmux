@@ -144,8 +144,14 @@ class Replay(unittest.TestCase):
         self.assertFalse(failed)
 
     def test_the_base_router_loads_from_a_git_ref(self):
-        """The old router is the PR's base parent (HEAD^1 of the merge commit); here, HEAD."""
-        route = replay.load_router(ROOT, "HEAD")
+        """Load a tracked base router, or the laid overlay when RFD 0284 owns it."""
+        tracked = subprocess.run(
+            ["git", "cat-file", "-e", "HEAD:scripts/ci/cmux_next_route.py"],
+            cwd=ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode == 0
+        route = replay.load_router(ROOT, "HEAD" if tracked else None)
         result, reasons = route(["docs/cmux-next.md"])
         self.assertEqual(result["macos"], "false")
         self.assertIsInstance(reasons, list)

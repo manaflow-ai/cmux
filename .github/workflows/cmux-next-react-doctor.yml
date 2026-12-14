@@ -77,6 +77,11 @@ jobs:
             /scripts/ci/
             /.gitmodules
             .github/actions/ci-infra-lay
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: "Pool mirror: checkout the merge commit's router"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         env:
@@ -146,6 +151,7 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -196,13 +202,12 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Gate tests
-        run: python3 tests/test_react_doctor_gate.py
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Gate tests
+        run: python3 tests/test_react_doctor_gate.py
       # A pull request scans what it changes; a push or a dispatch scans every project (see the top).
       - name: Pick the base
         id: base

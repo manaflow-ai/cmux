@@ -82,9 +82,14 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.red-checks-src/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
         with:
-          path: ".red-checks-src/scripts/ci"
+          path: .red-checks-src/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".red-checks-src/scripts/ci" 2>/dev/null || true
       - name: Update the red checks line
         env:
           GITHUB_TOKEN: ${{ github.token }}

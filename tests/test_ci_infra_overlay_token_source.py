@@ -27,6 +27,14 @@ def overlay_steps() -> dict[str, str]:
     text = WF.read_text(encoding="utf-8")
     steps = {m.group(1): m.group(2) for m in ANCHOR.finditer(text)}
     assert steps, "nightly.yml has no &ci-infra-scripts or &ci-infra-scripts-local overlay step"
+    if "ci-infra-scripts-local" in steps:
+        script = "scripts/ci-infra-local-overlay"
+        assert script in steps["ci-infra-scripts-local"]
+        steps["ci-infra-scripts-local"] += (WF.parents[2] / script).read_text(encoding="utf-8")
+    if "ci-infra-scripts" in steps:
+        script = ".github/scripts/nightly/ci-infra-overlay.sh"
+        assert script in steps["ci-infra-scripts"]
+        steps["ci-infra-scripts"] += (WF.parents[2] / script).read_text(encoding="utf-8")
     return steps
 
 
