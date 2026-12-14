@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49269193506",
+  "recorded_at": "2026-12-14T10:56:40Z",
+  "reason": "cmux-tui b9bba46b0215 changes the image's cmux-tui (pinned b018b6e7762d)",
+  "dry_run": false,
+  "cmux_tui": "b9bba46b0215367bc2f2ff2bb978edfbcc1ff766",
+  "fixes": [
+    {
+      "sha": "b9bba46b0215367bc2f2ff2bb978edfbcc1ff766",
+      "mergedAt": "2026-12-14T10:30:43Z",
+      "subject": "acpmux: a chat moved between your Macs runs on each Mac's own sign-in (#82731)"
+    },
+    {
+      "sha": "b903a48ce8303fd12a2b1de66fb31c0370d34476",
+      "mergedAt": "2026-12-14T10:29:03Z",
+      "subject": "refactor(tui): isolate startup timing receipts (#83101)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-14T10:56:40Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49269193506#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
