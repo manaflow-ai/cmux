@@ -82,12 +82,16 @@ pub fn effort_option_id(options: &[Value]) -> Option<String> {
 /// `(model option value, levels)`. Antigravity offers a `thinking_level` option (category
 /// `thought_level`) for the selected family even when its variant ids carry no level suffix
 /// (`gemini-pro-agent` is 3.1 Pro on high), which [`variant_efforts`] cannot see.
-pub fn option_efforts(config_options: &[Value]) -> Option<(String, Vec<String>)> {
+pub fn option_efforts(
+    config_options: &[Value],
+    models: Option<&Value>,
+) -> Option<(String, Vec<String>)> {
     let model = config_options
         .iter()
-        .find(|o| o.get("id").and_then(Value::as_str) == Some("model"))?
-        .get("currentValue")
-        .and_then(Value::as_str)?
+        .find(|o| o["id"] == "model" || o["category"] == "model")
+        .and_then(|o| o["currentValue"].as_str())
+        .filter(|id| !id.is_empty())
+        .or_else(|| models?["currentModelId"].as_str().filter(|id| !id.is_empty()))?
         .to_owned();
     let effort_id = effort_option_id(config_options)?;
     let option = config_options
@@ -508,7 +512,9 @@ pub fn model_named_in(error: &str) -> Option<String> {
 // the id is the catalog's newest model of that family, so a new Sonnet needs no code change.
 
 /// The family a sustained overload moves a chat to, by the family it runs: Opus and Fable go to
-/// Sonnet. Sonnet and Haiku are already the small ones: no move.
+/// Sonnet. Sonnet and Haiku are already the small ones: no move. Used only when the person turned
+/// switching on (`capacityFallbackAfter`) without naming their own fallback models
+/// (`capacityFallbackModels`); Codex models have no built-in fallback (Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: \"uh. should we even do that tho? it feels a bit opinionated.\").
 const CAPACITY_FALLBACK: [(&str, &str); 2] = [("opus", "sonnet"), ("fable", "sonnet")];
 
 /// The catalog id `name` is in `entry`: an id or alias as written, else the one id it folds to.
@@ -558,11 +564,9 @@ pub fn asks_for_another_model(error: &str) -> bool {
 }
 
 /// The model a chat running `running` moves to when its provider's error asks for another
-/// ([`asks_for_another_model`]): its [`capacity_fallback`] family move (Opus or Fable to Sonnet),
-/// never an older version of its own family. A Codex chat (no fallback family) stays on its model
-/// and waits the capacity out. Leo, 2026-12-10: "pls dont put them on 6.1 sol. they run out of
-/// capacity there. force 6.2 sol or 6.2 astra, not 6.1 for now." The one-version-back move sent
-/// gpt-6.2-sol chats to gpt-6.1-sol, which was out of capacity too.
+/// ([`asks_for_another_model`]): its [`capacity_fallback`], nothing else. It used to step one
+/// version back in the same family (`gpt-6.2-sol` -> `gpt-6.1-sol`), a switch nobody asked for
+/// onto a model that was out of capacity too; Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: "uh. should we even do that tho? it feels a bit opinionated."
 pub fn asked_fallback(entry: &crate::catalog::CatalogHarness, running: &str) -> Option<String> {
     capacity_fallback(entry, running)
 }
