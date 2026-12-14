@@ -219,3 +219,14 @@ export function misfit(snapshot: ChatSnapshot, doc: Document): string | undefine
     return "theme";
   return undefined;
 }
+
+/// The chat's load phase, on `<html>` as `data-chat-load`: "loading" while the saved copy shows (its
+/// history drawn, the live page not yet up), "loaded" once the live page took over with the same history.
+/// Leo, 2026-12-14: "you need to be able to set up loading/loaded states with history".
+export const CHAT_LOAD_ATTRIBUTE = "data-chat-load";
+export type ChatLoadPhase = "loading" | "loaded";
+
+/// Sets the phase on `doc`'s root; the one place the two phases are written.
+export function setChatLoadPhase(doc: Document, phase: ChatLoadPhase): void {
+  doc.documentElement.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);
+}
