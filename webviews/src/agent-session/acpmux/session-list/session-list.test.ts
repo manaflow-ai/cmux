@@ -2,7 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { createLanes, type Lanes, type LanesEnv } from "../schedule";
 import { SessionListHost } from "./host";
 import { listenForSessionList, receiveSessionList, resetSessionListReceiver } from "./receiver";
-import { LIST_MAX_QUESTIONS, SessionListStore, type SessionListChange, type SessionListSnapshot } from "./store";
+import {
+  LIST_MAX_QUESTIONS,
+  SessionListStore,
+  type SessionListChange,
+  type SessionListRow,
+  type SessionListSnapshot,
+} from "./store";
 
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -244,6 +250,84 @@ test("page refuses unknown caller fields before posting wire-shaped data", async
   );
   await host.open();
   expect(await host.page("s.request", { cursor: "wire" }, "family")).toEqual({ ok: false, code: "list.request" });
+});
+
+function countedRows(count: number, prefix: string) {
+  let reads = 0;
+  const rows: SessionListRow[] = Array.from({ length: count }, (_, index) => ({
+    sessionId: `${prefix}-${index}`,
+    get updatedMs() {
+      reads += 1;
+      return (index * 73) % count;
+    },
+  }));
+  const expected = rows
+    .map((row, index) => ({ row, rank: (index * 73) % count }))
+    .sort((a, b) => b.rank - a.rank)
+    .map(({ row }) => row);
+  return { rows, expected, reads: () => reads };
+}
+
+test("live list sorting reads each activity key only once per projection", () => {
+  for (const count of [128, 1_024]) {
+    const store = new SessionListStore();
+    const sid = "s.live";
+    const fixture = countedRows(count, "live");
+    store.open(sid);
+    store.apply({ kind: "rows", sid, slot: "live", upserts: fixture.rows, remove: [], complete: true });
+    const before = fixture.reads();
+    store.commit(sid);
+    const projected = store.snapshot(sid)!.slots.get("live")!;
+    // sessionListOrder reads a present activity twice (type check and value).
+    expect(fixture.reads() - before).toBe(count * 2);
+    expect(projected.map((row) => row.sessionId)).toEqual(fixture.expected.map((row) => row.sessionId));
+    expect(projected.every((row, index) => row === fixture.expected[index])).toBe(true);
+    expect(Object.isFrozen(projected)).toBe(true);
+  }
+});
+
+test("question pages also compute each order key once", () => {
+  const store = new SessionListStore();
+  const sid = "s.page";
+  const fixture = countedRows(200, "page");
+  store.open(sid);
+  store.questionAsked(sid, "q", "family");
+  store.apply({ ...pageChange(sid, "q"), rows: fixture.rows });
+  const before = fixture.reads();
+  store.commit(sid);
+  const projected = store.snapshot(sid)!.questions.get("q")!.rows;
+  expect(fixture.reads() - before).toBe(400);
+  expect(projected.map((row) => row.sessionId)).toEqual(fixture.expected.map((row) => row.sessionId));
+  expect(projected.every((row, index) => row === fixture.expected[index])).toBe(true);
+  expect(Object.isFrozen(projected)).toBe(true);
+});
+
+test("list projection keeps fallback activity, origin and chat id ties in order", () => {
+  const store = new SessionListStore();
+  const sid = "s.ties";
+  const rows: SessionListRow[] = [
+    { sessionId: "first", chatId: "same", origin: "local", updatedMs: 7 },
+    { sessionId: "z", origin: "remote", updatedMs: 7 },
+    { sessionId: "old", lastActivity: 1 },
+    { sessionId: "b", origin: "local", lastActivity: 7 },
+    { sessionId: "second", chatId: "same", origin: "local", updatedMs: 7 },
+    { sessionId: "new", updatedMs: 10, lastActivity: 0 },
+    { sessionId: "a", origin: "local", updatedMs: 7 },
+    { sessionId: "default" },
+  ];
+  store.open(sid);
+  store.apply({ kind: "rows", sid, slot: "all", upserts: rows, remove: [], complete: true });
+  store.commit(sid);
+  expect(store.snapshot(sid)!.slots.get("all")!.map((row) => row.sessionId)).toEqual([
+    "new",
+    "a",
+    "b",
+    "first",
+    "second",
+    "z",
+    "old",
+    "default",
+  ]);
 });
 
 test("session list publications preserve unchanged collection snapshots", () => {
