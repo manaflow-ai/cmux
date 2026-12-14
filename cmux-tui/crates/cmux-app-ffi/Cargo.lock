@@ -444,6 +444,7 @@ dependencies = [
  "cmux-egress",
  "serde",
  "serde_json",
+ "sha2",
  "url",
 ]
 

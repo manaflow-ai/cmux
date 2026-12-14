@@ -299,40 +299,45 @@ pub(crate) fn is_loopback_origin(value: &str) -> bool {
 /// hub, Stack) may be pointed at it.
 const CLASSIC_STAGING_SIGN_IN_HOST: &str = "cmux-staging.vercel.app";
 
-/// A tailnet backend: `https://<machine>.<tailnet>.ts.net[:port]` ([`team_tailnet_suffix`]), the
-/// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
-/// certificate); another tailnet's name, a bare `ts.net` or an IP never matches.
-pub(crate) fn is_tailnet_origin(value: &str) -> bool {
-    url::Url::parse(value).is_ok_and(|url| {
-        url.scheme() == "https"
-            && matches!(url.host(), Some(url::Host::Domain(_)))
-            && url.host_str().zip(team_tailnet_suffix()).is_some_and(|(host, suffix)| {
-                host.strip_suffix(suffix).is_some_and(|machine| {
-                    !machine.is_empty()
-                        && machine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                })
-            })
-    })
+/// Prebuilt clients ship before a tagged app selects its backend. Keep the original
+/// team label pinned by SHA-256, independent of the URL and the launch environment.
+/// A build with an explicit suffix trusts only that suffix. Tests pin `example`.
+fn trusted_tailnet(label: &str, configured_suffix: Option<&str>) -> bool {
+    use sha2::{Digest, Sha256};
+
+    if let Some(suffix) = configured_suffix {
+        return suffix == format!(".{label}.ts.net");
+    }
+    let pin = if cfg!(test) {
+        "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"
+    } else {
+        "0134bd70a9fdd688f4c45fb20fe689b4f0766baa891e07009659e2e2a37d6408"
+    };
+    format!("{:x}", Sha256::digest(label.as_bytes())) == pin
 }
 
-/// The team's tailnet (its MagicDNS suffix, `.<tailnet>.ts.net`): a tailnet origin is one machine of
-/// it, `https://<machine>.<tailnet>.ts.net[:port]`. Any other `*.ts.net` name is refused: a Tailscale
-/// Funnel name of another tailnet is public, so it is no dev stack of ours. The suffix is private, so
-/// it is not in source: a dev build reads `CMUX_TEAM_TAILNET_SUFFIX` at compile time; a build without
-/// it accepts no tailnet origin. Tests use `.example.ts.net`.
-pub(crate) fn team_tailnet_suffix() -> Option<&'static str> {
-    if cfg!(test) {
-        return Some(".example.ts.net");
+/// One HTTPS machine on the approved tailnet. Other tailnets can expose public Funnel hosts.
+pub(crate) fn is_tailnet_origin(value: &str) -> bool {
+    fn dns_label(label: &str) -> bool {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     }
-    option_env!("CMUX_TEAM_TAILNET_SUFFIX").filter(|suffix| {
-        suffix.strip_prefix('.').and_then(|name| name.strip_suffix(".ts.net")).is_some_and(
-            |label| {
-                (1..=63).contains(&label.len())
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')
-                    && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            },
-        )
+
+    #[cfg(test)]
+    let suffix = None;
+    #[cfg(not(test))]
+    let suffix = option_env!("CMUX_TEAM_TAILNET_SUFFIX");
+    url::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url
+                .domain()
+                .and_then(|host| host.strip_suffix(".ts.net"))
+                .and_then(|name| name.split_once('.'))
+                .is_some_and(|(machine, label)| {
+                    dns_label(machine) && dns_label(label) && trusted_tailnet(label, suffix)
+                })
     })
 }
 
@@ -901,6 +906,15 @@ mod tests {
         ] {
             assert!(!is_public_stack_origin(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_configured_tailnet_replaces_the_prebuilt_pin() {
+        assert!(trusted_tailnet("example", None));
+        assert!(!trusted_tailnet("other", None));
+        assert!(trusted_tailnet("other", Some(".other.ts.net")));
+        assert!(!trusted_tailnet("example", Some(".other.ts.net")));
+        assert!(!trusted_tailnet("example", Some("")));
     }
 
     #[test]
