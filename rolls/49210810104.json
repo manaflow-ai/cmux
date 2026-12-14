@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49210810104",
+  "recorded_at": "2026-12-14T04:30:01Z",
+  "reason": "cmux-tui 0775f51eb794 changes the image's cmux-tui (pinned 999f832540ef)",
+  "dry_run": false,
+  "cmux_tui": "0775f51eb794f29827d382f946cb055b1dce0c84",
+  "fixes": [
+    {
+      "sha": "df3edb47b50d6b6a730a71fb95fdda187aa1d8fc",
+      "mergedAt": "2026-12-13T19:44:19-08:00",
+      "subject": "cmux-next: browser Toolbar Buttons switches put their buttons on the toolbar (#77190)"
+    },
+    {
+      "sha": "13ba1403500d37c45e251527e88f8898ba2c4dc5",
+      "mergedAt": "2026-12-14T03:43:35Z",
+      "subject": "perf(worktree-care): parallelize git worktree inspection and dedup repo-wide git queries (#82758)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T04:30:01Z",
+    "snapshot_id": "sh-51fa28b780dd47dc9ec8c51184500ea6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49210810104): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e6edd22a68626056b56db9437a4fe1a0c79567e0",
+    "image": "cloud-native-auto-0775f51e-49210810104-1",
+    "revision": "ci-49210810104-1",
+    "at": "2026-12-14T04:30:01Z"
+  },
+  "rolled_back": false
+}
