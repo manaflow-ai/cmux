@@ -1270,7 +1270,7 @@ mod randomized {
             assert_eq!(conflicts, want, "{context}");
             // A conflict holds back only its own paths: every other machine change comes back
             // (RFD 0066 piece 8), and a conflicted path keeps the Mac's version.
-            let mut want = mac_now.clone();
+            let mut want = mac_now;
             for (path, text) in &machine {
                 if both.contains(path) {
                     continue;
