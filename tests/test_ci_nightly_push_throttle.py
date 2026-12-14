@@ -530,8 +530,9 @@ def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
     assert "continue-on-error" not in guard, "a refusal must fail the nightly"
     assert guard["env"]["HEAD_SHA"] == "${{ steps.decide.outputs.head_sha }}"
     assert guard["env"]["FEEDS"] == "${{ steps.decide.outputs.feeds }}"
+    # #75579 added the unchanged-app-input skip; #80723 dropped the RC duplicate-run term.
     assert job["outputs"]["should_build"] == (
-        "${{ steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' "
+        "${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' "
         "&& steps.decide.outputs.should_build || 'false' }}")
 
 
