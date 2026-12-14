@@ -98,9 +98,7 @@ NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
 # Blacksmith label: that read sat outside the switch tail (goal linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py).
 NS_SMALL_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*"
                              r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
-NS_SMALL_JOBS: dict[str, tuple[str, ...]] = {
-    "ci-infra-overlay.yml": ("fetch-public",),
-}
+NS_SMALL_JOBS: dict[str, tuple[str, ...]] = {}
 
 
 def job_runs_on(text: str, job: str) -> str | None:
