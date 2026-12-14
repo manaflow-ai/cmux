@@ -276,6 +276,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
 
+      - name: Warm DEV slots keep their simulated warm-hit rate (lease log replayed on a virtual clock)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 -I scripts/cmux-next/tests/test_warm_slot_sim.py
+
       - name: The page-live probe's popup step shows the popup's own tab, by id
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_tab_popup_shown.py
