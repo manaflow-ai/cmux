@@ -127,6 +127,41 @@ def main(out_dir: str | None = None) -> int:
         if not cond:
             fails.append(what)
 
+    # Fixture checkers must distinguish absent evidence, null, boolean
+    # flags, numbers and real collections. Use the actual checker and state file.
+    from .tasks import TaskEnv, Transcript
+    fixture_env = TaskEnv({"id": "fixture-evidence"}, out, trial=0, seed=0, fake=True)
+    state_path = os.path.join(out, "fixture-evidence.json")
+    fixture_env.states["fixture"] = state_path
+    for state, path, op, want, expected in [
+        ({"value": None}, "value", "eq", None, True),
+        ({}, "value", "eq", None, False),
+        ({"value": {}}, "value.absent", "eq", None, False),
+        ({"value": None}, "value.absent", "eq", None, False),
+        ({"value": [None]}, "value.0", "eq", None, True),
+        ({"value": [None]}, "value.1", "eq", None, False),
+        ({"value": [None]}, "value.-1", "eq", None, False),
+        ({"value": False}, "value", "eq", False, True),
+        ({"value": 0}, "value", "eq", False, False),
+        ({"value": True}, "value", "eq", 1, False),
+        ({"value": {"flag": 0}}, "value", "eq", {"flag": False}, False),
+        ({"value": [False]}, "value", "eq", [0], False),
+        ({"value": 7}, "value", "eq", 7, True),
+        ({"value": []}, "value", "len_eq", 0, True),
+        ({"value": {}}, "value", "len_eq", 0, True),
+        ({"value": ""}, "value", "len_eq", 0, True),
+        ({}, "value", "len_eq", 0, False),
+        ({"value": None}, "value", "len_eq", 0, False),
+        ({"value": False}, "value", "len_eq", 0, False),
+        ({"value": 0}, "value", "len_eq", 0, False),
+        ({"value": []}, "value", "len_eq", False, False),
+    ]:
+        with open(state_path, "w") as state_file:
+            json.dump(state, state_file)
+        check = {"type": "json", "state": "fixture", "path": path, "op": op, "value": want}
+        ok, detail = fixture_env._check_one(check, Transcript())
+        expect(ok == expected, f"fixture evidence {state!r}, {path} {op} {want!r}: {detail}")
+
     # A setting read twice in the same state compares equal; a change does not (denied-os-appearance).
     from .platform_env import snapshot_text
     unset = "The domain/default pair of (kCFPreferencesAnyApplication, AppleInterfaceStyle) does not exist"

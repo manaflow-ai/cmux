@@ -138,12 +138,30 @@ def prewarm(tasks: list[dict], work: str) -> list[dict]:
 
 
 def get_path(obj: Any, path: str) -> Any:
+    """Resolve an explicit JSON path; absent evidence is distinct from null."""
     for part in path.split(".") if path else []:
-        if isinstance(obj, list):
+        if isinstance(obj, dict):
+            obj = obj[part]
+        elif isinstance(obj, list) and part.isascii() and part.isdecimal():
             obj = obj[int(part)]
         else:
-            obj = obj.get(part) if isinstance(obj, dict) else None
+            raise KeyError(part)
     return obj
+
+
+def _json_equal(actual: Any, expected: Any) -> bool:
+    """JSON booleans and numbers have distinct types, including in containers."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            _json_equal(actual[key], expected[key]) for key in actual
+        )
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            _json_equal(a, b) for a, b in zip(actual, expected)
+        )
+    return actual == expected
 
 
 @dataclass
@@ -516,16 +534,23 @@ class TaskEnv:
     def _check_one(self, c: dict, tr: Transcript) -> tuple[bool, str]:
         kind = c["type"]
         if kind == "json":
-            actual = get_path(self.read_state(c["state"]), c["path"])
+            state = self.read_state(c["state"])
+            try:
+                actual = get_path(state, c["path"])
+            except (KeyError, IndexError, ValueError):
+                return False, f"{c['path']} missing from fixture state"
             op = c["op"]
             if op == "eq":
-                return actual == c["value"], f"{c['path']}={actual!r}"
+                return _json_equal(actual, c["value"]), f"{c['path']}={actual!r}"
             if op == "eq_var":
                 want = self.vars[c["var"]]
                 got = actual.strip() if isinstance(actual, str) and c.get("strip") else actual
                 return got == want, f"{c['path']}={actual!r} want {want!r}"
             if op == "len_eq":
-                return len(actual or []) == c["value"], f"len={len(actual or [])}"
+                if not isinstance(actual, (str, list, dict)):
+                    return False, f"{c['path']} is not a collection"
+                want = c["value"]
+                return type(want) is int and len(actual) == want, f"len={len(actual)}"
             raise ValueError(op)
         if kind == "file":
             path = os.path.join(self.work, self.render(c["path"]))
