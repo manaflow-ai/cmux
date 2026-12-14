@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49351995110",
+  "recorded_at": "2026-12-14T17:59:43Z",
+  "reason": "cmux-tui c9e54afdf8df changes the image's cmux-tui (pinned c335f858fcc6)",
+  "dry_run": false,
+  "cmux_tui": "c9e54afdf8dfd50faefae3df23690985866dcaf1",
+  "fixes": [
+    {
+      "sha": "096ea723435507f2ec4ed9308c369ed8a6737301",
+      "mergedAt": "2026-12-14T16:57:35Z",
+      "subject": "Computer Use: return off when policy changes during endpoint startup (#83471)"
+    },
+    {
+      "sha": "bd46dff23f6bb347e1b0fc362f35c7a73559f692",
+      "mergedAt": "2026-12-14T16:51:37Z",
+      "subject": "perf(computer-use): skip redundant app responsiveness probes (#83387)"
+    },
+    {
+      "sha": "9503049406f9ac35606f784b00efb6ac3e1152c4",
+      "mergedAt": "2026-12-14T16:45:13Z",
+      "subject": "perf(computer-use): avoid UIA cache builds at tree limits (#83303)"
+    },
+    {
+      "sha": "0e605a00eb2ed74efe9d61f892d4af1cdd6b9135",
+      "mergedAt": "2026-12-14T16:44:23Z",
+      "subject": "Consolidate netem latency evidence and reporting improvements (#83512)"
+    },
+    {
+      "sha": "83dac566305b538aa1d787a079776914a77fc73c",
+      "mergedAt": "2026-12-14T16:21:08Z",
+      "subject": "perf(computer-use): reuse AT-SPI state within each tree walk (#83286)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-14T17:59:43Z",
+    "snapshot_id": "sh-1917a7a74a844588b7034d2766829ba0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49351995110): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "86a293f94de338f6253b84be812ccf209f1d71d9",
+    "image": "cloud-native-auto-c9e54afd-49351995110-1",
+    "revision": "ci-49351995110-1",
+    "at": "2026-12-14T17:59:43Z"
+  },
+  "rolled_back": false
+}
