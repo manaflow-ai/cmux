@@ -413,6 +413,15 @@ def _reusable_callers() -> dict[str, list[str]]:
     return {name: sorted(callers) for name, callers in roots.items()}
 
 
+def stand_in_events() -> set[str]:
+    """The events a stand-in caller can run under: pull requests always, and merge_group only while a workflow
+    still takes it. RFD 0217 cut row R27 deleted the dead merge queue trigger; one that comes back brings it back."""
+    events = {"pull_request", "pull_request_target"}
+    if any("merge_group" in triggers(_document(name)) for name in _workflow_names()):
+        events.add("merge_group")
+    return events
+
+
 def all_leaks() -> list[str]:
     findings: list[str] = []
     reached = _reusable_callers()
@@ -425,7 +434,7 @@ def all_leaks() -> list[str]:
         elif reusable(document) and not reached.get(name):
             # No PR-triggered workflow calls it today; a caller added tomorrow would run it on PR events.
             for caller in STAND_IN_CALLERS:
-                for context in contexts(caller, set(PR_EVENTS)):
+                for context in contexts(caller, stand_in_events()):
                     findings += leaks_in(name, context, {})
         if in_rule(document):
             for job_name, job in workflow_jobs.jobs(document).items():
@@ -449,7 +458,9 @@ def test_the_rule_covers_the_workflows_it_should() -> None:
     for ruled in ("cmux-next.yml", "ci.yml", "cmux-tui-build-package.yml"):
         assert in_rule(_document(ruled)), ruled
     assert reusable(_document("cmux-tui-build-package.yml"))
-    assert "merge_group" in pr_triggers(_document("ci.yml"))
+    # RFD 0217 cut row R27: there is no merge queue, so ci.yml has no merge_group trigger; pull_request keeps it ruled.
+    assert "pull_request" in pr_triggers(_document("ci.yml"))
+    assert "merge_group" not in pr_triggers(_document("ci.yml"))
     # The labels really are in use off the rule, so the rule is not vacuous about them.
     assert any(names_reserved((WORKFLOWS / free).read_text(encoding="utf-8")) for free in
                ("app-ffi-release.yml", "cmux-tui-artifacts.yml", "cmux-tui-tree-request.yml", "app-ffi-repin.yml"))
@@ -459,7 +470,7 @@ def test_the_rule_covers_the_workflows_it_should() -> None:
 
 def test_reusable_build_package_stays_off_the_nightly_labels() -> None:
     for caller in STAND_IN_CALLERS:
-        for context in contexts(caller, set(PR_EVENTS)):
+        for context in contexts(caller, stand_in_events()):
             assert not leaks_in("cmux-tui-build-package.yml", context, {}), (caller, context["github.ref"])
     context = next(contexts("cmux-tui-artifacts.yml", {"pull_request"}))
     context.update({"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/nightly-next",
