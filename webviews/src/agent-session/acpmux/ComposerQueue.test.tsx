@@ -1754,7 +1754,7 @@ test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and 
       source: { messageId: "m-1", startOffset: 0, endOffset: 11 },
     },
   ]);
-  expect(shownText({ id: "q-1", prompt: annOnly }, t)).toBe("annotation.count.one");
+  expect(shownText({ id: "q-1", prompt: annOnly }, t)).toBe("annotation.label");
   const container = await render(
     async () => true,
     async () => true,
