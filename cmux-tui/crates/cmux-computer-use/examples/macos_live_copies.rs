@@ -50,9 +50,35 @@ mod live {
         Some(sorted[rank.clamp(1, sorted.len()) - 1])
     }
 
+    fn coverage(
+        expected: usize,
+        completed: usize,
+        failed_steps: usize,
+        failed_sessions: usize,
+    ) -> (usize, usize, bool) {
+        let observed = completed.saturating_add(failed_steps);
+        let missing = expected.saturating_sub(observed);
+        let passed = expected > 0
+            && completed == expected
+            && failed_steps == 0
+            && failed_sessions == 0;
+        (observed, missing, passed)
+    }
+
     #[cfg(test)]
     mod tests {
-        use super::percentile;
+        use super::{coverage, percentile};
+
+        #[test]
+        fn a_success_requires_every_requested_pair_and_session() {
+            assert_eq!(coverage(8, 8, 0, 0), (8, 0, true));
+            assert_eq!(coverage(8, 7, 1, 1), (8, 0, false));
+            assert_eq!(coverage(8, 4, 0, 1), (4, 4, false));
+            assert_eq!(coverage(8, 8, 0, 1), (8, 0, false));
+            assert_eq!(coverage(8, 7, 0, 0), (7, 1, false));
+            assert_eq!(coverage(8, 8, 1, 0), (9, 0, false));
+            assert_eq!(coverage(0, 0, 0, 0), (0, 0, false));
+        }
 
         #[test]
         fn nearest_rank_includes_tail_and_handles_empty_samples() {
@@ -120,9 +146,8 @@ mod live {
         paused.sort_by(f64::total_cmp);
         warm.sort_by(f64::total_cmp);
         let completed_steps = paused.len();
-        let observed_steps = completed_steps + failed_steps;
-        let missing_steps = expected_steps.saturating_sub(observed_steps);
-        let passed = failed == 0 && completed_steps == expected_steps;
+        let (observed_steps, missing_steps, passed) =
+            coverage(expected_steps, completed_steps, failed_steps, failed);
         println!(
             "{}",
             json!({
@@ -180,6 +205,7 @@ mod live {
         let out = engine.call(&ctx, "launch_app", &json!({"app_id": app, "own_copy": true}));
         if out.is_error {
             eprintln!("session {i}: launch_app: {}", out.to_json());
+            engine.end_session(&ctx.session);
             return None;
         }
         let Some(pid) = out.body["pid"].as_u64() else {
