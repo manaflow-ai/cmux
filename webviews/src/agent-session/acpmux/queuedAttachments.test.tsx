@@ -544,3 +544,47 @@ test("restarting effects keeps complete prompts editable and eligible for Arrow 
   });
   expect(actions).toEqual(["edit", "pull"]);
 });
+
+for (const previewOnly of [true, false]) {
+  test(`a refreshed row preserves an edit already in progress (preview=${previewOnly})`, async () => {
+    const container = installDom();
+    const updates: QueueEdit[] = [];
+    const lost: string[] = [];
+    const draw = async (entry: QueuedPrompt) => {
+      await act(async () => {
+        root ??= createRoot(container);
+        root.render(
+          <ComposerQueue
+            chat="chat-1"
+            queue={[entry]}
+            t={t}
+            onChange={async (_, edit) => {
+              updates.push(edit);
+              return true;
+            }}
+            onLost={(text) => lost.push(text)}
+          />,
+        );
+      });
+    };
+    const view = container.ownerDocument.defaultView!;
+    const enter = (node: Element) =>
+      node.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await draw({ id: "same", prompt: "before" });
+    await act(async () => {
+      enter(container.querySelector('[data-prompt-id="same"]')!);
+    });
+    const editor = container.querySelector("textarea")!;
+    await act(async () => {
+      editor.value = "my changes";
+      editor.dispatchEvent(new view.InputEvent("input", { bubbles: true }));
+    });
+    await draw({ id: "same", prompt: "newer text", ...(previewOnly ? { previewOnly: true as const } : {}) });
+    await act(async () => {
+      enter(editor);
+      await actTurn();
+    });
+    expect(updates).toEqual([]);
+    expect(lost).toEqual(["my changes"]);
+  });
+}
