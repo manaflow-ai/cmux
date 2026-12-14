@@ -256,12 +256,12 @@ public final class RemoteLayerChannel: @unchecked Sendable {
 /// ``RemoteLayerChannel/deliverySlice`` messages a turn of the queue.
 // crash-allow: mutable state is the lock's `Pending`; `drained` is set once, before the channel reads
 final class RemoteLayerChannelOutbox: @unchecked Sendable {
-    private enum Event {
+    private enum Event: Sendable {
         case message(RemoteLayerMessage)
         case close(RemoteLayerChannel.CloseReason)
     }
 
-    private struct Pending {
+    private struct Pending: Sendable {
         var events: [Event] = []
         /// Messages sent and not yet handled: the queued ones and the slice being handled.
         var inFlight = 0
@@ -330,16 +330,17 @@ final class RemoteLayerChannelOutbox: @unchecked Sendable {
             pending.events.removeFirst(count)
             return slice
         }
-        var handled = 0
+        var count = 0
         for event in slice {
             switch event {
             case .message(let message):
                 onMessage(message)
-                handled += 1
+                count += 1
             case .close(let reason):
                 onClose(reason)
             }
         }
+        let handled = count
         let (inFlight, more): (Int, Bool) = pending.withLock { pending in
             pending.inFlight -= handled
             pending.drainScheduled = !pending.events.isEmpty
