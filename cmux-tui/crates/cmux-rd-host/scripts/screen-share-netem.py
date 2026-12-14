@@ -27,6 +27,9 @@ Each attempt is one fresh session (new keys, new link). Per attempt it records:
   connect_ms      answer handed to the viewer -> host prints {"connected":true}
   first_frame_ms  the viewer's own clock: answer read -> first decoded marker
   g2g_ms          key press -> decoded marker, p50/p95 (input to photon)
+  g2g_with_lost_ms  same latency including lost inputs at the viewer\'s reported wait bound
+  input_sent      total inputs sampled (shown and lost)
+  g2g_samples_ms  elapsed times for every shown input, when the sample list is complete
   frames_per_s, mbit_per_s
   stalls_ms       with --blip-at: 100 % loss both ways for the selected drop duration, then the time from
                   the first lost key press to the next one that showed
@@ -357,6 +360,24 @@ def stage_table(rows):
 def retain_latency_evidence(rec, report):
     rec["g2g_ms"] = report.get("g2g_ms")
     rec["lost"] = report.get("lost")
+    for key in ("g2g_with_lost_ms", "input_sent"):
+        if key in report:
+            rec[key] = report[key]
+    # Retain elapsed times only, independently of the optional stage timing log.
+    # Missing or incomplete samples cannot support pooled percentiles.
+    samples = report.get("sample_times")
+    shown = report.get("g2g_ms") or {}
+    if not isinstance(samples, list) or len(samples) != shown.get("n", 0):
+        return
+    durations = []
+    for sample in samples:
+        if not isinstance(sample, dict):
+            return
+        sent, decoded = sample.get("sent_ns"), sample.get("decoded_ns")
+        if type(sent) is not int or type(decoded) is not int or sent < 0 or decoded < sent:
+            return
+        durations.append((decoded - sent) / 1e6)
+    rec["g2g_samples_ms"] = durations
 
 
 def attempt(args, n, drop_s=None):
