@@ -365,13 +365,13 @@ await requireBrowserLane("agent-pane-session-offer.test.ts", async () => {
       await page.close();
     });
 
-    test("untouched Options start the new chat on the default agent with nothing set", async () => {
+    test("untouched Options inherit the suggesting chat's agent and model with no effort or mode forced", async () => {
       const page = await openChat("on", false, ownOffer);
       await chip(page).getByRole("button", { name: "Start", exact: true }).click();
       await waitUntil(() => calls.some((c) => c.method === "session/prompt" && c.params.sessionId === CHILD));
       const created = calls.find((c) => c.method === "session/new");
-      expect(created?.params._meta?.acpmux?.harness).toBeUndefined();
-      expect(created?.params._meta?.acpmux?.model).toBeUndefined();
+      expect(created?.params._meta?.acpmux?.harness).toBe("claude");
+      expect(created?.params._meta?.acpmux?.model).toBe("opus");
       expect(calls.some((c) => c.method === "session/set_mode" || c.method === "session/set_config_option")).toBe(
         false,
       );

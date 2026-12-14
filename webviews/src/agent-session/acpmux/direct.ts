@@ -206,7 +206,7 @@ import { startedCardsShown } from "./started/startedSessions";
 import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
 import { OfferChildren } from "./offer/offerChildren";
-import type { OfferPicks } from "./offer/offerChoice";
+import { resolveOfferStart, type OfferPicks } from "./offer/offerChoice";
 import { errorMessage, startCancelled, knownRefusalText, switchFailedText } from "./transportErrors";
 import { failedSendText, heldSendNotice, retryHelps, sendCause, sendRetriesItself } from "./sendFailure";
 import {
@@ -14676,8 +14676,9 @@ export class AcpmuxDirectClient {
   }
   /// Start on an offer's chip: starts the chat in `cwd` hidden, answers the offer (acpmux parents
   /// it to `sessionId`), then sends the prompt; a refused answer ends it. Returns the new chat.
-  /// `picks` (offer/offerChoice.ts): agent is the offer's, else the picks', else default; a picked
-  /// effort or mode goes under its own gesture ticket first, and a refusal ends the start.
+  /// `picks` (offer/offerChoice.ts): agent and model follow the person's Options picks, else the
+  /// offer's, else this chat's own agent and active model; a picked effort or mode goes under its
+  /// own gesture ticket first, and a refusal ends the start.
   /// A repo tour's first task (repoTour/TourCard.tsx Start) starts the same with no offer; with
   /// `side`, acpmux tags it a side chat and `opened` shows it first. Trust restarts a trust question.
   async startTask(
@@ -14698,7 +14699,9 @@ export class AcpmuxDirectClient {
     return sessionId;
   }
   async startOffer(sessionId: string, offer: AcpmuxSessionOffer, cwd: string, picks: OfferPicks = {}): Promise<string> {
-    const params = newSessionParams({ cwd }, offer.harness ?? picks.harness, false, picks.model ?? offer.model);
+    const suggesting = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const target = resolveOfferStart(offer, picks, suggesting);
+    const params = newSessionParams({ cwd }, target.harness, false, target.model);
     // Trust starts the offer again.
     const again = () => void this.startOffer(sessionId, offer, cwd, picks).catch(() => undefined);
     const started = await this.newSession(params, again);
