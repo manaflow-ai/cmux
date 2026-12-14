@@ -84,7 +84,7 @@ import UIKit
         }
     }
 
-    struct Rig {
+    @MainActor struct Rig {
         let host: TerminalTabHost
         let chrome: Chrome
         let window: UIWindow
