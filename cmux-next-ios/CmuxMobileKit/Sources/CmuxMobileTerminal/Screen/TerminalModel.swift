@@ -393,6 +393,8 @@ public final class TerminalModel {
             break
         case .inputNotSent:
             composerNotice = TerminalConnectionState.inputNotSentNotice
+            inputNotSentNoticeAt = noticeNow()
+            keysArrivedUnderNotice = false
             // A composer send that waited out a blip and was dropped comes back to edit.
             if let held = heldComposerSend, !composerText.isEmpty, composerText == held.text {
                 // Refused inside `send` itself (the hold was full or already dropped): the
@@ -404,7 +406,7 @@ public final class TerminalModel {
             }
             heldComposerSend = nil
         case .inputSent:
-            composerNotice = TerminalConnectionState.noticeAfterInputSent(composerNotice)
+            takeDownInputNotSentNotice(keysArrived: true)
         case .hostGrid, .hostGridOwner:
             break
         }
@@ -778,6 +780,38 @@ public final class TerminalModel {
         holdComposerText()
         controller?.surface.sendText(composerText, pressReturn: false, fullScreenApp: isTUI)
         finishComposerSend()
+    }
+
+    /// When "keys were not sent" went up, on ``noticeNow``.
+    @ObservationIgnored private var inputNotSentNoticeAt: TimeInterval = 0
+    /// A typed key reached the Mac while the notice was still held on screen.
+    @ObservationIgnored private var keysArrivedUnderNotice = false
+    /// The clock the notice's hold is measured on (tests move it).
+    @ObservationIgnored var noticeNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// "Keys were not sent" goes once a typed key reached the Mac, but stays on screen for
+    /// ``TerminalConnectionState/inputNotSentNoticeHold`` first: a key that arrives sooner is
+    /// remembered and the notice goes when the hold ends (``inputNotSentNoticeHoldEnded()``).
+    private func takeDownInputNotSentNotice(keysArrived: Bool) {
+        guard composerNotice == TerminalConnectionState.inputNotSentNotice else { return }
+        if keysArrived { keysArrivedUnderNotice = true }
+        guard keysArrivedUnderNotice else { return }
+        let shownFor = noticeNow() - inputNotSentNoticeAt
+        composerNotice = TerminalConnectionState.noticeAfterInputSent(composerNotice, shownFor: shownFor)
+        guard composerNotice != nil else { return }
+        let left = TerminalConnectionState.inputNotSentNoticeHold - shownFor
+        let shownAt = inputNotSentNoticeAt
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(left))
+            // A notice that went up again since is a new one with its own hold.
+            guard let self, self.inputNotSentNoticeAt == shownAt else { return }
+            self.inputNotSentNoticeHoldEnded()
+        }
+    }
+
+    /// The notice's hold ended: it goes if a typed key reached the Mac meanwhile.
+    func inputNotSentNoticeHoldEnded() {
+        takeDownInputNotSentNotice(keysArrived: false)
     }
 
     /// The Mac's terminal can take a command now. Otherwise the text stays in
