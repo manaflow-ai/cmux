@@ -3,8 +3,8 @@
 only by the change.
 
 cmux#74932 (2026-12-14): its chat-snapshot look ran the flow before and after the change in, and the shots differed
-in the echoed "Message id: msg_..." lines, which the daemon draws at random for each send. Leo: "you NEED to have
-these FUCKING CAUGHT BEFOREHAND".
+in the echoed "Message id: msg_..." lines, which the daemon draws at random for each send. Leo asked that
+such looks be caught before they land.
 
     python3 -m unittest scripts/cmux-next/tests/test_look_fixed_ids.py
 """
