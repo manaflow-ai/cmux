@@ -41,7 +41,9 @@ Two halves, one file:
   (`agent_pane.page_painted`, ms since the process started), not its inert saved copy; not budgeted. `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
   `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_to_usable_ms: quit asked to the end of the
   poll that found it usable, the budgeted number; ready_ms: to the start of that poll, a lower bound), and the
-  run prints `L5 {json}` with the verdict. Exit 0 only when every round restored everything within budget.
+  run prints `L5 {json}` with the verdict and observed bundle identity. `L5-ARTIFACT` names the installed
+  bundle before seeding; an abbreviated CMUXCommit stays a prefix, and unavailable metadata remains null.
+  Exit 0 only when every round restored everything within budget.
 
 A NIGHTLY is a Release build: only release control methods (snapshot.get, action.run, system.ping) and the
 bundled CLI are used, so the same check runs on a NIGHTLY DMG and a DEV app.
@@ -51,11 +53,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import plistlib
+import re
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cmux-next'))
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -841,6 +846,29 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     return row, process
 
 
+def bundle_identity(app: Path) -> dict:
+    """Observed native bundle stamps, never the harness checkout or feed tip's identity."""
+    try:
+        with (app / "Contents" / "Info.plist").open("rb") as handle:
+            info = plistlib.load(handle)
+    except (OSError, ValueError, TypeError, OverflowError, ExpatError, plistlib.InvalidFileException):
+        info = {}
+    if not isinstance(info, dict):
+        info = {}
+
+    def field(key, pattern):
+        value = info.get(key)
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+
+    commit = field("CMUXCommit", r"[0-9a-f]{7,40}")
+    return {
+        "build": field("CFBundleVersion", r"[0-9]{1,64}(?:\.[0-9]{1,64}){0,2}"),
+        "bundle_id": field("CFBundleIdentifier", r"[A-Za-z0-9.-]{1,255}"),
+        "bundle_commit": commit,
+        "source_precision": "full" if commit and len(commit) == 40 else "prefix" if commit else "unavailable",
+    }
+
+
 def check(args) -> int:
     import fresh_home_launch_smoke as smoke
     import stable_next_ui_journey as ui
@@ -849,6 +877,8 @@ def check(args) -> int:
     def journey(process, socket_path, env, app, out, report):
         out = Path(out) if out else Path(env["HOME"]).parent
         inst = Instance(str(socket_path), str(app), env["HOME"])
+        result["artifact"] = bundle_identity(Path(app))
+        safe_print("L5-ARTIFACT " + json.dumps(result["artifact"]), flush=True)
         try:
             made = seed(inst, args.fake_agent, os.path.join(env["HOME"], "l5-work"), front_terminal=False)
         except RuntimeError as error:
@@ -909,7 +939,7 @@ def check(args) -> int:
         with open(Path(args.out) / "l5.json", "w") as handle:
             json.dump(result, handle, indent=2, default=str)
     print("L5 " + json.dumps({k: result.get(k) for k in ("verdict", "quit_to_usable_ms_p50", "quit_to_usable_ms_max",
-                                                          "budget_ms", "seed_error")}), flush=True)
+                                                          "budget_ms", "seed_error", "artifact")}), flush=True)
     return 0 if passed else (status if status not in (0, None) else 1)
 
 
