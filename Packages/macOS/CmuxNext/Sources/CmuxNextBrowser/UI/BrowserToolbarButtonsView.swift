@@ -93,10 +93,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
     /// The omnibar zoom pill view to anchor the Zoom popover under when `hidesZoomButton` is true.
     weak var zoomPopoverAnchor: NSView?
 
-    /// The buttons not in the toolbar now, unpinned or collapsed (the More
-    /// menu offers their actions).
+    /// The buttons not in the toolbar now: unpinned with nothing to show, collapsed, or never a
+    /// toolbar button (the theme). The More menu offers their actions.
     public var menuButtons: [BrowserToolbarButton] {
-        BrowserToolbarButton.pinnable.filter { !pinned.contains($0) || $0.isCollapsed(at: collapse) }
+        BrowserToolbarButton.allCases.filter { $0 != .overflow && !$0.isShown(at: collapse, facts, pinned: pinned) }
     }
 
     /// The buttons made so far: each is made the first time it shows (a new pane shows More

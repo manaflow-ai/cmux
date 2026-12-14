@@ -153,7 +153,7 @@ export function OfferOptionRows({
               ...(option.disabled ? { disabled: true } : {}),
             }))}
             onChange={(model) => onPick({ model })}
-            buttonClassName="acpmux-task-option-select"
+            buttonClassName="ui-btn acpmux-task-option-select"
             popupClassName="acpmux-task-menu"
             closeOnPick
             align="end"
@@ -172,7 +172,7 @@ export function OfferOptionRows({
             placeholder={t("offer.options.default")}
             options={effort.options.map((option) => ({ value: option.value, label: option.name }))}
             onChange={(value) => onPick({ effort: { configId: effort.configId, value } })}
-            buttonClassName="acpmux-task-option-select"
+            buttonClassName="ui-btn acpmux-task-option-select"
             popupClassName="acpmux-task-menu"
             closeOnPick
             align="end"
@@ -191,7 +191,7 @@ export function OfferOptionRows({
             placeholder={t("offer.options.default")}
             options={modes.map((option) => ({ value: option.value, label: option.name }))}
             onChange={(mode) => onPick({ mode })}
-            buttonClassName="acpmux-task-option-select"
+            buttonClassName="ui-btn acpmux-task-option-select"
             popupClassName="acpmux-task-menu"
             closeOnPick
             align="end"
