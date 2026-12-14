@@ -3340,6 +3340,24 @@ class IsolatedHarnessTest(unittest.TestCase):
                 self.assertIn("keychain was not restored", hv.Side.stop(side)[0])
             self.assertNotIn(unittest.mock.call(capture_kit=None), side.remember.call_args_list)
 
+    def test_failed_native_stop_preserves_worktree_for_retry(self):
+        for failure in (hv.LookError("stop failed"), subprocess.TimeoutExpired("side-instance.sh stop", 120)):
+            with self.subTest(failure=type(failure).__name__):
+                side = unittest.mock.Mock()
+                side.exists.return_value = True
+                side.state.return_value = {"worktree": "/scratch/child", "repo": "/repo"}
+                side.run.side_effect = [failure, ""]
+                with unittest.mock.patch.object(hv, "pooled_web_tree", return_value=False), \
+                        unittest.mock.patch.object(hv, "git") as git:
+                    self.assertEqual(hv.Side.stop(side), [str(failure)])
+                    git.assert_not_called()
+                    side.remember.assert_not_called()
+
+                    self.assertEqual(hv.Side.stop(side), [])
+                    git.assert_called_once_with(Path("/repo"), "worktree", "remove", "--force",
+                                                "/scratch/child", check=False)
+                    self.assertIsNone(side.remember.call_args.kwargs["worktree"])
+
     def test_failed_stop_does_not_remove_the_copy_or_its_cleanup_state(self):
         from types import SimpleNamespace
         side = unittest.mock.Mock()
