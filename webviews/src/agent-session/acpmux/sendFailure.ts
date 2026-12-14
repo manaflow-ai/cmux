@@ -12,7 +12,14 @@ import { errorMessage } from "./transportErrors";
 import { peerLinkFailure, peerLinkLine } from "./hostLine";
 
 /// The causes the failure card names in its own words, with their own way out.
-export type SendCause = "trust-pending" | "trust-untrusted" | "pane" | "too-large" | "host-away" | "attachment" | "other";
+export type SendCause =
+  | "trust-pending"
+  | "trust-untrusted"
+  | "pane"
+  | "too-large"
+  | "host-away"
+  | "attachment"
+  | "other";
 
 type CauseFields = { code?: unknown; reason?: unknown } | null | undefined;
 
