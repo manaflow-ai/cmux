@@ -48,7 +48,7 @@ export function useNativeRowPopupClose(request: NativeRowPopupRequest | null | u
     };
     const onBlur = () => {
       // DIAG(session-menu-unify): revert before review.
-      console.warn(`cmux-menu-diag window-blur hasFocus=${document.hasFocus()}`);
+      (globalThis as { __menuDiag?: string }).__menuDiag = `window-blur hasFocus:${document.hasFocus()}`;
       closeNativeRowPopup("outside");
     };
     window.addEventListener("keydown", onKey, true);

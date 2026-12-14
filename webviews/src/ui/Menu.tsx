@@ -255,10 +255,10 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
           open={isOpen && !surfaceHidden}
           onOpenChange={(next: boolean, details?: { reason?: string }) => {
             // DIAG(session-menu-unify): revert before review.
-            if (!next)
-              console.warn(
-                `cmux-menu-diag close reason=${details?.reason} active=${document.activeElement?.className}`,
-              );
+            if (!next) {
+              (globalThis as { __menuDiag?: string }).__menuDiag =
+                `base:${details?.reason} active:${document.activeElement?.tagName}.${String(document.activeElement?.className).slice(0, 40)} stack:${new Error().stack?.split("\n").slice(1, 4).join("|").slice(0, 200)}`;
+            }
             setMenuOpen(next);
           }}
           onOpenChangeComplete={onOpenChangeComplete}
