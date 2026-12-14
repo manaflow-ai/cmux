@@ -640,9 +640,7 @@ impl Desktop for FakeDesktop {
         let (frame, origin) = match target {
             CaptureTarget::Window(id) => {
                 let w = self
-                    .windows
-                    .iter()
-                    .find(|w| w.id == *id)
+                    .window(id)?
                     .ok_or_else(|| DesktopError::TargetNotFound(id.clone()))?;
                 (w.frame, Point { x: w.frame.x, y: w.frame.y })
             }
