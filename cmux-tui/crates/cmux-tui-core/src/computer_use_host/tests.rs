@@ -23,6 +23,8 @@ fn fake() -> Result<Platform, String> {
 struct InProcess {
     launches: AtomicUsize,
     refuse: Option<String>,
+    /// Pause a launch until the test has changed policy.
+    launch_gate: Option<(mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>)>,
     /// The executable its workers watch (None: the test binary, never replaced).
     executable: Option<PathBuf>,
     /// Where its workers draw the agent cursor (None: no cursor).
@@ -31,6 +33,10 @@ struct InProcess {
 
 impl Launcher for InProcess {
     fn launch(&self, _log: &Path) -> Result<WorkerProcess, String> {
+        if let Some((entered, release)) = &self.launch_gate {
+            entered.send(()).map_err(|e| e.to_string())?;
+            lock(release).recv_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
+        }
         if let Some(reason) = &self.refuse {
             return Err(reason.clone());
         }
@@ -233,6 +239,42 @@ fn off_stops_the_worker_and_answers_off() {
     f.host.set_config(PolicyConfig::default(), config::Source::Settings);
     assert_eq!(f.host.endpoint(ENDPOINT_WAIT)["state"], "ready");
     assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn turning_off_during_startup_wakes_endpoint_waiters_with_off() {
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    // The fixture never opens a desktop or starts a worker: the launch
+    // returns an error after the test releases it.
+    let launcher = InProcess {
+        refuse: Some("fixture launch interrupted".into()),
+        launch_gate: Some((entered_tx, Mutex::new(release_rx))),
+        ..InProcess::default()
+    };
+    let f = fixture("offstart", Mode::FullAccess, launcher);
+    let (answer_tx, answer_rx) = mpsc::sync_channel(1);
+    let host = f.host.clone();
+    let waiter = std::thread::spawn(move || {
+        let _ = answer_tx.send(host.endpoint(Duration::from_secs(10)));
+    });
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // The initial endpoint policy check has completed. Keep the launch
+    // paused until the endpoint caller answers or the watchdog fires.
+    f.host.set_config(
+        PolicyConfig { mode: Mode::Off, ..PolicyConfig::default() },
+        config::Source::Settings,
+    );
+    let answer = answer_rx.recv_timeout(Duration::from_secs(2));
+    release_tx.send(()).unwrap();
+    waiter.join().unwrap();
+    let answer = answer.expect("endpoint did not wake when Computer Use was turned off");
+    assert_eq!(answer["state"], "off", "{answer}");
+    // Let the deliberately interrupted launch finish before fixture cleanup.
+    // Its final phase is independent of the endpoint's off response.
+    drop(lock(&f.host.inner.starting));
+    assert!(lock(&f.host.inner.link).is_none());
 }
 
 #[test]

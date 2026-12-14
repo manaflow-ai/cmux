@@ -136,7 +136,7 @@ fn seen(f: &Facts) -> (Vec<String>, Vec<String>) {
 }
 
 /// What kept the engine from knowing that nothing happened.
-fn unknowns(f: &Facts) -> Vec<&'static str> {
+fn unknowns(f: &Facts, responsive: Option<bool>) -> Vec<&'static str> {
     let mut unknown = Vec::new();
     if f.shows.is_none() {
         unknown.push("effect may not show (button, menu item, key chord or drawn content)");
@@ -167,13 +167,23 @@ fn unknowns(f: &Facts) -> Vec<&'static str> {
     if f.outside.is_none() {
         unknown.push("other-process windows and pasteboard unread");
     }
-    if f.responsive != Some(true) {
+    if responsive != Some(true) {
         unknown.push("app did not answer accessibility after settling");
     }
     unknown
 }
 
 pub fn decide(f: &Facts) -> Verdict {
+    decide_with_responsiveness(f, || f.responsive)
+}
+
+/// The extra responsiveness request is useful only if the verdict reaches
+/// the unchanged/unknown branch. Preserve its diagnostic there while avoiding
+/// an accessibility round trip for a confirmed or visibly changed action.
+pub(crate) fn decide_with_responsiveness(
+    f: &Facts,
+    responsive: impl FnOnce() -> Option<bool>,
+) -> Verdict {
     let (mut seen, side) = seen(f);
     if f.evidence == "confirmed" {
         let mut reason = "the target reads back the intended effect".to_string();
@@ -200,7 +210,7 @@ pub fn decide(f: &Facts) -> Verdict {
             ),
         };
     }
-    let unknown = unknowns(f);
+    let unknown = unknowns(f, responsive());
     if unknown.is_empty() {
         let ms = f.settled_ms.unwrap_or(0);
         return Verdict {

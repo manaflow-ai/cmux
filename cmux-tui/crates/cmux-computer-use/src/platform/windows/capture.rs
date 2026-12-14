@@ -84,12 +84,16 @@ impl Dib {
     }
 
     fn rgba(&self) -> Vec<u8> {
+        self.rgba_crop(0, 0, self.width as usize, self.height as usize).0
+    }
+
+    fn rgba_crop(&self, x: usize, y: usize, width: usize, height: usize) -> (Vec<u8>, usize, usize) {
         let (w, h) = (self.width as usize, self.height as usize);
         // SAFETY: GDI is flushed, then the section holds w*h*4 bytes.
         unsafe {
             let _ = GdiFlush();
             let bgra = std::slice::from_raw_parts(self.bits, w * h * 4);
-            pure::bgra_to_rgba(bgra, w, h, w * 4)
+            pure::bgra_crop_to_rgba(bgra, w, h, x, y, width, height)
         }
     }
 }
@@ -162,13 +166,9 @@ pub fn window(h: Hwnd) -> DResult<RawFrame> {
     // SAFETY: draws into our own DC.
     let printed =
         unsafe { PrintWindow(hwnd, dib.dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)) }.as_bool();
-    let full = dib.rgba();
-    // PrintWindow renders the whole window rectangle; crop it to the visible
+    // PrintWindow renders the whole window rectangle; convert only its visible
     // frame so the image's origin is the frame we list.
-    let (rgba, width, height) = pure::crop_rgba(
-        &full,
-        dib.width as usize,
-        dib.height as usize,
+    let (rgba, width, height) = dib.rgba_crop(
         (frame.left - outer.left).max(0) as usize,
         (frame.top - outer.top).max(0) as usize,
         (frame.right - frame.left).max(0) as usize,
