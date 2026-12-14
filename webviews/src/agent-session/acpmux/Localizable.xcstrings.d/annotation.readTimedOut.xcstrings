@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "annotation.readTimedOut" : {
+      "comment" : "Agent pane",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A file is still being read, so nothing was sent. Send again, or remove the file"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

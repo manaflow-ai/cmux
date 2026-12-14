@@ -28,8 +28,36 @@ fn an_older_target_is_unasked_and_a_refusal_keeps_the_daemons_code() {
         refusal_code(&daemon(-32000, "transfer.exists: chat s is here already")),
         Some("transfer.exists")
     );
+    assert_eq!(
+        refusal_code(&daemon(
+            -32000,
+            r#"transfer.auth: harness "codex" is signed out on this machine"#
+        )),
+        Some("transfer.auth")
+    );
     assert_eq!(refusal_code(&daemon(-32000, "transfer.harnessed: no")), None);
     assert_eq!(refusal_code(&anyhow!("ssh failed")), None);
+}
+
+#[test]
+fn sessions_or_own_falls_back_to_session_id_then_name() {
+    assert_eq!(
+        sessions_or_own_with(&["explicit".into()], |_| Some("own".into())),
+        vec!["explicit"]
+    );
+    assert_eq!(
+        sessions_or_own_with(&[], |k| match k {
+            "ACPMUX_SESSION_ID" => Some("s-id-1".into()),
+            "ACPMUX_SESSION_NAME" => Some("s-name-1".into()),
+            _ => None,
+        }),
+        vec!["s-id-1"]
+    );
+    assert_eq!(
+        sessions_or_own_with(&[], |k| (k == "ACPMUX_SESSION_NAME").then(|| "s-name-1".into())),
+        vec!["s-name-1"]
+    );
+    assert!(sessions_or_own_with(&[], |_| None).is_empty());
 }
 
 #[test]
