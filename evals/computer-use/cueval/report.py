@@ -70,12 +70,11 @@ th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;white-
 
 def render(out_dir: str, title: str = "cmux Computer Use evals", run_ids: list[str] | None = None) -> str:
     rows = _load(os.path.join(out_dir, "results.jsonl"))
-    tool = _load(os.path.join(out_dir, "tool-tier.jsonl"))
+    # --runs selects agent runs. Tool-tier receipts have a separate scope.
+    tool = [] if run_ids else _load(os.path.join(out_dir, "tool-tier.jsonl"))
     if run_ids:
         selected = set(run_ids)
         rows = [r for r in rows if r.get("run_id") in selected]
-        # --runs selects agent runs. Tool-tier receipts have a separate scope.
-        tool = []
     parts = [f"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
              f"<title>CU eval report</title><style>{CSS}</style></head><body><h1>{html.escape(title)}</h1>"]
     if run_ids:
