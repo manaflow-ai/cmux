@@ -79,6 +79,10 @@ path = "tests/test_ci_apt_skips_baked_packages.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_attest_store_reserve.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_auth_coordinator_model.py"
 lane = "linux-guard"
 
@@ -587,6 +591,18 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_hourly_full_tier.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_incident_receipt_observation.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_incident_receipt_replay.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_incident_web_control.py"
 lane = "linux-guard"
 
 [[test]]
