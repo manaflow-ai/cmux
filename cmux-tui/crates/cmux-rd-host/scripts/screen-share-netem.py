@@ -45,6 +45,7 @@ attempt did not recover or took longer than MS to. CI runs the 10 s and 60 s row
 An attempt that does not connect, or ends before its samples, counts as a failed connect.
 """
 import argparse, json, os, select, shutil, subprocess, sys, time
+from bisect import bisect_left
 
 HOST_NS, VIEW_NS = "rdshare-h", "rdshare-v"
 HOST_IP, VIEW_IP = "10.77.0.1", "10.77.0.2"
@@ -345,11 +346,13 @@ def stage_samples(samples, log_lines):
     frames = {capture_end(d): d for d in log_lines if capture_end(d) is not None}
     injects = sorted((d for d in log_lines if "inject_us" in d and d.get("recv_us")),
                      key=lambda d: d["recv_us"])
+    recv_times = [d["recv_us"] for d in injects]
     out = []
     for s in samples:
         sent_us = s["sent_ns"] / 1000
         f = frames.get(s.get("capture_us"))
-        inj = next((d for d in injects if d["recv_us"] >= sent_us), None)
+        i = bisect_left(recv_times, sent_us)
+        inj = injects[i] if i < len(injects) else None
         row = {"total": (s["decoded_ns"] - s["sent_ns"]) / 1e6}
         if inj and (f is None or inj["inject_us"] <= capture_end(f)):
             row["up"] = (inj["recv_us"] - sent_us) / 1000
