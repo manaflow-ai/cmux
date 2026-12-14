@@ -11,7 +11,7 @@
 //! worker runs on its own thread. Without it (tests, a worker not on the
 //! main thread) [`cursor_overlay`] is [`NoCursor`]. Events go to a glide
 //! thread ([`crate::cursor_draw`] decides where and when), which hands each
-//! frame's panel origin to the main queue.
+//! frame's panel origin to a coalescing mailbox on the main queue.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -29,7 +29,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use super::cgwindows::{self, CgWindow};
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
 use crate::cursor::{CursorEvent, CursorSink, NoCursor};
-use crate::cursor_draw::{Draw, LINGER, Track, codex_glide, first_show};
+use crate::cursor_draw::{Draw, LINGER, LatestFrame, Track, codex_glide, first_show};
 use crate::desktop::Point;
 
 /// The panel's side, in points.
@@ -520,16 +520,22 @@ fn glide_loop(rx: Receiver<Msg>) {
     }
 }
 
+// One process owns one overlay panel. A busy AppKit thread needs only the
+// latest presentation state, including Hide, never a backlog of old frames.
+static PENDING_FRAME: LatestFrame<Op> = LatestFrame::new();
+
 fn on_main(op: Op) {
-    extern "C" fn run(context: *mut c_void) {
-        // SAFETY: the Box this was made from in on_main, run once.
-        let op = unsafe { Box::from_raw(context.cast::<Op>()) };
-        autoreleasepool(|_| apply(*op));
+    extern "C" fn run(_context: *mut c_void) {
+        if let Some(op) = PENDING_FRAME.take() {
+            autoreleasepool(|_| apply(op));
+        }
     }
-    let context = Box::into_raw(Box::new(op)).cast::<c_void>();
-    // SAFETY: the main queue lives for the process; `run` takes ownership of `context`.
-    unsafe {
-        dispatch_async_f((&raw const _dispatch_main_q).cast(), context, run);
+    if PENDING_FRAME.publish(op) {
+        // SAFETY: the main queue lives for the process; run uses the static
+        // mailbox and does not dereference or own a context pointer.
+        unsafe {
+            dispatch_async_f((&raw const _dispatch_main_q).cast(), std::ptr::null_mut(), run);
+        }
     }
 }
 
