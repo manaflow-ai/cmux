@@ -976,11 +976,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const above = root.querySelector<HTMLElement>(`#${CSS.escape(rowDomId(rows[at - 1]!.id))}`);
     if (!live || !above || above.offsetHeight === 0) return;
     if (!/^translateY\(/.test(live.style.transform)) return;
-    const bottom =
-      (parseFloat(above.style.top) || 0) +
-      (parseFloat(above.style.marginTop) || 0) +
-      above.getBoundingClientRect().height;
-    const target = bottom + placedLayoutRef.current.geometry.gapAt(at);
+    const parent = live.offsetParent;
+    if (!parent) return;
+    const bottom = above.getBoundingClientRect().bottom - parent.getBoundingClientRect().top;
+    const geo = placedLayoutRef.current.geometry;
+    const measuredBottom = geo.topAt(at - 1) + THREAD_TOP + geo.heightAt(at - 1);
+    const target = geo.topAt(at) + THREAD_TOP + (bottom - measuredBottom);
     const now = /^translateY\((-?[\d.]+)px\)/.exec(live.style.transform);
     if (now && Math.abs(Number(now[1]) - target) > 0.01) live.style.transform = `translateY(${target}px)`;
   });
