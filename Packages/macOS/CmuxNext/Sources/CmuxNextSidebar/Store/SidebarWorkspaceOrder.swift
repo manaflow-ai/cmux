@@ -45,17 +45,16 @@ public nonisolated struct SidebarWorkspaceOrder: Sendable, Equatable {
     /// - Parameter members: Workspace ids (`WorkspaceID.rawValue`), in membership order.
     /// - Returns: The same ids, the listed ones in sidebar order.
     public func ordering(_ members: [String]) -> [String] {
-        var slots: [Int] = []
-        var listed: [(position: Int, id: String)] = []
+        var listed: [(slot: Int, position: Int)] = []
         for (slot, id) in members.enumerated() {
             guard let position = positions[WorkspaceID(id)] else { continue }
-            slots.append(slot)
-            listed.append((position, id))
+            listed.append((slot, position))
         }
-        guard !listed.isEmpty else { return members }
-        listed.sort { $0.position < $1.position }
+        // Already ordered: preserve the original array and skip sorting and copying its strings.
+        guard zip(listed, listed.dropFirst()).contains(where: { $0.position > $1.position }) else { return members }
+        let sorted = listed.sorted { $0.position < $1.position }
         var ordered = members
-        for (slot, entry) in zip(slots, listed) { ordered[slot] = entry.id }
+        for (slot, entry) in zip(listed, sorted) { ordered[slot.slot] = members[entry.slot] }
         return ordered
     }
 
