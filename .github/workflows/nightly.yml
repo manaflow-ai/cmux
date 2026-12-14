@@ -7669,7 +7669,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
-      - name: Skip when the feed already offers this build's deltas
+      - name: Skip when the feed has this build's deltas
         id: deltas-needed
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"
       - name: Select Xcode for nightly-next deltas
@@ -7684,7 +7684,7 @@ jobs:
       - name: Isolate the downloaded artifact
         if: *deltas-needed
         id: delta-input
-        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh"
       - name: Read the build's DMG from the feed
         if: *deltas-needed
         id: feed-dmg
@@ -7694,7 +7694,7 @@ jobs:
           DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-feed.sh"
       - name: Download the build's DMG
-        if: steps.deltas-needed.outputs.needed == 'true' && steps.feed-dmg.outcome != 'success'
+        if: steps.feed-dmg.outcome == 'failure'
         uses: &a-download-v4 actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cmux-nightly-variant-arm64

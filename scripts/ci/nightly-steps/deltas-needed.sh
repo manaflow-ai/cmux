@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# nightly.yml nightly-next-deltas-prebuild: "Skip when the feed already offers this build's deltas".
+# nightly.yml nightly-next-deltas-prebuild: "Skip when the feed has this build's deltas".
 # RFD 0217 (the signer only signs): the checks appcast-with-nearest-deltas.sh after-feed makes first, made here on
 # the build pool, so the signer Mac is claimed only when there are deltas to sign. needed=false when a newer build
 # is on the feed (or it is unreadable) or this build's item already offers deltas (the prebuild in
