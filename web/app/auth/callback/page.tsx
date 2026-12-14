@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
+import { routing, type Locale } from "../../../i18n/routing";
 
 export const instant = false;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations("emailSignInCallback");
+  const t = await getTranslations({
+    locale: await callbackLocale(),
+    namespace: "emailSignInCallback",
+  });
   return {
     title: t("title"),
     robots: { index: false, follow: false },
@@ -18,7 +23,10 @@ export async function generateMetadata(): Promise<Metadata> {
 // must never read, forward or redeem the query: redeeming it here would spend
 // the code and make the app reject it.
 export default async function EmailSignInCallbackPage() {
-  const t = await getTranslations("emailSignInCallback");
+  const t = await getTranslations({
+    locale: await callbackLocale(),
+    namespace: "emailSignInCallback",
+  });
   return (
     <main
       className="flex min-h-screen items-center justify-center bg-background px-4 py-12 text-foreground"
@@ -39,4 +47,11 @@ export default async function EmailSignInCallbackPage() {
       </section>
     </main>
   );
+}
+
+async function callbackLocale(): Promise<Locale> {
+  const value = (await headers()).get("x-next-intl-locale");
+  return routing.locales.includes(value as Locale)
+    ? (value as Locale)
+    : routing.defaultLocale;
 }

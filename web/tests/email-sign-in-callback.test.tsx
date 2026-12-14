@@ -15,12 +15,18 @@ for (const locale of locales) {
 let currentLocale: Locale = "en";
 
 mock.module("next-intl/server", () => ({
-  getTranslations: async (namespace: string) =>
+  getTranslations: async (
+    options: string | { locale: Locale; namespace: string },
+  ) =>
     createTranslator({
-      locale: currentLocale,
+      locale: typeof options === "string" ? currentLocale : options.locale,
       messages: messagesByLocale[currentLocale],
-      namespace: namespace as never,
+      namespace: (typeof options === "string" ? options : options.namespace) as never,
     }),
+}));
+
+mock.module("next/headers", () => ({
+  headers: async () => new Headers({ "x-next-intl-locale": currentLocale }),
 }));
 
 const { default: EmailSignInCallbackPage, generateMetadata } = await import(
@@ -57,6 +63,15 @@ describe("email sign-in link target", () => {
     expect(html).toContain("6-character code");
     expect(html).toContain('href="/handler/sign-in"');
     expect(html).not.toContain("abc123nonce");
+  });
+
+  test("uses the proxy-selected locale for the root callback page", async () => {
+    currentLocale = "ja";
+    const html = renderToStaticMarkup(await EmailSignInCallbackPage());
+
+    expect(html).toContain(messagesByLocale.ja.emailSignInCallback.title);
+    expect(html).toContain(messagesByLocale.ja.emailSignInCallback.body);
+    expect(html).not.toContain(messagesByLocale.en.emailSignInCallback.title);
   });
 
   test("keeps the page out of search and strips the code from referrers", async () => {
