@@ -158,6 +158,19 @@ ALLOWED: dict[str, str] = {
         "retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit runs a verify again only after GitHub refused "
         "it for the rate limit, sleeping to the reset (rate_limit reads are free) within CMUX_GH_RATE_LIMIT_WAIT_S and "
         "the job's deadline",
+    # webviews_test_history.py's one loop is fetch-verdict's wait (85792eca2): one artifact listing every VERDICT_POLL_S
+    # (30 s), only while the webviews-base-verdict run at the sha is unfinished, up to --wait seconds. No cmux workflow
+    # runs fetch-verdict yet (2026-12-12), so none of these steps enters it; a step that does needs its own entry.
+    'ci-web.yml: Hand the duration manifest to the shards':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    'ci-web.yml: Download the files that passed at the previous head':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    "ci-web.yml: Restore the base's webview test history":
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    'ci-web.yml: Restore the history':
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
+    "cmux-next-web.yml: Restore the base's webview test history":
+        'no wait here: webviews_test_history.py, never its fetch-verdict; the script\'s only loop is fetch-verdict\'s bounded wait, not run by this step',
     "gallery-advisory.yml: Update the PR's gallery section":
         'pr_status.py: a request is retried only after a rate limit or 5xx (at most 5 waits); the settle re-read after a write runs at most 4 rounds',
     'pr-status.yml: Write the line':

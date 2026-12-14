@@ -1378,6 +1378,8 @@ def full_ci_app_compile(root: Path, event: str, changed: list[str], labels: set[
     other full-ci tiers stay. Every feat-cmux-next push still runs the Release compile (path_route: push), so the
     merge is fully covered, as fast_tier_cargo_route.py does for the cargo fast tier under full-ci."""
     reach = path_route(root, event, changed, labels - {"full-ci"}, base_workflow, repin)
+    # Preserve the ordinary route's bounded selection for the PR fleet lane.
+    result.priority_suites = reach.priority_suites.copy()
     if reach.full or reach.native or reach.mac_release or reach.cmuxnext_swift:
         return
     result.native = result.mac_release = False
@@ -1743,6 +1745,7 @@ def main(argv: list[str]) -> int:
             for key in ("generated", "native", "swift_canary", "cmuxnext_swift", "mac_release", "scheme", "swift", "daemon", "fast_tier", "full", "hot_only"):
                 stream.write(f"| {key} | {values[key]} |\n")
             stream.write(f"\nSwift test targets: {values['swift_targets'] or 'none'}\n\n")
+            stream.write(f"PR priority Swift suites: {', '.join(sorted(result.priority_suites)) or 'none'}\n\n")
             stream.write(f"Swift canary targets: {values['swift_canary_targets'] or 'none'}\n\n")
             for reason in dict.fromkeys(result.reasons):
                 stream.write(f"- {reason}\n")
