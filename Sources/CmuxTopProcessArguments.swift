@@ -89,7 +89,8 @@ extension CmuxTopProcessSnapshot {
     static func kernProcArgsBytes(for pid: Int) -> [UInt8]? {
         // One read at the kernel's limit needs no size query. If that is refused,
         // ask for the size: a wrong limit must cost a retry, never hide a process.
-        if let bytes = kernProcArgsBytes(for: pid, capacity: Int(ARG_MAX)) { return bytes }
+        // A read that fills the limit may be cut short, so it needs the size too.
+        if let bytes = kernProcArgsBytes(for: pid, capacity: Int(ARG_MAX)), bytes.count < Int(ARG_MAX) { return bytes }
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
         var size: size_t = 0
         guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0 else { return nil }
