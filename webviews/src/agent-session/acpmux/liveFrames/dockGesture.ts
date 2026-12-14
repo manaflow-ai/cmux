@@ -8,6 +8,16 @@ export class DockGesture {
   private active: ActiveDrag | undefined;
 
   begin(kind: Kind, pointer: DockPointer): boolean {
+    const from = this.active;
+    if (from?.target.hasPointerCapture(from.pointerId)) return false;
+    this.active = undefined;
+    try {
+      pointer.currentTarget.setPointerCapture(pointer.pointerId);
+    } catch {
+      // The pointer may have gone away before capture was requested.
+      return false;
+    }
+    if (!pointer.currentTarget.hasPointerCapture(pointer.pointerId)) return false;
     this.active = {
       kind,
       pointerId: pointer.pointerId,
@@ -15,13 +25,16 @@ export class DockGesture {
       x: pointer.clientX,
       y: pointer.clientY,
     };
-    pointer.currentTarget.setPointerCapture(pointer.pointerId);
     return true;
   }
 
   track(pointer: DockPointer): { kind: Kind; dx: number; dy: number } | undefined {
     const from = this.active;
-    if (!from) return;
+    if (!from || from.pointerId !== pointer.pointerId || from.target !== pointer.currentTarget) return;
+    if (!from.target.hasPointerCapture(from.pointerId)) {
+      this.active = undefined;
+      return;
+    }
     const dx = pointer.clientX - from.x;
     const dy = pointer.clientY - from.y;
     this.active = { ...from, x: pointer.clientX, y: pointer.clientY };
@@ -29,9 +42,11 @@ export class DockGesture {
   }
 
   end(pointer: DockPointer): void {
+    const from = this.active;
+    if (!from || from.pointerId !== pointer.pointerId || from.target !== pointer.currentTarget) return;
     this.active = undefined;
-    if (pointer.currentTarget.hasPointerCapture(pointer.pointerId)) {
-      pointer.currentTarget.releasePointerCapture(pointer.pointerId);
+    if (from.target.hasPointerCapture(from.pointerId)) {
+      from.target.releasePointerCapture(from.pointerId);
     }
   }
 }
