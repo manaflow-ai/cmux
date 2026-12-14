@@ -69,16 +69,35 @@ final class PreviewCopyCache: @unchecked Sendable {
         }
     }
 
+    /// The kept copy's bytes (mapped, not read), marked opened now. Nil when the file is not the
+    /// size its record says.
+    func data(of kept: Kept) -> Data? {
+        lock.withLock {
+            guard let data = try? Data(contentsOf: kept.data, options: .mappedIfSafe), Int64(data.count) == kept.size else { return nil }
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.data.deletingLastPathComponent().path)
+            return data
+        }
+    }
+
     /// Keeps the finished read at `file` as `path`'s copy for `scope`. Best effort: a copy that
     /// cannot be kept costs the next open a read, nothing else.
     func keep(scope: String, path: String, size: Int64, tag: String, from file: URL) {
+        keep(scope: scope, path: path, size: size, tag: tag) { try FileManager.default.copyItem(at: file, to: $0) }
+    }
+
+    /// Keeps `data` as `path`'s copy for `scope` (bytes that were never a file here).
+    func keep(scope: String, path: String, tag: String, data: Data) {
+        keep(scope: scope, path: path, size: Int64(data.count), tag: tag) { try data.write(to: $0) }
+    }
+
+    private func keep(scope: String, path: String, size: Int64, tag: String, write: (URL) throws -> Void) {
         guard !tag.isEmpty, size > 0, size <= largestBytes else { return }
         lock.withLock {
             let folder = folder(scope: scope, path: path)
             try? FileManager.default.removeItem(at: folder)
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try FileManager.default.copyItem(at: file, to: folder.appendingPathComponent("data"))
+                try write(folder.appendingPathComponent("data"))
                 // The record goes last: a copy without one is not a kept copy.
                 try JSONEncoder().encode(Record(size: size, tag: tag))
                     .write(to: folder.appendingPathComponent("record.json"), options: .atomic)
@@ -111,4 +130,63 @@ final class PreviewCopyCache: @unchecked Sendable {
     func clear() {
         lock.withLock { try? FileManager.default.removeItem(at: root) }
     }
+
+    /// Bytes of every kept copy now (tests).
+    var byteCount: Int64 {
+        lock.withLock {
+            let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            return folders.reduce(Int64(0)) { total, folder in
+                let size = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("data").path))?[.size] as? NSNumber
+                return total + (size?.int64Value ?? 0)
+            }
+        }
+    }
+}
+
+/// A conversation's attachment bytes among the kept files, named by their SHA-256: a picture read
+/// from a Mac once (or sent from this phone) is on this phone at the next launch, where every cold
+/// launch read it whole again (21.75 MB in 84 requests for one 21.6 MB picture, 2026-12-13).
+///
+/// They share ``PreviewCopyCache``'s room, rules and folder: at most its `limitBytes` together
+/// with the kept previews (512 MB) and `largestBytes` a file, the least recently shown leaving
+/// first, kept per `scope` (the account and the Mac), emptied at sign-out.
+public struct KeptAttachmentCopies: Sendable {
+    public static let shared = KeptAttachmentCopies(cache: .shared)
+
+    private let cache: PreviewCopyCache
+
+    init(cache: PreviewCopyCache) {
+        self.cache = cache
+    }
+
+    /// A store of its own under `root` (tests).
+    public init(root: URL, limitBytes: Int64, largestBytes: Int64) {
+        cache = PreviewCopyCache(root: root, limitBytes: limitBytes, largestBytes: largestBytes)
+    }
+
+    private static func path(_ hash: String) -> String { "attachment:\(hash.lowercased())" }
+
+    /// Whether `hash`'s bytes are kept for `scope`.
+    public func holds(scope: String, hash: String) -> Bool {
+        cache.kept(scope: scope, path: Self.path(hash)) != nil
+    }
+
+    /// `hash`'s bytes kept for `scope`, shown now (the last to leave).
+    public func data(scope: String, hash: String) -> Data? {
+        guard let kept = cache.kept(scope: scope, path: Self.path(hash)), kept.tag == hash.lowercased() else { return nil }
+        return cache.data(of: kept)
+    }
+
+    /// Keeps `data` for `scope`. The caller has checked that `hash` is its SHA-256.
+    public func keep(_ data: Data, scope: String, hash: String) {
+        cache.keep(scope: scope, path: Self.path(hash), tag: hash.lowercased(), data: data)
+    }
+
+    /// Forgets every kept file, the previews too (sign-out).
+    public func clear() {
+        cache.clear()
+    }
+
+    /// Bytes kept now, the previews too (tests).
+    public var byteCount: Int64 { cache.byteCount }
 }

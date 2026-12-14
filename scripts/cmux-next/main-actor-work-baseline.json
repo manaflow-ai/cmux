@@ -329,10 +329,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/PasswordCSVFiles.swift": {
   "synchronous file write or file-system change": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/PageFactory.swift": {
-  "JSON / property-list decode": 2,
-  "JSON / property-list encode": 5
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/SettingsPageProvider+Backdrop.swift": {
   "synchronous file write or file-system change": 1
  },
@@ -575,9 +571,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ImportCardJSON.swift": {
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/ChiefLauncherPanel.swift": {
-  "string scan inside a loop": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenHubDebug.swift": {
   "JSON / property-list decode": 2,

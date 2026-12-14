@@ -125,3 +125,20 @@ fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
         ]
     );
 }
+
+#[test]
+fn a_delivery_held_in_an_idle_inbox_never_reads_plain_delivered() {
+    let held = json!({"deliveryId": "d4", "target": "host/lane", "status": "delivered",
+        "attempts": 1, "createdAt": 10_000, "error": null,
+        "accepted": {"heldInInbox": true}});
+    assert_eq!(state_label(&held), INBOX_LABEL);
+    let line = status_line(&held);
+    assert!(line.starts_with("inbox (receiver idle, not woken)  host/lane  attempt 1"), "{line}");
+    let v = json!({"pending": 0, "deliveries": [held]});
+    assert_eq!(
+        list_lines(&v, 70_000)[1],
+        "inbox (receiver idle, not woken)  host/lane  60s ago  attempt 1  d4"
+    );
+    let woke = json!({"status": "delivered", "accepted": {"turnId": "t1"}});
+    assert_eq!(state_label(&woke), "delivered");
+}

@@ -69,6 +69,30 @@ import Testing
         #expect(updating.state.actionID == nil, "a catch-up has nothing to tap")
     }
 
+    /// A read of the chat that fails says so, and the line goes when the source takes it back (a
+    /// read caught up, or the link dropped): it never outlives the failure. A refused send said
+    /// meanwhile is not taken back with it.
+    @Test func aFailingReadIsSaidUntilTheSourceTakesItBack() throws {
+        let store = makeStore()
+        store.apply(.loadFailed("Couldn't connect to Demo Mac"))
+        let notice = try #require(store.pageNotice)
+        #expect(notice.state.text == "Couldn't connect to Demo Mac")
+        #expect(notice.state.elementID == "agentChat.loadFailure")
+        #expect(store.clientError == nil, "a failing read is not a refused send")
+        store.apply(.loadFailed(nil))
+        #expect(store.pageNotice == nil, "caught up: nothing is said")
+
+        store.apply(.loadFailed("Couldn't connect to Demo Mac"))
+        store.clientError = "Couldn't reach Demo Mac. Your message is still in the composer."
+        store.apply(.loadFailed(nil))
+        #expect(store.pageNotice?.state.text == "Couldn't reach Demo Mac. Your message is still in the composer.")
+
+        store.clientError = nil
+        store.apply(.loadFailed("Couldn't connect to Demo Mac"))
+        store.pageNotice?.dismiss?()
+        #expect(store.pageNotice == nil, "a dismissal hides this failure")
+    }
+
     /// A refused send says so at once (the person is waiting on it); a dismissal clears it.
     @Test func aRefusedSendShowsAtOnceAndADismissalClearsIt() throws {
         let store = makeStore(delay: QuietStatusGate.threshold)

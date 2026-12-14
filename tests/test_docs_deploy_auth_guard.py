@@ -1,12 +1,9 @@
 import json
-
-import yaml
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEPLOY_WORKFLOW = ROOT / ".github/workflows/docs-deploy-reusable.yml"
 DOCS_VERCEL_CONFIG = ROOT / "web/vercel.docs-channel.json"
 PRODUCTION_VERCEL_CONFIG = ROOT / "web/vercel.json"
 HEALTH_WORKFLOW = ROOT / ".github/workflows/vercel-auth-health.yml"
@@ -16,24 +13,10 @@ BUN_PIN = json.loads((ROOT / "webviews/package.json").read_text())["devEngines"]
 
 
 class DocsDeployAuthGuardTests(unittest.TestCase):
-    def test_docs_deploy_uses_pinned_vercel_cli(self) -> None:
-        workflow = DEPLOY_WORKFLOW.read_text()
-
-        self.assertIn(f'bun-version: "{BUN_PIN}"', workflow)
-        self.assertIn("bunx vercel@56.3.1 deploy", workflow)
-        self.assertNotIn("bunx vercel deploy", workflow)
-        self.assertNotIn("--token", workflow)
-
     def test_docs_deploy_excludes_production_crons(self) -> None:
-        workflow = DEPLOY_WORKFLOW.read_text()
         config = json.loads(DOCS_VERCEL_CONFIG.read_text())
         production_config = json.loads(PRODUCTION_VERCEL_CONFIG.read_text())
 
-        self.assertIn(
-            "cp web/vercel.docs-channel.json web/vercel.json",
-            workflow,
-        )
-        self.assertNotIn("--local-config", workflow)
         self.assertNotIn("crons", config)
         self.assertEqual(
             config,

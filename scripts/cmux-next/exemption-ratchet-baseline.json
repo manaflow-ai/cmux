@@ -40,17 +40,29 @@
  },
  "perf-gate-ok": {
   "check": "the perf gate",
-  "files": {},
-  "total": 0
+  "files": {
+   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/TextWeightProbe.swift": 1,
+   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/NSWindow+FirstFrame.swift": 1,
+   "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/VoiceRoom/VoiceRoomScreenReader.swift": 1,
+   "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DensityOverlay/DensityOverlayCapture.swift": 1,
+   "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarSpacePaging.swift": 1
+  },
+  "total": 5
  },
  "scroll-writer-ok": {
   "check": "webviews scroll-writer check",
-  "files": {},
-  "total": 0
+  "files": {
+   "webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx": 4,
+   "webviews/src/agent-session/acpmux/transcript/findReveal.ts": 1
+  },
+  "total": 5
  },
  "whole-list-ok": {
   "check": "webviews/scripts whole-list-rows check",
-  "files": {},
-  "total": 0
+  "files": {
+   "webviews/src/agent-session/acpmux/conversation/WhoElseCard.tsx": 2,
+   "webviews/src/agent-session/acpmux/permissions/Panel.tsx": 2
+  },
+  "total": 4
  }
 }

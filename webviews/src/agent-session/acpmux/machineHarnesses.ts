@@ -29,7 +29,7 @@ export function readMachineHarnesses(reply: unknown): MachineHarnesses | undefin
   for (const [id, row] of rows) {
     if (!id || !row || typeof row !== "object") continue;
     const harness = row as { kind?: unknown; pickerHidden?: unknown; unavailable?: unknown };
-    if (!isPickerHarness(harness)) continue;
+    if (!isPickerHarness(harness, id)) continue;
     if (typeof harness.unavailable === "string" && harness.unavailable) continue;
     ids.add(id);
   }

@@ -63,7 +63,7 @@ extension BrowserTab {
 
     /// Tells the page its `send_all` was delivered (`ok`): the picks at `selectors` (the ones sent) leave it.
     public func finishDesignModeSend(_ ok: Bool, selectors: [String]) async {
-        let list = (try? JSONSerialization.data(withJSONObject: selectors)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        let list = await jsonObjectText(selectors, fallback: "[]")
         _ = try? await evaluate("globalThis.__cmuxDesignMode?.sendFinished(\(ok), \(list)); true", world: .isolated, gesture: .cmux)
     }
 
@@ -116,7 +116,7 @@ extension BrowserTab {
 
 /// `object` as JSON text with sorted keys (`{}` when it cannot be written), encoded off the main
 /// actor: pin numbers grow with the picks, a thread's reply with the agent's answer.
-@concurrent private nonisolated func jsonObjectText(_ object: some Sendable) async -> String {
-    let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
+@concurrent private nonisolated func jsonObjectText(_ object: some Sendable, fallback: String = "{}") async -> String {
+    let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data(fallback.utf8)
     return String(decoding: data, as: UTF8.self)
 }

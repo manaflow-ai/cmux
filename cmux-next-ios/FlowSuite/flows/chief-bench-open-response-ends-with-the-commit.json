@@ -1,0 +1,16 @@
+{
+  "id": "chief-bench-open-response-ends-with-the-commit",
+  "title": "The Chief bench counts the commit that shows a kept conversation as part of the tab switch's response, whichever side of it the recorder's frame callback ran, and a frame from before the switch was asked does not show the open",
+  "source": [
+    "aziz:conversation-late-frames"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefBenchOpenResponseTests"
+  ],
+  "ui": [],
+  "swift": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/ChiefBenchOpenResponse.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/ChiefBenchRecorder.swift"
+  ]
+}

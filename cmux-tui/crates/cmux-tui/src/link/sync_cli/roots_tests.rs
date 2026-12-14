@@ -119,7 +119,7 @@ fn a_kept_alive_tree_is_the_tree_the_last_push_registered() {
     let files = files_named(&next, &[]);
     let pushed: Chunks = [(sha(2), vec![sha(3), sha(4)])].into_iter().collect();
     let at_push = blobs_needed(&files, &chunks_kept(Chunks::new(), &pushed, &files));
-    let again = blobs_needed(&files, &chunks_kept(pushed.clone(), &Chunks::new(), &files));
+    let again = blobs_needed(&files, &chunks_kept(pushed, &Chunks::new(), &files));
     assert_eq!(tree(&again), tree(&at_push));
     assert_eq!(at_push, [sha(1), sha(3), sha(4)].into_iter().collect());
 }

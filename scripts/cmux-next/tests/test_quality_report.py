@@ -10,6 +10,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("quality_report", os.path.join(HERE, "..", "quality-report.py"))
 qr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qr)
+# The nightly speed cases were written against the first budget (30 min) and keep it; NightlySpeed checks the
+# shipped value (15 min).
+SHIPPED_SPEED_BUDGET_MIN = qr.SPEED_BUDGET_MIN
+qr.SPEED_BUDGET_MIN = 30.0
 
 T = datetime.datetime(2026, 11, 10, 9, 0, tzinfo=datetime.timezone.utc)
 SINCE = T - datetime.timedelta(hours=24)
@@ -991,6 +995,10 @@ class FirstUserJourney(unittest.TestCase):
 
 
 class NightlySpeed(unittest.TestCase):
+    def test_the_budget_is_fifteen_minutes(self):
+        # Leo, 2026-12-13: the nightly target is 15 minutes, merge to feed.
+        self.assertEqual(SHIPPED_SPEED_BUDGET_MIN, 15.0)
+
     """The nightly_speed metric from scripts/ci/nightly_speed.py's history in its cmuxterm-hq issue."""
 
     DOC = {"budget_min": 30.0, "top_stages": ["promote", "c_build", "g_sign"], "records": [

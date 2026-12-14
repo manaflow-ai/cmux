@@ -3585,8 +3585,8 @@ fn refresh_reuses_matching_provider_snapshot_revisions() {
     let listener = socket.listener();
     let catalog = provider_managed_snapshot(7);
     let workspace = active_workspace_snapshot(11);
-    let server_catalog = catalog.clone();
-    let server_workspace = workspace.clone();
+    let server_catalog = catalog;
+    let server_workspace = workspace;
     let server = thread::spawn(move || {
         let (mut stream, mut reader) = serve_initial_snapshot(&listener, server_catalog.clone());
         serve_workspace_snapshot(&mut stream, &mut reader, &server_workspace);

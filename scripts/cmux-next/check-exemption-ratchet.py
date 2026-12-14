@@ -38,8 +38,11 @@ import tomllib
 BASELINE = "scripts/cmux-next/exemption-ratchet-baseline.json"
 SOURCE = ["Packages", "webviews/src", "cmux-tui/crates", "cmux-next-ios"]
 # Checker fixtures and tests quote markers on purpose.
+# A test file beside its source (`list/readerFeatures.test.tsx`) plays the browser's own scroll on purpose: its
+# markers exempt no hot path (2026-12-14: 11 scroll-writer-ok in acpmux/list/*.test.tsx read as raises).
 EXCLUDE = [":(exclude,glob)**/Tests/**", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/test/**",
-           ":(exclude,glob)**/__fixtures__/**"]
+           ":(exclude,glob)**/__fixtures__/**", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.test.tsx",
+           ":(exclude,glob)**/*.test.mjs", ":(exclude,glob)**/*.spec.ts", ":(exclude,glob)**/*.spec.tsx"]
 # marker -> the check whose exemption it is. retry-prompt-ok is not here: its rule keeps real prompts (a paid
 # re-send, a sign-in code) by design, so new reviewed sites are expected (check-retry-prompts.py).
 MARKERS = {
@@ -63,6 +66,8 @@ def rows(root: str, marker: str) -> list[dict]:
         return tomllib.load(handle).get("exemption", [])
 
 
+# POSIX classes, not \s and \S: git grep -E hands the pattern to the platform regex library, and macOS's has no
+# \s, so there every count read 0 and --update-baseline would have dropped every row (2026-12-14).
 def counts(root: str, marker: str) -> dict[str, int]:
     """{file: number of `// MARKER: <reason>` comments} over tracked source, or of MARKER's rows."""
     if marker in ROW_FILES:
@@ -73,7 +78,7 @@ def counts(root: str, marker: str) -> dict[str, int]:
                 continue
             result[row["file"]] = result.get(row["file"], 0) + int(row.get("lines", 1))
         return dict(sorted(result.items()))
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
+    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
     out = subprocess.run(["git", "-C", root, "grep", "-cE", pattern, "--", *SOURCE, *EXCLUDE],
                          capture_output=True, text=True)
     if out.returncode not in (0, 1):
@@ -88,7 +93,7 @@ def counts(root: str, marker: str) -> dict[str, int]:
 def listing(root: str, marker: str) -> list[str]:
     if marker in ROW_FILES:
         return [f"{row['file']}: {row['site']}" for row in rows(root, marker)]
-    pattern = rf"(//|#|/\*|\*)\s*{re.escape(marker)}:\s*\S"
+    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
     out = subprocess.run(["git", "-C", root, "grep", "-nE", pattern, "--", *SOURCE, *EXCLUDE],
                          capture_output=True, text=True)
     return out.stdout.splitlines()
