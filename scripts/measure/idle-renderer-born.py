@@ -40,13 +40,14 @@ def log_start_arg(when: datetime) -> str:
     A bare UTC wall-clock string is interpreted in the host's local timezone. The explicit offset keeps the query
     anchored to the launch even on a fleet host outside UTC.
     """
-    return when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S %z")
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S%z")
 
 
 def log_process_predicate(pids) -> str:
     """Restrict unified-log reads to this app tree, avoiding another cmux app's subsystem records."""
     ids = sorted({int(pid) for pid in pids})
-    return " OR ".join(f"processID == {pid}" for pid in ids) or "processID == 0"
+    # PID 0 is the kernel on macOS, so use an impossible negative PID for an empty tree.
+    return " OR ".join(f"processID == {pid}" for pid in ids) or "processID == -1"
 
 
 def tree(root: int) -> dict:
