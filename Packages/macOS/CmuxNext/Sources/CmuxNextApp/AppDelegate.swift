@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PageDescriptor.registerDiffRoot()
         PageDescriptor.registerFilePageRoots()
         PageDescriptor.registerAgentActivityRoot()
-        DebugTimings.markLaunch("dfl.theme")
+        DebugTimings.markLaunch("dfl.theme"); DebugSettingsService.prepareLaunch(launch: environment.launch, preloaded: debugTunables)
         let services = AppServices(environment: environment, keyWindowSource: { NSApp.keyWindow }, appActiveSource: { NSApp.isActive },
                                    heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, memoryPressureSource: KernelMemoryPressureSource.app(), work: launchReads.work, mainWork: mainWork,
                                    launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver())
@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let recorder = LaunchTimesRecorder(file: file, work: services.work, info: Bundle.main.infoDictionary ?? [:], listen: AgentPaneLaunchTimings.shared.listen, marks: DebugTimings.launchMarkTimes, binders: { binderLaps.times().merging(firstPass.times()) { $0 + $1 } }) { StagedUpdatePrewarm.consumeLaunchVerdict(build: $0, bundleIdentifier: bundleID).record }
             firstFrame.whenOpen { [launchReveal = services.launchReveal, weak services] in launchReveal.whenReady(.home, orAfter: .seconds(10)) { recorder.write(marks: DebugTimings.launchMarkTimes(), workspaces: services?.daemon.store.workspaces.count) } }
         }
-        // Debug Settings overrides (DEV and NIGHTLY only) applied synchronously before any window lays out.
+        // Complete the service-specific Debug Settings wiring after the service graph exists.
         services.debugSettings.start(launch: debugTunables)
         DebugTimings.markLaunch("dfl.services")
         AppActions.bind(services, laps: binderLaps, deferring: true)
