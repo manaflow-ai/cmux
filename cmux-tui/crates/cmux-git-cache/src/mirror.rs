@@ -1195,6 +1195,11 @@ impl Mirrors {
         if Self::partial_only(&dir) {
             return;
         }
+        // A filled mirror's refresh is an optimisation (clones are served from what it holds and
+        // upstream for the rest): while the machine is busy it waits for the next miss.
+        if Self::filled(&dir) && busy() {
+            return;
+        }
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1519,6 +1524,13 @@ impl Mirrors {
             eprintln!("git-cache: repack not started: {}", crate::room::why_not_for(dir, need));
             return;
         }
+        // A repack is housekeeping: while the machine is busy (CPU busy or iowait high) it waits for
+        // the next fill. A `repack -a -d --write-bitmap-index` ran 20+ minutes beside 16 gits on a
+        // machine at load 65 on 15 cores.
+        if busy() {
+            eprintln!("git-cache: {} repack skipped: machine busy", dir.display());
+            return;
+        }
         // On an interactive Mac even a failed or no-op roll-up must not repeat on every fill.
         if host.interactive && !claim_repack(dir, SystemTime::now()) {
             return;
@@ -1545,6 +1557,102 @@ impl Mirrors {
         } else {
             clear_partial_writes(dir);
         }
+    }
+}
+
+/// CPU % (user+system, no iowait) above which background git waits; never a load average.
+const BUSY_CPU_PCT: f64 = 90.0;
+/// iowait % above which background git waits: the disk is the short resource, not the CPU.
+const BUSY_IOWAIT_PCT: f64 = 30.0;
+/// The shortest span a CPU reading covers; a call inside it reuses the last verdict.
+pub(crate) const BUSY_WINDOW: Duration = Duration::from_secs(2);
+
+pub(crate) fn is_busy(cpu_pct: f64, iowait_pct: f64) -> bool {
+    cpu_pct >= BUSY_CPU_PCT || iowait_pct >= BUSY_IOWAIT_PCT
+}
+
+/// How long the first reading waits for a second, so it judges a real span.
+const BUSY_FIRST_SETTLE: Duration = Duration::from_millis(200);
+
+type BusyState = Option<(std::time::Instant, crate::cpu::Ticks, bool)>;
+
+/// The verdict from the kept reading and a new one; a call inside `BUSY_WINDOW` reuses the last.
+fn busy_step(
+    last: &mut BusyState,
+    at: std::time::Instant,
+    read: &mut dyn FnMut() -> Option<crate::cpu::Ticks>,
+    settle: Duration,
+) -> bool {
+    let Some(now) = read() else {
+        return false;
+    };
+    match *last {
+        Some((then, _, verdict)) if at.duration_since(then) < BUSY_WINDOW => verdict,
+        Some((_, ticks, _)) => {
+            let verdict = crate::cpu::split(&ticks, &now).is_some_and(|(c, io)| is_busy(c, io));
+            *last = Some((at, now, verdict));
+            verdict
+        }
+        None => {
+            std::thread::sleep(settle);
+            let verdict = read()
+                .and_then(|later| crate::cpu::split(&now, &later))
+                .is_some_and(|(c, io)| is_busy(c, io));
+            *last = Some((at, now, verdict));
+            verdict
+        }
+    }
+}
+
+/// Whether CPU, disk or RAM is short now (false when unreadable).
+pub(crate) fn busy() -> bool {
+    use std::sync::Mutex;
+    if cfg!(target_os = "macos") {
+        return crate::busy_mac::busy();
+    }
+    static LAST: Mutex<BusyState> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    busy_step(&mut last, std::time::Instant::now(), &mut crate::cpu::ticks, BUSY_FIRST_SETTLE)
+        || crate::busy_mac::short_of_memory(crate::cpu::free_memory_pct())
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::{BusyState, busy_step, is_busy};
+    use std::time::{Duration, Instant};
+
+    /// F1: the first call must judge a real span, not say "not busy" because it has nothing to compare.
+    #[test]
+    fn the_first_sample_under_existing_load_is_busy() {
+        // idle ticks barely move, user ticks jump: a pinned CPU
+        let mut reads =
+            vec![[1000, 0, 1000, 5000, 0, 0, 0, 0], [1900, 0, 1100, 5010, 0, 0, 0, 0]].into_iter();
+        let mut last: BusyState = None;
+        assert!(busy_step(&mut last, Instant::now(), &mut || reads.next(), Duration::ZERO));
+        assert!(last.is_some(), "the verdict is kept for the next call");
+    }
+
+    #[test]
+    fn the_first_sample_on_an_idle_host_is_not_busy() {
+        let mut reads =
+            vec![[1000, 0, 1000, 5000, 0, 0, 0, 0], [1010, 0, 1010, 6000, 0, 0, 0, 0]].into_iter();
+        let mut last: BusyState = None;
+        assert!(!busy_step(&mut last, Instant::now(), &mut || reads.next(), Duration::ZERO));
+    }
+
+    #[test]
+    fn an_unreadable_host_is_never_busy() {
+        let mut last: BusyState = None;
+        assert!(!busy_step(&mut last, Instant::now(), &mut || None, Duration::ZERO));
+    }
+
+    #[test]
+    fn cpu_and_disk_are_judged_apart() {
+        assert!(is_busy(95.0, 0.0));
+        assert!(is_busy(10.0, 40.0));
+        assert!(!is_busy(89.0, 29.0));
+        // A machine at load 65 on 15 cores with idle CPU and quiet disk is not busy.
+        assert!(!is_busy(25.0, 1.0));
     }
 }
 
@@ -1707,14 +1815,14 @@ mod tests {
         let busy = Host {
             interactive: true,
             user_idle: Some(Duration::ZERO),
-            load1: Some(38.5),
+            cpu_pct: Some(97.0),
             cpus: 15,
             free_memory_pct: Some(60),
         };
         let quiet = Host {
             interactive: true,
             user_idle: Some(Duration::from_secs(3600)),
-            load1: Some(1.0),
+            cpu_pct: Some(5.0),
             cpus: 15,
             free_memory_pct: Some(60),
         };

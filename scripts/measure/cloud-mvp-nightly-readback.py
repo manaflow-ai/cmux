@@ -6,7 +6,7 @@
 
 Prepare stages the step's agent session (CMUX_CI_SIGNIN_FILE) in the copy's own token store file before launch
 (stage-signin.py's way). The token is in no argv, environment, stdout or artifact. Legacy MVP mode also enables
-experiments.cloudToggle, labs.autoCloud and cloud.autoCloud in the copy's own cmux-next.json.
+experiments.cloudToggle, labs.autoCloud, cloud.autoCloudEnroll and cloud.autoCloud in the copy's own cmux-next.json.
 The cloud-start-timing proof uses the signed-in Cloud v2 New Tab picker and measures Cmd-N to picker, Cloud selection,
 folder-ready setup, and Return to the first visible matching reply. It verifies that reply on the Cloud machine.
 
@@ -47,9 +47,10 @@ spec = importlib.util.spec_from_file_location("lkr", HERE / "look-keys-readback.
 lkr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lkr)
 
-# AutoCloud is behind the labs.autoCloud flag (#74266, off by default): cloud.autoCloud alone leaves it off, and a
-# move to AutoCloud answers autocloud.unavailable. The copy opts in, as the Auto journeys do (#75345).
-SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True, "cloud.autoCloud": True}
+# The current Settings > Machines enrollment key is paired with the legacy placement and Labs keys while older
+# NIGHTLIES are still in the fleet. The Cloud Toggle experiment remains explicit for the full MVP journey.
+SETTINGS = {"experiments.cloudToggle": True, "labs.autoCloud": True,
+            "cloud.autoCloudEnroll": True, "cloud.autoCloud": True}
 # The server's plan answer for this run (server_plan), for the failure line.
 PLAN: dict = {}
 
@@ -78,13 +79,14 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         print("CMR FAIL rig: the app did not identify the requested NIGHTLY build and source")
         return 3
     config.mkdir(parents=True, exist_ok=True)
-    if proof == "mvp":
+    if proof in ("mvp", "managed-first-send"):
         settings = config / "cmux-next.json"
         root = json.loads(settings.read_text()) if settings.is_file() and settings.read_text().strip() else {}
-        for key, value in SETTINGS.items():
+        settings_to_write = SETTINGS if proof == "mvp" else {"agentPane.newChatsIn": "cloud"}
+        for key, value in settings_to_write.items():
             set_dotted(root, key, value)
         settings.write_text(json.dumps(root, indent=2) + "\n")
-        print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
+        print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in settings_to_write.items())} in the copy's own cmux-next.json")
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
     import cmux_next_pair_e2e as e2e  # noqa: E402  (the Mac token store's path and format)
     # The copy's own file keychain, before its first launch. A fleet step runs with its own empty HOME, so the
@@ -115,9 +117,13 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
         # With an explicit state root, CloudConfiguration and the bundled CLI scope credentials to that root.
+        # Else the app's FileManager home: CFFIXED_USER_HOME when set, the account's home otherwise. Never HOME:
+        # Foundation ignores it, so a fleet step's HOME (which `open` hands the copy) held a session the copy
+        # never read, and its device hub never started (screen-share-vs-pair app=nightly: signed_in false).
         state_root = env.get("CMUX_NEXT_STATE_ROOT", "").strip()
+        fixed_home = env.get("CFFIXED_USER_HOME", "").strip()
         home = (state_root.rstrip("/") or "/") if state_root.startswith("/") else (
-            env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+            fixed_home if fixed_home.startswith("/") else pwd.getpwuid(os.getuid()).pw_dir
         )
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
                                     home)
@@ -835,8 +841,9 @@ def process_executable(pid: int) -> Path | None:
 
 
 def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
-    """Use the Cloud v2 New Tab picker and verify one send on the signed-in copy."""
+    """Verify one signed-in Cloud send, either through the picker or the managed default."""
     reconnect = args.proof == "first-send-reconnect"
+    managed_first = args.proof == "managed-first-send"
     spec = importlib.util.spec_from_file_location("chat_move_readback", HERE / "chat-move-nightly-readback.py")
     move = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(move)
@@ -860,10 +867,14 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
 
     folder = Path(args.folder).resolve()
     run_id = secrets.token_hex(8)
-    target = folder / f"cloud-folder-{run_id}"
-    target.mkdir()
-    prefix = f"CMUX-FOLDER-{run_id}:"
-    if reconnect:
+    target = None if managed_first else folder / f"cloud-folder-{run_id}"
+    if target is not None:
+        target.mkdir()
+    prefix = f"CMUX-MANAGED-FIRST-{run_id}:" if managed_first else f"CMUX-FOLDER-{run_id}:"
+    if managed_first:
+        prompt = f"Reply with {prefix} immediately followed by OCEAN spelled backwards, on one line."
+        expected = prefix + "NAECO"
+    elif reconnect:
         marker = secrets.token_hex(16)
         (target / "readback.txt").write_text(marker + "\n")
         prompt = ("In your current working folder, read readback.txt. "
@@ -874,7 +885,12 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
         expected = prefix + "NAECO"
 
     before = {row["thread_id"] for row in cloud_rows(("chats",), "chats")}
-    proof = {"step": args.proof, "folder": target.name, "cleanup": "no send"}
+    proof = {"step": args.proof, "cleanup": "no send"}
+    if managed_first:
+        proof.update({"managed_default": True, "run_picker_opened": False, "folder_picker_opened": False,
+                      "preselected_machine": None, "preselected_folder": None, "preselected_environment": None})
+    else:
+        proof["folder"] = target.name
     receipt["steps"].append(proof)
     # Seed a different starting folder so finding the target cannot pass on inheritance.
     made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": str(folder), "focus": True}, timeout=15)
@@ -891,50 +907,96 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
     def run_picker():
         return find(nodes(pid, wid), lambda text: text.startswith(run_labels), "button")
 
-    current = lkr.wait_for(run_picker, 35)
-    if current is None:
-        require_tree(nodes(pid, wid), "New Tab")
-        raise ProductFailure("New Tab did not show the run picker")
-    if not reconnect:
+    if managed_first:
+        def managed_composer():
+            seen = nodes(pid, wid)
+            require_tree(seen, "New Tab")
+            picker_choice = find(seen, lambda text: text in {"Cloud", "This Mac", "AutoCloud", "Sandboxed"}, "radio")
+            if picker_choice or has_text(seen, "Search folders or type a path", exact=True):
+                raise ProductFailure("managed-first New Tab exposed a picker")
+            if not any(cloud_label in texts(item) for item in seen for cloud_label in cloud_labels) or not composer(seen):
+                return None
+            return seen
+
+        seen = lkr.wait_for(managed_composer, 35)
+        if seen is None:
+            raise ProductFailure("managed-first New Tab did not show the default Cloud composer")
         proof["new_tab_s"] = round(time.monotonic() - setup_started, 1)
-        known = {f"{label} {place}" for label in run_labels for place in ("This Mac", "Cloud", "AutoCloud", "Sandboxed")}
-        proof["initial_run_picker"] = next((text for text in texts(current) if text in known), "Other")
-    pick_started = time.monotonic()
-    if not cloud_labels.intersection(texts(current)):
-        selected = press(pid, current)
-        if selected.get("error") or selected.get("isError"):
-            raise RigFailure("the driver could not open the run picker")
-        click_control(pid, wid, "Cloud")
-    if not reconnect:
-        confirmed = lkr.wait_for(lambda: cloud_labels.intersection(texts(run_picker() or {})), 25)
-        if not confirmed:
-            raise ProductFailure("the New Tab run picker did not switch to Cloud")
-        cloud_confirmed_at = time.monotonic()
-        proof["runs_on_s"] = round(cloud_confirmed_at - pick_started, 1)
         proof["runs_on"] = "Cloud"
-    click_control(pid, wid, "Folder", "button")
-    click_control(pid, wid, "Search folders or type a path")
-    typed = cua("type_text", {"text": str(target), "scope": "desktop"}, timeout=15)
-    if typed.get("error") or typed.get("isError"):
-        raise RigFailure("the driver could not type the folder path")
-    click_control(pid, wid, f"Use {target}")
+        proof["cloud_default"] = True
+    else:
+        current = lkr.wait_for(run_picker, 35)
+        if current is None:
+            require_tree(nodes(pid, wid), "New Tab")
+            raise ProductFailure("New Tab did not show the run picker")
+        if not reconnect:
+            proof["new_tab_s"] = round(time.monotonic() - setup_started, 1)
+            known = {f"{label} {place}" for label in run_labels for place in ("This Mac", "Cloud", "AutoCloud", "Sandboxed")}
+            proof["initial_run_picker"] = next((text for text in texts(current) if text in known), "Other")
+        pick_started = time.monotonic()
+        if not cloud_labels.intersection(texts(current)):
+            selected = press(pid, current)
+            if selected.get("error") or selected.get("isError"):
+                raise RigFailure("the driver could not open the run picker")
+            click_control(pid, wid, "Cloud")
+        if not reconnect:
+            confirmed = lkr.wait_for(lambda: cloud_labels.intersection(texts(run_picker() or {})), 25)
+            if not confirmed:
+                raise ProductFailure("the New Tab run picker did not switch to Cloud")
+            cloud_confirmed_at = time.monotonic()
+            proof["runs_on_s"] = round(cloud_confirmed_at - pick_started, 1)
+            proof["runs_on"] = "Cloud"
+        click_control(pid, wid, "Folder", "button")
+        proof["folder_picker_opened"] = True
+        click_control(pid, wid, "Search folders or type a path")
+        typed = cua("type_text", {"text": str(target), "scope": "desktop"}, timeout=15)
+        if typed.get("error") or typed.get("isError"):
+            raise RigFailure("the driver could not type the folder path")
+        click_control(pid, wid, f"Use {target}")
 
     def folder_is_visible(seen):
         for item in seen:
             fields = texts(item)
             if target.name in fields or f"Folder: {target.name}" in fields:
                 return True
-            if str(item.get("role", "")).lower() in ("button", "axbutton") and (
+            if str(item.get("role", "")).lower() in ("button", "axbutton", "axpopupbutton") and (
                 ("Folder" in fields and str(target) in fields) or f"Folder: {target}" in fields
             ):
                 return True
         return False
 
+    def redact(text):
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        return re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)[:120]
+
+    def folder_controls(seen):
+        # What the composer drew where the folder should be: the Folder button and any row with a path or the
+        # folder's name. Runs 49053933893..49065691762 failed folder=False with nothing more to go on.
+        shown = []
+        for item in seen:
+            fields = texts(item)
+            button = str(item.get("role", "")).lower() in ("button", "axbutton", "axpopupbutton")
+            if (button and any(f.startswith("Folder") for f in fields)) or any(
+                    "/" in f or target.name in f for f in fields):
+                shown.append([redact(f) for f in dict.fromkeys(fields)])
+        return shown[:6]
+
+    def outline_row(item):
+        # The row as read, minus descriptions (an account's words sit there) and with the run's paths replaced.
+        fields = [str(item[k]).strip() for k in ("label", "title", "value", "name", "help", "placeholder")
+                  if isinstance(item.get(k), (str, int, float)) and str(item[k]).strip()]
+        text = " | ".join(dict.fromkeys(fields))
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>", text)
+        text = re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)
+        return f"{item.get('role')} | {text}"[:200] if fields else ""
+
     def wait_for_folder(timeout, *, before_send):
         failure = RigFailure("no accessibility read for the Cloud folder")
+        last_seen: list = []
 
         def picked():
-            nonlocal failure
+            nonlocal failure, last_seen
             seen = nodes(pid, wid)
             if LAST_READ.get("truncated") or LAST_READ.get("errors") or not any(texts(item) for item in seen):
                 failure = RigFailure(f"incomplete accessibility read for the Cloud folder ({len(seen)} AX nodes)")
@@ -945,21 +1007,33 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             if not picker_open and folder_visible and (cloud_selected or not before_send):
                 return seen
             phase = "before send" if before_send else "after reply"
+            proof["folder_shown"] = folder_controls(seen)
+            last_seen = seen
             failure = ProductFailure(f"could not verify the Cloud folder {phase} ({len(seen)} AX nodes; "
                                      f"cloud={cloud_selected}, folder={folder_visible}, picker_open={picker_open})")
             return None
 
         selected = lkr.wait_for(picked, timeout, step=0.5)
         if not selected:
+            if isinstance(failure, ProductFailure) and last_seen:
+                # Runs 49061035355 and 49076594830 showed no Folder button after the pick; folder_shown alone could
+                # not say what the composer drew instead. The whole outline goes in the report beside result.json.
+                rows = [row for row in map(outline_row, last_seen) if row]
+                Path(args.out).mkdir(parents=True, exist_ok=True)
+                (Path(args.out) / "outline-folder-miss.txt").write_text("\n".join(rows) + "\n")
+                proof["outline"] = "outline-folder-miss.txt"
             raise failure
         return selected
 
-    seen = wait_for_folder(25, before_send=True)
-    if reconnect:
-        proof["folder_before_disconnect"] = True
-    else:
+    if managed_first:
         proof["setup_s"] = round(time.monotonic() - setup_started, 1)
-        proof["folder_before_send"] = True
+    else:
+        seen = wait_for_folder(25, before_send=True)
+        if reconnect:
+            proof["folder_before_disconnect"] = True
+        else:
+            proof["setup_s"] = round(time.monotonic() - setup_started, 1)
+            proof["folder_before_send"] = True
     field = composer(seen)
     if not field:
         raise ProductFailure("the New Tab composer disappeared after picking the folder")
@@ -1007,6 +1081,8 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
         sent_at = time.monotonic()
         if reconnect:
             proof["disconnect_to_send_ms"] = round((sent_at - disconnected_at) * 1000)
+        elif managed_first:
+            proof["managed_default_to_send_s"] = round(sent_at - setup_started, 1)
         else:
             proof["cloud_selection_to_send_s"] = round(sent_at - cloud_confirmed_at, 1)
         proof["cleanup"] = "no matching Cloud chat found"
@@ -1028,13 +1104,15 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
         thread = chat["thread_id"]
         state = cloud("status", thread, "--wait", "30", timeout=45)
         proof.update({"thread_id": thread, "machine_id": chat.get("machine_id"),
-                      "cloud_turn": state.get("state"), "cloud_reply_matches": state.get("reply", "").strip() == expected})
+                      "cloud_turn": state.get("state"), "cloud_reply_matches": state.get("reply", "").strip() == expected,
+                      "server_placement_verified": bool(chat.get("machine_id"))})
         if proof["reply_s"] is None or not proof["cloud_reply_matches"] or not proof["machine_id"]:
             raise ProductFailure("the first Cloud reply did not match in the composer and the Cloud chat")
         if reconnect:
             proof["folder_readback"] = True
-        wait_for_folder(20, before_send=False)
-        proof["folder_after_reply"] = True
+        if not managed_first:
+            wait_for_folder(20, before_send=False)
+            proof["folder_after_reply"] = True
         if reconnect:
             code, reconnected, _ = move.call(str(acpmux), bridge_env, ["--json", "daemon", "status"], timeout=10)
             new_pid = owned_daemon(reconnected) if not code else None
@@ -1057,7 +1135,10 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             proof["cleanup"] = str(error)
     if proof["cleanup"] != "proof chat deleted":
         raise RigFailure("could not remove the proof chat")
-    if not reconnect:
+    if managed_first:
+        verdict("Managed Cloud start", True,
+                f"default Cloud, Return to visible reply {proof['reply_s']} s, New Tab to visible reply {proof['new_tab_to_reply_s']} s")
+    elif not reconnect:
         verdict("Cloud start", True,
                 f"setup {proof['setup_s']} s (New Tab {proof['new_tab_s']} s, Cloud selection {proof['runs_on_s']} s), "
                 f"Return to visible reply {proof['reply_s']} s, New Tab to visible reply {proof['new_tab_to_reply_s']} s")
@@ -1267,7 +1348,7 @@ def main() -> int:
     parser.add_argument("--dmg", default="")
     parser.add_argument("--build", default="")
     parser.add_argument("--source", default="")
-    parser.add_argument("--proof", choices=["mvp", "first-send-reconnect", "cloud-start-timing"], default="mvp")
+    parser.add_argument("--proof", choices=["mvp", "first-send-reconnect", "cloud-start-timing", "managed-first-send"], default="mvp")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

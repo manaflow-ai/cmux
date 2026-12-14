@@ -51,7 +51,9 @@ class PkgInOne(unittest.TestCase):
         self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", report)
         self.assertIn("BUNDLE_SIZE_PUBLISHED_FEED: nightly-out/appcast-arm64.xml", report)
         self.assertNotIn("GH_DOWNLOAD_TOKEN", report)
-        self.assertIn("!env.NEWER_PUSH_WAITING", report)
+        # A busy train sets NEWER_PUSH_WAITING on nearly every published build; skipping on it left
+        # NOW's next_app_installed_mb unread for days (bundle-size-falls, 2026-12-13).
+        self.assertNotIn("NEWER_PUSH_WAITING", report)
         self.assertIn("continue-on-error: true", report)
         self.assertIn("timeout-minutes: 5", report)
 

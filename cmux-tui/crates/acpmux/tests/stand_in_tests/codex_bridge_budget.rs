@@ -32,7 +32,7 @@ const MAX_HOST_RSS_KIB: u64 = 128 * 1024;
 fn scratch() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("amx-cxb-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    crate::daemon_env::make_chat_folder(&dir);
     dir
 }
 
@@ -41,7 +41,7 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(dir.join("p"))
+        .current_dir(crate::daemon_env::chat_folder(dir))
         .output()
         .unwrap()
 }
