@@ -901,19 +901,18 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
       const measuredId = element.getAttribute("data-row-id");
       if (measuredId !== null) measuredGaps.set(`${sessionId ?? ""}:${measuredId}`, gapBelow);
-      return body;
+      return body + gapBelow;
     },
     [estimate.heights, estimateGaps, measuredGaps, sessionId],
   );
 
   const estimateRowSize = useCallback(
-    (index: number) => (index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56),
-    [estimate.heights],
-  );
-
-  const getRowGap = useCallback(
-    (index: number) => (index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0),
-    [estimateGaps],
+    (index: number) => {
+      const body = index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56;
+      const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
+      return body + gapBelow;
+    },
+    [estimate.heights, estimateGaps],
   );
 
   const getRowKey = useCallback((index: number) => `${sessionId ?? ""}:${rows[index]?.id ?? index}`, [sessionId, rows]);
@@ -953,7 +952,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     estimateSize: estimateRowSize,
     getItemKey: getRowKey,
     itemKeyVersion,
-    getItemGap: getRowGap,
     measureElement: measureRowElement,
     followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
