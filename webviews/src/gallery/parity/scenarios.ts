@@ -442,6 +442,16 @@ export const SCENARIOS: readonly Scenario[] = [
     inspect: "Expand five command rows. Their header keeps one terminal icon, including completed commands.",
   },
   {
+    id: "queued-normal-bubbles",
+    group: "Composer",
+    title: "Queued prompts / normal user bubbles",
+    entry: "agent-pane.queued-user-footer",
+    source: "src/agent-session/acpmux/conversation/QueuedUserFooter.gallery.ts",
+    variant: "queued-normal-bubbles",
+    inspect:
+      "Inspect two right-aligned queued user bubbles, including an inline image, an annotation chip, the live work clock, and Stop & send under the active turn.",
+  },
+  {
     id: "background-mixed",
     group: "Composer",
     title: "Commands and subagent logos",
