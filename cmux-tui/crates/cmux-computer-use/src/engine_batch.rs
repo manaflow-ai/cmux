@@ -707,8 +707,7 @@ impl Engine {
                 }
                 Some(changes)
             });
-            let responsive = settled.and_then(|_| self.desktop.responsive(window_id));
-            self.attach_outcome(&mut done, settled, signals, outside, responsive);
+            self.attach_outcome(&mut done, settled, signals, outside, Some(window_id));
             if let Some(body) = done.body.as_object_mut() {
                 body.remove("state");
             }

@@ -514,12 +514,15 @@ impl Engine {
                 }
                 Some(changes)
             });
-            // A stalled app shows nothing new because it does nothing: one
-            // AX round-trip after the settle says it still answers.
-            let responsive = settled_ms
-                .and_then(|_| args_str(&args, "window_id"))
-                .and_then(|id| self.desktop.responsive(id));
-            self.attach_outcome(&mut out, settled_ms, signals, outside, responsive);
+            // A stalled app may show no changes. Probe its responsiveness
+            // only if the read-back and other evidence leave that question open.
+            self.attach_outcome(
+                &mut out,
+                settled_ms,
+                signals,
+                outside,
+                args_str(&args, "window_id"),
+            );
             // A retry returns the result with its outcome (not the state).
             if let Some(call_id) = acting_id {
                 self.sessions.remember(&ctx.session, call_id, retry_record(&out));
@@ -1705,7 +1708,7 @@ impl Engine {
         settled_ms: Option<u64>,
         signals: Option<crate::desktop::Signals>,
         outside: Option<Vec<String>>,
-        responsive: Option<bool>,
+        window_id: Option<&str>,
     ) {
         let shows = out
             .body
@@ -1795,9 +1798,11 @@ impl Engine {
             signals,
             outside,
             already,
-            responsive,
+            responsive: None,
         };
-        let verdict = crate::outcome::decide(&facts);
+        let verdict = crate::outcome::decide_with_responsiveness(&facts, || {
+            settled_ms.and(window_id).and_then(|id| self.desktop.responsive(id))
+        });
         crate::outcome::attach(&mut out.body, &facts, &verdict, no_visible_change_note);
     }
 
