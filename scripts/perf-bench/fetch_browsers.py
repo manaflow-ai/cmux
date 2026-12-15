@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Fetch the browsers xbench.py compares, as vendor-signed copies in a worker cache.
 
-  fetch_browsers.py [--cache DIR] NAME...   NAME: chrome edge helium ardia dia slack claude codex chatgpt t3code zed cmux-nightly
+  fetch_browsers.py [--cache DIR] [--nightly-build NUMBER] NAME...   NAME: chrome edge helium ardia dia slack claude codex chatgpt t3code zed cmux-nightly
 
 Prints one `NAME=BUNDLE` line per browser it has. Each copy comes from the
 vendor's own DMG (Chrome: Google's universal DMG; Edge: Microsoft's stable universal DMG; Helium and Ardia: their
 latest GitHub release; Dia: diabrowser.com; cmux-nightly: the nightly-next
-appcast's DMG). The agent apps rivals.py compares come the same way: Slack's universal DMG (slack.com),
+appcast's DMG by default, or the published arm64 DMG for --nightly-build).
+The agent apps rivals.py compares come the same way: Slack's universal DMG (slack.com),
 Claude's universal zip (its RELEASES.json feed), Codex's DMG and the ChatGPT desktop app's DMG (OpenAI's downloads), T3 Code's arm64 DMG (its
 latest GitHub release), Zed's arm64 DMG (its latest stable GitHub release; previews are pre-releases). Each must pass `codesign --verify --deep --strict` and is made
 read-only, so an updater cannot replace it mid-run. Never the installed apps.
@@ -50,7 +51,7 @@ def github_dmg(repo: str, pattern: str) -> tuple[str, str]:
     raise RuntimeError(f"{repo} {tag}: no asset matching {pattern}")
 
 
-def source(name: str) -> tuple[str, str]:
+def source(name: str, nightly_build: str | None = None) -> tuple[str, str]:
     """(version key, DMG URL) for a browser."""
     if name == "chrome":
         return time.strftime("%Y-%m-%d"), "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg"
@@ -82,6 +83,11 @@ def source(name: str) -> tuple[str, str]:
     if name == "zed":
         return github_dmg("zed-industries/zed", r"^Zed-aarch64\.dmg$")
     if name == "cmux-nightly":
+        if nightly_build is not None:
+            if not re.fullmatch(r"[0-9]+", nightly_build):
+                raise ValueError("--nightly-build needs a numeric build number")
+            url = f"https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-{nightly_build}.dmg"
+            return nightly_build, url
         feed = get("https://files-next.cmux.com/nightly-next/appcast-arm64.xml").decode()
         url = re.search(r'enclosure url="([^"]+\.dmg)"', feed).group(1)
         return url.rsplit("-", 1)[-1].removesuffix(".dmg"), url
@@ -245,10 +251,11 @@ def main():
     # been launched (EPERM even for its owner), so a per-step copy breaks the step's cleanup.
     home = pwd.getpwuid(os.getuid()).pw_dir
     parser.add_argument("--cache", default=os.path.join(home, "Library/Caches/cmux-perf-bench/apps"))
+    parser.add_argument("--nightly-build", help="use this published cmux NIGHTLY build instead of the latest")
     args = parser.parse_args()
     for name in args.names:
         try:
-            version, url = source(name)
+            version, url = source(name, args.nightly_build)
             dest = os.path.join(args.cache, name, re.sub(r"[^A-Za-z0-9._-]", "_", version))
             bundle = bundle_in(dest)
             if bundle is not None and not runs_here(bundle):
@@ -264,6 +271,12 @@ def main():
                 bundle = bundle_in(dest)
                 if bundle is None or not runs_here(bundle):
                     raise RuntimeError(f"no {platform.machine()} slice in the downloaded app ({url})")
+            # A pinned fetch and a later appcast fetch can use the same cache entry.
+            if name == "cmux-nightly":
+                with open(os.path.join(bundle, "Contents", "Info.plist"), "rb") as handle:
+                    actual = str(plistlib.load(handle)["CFBundleVersion"])
+                if actual != version:
+                    raise RuntimeError(f"requested NIGHTLY {version}, found {actual}")
             os.utime(dest)  # in use now: a concurrent fetch of a newer version leaves it alone (prune_unused)
             print(f"{name}={bundle}", flush=True)
         except Exception as error:  # noqa: BLE001 - one missing browser skips its column, not the run

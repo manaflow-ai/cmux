@@ -145,7 +145,7 @@ lm_main() {
       continue
     fi
     [[ "$scenario" == large-session && -z "$state_dir" ]] && { echo "LM-SKIP $NAME large-session: needs --state-dir"; continue; }
-    [[ "$scenario" == first-install ]] && { PROMPT_BASELINE="$(prompts ids 2>/dev/null)"; marker_write; }
+    [[ "$scenario" == first-install ]] && { PROMPT_BASELINE="$(prompts ids 2>/dev/null)" || PROMPT_BASELINE=unavailable; marker_write; }
     for ((rep = 1; rep <= reps; rep++)); do
       quiet
       arm "$scenario" "$rep" "$state_dir" "$source_file" || rc=1
@@ -244,7 +244,8 @@ prime() {
 
 # record SCENARIO REP JSON EXTRA_JSON: the run with its context, to stdout and runs.jsonl.
 record() {
-  local json
+  local json extra="${4-}"
+  [[ -n "$extra" ]] || extra='{}'
   json="$(python3 -I -c '
 import json, sys
 r = json.loads(sys.argv[3]); r.update(json.loads(sys.argv[4] or "{}"))
@@ -252,7 +253,7 @@ r.update(app_name=sys.argv[5], scenario=sys.argv[1], rep=int(sys.argv[2]), load=
 others = [int(p) for p in sys.argv[8].split()]
 if others:  # a copy of the app this run did not start was up (on a shared Mac, Safari): the row says so
     r["other_instance_pids"] = others
-print(json.dumps(r, sort_keys=True))' "$1" "$2" "$3" "${4:-{\}}" "$NAME" "$(load1)" "$KIND" "${LM_OTHERS:-}")"
+print(json.dumps(r, sort_keys=True))' "$1" "$2" "$3" "$extra" "$NAME" "$(load1)" "$KIND" "${LM_OTHERS:-}")"
   echo "LM-RUN $json"
   echo "$json" >>"$OUT/runs.jsonl"
 }
@@ -293,9 +294,13 @@ arm() {
   esac
   local presser=""
   if [[ "$scenario" == first-install ]]; then
+    PROMPT_APP="${target##*/}"
     # Gatekeeper's prompt: pressed Open as soon as it shows (launch-fresh-install-prompts.py through CuaDriver), so a
     # person's reading time is not in the row. The prompt sits before the window: window_on_screen includes it.
-    ( for ((i = 0; i < 120; i++)); do sweep_prompts Open "$tag" >>"$OUT/prompts-$tag.log" 2>&1; sleep 0.5; done ) &
+    ( for ((i = 0; i < 120; i++)); do
+        sweep_prompts Open "$tag" || break # A refused driver action is terminal.
+        sleep 0.5
+      done ) >>"$OUT/prompts-$tag.log" 2>&1 &
     presser=$!
   fi
   # Main processes of this bundle already up that this run did not start (left alone; named in the row).
