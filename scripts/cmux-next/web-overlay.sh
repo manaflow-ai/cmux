@@ -364,6 +364,8 @@ start_local() {
   if ! said="$(cd "$tree/webviews" && bun scripts/pages/gen-strings.mjs --best-effort 2>&1)"; then
     echo "webviews/scripts/pages/gen-strings.mjs failed in $tree: $(tail -n 20 < <(printf '%s\n' "$said"))" >&2; exit 1
   fi
+  # Capture-only state is passed to the app as CMUX_NEXT_* and must be explicitly bridged to Vite's
+  # public env. The normal app launch never sets this switch, so live pages stay unchanged.
   # Each module's React Compiler output, kept across starts (webviews/reactCompiler.mjs keys it by
   # the file's text, path and bun.lock), so a second start serves the agent pane in seconds, not
   # half a minute. About 50 MB per tree; entries older than 14 days go at each start.
@@ -382,6 +384,7 @@ start_local() {
       # still set CMUX_REACT_COMPILER=oxc or babel.
       CMUX_WEBVIEWS_DEV_PORT="$port" \
         CMUX_NEXT_CONFIG_FILE="$config_file" \
+        VITE_CMUX_CHAT_LOAD_HOLD="${CMUX_NEXT_CHAT_LOAD_HOLD:-0}" \
         CMUX_REACT_COMPILER="${CMUX_REACT_COMPILER:-off}" \
         CMUX_VITE_TRANSFORM_CACHE="$transforms" \
         exec nohup bun run dev

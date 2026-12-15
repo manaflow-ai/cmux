@@ -15,6 +15,10 @@ import {
   type SnapshotLive,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
+  setChatLoadPhase,
+  SNAPSHOT_LOAD_HOLD_ATTRIBUTE,
+  SNAPSHOT_LOAD_HOLD_QUERY,
+  SNAPSHOT_LOAD_HOLD_STORAGE_KEY,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -31,6 +35,21 @@ type Shown = {
   chromeOnly?: boolean;
   hold?: { by: string; at: number; differs?: string };
 };
+
+export const CHAT_LOAD_CUE_RELEASE_GLOBAL = "__cmuxChatLoadCueRelease";
+export const CHAT_LOAD_CAPTURE_HOLD_MS = 1_500;
+
+let chatLoadCaptureHoldTimer: number | undefined;
+
+/// A dev-only hold for screenshot captures. Production pages never keep the copy past its normal
+/// takeover decision, even when a query or environment value is accidentally carried over.
+export function chatLoadHoldForCapture(view: Pick<Window, "location">, dev = Boolean(import.meta.env?.DEV)): boolean {
+  if (!dev) return false;
+  return (
+    new URLSearchParams(view.location.search).get("chatLoadHold") === "1" ||
+    import.meta.env?.VITE_CMUX_CHAT_LOAD_HOLD === "1"
+  );
+}
 
 function shown(): Shown | undefined {
   if (typeof window === "undefined") return undefined;
@@ -163,9 +182,96 @@ export function chatSnapshotReport(): Record<string, unknown> {
   };
 }
 
+const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
+
+function snapshotLoadHoldMs(doc: Document): number {
+  const view = doc.defaultView;
+  if (!view) return 0;
+  let raw: string | null = null;
+  try {
+    raw = new URL(view.location.href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY);
+  } catch {
+    raw = null;
+  }
+  if (raw === null) {
+    try {
+      raw = view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  const value = Number(raw);
+  return raw !== null && Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+}
+
+/// Capture-only: ctrl+option+shift+H on the page turns the hold on for the next load (9 s) or off again, so a
+/// look that can only send keys can film the loading state. Nothing else sets it, and it starts off.
+export function watchSnapshotLoadHoldChord(doc: Document = document): () => void {
+  const view = doc.defaultView;
+  if (!view) return () => {};
+  const onKey = (event: KeyboardEvent) => {
+    if (!(event.ctrlKey && event.altKey && event.shiftKey && event.code === "KeyH")) return;
+    try {
+      if (view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY)) {
+        view.localStorage.removeItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+      } else {
+        view.localStorage.setItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY, "9000");
+      }
+    } catch {
+      // Storage refused: the hold stays off.
+    }
+  };
+  view.addEventListener("keydown", onKey, true);
+  return () => view.removeEventListener("keydown", onKey, true);
+}
+
+/// This page's writes: how many, and what the host said to the last (`{kept}`), for the report.
+/// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
+/// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose
+/// copy was already kept (no capture).
+const writes = { count: 0, skipped: 0, last: "none" as string, sizes: [] as string[] };
+const WRITE_SIZES_KEPT = 6;
+
+/// The chat's copy as this document saw it, for `debug.agent_pane layout_watch` and the chat-open
+/// trace: when it drew and the live page took over, else why nothing drew and why the host served
+/// none; and the page's writes.
+export function chatSnapshotReport(): Record<string, unknown> {
+  const globals = (typeof window === "undefined" ? {} : window) as unknown as Record<string, unknown>;
+  return {
+    ...chatSnapshotTimes(),
+    hold: shown()?.hold ?? null,
+    miss: globals[SNAPSHOT_MISS_GLOBAL] ?? null,
+    served: globals[`${SNAPSHOT_GLOBAL}Why`] ?? null,
+    served_cause: (globals[SNAPSHOT_GLOBAL] as { cause?: unknown } | undefined)?.cause ?? null,
+    writes: { ...writes, sizes: [...writes.sizes] },
+    view: typeof window === "undefined" ? null : `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`,
+    swap_diff: swapDiff() ?? null,
+  };
+}
+
+const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
+
+function snapshotLoadHoldMs(doc: Document): number {
+  const href = doc.defaultView?.location.href;
+  if (!href) return 0;
+  try {
+    const value = Number(new URL(href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY));
+    return Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
 /// and no frame shows both or neither. `doc` is the page's document.
 export function removeChatSnapshot(doc: Document = document, held?: { ms: number; matched: boolean }): boolean {
+  const view = doc.defaultView;
+  if (view && chatLoadCaptureHoldTimer !== undefined) {
+    view.clearTimeout(chatLoadCaptureHoldTimer);
+    chatLoadCaptureHoldTimer = undefined;
+  }
+  const globals = view as (Window & Record<string, unknown>) | null;
+  if (globals) delete globals[CHAT_LOAD_CUE_RELEASE_GLOBAL];
   // The copy's input watch (``reportChatSnapshot``) ends with the copy, however it goes, and so does
   // a takeover that waits for the live rows to fill the view (``swapChatSnapshot``).
   stopCopyInput?.();
@@ -174,15 +280,42 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   stopCoverWait = undefined;
   const host = doc.querySelector(SNAPSHOT_HOST_TAG);
   const root = doc.getElementById("root");
+  const holdMs = snapshotLoadHoldMs(doc);
+  if (host && view && holdMs > 0 && !host.hasAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE)) {
+    host.setAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE, "");
+    view.setTimeout(() => removeChatSnapshot(doc, held), holdMs);
+    return true;
+  }
   if (root) root.style.removeProperty("opacity");
   if (!host) return false;
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
   host.remove();
+  setChatLoadPhase(doc, "loaded");
   handOverSkeleton(doc);
   const value = shown();
   if (value) value.swappedAt = performance.now();
   performance.mark?.("cmux-chat:snapshot-swap");
   return true;
+}
+
+export function removeOrHoldChatSnapshot(doc: Document, held: { ms: number; matched: boolean }, hold: boolean): void {
+  if (!hold) {
+    removeChatSnapshot(doc, held);
+    return;
+  }
+  stopCoverWait?.();
+  stopCoverWait = undefined;
+  const view = doc.defaultView;
+  if (!view) return;
+  const globals = view as Window & Record<string, unknown>;
+  if (typeof globals[CHAT_LOAD_CUE_RELEASE_GLOBAL] === "function") return;
+  const release = () => {
+    chatLoadCaptureHoldTimer = undefined;
+    delete globals[CHAT_LOAD_CUE_RELEASE_GLOBAL];
+    removeChatSnapshot(doc, held);
+  };
+  globals[CHAT_LOAD_CUE_RELEASE_GLOBAL] = release;
+  chatLoadCaptureHoldTimer = view.setTimeout(release, CHAT_LOAD_CAPTURE_HOLD_MS);
 }
 
 /// The live prompt's editable, once its editor is up (MarkdownField.tsx).
@@ -519,6 +652,7 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
   if (typeof window !== "undefined") liveSide().drawn = true;
   if (!showsChatSnapshot()) return;
   const view = doc.defaultView ?? window;
+  const holdForCapture = chatLoadHoldForCapture(view);
   const start = performance.now();
   // When the cap's wait began: at the call, or when a page drawn from what it kept got acpmux's answer.
   let capFrom = final() ? start : undefined;
@@ -542,7 +676,7 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     }
     const held = { ms: waited, matched };
     if (!liveStepsBack(doc)) {
-      removeChatSnapshot(doc, held);
+      removeOrHoldChatSnapshot(doc, held, holdForCapture);
       return;
     }
     if (!root || stopCoverWait) return;
@@ -550,7 +684,8 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     let frame: number | undefined;
     const check = () => {
       frame = undefined;
-      if (!liveStepsBack(doc)) removeChatSnapshot(doc, { ms: performance.now() - start, matched });
+      if (!liveStepsBack(doc))
+        removeOrHoldChatSnapshot(doc, { ms: performance.now() - start, matched }, holdForCapture);
     };
     // Rows land as markup and move as style (VirtualTranscript places them absolutely): one read
     // per frame that changed anything, none while the page is at rest.
