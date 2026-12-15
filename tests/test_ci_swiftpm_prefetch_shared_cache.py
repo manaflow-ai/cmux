@@ -285,7 +285,7 @@ class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
             seen.append(args[-1])
             raise PREFETCH.subprocess.CalledProcessError(22, args)
 
-        def github(url, destination, environ, run):
+        def github(url, destination, environ, run, deadline=None):
             seen.append(url)
 
         PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.PROXY, run=run, fetch=github)

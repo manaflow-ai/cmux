@@ -221,6 +221,19 @@ def main(out_dir: str | None = None) -> int:
     import unittest
     route_tests = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingMetricsTests)
     expect(unittest.TextTestRunner(verbosity=0).run(route_tests).wasSuccessful(), "direct route counters")
+    from .pairing_test import PairingTests
+    pair_tests = unittest.defaultTestLoader.loadTestsFromTestCase(PairingTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(pair_tests).wasSuccessful(), "matched trial coverage")
+    pair_base = {"agent": "codex", "model": "fixture", "platform": "linux",
+                 "prereg": "digest", "task": "form", "split": "dev", "trial": 0}
+    pair_rows = [dict(pair_base, arm="cmux-cu", run_id="complete", success=True),
+                 dict(pair_base, arm="cua-driver-0.38.0", run_id="complete", success=False),
+                 dict(pair_base, arm="cmux-cu", run_id="incomplete", success=True)]
+    comparison = report._matched_report(pair_rows, ["cmux-cu", "cua-driver-0.38.0"])
+    expect(any("<td>complete</td>" in line and "+100 pts" in line for line in comparison)
+           and any("<td>incomplete</td>" in line and "<td>–</td><td>–</td>" in line
+                   for line in comparison),
+           "report keeps complete and incomplete runs separate")
     codex_look = {"type": "item.completed", "item": {"type": "mcp_tool_call",
                   "server": "cmux", "tool": "cu_screenshot", "arguments": {"window_id": "1"},
                   "result": {"content": [{"type": "text", "text": '{"unchanged":true}'}]}, "status": "completed"}}
