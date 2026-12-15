@@ -10,11 +10,15 @@ import UIKit
 /// takes no touch, so the drawer and the field under it get them.
 struct HostNavigationBarAlpha: UIViewRepresentable {
     var alpha: CGFloat
+    /// The system buttons flank the strip on iPad. Give their glass the same page appearance.
+    var scheme: ColorScheme?
 
     func makeUIView(context: Context) -> Probe { Probe() }
 
     func updateUIView(_ probe: Probe, context: Context) {
         probe.target = alpha
+        probe.scheme = scheme
+        probe.updateAppearance()
         guard let bar = probe.navigationBar, bar.alpha != alpha else { return }
         context.animate { bar.alpha = alpha }
     }
@@ -25,7 +29,9 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
 
     final class Probe: UIView {
         var target: CGFloat = 1
+        var scheme: ColorScheme?
         private weak var bar: UINavigationBar?
+        private var previousStyle: UIUserInterfaceStyle?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -45,7 +51,9 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window != nil, let bar = navigationBar, bar.alpha != target { bar.alpha = target }
+            guard window != nil else { return }
+            updateAppearance()
+            if let bar = navigationBar, bar.alpha != target { bar.alpha = target }
         }
 
         override func willMove(toWindow newWindow: UIWindow?) {
@@ -53,9 +61,29 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
             if newWindow == nil { restore() }
         }
 
+        // Scope the override to this column. The grid and the next page inherit their own appearance.
+        func updateAppearance() {
+            guard window != nil, let bar = navigationBar else { return }
+            guard let scheme else {
+                restoreAppearance()
+                return
+            }
+            if previousStyle == nil { previousStyle = bar.overrideUserInterfaceStyle }
+            let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+            if bar.overrideUserInterfaceStyle != style { bar.overrideUserInterfaceStyle = style }
+        }
+
+        private func restoreAppearance() {
+            guard let previousStyle else { return }
+            bar?.overrideUserInterfaceStyle = previousStyle
+            self.previousStyle = nil
+        }
+
         /// The page left: the bar is the next page's (or the list's) again, fully shown.
         func restore() {
+            restoreAppearance()
             bar?.alpha = 1
+            bar = nil
         }
     }
 }

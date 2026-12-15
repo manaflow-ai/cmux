@@ -286,7 +286,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 .background {
                     // A host bar's Back and Tabs fade with the kit's top row, on its animation.
                     if theme.metrics.hostBar, theme.metrics.barEdge == .top {
-                        HostNavigationBarAlpha(alpha: chrome.editing ? 0 : chrome.drawerChrome)
+                        HostNavigationBarAlpha(alpha: chrome.editing ? 0 : chrome.drawerChrome,
+                                               scheme: UIDevice.current.userInterfaceIdiom == .pad && !overviewVisible ? bandScheme : nil)
                     }
                 }
 
@@ -353,7 +354,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
             if zoomState.phase != .overview {
-            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeTop: safeTop, safeBottom: safeBottom,
+            TabsToolbar(chrome: chrome, tab: activeTab, bandScheme: bandScheme, size: size,
+                        safeTop: safeTop, safeBottom: safeBottom,
                         safeLeading: safeLeading, safeTrailing: safeTrailing, keyboard: keyboard,
                         history: source.providesHistoryMenus ? { direction in
                             activeID.map { source.history(direction, for: $0) } ?? []
@@ -1346,6 +1348,20 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The top bar shows the paged strip of the workspace's tabs (`TabsKitToolbarStyle.pagedTabs`).
     private var showsStrip: Bool {
         theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
+    }
+
+    /// Over the active page's top color the bar takes its light or dark, as the status bar does:
+    /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
+    /// band of that color: each page's own scroll edge effect (or, for a page with no scroll
+    /// view, its own top fill) is what shows under the bar (Aziz, 2026-12-03: a hand-made band
+    /// read as an artificial grey strip over a black chat).
+    private var bandScheme: ColorScheme? {
+        guard showsStrip, !chrome.editing, let color = activeTab?.pageColor else { return nil }
+        // Resolved for the screen's own appearance: `UITraitCollection.current` is not dark while
+        // SwiftUI draws, so an adaptive color (the chat's background) read as its light value and
+        // turned the bar light in dark mode: the neighbors' titles went black on black.
+        let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+        return TabsKitStatusBarStyle(over: UIColor(color).resolvedColor(with: trait)) == .lightContent ? .dark : .light
     }
 
     /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab. A chip of

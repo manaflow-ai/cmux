@@ -161,6 +161,7 @@ struct ToolbarLayout: Equatable {
 struct TabsToolbar: View {
     @Bindable var chrome: ChromeState
     var tab: TabsKitTab?
+    var bandScheme: ColorScheme?
     var size: CGSize
     var safeTop: CGFloat = 0
     var safeBottom: CGFloat
@@ -222,19 +223,6 @@ struct TabsToolbar: View {
     /// (editing keeps its Cancel, which closes the field).
     private var hostOwnsSides: Bool { theme.metrics.hostBar && theme.metrics.barEdge == .top }
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
-    /// Over the active page's top color the bar takes its light or dark, as the status bar does:
-    /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
-    /// band of that color: each page's own scroll edge effect (or, for a page with no scroll
-    /// view, its own top fill) is what shows under the bar (Aziz, 2026-12-03: a hand-made band
-    /// read as an artificial grey strip over a black chat).
-    private var bandScheme: ColorScheme? {
-        guard showsStrip, let color = tab?.pageColor else { return nil }
-        // Resolved for the screen's own appearance: `UITraitCollection.current` is not dark while
-        // SwiftUI draws, so an adaptive color (the chat's background) read as its light value and
-        // turned the bar light in dark mode: the neighbors' titles went black on black.
-        let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        return TabsKitStatusBarStyle(over: UIColor(color).resolvedColor(with: trait)) == .lightContent ? .dark : .light
-    }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
     private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
     private var pageControls: PageHistoryControls {

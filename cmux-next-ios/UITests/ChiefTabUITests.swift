@@ -89,6 +89,15 @@ final class ChiefTabUITests: XCTestCase {
                           "\(look): the root\n\(app.debugDescription)")
             pause(2)
             attach(app, "chief-root-\(look)")
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // The short fixture has a service label and a date above its first bubble.
+                // Extra safe area from an empty question bar used to push all three down.
+                let name = app.buttons["conversation.header.name"].firstMatch
+                let message = NSPredicate(format: "identifier BEGINSWITH %@", "conversation.message.")
+                let first = app.cells.matching(message).firstMatch
+                XCTAssertTrue(name.exists && first.exists)
+                XCTAssertLessThan(first.frame.minY - name.frame.maxY, 128, "The first message should follow the header")
+            }
             app.terminate()
         }
     }
@@ -146,6 +155,11 @@ final class ChiefTabUITests: XCTestCase {
         let name = app.buttons["conversation.header.name"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5), "the header's name\n\(app.debugDescription)")
         XCTAssertEqual(name.label, "Chief", "the header names Chief before Chief answers")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let gap = notice.frame.minY - name.frame.maxY
+            XCTAssertLessThan(gap, 36, "The toast should sit directly below Chief")
+            XCTAssertGreaterThan(notice.frame.minY, name.frame.midY, "The toast should clear the name")
+        }
         let teams = app.buttons["chief.teams"].firstMatch
         let more = app.buttons["conversation.header.trailing"].firstMatch
         XCTAssertTrue(teams.exists && more.exists, "the header's two circles\n\(app.debugDescription)")

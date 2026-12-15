@@ -158,12 +158,67 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
         ready(tabs)
         XCTAssertTrue(workspace.exists)
         capture("restored")
+        if isPad {
+            // Open the terminal from the grid. Its neighbor can be off the edge of the strip on mini.
+            tabs.tap()
+            ready(done)
+            let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
+            let terminal = cards.element(boundBy: 1)
+            ready(terminal)
+            terminal.tap()
+            ready(tabs)
+            let shell = app.buttons["tabs.strip.chip.t-zsh"].firstMatch
+            XCTAssertTrue(shell.wait(for: \.isSelected, toEqual: true, timeout: 10))
+            ready(toggle)
+            let darkPage = capture("terminal")
+            checkGlass(darkPage, controls: [toggle, tabs], screenWidth: app.frame.width, dark: true)
+            tabs.tap()
+            ready(more)
+            ready(done)
+            checkGlass(capture("terminal-grid"), controls: [toggle, more], screenWidth: app.frame.width, dark: look == "dark")
+            let chat = cards.firstMatch
+            ready(chat)
+            chat.tap()
+            ready(tabs)
+            ready(toggle)
+            checkGlass(capture("chat-again"), controls: [toggle, tabs], screenWidth: app.frame.width, dark: look == "dark")
+        }
         if !isPad, !toggle.exists {
             let window = app.windows.firstMatch
             let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
             edge.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
             ready(row)
             capture("back")
+        }
+    }
+
+    /// Sample the glass and symbol separately. In a light window, dark symbols on pale circles
+    /// used to flank the dark active chip over a black terminal. The grid must switch back.
+    @MainActor
+    private func checkGlass(_ shot: XCUIScreenshot, controls: [XCUIElement], screenWidth: CGFloat, dark: Bool) {
+        let pixels = RowPixels(shot.image)
+        let scale = CGFloat(pixels.width) / screenWidth
+        for control in controls {
+            let frame = control.frame
+            let x = Int((frame.midX * scale).rounded())
+            let y = Int((frame.midY * scale).rounded())
+            let radius = Int(13 * scale)
+            var samples: [Double] = []
+            for row in (y - radius)...(y + radius) {
+                for column in (x - radius)...(x + radius) {
+                    samples.append(pixels.luma(column, row))
+                }
+            }
+            samples.sort()
+            let background = samples[samples.count / 2]
+            let label = "\(control.identifier) at \(frame), median \(background)"
+            if dark {
+                XCTAssertLessThan(background, 100, label)
+                XCTAssertGreaterThan(samples.last ?? 0, 175, label)
+            } else {
+                XCTAssertGreaterThan(background, 155, label)
+                XCTAssertLessThan(samples.first ?? 255, 85, label)
+            }
         }
     }
 
