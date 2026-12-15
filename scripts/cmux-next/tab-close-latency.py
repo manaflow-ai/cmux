@@ -16,6 +16,7 @@ closes it (`origin: user`), its page served by a local server:
   beforeunload the shown tab, a loaded page whose `beforeunload` handler returns nothing (after a click in the page,
                so Chromium runs it): Cmd-W
   busy         the shown tab, a loaded page whose script keeps its renderer busy (400 ms of every 450 ms): Cmd-W
+  heavy        the shown tab, its page's script still running at load (3 s of script, closed 1 s into it): Cmd-W
   burst        BURST loaded tabs, BURST Cmd-W keys sent at once: from the first key to the strip without any of them
                (polled, so it includes the poll's round trip)
 
@@ -37,12 +38,13 @@ TIMEOUT_MS = 8000
 SETTLE_S = 1.0  # after a tab opens: its browser was made and its first document committed
 LOADED_S = 1.5  # after a loaded page opens: its load ended
 BURST = 4
-ALL_KINDS = ("active", "background", "never", "loaded", "midload", "navigating", "beforeunload", "busy", "burst")
+ALL_KINDS = ("active", "background", "never", "loaded", "midload", "navigating", "beforeunload", "busy", "heavy", "burst")
 
 PAGE = "<!doctype html><title>{kind}</title><body style='height:2000px'><h1>{kind}</h1>{extra}</body>"
 EXTRA = {
     "beforeunload": "<script>window.onbeforeunload = function () {}; addEventListener('beforeunload', () => {});</script>",
     "navigating": "<script>setTimeout(() => { location.href = '/held/' + Math.random(); }, 800);</script>",
+    "heavy": "<script>const t0 = Date.now(); while (Date.now() - t0 < 3000) {}</script>",
     "busy": "<script>setInterval(() => { const t = Date.now(); while (Date.now() - t < 400) {} }, 450);</script>",
 }
 
@@ -53,7 +55,7 @@ class Hold(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         kind = self.path.strip("/").split("/")[0]
         try:
-            if kind in ("loaded", "beforeunload", "busy", "burst", "navigating"):
+            if kind in ("loaded", "beforeunload", "busy", "heavy", "burst", "navigating"):
                 body = PAGE.format(kind=kind, extra=EXTRA.get(kind, "")).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
@@ -224,7 +226,7 @@ def main():
                     bench.show(tab)  # a script's open does not always show its tab: Cmd-W closes the shown one
                 if kind == "beforeunload":
                     prep = click_in_page(bench)
-                if kind in ("active", "loaded", "midload", "navigating", "beforeunload", "busy"):
+                if kind in ("active", "loaded", "midload", "navigating", "beforeunload", "busy", "heavy"):
                     reply = bench.stage(f"close_{kind}", key=("w", "command"))
                 else:
                     if kind == "background":
