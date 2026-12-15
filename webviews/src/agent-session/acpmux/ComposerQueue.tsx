@@ -46,13 +46,13 @@
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
 import { queuedFileAttachments, queuedTiles, type QueuedVideo } from "./queuedImagesModel";
 import { framesNoteVideo } from "./composer/videoPrompt";
-import type { AcpmuxRow, AcpmuxSnapshot, QueueEdit } from "./model";
+import type { AcpmuxSnapshot, QueueEdit, AcpmuxRow } from "./model";
 import { resumePausedQueue } from "./queuePause";
 import { withoutAttachedFileNotes, type ComposerAttachment } from "./attachments";
 import { usePaneLanguage, type Translate } from "./i18n";
@@ -63,16 +63,16 @@ import { lacksImageBytes, ownQueue, queuedPromptRestore } from "./conversation/q
 import { setQueueing, useQueueing } from "./queueing";
 import { AuthorChip } from "./multiplayer/Faces";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SlashCommand } from "./slashCommands";
-import { SkillWordsContext, type SkillWords, useSkillWords } from "./conversation/skillWords";
+import { type SkillWords, useSkillWords, SkillWordsContext } from "./conversation/skillWords";
 import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
 import {
-  parseAnnotatedPrompt,
-  rememberSentAnnotations,
   withRequest,
   withoutAnnotationsBlock,
+  parseAnnotatedPrompt,
+  rememberSentAnnotations,
 } from "./annotations/annotationModel";
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import { UserBubble } from "./conversation/UserBubble";
@@ -873,6 +873,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     view.addEventListener("keydown", onKey);
     return () => view.removeEventListener("keydown", onKey);
   }, [canShortcutStopAndSend]);
+  if (shown.length === 0 && !(note && queue.length > 0)) return null;
+  // The person's Stop holds their own queued prompts (acpmux hub/cancel.rs): the note says they wait
+  // for the person to send them, never a failed turn's error. Read from the whole queue: a Stop that
+  // held only other agents' messages still says so.
+  const stopped = paused && queue.some((entry) => entry.heldByStop);
   // Prompts sent now come first; queued prompts count after them.
   const steering = shown.filter((entry) => entry.next).length;
   // A long queue folds to its next prompts; shown rows are always the first, in order.
@@ -1673,9 +1678,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           <li className="acpmux-queue-paused">
             <span
               // tooltip-allow: a long error is cut to the row; its whole text is the tooltip
-              title={pauseReason}
+              title={stopped ? undefined : pauseReason}
             >
-              {pauseReason ? t("composer.queuePausedWhy", { error: pauseReason }) : t("composer.queuePaused")}
+              {stopped
+                ? t("composer.queueStopped")
+                : pauseReason
+                  ? t("composer.queuePausedWhy", { error: pauseReason })
+                  : t("composer.queuePaused")}
             </span>
             {onChange && (
               <button

@@ -175,6 +175,7 @@ async fn a_requeued_message_keeps_its_attachments_source_across_a_restart() {
         joined: Arc::new(StdMutex::new(None)),
         requeued: false,
         retries: 0,
+        held_by_stop: false,
     }];
     hub.requeue_joined(&session, &digest, false);
 
@@ -207,6 +208,7 @@ fn waiting(id: &str, text: &str) -> QueuedPrompt {
         joined: Arc::new(StdMutex::new(None)),
         requeued: false,
         retries: 0,
+        held_by_stop: false,
         awaiting_owner: false,
         revision: 0,
         declined: Default::default(),

@@ -496,6 +496,7 @@ impl Hub {
                 joined: Arc::new(StdMutex::new(None)),
                 requeued: false,
                 retries: 0,
+                held_by_stop: false,
             };
             digest.taken.lock().unwrap_or_else(|e| e.into_inner()).insert(0, q);
         }
