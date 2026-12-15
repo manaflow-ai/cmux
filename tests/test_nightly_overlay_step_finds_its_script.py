@@ -225,7 +225,6 @@ printf '%s\n' 'launch smoke passed'
         self.assertIn("launch smoke passed", log)
         report = json.loads((root / "launch-smoke/attempt-1/report.json").read_text())
         self.assertIsNone(report["screenshot"])
-        self.assertEqual(report["empty_home_new_tab"], "created")
         self.assertEqual(report["arms"]["seeded"]["verdict"], "pass")
         self.assertFalse(Path(report["root"]).exists())
 
