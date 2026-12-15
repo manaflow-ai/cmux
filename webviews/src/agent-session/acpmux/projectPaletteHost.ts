@@ -8,6 +8,14 @@ const SOURCE_PAGES = ["add", "github", "machines", "folders", "url"] as const;
 export type SourcePage = (typeof SOURCE_PAGES)[number];
 export type SourceIcon = "github" | "folder" | "link" | "plus";
 
+export type ProjectPaletteAnchor = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  side: "top" | "bottom";
+};
+
 export type ProjectPalettePage = {
   page: SourcePage;
   title: string;
@@ -25,6 +33,7 @@ type Event =
 
 type Options = {
   model: ProjectPalettePage;
+  anchor?: () => ProjectPaletteAnchor | undefined;
   onEvent(event: Event): void;
 };
 
@@ -64,8 +73,13 @@ export function useProjectPaletteHost(open: boolean, options: Options) {
     };
     window.addEventListener(PROJECT_PALETTE_EVENT, receive);
     const model = latest.current.model;
+    const anchor = latest.current.anchor?.();
     lastSent.current = { page: model.page, serialized: JSON.stringify(model) };
-    void postNative<{ shown?: boolean }>("projectPalette.show", { id, model }).then(
+    void postNative<{ shown?: boolean }>("projectPalette.show", {
+      id,
+      model,
+      ...(anchor ? { anchor } : {}),
+    }).then(
       (reply) => {
         if (!live || !active.current) return;
         active.current = reply?.shown === true;

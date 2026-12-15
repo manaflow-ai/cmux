@@ -9,18 +9,28 @@
   --add-project-icon: var(--ds-icon-16);
   --add-project-icon-box: calc(var(--add-project-icon) + var(--ds-space-2));
   --add-project-trailing: calc(var(--ds-space-4) + (var(--add-project-icon-box) - var(--add-project-icon)) / 2);
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
   width: min(var(--add-project-width), calc(100vw - 2 * var(--ds-space-3)));
-  max-height: none;
+  max-height: min(calc(100dvh - 2 * var(--ds-space-3)), var(--available-height, calc(100dvh - 2 * var(--ds-space-3))));
   padding: 0;
-  overflow: visible;
+  overflow: hidden;
   border-radius: calc(var(--add-project-corner) + var(--add-project-list-inset));
   font-family: var(--font-ui);
   font-size: var(--text-body);
 }
 
+.acpmux-add-project-page,
+.acpmux-add-project-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .acpmux-add-project-search {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--ds-space-4);
   min-width: 0;
@@ -102,7 +112,7 @@
   box-sizing: border-box;
   max-height: max(0px, min(
     calc(10 * var(--add-project-row) + 2 * var(--add-project-list-inset)),
-    calc(100dvh * 5 / 6 - var(--add-project-search) - var(--ds-space-5))
+    calc(var(--available-height, 100dvh * 5 / 6) - var(--add-project-search) - var(--ds-space-5))
   ));
   margin: 0;
   padding: var(--add-project-list-inset);
@@ -171,6 +181,7 @@
 
 .acpmux-add-project-message {
   display: block;
+  flex-shrink: 0;
   box-sizing: border-box;
   height: var(--add-project-row);
   padding-inline: var(--ds-space-5);

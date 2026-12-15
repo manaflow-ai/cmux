@@ -57,11 +57,13 @@ public final class PaletteController {
     /// Cmd-K on an action: records a new shortcut for it. Set its `editor`
     /// (the App's cmux.json writer) to enable it.
     public private(set) lazy var shortcutRecorder = PaletteShortcutRecorder(registry: registry, model: model)
-    private var panel: PalettePanel?
-    private weak var parentWindow: NSWindow?
+    var panel: PalettePanel?
+    weak var parentWindow: NSWindow?
     /// The view the palette centers on instead of its whole window (a chat's own pane, so a split opening beside it
     /// leaves the palette over that chat, not over the divider); nil centers on the window.
-    private weak var anchorView: NSView?
+    weak var anchorView: NSView?
+    /// Optional control-relative placement inside `anchorView` (e.g. composer Add project anchored above the folder pill).
+    var anchorPlacement: PaletteAnchorPlacement?
     private var presentationGeneration = 0
     /// Until when the next lost keys step the palette aside instead of closing it (``stepAsideOnNextResign(within:)``).
     private var stepAsideArmedUntil: TimeInterval?
@@ -101,6 +103,7 @@ public final class PaletteController {
     public func show(scope: PaletteScopeID, query: String = "", relativeTo window: NSWindow? = nil) -> Bool {
         endStepAside()
         anchorView = nil
+        anchorPlacement = nil
         configureScopes()
         guard model.navigation.graph.contains(scope) else { return false }
         markOpenStarted()
@@ -221,6 +224,7 @@ public final class PaletteController {
     public func show(_ mode: PaletteMode = .commands, relativeTo window: NSWindow? = nil) {
         endStepAside()
         anchorView = nil
+        anchorPlacement = nil
         configureScopes()
         markOpenStarted()
         captureContext()
@@ -231,9 +235,17 @@ public final class PaletteController {
 
     /// Opens the palette on `page` (a keyboard, menu or CLI run of an action
     /// the palette serves as a page), centered on `anchor` when given (a view in `window`), else on the window.
-    public func show(page: PalettePageSpec, relativeTo window: NSWindow? = nil, anchor: NSView? = nil) {
+    /// When `placement` is given alongside `anchor`, places the card directly above or below that control instead of
+    /// jumping to the top-centered command-palette position.
+    public func show(
+        page: PalettePageSpec,
+        relativeTo window: NSWindow? = nil,
+        anchor: NSView? = nil,
+        placement: PaletteAnchorPlacement? = nil
+    ) {
         endStepAside()
         anchorView = anchor
+        anchorPlacement = placement
         configureScopes()
         markOpenStarted()
         captureContext()
@@ -251,6 +263,8 @@ public final class PaletteController {
                                  relativeTo window: NSWindow? = nil) {
         guard let descriptor = registry.descriptor(for: id) else { return }
         endStepAside()
+        anchorView = nil
+        anchorPlacement = nil
         // Without its arguments, an action that opens a scope opens it, as its palette row does.
         if ask == nil, invocation.arguments.isEmpty, let scope = scope(openedBy: id), show(scope: scope, relativeTo: window) { return }
         captureContext()
@@ -310,7 +324,8 @@ public final class PaletteController {
         presentationGeneration += 1
         registry.context.insert(.paletteOpen)
         if isVisible {
-            // Already open: switch pages in place.
+            // Already open: switch pages in place and apply any updated anchor placement.
+            panel.setFrame(frame(for: parent, size: panel.frame.size), display: true)
             panel.makeKey()
             return
         }
@@ -484,6 +499,10 @@ public final class PaletteController {
         content.autoresizingMask = [.width, .height]
         content.onPreferredSizeChange = { [weak self, weak panel] size in
             guard let self, let panel, self.isVisible else { return }
+            if self.anchorPlacement != nil {
+                panel.setFrame(self.frame(for: self.parentWindow, size: size), display: true)
+                return
+            }
             // Keep the top edge fixed when density changes while open.
             var frame = panel.frame
             frame.origin.y += frame.height - size.height
@@ -514,33 +533,6 @@ public final class PaletteController {
         }
         self.panel = panel
         return panel
-    }
-
-    /// The anchor view moved or changed size while the palette is open (its pane's layout): the palette follows it.
-    public func anchorMoved() {
-        guard isVisible, anchorView != nil, let panel else { return }
-        let moved = frame(for: parentWindow, size: panel.frame.size)
-        if moved != panel.frame { panel.setFrame(moved, display: true) }
-    }
-
-    /// Centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, the card's top where
-    /// Yab's field puts it (``PaletteLayout/cardTop(in:card:)``), clamped to the visible screen.
-    private func frame(for parent: NSWindow?, size: CGSize) -> NSRect {
-        let screen = parent?.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
-        let anchor = anchorRect(in: parent) ?? parent?.frame ?? visible
-        let top = PaletteLayout.cardTop(in: anchor.height, card: size.height - 2 * PaletteLayout.shadowMargin)
-        var origin = NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY - top - size.height + PaletteLayout.shadowMargin)
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-        origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
-        return NSRect(origin: origin, size: size)
-    }
-
-    /// The anchor view's frame on screen while it is shown in `parent`, else nil.
-    private func anchorRect(in parent: NSWindow?) -> NSRect? {
-        guard let view = anchorView, let window = view.window, window === parent, !view.isHiddenOrHasHiddenAncestor,
-              view.bounds.width > 0, view.bounds.height > 0 else { return nil }
-        return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
 
     // MARK: Keys

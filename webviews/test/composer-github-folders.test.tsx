@@ -1187,6 +1187,7 @@ function mockProjectPalette(shown = true) {
     method: string;
     id: string;
     push?: boolean;
+    anchor?: import("../src/agent-session/acpmux/projectPaletteHost").ProjectPaletteAnchor;
     model?: import("../src/agent-session/acpmux/projectPaletteHost").ProjectPalettePage;
   }[] = [];
   setNativeHost(async (method, params) => {
@@ -1195,6 +1196,7 @@ function mockProjectPalette(shown = true) {
       method,
       id: params.id as string,
       push: params.push as boolean | undefined,
+      anchor: params.anchor as (typeof calls)[number]["anchor"],
       model: params.model as (typeof calls)[number]["model"],
     });
     return { shown };
@@ -2291,5 +2293,104 @@ test("the open menu keeps a repository's place when its main checkout arrives an
     expect(labels(".ui-combobox-scroll [role=option]")[1]).toBe("notes");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test("Add project and GitHub sub-picker stay anchored above the composer without jumping (#77375)", async () => {
+  const gh = host({ "github.status": ready, "github.repos.list": installed });
+  const prevHeight = dom.window.innerHeight;
+  Object.defineProperty(dom.window, "innerHeight", { value: 900, configurable: true });
+  function ComposerTray() {
+    const github = useGitHubPicker(gh.store);
+    return (
+      <form className="acpmux-composer">
+        <ComposerContext
+          summary={{ sessionId: "", cwd: "/Users/me/notes" }}
+          projectChoices={[{ cwd: "/Users/me/notes", label: "notes" }]}
+          onProject={() => {}}
+          onNoProject={() => {}}
+          localName="This Mac"
+          runMode={{ mode: "cloud", onMode: () => {} }}
+          github={github}
+        />
+        <div className="acpmux-composer-box">
+          <textarea aria-label="Prompt" />
+        </div>
+      </form>
+    );
+  }
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  await act(async () => root.render(<ComposerTray />));
+  const pill = doc().querySelector<HTMLElement>(".acpmux-location-picker")!;
+  const form = doc().querySelector<HTMLElement>("form.acpmux-composer")!;
+  const textarea = doc().querySelector<HTMLElement>(".acpmux-composer-box textarea")!;
+  pill.getBoundingClientRect = () => new dom.window.DOMRect(120, 740, 110, 24);
+  form.getBoundingClientRect = () => new dom.window.DOMRect(100, 736, 700, 140);
+  textarea.getBoundingClientRect = () => new dom.window.DOMRect(120, 776, 660, 80);
+  try {
+    await openFolderMenu();
+    const folderPopup = doc().querySelector<HTMLElement>(".acpmux-folder-popover")!;
+    expect(folderPopup.getAttribute("data-side")).toBe("top");
+    expect(folderPopup.getAttribute("data-align")).toBe("start");
+
+    await openSources();
+    const sourcesPopup = palette()!;
+    expect(sourcesPopup).not.toBeNull();
+    expect(sourcesPopup.getAttribute("data-side")).toBe("top");
+    expect(sourcesPopup.getAttribute("data-align")).toBe("start");
+
+    await press(gitHubRow());
+    expect(field().getAttribute("aria-label")).toBe("Search repositories");
+    expect(palette()?.getAttribute("data-side")).toBe("top");
+    expect(palette()?.getAttribute("data-align")).toBe("start");
+  } finally {
+    await act(async () => root.unmount());
+    Object.defineProperty(dom.window, "innerHeight", { value: prevHeight, configurable: true });
+  }
+});
+
+test("Add project sends the folder pill anchor rect and side to the native palette host (#77375)", async () => {
+  const gh = host({ "github.status": ready, "github.repos.list": installed });
+  const native = mockProjectPalette(true);
+  const prevHeight = dom.window.innerHeight;
+  Object.defineProperty(dom.window, "innerHeight", { value: 900, configurable: true });
+  function ComposerTray() {
+    const github = useGitHubPicker(gh.store);
+    return (
+      <form className="acpmux-composer">
+        <ComposerContext
+          summary={{ sessionId: "", cwd: "/Users/me/notes" }}
+          projectChoices={[{ cwd: "/Users/me/notes", label: "notes" }]}
+          onProject={() => {}}
+          onNoProject={() => {}}
+          localName="This Mac"
+          runMode={{ mode: "cloud", onMode: () => {} }}
+          github={github}
+        />
+        <div className="acpmux-composer-box">
+          <textarea aria-label="Prompt" />
+        </div>
+      </form>
+    );
+  }
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  await act(async () => root.render(<ComposerTray />));
+  const pill = doc().querySelector<HTMLElement>(".acpmux-location-picker")!;
+  const form = doc().querySelector<HTMLElement>("form.acpmux-composer")!;
+  const textarea = doc().querySelector<HTMLElement>(".acpmux-composer-box textarea")!;
+  pill.getBoundingClientRect = () => new dom.window.DOMRect(120, 740, 110, 24);
+  form.getBoundingClientRect = () => new dom.window.DOMRect(100, 736, 700, 140);
+  textarea.getBoundingClientRect = () => new dom.window.DOMRect(120, 776, 660, 80);
+  try {
+    await openFolderMenu();
+    await openSources();
+    expect(native.calls[0]).toMatchObject({
+      method: "projectPalette.show",
+      anchor: { left: 120, top: 740, right: 230, bottom: 764, side: "top" },
+    });
+  } finally {
+    await act(async () => root.unmount());
+    setNativeHost(undefined);
+    Object.defineProperty(dom.window, "innerHeight", { value: prevHeight, configurable: true });
   }
 });
