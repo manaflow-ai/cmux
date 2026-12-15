@@ -541,7 +541,8 @@ fn muse_and_deepseek_with_no_sign_in_are_signed_out() {
     let dir = home("signed-out-84290");
     let plain = env(&dir, &[]);
     for (family, program) in [("muse", "muse"), ("muse", "muse-acp"), ("deepseek", "dsh")] {
-        let (found, detail) = file_auth(family, program, &plain).unwrap_or_else(|| panic!("{family}"));
+        let (found, detail) =
+            file_auth(family, program, &plain).unwrap_or_else(|| panic!("{family}"));
         assert_eq!(found, Auth::SignedOut, "{family}");
         assert!(detail.is_some(), "{family} says where it looked");
     }
