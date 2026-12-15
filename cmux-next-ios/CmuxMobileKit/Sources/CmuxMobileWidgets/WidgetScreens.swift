@@ -14,7 +14,11 @@ public struct AgentWidgetsScreen: View {
         let id = UUID()
         var spec: AgentWidgetSpec?
         var request: String?
+        var demo = false
     }
+
+    @State private var matrix: String?
+    @State private var launched = false
 
     public init(host: AgentWidgetsHost = .shared) {
         self.host = host
@@ -95,13 +99,37 @@ public struct AgentWidgetsScreen: View {
         }
         .navigationTitle(Text("Widgets", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear(perform: reload)
+        .onAppear {
+            debugLaunch()
+            reload()
+        }
         .sheet(item: $studio, onDismiss: reload) { route in
             NavigationStack {
-                AgentWidgetStudioScreen(model: WidgetStudioModel(host: host, editing: route.spec), initialRequest: route.request)
+                AgentWidgetStudioScreen(model: WidgetStudioModel(host: host, editing: route.spec), initialRequest: route.request, demo: route.demo)
             }
         }
+        #if DEBUG
+        .fullScreenCover(item: Binding(get: { matrix.flatMap(WidgetStarters.starter(id:)) }, set: { matrix = $0?.id })) { starter in
+            AgentWidgetMatrixView(starter: starter, snapshot: WidgetDebugLaunch.matrixEmpty ? .empty : .sample(), part: WidgetDebugLaunch.matrixPart)
+        }
+        #endif
         .accessibilityIdentifier("widgets.screen")
+    }
+
+    /// DEBUG launch arguments (``WidgetDebugLaunch``), once.
+    private func debugLaunch() {
+        #if DEBUG
+        guard !launched else { return }
+        launched = true
+        host.seedStartersIfAsked()
+        if let id = WidgetDebugLaunch.matrix {
+            matrix = id
+        } else if WidgetDebugLaunch.demo {
+            studio = StudioRoute(spec: nil, request: nil, demo: true)
+        } else if let request = WidgetDebugLaunch.studio {
+            studio = StudioRoute(spec: nil, request: request)
+        }
+        #endif
     }
 
     private func reload() {
@@ -230,14 +258,16 @@ private struct StarterCard: View {
 public struct AgentWidgetStudioScreen: View {
     @Bindable var model: WidgetStudioModel
     let initialRequest: String?
+    let demo: Bool
     @State private var message = ""
     @State private var showsCode = false
     @State private var sentInitial = false
     @Environment(\.dismiss) private var dismiss
 
-    public init(model: WidgetStudioModel, initialRequest: String? = nil) {
+    public init(model: WidgetStudioModel, initialRequest: String? = nil, demo: Bool = false) {
         self.model = model
         self.initialRequest = initialRequest
+        self.demo = demo
     }
 
     public var body: some View {
@@ -314,9 +344,21 @@ public struct AgentWidgetStudioScreen: View {
             }
         }
         .task {
-            guard !sentInitial, let initialRequest else { return }
+            guard !sentInitial else { return }
             sentInitial = true
-            model.send(initialRequest)
+            #if DEBUG
+            if demo {
+                await WidgetStudioDemo.run(model: model, type: { message = $0 }, send: {
+                    model.send(message)
+                    message = ""
+                }, add: {
+                    model.save()
+                    dismiss()
+                })
+                return
+            }
+            #endif
+            if let initialRequest { model.send(initialRequest) }
         }
         .accessibilityIdentifier("widgets.studio")
     }

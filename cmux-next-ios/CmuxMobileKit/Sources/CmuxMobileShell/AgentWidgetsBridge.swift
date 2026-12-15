@@ -24,6 +24,9 @@ final class AgentWidgetsBridge {
         host.snapshot = { [weak self] in self?.currentSnapshot() ?? WidgetStore.shared.snapshot() }
         host.answerPendingAsks = { [weak self] in self?.answerPendingAsks() }
         refreshAuthor()
+        #if DEBUG
+        host.seedStartersIfAsked()
+        #endif
         guard !watching else { return }
         watching = true
         watch()
