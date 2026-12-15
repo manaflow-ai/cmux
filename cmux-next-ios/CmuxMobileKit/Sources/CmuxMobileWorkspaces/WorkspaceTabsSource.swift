@@ -34,11 +34,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
         didSet {
             if freezesStreams, selectedTabID != oldValue { freezeStreams(true) }
             if selectedTabID != oldValue { noteUsage() }
+            // The cards around the new tab are the ones the grid would show now.
+            if selectedTabID != oldValue { scheduleCardsAhead() }
         }
     }
     /// Which feature this screen shows now, for usage counters (WorkspaceTabsSource+Usage.swift).
     @ObservationIgnored let usageSlot = FeatureUsage.Slot()
     @ObservationIgnored var usageOnScreen = false
+    /// Agent cards made ready before the grid opens (WorkspaceTabsSource+CardsAhead.swift): the
+    /// pass, when each tab's card was last drawn ahead (`CACurrentMediaTime`), and how many were.
+    @ObservationIgnored var cardsAheadTask: Task<Void, Never>?
+    @ObservationIgnored var cardsAheadDrawnAt: [String: Double] = [:]
+    @ObservationIgnored var cardsAheadDraws = 0
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
     public var activeTabID: String? {
@@ -224,6 +231,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         hasAppeared = true
         usageOnScreen = true
         noteUsage()
+        scheduleCardsAhead()
         // Only a listed choice is remembered: a stand-in shown while the chosen tab is missing
         // (a partial list after a lag) would replace it for good.
         if let selectedTabID, selectedTabID != Self.screenSharingTabID, isListed(selectedTabID) {
@@ -1494,6 +1502,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// catch up once, `cardFollowInterval` later (every change in between
     /// rides along), so a streaming chat's card is a still at most a second old.
     private func chatChanged() {
+        // Under a page: the card is drawn ahead of the grid, when the page rests.
+        if !gridShown { scheduleCardsAhead() }
         guard cardsFollowChats, sceneActive, followTask == nil else { return }
         followTask = Task { @MainActor [weak self] in
             // A UI refresh cadence for still cards, not synchronization.
@@ -1546,6 +1556,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public func overviewWillAppear() {
         // The cards show their chats as they are now from the first frame.
         setCardsFollow(shown: true)
+        stopCardsAhead()
         holdActiveTranscript(true)
         let inactive = (workspace?.tabs ?? []).filter { $0.kind == .terminal && $0.id != activeTabID }
         if !inactive.isEmpty { terminal.overviewWillAppear(inactive: inactive) }
@@ -1698,6 +1709,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             freezeStreams(false)
             followCards(false)
             flushHeldTabRefreshes()
+            // A page covers the grid: the cards around it are kept ready from here.
+            scheduleCardsAhead()
         }
         prefetchPrograms(visible)
         terminal.overviewVisibilityChanged(visible) { [weak self] in
@@ -1758,6 +1771,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public func screenDisappeared() {
         usageOnScreen = false
         noteUsage()
+        stopCardsAhead()
         freezeStreams(false)
         closedScreenGone()
     }
@@ -1770,7 +1784,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Output in the background was not read: the grid reads as it opens.
             prefetchPrograms(gridShown)
             followCards(cardsFollowChats)
+            scheduleCardsAhead()
         } else {
+            stopCardsAhead()
             prefetchPrograms(false)
             // Programs may change unheard while away: only the Mac's answer counts after.
             programCache = TabProgramCache()

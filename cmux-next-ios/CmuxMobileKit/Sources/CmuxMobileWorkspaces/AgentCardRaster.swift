@@ -235,6 +235,28 @@ final class AgentCardRasterizer: NSObject {
         }
     }
 
+    /// Draws `feed`'s picture for `key` now, outside the grid's own frames: a page shows and
+    /// rests, and the cards the grid would show first are drawn before it opens
+    /// (`WorkspaceTabsSource.drawOneCardAhead`). False when nothing was drawn: the picture is
+    /// there, the key cannot be drawn yet (a thumbnail decoding, asked for again here), or its
+    /// rows stay live.
+    func drawNow(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> Bool {
+        guard feed.raster?.key != key, feed.liveOnly != key, key.isDrawable else { return false }
+        let hold = AgentChatPreview.PictureHold()
+        guard AgentChatPreview.picturesResident(key.turns, holding: hold) else { return false }
+        guard AgentChatPreview.drawsAsStill(store: feed.store, turns: key.turns) else {
+            feed.liveOnly = key
+            return false
+        }
+        guard let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) else { return false }
+        // A built card's request for the same picture is answered.
+        queue.removeAll { $0.feed === feed && $0.key == key }
+        feed.raster = (key, image)
+        renders += 1
+        remember(feed)
+        return true
+    }
+
     private func dequeue(_ feed: AgentCardFeed) {
         if queue.first?.feed === feed { queue.removeFirst() } else { queue.removeAll { $0.feed === feed } }
     }
