@@ -15,6 +15,7 @@
 // here. What is asserted is which motions were finished, never any timing.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { MOTION_MS } from "../src/motion/scale.generated";
 import { endOffscreenMotion, outOfView } from "../src/agent-session/acpmux/conversation/offscreenMotion";
 
 /// A stand-in for one of the engine's animations: everything offscreenMotion.ts reads of it, and a
@@ -508,8 +509,8 @@ test("historical rows matching no finite stylesheet animation skip getAnimations
   const sheet = page({ top: 0, height: 300 });
   const style = sheet.window.document.createElement("style");
   style.textContent = `
-    .acpmux-row--enter { animation: row-in 180ms ease-out; }
-    .cv-fade-word { animation-name: word-in; animation-duration: 120ms; }
+    .acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }
+    .cv-fade-word { animation-name: word-in; animation-duration: ${MOTION_MS.micro}ms; }
     .cv-spinner { animation: spin 800ms linear infinite; }
   `;
   sheet.window.document.head.append(style);
