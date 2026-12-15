@@ -8,8 +8,6 @@ private let theme = CmuxMobileTheme.standard
 /// small lit object rather than a flat swatch. One per row family, never chosen by the person.
 enum SettingsTint: CaseIterable, Sendable {
     case graphite, gray, blue, sky, indigo, purple, pink, red, orange, yellow, green, mint, teal
-    /// The brands' own colors, for their logos' rows (About → Community).
-    case discord, black
 
     /// The tile's top (lighter) and bottom colors.
     var stops: (top: Color, bottom: Color) {
@@ -27,8 +25,6 @@ enum SettingsTint: CaseIterable, Sendable {
         case .green: (Color(tile: 0x5EDB7C), Color(tile: 0x29B04D))
         case .mint: (Color(tile: 0x6EE6D0), Color(tile: 0x1FB89E))
         case .teal: (Color(tile: 0x5CCFE6), Color(tile: 0x1D9BB8))
-        case .discord: (Color(tile: 0x7883F5), Color(tile: 0x5865F2))
-        case .black: (Color(tile: 0x2A2A2E), Color(tile: 0x000000))
         }
     }
 }
@@ -157,10 +153,6 @@ struct SettingsTileLabel: View {
 
     init(_ title: LocalizedStringResource, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {
         self.init(verbatim: String(localized: title), symbol: symbol, tint: tint, value: value, badge: badge)
-    }
-
-    init(_ title: LocalizedStringResource, glyph: SettingsGlyph, tint: SettingsTint, value: String? = nil) {
-        self.init(verbatim: String(localized: title), glyph: glyph, tint: tint, value: value, badge: nil)
     }
 
     init(verbatim title: String, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {

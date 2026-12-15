@@ -23,7 +23,7 @@ struct GeneralPage: View {
             Section {
                 // The Mac's Compact Workspace List: one line per workspace.
                 Toggle(isOn: $settings.compactWorkspaceList) {
-                    SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2")
+                    SettingsLabel("Compact workspace list", detail: "One line per workspace, as on the Mac.")
                 }
                 .accessibilityIdentifier("settings.compactWorkspaceList")
                 // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
@@ -33,12 +33,12 @@ struct GeneralPage: View {
             }
             Section {
                 Toggle(isOn: $settings.hapticsEnabled) {
-                    SettingsLabel("Haptic feedback", symbol: "iphone.radiowaves.left.and.right")
+                    SettingsLabel("Haptic feedback")
                 }
                 .accessibilityIdentifier("settings.haptics")
                 if UnfinishedFeature.longPressMenus.isEnabled(stored: longPressMenusSwitch) {
                     NavigationLink(value: SettingsRoute.longPressMenus) {
-                        SettingsLabel("Long-Press Menus", symbol: "contextualmenu.and.cursorarrow")
+                        SettingsLabel("Long-Press Menus")
                     }
                     .accessibilityIdentifier("settings.longPressMenus")
                 }
@@ -64,20 +64,24 @@ struct AppearancePage: View {
                 // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
                 AppearanceCards(selection: $settings.appearance)
                     .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+            } header: {
+                Text("Theme")
             }
             Section {
                 // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
                 // the app's own backgrounds stay the stock ones.
                 if UnfinishedFeature.matchMacTheme.isEnabled(stored: matchMacThemeSwitch) {
                     Toggle(isOn: $macTheme.matchesMac) {
-                        SettingsLabel("Match Mac theme", symbol: "macbook.and.iphone")
+                        SettingsLabel("Match Mac theme")
                     }
                     .accessibilityIdentifier("settings.matchMacTheme")
                 }
                 NavigationLink(value: SettingsRoute.accentColor) {
-                    SettingsLabel("Accent color", symbol: "paintpalette", value: AccentColorPage.title(accents))
+                    SettingsLabel("Accent color", value: AccentColorPage.title(accents))
                 }
                 .accessibilityIdentifier("settings.accentColor")
+            } header: {
+                Text("Color")
             }
         }
         .settingsPage("Appearance")
@@ -95,19 +99,17 @@ struct PrivacyPage: View {
         List {
             Section {
                 Toggle(isOn: $settings.requireFaceID) {
-                    SettingsLabel("Require Face ID", symbol: "faceid")
+                    SettingsLabel("Require Face ID", detail: "Face ID or your passcode opens cmux on this iPhone.")
                 }
                 .accessibilityIdentifier("settings.requireFaceID")
-            } footer: {
-                Text("Require Face ID or passcode to open cmux on this device.")
-            }
-            Section {
                 // Which Macs' folders this iPhone may browse (Browse Folders…'s first-use alert, Aziz 2026-12-04).
                 NavigationLink(value: SettingsRoute.folderAccess) {
-                    SettingsLabel("Folders on Macs", symbol: "folder",
+                    SettingsLabel("Folders on Macs",
                                   value: FolderAccessPage.value(.shared, macs: MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)))
                 }
                 .accessibilityIdentifier("settings.folderAccess")
+            } header: {
+                Text("This iPhone")
             }
             if HelpPage.currentSharing == .choice {
                 Section {
@@ -159,19 +161,18 @@ struct AboutPage: View {
                     .listRowInsets(EdgeInsets())
             }
             Section {
-                // The brands' own logos on their own colors, as their apps' icons look on the home screen.
-                LinkRow("Join the cmux Discord", glyph: .brand("BrandDiscord"), tint: .discord, url: "https://discord.gg/xsgFEVrWCZ")
-                LinkRow("Follow @cmux on X", glyph: .brand("BrandX"), tint: .black, url: "https://x.com/cmux")
-                LinkRow("cmux on GitHub", glyph: .brand("BrandGitHub"), tint: .black, url: "https://github.com/manaflow-ai/cmux")
+                // The brands' own logos, drawn as the pages' line icons are.
+                LinkRow("Join the cmux Discord", glyph: .brand("BrandDiscord"), url: "https://discord.gg/xsgFEVrWCZ")
+                LinkRow("Follow @cmux on X", glyph: .brand("BrandX"), url: "https://x.com/cmux")
+                LinkRow("cmux on GitHub", glyph: .brand("BrandGitHub"), url: "https://github.com/manaflow-ai/cmux")
             } header: {
                 Text("Community")
             }
             Section {
-                // Tiles like Community's, so every title on the page starts at one x.
-                LinkRow("Terms of Use", glyph: .symbol("doc.text.fill"), tint: .gray, url: "https://cmux.com/terms-of-service")
-                LinkRow("Privacy Policy", glyph: .symbol("hand.raised.fill"), tint: .blue, url: "https://cmux.com/privacy-policy")
+                LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
+                LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
                 NavigationLink(value: SettingsRoute.acknowledgements) {
-                    SettingsTileLabel("Acknowledgements", glyph: .symbol("heart.fill"), tint: .pink)
+                    SettingsLabel("Acknowledgements")
                 }
                 .accessibilityIdentifier("settings.acknowledgements")
             } header: {

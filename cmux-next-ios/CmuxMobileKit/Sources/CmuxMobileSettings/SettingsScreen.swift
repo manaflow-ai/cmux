@@ -480,12 +480,16 @@ public enum SettingsRoute: Hashable, Sendable {
 /// A settings row icon: a line symbol fitted in a 19 pt square, in the 22 pt column, both growing with
 /// Dynamic Type up to twice their size.
 struct SettingsIcon: View {
-    let symbol: String
+    let glyph: SettingsGlyph
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 17
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ symbol: String) {
-        self.symbol = symbol
+        self.glyph = .symbol(symbol)
+    }
+
+    init(_ glyph: SettingsGlyph) {
+        self.glyph = glyph
     }
 
     var body: some View {
@@ -493,7 +497,7 @@ struct SettingsIcon: View {
         // Fitted into one square box rather than set at a font size, so a wide symbol (Haptic feedback's)
         // takes the same 2D bounds as a compact one and every icon in a list reads as one size.
         let box = min(size, 34) * 1.12
-        Image(systemName: symbol)
+        glyph.image
             .resizable()
             .scaledToFit()
             .frame(width: box, height: box)
@@ -501,31 +505,49 @@ struct SettingsIcon: View {
     }
 }
 
-/// A settings row label: icon, title, trailing value. At accessibility text
-/// sizes the value goes under the title, as in iOS Settings, so the title
-/// never breaks mid-word.
+/// A row label on a pushed Settings page, in the pages' plain style: the title at the row's edge, an
+/// optional one-line-or-more detail under it in the secondary color (what a footer said, inside the row),
+/// and a trailing value. No icon: the root's tiles name the sections; inside them the titles carry the row.
+/// An action row (opens a link, copies, invites, signs out) passes `action:` and gets a line icon before
+/// the title. At accessibility text sizes the value goes under the title, so the title never breaks mid-word.
 struct SettingsLabel: View {
     let title: String
-    let symbol: String
+    let glyph: SettingsGlyph?
     let value: String?
+    let detail: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(_ title: LocalizedStringResource, symbol: String, value: String? = nil) {
-        self.title = String(localized: title)
-        self.symbol = symbol
-        self.value = value
+    init(_ title: LocalizedStringResource, value: String? = nil, detail: LocalizedStringResource? = nil) {
+        self.init(verbatim: String(localized: title), value: value, detail: detail.map { String(localized: $0) })
     }
 
-    /// A title already in the person's language (a catalog's own localized title).
-    init(verbatim title: String, symbol: String, value: String? = nil) {
+    init(verbatim title: String, value: String? = nil, detail: String? = nil) {
         self.title = title
-        self.symbol = symbol
+        self.glyph = nil
         self.value = value
+        self.detail = detail
+    }
+
+    init(_ title: LocalizedStringResource, action symbol: String, value: String? = nil) {
+        self.init(verbatim: String(localized: title), action: symbol, value: value)
+    }
+
+    init(verbatim title: String, action symbol: String, value: String? = nil) {
+        self.init(verbatim: title, action: .symbol(symbol), value: value)
+    }
+
+    init(verbatim title: String, action glyph: SettingsGlyph, value: String? = nil) {
+        self.title = title
+        self.glyph = glyph
+        self.value = value
+        self.detail = nil
     }
 
     var body: some View {
         HStack(spacing: CmuxMobileListColumn.groupedGap) {
-            SettingsIcon(symbol).foregroundStyle(theme.colors.label)
+            if let glyph {
+                SettingsIcon(glyph).foregroundStyle(theme.colors.label)
+            }
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {
                     UnbrokenText(title).foregroundStyle(theme.colors.label)
@@ -533,14 +555,28 @@ struct SettingsLabel: View {
                         // Unbroken like the title: at AX5 the root's Browser value broke as "Automat-" / "ic".
                         UnbrokenText(value).foregroundStyle(theme.colors.label2)
                     }
+                    detailText
                 }
             } else {
-                Text(verbatim: title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                    detailText
+                }
                 if let value {
                     Spacer(minLength: 8)
                     Text(value).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2).lineLimit(1)
                 }
             }
+        }
+        .padding(.vertical, detail == nil ? 0 : 3)
+    }
+
+    @ViewBuilder private var detailText: some View {
+        if let detail {
+            Text(verbatim: detail)
+                .font(.footnote)
+                .foregroundStyle(theme.colors.label2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -692,24 +728,19 @@ extension NotificationPermission {
 
 struct LinkRow: View {
     let title: LocalizedStringResource
-    let symbol: String
+    let glyph: SettingsGlyph
     let url: String
-    /// A tile row (About): the glyph on this tint in the tile column, as the Settings root draws its rows.
-    let tile: (glyph: SettingsGlyph, tint: SettingsTint)?
     @Environment(\.openURL) private var openURL
 
     init(_ title: LocalizedStringResource, symbol: String, url: String) {
-        self.title = title
-        self.symbol = symbol
-        self.url = url
-        self.tile = nil
+        self.init(title, glyph: .symbol(symbol), url: url)
     }
 
-    init(_ title: LocalizedStringResource, glyph: SettingsGlyph, tint: SettingsTint, url: String) {
+    /// A brand's logo (About → Community) as the row's icon, drawn as the line icons are.
+    init(_ title: LocalizedStringResource, glyph: SettingsGlyph, url: String) {
         self.title = title
-        self.symbol = ""
+        self.glyph = glyph
         self.url = url
-        self.tile = (glyph, tint)
     }
 
     var body: some View {
@@ -717,13 +748,9 @@ struct LinkRow: View {
             if let url = URL(string: url) { openURL(url) }
         } label: {
             HStack {
-                if let tile {
-                    SettingsTileLabel(title, glyph: tile.glyph, tint: tile.tint)
-                } else {
-                    SettingsLabel(title, symbol: symbol)
-                }
+                SettingsLabel(verbatim: String(localized: title), action: glyph)
                 Spacer()
-                Image(systemName: "chevron.right")
+                Image(systemName: "arrow.up.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(theme.colors.label3)
             }
@@ -785,13 +812,13 @@ struct DeveloperSection: View {
         Section {
             TransportDetails(store: store)
             Toggle(isOn: Binding(get: { mock.on }, set: { mockData = $0 })) {
-                SettingsLabel("Mock (layout only)", symbol: "theatermasks")
+                SettingsLabel("Mock (layout only)")
             }
             .disabled(mock.forced)
             .accessibilityIdentifier("settings.developer.mock")
             // Mock approvals wait 2 s, so "Sending…" can be seen.
             Toggle(isOn: $slowApproval) {
-                SettingsLabel("Slow mock approval", symbol: "hourglass")
+                SettingsLabel("Slow mock approval")
             }
             .disabled(!mock.on)
             Picker(selection: $launchDemo) {
@@ -800,13 +827,13 @@ struct DeveloperSection: View {
                     Text(verbatim: demo.title).tag(demo.id)
                 }
             } label: {
-                SettingsLabel("Demo at next launch", symbol: "play.rectangle")
+                SettingsLabel("Demo at next launch")
             }
             .pickerStyle(.menu)
             // Rows features register (SettingsFeatureRowCatalog.swift; Switches among them), each in its own file.
             SettingsFeatureRowList(placement: .developer, context: context)
             HStack {
-                SettingsLabel("Service", symbol: "server.rack")
+                SettingsLabel("Service")
                 Spacer()
                 Text(verbatim: auth.apiBaseURL?.host() ?? (auth.isMock ? "Mock" : "None"))
                     .foregroundStyle(theme.colors.label3)
@@ -815,7 +842,7 @@ struct DeveloperSection: View {
             // No Cloud on the iPhone for now (CloudGate): no Cloud backend to name.
             if CloudGate.enabled {
                 HStack {
-                    SettingsLabel("Cloud backend", symbol: "cloud")
+                    SettingsLabel("Cloud backend")
                     Spacer()
                     Text(verbatim: cloudBackend?.label ?? "None")
                         .foregroundStyle(theme.colors.label3)
@@ -828,7 +855,7 @@ struct DeveloperSection: View {
                 Button(role: .destructive) {
                     exit(0)
                 } label: {
-                    SettingsLabel("Quit to apply", symbol: "arrow.clockwise")
+                    SettingsLabel("Quit to apply", action: "arrow.clockwise")
                 }
             }
         } header: {
