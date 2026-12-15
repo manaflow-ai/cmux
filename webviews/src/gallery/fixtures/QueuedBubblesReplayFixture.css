@@ -38,7 +38,6 @@
   padding: var(--ds-space-1, 4px) var(--ds-space-2, 8px);
   font-size: var(--ds-font-xs, 12px);
   line-height: 1.3;
-  cursor: pointer;
 }
 
 .qbr-tab.is-active {
