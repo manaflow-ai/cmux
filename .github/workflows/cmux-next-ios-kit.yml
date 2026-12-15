@@ -357,6 +357,7 @@ jobs:
             schemas/deeplinks/agent-link.json
             schemas/notice-timing/notice-timing.json
             cmux-tui/spec/full-access-modes.json
+            cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
