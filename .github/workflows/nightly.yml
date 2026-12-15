@@ -225,9 +225,7 @@ jobs:
       vm_host_3: ${{ steps.census.outputs.vm_host_3 }}
       vm_host_4: ${{ steps.census.outputs.vm_host_4 }}
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
-    if: &nightly-decision >-
-      !cancelled() && (needs.nightly-handoff-gate.result == 'success' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && needs.nightly-handoff-gate.result == 'skipped'))
+    if: &nightly-decision inputs.verify_xcode_27_2 || inputs.rc_dry == 'intel' || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
     runs-on: &nightly-control-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 10 }}
     steps:
@@ -342,9 +340,7 @@ jobs:
   # Why: jobs/nightly-handoff-gate.md
   nightly-handoff-gate:
     permissions: {}
-    if: >-
-      (github.event_name != 'push' || github.ref != 'refs/heads/nightly-next') &&
-      (inputs.verify_xcode_27_2 || inputs.rc_dry == 'intel' || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == ''))
+    if: *nightly-decision
     uses: ./.github/workflows/nightly-classic-handoff.yml
     with:
       runner_label: *nightly-control-runner

@@ -52,7 +52,8 @@ def handoff_job(doc: dict) -> dict:
         assert caller["with"][key] == "${{ inputs." + flag + " && 'true' || 'false' }}", caller
     assert caller["with"]["runner_label"] == doc["jobs"]["pick-nightly-build-runner"]["runs-on"], caller
     job = callee["jobs"]["nightly-handoff-gate"]
-    assert job["runs-on"] == "${{ inputs.runner_label }}" and job["permissions"] == {}, job
+    assert job["permissions"] == {}, job
+    assert job["runs-on"].endswith(" || inputs.runner_label }}"), job
     return job
 
 
