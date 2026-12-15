@@ -512,6 +512,22 @@ jobs:
           # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
           echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
 
+      # THIRD_PARTY_LICENSES.md for exactly what this release bundles: the
+      # daemon, app host and Cloud server come from this commit's cmux-tui tree
+      # (resolve-release-cmux-tui-client), so the notices do too, with exact
+      # closures from `cargo tree`. Start in the background here so it overlaps
+      # GhosttyKit, SwiftPM, Chromium fetch, and web bundle setup (~100 s saved
+      # on the serial path); join before the helper builds run cargo.
+      - name: Start generating third-party notices (this commit's cmux-tui)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        env:
+          CMUX_NOTICES_ALLOW_CARGO: "1"
+          CMUX_NOTICES_CACHE: ${{ runner.temp }}/cmux-notices
+        run: |
+          python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" notices -- \
+            ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
+            --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
+
       - name: Download pre-built GhosttyKit.xcframework
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
@@ -583,21 +599,6 @@ jobs:
             CMUX_RB_HOST_NO_STORE=1 scripts/cmux-next/ensure-remote-browser-host.sh --optional >/dev/null
           fi
 
-      # THIRD_PARTY_LICENSES.md for exactly what this release bundles: the
-      # daemon, app host and Cloud server come from this commit's cmux-tui tree
-      # (resolve-release-cmux-tui-client), so the notices do too, with exact
-      # closures from `cargo tree` (build-acpmux.sh needs cargo on this runner).
-      # The Release build copies the regenerated file; verify-app-bundle-licenses.sh
-      # checks the signed bundle against scripts/cmux-next/notices/bundle-map.json.
-      - name: Generate third-party notices (this commit's cmux-tui)
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
-        env:
-          CMUX_NOTICES_ALLOW_CARGO: "1"
-          CMUX_NOTICES_CACHE: ${{ runner.temp }}/cmux-notices
-        run: |
-          ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
-            --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
-
       # The Bundle cmux-tui phase bundles none (deferred): "Install universal
       # Ghostty CLI helper" below installs this tree's universal cmux-tui client
       # (install-cmux-tui-client.sh); the phase never takes another build's client.
@@ -627,6 +628,13 @@ jobs:
           if [ -x scripts/cmux-next/build-cloud-v2-bridge.sh ] && [ -f cloud-ts/apps/cmux-bridge/src/main.ts ]; then
             scripts/cmux-next/build-cloud-v2-bridge.sh
           fi
+
+      # Join third-party notices before the Release build copies THIRD_PARTY_LICENSES.md
+      # and before helper builds start cargo. verify-app-bundle-licenses.sh checks the
+      # signed bundle against scripts/cmux-next/notices/bundle-map.json.
+      - name: Finish generating third-party notices (this commit's cmux-tui)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
 
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
       # (bin/optchat-chief), the iPhone host (bin/cmux-mobile-host) and the Screen Sharing helper
