@@ -304,6 +304,25 @@ const calls = (_: unknown) => shellCalls;
 
 // The person's picker listed only "GitHub Copilot (OpenCode)". GitHub's own CLI (`copilot --acp`,
 // npm @github/copilot) is its own tab: absent here, it offers Install in place.
+for (const [name, id] of [
+  ["Kimi Code", "kimi-code"],
+  ["Qwen Code", "qwen-code"],
+  ["Factory Droid", "factory-droid"],
+] as const) {
+  test(`${name} offers its registry install from a new chat before discovery`, async () => {
+    const shell = hostShell();
+    await mount((call) => shell.answer(call));
+    await open();
+    await showTab(name);
+    expect(menu()!.textContent).toContain(`${name} not installed`);
+    expect(shell.runs).toHaveLength(0);
+    await click(actionRow("Install…")!);
+    expect(shell.runs).toHaveLength(1);
+    expect(shell.runs[0]?.command).toBe(`cmux harness add ${id} --registry`);
+    expect(isOpen()).toBe(true);
+  });
+}
+
 test("GitHub's own Copilot CLI is offered with Install when this Mac lacks it", async () => {
   const shell = hostShell();
   await mount((call) => shell.answer(call));

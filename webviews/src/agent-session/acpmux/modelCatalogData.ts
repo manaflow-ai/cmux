@@ -213,6 +213,33 @@ const providerHarnesses: CatalogHarness[] = [
     ],
   },
   {
+    id: "kimi-code",
+    // l10n-allow: product name
+    name: "Kimi Code",
+    brand: "kimi",
+    families: ["kimi-code"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "qwen-code",
+    // l10n-allow: product name
+    name: "Qwen Code",
+    brand: "qwen",
+    families: ["qwen-code"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "factory-droid",
+    // l10n-allow: product name
+    name: "Factory Droid",
+    brand: "factory",
+    families: ["factory-droid"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
     id: "github-copilot-cli",
     // l10n-allow: product name
     name: "GitHub Copilot CLI",

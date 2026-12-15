@@ -142,6 +142,11 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   opencode: openCodeInstall,
   "github-copilot": openCodeInstall,
   openrouter: openCodeInstall,
+  // Use the same pinned launch profiles as Settings. In particular, installing the
+  // global "kimi" executable alone would identify it as Kimi CLI (Legacy).
+  "kimi-code": "cmux harness add kimi-code --registry",
+  "qwen-code": "cmux harness add qwen-code --registry",
+  "factory-droid": "cmux harness add factory-droid --registry",
   "github-copilot-cli": copilotInstall,
   copilot: copilotInstall,
   // Google ships Gemini CLI through npm (and Homebrew): Node from nodejs.org when npm is missing.
