@@ -121,7 +121,7 @@
   white-space: nowrap;
 }
 
-/* Right column: authentic miniature cmux sidebar workspace row (matching #83011 v2) + crisp Dock badge. */
+/* Right column: authentic miniature cmux sidebar workspace row (matching WorkspaceRowView + AttentionHighlightLook). */
 :root[data-settings-look="refined"] .settings .notif-aside {
   display: flex;
   flex-direction: column;
@@ -162,34 +162,37 @@
     box-shadow var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
+/* Exact Needs You Glow alphas from WorkspaceRowView+NeedsYouGlow.swift (16% fill, 45% border). */
 :root[data-settings-look="refined"] .settings .notif-ws-row[data-mark="glow"] {
-  background: color-mix(in srgb, var(--ds-color-attention) 15%, color-mix(in srgb, var(--polish-ink) 4%, transparent));
+  background: color-mix(in srgb, var(--notif-unread-color) 16%, color-mix(in srgb, var(--polish-ink) 4%, transparent));
+  border-color: color-mix(in srgb, var(--notif-unread-color) 45%, transparent);
 }
 
+/* Attention ring: follows notifications.attention.color when set, else Palette.accentFill (Theme Accent). */
 :root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="steady"],
 :root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="pulse"],
 :root[data-settings-look="refined"] .settings .notif-ws-row[data-ring="blink"] {
-  border-color: color-mix(in srgb, var(--ds-color-attention) 72%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-color-attention) 18%, transparent);
+  border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 64%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 18%, transparent);
 }
 
 @keyframes notif-ring-pulse {
   0%,
   100% {
-    border-color: color-mix(in srgb, var(--ds-color-attention) 76%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-color-attention) 22%, transparent);
+    border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 72%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 22%, transparent);
   }
   50% {
-    border-color: color-mix(in srgb, var(--ds-color-attention) 34%, transparent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-color-attention) 8%, transparent);
+    border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 30%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 8%, transparent);
   }
 }
 
 @keyframes notif-ring-blink {
   0%,
   49% {
-    border-color: color-mix(in srgb, var(--ds-color-attention) 76%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ds-color-attention) 18%, transparent);
+    border-color: color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 72%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--notif-ring-color, var(--ds-color-accent)) 18%, transparent);
   }
   50%,
   100% {
@@ -230,11 +233,12 @@
   white-space: nowrap;
 }
 
+/* Exact sidebar unread dot: Palette.notificationBlue / --cmux-status-unread (STATUS_UNREAD). */
 :root[data-settings-look="refined"] .settings .notif-ws-dot {
   inline-size: 8px;
   block-size: 8px;
   border-radius: 999px;
-  background: var(--ds-color-attention);
+  background: var(--notif-unread-color);
   flex-shrink: 0;
 }
 
