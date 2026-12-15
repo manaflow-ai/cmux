@@ -465,8 +465,6 @@ public enum SettingsRoute: Hashable, Sendable {
         if route == .longPressMenus, !UnfinishedFeature.longPressMenus.isEnabled() { return nil }
         // Internal only where the build offers it (cmux INTERNAL).
         if route == .internalSettings, !InternalSettings.isAvailable { return nil }
-        // Developer only where the root shows its row.
-        if route == .developer, !DeveloperPage.isAvailable { return nil }
         // No Cloud on the iPhone for now (CloudGate).
         if route == .cloudMachines || route == .automations, !CloudGate.enabled { return nil }
         self = route
