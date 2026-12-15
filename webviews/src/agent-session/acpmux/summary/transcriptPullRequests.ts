@@ -116,11 +116,9 @@ const urlOf = (repo: string, number: number) => `https://github.com/${repo}/pull
 const issueUrlOf = (repo: string, number: number) => `https://github.com/${repo}/issues/${number}`;
 /// Keep quoted targets available, and retain a harmless word for other quoted data so
 /// a nonempty loop iterable or command argument never disappears during sanitization.
-const EXACT_PR_URL = new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`);
-const EXACT_ISSUE_URL = new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`);
 const quotedTarget = (value: string) =>
-  EXACT_PR_URL.test(value) ||
-  EXACT_ISSUE_URL.test(value) ||
+  new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`).test(value) ||
+  new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`).test(value) ||
   OWNER_REPO_REF.test(value) ||
   /^#?\d+$/.test(value) ||
   /^[\w.-]+\/[\w.-]+$/.test(value);
@@ -181,9 +179,9 @@ function callTarget(rest: string): { ref: Ref; number: number } | undefined {
       if (!word.includes("=") && !SWITCHES.has(word)) index++;
       continue;
     }
-    const url = EXACT_PR_URL.exec(word);
+    const url = new RegExp(`^${PR_URL.source}(?:[/?#]\\S*)?$`).exec(word);
     if (url) return { ref: { kind: "full", repo: url[1]! }, number: Number(url[2]) };
-    const issue = EXACT_ISSUE_URL.exec(word);
+    const issue = new RegExp(`^${ISSUE_URL.source}(?:[/?#]\\S*)?$`).exec(word);
     if (issue) return { ref: { kind: "full", repo: issue[1]! }, number: Number(issue[2]) };
     const ref = OWNER_REPO_REF.exec(word);
     if (ref) return { ref: { kind: "full", repo: `${ref[1]}/${ref[2]}` }, number: Number(ref[3]) };
