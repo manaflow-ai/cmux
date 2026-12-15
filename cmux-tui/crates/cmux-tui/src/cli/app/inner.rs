@@ -444,7 +444,7 @@ fn start(instance: &Instance, app: &Path, tree: &Path, web: bool) -> i32 {
             .args(["--json", "app", "identify"])
             .stderr(Stdio::null())
             .output();
-        if let Ok(o) = out.filter(|o| o.status.success()) {
+        if let Some(o) = out.ok().filter(|o| o.status.success()) {
             identify =
                 serde_json::from_slice(&o.stdout).unwrap_or_else(|_| json!({ "answered": true }));
             break;
