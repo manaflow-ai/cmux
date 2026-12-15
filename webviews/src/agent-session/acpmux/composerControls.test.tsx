@@ -191,10 +191,12 @@ test("the Folder chip names its key with no folder picked too", async () => {
   await draw();
   const trigger = container.querySelector<HTMLElement>(".acpmux-location-button")!;
   expect(trigger.getAttribute("data-tooltip-shortcut")).toBe("⌃⌥⌘O");
-  expect(trigger.getAttribute("title")).toBe("Folder");
+  expect(trigger.getAttribute("data-tooltip-label")).toBe("Folder");
   // A picked folder: the tooltip still shows its whole path, which the strip may truncate.
   await draw("/Users/me/work/atlas-web");
-  expect(container.querySelector(".acpmux-location-button")!.getAttribute("title")).toBe("/Users/me/work/atlas-web");
+  expect(container.querySelector(".acpmux-location-button")!.getAttribute("data-tooltip-label")).toBe(
+    "/Users/me/work/atlas-web",
+  );
 });
 
 test("No folder is checked with nothing picked, but not while a new empty project is the choice", async () => {

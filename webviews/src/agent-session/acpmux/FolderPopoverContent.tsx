@@ -1,5 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
+import { Tooltip } from "../../ui/Tooltip";
 import { Popover } from "../../ui/Popover";
 import { focusRoute } from "../../ui/focusRoute";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
@@ -432,35 +434,36 @@ export function FolderPopoverContent({
         ? githubFolder(githubRepo.fullName) === current
         : cloudFolder?.id === current && cloudFolder?.peer === currentPeer;
       return (
-        <span
-          className="acpmux-location-row"
-          // tooltip-allow: machine folders can share a name and their path can exceed the menu width.
-          title={cloudFolder?.id}
-          data-section={sections.get(value)}
-          data-divider={dividerOf(value)}
-          data-github={githubRepo ? "" : undefined}
-          data-current={checked ? "" : undefined}
-        >
-          <LocationIcon location={githubRepo ? githubFolder(githubRepo.fullName) : cloudFolder?.id} />
-          <span className="acpmux-menu-text acpmux-location-name">
-            <span className="acpmux-menu-label">{githubRepo?.fullName ?? cloudFolder?.label}</span>
-            {cloudFolder && (
-              <span className="acpmux-menu-description">
-                {recentCloud.has(value) ? cloudFolder.machine : cloudFolder.id}
+        <Tooltip label={cloudFolder?.id ?? ""} disabled={!cloudFolder?.id}>
+          <span
+            className="acpmux-location-row"
+            data-path={cloudFolder?.id}
+            data-section={sections.get(value)}
+            data-divider={dividerOf(value)}
+            data-github={githubRepo ? "" : undefined}
+            data-current={checked ? "" : undefined}
+          >
+            <LocationIcon location={githubRepo ? githubFolder(githubRepo.fullName) : cloudFolder?.id} />
+            <span className="acpmux-menu-text acpmux-location-name">
+              <span className="acpmux-menu-label">{githubRepo?.fullName ?? cloudFolder?.label}</span>
+              {cloudFolder && (
+                <span className="acpmux-menu-description">
+                  {recentCloud.has(value) ? cloudFolder.machine : cloudFolder.id}
+                </span>
+              )}
+            </span>
+            {githubRepo?.private && (
+              <span className="acpmux-location-lock">
+                <LockIcon />
+                <span className="acpmux-env-status-text">{t("composer.githubPrivate")}</span>
               </span>
             )}
-          </span>
-          {githubRepo?.private && (
-            <span className="acpmux-location-lock">
-              <LockIcon />
-              <span className="acpmux-env-status-text">{t("composer.githubPrivate")}</span>
+            {cloudFolder?.stage && <span className="acpmux-source-status">{cloudFolder.stage}</span>}
+            <span className="acpmux-location-check" aria-hidden="true">
+              {checked && <CheckIcon />}
             </span>
-          )}
-          {cloudFolder?.stage && <span className="acpmux-source-status">{cloudFolder.stage}</span>}
-          <span className="acpmux-location-check" aria-hidden="true">
-            {checked && <CheckIcon />}
           </span>
-        </span>
+        </Tooltip>
       );
     }
     const place = shown.get(value);
@@ -476,23 +479,24 @@ export function FolderPopoverContent({
     const { group, worktree } = place;
     if (worktree)
       return (
-        <span
-          className="acpmux-location-row"
-          // tooltip-allow: the row shows the branch; the tooltip is the full path
-          title={worktree.id}
-          data-worktree=""
-          data-current={worktree.id === current ? "" : undefined}
-        >
-          <span className="acpmux-location-branch-icon" aria-hidden="true">
-            <BranchIcon />
+        <Tooltip label={worktree.id}>
+          <span
+            className="acpmux-location-row"
+            data-path={worktree.id}
+            data-worktree=""
+            data-current={worktree.id === current ? "" : undefined}
+          >
+            <span className="acpmux-location-branch-icon" aria-hidden="true">
+              <BranchIcon />
+            </span>
+            <span className="acpmux-menu-text acpmux-location-name">
+              <span className="acpmux-menu-label">{worktreeLabel(worktree)}</span>
+            </span>
+            <span className="acpmux-location-check" aria-hidden="true">
+              {worktree.id === current && <CheckIcon />}
+            </span>
           </span>
-          <span className="acpmux-menu-text acpmux-location-name">
-            <span className="acpmux-menu-label">{worktreeLabel(worktree)}</span>
-          </span>
-          <span className="acpmux-location-check" aria-hidden="true">
-            {worktree.id === current && <CheckIcon />}
-          </span>
-        </span>
+        </Tooltip>
       );
     const folder = group.lead;
     const suffix = leadSuffix(folder);
@@ -503,67 +507,69 @@ export function FolderPopoverContent({
       folder.id === current ||
       (repo?.github !== undefined && githubFolderRepo(current)?.toLowerCase() === repo.github.toLowerCase());
     return (
-      <span
-        className="acpmux-location-row"
-        // tooltip-allow: the row shows the name; the tooltip is the full path
-        title={folder.id}
-        data-current={leadCurrent ? "" : undefined}
-        data-expanded={disclosure ? String(disclosure.open) : undefined}
-      >
-        {/* The project's own icon, as the chip draws it (ProjectBadge): a GitHub mark only for a repository
+      <Tooltip label={folder.id}>
+        <span
+          className="acpmux-location-row"
+          data-path={folder.id}
+          data-current={leadCurrent ? "" : undefined}
+          data-expanded={disclosure ? String(disclosure.open) : undefined}
+        >
+          {/* The project's own icon, as the chip draws it (ProjectBadge): a GitHub mark only for a repository
             from the GitHub connection, which is no folder here, and a plain folder for another machine's. */}
-        {remote || isGitHubLocation(folder.id) ? (
-          <LocationIcon location={folder.id} />
-        ) : (
-          <ProjectBadge project={{ cwd: folder.id, label: folder.label, ...(repo ? { repo } : {}) }} />
-        )}
-        <span className="acpmux-menu-text acpmux-location-name">
-          <span className="acpmux-menu-label">{group.name}</span>
-          {suffix && (
-            <>
-              {" "}
-              <span className="acpmux-location-suffix-dot" aria-hidden="true">
-                ·
-              </span>{" "}
-              <span className="acpmux-location-suffix">{suffix}</span>
-            </>
+          {remote || isGitHubLocation(folder.id) ? (
+            <LocationIcon location={folder.id} />
+          ) : (
+            <ProjectBadge project={{ cwd: folder.id, label: folder.label, ...(repo ? { repo } : {}) }} />
           )}
+          <span className="acpmux-menu-text acpmux-location-name">
+            <span className="acpmux-menu-label">{group.name}</span>
+            {suffix && (
+              <>
+                {" "}
+                <span className="acpmux-location-suffix-dot" aria-hidden="true">
+                  ·
+                </span>{" "}
+                <span className="acpmux-location-suffix">{suffix}</span>
+              </>
+            )}
+          </span>
+          {disclosure && (
+            // The count opens or closes the repo's other worktrees; pressing it never picks the row (arrows do the same from the field).
+            <Button
+              bare
+              className="acpmux-location-worktrees"
+              type="button"
+              tabIndex={-1}
+              aria-label={disclosureLabel(disclosure)}
+              aria-expanded={disclosure.open}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onPointerUp={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+              onMouseUp={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const menuBox = event.currentTarget.closest<HTMLElement>(".acpmux-folder-popover");
+                if (menuBox && heldHeight === undefined) {
+                  setHeldHeight(Math.round(menuBox.getBoundingClientRect().height));
+                  menuBox.addEventListener("pointerleave", () => setHeldHeight(undefined), { once: true });
+                }
+                toggle(group, !disclosure.open);
+              }}
+            >
+              <BranchIcon />
+              {disclosure.count || undefined}
+              <ChevronRightIcon />
+            </Button>
+          )}
+          <span className="acpmux-location-check" aria-hidden="true">
+            {leadCurrent && <CheckIcon />}
+          </span>
         </span>
-        {disclosure && (
-          // The count opens or closes the repo's other worktrees; pressing it never picks the row (arrows do the same from the field).
-          <button
-            className="acpmux-location-worktrees"
-            type="button"
-            tabIndex={-1}
-            aria-label={disclosureLabel(disclosure)}
-            aria-expanded={disclosure.open}
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onPointerUp={(event) => event.stopPropagation()}
-            onMouseDown={(event) => event.stopPropagation()}
-            onMouseUp={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              const menuBox = event.currentTarget.closest<HTMLElement>(".acpmux-folder-popover");
-              if (menuBox && heldHeight === undefined) {
-                setHeldHeight(Math.round(menuBox.getBoundingClientRect().height));
-                menuBox.addEventListener("pointerleave", () => setHeldHeight(undefined), { once: true });
-              }
-              toggle(group, !disclosure.open);
-            }}
-          >
-            <BranchIcon />
-            {disclosure.count || undefined}
-            <ChevronRightIcon />
-          </button>
-        )}
-        <span className="acpmux-location-check" aria-hidden="true">
-          {leadCurrent && <CheckIcon />}
-        </span>
-      </span>
+      </Tooltip>
     );
   };
   // While searching, horizontal arrows edit text until the person navigates to a row.
@@ -579,28 +585,30 @@ export function FolderPopoverContent({
 
   return (
     <span ref={control} className="acpmux-location-picker">
-      <button
-        ref={trigger}
-        type="button"
-        className="acpmux-location-button ui-ghost ui-ghost-sm"
-        aria-label={label}
-        // tooltip-allow: the fixed footer column may truncate a long folder name; with none picked the tooltip names the control, so its key (data-tooltip-shortcut) still shows.
-        title={pendingRepository || current || label}
-        data-tooltip-shortcut={shortcut}
-        {...press}
-      >
-        {cloningName ? (
-          <span className="acpmux-source-cloning">
-            <GitHubGlyph /> {cloningName} · {t("source.url.cloning")}
-          </span>
-        ) : pendingRepository ? (
-          <span className="acpmux-source-cloning" data-pending-repository="">
-            <GitHubGlyph /> {pendingRepository}
-          </span>
-        ) : (
-          face
-        )}
-      </button>
+      <Tooltip label={pendingRepository || current || label} shortcut={shortcut}>
+        <Button
+          bare
+          ref={trigger}
+          type="button"
+          className="acpmux-location-button ui-ghost ui-ghost-sm"
+          aria-label={label}
+          data-tooltip-label={pendingRepository || current || label}
+          data-tooltip-shortcut={shortcut}
+          {...press}
+        >
+          {cloningName ? (
+            <span className="acpmux-source-cloning">
+              <GitHubGlyph /> {cloningName} · {t("source.url.cloning")}
+            </span>
+          ) : pendingRepository ? (
+            <span className="acpmux-source-cloning" data-pending-repository="">
+              <GitHubGlyph /> {pendingRepository}
+            </span>
+          ) : (
+            face
+          )}
+        </Button>
+      </Tooltip>
       <Popover
         id={press["aria-controls"]}
         open={open}

@@ -2,7 +2,9 @@
 // (+ SourcePicker, ExtraFolderList, projectPaletteHost, folderFit) out of agent-pane cold startup
 // and preloads the chunk on pointer-enter or focus so clicking opens without delay.
 import React, { Suspense, useCallback, useEffect, useState, type ComponentProps } from "react";
+import { Button } from "../../ui/Button";
 import { isMousePress } from "../../ui/pressRelease";
+import { Tooltip } from "../../ui/Tooltip";
 import { rememberAddedRepo } from "./addedRepos";
 import { useLocationShortcut } from "./composerControls";
 import { MenuFolderIcon } from "./ComposerPickers";
@@ -73,28 +75,30 @@ export function FolderPopover(props: FolderPopoverProps) {
 
   const fallback = (
     <span className="acpmux-location-picker">
-      <button
-        type="button"
-        className="acpmux-location-button ui-ghost ui-ghost-sm"
-        aria-label={label}
-        aria-expanded={false}
-        aria-haspopup="dialog"
-        // tooltip-allow: the fixed footer column may truncate a long folder name; with none picked the tooltip names the control, so its key (data-tooltip-shortcut) still shows.
-        title={pendingRepository || current || label}
-        data-tooltip-shortcut={shortcut}
-        onPointerEnter={preload}
-        onFocus={preload}
-        onPointerDown={(event) => {
-          if (activated || !isMousePress(event)) return;
-          activateAndOpen();
-        }}
-        onClick={() => {
-          if (activated) return;
-          activateAndOpen();
-        }}
-      >
-        {triggerLabel}
-      </button>
+      <Tooltip label={pendingRepository || current || label} shortcut={shortcut}>
+        <Button
+          bare
+          type="button"
+          className="acpmux-location-button ui-ghost ui-ghost-sm"
+          aria-label={label}
+          aria-expanded={false}
+          aria-haspopup="dialog"
+          data-tooltip-label={pendingRepository || current || label}
+          data-tooltip-shortcut={shortcut}
+          onPointerEnter={preload}
+          onFocus={preload}
+          onPointerDown={(event) => {
+            if (activated || !isMousePress(event)) return;
+            activateAndOpen();
+          }}
+          onClick={() => {
+            if (activated) return;
+            activateAndOpen();
+          }}
+        >
+          {triggerLabel}
+        </Button>
+      </Tooltip>
     </span>
   );
 

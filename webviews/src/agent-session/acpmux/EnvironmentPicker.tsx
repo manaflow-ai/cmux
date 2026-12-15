@@ -3,14 +3,15 @@
 // preserving Alt+Cmd+1..9 shortcuts, openPicker automation, and hover/focus intent preloading.
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useReleaseFlag } from "../../experiments/releaseFlags";
+import { Button } from "../../ui/Button";
 import { isMousePress } from "../../ui/pressRelease";
+import { Tooltip } from "../../ui/Tooltip";
 import { useLocationShortcut } from "./composerControls";
 import type { EnvironmentPickerContentProps } from "./EnvironmentPickerContent";
 import {
   DevicesIcon,
   EnvironmentIcon,
   ServerIcon,
-  environmentDevice,
   type EnvironmentFaceStyle,
   type EnvironmentRows,
   type LastSeenLook,
@@ -26,7 +27,6 @@ export {
   DevicesIcon,
   EnvironmentIcon,
   ServerIcon,
-  environmentDevice,
   type EnvironmentFaceStyle,
   type EnvironmentRows,
   type LastSeenLook,
@@ -128,45 +128,46 @@ export function EnvironmentPicker(props: EnvironmentPickerProps) {
 
   const autoPicked = cloudOn && runMode?.auto?.picked === true;
   const fallback = (
-    // tooltip-allow: at or under a 460 px pane the environment shows only its icon; the tooltip names it
-    <span
-      ref={control}
-      className="acpmux-location-picker"
-      data-kind="computer"
-      data-auto-look={autoPicked ? runMode?.auto?.look : undefined}
-      data-face={faceStyle}
-      data-rows={rows}
-      data-machine-card={card ? "" : undefined}
-      title={label + ": " + value}
-      data-tooltip-shortcut={shortcut}
-    >
-      <button
-        type="button"
-        className="acpmux-location-button ui-ghost ui-ghost-sm"
-        aria-label={label + ": " + value}
-        aria-expanded={false}
-        aria-haspopup="dialog"
-        onPointerEnter={preload}
-        onFocus={preload}
-        onPointerDown={(event) => {
-          if (activated || !isMousePress(event)) return;
-          activateAndOpen(event.altKey);
-        }}
-        onClick={(event) => {
-          if (activated) return;
-          activateAndOpen(event.altKey);
-        }}
-        onContextMenu={(event) => {
-          if (activated) return;
-          event.preventDefault();
-          void preloadEnvironmentPicker();
-          setInitialAction({ contextMenu: { clientX: event.clientX, clientY: event.clientY } });
-          setActivated(true);
-        }}
+    <Tooltip label={label + ": " + value} shortcut={shortcut}>
+      <span
+        ref={control}
+        className="acpmux-location-picker"
+        data-kind="computer"
+        data-auto-look={autoPicked ? runMode?.auto?.look : undefined}
+        data-face={faceStyle}
+        data-rows={rows}
+        data-machine-card={card ? "" : undefined}
+        data-tooltip-shortcut={shortcut}
       >
-        {face}
-      </button>
-    </span>
+        <Button
+          bare
+          type="button"
+          className="acpmux-location-button ui-ghost ui-ghost-sm"
+          aria-label={label + ": " + value}
+          aria-expanded={false}
+          aria-haspopup="dialog"
+          onPointerEnter={preload}
+          onFocus={preload}
+          onPointerDown={(event) => {
+            if (activated || !isMousePress(event)) return;
+            activateAndOpen(event.altKey);
+          }}
+          onClick={(event) => {
+            if (activated) return;
+            activateAndOpen(event.altKey);
+          }}
+          onContextMenu={(event) => {
+            if (activated) return;
+            event.preventDefault();
+            void preloadEnvironmentPicker();
+            setInitialAction({ contextMenu: { clientX: event.clientX, clientY: event.clientY } });
+            setActivated(true);
+          }}
+        >
+          {face}
+        </Button>
+      </span>
+    </Tooltip>
   );
 
   if (!activated) return fallback;

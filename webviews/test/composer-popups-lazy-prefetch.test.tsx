@@ -138,7 +138,7 @@ test("closed trigger mount keeps lazy chunks unloaded, focus/hover prefetches on
   // Clicking FolderPopover opens its dialog and displays the folder row cleanly.
   await act(async () => {
     buttons[0]!.click();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.resolve();
   });
   expect(dom!.window.document.querySelector(".acpmux-folder-popover")).not.toBeNull();
   expect(dom!.window.document.body.textContent).toContain("cmux");
@@ -146,7 +146,7 @@ test("closed trigger mount keeps lazy chunks unloaded, focus/hover prefetches on
   // Clicking EnvironmentPicker opens its dialog cleanly.
   await act(async () => {
     buttons[1]!.click();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.resolve();
   });
   expect(dom!.window.document.querySelector(".acpmux-env-popover")).not.toBeNull();
 });
