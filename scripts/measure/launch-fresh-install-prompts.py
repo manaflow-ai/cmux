@@ -100,12 +100,16 @@ def measured_open(driver, pid, wid, baseline, app):
         return "wrong owner or baseline window: left"
     # The layer can appear before its controls. Retry reads only, never a refused press.
     deadline = time.monotonic() + 5
-    for attempt in range(8):
+    for attempt in range(3):
         listed = windows(driver, pid)
         window = next((w for w in listed if w["window_id"] == wid and w.get("is_on_screen")), None)
         status = answer(driver, pid, window, listed, baseline, "Open", app) if window else "window missing: left"
-        if status.startswith("pressed ") or time.monotonic() >= deadline or attempt == 7:
+        if status.startswith("pressed "):
             return status
+        if time.monotonic() >= deadline or attempt == 2:
+            # Only window IDs and visibility go into the probe log, never dialog text.
+            ids = [w["window_id"] for w in listed if w.get("is_on_screen")]
+            return f"{status} (pid={pid} listed={len(listed)} visible={ids[:8]})"
         time.sleep(0.25)
 
 
@@ -127,6 +131,9 @@ def sweep(driver, title, baseline, when, app):
                         action = f"pressed {title}, prompt " + ("still up" if up else "gone")
                 print("LF-PROMPT", json.dumps(dict(when=when, owner=owner, pid=pid, window_id=wid, action=action),
                                               sort_keys=True), flush=True)
+                if title == "Open" and action.startswith("pressed "):
+                    return True
+    return False
 
 
 def main(argv):
@@ -141,10 +148,14 @@ def main(argv):
         if len(argv) == 7 and argv[2] == "open":
             status = measured_open(driver, int(argv[3]), int(argv[4]), set(map(int, argv[5].split())), argv[6])
             print(status, flush=True)
-            return 0 if status.startswith("pressed Open on ") else 1
+            # Only a clean read without a click allows the observer to follow a later window.
+            if status.startswith("pressed Open on "):
+                return 0
+            return 1 if status.startswith("wrong owner") else 3
         if len(argv) == 7 and argv[2] == "press" and argv[3] in ("Open", "Cancel"):
-            sweep(driver, argv[3], set(map(int, argv[4].split())), argv[5], argv[6])
-            return 0
+            # Stop the matrix watcher after the first Open, even if dismissal is asynchronous.
+            opened = sweep(driver, argv[3], set(map(int, argv[4].split())), argv[5], argv[6])
+            return 4 if opened else 0
         return 2
     finally:
         driver.close()

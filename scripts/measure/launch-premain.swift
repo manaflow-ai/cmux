@@ -455,18 +455,25 @@ case "first":
     }
     var start: Double?, window: Double?, prompt: Double?, promptGone: Double?
     var press = "none", pressed: Double?
-    var pressing: (Process, Pipe)?
-    func agentWindow(_ list: [[String: Any]]) -> (pid: Int32, id: Int)? {
-        for info in list where owner(info) == "CoreServicesUIAgent" && !agentBefore.contains(windowID(info)) {
-            if let pid = info[kCGWindowOwnerPID as String] as? Int32 { return (pid, windowID(info)) }
+    // The verification panel can disappear before the actual download prompt arrives.
+    // Keep the CG identity through the asynchronous read, including a dismissal during that read.
+    var pressing: (task: Process, pipe: Pipe, id: Int, since: Double)?
+    var activeSince: [Int: Double] = [:], inspected: [Int: Double] = [:]
+    var dismissed: Double?, confirmed: Int?, finished = false
+    func agentWindows(_ list: [[String: Any]]) -> [(pid: Int32, id: Int)] {
+        list.compactMap { info in
+            let id = windowID(info)
+            guard id > 0, owner(info) == "CoreServicesUIAgent", !agentBefore.contains(id),
+                  let pid = info[kCGWindowOwnerPID as String] as? Int32 else { return nil }
+            return (pid, id)
         }
-        return nil
     }
     // Every window owner that came on screen after the request, with when: the prompt, if the system shows it under
     // another owner than CoreServicesUIAgent, is among them.
     var newOwners: [String: Double] = [:]
     // Let the run loop keep observing the prompt and process while the driver reads and presses.
-    func pressOpen(pid: Int32, id: Int) {
+    func pressOpen(pid: Int32, id: Int, since: Double) {
+        finished = true // Only an explicit "still waiting" result permits another read.
         let env = ProcessInfo.processInfo.environment
         guard allWindows != nil, let helper = env["LF_PROMPTS"], !helper.isEmpty, let cua = env["LF_CUA"],
               FileManager.default.isExecutableFile(atPath: cua) else { press = "no prompt driver or baseline"; return }
@@ -475,13 +482,21 @@ case "first":
         task.arguments = ["-I", helper, cua, "open", String(pid), String(id),
                           agentBefore.map { String($0) }.joined(separator: " "), app.lastPathComponent]
         task.standardOutput = pipe; task.standardError = pipe
-        do { try task.run(); pressing = (task, pipe) } catch { press = "run: \(error)" }
+        do { try task.run(); dismissed = nil; pressing = (task, pipe, id, since) } catch { press = "run: \(error)" }
     }
     func collectPress() {
-        guard let (task, pipe) = pressing, !task.isRunning else { return }
+        guard let (task, pipe, id, since) = pressing, !task.isRunning else { return }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         press = String(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
-        if task.terminationStatus == 0 && press.hasPrefix("pressed Open on ") { pressed = now() }
+        let readAt = now()
+        let log = "LF-READ id=\(id) ms=\(round1(readAt - requested)) \(press)\n"
+        FileHandle.standardError.write(Data(log.utf8))
+        if task.terminationReason == .exit && task.terminationStatus == 0 && press.hasPrefix("pressed Open on ") {
+            prompt = since; confirmed = id; promptGone = dismissed; pressed = readAt
+        } else if task.terminationReason == .exit && task.terminationStatus == 3 {
+            inspected[id] = readAt
+            finished = false
+        }
         pressing = nil
     }
     spin {
@@ -494,15 +509,26 @@ case "first":
         if start == nil, let pid = running?.processIdentifier, pid > 0 { start = processStart(pid) }
         let list = onScreen()
         for info in list where !ownersBefore.contains(owner(info)) && newOwners[owner(info)] == nil { newOwners[owner(info)] = round1(now() - requested) }
-        if let found = agentWindow(list) {
-            if prompt == nil { prompt = now(); pressOpen(pid: found.pid, id: found.id) }
-        } else if prompt != nil, promptGone == nil { promptGone = now() }
+        let visible = agentWindows(list), at = now()
+        let ids = Set(visible.map { $0.id })
+        activeSince = activeSince.filter { ids.contains($0.key) }
+        for id in ids where activeSince[id] == nil { activeSince[id] = at }
+        if let id = pressing?.id, !ids.contains(id), dismissed == nil { dismissed = at }
+        if let id = confirmed, !ids.contains(id), promptGone == nil { promptGone = at }
         if window == nil, let pid = running?.processIdentifier, pid > 0, ownWindowOnScreen(pid) { window = now() }
-        return failure != nil || window != nil || now() - requested > 60_000
+        if failure != nil || window != nil || at - requested > 60_000 { return true }
+        // Prefer a new window to re-reading an old layer. A layer can also gain controls in place.
+        if !finished, pressing == nil, let found = visible.min(by: {
+            (inspected[$0.id] ?? 0) < (inspected[$1.id] ?? 0)
+        }), at - (inspected[found.id] ?? 0) >= 1000 {
+            let since = inspected[found.id] == nil ? (activeSince[found.id] ?? at) : at
+            pressOpen(pid: found.pid, id: found.id, since: since)
+        }
+        return false
     }
     // The marks after the window (window_usable) for up to RUN_S more seconds, then SIGTERM.
     spin { marks["window_usable"] != nil || now() - (window ?? requested) >= runFor * 1000 }
-    pressing?.0.waitUntilExit()
+    pressing?.task.waitUntilExit()
     collectPress()
     let path = running?.bundleURL?.path ?? ""
     if let pid = running?.processIdentifier, let start, processStart(pid) == start {
@@ -520,7 +546,7 @@ case "first":
         "start": since(start), "main": fromRequest("main_start"), "window": since(window), "usable": fromRequest("window_usable"),
         "main_start": json(mainAt), "translocated": path.contains("/AppTranslocation/"), "ran_from": path,
         "marks": marks.mapValues(round1), "new_window_owners": newOwners, "prompts_before": priorPrompts,
-        "prompt_left": agentWindow(onScreen()) != nil,
+        "prompt_left": !agentWindows(onScreen()).isEmpty,
     ]
     row.merge(fields) { $1 }
     if let failure { row["error"] = failure } else if window == nil { row["error"] = "no window in 60 s" }

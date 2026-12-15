@@ -296,7 +296,10 @@ arm() {
     PROMPT_APP="${target##*/}"
     # Gatekeeper's prompt: pressed Open as soon as it shows (launch-fresh-install-prompts.py through CuaDriver), so a
     # person's reading time is not in the row. The prompt sits before the window: window_on_screen includes it.
-    ( for ((i = 0; i < 120; i++)); do sweep_prompts Open "$tag" >>"$OUT/prompts-$tag.log" 2>&1; sleep 0.5; done ) &
+    ( for ((i = 0; i < 120; i++)); do
+        sweep_prompts Open "$tag" || break # A refused driver action is terminal.
+        sleep 0.5
+      done ) >>"$OUT/prompts-$tag.log" 2>&1 &
     presser=$!
   fi
   # Main processes of this bundle already up that this run did not start (left alone; named in the row).

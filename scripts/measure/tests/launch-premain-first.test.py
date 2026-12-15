@@ -3,7 +3,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("prompts", ROOT / "launch-fresh-install-prompts.py")
@@ -58,6 +58,34 @@ class FirstLaunchProbeTest(unittest.TestCase):
         self.assertEqual(prompts.measured_open(driver, 100, 2, set(), APP), "pressed Open on 2")
         self.assertEqual(driver.reads, [2, 2])
         self.assertEqual(driver.clicks, [dict(pid=100, window_id=2, element_token="open", action="press")])
+
+    @patch.object(prompts, "pids", return_value=[100])
+    @patch.object(prompts.time, "sleep")
+    def test_replacement_after_verification(self, sleep, pids):
+        verifying = dict(elements=[dict(role="AXStaticText", value="Verifying…")])
+        driver = Driver([verifying] * 3 + [TREE])
+        driver.close = Mock()
+        def attempt(wid):
+            with patch.object(prompts, "CuaSession", return_value=driver):
+                return prompts.main(["probe", "cua", "open", "100", str(wid), "1", APP])
+        self.assertEqual(attempt(2), 3)
+        self.assertFalse(driver.clicks)
+        driver.listed = [dict(OUTER, window_id=4)]
+        self.assertEqual(attempt(2), 3)  # superseded while the driver was starting
+        self.assertFalse(driver.clicks)
+        self.assertEqual(attempt(4), 0)
+        self.assertEqual([c["window_id"] for c in driver.clicks], [4])
+        self.assertEqual(attempt(1), 1)  # baseline is terminal
+
+    @patch.object(prompts, "pids", side_effect=lambda name: [100] if name == prompts.AGENT else [])
+    @patch.object(prompts.time, "sleep")
+    def test_matrix_stops_on_first_open(self, sleep, pids):
+        driver = Driver([TREE], [OUTER, dict(OUTER, window_id=4)])
+        driver.close = Mock()
+        with patch.object(prompts, "CuaSession", return_value=driver):
+            code = prompts.main(["probe", "cua", "press", "Open", "1", "first", APP])
+        self.assertEqual(code, 4)
+        self.assertEqual(len(driver.clicks), 1)
 
     def test_padded_layer_uses_enclosed_window_token_for_cleanup(self):
         driver = Driver([{}, TREE], [OUTER, INNER])

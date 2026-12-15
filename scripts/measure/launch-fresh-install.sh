@@ -239,8 +239,9 @@ prompts() {
 # from before it), and name any keychain or password panel on screen (never pressed): LF-PROMPT lines.
 sweep_prompts() {
   [[ -n "${PROMPT_APP:-}" && "${PROMPT_BASELINE-unavailable}" != unavailable ]] || return 0
-  prompts press "$1" "$PROMPT_BASELINE" "$2" "$PROMPT_APP" 2>>"${OUT:-/tmp}/prompts.log"
-  return 0
+  prompts press "$1" "$PROMPT_BASELINE" "$2" "$PROMPT_APP" 2>>"${OUT:-/tmp}/prompts.log" || {
+    [[ "$1" == Cancel ]] # A cleanup failure must not prevent the EXIT trap from removing its marker.
+  }
 }
 
 # quarantine FILE: a quarantine attribute as a browser's download writes it (flags 0083, now, the agent, a new event).
