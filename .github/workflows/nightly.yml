@@ -3858,10 +3858,13 @@ jobs:
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         if: *found
         run: ./scripts/ci/check-bash32-parse.sh .github/workflows/nightly.yml
+      - name: Skip the signer kit when no recovery is pending
+        if: steps.find.outputs.found != 'true'
+        run: echo "SIGNER_PACK=skip" >> "$GITHUB_ENV"
       - &signer-scripts-pack
         name: Pack the signer's scripts and license source facts
         id: scripts-pack
-        if: &signer-pack-if github.job != 'find-nightly-next-recovery' || steps.find.outputs.found == 'true'
+        if: &signer-pack-if env.SIGNER_PACK != 'skip'
         shell: bash
         run: |
           # Why: 2026-12-14-signer-license-facts.md
