@@ -2401,7 +2401,9 @@ export function ModelPicker(given: ModelPickerProps) {
                       },
                     }
                   : {}),
-                ...(!cloudServed && update && updateText ? { update: { text: updateText, run: update.update } } : {}),
+                ...(!cloudServed && update && updateText
+                  ? { update: { text: updateText, run: update.update, skip: update.skip } }
+                  : {}),
                 ...(!cloudServed && updates ? { updates } : {}),
                 // This harness's top models, including the running one; a signed-out harness lists none.
                 models:
