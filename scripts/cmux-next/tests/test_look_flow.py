@@ -85,6 +85,28 @@ class Manifests(unittest.TestCase):
         self.assertEqual(lf.problems({**good, "steps": [{"click": {"x": 3, "y": 4}}, {"look": target},
                                                         {"shot": "x"}]}), [])
 
+    def test_an_nth_click_waits_with_an_nth_less_look_that_the_kit_takes(self):
+        """The planner (click_problems) and the capture kit (nightly_steps.check_look) agree on an nth click: its
+        look waits for the element without the nth, since a look counts every match and takes no nth. cmux#83647's
+        look passed the planner with an nth look, then the kit refused it at capture."""
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        para = {"role": "AXStaticText", "labelContains": "Retry uploads"}
+        after = {"look": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "timeout": 10}}
+        nth_click = {"click": {"element": {**para, "nth": 1}, "count": 3}}
+        ok = [{"look": {"element": para, "timeout": 10}}, nth_click, after, {"shot": "x"}]
+        self.assertEqual(lf.problems({**good, "steps": ok}), [])
+        nth_look = [{"look": {"element": {**para, "nth": 1}, "timeout": 10}}, nth_click, after, {"shot": "x"}]
+        self.assertTrue(any("takes no nth" in p for p in lf.problems({**good, "steps": nth_look})))
+        other = [{"look": {"element": {**para, "labelContains": "Other"}}}, nth_click, after, {"shot": "x"}]
+        self.assertTrue(any("waits for" in p for p in lf.problems({**good, "steps": other})))
+        kit = kit_dir()
+        if kit is None:
+            self.skipTest("no capture kit on this Mac (CMUX_CAPTURE_KIT)")
+        kit_steps = load("nightly_steps_for_nth", kit / "nightly_steps.py")
+        kit_steps.validate({"steps": ok})
+        with self.assertRaisesRegex(ValueError, "takes no nth"):
+            kit_steps.validate({"steps": nth_look})
+
     def test_a_broken_file_or_a_name_that_is_not_its_stem_raises_naming_the_file(self):
         good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
         with tempfile.TemporaryDirectory() as tmp:

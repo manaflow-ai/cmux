@@ -107,3 +107,165 @@ async fn the_walk_reads_pi_levels_per_model() {
         Some(&["off", "minimal", "low", "medium", "high"].map(str::to_owned)[..]),
     );
 }
+
+/// Stand-in `cursor-agent acp` (cursor-agent 2026.12.10, signed in, 2026-12-14): switches to
+/// parameterized mode only when `initialize` advertises `clientCapabilities._meta.parameterizedModelPicker`.
+/// Without it, Cursor serves flat bracketed default variants with no reasoning or Fast options.
+/// Also fails if a probe calls `session/set_config_option` (which would mutate `cli-config.json`).
+const FAKE_CURSOR: &str = r#"
+import json, sys
+parameterized = False
+CATALOG = [
+    {"value": "default", "name": "Auto", "configOptions": []},
+    {"value": "grok-4.6", "name": "Grok 4.6", "configOptions": [
+        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+         "options": [{"value": v, "name": v} for v in ["low", "medium", "high", "xhigh"]]},
+        {"id": "fast", "name": "Fast", "category": "model_config", "type": "select", "currentValue": "true",
+         "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "Fast"}]},
+    ]},
+    {"value": "claude-opus-5-5", "name": "Claude Opus 5.5", "configOptions": [
+        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "medium",
+         "options": [{"value": v, "name": v} for v in ["low", "medium", "high", "xhigh", "max"]]},
+        {"id": "fast", "name": "Fast", "category": "model_config", "type": "select", "currentValue": "false",
+         "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "Fast"}]},
+    ]},
+    {"value": "claude-opus-5", "name": "Claude Opus 5", "configOptions": [
+        {"id": "thinking", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "true",
+         "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "On"}]},
+        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+         "options": [{"value": v, "name": v} for v in ["low", "medium", "high", "xhigh", "max"]]},
+        {"id": "fast", "name": "Fast", "category": "model_config", "type": "select", "currentValue": "false",
+         "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "Fast"}]},
+    ]},
+    {"value": "composer-2.5", "name": "Composer 2.5", "configOptions": [
+        {"id": "fast", "name": "Fast", "category": "model_config", "type": "select", "currentValue": "true",
+         "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "Fast"}]},
+    ]},
+    {"value": "claude-opus-4-5", "name": "Claude Opus 4.5", "configOptions": [
+        {"id": "thinking", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "true",
+         "options": [{"value": "false", "name": "Off"}, {"value": "true", "name": "On"}]},
+    ]},
+    {"value": "gpt-5.4", "name": "GPT-5.4", "configOptions": [
+        {"id": "reasoning", "name": "Reasoning", "category": "thought_level", "type": "select", "currentValue": "medium",
+         "options": [{"value": v, "name": v} for v in ["none", "low", "medium", "high", "extra-high"]]},
+    ]},
+]
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method = msg["method"]
+    params = msg.get("params") or {}
+    if method == "initialize":
+        meta = (params.get("clientCapabilities") or {}).get("_meta") or {}
+        parameterized = bool(meta.get("parameterizedModelPicker"))
+        result = {"protocolVersion": 1, "agentCapabilities": {}}
+    elif method == "session/new":
+        if parameterized:
+            opts = [{"id": "model", "category": "model", "type": "select", "currentValue": "default",
+                     "options": [{"value": m["value"], "name": m["name"]} for m in CATALOG]}]
+            avail = [{"modelId": m["value"], "name": m["name"]} for m in CATALOG]
+            result = {"sessionId": "s1", "configOptions": opts, "models": {"currentModelId": "default", "availableModels": avail}}
+        else:
+            avail = [{"modelId": "default[]", "name": "Auto"},
+                     {"modelId": "grok-4.6[effort=high,fast=true]", "name": "grok-4.6"},
+                     {"modelId": "claude-opus-5-5[context=300k,effort=medium,fast=false]", "name": "claude-opus-5-5"}]
+            opts = [{"id": "model", "category": "model", "type": "select", "currentValue": "default[]",
+                     "options": [{"value": m["modelId"], "name": m["name"]} for m in avail]}]
+            result = {"sessionId": "s1", "configOptions": opts, "models": {"currentModelId": "default[]", "availableModels": avail}}
+    elif method == "cursor/list_available_models":
+        result = {"models": CATALOG}
+    elif method == "session/set_config_option":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32000, "message": "probe must not call set_config_option on cursor"}}) + "\n")
+        sys.stdout.flush()
+        continue
+    else:
+        result = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}) + "\n")
+    sys.stdout.flush()
+"#;
+
+#[test]
+fn cursor_initialize_enables_parameterized_model_picker() {
+    let init = crate::hub::pool::initialize_params();
+    assert_eq!(
+        init.pointer("/clientCapabilities/_meta/parameterizedModelPicker"),
+        Some(&json!(true)),
+        "live ACP sessions must opt into Cursor's parameterized model picker: {init}"
+    );
+}
+
+#[tokio::test]
+async fn a_cursor_probe_reads_parameterized_efforts_and_fast_without_mutating_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fake_cursor.py");
+    std::fs::write(&script, FAKE_CURSOR).unwrap();
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {
+            "cursor": {"argv": ["/usr/bin/env", "python3", script]}
+        }
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let profile = cfg.harnesses.get("cursor").unwrap().clone();
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = crate::hub::Hub::new(cfg, store);
+    hub.probe_one("cursor", &profile).await.expect("cursor probe succeeds");
+    let list = hub.model_lists.acp_list("cursor").expect("cursor models recorded");
+    assert_eq!(
+        list.efforts.get("grok-4.6").map(Vec::as_slice),
+        Some(&["low", "medium", "high", "xhigh"].map(str::to_owned)[..]),
+    );
+    assert_eq!(
+        list.efforts.get("claude-opus-5-5").map(Vec::as_slice),
+        Some(&["low", "medium", "high", "xhigh", "max"].map(str::to_owned)[..]),
+    );
+    // When a model advertises both boolean `thinking` and multi-level `effort`, `effort` wins.
+    assert_eq!(
+        list.efforts.get("claude-opus-5").map(Vec::as_slice),
+        Some(&["low", "medium", "high", "xhigh", "max"].map(str::to_owned)[..]),
+    );
+    assert_eq!(
+        list.efforts.get("claude-opus-4-5").map(Vec::as_slice),
+        Some(&["false", "true"].map(str::to_owned)[..]),
+    );
+    assert_eq!(
+        list.efforts.get("gpt-5.4").map(Vec::as_slice),
+        Some(&["none", "low", "medium", "high", "extra-high"].map(str::to_owned)[..]),
+    );
+    assert_eq!(list.efforts.get("composer-2.5"), None);
+    assert_eq!(list.fast.get("grok-4.6"), Some(&true));
+    assert_eq!(list.fast.get("composer-2.5"), Some(&true));
+    assert_eq!(list.fast.get("gpt-5.4"), Some(&false));
+}
+
+/// DeepSeek CLI (`dsh acp` 0.3.0-rc.2, live 2026-12-14) lists grouped models
+/// (`deepseek-v4-flash`, `DeepSeek-V4.1-Flash`, `DeepSeek-V4-Pro`) and reports `reasoning_effort`
+/// (`off`, `low`, `high`, `max`) for the currently selected model only; switching models on its
+/// throwaway session persists no default, so its probe walks all listed models.
+#[test]
+fn deepseek_is_walked_and_lists_grouped_models() {
+    let found = crate::config::discover_harnesses_from(None, &on_path(&["dsh"]));
+    let deepseek = found.get("deepseek").expect("deepseek discovered");
+    assert!(probe_walks("deepseek", deepseek), "deepseek ({:?}) must be walked", deepseek.argv);
+    let options = [json!({
+        "id": "model", "category": "model", "type": "select",
+        "currentValue": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+        "options": [
+            {"group": "deepseek-official", "name": "DeepSeek API", "options": [
+                {"value": "[\"deepseek-official\",\"deepseek-v4-flash\"]", "name": "deepseek-v4-flash"},
+            ]},
+            {"group": "deepseek-account", "name": "DeepSeek Account", "options": [
+                {"value": "[\"deepseek-account\",\"deepseek-flash\"]", "name": "DeepSeek-V4.1-Flash"},
+                {"value": "[\"deepseek-account\",\"deepseek-v4-pro\"]", "name": "DeepSeek-V4-Pro"},
+            ]},
+        ],
+    })];
+    assert_eq!(
+        listed_models(&options),
+        [
+            "[\"deepseek-account\",\"deepseek-flash\"]",
+            "[\"deepseek-account\",\"deepseek-v4-pro\"]",
+        ]
+    );
+}

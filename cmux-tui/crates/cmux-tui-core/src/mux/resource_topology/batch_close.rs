@@ -450,6 +450,7 @@ impl Mux {
             &mut projected,
             Some(notifications),
             bare,
+            rule.0 == ResourceOperation::WorkspaceClose,
         )?;
         let (workspace_close, delta, changed_screens) = match emptied {
             Some(emptied) => {

@@ -4443,5 +4443,40 @@ class BaseLinuxShards(unittest.TestCase):
         self.assertEqual(record["needs"], ["coalesce", "linux"])
         self.assertIn("needs.coalesce.outputs.run != 'false'", record["if"])
 
+class TerminalFindRelocationGateTest(unittest.TestCase):
+    def test_only_complete_wait_pattern_layouts_reach_cargo(self) -> None:
+        run = ci_steps.load().steps["cmux-next-terminal-find"].run
+        names = ("wait_pattern.rs", "wait_pattern_tests.rs")
+        paths = [Path("cmux-tui/crates") / crate / "src" / name
+                 for crate in ("cmux-tui-core", "cmux-terminal-find") for name in names]
+        for mask in range(16):
+            with self.subTest(mask=mask), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "cmux-tui").mkdir()
+                for index, path in enumerate(paths):
+                    if mask & (1 << index):
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).touch()
+                marker = root / "invoked"
+                cargo = root / "cargo"
+                cargo.write_text(
+                    '#!/bin/sh\n'
+                    'touch "$MARKER"\n'
+                    'printf "%s\\n" '
+                    '"test wait_pattern::tests::an_invalid_pattern_says_why_on_one_line ... ok" '
+                    '"test wait_pattern::tests::w4j_anchors_match_at_each_line_unless_the_pattern_turns_multi_line_off ... ok"\n'
+                )
+                cargo.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", "-c", run], cwd=root,
+                    env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                         "MARKER": str(marker)},
+                    capture_output=True, text=True, timeout=10,
+                )
+                valid = mask in (3, 12)
+                self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                self.assertEqual(marker.exists(), valid, "invalid layout must fail before Cargo")
+
+
 if __name__ == "__main__":
     unittest.main()
