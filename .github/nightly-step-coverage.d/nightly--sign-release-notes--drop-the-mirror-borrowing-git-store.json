@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "sign-release-notes",
-  "step": "Drop the mirror-borrowing git store",
-  "plumbing": true
-}

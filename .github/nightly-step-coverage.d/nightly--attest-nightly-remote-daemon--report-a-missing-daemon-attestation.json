@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "attest-nightly-remote-daemon",
-  "step": "Report a missing daemon attestation",
-  "plumbing": true
-}

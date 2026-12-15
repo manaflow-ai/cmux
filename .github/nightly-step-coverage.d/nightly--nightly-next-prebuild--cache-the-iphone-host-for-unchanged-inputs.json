@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-prebuild",
-  "step": "Cache the iPhone host for unchanged inputs",
-  "plumbing": true
-}
