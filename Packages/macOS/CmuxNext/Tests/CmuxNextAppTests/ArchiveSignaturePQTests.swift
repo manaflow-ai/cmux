@@ -287,4 +287,43 @@ import Testing
         )
         #expect(String(data: m1, encoding: .utf8) == "cmux-sparkle-archive-v1\ncmux-1.dmg\n42\nabcdef\n1700000000\ned==")
     }
+
+    @Test func archiveNameAndEdSignatureRejectCRLFAndNul() {
+        // Swift treats "\r\n" as one Character grapheme cluster, so String.contains("\r")
+        // and String.contains("\n") both return false for CRLF canonical-message injection.
+        #expect(!ArchiveSignaturePQ.isValidArchiveName("cmux.dmg\r\n123"))
+        #expect(!ArchiveSignaturePQ.isValidArchiveName("cmux.dmg\n123"))
+        #expect(!ArchiveSignaturePQ.isValidArchiveName("cmux.dmg\r123"))
+        #expect(!ArchiveSignaturePQ.isValidArchiveName("cmux.dmg\0extra"))
+        #expect(ArchiveSignaturePQ.isValidArchiveName("cmux-nightly-1.dmg"))
+
+        let payload = Data("ok".utf8)
+        let now = Date(timeIntervalSince1970: 1_700_000_100)
+        let policy = ArchiveSignaturePQPolicy(publicKeys: [:], requirePQ: false, maxSignatureAge: 3600, maxFutureSkew: 300)
+        let crlfEd = ArchiveSignature(
+            edSignature: "sig\r\ninjected",
+            length: payload.count,
+            name: "cmux.dmg",
+            sha256: ArchiveSignaturePQ.sha256Hex(payload),
+            signedAt: 1_700_000_000,
+            pqAlgorithm: nil,
+            pqKeyId: nil,
+            pqSignature: nil
+        )
+        #expect(ArchiveSignaturePQ.failure(
+            checking: crlfEd,
+            archiveData: payload,
+            archiveName: "cmux.dmg",
+            policy: policy,
+            now: now
+        )?.contains("invalid characters") == true)
+        #expect(ArchiveSignaturePQ.failure(
+            checkingMetadata: crlfEd,
+            archiveName: "cmux.dmg",
+            expectedLength: payload.count,
+            expectedEdSignature: nil,
+            policy: policy,
+            now: now
+        )?.contains("invalid characters") == true)
+    }
 }

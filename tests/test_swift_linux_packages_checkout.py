@@ -77,7 +77,11 @@ class SwiftLinuxPackagesCheckout(unittest.TestCase):
         job = self.doc["jobs"]["mac-fallback"]
         fleet = {"env.VIA_STEP": "1"}
         got = patterns(first_checkout(job, fleet), fleet)
-        self.assertEqual(sorted(p.strip("/") for p in got), sorted(["scripts/ci", "scripts/select-ci-xcode.sh", LAY]))
+        # The local actions the fork branch runs are listed too (test_ci_sparse_checkout_imports.py's sibling check).
+        self.assertEqual(sorted(p.strip("/") for p in got), sorted(["scripts/ci", "scripts/select-ci-xcode.sh", LAY,
+                                                                  ".github/actions/cache-restore",
+                                                                  ".github/actions/setup-cmux-tui-rust",
+                                                                  ".github/actions/runner-cargo-home"]))
         fork = {"env.VIA_STEP": "0"}
         step = first_checkout(job, fork)
         got = patterns(step, fork)

@@ -87,6 +87,33 @@ class Invariants(unittest.TestCase):
         guarded = ("c", f'if [ -d "$RUNNER_TEMP/s" ] && {BB} join --state "$RUNNER_TEMP/s" x; then echo ok; fi')
         self.assertNotIn("resume-unsafe", rules(job(start, ("b", "true"), guarded)))
 
+    def test_a_join_moved_into_a_step_wrapper_keeps_its_restart_branch(self) -> None:
+        # A step body moved into scripts/ci/nightly-steps/X.sh still runs the restart-when-missing join of the
+        # wrapper it calls (cmux#81951: Codesign apps -> sign-app-bundle-step.sh -> sign-fetch-published-chromium.sh).
+        with tempfile.TemporaryDirectory(prefix="stepgraph-nested-") as tmp:
+            root = Path(tmp)
+            steps_dir = root / "scripts/ci/nightly-steps"
+            steps_dir.mkdir(parents=True)
+            (steps_dir / "fetch.sh").write_text(
+                'case "$1" in\n'
+                'start) python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/f" fetch -- sleep 1 ;;\n'
+                'join) if [ -f "$RUNNER_TEMP/f/fetch.pid" ]; then python3 scripts/ci/background_build.py join '
+                '--state "$RUNNER_TEMP/f" fetch; else bash "$0" start; fi ;;\n'
+                'esac\n')
+            (steps_dir / "outer.sh").write_text(
+                's=scripts/ci/nightly-steps/fetch.sh\nif [ -f "$s" ]; then bash "$s" join; fi\nmake sign\n')
+            wf = job(("a", "bash scripts/ci/nightly-steps/fetch.sh start"), ("b", "true"),
+                     ("c", "bash scripts/ci/nightly-steps/outer.sh"))
+            found = sorted({f["rule"] for f in g.check(g.steps_of(wf, "j", root))[0]})
+            self.assertNotIn("resume-unsafe", found)
+            (steps_dir / "fetch.sh").write_text(
+                'case "$1" in\n'
+                'start) python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/f" fetch -- sleep 1 ;;\n'
+                'join) python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/f" fetch ;;\n'
+                'esac\n')
+            found = sorted({f["rule"] for f in g.check(g.steps_of(wf, "j", root))[0]})
+            self.assertIn("resume-unsafe", found)
+
 
 class OverlayBins(unittest.TestCase):
     def test_each_graph_uses_its_own_overlay_bin(self) -> None:

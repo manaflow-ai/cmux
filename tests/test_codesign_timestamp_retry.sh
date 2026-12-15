@@ -136,4 +136,31 @@ for f in "$S/list-to-wrapper.sh" "$S/variable-to-wrapper.sh" "$S/no-timestamp.sh
 $found"; fi
 done
 
+# 8. A lossy line, not an outage: on 2026-12-14 the office line dropped about one request in three for an hour and
+#    Apple's timestamp server missed a helper's signature four times in a row; every NIGHTLY publish path failed its
+#    Codesign apps step three runs in a row ("A timestamp was expected but was not found.", try 4 of 4). The
+#    default tries ride out six misses in a row.
+run 6 "A timestamp was expected but was not found." "$ROOT/scripts/codesign-retry.sh" --force x >/dev/null 2>&1 \
+  || fail "six timestamp misses in a row failed the signature with the default tries"
+[[ "$(calls)" == 7 ]] || fail "expected 7 calls (6 missed, 1 signed), got $(calls)"
+
+# 9. The wait between tries doubles up to CMUX_CODESIGN_RETRY_MAX_DELAY, so more tries never wait minutes apart.
+grep -qE 'CMUX_CODESIGN_RETRY_MAX_DELAY' "$ROOT/scripts/codesign-retry.sh" \
+  || fail "scripts/codesign-retry.sh has no cap on the wait between tries"
+
+# 10. Through the relay: with a relay URL, odd tries ask the relay (--timestamp=URL) and even tries ask Apple directly
+#     (plain --timestamp), so a dead relay or exit costs one try, never the signature. "none" always asks directly.
+CMUX_CODESIGN_TIMESTAMP_URL=http://127.0.0.1:9/ts01 run 2 "A timestamp was expected but was not found." \
+  "$ROOT/scripts/codesign-retry.sh" --force --timestamp --sign id x >/dev/null 2>&1 \
+  || fail "a signature through the relay failed"
+[[ "$(sed -n 1p "$TMP/log")" == "--force --timestamp=http://127.0.0.1:9/ts01 --sign id x" ]] \
+  || fail "the first try did not ask the relay: $(sed -n 1p "$TMP/log")"
+[[ "$(sed -n 2p "$TMP/log")" == "--force --timestamp --sign id x" ]] \
+  || fail "the second try did not ask Apple directly: $(sed -n 2p "$TMP/log")"
+[[ "$(sed -n 3p "$TMP/log")" == "--force --timestamp=http://127.0.0.1:9/ts01 --sign id x" ]] \
+  || fail "the third try did not go back to the relay: $(sed -n 3p "$TMP/log")"
+CMUX_CODESIGN_TIMESTAMP_URL=none run 0 "" "$ROOT/scripts/codesign-retry.sh" --force --timestamp x >/dev/null 2>&1 \
+  || fail "a direct signature failed"
+[[ "$(cat "$TMP/log")" == "--force --timestamp x" ]] || fail "\"none\" did not ask Apple directly: $(cat "$TMP/log")"
+
 echo "codesign timestamp retry tests: ok"

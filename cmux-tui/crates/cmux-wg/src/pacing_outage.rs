@@ -26,6 +26,13 @@
 //!   recovery resends and turned repair on for 30 s; a bulk connection whose own mark was
 //!   acknowledged sent 41 segments again in the same 100 ms as 33 recovery resends of another.
 //!
+//! One more rule, for a link that never went silent: a resend the peer acknowledges sooner
+//! than one round trip of the path after it was not loss either ([`Connection::spurious_resends`]).
+//! The timer fired while the first copy, or its acknowledgement, waited in a queue: the start
+//! of an upload on a slow path, where one such resend held repair on for 30 s (2026-12-13).
+//! It is counted when it is made, so a key lost for real is covered at once, and taken back
+//! when the acknowledgement shows it was not ([`Resends::spurious`]).
+//!
 //! The window has three bounds, so real loss is seen again soon after an outage: a mark
 //! older than [`MARK_LIFE`] no longer counts (a connection that died in the outage never
 //! acknowledges it), the tail after the last acknowledged mark is one timeout, and the whole
@@ -73,12 +80,31 @@ pub(super) struct Resends {
     /// When the peer was last heard, as of the last [`Resends::take`].
     heard: Option<Instant>,
     recovery: Option<Recovery>,
+    /// Resends already handed to Auto that turned out not to be loss ([`Resends::spurious`]).
+    disproved: u64,
 }
 
 impl Resends {
     pub(super) fn count(&mut self, now: Instant) {
         self.pending += 1;
         self.since.get_or_insert(now);
+    }
+
+    /// `count` counted resends were not loss: the peer had the first copy
+    /// ([`Connection::spurious_resends`]). Those Auto has not been told of yet are never told;
+    /// the rest are taken back ([`Resends::take_spurious`]).
+    pub(super) fn spurious(&mut self, count: u64) {
+        let waiting = self.pending.min(count);
+        self.pending -= waiting;
+        if self.pending == 0 {
+            self.since = None;
+        }
+        self.disproved += count - waiting;
+    }
+
+    /// Resends handed to Auto as loss that were not, since the last call.
+    pub(super) fn take_spurious(&mut self) -> u64 {
+        std::mem::take(&mut self.disproved)
     }
 
     /// A silence of [`OUTAGE`] ended: what was sent again during it was not loss.
@@ -156,6 +182,33 @@ impl Connection {
             self.recover_to = None;
         }
         acknowledged
+    }
+
+    /// A segment ending at `end` was sent again at `now` and counted as loss.
+    pub(super) fn note_resent(&mut self, end: u32, now: Instant) {
+        self.resent_mark = Some(match self.resent_mark {
+            Some((mark, since, count)) => {
+                (if after(end, mark) { end } else { mark }, since, count + 1)
+            }
+            None => (end, now, 1),
+        });
+    }
+
+    /// The counted resends the peer's acknowledgement just showed were not loss, if any.
+    ///
+    /// The peer has acknowledged everything sent again since the first such resend, sooner
+    /// than one round trip of the path after that first resend: no copy sent again can have
+    /// got there and back, so the acknowledgement is for the first copies and nothing was
+    /// lost. The path's round trip is the delay window's base, the shortest one measured; with
+    /// none measured nothing is taken back.
+    pub(super) fn spurious_resends(&mut self, now: Instant) -> Option<u64> {
+        let (mark, since, count) = self.resent_mark?;
+        if self.snd_una.is_none_or(|una| after(mark, una)) {
+            return None;
+        }
+        self.resent_mark = None;
+        let path = self.delay.base()?;
+        (now.saturating_duration_since(since) < path).then_some(count)
     }
 
     /// About one timeout of the stack's: its timer runs on the smoothed round trip, of which

@@ -56,7 +56,7 @@ fn fill(dir: &std::path::Path, chat: &str, tasks: usize) -> Vec<cmux_file_lock::
         let record = crate::bg_run::Record {
             id: id.clone(),
             session_id: chat.to_owned(),
-            command: format!("glaeda-gh wait pr manaflow-ai/cmux#{n} --merged"),
+            command: format!("cmux-gh wait pr manaflow-ai/cmux#{n} --merged"),
             cwd: "/tmp".into(),
             pid: 1,
             started_at: n as u64,

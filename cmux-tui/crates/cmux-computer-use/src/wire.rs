@@ -17,6 +17,8 @@
 //! closed. The secret is per worker launch, in the 0600 `endpoint.json`
 //! the host writes for acpmux.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,7 +33,7 @@ pub struct TargetScope {
     pub window_id: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct CallRequest {
     pub id: u64,
     pub method: String,
@@ -52,8 +54,18 @@ pub struct CallRequest {
     pub scope: Option<TargetScope>,
 }
 
+// Request arguments and caller-supplied strings can contain private desktop
+// content. The wire representation is unchanged; Debug is for diagnostics.
+impl fmt::Debug for CallRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CallRequest")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
 /// `endpoint.json`, written 0600 by the host while the worker serves.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Endpoint {
     /// A Unix socket path, or a Windows named pipe (`\\.\pipe\...`).
     pub socket: String,
@@ -62,6 +74,16 @@ pub struct Endpoint {
     pub pid: Option<u32>,
     #[serde(default)]
     pub protocol: u32,
+}
+
+// Keep endpoint authentication material and local paths out of diagnostics.
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("pid", &self.pid)
+            .field("protocol", &self.protocol)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Hex for secrets.

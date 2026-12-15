@@ -87,7 +87,7 @@ OWNED_GATE_JOBS: dict[str, tuple[str, ...]] = {
 
 # Credential-free lane-host jobs re-run on the vendor gate. The attempt-1 label remains the owned lane-host pool.
 NS_RERUN_SWITCH = re.compile(r"\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*"
-                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*$")
+                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-agent-host-linux'\s*}}\s*$")
 NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
     "ci-guards.yml": ("guard-status",),
 }
@@ -98,9 +98,7 @@ NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
 # Blacksmith label: that read sat outside the switch tail (goal linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py).
 NS_SMALL_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*"
                              r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
-NS_SMALL_JOBS: dict[str, tuple[str, ...]] = {
-    "ci-infra-overlay.yml": ("fetch-public",),
-}
+NS_SMALL_JOBS: dict[str, tuple[str, ...]] = {}
 
 
 def job_runs_on(text: str, job: str) -> str | None:

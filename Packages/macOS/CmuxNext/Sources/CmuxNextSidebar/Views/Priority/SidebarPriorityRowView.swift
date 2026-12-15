@@ -32,6 +32,7 @@ final class SidebarPriorityRowView: NSView {
 
     private let title = ChromeLabel(labelWithString: "")
     private let agentIcon = DecorativeImageView()
+    private let machineIcon = DecorativeImageView()
     /// The harness has a registered mark, drawn in the text colour; else the stable fallback colour tints the glyph.
     private var hasBrandMark = false
     private let placeLabel = ChromeLabel(labelWithString: "")
@@ -65,7 +66,7 @@ final class SidebarPriorityRowView: NSView {
         placeLabel.lineBreakMode = .byTruncatingTail
         preview.maximumNumberOfLines = 2
         preview.truncatesLastVisibleLine = true
-        [agentIcon, title, placeLabel, preview, chip, indicator].forEach(addSubview)
+        [agentIcon, machineIcon, title, placeLabel, preview, chip, indicator].forEach(addSubview)
         layer?.addSublayer(unreadDot)
         for button in actionButtons { addSubview(button) }
         addSubview(answers)
@@ -113,7 +114,12 @@ final class SidebarPriorityRowView: NSView {
         let brandMark = entry.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: markSize) }
         hasBrandMark = brandMark != nil
         agentIcon.image = brandMark ?? NSImage.icon(symbol: "person.crop.circle", size: markSize)
-        placeLabel.stringValue = [entry.project, entry.machine].compactMap(\.self).joined(separator: " · ")
+        machineIcon.image = entry.machine.map { _ in NSImage.icon(.machineRemote, size: markSize) }
+        machineIcon.isHidden = entry.machine == nil
+        if let machine = entry.machine {
+            machineIcon.contentTintColor = Self.machineColor(machine)
+        }
+        placeLabel.stringValue = [entry.machine, entry.project].compactMap(\.self).joined(separator: " · ")
         preview.stringValue = entry.preview ?? ""
         preview.isHidden = entry.preview == nil
         chip.stringValue = chipLine(now: Date())
@@ -123,7 +129,7 @@ final class SidebarPriorityRowView: NSView {
         answers.isHidden = !entry.answerable
         // A press answers the request it began on: a new request (or none) drops one in flight.
         answers.target = entry.answerRequest.map { "\(entry.id)\u{1F}\($0)" }
-        setAccessibilityLabel([entry.title, Self.chipText(entry.state, now: Date()), entry.preview].compactMap(\.self).joined(separator: ", "))
+        setAccessibilityLabel([entry.title, entry.machine, Self.chipText(entry.state, now: Date()), entry.preview].compactMap(\.self).joined(separator: ", "))
         needsLayout = true
         needsDisplay = true
     }
@@ -256,10 +262,19 @@ final class SidebarPriorityRowView: NSView {
             if entry.unread { trailing = unreadDot.frame.minX - Metrics.space1 }
         }
         let textWidth = max(0, trailing - textInset)
-        let tagWidth = placeLabel.stringValue.isEmpty ? 0 : min(placeLabel.naturalSize.width, textWidth * 0.4)
+        let machineMark = machineIcon.isHidden ? 0 : iconSide + Metrics.space1
+        let tagWidth = placeLabel.stringValue.isEmpty ? 0 : min(placeLabel.naturalSize.width + machineMark, textWidth * 0.4)
         let titleWidth = min(title.naturalSize.width, textWidth - tagWidth - (tagWidth > 0 ? Metrics.space2 : 0))
         title.frame = NSRect(x: textInset, y: pad, width: max(0, titleWidth), height: lineHeight)
-        placeLabel.frame = NSRect(x: title.frame.maxX + Metrics.space2, y: pad, width: tagWidth, height: lineHeight)
+        let placeX = title.frame.maxX + Metrics.space2
+        if !machineIcon.isHidden {
+            machineIcon.frame = NSRect(x: placeX, y: pad + (lineHeight - iconSide) / 2,
+                                       width: iconSide, height: iconSide)
+        } else {
+            machineIcon.frame = .zero
+        }
+        placeLabel.frame = NSRect(x: placeX + machineMark, y: pad,
+                                  width: max(0, tagWidth - machineMark), height: lineHeight)
         let previewTop = pad + lineHeight + Metrics.space1
         // The full row's lines, not the bounds': an opening or closing slot clips them, never squeezes them.
         let answerHeight = entry.answerable ? Self.answerLine + Metrics.space1 : 0
@@ -277,7 +292,8 @@ final class SidebarPriorityRowView: NSView {
             title.textColor = Palette.textPrimary
             agentIcon.contentTintColor = hasBrandMark ? Palette.textPrimary
                 : entry.agentColor.map(SidebarStyle.color) ?? Palette.textSecondary
-            placeLabel.textColor = entry.machine.map(Self.machineColor) ?? Palette.textTertiary
+            let placeColor = entry.machine.map(Self.machineColor) ?? Palette.textTertiary
+            placeLabel.textColor = placeColor
             preview.textColor = Palette.textSecondary
             chip.textColor = Self.chipColor(entry.state)
             unreadDot.backgroundColor = Palette.notificationBlue.cgColor
