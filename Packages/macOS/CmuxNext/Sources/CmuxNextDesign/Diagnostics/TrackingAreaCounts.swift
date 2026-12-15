@@ -4,7 +4,8 @@ import ObjectiveC
 /// `debug.layout_counters` / `perf.layout_counters` `tracking_areas` (``TrackingAreaCounts``): "start" counts from zero,
 /// "stop" ends counting, `reset` clears after the read. Answers the counts as Foundation values; nil in a build
 /// without the counters (Release), which installs nothing.
-public enum TrackingAreaProbe {
+public struct TrackingAreaProbe {
+    public init() {}
     @MainActor public static func control(_ action: String?, reset: Bool) -> [String: Any]? {
         #if DEBUG || CMUX_BENCH_HOOKS
         let counts = LayoutPassGuard.shared.trackingAreas
