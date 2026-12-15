@@ -35,16 +35,27 @@ const replacements: Record<string, unknown> = {
     disconnect() {}
   },
   ResizeObserver: class {
-    private cb: () => void;
-    constructor(cb: () => void) {
+    private cb: (entries?: ResizeObserverEntry[]) => void;
+    private observed = new Set<Element>();
+    constructor(cb: (entries?: ResizeObserverEntry[]) => void) {
       this.cb = cb;
       resizeCallbacks.push(cb);
+      resizeObservers.add(this);
     }
-    observe() {}
-    unobserve() {}
+    observe(node: Element) {
+      this.observed.add(node);
+    }
+    unobserve(node: Element) {
+      this.observed.delete(node);
+    }
     disconnect() {
       const idx = resizeCallbacks.indexOf(this.cb);
       if (idx >= 0) resizeCallbacks.splice(idx, 1);
+      resizeObservers.delete(this);
+      this.observed.clear();
+    }
+    trigger(entries: ResizeObserverEntry[]) {
+      this.cb(entries);
     }
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -60,6 +71,7 @@ Object.assign(scope, replacements);
 let viewportHeight = 600;
 let viewportWidth = 760;
 const resizeCallbacks: (() => void)[] = [];
+const resizeObservers = new Set<InstanceType<(typeof replacements)["ResizeObserver"]>>();
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
   configurable: true,
   get: () => viewportWidth,
@@ -77,9 +89,22 @@ afterEach(() => {
   viewportHeight = 600;
   viewportWidth = 760;
   resizeCallbacks.length = 0;
+  resizeObservers.clear();
   setComposerSettings({ scrollToBottomOnSend: true });
   setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: false });
 });
+
+const fireRowResize = async (node: HTMLElement, height: number) => {
+  const entry = {
+    target: node,
+    borderBoxSize: [{ blockSize: height, inlineSize: viewportWidth }],
+  } as unknown as ResizeObserverEntry;
+  await act(async () => {
+    for (const observer of [...resizeObservers]) {
+      if (observer.observed.has(node)) observer.trigger([entry]);
+    }
+  });
+};
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
