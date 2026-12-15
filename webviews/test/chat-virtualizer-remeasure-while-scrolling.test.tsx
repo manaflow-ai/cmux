@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useImperativeHandle, useRef, type Ref } from "react";
 import type { Root } from "react-dom/client";
+import { resizeObservers } from "./support/resizeObservers";
 import { teardownDom } from "./support/domTeardown";
 import { useChatVirtualizer, type ChatVirtualizerHandle } from "../src/ui/useChatVirtualizer";
 
@@ -235,4 +236,52 @@ test("after scrolling settles, only a resize fully above the viewport shifts the
   drawn[0] = 72;
   act(() => api.remeasureElement(rows[0]!));
   expect(element.scrollTop).toBe(144);
+});
+
+test("a visible reply growing in scrollback moves the next row before the observer returns", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const drawn = Array.from({ length: 8 }, () => ESTIMATE);
+  const probe: { current: Probe | null } = { current: null };
+  const { ResizeObserver, observers } = resizeObservers();
+  act(() => root?.unmount());
+  const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+  Object.defineProperty(window, "ResizeObserver", { configurable: true, value: ResizeObserver });
+  try {
+    root = createRoot(document.getElementById("root")!);
+    act(() => root!.render(<Harness probe={probe} drawn={drawn} height={200} />));
+    const { handle, scroller, rows } = probe.current!;
+    const element = scroller!;
+    Object.defineProperties(element, { clientHeight: { value: 200 }, scrollHeight: { value: 600 } });
+    await act(async () => {
+      for (const row of rows) handle.api.measureElement(row);
+      element.scrollTop = 50;
+      element.dispatchEvent(new window.Event("scroll"));
+      handle.api.syncOffset(50);
+      await Promise.resolve();
+    });
+    const deliver = observers.get(rows[1]!)!;
+    const nextTop = () => probe.current!.handle.virtualItems.find((item) => item.index === 3)!.start;
+    expect(nextTop()).toBe(180);
+    drawn[1] = 75;
+    drawn[2] = 97;
+    act(() => {
+      deliver([{ target: rows[1]! }, { target: rows[2]! }]);
+      // Check the committed placement before act flushes deferred renders.
+      expect(nextTop()).toBe(232);
+      expect(element.scrollTop).toBe(50);
+    });
+    drawn[7] = 102;
+    act(() => {
+      const before = probe.current;
+      // An unchanged visible row and an offscreen resize can wait for the normal render.
+      deliver([{ target: rows[1]! }, { target: rows[7]! }]);
+      expect(probe.current).toBe(before);
+    });
+    expect(handle.api.getMeasurements()[7]!.size).toBe(102);
+  } finally {
+    act(() => root?.unmount());
+    root = undefined;
+    if (original) Object.defineProperty(window, "ResizeObserver", original);
+    else Reflect.deleteProperty(window, "ResizeObserver");
+  }
 });
