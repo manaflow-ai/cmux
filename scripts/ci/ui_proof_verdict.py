@@ -96,7 +96,7 @@ MIN_GALLERY = 3
 # What a desktop user sees. iOS (cmux-next-ios, Packages/iOS) is cmux/ios-fast's.
 WEB_VISUAL = ("webviews/src/", "webviews/index.html", "webviews/*-page.html")
 APP_VISUAL = ("Packages/macOS/", "Packages/Shared/", "Native/", "Resources/", "Assets.xcassets/", "AppIcon.icon/",
-              "App/")
+              "AppIcon-Debug.icon/", "AppIcon-Nightly.icon/", "AppIcon-RC.icon/", "App/")
 # Under a visual root, still nothing a user sees: tests, fixtures, benches, docs, copy (Leo's tier 0 keeps copy fast).
 NOT_VISUAL = ("*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__/*", "*.test.*", "*.spec.*",
               "*/bench/*", "*.bench.*", "*/fixtures/*", "*.md", "*.xcstrings", "*.strings", "*/dev-server/*",

@@ -7,6 +7,12 @@
 #                               design/cmux-icon-chevron.png: pixels with alpha >= 200 are the
 #                               chevron (Liquid Glass), the rest its glow.
 #                               Laid back over each other they are that artwork, pixel for pixel.
+#   export-app-icon.sh badges   Rebuild the Mac's badged icons (AppIcon-Nightly.icon, AppIcon-Debug.icon,
+#                               AppIcon-RC.icon): AppIcon.icon's layers plus a flat badge layer on
+#                               top, the band and its white text taken from the flat badged icon set
+#                               of the same name (Assets.xcassets/<name>.appiconset/512@2x.png): the
+#                               band redrawn in its exact colour, the text's coverage recovered from
+#                               the band, both mapped from the flat icon's shape onto the canvas.
 #   export-app-icon.sh check    Check that the layers still recompose to the flat artwork, that the
 #                               marketing icon has no alpha channel, and that the Mac app's asset
 #                               catalog (the icon plus the flat Assets.xcassets/AppIcon.appiconset
@@ -83,21 +89,86 @@ check_marketing() {  # <file>
 # layered AppIcon stack in that Assets.car; the flat AppIcon.icns is for macOS before 26.
 check_mac() {
   local primary dir
-  for primary in AppIcon AppIcon-Nightly; do
+  # Every Mac channel, with every .icon the Resources phase compiles (tests/test_app_icon_wiring.py).
+  for primary in AppIcon AppIcon-Nightly AppIcon-Debug AppIcon-RC; do
     dir="$tmp/mac-$primary"; mkdir -p "$dir"
     xcrun actool --compile "$dir" --platform macosx --minimum-deployment-target 14.0 \
       --target-device mac --app-icon "$primary" --alternate-app-icon AppIcon \
       --output-partial-info-plist "$dir.plist" --errors --warnings --notices \
-      --output-format human-readable-text "$icon" "$repo/Assets.xcassets" > "$dir.log" 2>&1 \
+      --output-format human-readable-text "$icon" $(printf "$repo/%s.icon " "${badges[@]}") "$repo/Assets.xcassets" > "$dir.log" 2>&1 \
       || { cat "$dir.log"; fail "actool failed for the Mac app ($primary)"; }
     grep -q "warning:\|error:" "$dir.log" && { cat "$dir.log"; fail "actool warned on the Mac catalog ($primary)"; }
     xcrun assetutil --info "$dir/Assets.car" | python3 -Ic 'import json, sys
-looks = {a.get("Appearance") for a in json.load(sys.stdin)[1:]
-         if a.get("AssetType") == "IconImageStack" and a.get("Name") == "AppIcon"}
-sys.exit(0 if {"NSAppearanceNameAqua", "NSAppearanceNameDarkAqua", "ISAppearanceTintable"} <= looks else 1)' \
-      || fail "the Mac Assets.car ($primary) lacks the layered AppIcon in light, dark and tinted"
+want = {sys.argv[1], "AppIcon"}
+looks = {}
+for a in json.load(sys.stdin)[1:]:
+    if a.get("AssetType") == "IconImageStack":
+        looks.setdefault(a.get("Name"), set()).add(a.get("Appearance"))
+full = {"NSAppearanceNameAqua", "NSAppearanceNameDarkAqua", "ISAppearanceTintable"}
+sys.exit(0 if all(full <= looks.get(n, set()) for n in want) else 1)' "$primary" \
+      || fail "the Mac Assets.car ($primary) lacks a layered $primary or AppIcon in light, dark and tinted"
   done
-  echo "mac: Release and nightly catalogs compile with no warnings, each with the layered AppIcon"
+  echo "mac: Release, nightly, Debug and RC catalogs compile with no warnings, each with its layered icon and AppIcon"
+}
+
+badges=(AppIcon-Nightly AppIcon-Debug AppIcon-RC)
+
+# One badge layer, 1024 x 1024 points on the icon canvas: <flat badged png> <plain flat png> <out png>
+badge_layer() {
+  local badged=$1 plain=$2 out=$3 box bw bh bx by band top rgb ch bc text tw th tx ty
+  # The flat icon's shape, and the band: the rows that differ strongly from the plain icon.
+  box=$(magick "$plain" -alpha extract -threshold 50% -format '%w %h %X %Y' -trim info:)
+  read -r bw bh bx by <<<"$box"
+  band=$(magick "$plain" "$badged" -compose difference -composite -separate -evaluate-sequence max \
+    -threshold 30% -format '%@' info:)
+  top=${band##*+}
+  rgb=$(magick "$badged" -format "%[fx:int(255*p{$((bx + bw / 4)),$((top + 8))}.r)] %[fx:int(255*p{$((bx + bw / 4)),$((top + 8))}.g)] %[fx:int(255*p{$((bx + bw / 4)),$((top + 8))}.b)]" info:)
+  # The text is white over the band: its coverage is the lift of the band's darkest channel.
+  read -r ch bc <<<"$(awk '{m=0; for (i=2;i<=3;i++) if ($i<$(m+1)) m=i-1; print substr("RGB",m+1,1), $(m+1)}' <<<"$rgb")"
+  magick "$badged" -crop "$((bw * 3 / 4))x$((by + bh - top))+$((bx + bw / 8))+$top" +repage \
+    -channel "$ch" -separate +channel -fx "max(0,min(1,(u-$bc/255)/(1-$bc/255)))" \
+    -threshold 0 -format '%@' info: > "$tmp/textbox"
+  text=$(cat "$tmp/textbox"); IFS='x+' read -r tw th tx ty <<<"$text"
+  tx=$((tx + bx + bw / 8)); ty=$((ty + top))
+  magick "$badged" -crop "${tw}x${th}+${tx}+${ty}" +repage -channel "$ch" -separate +channel \
+    -fx "max(0,min(1,(u-$bc/255)/(1-$bc/255)))" "$tmp/text-alpha.png"
+  magick -size "${tw}x${th}" xc:white "$tmp/text-alpha.png" -alpha off -compose CopyOpacity -composite \
+    -filter Lanczos -resize "$(awk -v w="$tw" -v b="$bw" 'BEGIN{printf "%.4f%%", 100*1024/b}')" "$tmp/text.png"
+  local sx sy ny tx2 ty2
+  sx=$(awk -v b="$bw" 'BEGIN{print 1024/b}'); sy=$(awk -v b="$bh" 'BEGIN{print 1024/b}')
+  ny=$(awk -v t="$top" -v y="$by" -v s="$sy" 'BEGIN{printf "%.2f", (t-y)*s}')
+  tx2=$(awk -v t="$tx" -v x="$bx" -v s="$sx" 'BEGIN{printf "%+d", (t-x)*s}')
+  ty2=$(awk -v t="$ty" -v y="$by" -v s="$sy" 'BEGIN{printf "%+d", (t-y)*s}')
+  read -r r g b <<<"$rgb"
+  magick -size 1024x1024 xc:none -fill "rgb($r,$g,$b)" -draw "rectangle 0,$ny 1024,1024" \
+    "$tmp/text.png" -geometry "$tx2$ty2" -compose over -composite -strip "$out"
+}
+
+make_badges() {
+  local name dir
+  for name in "${badges[@]}"; do
+    dir="$repo/$name.icon"; mkdir -p "$dir/Assets"
+    cp "$icon/Assets/chevron.png" "$icon/Assets/glow.png" "$dir/Assets/"
+    badge_layer "$repo/Assets.xcassets/$name.appiconset/512@2x.png" \
+      "$repo/Assets.xcassets/AppIcon.appiconset/512@2x.png" "$dir/Assets/badge.png"
+    python3 -Ic 'import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["groups"].insert(0, {"name": "Badge", "layers": [{"glass": False, "image-name": "badge.png", "name": "badge",
+  "position": {"scale": 1, "translation-in-points": [0, 0]}}], "shadow": {"kind": "none", "opacity": 0.5},
+  "translucency": {"enabled": False, "value": 0.5}})
+json.dump(doc, open(sys.argv[2], "w"), indent=2); open(sys.argv[2], "a").write("\n")' "$icon/icon.json" "$dir/icon.json"
+    echo "badges: wrote $name.icon"
+  done
+}
+
+check_badges() {
+  local name
+  for name in "${badges[@]}"; do
+    cmp -s "$icon/Assets/chevron.png" "$repo/$name.icon/Assets/chevron.png" \
+      && cmp -s "$icon/Assets/glow.png" "$repo/$name.icon/Assets/glow.png" \
+      || fail "$name.icon's chevron or glow differ from AppIcon.icon's: run '$0 badges'"
+  done
+  echo "badges: each badged icon has AppIcon.icon's layers"
 }
 
 render() {  # <rendition> <px> <file>
@@ -110,8 +181,12 @@ case ${1:-} in
     split_layers "$icon/Assets"
     check_layers
     ;;
+  badges)
+    make_badges
+    ;;
   check)
     check_layers
+    check_badges
     flattened "$tmp/flat"
     check_marketing "$tmp/flat/AppStore-1024-light.png"
     echo "marketing: 1024 x 1024, opaque sRGB, no alpha"

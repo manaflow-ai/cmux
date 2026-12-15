@@ -21,13 +21,22 @@ chevron for the web, print or slides is [`design/cmux-icon-chevron.svg`](../../.
 
 ## On the Mac
 
-The Mac app's catalog holds the same `AppIcon.icon`. Release builds use it as the app icon. The
-nightly's app icon is the badged `AppIcon-Nightly`, and `AppIcon` rides along in its `Assets.car` as an
-alternate (`ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`), because cmux NEXT Stable is the
-nightly's build relabeled: `scripts/ci/stable-next-identity.sh` sets `CFBundleIconName` to `AppIcon`,
-so macOS 26 draws the Liquid Glass stack. Before macOS 26 it uses `AppIcon.icns`, made from the flat
-`Assets.xcassets/AppIcon.appiconset`. The badged Debug, Nightly and RC icons are still flat icon sets.
-`export-app-icon.sh check` compiles both Mac catalogs and fails on any actool warning.
+The Mac app compiles four Icon Composer icons (each in the Resources phase of `cmux.xcodeproj`):
+`AppIcon.icon` (Release, and cmux NEXT Stable) and the badged `AppIcon-Nightly.icon`,
+`AppIcon-Debug.icon` (DEV, every tagged dev build) and `AppIcon-RC.icon`. A badged icon is
+`AppIcon.icon`'s layers with one flat layer on top, the band and its white text, rebuilt by
+`export-app-icon.sh badges` from the flat icon set of the same name: the band in its exact colour,
+the text's coverage recovered from the band. The flat icon sets in `Assets.xcassets` stay; macOS
+before 26 and each `.icns` use them.
+
+cmux NEXT Stable is the nightly's build relabeled: `scripts/ci/stable-next-identity.sh` sets
+`CFBundleIconName` to `AppIcon`, so every Mac configuration carries `AppIcon` as an alternate app
+icon (`ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`). Without it macOS 26 drew Stable's flat
+`AppIcon.icns` shrunk in a gray frame.
+
+`export-app-icon.sh check` compiles the Release, nightly, Debug and RC catalogs, requires each
+one's layered icon and `AppIcon` in light, dark and tinted, and fails on any actool warning.
+`tests/test_app_icon_wiring.py` checks the project wiring on Linux.
 
 ## Files
 

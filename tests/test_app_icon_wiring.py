@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ICON = ROOT / "AppIcon.icon"
+BADGED = ("AppIcon-Debug", "AppIcon-Nightly", "AppIcon-RC")
 APPICONSET = ROOT / "Assets.xcassets/AppIcon.appiconset"
 PBXPROJ = ROOT / "cmux.xcodeproj/project.pbxproj"
 ARTWORK = ROOT / "design/cmux-icon-chevron.png"
@@ -50,6 +51,34 @@ class AppIconWiringTests(unittest.TestCase):
         self.assertGreaterEqual(len(with_icon), 2, "expected the app target's Debug and Release settings")
         for body in with_icon:
             self.assertRegex(body, r"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIcon;")
+
+    def test_every_icon_is_compiled_into_the_mac_app(self) -> None:
+        # A .icon only reaches Assets.car from the Resources phase; a group entry alone is not compiled.
+        text = PBXPROJ.read_text()
+        phase = re.search(r"isa = PBXResourcesBuildPhase;.*?files = \((.*?)\);", text, re.S)
+        self.assertIsNotNone(phase)
+        for name in ("AppIcon", *BADGED):
+            ref = re.search(rf"(\w+) /\* {re.escape(name)}\.icon \*/ = {{isa = PBXFileReference; "
+                            rf"lastKnownFileType = wrapper\.icon;", text)
+            self.assertIsNotNone(ref, f"{name}.icon has no wrapper.icon file reference")
+            build = re.search(rf"(\w+) /\* {re.escape(name)}\.icon in Resources \*/ = "
+                              rf"{{isa = PBXBuildFile; fileRef = {ref.group(1)} ", text)
+            self.assertIsNotNone(build, f"{name}.icon has no build file")
+            self.assertIn(build.group(1), phase.group(1), f"{name}.icon is not in the Resources phase")
+
+    def test_badged_icons_are_the_icon_plus_a_flat_badge(self) -> None:
+        base = json.loads((ICON / "icon.json").read_text())
+        for name in BADGED:
+            bundle = ROOT / f"{name}.icon"
+            doc = json.loads((bundle / "icon.json").read_text())
+            self.assertEqual(doc["groups"][0]["name"], "Badge", name)
+            self.assertFalse(doc["groups"][0]["layers"][0]["glass"], name)
+            self.assertEqual(doc["groups"][1:], base["groups"], f"{name}.icon's other groups differ from AppIcon.icon")
+            for layer in ("chevron.png", "glow.png"):
+                self.assertEqual((bundle / "Assets" / layer).read_bytes(), (ICON / "Assets" / layer).read_bytes())
+            self.assertTrue((bundle / "Assets/badge.png").is_file())
+            # The flat icon set of the same name stays: macOS before 26 and the .icns come from it.
+            self.assertTrue((ROOT / f"Assets.xcassets/{name}.appiconset/512@2x.png").is_file())
 
     def test_stable_identity_names_appicon(self) -> None:
         self.assertIn('STABLE_ICON="AppIcon"', STABLE_IDENTITY.read_text())

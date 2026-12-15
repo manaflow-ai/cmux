@@ -6806,6 +6806,18 @@ name = "App:(top level)"
 paths = ["App/*"]
 
 [[unit]]
+name = "AppIcon-Debug.icon"
+paths = ["AppIcon-Debug.icon/**"]
+
+[[unit]]
+name = "AppIcon-Nightly.icon"
+paths = ["AppIcon-Nightly.icon/**"]
+
+[[unit]]
+name = "AppIcon-RC.icon"
+paths = ["AppIcon-RC.icon/**"]
+
+[[unit]]
 name = "AppIcon.icon:Assets"
 paths = ["AppIcon.icon/Assets/**"]
 
