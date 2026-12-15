@@ -101,11 +101,19 @@ nonisolated public struct UpdateInstallPreflight: Sendable {
             return .folderNotWritable(folder.path)
         }
         let needed = max(Self.minimumFreeBytes, (updateBytes ?? 0) * 3)
-        if let values = try? bundle.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-           let free = values.volumeAvailableCapacityForImportantUsage, free < needed {
+        if let free = Self.freeBytes(on: bundle), free < needed {
             return .notEnoughSpace(free: free, needed: needed)
         }
         return nil
+    }
+
+    /// The volume's free bytes, or nil when unknown. Some volumes report 0 for important use (an EC2 Mac
+    /// runner's data volume did, every time), and a 0 from both readings is unknown, not a full disk: only
+    /// positive evidence refuses the install.
+    static func freeBytes(on url: URL) -> Int64? {
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        return [values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity.map(Int64.init)]
+            .lazy.compactMap { $0 }.first { $0 > 0 }
     }
 
     /// Whether the staged-update check could read Sparkle's folders (false:
