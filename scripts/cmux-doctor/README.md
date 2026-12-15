@@ -77,7 +77,7 @@ python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline
 ```
 
 - A new finding of a `block` rule fails; a `warn` rule's prints. The backlog never fails.
-- A fixed finding the baseline still lists fails until `--write-baseline` drops it, so the baseline never grows back.
+- A fixed finding the baseline still lists is reported and never fails (RFD 0023 section 4: mechanical work is a tool's, and another PR's fix would otherwise turn every later run red); `--write-baseline` drops it.
 - An intended hit: `// cmux-doctor-ignore-next-line: RULE` with the reason.
 - A rule moves to `block` only after reading ~20 of its hits and finding few false positives; record the count in
   `ratchet-policy.json`.
