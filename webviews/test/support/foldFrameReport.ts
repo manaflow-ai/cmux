@@ -156,14 +156,19 @@ export async function installFoldProbe(page: Page): Promise<void> {
   await page.addInitScript(defineFoldProbe);
 }
 
-type TraceEvent = {
+export type TraceEvent = {
   name: string;
   ph: string;
   ts: number;
   dur?: number;
   tid: number;
   pid: number;
-  args?: { beginData?: { totalObjects?: number; dirtyObjects?: number }; elementCount?: number };
+  args?: {
+    beginData?: { totalObjects?: number; dirtyObjects?: number };
+    elementCount?: number;
+    /// A TimeStamp event's label (console.timeStamp).
+    data?: { message?: string };
+  };
 };
 
 /// Script tasks a Layout inside of was forced by script, not run by the frame's rendering step.
@@ -172,7 +177,7 @@ const SCRIPT = new Set(["FunctionCall", "EventDispatch", "TimerFire", "RunMicrot
 const TASKS = new Set([...SCRIPT, "FireAnimationFrame", "ResizeObserverCallback", "HitTest"]);
 const PAINT = new Set(["PrePaint", "Paint", "Layerize", "UpdateLayer", "Commit"]);
 
-async function startTrace(cdp: CDPSession): Promise<void> {
+export async function startTrace(cdp: CDPSession): Promise<void> {
   await cdp.send("Tracing.start", {
     traceConfig: {
       recordMode: "recordAsMuchAsPossible",
@@ -182,7 +187,7 @@ async function startTrace(cdp: CDPSession): Promise<void> {
   });
 }
 
-async function stopTrace(cdp: CDPSession): Promise<TraceEvent[]> {
+export async function stopTrace(cdp: CDPSession): Promise<TraceEvent[]> {
   const events: TraceEvent[] = [];
   // The protocol types a trace event's fields loosely; these are the ones read here.
   const onData = (data: { value: object[] }) => events.push(...(data.value as TraceEvent[]));
