@@ -3,13 +3,15 @@ import { expect, test } from "bun:test";
 import {
   installWheelGlide,
   isWheelNotch,
+  resetWheelGlidePreference,
   WHEEL_GLIDE_END_EVENT,
   WHEEL_GLIDE_START_EVENT,
 } from "../src/agent-session/acpmux/wheelGlide";
 import { animateScroll, stopScroll } from "../src/agent-session/acpmux/threadMinimap/scrollMotion";
 import { JUMP_CURVE } from "../src/agent-session/acpmux/threadMinimap/model";
 
-function fixture() {
+function fixture(options: { armed?: boolean; keepPreference?: boolean } = {}) {
+  if (!options.keepPreference) resetWheelGlidePreference();
   const saved = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] as const;
   const pending = new Map<number, FrameRequestCallback>();
   let handle = 0;
@@ -28,8 +30,8 @@ function fixture() {
   const doc = Object.assign(new EventTarget(), { defaultView: page, hidden: false, documentElement: { dataset: {} } });
   let round = Math.round;
   class Scroller extends EventTarget {
-    /// The wheel listeners that may cancel the scroll: WebKit sends each wheel to the page first
-    /// while there is one.
+    /// The wheel listeners that may cancel the scroll: WebKit and Chromium send each wheel to the
+    /// page before scrolling while there is one.
     cancelling = new Set<unknown>();
     override addEventListener(
       type: string,
@@ -70,6 +72,8 @@ function fixture() {
     node.dispatchEvent(event);
     return event.defaultPrevented;
   };
+  // Arm the notched-wheel listener when testing glide physics (fresh panes mount passive-first).
+  if (options.armed !== false && !options.keepPreference) wheel(1);
   return {
     node,
     cancelling: () => box.cancelling.size,
@@ -101,6 +105,7 @@ function fixture() {
       stopScroll(node);
       [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = saved;
       performance.now = savedNow;
+      if (!options.keepPreference) resetWheelGlidePreference();
     },
   };
 }
@@ -290,25 +295,42 @@ test.each(
   }
 });
 
-// A wheel listener that may cancel makes WebKit hold every wheel event for the page before it
-// scrolls, so a trackpad's scroll stopped while the page was busy, as when an older page of history
-// lands (Leo 2026-10-29: "why is it sometimes blocking me from scrolling up further?").
-test("precise input scrolls with no cancelling wheel listener; the next notch arms the glide again", () => {
-  const f = fixture();
+// A wheel listener that may cancel makes WebKit and Chromium hold every wheel event for the page
+// before it scrolls, so a trackpad's scroll stopped while the page was busy, as on initial open or
+// when an older page of history lands (Leo 2026-10-29: "why is it sometimes blocking me from
+// scrolling up further?").
+test("fresh panes mount with no cancelling wheel listener; notches arm the glide and trackpad disarms it", () => {
+  const f = fixture({ armed: false });
   try {
-    // A fresh pane's first notch glides.
-    expect(f.wheel(-5)).toBe(true);
-    f.finish();
-    // A trackpad: no wheel listener may cancel once it is seen, so WebKit scrolls on its own.
+    // Frame 0 on open/restart: zero blocking wheel listeners so trackpad scrolling stays compositor-threaded.
+    expect(f.cancelling()).toBe(0);
     expect(f.wheel(-40, { deltaMode: 0, wheelDeltaY: 120 })).toBe(false);
     expect(f.cancelling()).toBe(0);
     expect(f.wheel(-12, { deltaMode: 0, wheelDeltaY: 36 })).toBe(false);
     expect(f.cancelling()).toBe(0);
-    // A mouse again: its first notch scrolls natively and arms the glide; the next one glides.
+    // First mouse notch scrolls natively and arms the glide; subsequent notches glide.
     expect(f.wheel(-5)).toBe(false);
     expect(f.cancelling()).toBe(1);
     expect(f.wheel(-5)).toBe(true);
     f.finish();
+    // Subsequent pane mount remembers the active mouse wheel so switching sessions stays armed.
+    const nextPane = fixture({ keepPreference: true });
+    try {
+      expect(nextPane.cancelling()).toBe(1);
+      expect(nextPane.wheel(-5)).toBe(true);
+      nextPane.finish();
+      // Switching back to trackpad disarms both this pane and future mounts.
+      expect(nextPane.wheel(-40, { deltaMode: 0, wheelDeltaY: 120 })).toBe(false);
+      expect(nextPane.cancelling()).toBe(0);
+    } finally {
+      nextPane.restore();
+    }
+    const afterTrackpad = fixture({ keepPreference: true });
+    try {
+      expect(afterTrackpad.cancelling()).toBe(0);
+    } finally {
+      afterTrackpad.restore();
+    }
     f.glide.remove();
     expect(f.cancelling()).toBe(0);
   } finally {

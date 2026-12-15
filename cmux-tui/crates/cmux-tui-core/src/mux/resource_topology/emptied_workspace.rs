@@ -9,10 +9,11 @@
 //! `close-tabs`, tab group) and to a process end that detaches the last
 //! view. It never applies to a host loss (invariant 3: nothing detaches),
 //! the store's home workspace (`home_not_closable`; HomeService owns its
-//! content), a provider-managed session (the provider owns workspace
-//! lifecycle, so a tab close never stops or deletes a Cloud VM), or a
-//! workspace that had no tab before the close (an empty workspace made for
-//! the New Tab flow stays).
+//! content), a workspace docked in an open window (`window_records.docks`;
+//! closing its last pane or tab returns it to the empty Dock page), a
+//! provider-managed session (the provider owns workspace lifecycle, so a tab
+//! close never stops or deletes a Cloud VM), or a workspace that had no tab
+//! before the close (an empty workspace made for the New Tab flow stays).
 //!
 //! The explicit `close-workspace` plan uses the same removal
 //! ([`Mux::remove_workspace_for_close`]), so the selection after a cascade
@@ -135,11 +136,21 @@ impl Mux {
         projected: &mut State,
         notifications: Option<&TreeDecorations>,
     ) -> anyhow::Result<Option<EmptiedWorkspaceClose>> {
-        self.close_emptied_workspaces_with_locked(registry, before, projected, notifications, &[])
+        self.close_emptied_workspaces_with_locked(
+            registry,
+            before,
+            projected,
+            notifications,
+            &[],
+            false,
+        )
     }
 
     /// The same, also closing each of `bare`, workspaces that had no tab
     /// before (a deleted space's, SPACE-DELETE-CLOSES-ITS-WORKSPACES).
+    /// `explicit_workspace_close` is true when the caller is closing
+    /// workspaces directly (`room.delete`, `stash.create`, `layout.bulk` at
+    /// workspace level) rather than cascading from a tab/pane/screen close.
     pub(super) fn close_emptied_workspaces_with_locked(
         &self,
         registry: &WorkspaceRegistry,
@@ -147,6 +158,7 @@ impl Mux {
         projected: &mut State,
         notifications: Option<&TreeDecorations>,
         bare: &[WorkspaceId],
+        explicit_workspace_close: bool,
     ) -> anyhow::Result<Option<EmptiedWorkspaceClose>> {
         if self.provider_managed.load(Ordering::Acquire) {
             return Ok(None);
@@ -168,6 +180,14 @@ impl Mux {
                         .is_some_and(|index| projected.workspaces[index].screens.is_empty())
             })
             .collect::<Vec<_>>();
+        let docked_keys = if !explicit_workspace_close
+            && emptied.iter().any(|(_, workspace)| !bare.contains(&workspace.id))
+        {
+            registry
+                .read_state(crate::state::window_record_store::open_window_docked_workspace_keys)?
+        } else {
+            HashSet::new()
+        };
         let mut closed = Vec::new();
         let mut was_active = false;
         for (index, workspace) in emptied {
@@ -177,6 +197,12 @@ impl Mux {
                 })
                 .is_err();
             if home {
+                continue;
+            }
+            if !explicit_workspace_close
+                && !bare.contains(&workspace.id)
+                && docked_keys.contains(&workspace.key)
+            {
                 continue;
             }
             was_active |=

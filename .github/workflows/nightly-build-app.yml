@@ -818,6 +818,8 @@ jobs:
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
+          # Cache transport is optional; the pinned installer and PATH check remain below.
+          CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: "90"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.web-node-pin.outputs.node_version }}" || true
 
       # Why: 2026-12-10-the-webviews-app-s-vp-build-must-run-on-l1935.md
@@ -1066,7 +1068,7 @@ jobs:
       # Why: 2026-12-09-tree-request-fresh-dispatch-token.md
       - name: Mint dispatch token
         id: tree-dispatch-token
-        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT
+        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -1079,6 +1081,7 @@ jobs:
         if: inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT
         env:
           GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_TREE_DISPATCH_TOKEN: ${{ steps.tree-dispatch-token.outputs.token }}
           GH_TOKEN_SPARES: ${{ steps.tree-dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CMUX_TUI_TREE_READ_TOKEN: *tree-read-token
           CMUX_TUI_TREE_READ_SPARES: *tree-read-spares

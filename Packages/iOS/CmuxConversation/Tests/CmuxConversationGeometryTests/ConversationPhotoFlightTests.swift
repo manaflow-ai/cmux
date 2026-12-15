@@ -53,15 +53,23 @@ import Testing
     /// iOS 26 Messages opens a photo full screen on black with its chrome
     /// hidden (a tap shows it on the system background); iOS 27 opens with a
     /// close button and Share only, 16 pt in, 4 pt under the safe area.
+    /// iOS 26's bottom row is Reply and Share, the same size and the same
+    /// distance in from each side, with no Tapback button beside Reply
+    /// (Aziz, 2026-12-14: "the bottom left quoted + button is unnecessary").
     @Test func viewerChromePerOS() {
         #expect(ConversationPhotoViewerLayout.opensWithChromeHidden(.quickLook26))
         #expect(!ConversationPhotoViewerLayout.opensWithChromeHidden(.zoom27))
         #expect(ConversationPhotoViewerLayout.closeFrame(.zoom27, width: 440, safeTop: 62) == CGRect(x: 16, y: 66, width: 44, height: 44))
         #expect(ConversationPhotoViewerLayout.shareFrame(.zoom27, width: 440, safeTop: 62, bottom: 956) == CGRect(x: 380, y: 66, width: 44, height: 44))
         #expect(!ConversationPhotoViewerLayout.showsTitle(.zoom27))
-        #expect(!ConversationPhotoViewerLayout.showsActions(.zoom27))
+        #expect(!ConversationPhotoViewerLayout.showsReply(.zoom27))
         #expect(ConversationPhotoViewerLayout.showsTitle(.quickLook26))
-        #expect(ConversationPhotoViewerLayout.showsActions(.quickLook26))
+        #expect(ConversationPhotoViewerLayout.showsReply(.quickLook26))
+        let reply = ConversationPhotoViewerLayout.replyFrame(bottom: 874)
+        let share = ConversationPhotoViewerLayout.shareFrame(.quickLook26, width: 402, safeTop: 62, bottom: 874)
+        #expect(reply == CGRect(x: 28, y: 798, width: 48, height: 48))
+        #expect(reply.size == share.size && reply.minY == share.minY)
+        #expect(reply.minX == 402 - share.maxX)
         #expect(ConversationPhotoViewerLayout.closeFrame(.quickLook26, width: 402, safeTop: 62) == CGRect(x: 342, y: 62, width: 44, height: 44))
     }
 

@@ -2,7 +2,7 @@ import { memo } from "react";
 import { RenderToolCard } from "../conversation/RenderCard";
 import { type RowProps } from "./rowProps";
 
-/// An ended turn's render call, live (conversation/RenderCard.tsx).
+/// A completed render call, live (conversation/RenderCard.tsx).
 export const RenderRow = memo(
   function RenderRow({ row }: RowProps) {
     const tool = row.items?.[0]?.tool;

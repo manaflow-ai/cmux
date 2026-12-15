@@ -906,6 +906,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         }
         guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
         isOccluded = !visible
+        // Shown again after a hide: the page window may come back without the see-through switch (`SeeThroughReassert`).
+        if visible { reassertSeeThrough(.shown) }
         // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim),
         // and its renderer's garbage is collected once hides and closes stop (CEFPageRendererGC).
         if !visible, CEFPageRendererGC.isCmuxPage(state.url) {

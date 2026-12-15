@@ -32,7 +32,8 @@ except ModuleNotFoundError:  # a fixture tree that copies only tests/ moved noth
     def inline_moved_jobs(text, workflows=None):  # noqa: ARG001
         return text
 STEP_CALL = re.compile(
-    r"^(?P<indent> *)run: (?P<anchor>&[A-Za-z0-9_-]+ )?(?:bash (?:-e )?(?:\.publish-tooling/|\.nightly-signing-control/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
+    # RFD 0217: a step that runs under `bash scripts/create-dmg-kit.sh run` (create-dmg packed on a pool Mac) inlines the same.
+    r"^(?P<indent> *)run: (?P<anchor>&[A-Za-z0-9_-]+ )?(?:bash scripts/create-dmg-kit\.sh run )?(?:bash (?:-e )?(?:\.publish-tooling/|\.nightly-signing-control/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
     # #80506: `s=scripts/nightly/<step>.sh; for r in .nightly-signing-control .publish-tooling; do [ ! -f "$r/$s" ] ||
     # { s=$r/$s; break; }; done; bash -e "$s"` (the signing tree's copy first, then the publish tooling's).
     r'|s=(?P<loop_path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh); '

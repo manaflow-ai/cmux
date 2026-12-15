@@ -45,13 +45,6 @@
   }
  },
  "swift": {
-  "async_closure_default_arg": {
-   "CmuxAuthRuntime": 6,
-   "CmuxNextApp": 2,
-   "CmuxNextBrowserHost": 1,
-   "CmuxNextDaemon": 1,
-   "CmuxNextPalette": 1
-  },
   "dynamic_dispatch": {
    "CmuxNextApp": 1,
    "CmuxNextBrowser": 4,

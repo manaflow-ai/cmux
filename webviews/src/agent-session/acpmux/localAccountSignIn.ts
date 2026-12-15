@@ -150,7 +150,7 @@ const terminalLogins = new Map([
   ["omp", "omp login"],
   ["muse", "muse login"],
   ["muse-code", "muse login"],
-  ["deepseek", "dsh web"],
+  ["deepseek", "dsh web --port 0"],
   ["prime", "prime-agent"],
 ]);
 

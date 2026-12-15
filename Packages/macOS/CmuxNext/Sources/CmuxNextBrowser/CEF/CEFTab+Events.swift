@@ -32,6 +32,7 @@ extension CEFTab {
                 machine.apply(.finished(navigation))
             }
             withdrawsAdoptedAddress(loading: loading, visible: visible)
+            if loading, !chromiumLoading { reassertSeeThrough(.loadStart) } // a new load: maybe a new render process
             (loadingStopped, chromiumLoading) = (!loading, loading)
             if !hasDocument { host.lifecycleTrace.record(id, "cef-loading \(loading)") } // the ready-for-keys signals (lead on STATUS 8457)
             if !loading {
@@ -78,6 +79,7 @@ extension CEFTab {
             // nothing on an ordinary navigation: the memo already matches.
             reapplyColorScheme()
             if PageBackground.isRealPage(URL(string: url)) { reachedFirstRealPage() }
+            reassertSeeThrough(.commit) // a committed document, maybe in a new render process (`SeeThroughReassert`)
         case .loadEnd:
             if PageBackground.isRealPage(committedURL) || blankIsDocument { documentLoaded = true } // its script ran: a focused field and listeners exist
             if !hasDocument { host.lifecycleTrace.record(id, "cef-load-end loaded=\(documentLoaded) painted=\(documentPainted) loading=\(chromiumLoading)") }
@@ -162,6 +164,7 @@ extension CEFTab {
             emit(.takeFocus(forward: forward))
         case .renderTerminated(_, let status, let code, _):
             rendererTerminated(.cef(status: status, code: code))
+            reassertSeeThrough(.rendererGone)
         case .renderUnresponsive: machine.apply(.unresponsiveChanged(true)); hiddenHangChanged()
         case .renderResponsive: machine.apply(.unresponsiveChanged(false)); hiddenHangChanged()
         case .permissionPrompt, .permissionDismissed, .passwordPrompt: CEFPermissionPrompts(tab: self).handle(event)
