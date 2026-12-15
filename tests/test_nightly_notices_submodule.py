@@ -36,8 +36,20 @@ for name, body in blocks.items():
         continue
     checked.append(name)
     inits = [i for i, line in enumerate(lines) if INIT in line]
+    # A signer with no checkout downloads the signer kit instead: its pool job ran
+    # the init and packed the source facts (docs/ci/nightly-workflow-notes/2026-12-14-signer-license-facts.md).
+    for i, line in enumerate(lines):
+        kit = re.search(r"name: Download the signer's scripts \(([A-Za-z0-9_-]+) packed them\)", line)
+        if not kit:
+            continue
+        producer = blocks.get(kit.group(1), "")
+        if INIT in producer and "verify-app-bundle-licenses.sh --source-facts" in producer:
+            inits.append(i)
+        else:
+            failures.append(f"{name} downloads the signer kit from {kit.group(1)}, which does not run `{INIT}` and pack the license source facts")
+    inits.sort()
     if not inits or inits[0] > uses[0]:
-        failures.append(f"{name} runs the license check without first running `{INIT}`")
+        failures.append(f"{name} runs the license check without first running `{INIT}` or downloading the signer kit")
 
 for name in ("build-sign-notarize-nightly", "recover-nightly-next-notarization"):
     if name not in checked:

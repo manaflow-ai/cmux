@@ -1582,7 +1582,7 @@ legacy_feed "$legacy_dir/next.xml" 3851000000001 3850073942601
 notary_guard="$(awk '
   /^  [a-z0-9-]+:$/ { job=$1; seen_init=0; next }
   /init-submodule\.sh ghostty-next/ && !/^ *#/ { seen_init=1 }
-  /name: Download the signer.s scripts/ { seen_init=1 }
+  index($0, "name: Download the signer\047s scripts") { seen_init=1 }
   /scripts\/ci\/notarize-nightly-dmg\.sh/ && !/^ *#/ { if (!seen_init) print job }
 ' "$WORKFLOW_FILE" | sort -u)"
 if [ -n "$notary_guard" ]; then
@@ -1590,11 +1590,11 @@ if [ -n "$notary_guard" ]; then
   exit 1
 fi
 if ! awk '
-  /- &signer-scripts-pack$/ { in_pack=1; next }
-  in_pack && /^      - / { in_pack=0 }
-  in_pack && /init-submodule\.sh ghostty-next/ && !/^ *#/ { saw_init=1 }
-  in_pack && /verify-app-bundle-licenses\.sh --source-facts .*\.signer\/license-source-facts\.env/ { saw_facts=1 }
-  in_pack && /tar -rf .*\.signer\/license-source-facts\.env/ { saw_packed=1 }
+  $0 == "      - &signer-scripts-pack" { in_pack=1; next }
+  in_pack && substr($0, 1, 8) == "      - " { in_pack=0 }
+  in_pack && index($0, "init-submodule.sh ghostty-next") && !/^ *#/ { saw_init=1 }
+  in_pack && index($0, "verify-app-bundle-licenses.sh --source-facts") && index($0, ".signer/license-source-facts.env") { saw_facts=1 }
+  in_pack && index($0, "tar -rf ") && index($0, ".signer/license-source-facts.env") { saw_packed=1 }
   END { exit !(saw_init && saw_facts && saw_packed) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the signer kit pack must initialize ghostty-next and pack its license source facts"
