@@ -260,7 +260,11 @@ UTC = dt.timezone.utc
 # moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
 # blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
 NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
-EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+# Namespace's macOS labels (nscloud-macos-<release>-arm64-<vCPU>x<GB>): a fresh VM per job, so ephemeral too; the
+# probe asks for each one a pool names (cloud_overflow_switch.HEALTH_LABELS).
+NAMESPACE_MACOS = re.compile(r"^nscloud-macos-[a-z0-9]+-arm64-\d+x\d+$")
+EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+"
+                       r"|nscloud-macos-[a-z0-9]+-arm64-\d+x\d+)$")
 
 
 def namespace(label: object) -> bool:
