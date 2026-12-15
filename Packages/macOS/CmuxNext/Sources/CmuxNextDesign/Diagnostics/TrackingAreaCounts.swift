@@ -4,8 +4,7 @@ import ObjectiveC
 /// `debug.layout_counters` / `perf.layout_counters` `tracking_areas` (``TrackingAreaCounts``): "start" counts from zero,
 /// "stop" ends counting, `reset` clears after the read. Answers the counts as Foundation values; nil in a build
 /// without the counters (Release), which installs nothing.
-public struct TrackingAreaProbe {
-    public init() {}
+public enum TrackingAreaProbe {
     @MainActor public static func control(_ action: String?, reset: Bool) -> [String: Any]? {
         #if DEBUG || CMUX_BENCH_HOOKS
         let counts = LayoutPassGuard.shared.trackingAreas
@@ -157,26 +156,33 @@ public final class TrackingAreaCounts {
     }
 
     /// Every `NSView` subclass with its own `updateTrackingAreas`, `NSView` included, gets a counting wrapper: a
-    /// subclass that never calls `super` is counted too. Walks superclass pointers only (no message to any class).
+    /// subclass that never calls `super` is counted too. The class list is walked as raw pointers: turning a class
+    /// into a Swift `AnyClass` initializes it with a message, and a root class such as `__NSGenericDeallocHandler`
+    /// answers none (the app aborts). Only a class known to be a view becomes an `AnyClass`.
     private static func wrapUpdateOverrides() -> Set<ObjectIdentifier> {
         let selector = #selector(NSView.updateTrackingAreas)
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "class_getSuperclass") else { return [] }
+        let superclass = unsafeBitCast(symbol, to: (@convention(c) (UnsafeRawPointer) -> UnsafeRawPointer?).self)
         var classCount: UInt32 = 0
         guard let classes = objc_copyClassList(&classCount) else { return [] }
-        defer { free(UnsafeMutableRawPointer(classes)) }
-        let root: AnyClass = NSView.self
+        let list = UnsafeRawPointer(classes)
+        defer { free(UnsafeMutableRawPointer(mutating: list)) }
+        let root = unsafeBitCast(NSView.self as AnyClass, to: UnsafeRawPointer.self)
         var wrapped: Set<ObjectIdentifier> = []
         for index in 0..<Int(classCount) {
-            let cls: AnyClass = classes[index]
-            var ancestor: AnyClass? = cls
+            let raw = list.load(fromByteOffset: index * MemoryLayout<UnsafeRawPointer>.stride, as: UnsafeRawPointer.self)
+            var ancestor: UnsafeRawPointer? = raw
             var isView = false
             while let next = ancestor {
                 if next == root { isView = true; break }
-                ancestor = class_getSuperclass(next)
+                ancestor = superclass(next)
             }
-            guard isView, let method = ownMethod(cls, selector) else { continue }
+            guard isView else { continue }
+            let cls = unsafeBitCast(raw, to: AnyClass.self)
+            guard let method = ownMethod(cls, selector) else { continue }
             let original = unsafeBitCast(method_getImplementation(method), to: VoidIMP.self)
             method_setImplementation(method, imp_implementationWithBlock(updateBlock(original, selector)))
-            if cls != root { wrapped.insert(ObjectIdentifier(cls)) }
+            if raw != root { wrapped.insert(ObjectIdentifier(cls)) }
         }
         return wrapped
     }
