@@ -32,6 +32,10 @@ final class ChiefPanesUITests: XCTestCase {
         let tab = app.buttons["cargo test -p acpmux, tab"]
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "a tab Chief opened on the Mac\n\(app.debugDescription)")
         XCTAssertTrue(app.buttons["PR #8213 · Chief panes on iPhone, tab"].exists, "Chief's browser tab")
+        // The header counts Chief's card as the grid's "7 Tabs" button does.
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label ENDSWITH '· 7 tabs'")).firstMatch.exists
+                      || app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '· 7 tabs'")).firstMatch.exists,
+                      "the header counts 7 tabs\n\(app.debugDescription)")
         shot(app, "grid-6")
         tab.tap()
         // The terminal's page is up (its key row and composer), the same page a workspace opens.

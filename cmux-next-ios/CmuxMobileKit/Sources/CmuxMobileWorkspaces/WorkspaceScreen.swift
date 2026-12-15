@@ -636,7 +636,8 @@ struct WorkspaceGridHeader: View {
     static func macLine(_ source: WorkspaceTabsSource) -> String {
         guard let workspace = source.workspace else { return "" }
         let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
-        let count = workspace.tabs.count
+        // Chief's own card counts, as the grid's "N Tabs" button counts it.
+        let count = workspace.tabs.count + (source.isChiefTabListed ? 1 : 0)
         return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
