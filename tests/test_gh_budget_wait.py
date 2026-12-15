@@ -633,7 +633,7 @@ class WrapperTests(unittest.TestCase):
 PUBLISH_PATH = (
     "resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
     "find-nightly-next-recovery", "recover-nightly-next-notarization", "publish-nightly", "publish-nightly-next-github", "keep-published-dsyms",
-    "generate-nightly-deltas", "republish-nightly-deltas", "published-in", "sign-release-notes",
+    "republish-nightly-deltas", "published-in", "sign-release-notes",
     "publish-release-notes", "publish-nightly-reel", "build-nightly-app",
     # The dispatches: run 42726398544's dispatch failed on "HTTP 403: API rate limit exceeded for
     # installation" and nothing published for two hours (2026-11-10). A refused dispatch did nothing on
@@ -643,6 +643,8 @@ PUBLISH_PATH = (
     # installation" in tail run 45925996466, and build 4592220755201 got no release notes (2026-11-27).
     "published-build",
 )
+# generate-nightly-deltas is off the publish path: it makes no GitHub call. build-nightly-deltas hands
+# it the base DMGs it fetched (RFD 0217, docs/ci/nightly-workflow-notes/2026-12-15-signer-deltas-no-github-calls.md).
 # A dispatch that must never wait through a rate limit, so its job is not on the publish path: nightly-next-one's
 # tick ask right before notarization (docs/ci/nightly-workflow-notes.md#note-26). Waiting would hold the build; a
 # missed ask costs at most the tick's 5-minute cron, and wake-nightly-next-tick asks again at the job's end.
