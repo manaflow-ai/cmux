@@ -51,6 +51,7 @@ mod live;
 mod mac_screen_replay;
 mod machine_ports;
 mod move_wait;
+mod navigate_load;
 mod nightly;
 mod open;
 mod open_link;
@@ -1309,6 +1310,11 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 super::mac_screen_view::with_opened(&mut value, row);
             }
             warn_unstable_handles(method, &value, global.output);
+            if navigate_load::navigates(method) {
+                let tab = params.get("tab").or_else(|| value.get("tab")).and_then(Value::as_str);
+                let tab = tab.map(str::to_owned);
+                navigate_load::settle(global, stream, tab.as_deref(), &mut value);
+            }
             open_created(global, stream, &params, &value);
             if global.output == OutputMode::Human
                 && let Some(line) = super::share_cli::human_line(&params, &value)
