@@ -853,11 +853,9 @@ public final class TerminalModel {
         composerText = text
     }
 
-    /// The composer's text taken at the Send tap, while its attachments upload: still the draft
-    /// until it went (``draftToKeep``), and the person's again if the upload fails.
-    @ObservationIgnored var textGoingWithUpload: String? {
-        didSet { if oldValue != textGoingWithUpload { onDraftChange?() } }
-    }
+    /// A send with attachments is in flight: the composer keeps its text and attachments as they
+    /// were at the tap, and the field takes no edits until it went (or failed).
+    public var composerLocked: Bool { isUploading }
 
     private func sendAttachments(pressReturn: Bool) {
         guard !isUploading else { return }
@@ -866,12 +864,12 @@ public final class TerminalModel {
             return
         }
         let pending = attachments
-        // The text that goes is the text at the tap, as in a send without attachments: a key
-        // that reaches the composer while the files upload is neither sent with them nor
-        // cleared after them (pair run V9: 79 of 80 keys beside an upload).
+        // The text that goes is the text at the tap. It stays in the composer beside its
+        // attachments while they upload (Aziz, 2026-12-15: "it should keep the text as well while
+        // it's being sent"), and the field is locked meanwhile (`composerLocked`), so no key joins
+        // the paste or is cleared with it (pair run V9). Sent, text and attachments go together;
+        // failed, both stay for a retry.
         let text = composerText
-        textGoingWithUpload = text
-        composerText = ""
         isUploading = true
         attachmentError = nil
         uploadTask = Task { [weak self] in
@@ -883,9 +881,6 @@ public final class TerminalModel {
                     guard let self else { return }
                     self.isUploading = false
                     self.attachmentError = "Couldn't send \(attachment.name): \(Self.message(error))"
-                    // Nothing went: the text is the person's again, ahead of what they typed since.
-                    self.textGoingWithUpload = nil
-                    if !text.isEmpty { self.putBackComposerText(text + self.composerText) }
                     return
                 }
             }
@@ -893,7 +888,9 @@ public final class TerminalModel {
             self.isUploading = false
             let submit = ComposerSubmit(attachmentPaths: paths, text: text, pressReturn: pressReturn)
             self.controller?.surface.perform(submit)
-            self.textGoingWithUpload = nil
+            // The text that went leaves the composer. A key that reached the field before its lock
+            // did (the tap's own frame) stays, rather than going again with the next Send.
+            if self.composerText.hasPrefix(text) { self.composerText.removeFirst(text.count) }
             self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
         }
     }

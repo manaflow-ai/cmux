@@ -5,11 +5,10 @@ import Foundation
 import Testing
 @testable import CmuxMobileTerminal
 
-/// Pair run V9 (2026-12-14, #82030): 80 keys typed beside an upload from the terminal composer
-/// arrived 79 of 80 in 2 of 5 runs, the missing one being the key typed while Send was tapped.
-/// A send with attachments read the composer's text only after the upload ended, then cleared
-/// it: a key that reached the composer meanwhile went out inside the paste, or was cleared with
-/// it. The text that goes is the text at the tap; what is typed after it stays in the composer.
+/// A send with attachments: the text at the tap goes with them. While they upload, the text stays
+/// in the composer beside them (Aziz, 2026-12-15) and the field takes no edits, so nothing typed
+/// meanwhile goes out inside the paste or is cleared with it (pair run V9, #82030: a key typed
+/// beside an upload was lost). Sent, both clear together; failed, both stay for a retry.
 @MainActor @Suite struct ComposerTextAtTheTapTests {
     final class StubSession: TerminalSession {
         let programName = "zsh"
@@ -51,23 +50,41 @@ import Testing
         for _ in 0..<10_000 where !gate.started { await Task.yield() }
     }
 
-    @Test func theTextThatGoesIsTheTextAtTheTap() async {
+    /// Aziz, 2026-12-15: "tapping send loads the spinner and clears the text content while it
+    /// sends but keeps the attachments shown. it should keep the text as well while it's being sent".
+    @Test func theTextStaysInTheComposerWhileItSends() async {
         let gate = Gate()
         let model = model(gate)
         model.composerText = "look at this"
         model.send()
-        #expect(model.composerText.isEmpty, "the draft is taken at the tap, like a send without attachments")
         await started(gate)
-        // A key lands in the composer while the file is on its way.
-        model.composerText = "x"
+        #expect(model.isUploading)
+        #expect(model.composerLocked, "the field takes no edits while the text is on its way")
+        #expect(model.composerText == "look at this", "the text stays with its attachments while they send")
+        #expect(model.attachments.count == 1)
         gate.open()
         await settle(model)
         #expect(!model.isUploading)
-        #expect(model.composerText == "x", "what was typed after the tap is neither sent nor cleared")
+        #expect(model.composerText.isEmpty, "sent: the text and the attachments go together")
         #expect(model.attachments.isEmpty)
     }
 
-    @Test func aFailedUploadGivesTheTextBack() async {
+    /// A key that reached the field before its lock did (the Send tap's own frame) is not part of
+    /// the send: it stays, and the text that went does not go again with the next Send.
+    @Test func aKeyThatBeatTheLockStaysAndTheSentTextGoes() async {
+        let gate = Gate()
+        let model = model(gate)
+        model.composerText = "look at this"
+        model.send()
+        await started(gate)
+        model.composerText += "x"
+        gate.open()
+        await settle(model)
+        #expect(model.composerText == "x")
+        #expect(!model.composerLocked)
+    }
+
+    @Test func aFailedUploadKeepsTheTextAndTheAttachments() async {
         let gate = Gate()
         let model = model(gate)
         model.composerText = "look at this"
@@ -76,20 +93,9 @@ import Testing
         gate.fail()
         await settle(model)
         #expect(model.attachmentError != nil)
-        #expect(model.composerText == "look at this", "nothing was sent: the draft is the person's again")
+        #expect(model.composerText == "look at this", "nothing was sent: the draft is still there to retry")
         #expect(model.attachments.count == 1)
-    }
-
-    @Test func aFailedUploadPutsTheTextBackAheadOfWhatWasTypedSince() async {
-        let gate = Gate()
-        let model = model(gate)
-        model.composerText = "look at this"
-        model.send()
-        await started(gate)
-        model.composerText = "x"
-        gate.fail()
-        await settle(model)
-        #expect(model.composerText == "look at thisx", "neither the draft nor the key typed since is lost")
+        #expect(!model.composerLocked, "failed: the field is the person's again")
     }
 
     @Test func theTextOnItsWayIsStillTheDraftOnDisk() async {
@@ -99,11 +105,17 @@ import Testing
         model.send()
         await started(gate)
         #expect(model.draftToKeep == "look at this", "an app closed under the upload keeps the text")
-        model.composerText = "x"
-        #expect(model.draftToKeep == "look at thisx")
         gate.open()
         await settle(model)
-        #expect(model.draftToKeep == "x")
+        #expect(model.draftToKeep.isEmpty)
+    }
+
+    @Test func aSendWithoutAttachmentsStillEmptiesTheComposerAtOnce() {
+        let model = TerminalModel(session: StubSession(), artifactSource: MockArtifactSource(), title: "tap")
+        model.ingest(.connection(.attached))
+        model.composerText = "ls"
+        model.send()
+        #expect(model.composerText.isEmpty, "a text-only send has no spinner: it goes at the tap")
     }
 }
 #endif
