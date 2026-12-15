@@ -1,6 +1,5 @@
 import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
-import { Link } from "@/i18n/navigation";
 import { RevealImage } from "@/app/[locale]/components/reveal-image";
 import { buildAlternates, openGraphDefaults, seoDescription, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
@@ -94,9 +93,6 @@ export default function IosLanding() {
     { src: "browser", name: t("browserLabel") },
     { src: `${language}/tabs`, name: t("tabsLabel"), themed: true },
   ];
-
-  const linkClass =
-    "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
 
   const features = [
     ["realtimeSync", "realtimeSyncDesc"],
@@ -205,16 +201,6 @@ export default function IosLanding() {
           </ul>
         </section>
 
-        {/* How it works */}
-        <section data-dev="ios-how" className="mt-8">
-          <h2 className="text-xs font-medium text-muted tracking-tight mb-3">
-            {t("howTitle")}
-          </h2>
-          <p className="text-[15px] text-muted" style={{ lineHeight: 1.5 }}>
-            {t("howBody")}
-          </p>
-        </section>
-
         {/* Bottom CTA */}
         <div
           className="flex flex-wrap items-center justify-center gap-3 mt-12"
@@ -229,16 +215,6 @@ export default function IosLanding() {
             {t("ctaAppStore")}
           </a>
           <GitHubButton location="ios-bottom" />
-        </div>
-
-        {/* Bottom links */}
-        <div className="flex justify-center gap-4 mt-6">
-          <Link href="/docs/ios" className={`text-sm text-muted hover:text-foreground transition-colors ${linkClass}`}>
-            {t("ctaDocs")}
-          </Link>
-          <Link href="/" className={`text-sm text-muted hover:text-foreground transition-colors ${linkClass}`}>
-            {t("backToMac")}
-          </Link>
         </div>
       </main>
     </div>
