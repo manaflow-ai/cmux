@@ -39,7 +39,7 @@ fn path_bytes() -> impl Strategy<Value = Vec<u8>> {
 fn git_quote(prefix: &[u8], path: &[u8]) -> Vec<u8> {
     let mut name = prefix.to_vec();
     name.extend_from_slice(path);
-    let needs = name.iter().any(|&b| b < 0x20 || b == b'"' || b == b'\\' || b >= 0x7f);
+    let needs = name.iter().any(|&b| !(0x20..0x7f).contains(&b) || b == b'"' || b == b'\\');
     if !needs {
         return name;
     }
@@ -55,7 +55,9 @@ fn git_quote(prefix: &[u8], path: &[u8]) -> Vec<u8> {
             0x0b => out.extend_from_slice(b"\\v"),
             b'"' => out.extend_from_slice(b"\\\""),
             b'\\' => out.extend_from_slice(b"\\\\"),
-            b if b < 0x20 || b >= 0x7f => out.extend_from_slice(format!("\\{b:03o}").as_bytes()),
+            b if !(0x20..0x7f).contains(&b) => {
+                out.extend_from_slice(format!("\\{b:03o}").as_bytes())
+            }
             b => out.push(b),
         }
     }
@@ -452,7 +454,8 @@ fn swar_lengths_exhaustive() {
 #[test]
 fn fuzz_regressions_replay() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz_regressions");
-    let targets: [(&str, fn(&[u8])); 2] =
+    type Property = fn(&[u8]);
+    let targets: [(&str, Property); 2] =
         [("nul_records", assert_nul_records_same), ("diff_sections", assert_diff_sections_same)];
     for (target, property) in targets {
         let Ok(entries) = std::fs::read_dir(root.join(target)) else { continue };
