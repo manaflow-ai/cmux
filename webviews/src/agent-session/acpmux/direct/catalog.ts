@@ -154,6 +154,11 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     ...(!harness.unavailable && harnessRefusal(harness) ? { probeFailed: true } : {}),
     ...(harness.probeChecking === true && !harnessRefusal(harness) ? { checking: true as const } : {}),
     ...(harness.probeErrorConfirmed === true && harnessRefusal(harness) ? { refusalConfirmed: true as const } : {}),
+    // acpmux read its probe's refusal as the agent's own sign-in (`probeSignIn`); a launcher's
+    // refusal (`unavailable`) is never one.
+    ...(!harness.unavailable && harness.probeSignIn === true && harnessRefusal(harness)
+      ? { signInRefusal: true as const }
+      : {}),
   };
 }
 
