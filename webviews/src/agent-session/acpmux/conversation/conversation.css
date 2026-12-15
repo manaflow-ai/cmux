@@ -4548,9 +4548,9 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   justify-content: flex-end;
   margin-inline-start: calc(var(--cv-disclosure-gap) - var(--cv-tool-gap));
 }
-/* Foreground calls have no metadata until their elapsed time appears. */
-.acpmux-row > .cv-tools > .cv-tool[data-tool-id] > .cv-tool__text,
-.acpmux-row > .cv-tools > .cv-tool-with-visual > .cv-tool[data-tool-id] > .cv-tool__text {
+/* Until a foreground call has elapsed time, the label takes the space the metadata would take. */
+.acpmux-row > .cv-tools > .cv-tool[data-tool-id] > .cv-tool__text:has(+ .cv-tool__chevron),
+.acpmux-row > .cv-tools > .cv-tool-with-visual > .cv-tool[data-tool-id] > .cv-tool__text:has(+ .cv-tool__chevron) {
   margin-inline-end: auto;
 }
 /* A message line (SentMessageLine.tsx, AgentMessageRow.tsx; the whole line still toggles): the

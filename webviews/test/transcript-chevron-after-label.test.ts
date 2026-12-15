@@ -113,7 +113,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
     edge: number;
     open: boolean;
   };
-  /** A row's trailing status or duration column, which goes after the chevron. */
+  /** Status and duration precede a top-level tool chevron and follow an inline chevron. */
   const TRAIL = ".cv-tool__trail, .cv-command__meta, .cv-agent-activity__trail, .cv-subagent-done__trail";
 
   const measure = (page: Page): Promise<Chevron[]> =>

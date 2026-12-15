@@ -124,9 +124,16 @@ await requireBrowserLane("agent-pane-transcript-chevron-column.test.ts", async (
         const thumbnail = preview.locator(".cv-tool-visual");
         const disclosure = preview.locator("button.cv-tool");
         const edge = () =>
-          preview.evaluate((row) => {
-            const caret = row.querySelector(".cv-tool__chevron")!.getBoundingClientRect();
-            return Math.abs(row.getBoundingClientRect().right - caret.right);
+          preview.evaluate(async (row) => {
+            const caret = row.querySelector(".cv-tool__chevron")!;
+            // A square SVG has a wider bounding box partway through its quarter turn.
+            const turns = caret
+              .getAnimations()
+              .filter(
+                (animation) => animation instanceof CSSTransition && animation.transitionProperty === "transform",
+              );
+            await Promise.allSettled(turns.map((animation) => animation.finished));
+            return Math.abs(row.getBoundingClientRect().right - caret.getBoundingClientRect().right);
           });
         await thumbnail.hover();
         const gap = await preview.evaluate((row) => {
