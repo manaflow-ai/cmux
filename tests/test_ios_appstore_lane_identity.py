@@ -1544,6 +1544,10 @@ def test_production_workflow_refuses_the_classic_app() -> None:
     for job, var in [(archive, "INPUT_REF"), (signer, "SHA")]:
         guard = f'git merge-base --is-ancestor "${var}" origin/feat-cmux-next'
         checkout = f'git checkout --detach "${var}"'
+        app_checkout = job.split("      - name: Checkout the app source", 1)[1].split("      - name:", 1)[0]
+        _check("fetch-depth: 1024" in app_checkout and "filter: blob:none" in app_checkout
+               and "git fetch --no-tags --depth=1 --filter=blob:none origin feat-cmux-next-tabs-kit:" in job,
+               "both jobs limit app history and fetch only the shared-package tips")
         _check(guard in job and checkout in job and job.index(guard) < job.index(checkout)
                and "ref: refs/heads/feat-cmux-next" in job,
                "the exact app commit must be merged into NEXT before checkout")

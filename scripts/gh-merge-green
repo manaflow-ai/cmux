@@ -1078,10 +1078,16 @@ if [ "$base" = feat-cmux-next ]; then
   # Routing skips happen inside a run that concludes success, so the newest run
   # per event must succeed. A failed run is a red lane --override may waive;
   # one cancelled, skipped or timed out has no verdict to waive.
+  # A run skipped as a whole ran no job: a label or edit event on the same
+  # head (cmux-bot labelling #83927 made skipped run 49449336597 after success
+  # 49435894127). It judges no code, so it never hides a run that did run on
+  # this head; with only skipped runs, the newest skipped one still refuses.
   if ! next_verdicts=$(jq -r '
       (if type == "object" then (.workflow_runs // []) else [] end)
       | map(select(.head_sha == null or .head_sha == $sha))
       | group_by(.event // "")[]
+      | map(select(.conclusion != "skipped")) as $ran
+      | (if ($ran | length) > 0 then $ran else . end)
       | max_by(.id)
       | "\(.id) attempt \(.run_attempt // 1) (\(.event // "unknown")) is \(.conclusion // "unknown")"
       ' --arg sha "$sha" <<<"$next_runs_json" 2>/dev/null); then
