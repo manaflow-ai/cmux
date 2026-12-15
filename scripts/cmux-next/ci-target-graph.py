@@ -120,17 +120,35 @@ def dump_package(dump: Path | None) -> dict:
     return json.loads(output)
 
 
+def dumped_elsewhere(path: Path) -> str | None:
+    """The repository directory of a local package a dump made in another checkout names, or None.
+
+    dump-package prints each local package's absolute path. The base autofix dumps in one job
+    (/home/runner/_work/cmux/cmux) and writes the graph in another (/home/runner/work/cmux/cmux), so the path is
+    under neither this checkout nor any other it can read: the longest tail of it that is a package directory here
+    is the one the dump read (Packages/Shared/CmuxTheme, never Shared/CmuxTheme)."""
+    parts = Path(os.path.normpath(path)).parts[1:]
+    for start in range(len(parts)):
+        candidate = ROOT.joinpath(*parts[start:])
+        if (candidate / "Package.swift").is_file() and in_disk_case(candidate):
+            return Path(*parts[start:]).as_posix()
+    return None
+
+
 def local_packages(manifest: dict) -> dict[str, str]:
-    """Local package name and identity (lowercased) -> repository directory."""
+    """Local package name and identity (lowercased) -> repository directory. A local package this checkout does not
+    hold refuses the dump: dropping it, as before 2026-12-15, wrote `"packages": {}` (3bb7b9f28d2) and a
+    Packages/Shared change routed no Mac tier."""
     found: dict[str, str] = {}
     for dependency in manifest.get("dependencies", []):
         for spec in dependency.get("fileSystem", []):
             path = Path(spec["path"])
             if not path.is_absolute():
                 path = PACKAGE / path
-            relative = repo_relative(path)
+            relative = repo_relative(path) or dumped_elsewhere(path)
             if relative is None:
-                continue
+                raise SystemExit(f"refused: local package {spec['path']} is no package directory of this checkout: "
+                                 "the dump read another tree. Nothing written; dump this checkout's own Package.swift.")
             found[path.name] = relative
     return found
 
