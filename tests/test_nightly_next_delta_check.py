@@ -21,6 +21,8 @@ SCRIPT = ROOT / "scripts/ci/nightly_next_delta_check.py"
 UPLOAD = ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 sys.path.insert(0, str(SCRIPT.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nightly_workflow_text  # noqa: E402
 import nightly_next_delta_check as mod  # noqa: E402
 
 R2 = "https://files-next.cmux.com/nightly-next/"
@@ -125,7 +127,8 @@ expect(previous.earlier_builds(feed(TWO).encode(), 300) == [200, 100], "only bui
 nearest = (ROOT / "scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh").read_text(encoding="utf-8")
 expect("keep-item" in nearest and "full_only" in nearest and 'NIGHTLY_NEXT_NEAREST_DELTA_BASES:-3' in nearest,
        "the publication builds deltas from the 3 nearest builds, keeps its own item, falls back to full-only")
-workflow = WORKFLOW.read_text(encoding="utf-8")
+# The workflow with its moved step scripts inline (#81951 moved the deltas steps into scripts/ci/nightly-steps/).
+workflow = nightly_workflow_text.nightly_text()
 expect("appcast-with-nearest-deltas.sh" in workflow and "Check the published feed offers deltas" in workflow,
        "nightly-next-one builds the nearest deltas and the detector runs after the feed write")
 download = (ROOT / "scripts/ci/nightly-steps/publish-next-download.sh").read_text(encoding="utf-8")
