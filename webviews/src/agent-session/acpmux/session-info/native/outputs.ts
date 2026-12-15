@@ -4,6 +4,7 @@
 import type { Translate } from "../../i18n";
 import type { Artifact } from "../../conversation/artifactPreview";
 import type { TurnFile } from "../../diff";
+import type { OutputFile } from "../chatOutputs";
 import { filesWithoutPreview, OUTPUTS_SHOWN, type OutputArtifact, type OutputLink } from "../outputsSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 import { nativeExternalUrl, safeExternalUrl } from "./links";
@@ -12,6 +13,8 @@ import { openOnGitHub } from "../pullRequestDiff";
 
 export type OutputsInput = {
   files: readonly TurnFile[];
+  linkedFiles?: readonly OutputFile[];
+  onOpenPath?: (path: string) => void;
   links: readonly OutputLink[];
   /// The pull requests, issues and commits the chat produced (producedLinks.ts).
   produced?: readonly ProducedLink[];
@@ -39,6 +42,7 @@ export function outputsSection(
 ): NativeInfoSection | undefined {
   const {
     files: listedFiles,
+    linkedFiles = [],
     links,
     produced = [],
     artifacts,
@@ -51,7 +55,15 @@ export function outputsSection(
   const files = onOpenDocument ? filesWithoutPreview(listedFiles, documents) : listedFiles;
   const openUrl = nativeExternalUrl(onOpenUrl);
   // As SessionInfo shows it: any file, link, gallery item, or document it can open.
-  if (produced.length + files.length + links.length + artifacts + (onOpenDocument ? documents.length : 0) === 0)
+  if (
+    produced.length +
+      files.length +
+      linkedFiles.length +
+      links.length +
+      artifacts +
+      (onOpenDocument ? documents.length : 0) ===
+    0
+  )
     return undefined;
   const rows: NativeInfoRow[] = [];
   for (const link of produced) {
@@ -82,19 +94,21 @@ export function outputsSection(
       trailing: String(artifacts),
       action: actions.add("outputs.openGallery", onOpenArtifacts),
     });
-  for (const file of files) {
+  for (const file of [...files, ...linkedFiles]) {
+    const diff = "edits" in file ? file : undefined;
+    const open = diff ? onOpenFile : input.onOpenPath;
     const cut = file.displayPath.lastIndexOf("/");
     const folder = cut > 0 ? file.displayPath.slice(0, cut) : undefined;
     rows.push({
       id: `file:${file.path}`,
-      symbol: file.created ? "doc.badge.plus" : "doc.text",
+      symbol: diff?.created ? "doc.badge.plus" : "doc.text",
       title: cut >= 0 ? file.displayPath.slice(cut + 1) : file.displayPath,
       ...(folder ? { detail: folder } : {}),
-      ...(file.binary ? {} : { trailing: `+${file.additions} -${file.deletions}` }),
+      ...(diff && !diff.binary ? { trailing: `+${diff.additions} -${diff.deletions}` } : {}),
       help: file.path,
-      ...(onOpenFile
+      ...(open
         ? {
-            action: actions.add(`outputs.openFile:${file.path}`, () => onOpenFile(file.path)),
+            action: actions.add(`outputs.openFile:${file.path}`, () => open(file.path)),
           }
         : {}),
     });

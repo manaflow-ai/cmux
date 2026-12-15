@@ -260,6 +260,36 @@ test("Context keeps measured colored segments, expandable lists and Compact", as
   expect(withoutCompact.rows.find((row) => row.title === "Free")?.subtitle).toBeUndefined();
 });
 
+test("Outputs opens recorded documents instead of duplicate diffs and linked files by path", async () => {
+  const actions = new NativeInfoActions();
+  const opened: string[] = [];
+  const section = outputsSection(
+    {
+      files: [{ path: "/tmp/plan.md", displayPath: "plan.md", edits: [], created: true, additions: 1, deletions: 0 }],
+      linkedFiles: [{ path: "/tmp/result.csv", displayPath: "result.csv" }],
+      documents: [
+        {
+          key: "plan",
+          title: "Plan",
+          artifact: { path: "/private/tmp/plan.md", kind: "markdown", lang: "md", code: "# Plan" },
+        },
+      ],
+      artifacts: 0,
+      links: [],
+      open: true,
+      onOpenDocument: (artifact) => opened.push(artifact.code),
+      onOpenFile: () => opened.push("diff"),
+      onOpenPath: (path) => opened.push(path),
+    },
+    actions,
+    t,
+  )!;
+  expect(section.rows.map((row) => row.title)).toEqual(["Plan", "result.csv"]);
+  for (const row of section.rows) actions.run(row.action!);
+  await Promise.resolve();
+  expect(opened).toEqual(["# Plan", "/tmp/result.csv"]);
+});
+
 test("Outputs folds the combined list to five and View all invokes the page choice", async () => {
   const actions = new NativeInfoActions();
   let expanded = false;

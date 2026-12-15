@@ -25,7 +25,9 @@ import type { TurnFile } from "../../diff";
 import type { SessionSummary, SummaryBackgroundTask, SummaryWakeup } from "../../summary/sessionSummary";
 import { useScheduledClock } from "../scheduled";
 import { visibleChanges, type SessionInfoPullRequestStatus } from "../changesSectionModel";
-import type { OutputArtifact, OutputLink } from "../outputsSectionModel";
+import { filesWithoutPreview, type OutputArtifact, type OutputLink } from "../outputsSectionModel";
+import type { OutputFile } from "../chatOutputs";
+import { useMissingPaths } from "../../chips/linkStore";
 import type { ProducedLink } from "../producedLinks";
 import { sessionInfoLists, type SessionInfoProcess } from "../processes";
 import { useSectionOrder } from "../sectionOrder";
@@ -119,6 +121,8 @@ export type NativeSessionInfoProps = {
   place?: ChatPlace;
   repository?: string;
   made?: Pick<SessionSummary, "outputs" | "pullRequests" | "scheduled"> & Partial<Pick<SessionSummary, "sources">>;
+  outputFiles?: readonly OutputFile[];
+  onOpenOutputFile?: (path: string) => void;
   links: readonly OutputLink[];
   /// The pull requests, issues and commits the chat produced (producedLinks.ts).
   produced?: readonly ProducedLink[];
@@ -317,6 +321,22 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     onSet: setRunningLimit,
   });
   const local = opensProcessTerminal(summary);
+  const linkedFiles = useMemo(
+    () =>
+      shown && local && props.onOpenOutputFile && props.outputFiles
+        ? filesWithoutPreview(props.outputFiles, props.onOpenDocument ? props.documents : [], props.made?.outputs)
+        : [],
+    [
+      shown,
+      local,
+      props.onOpenOutputFile,
+      props.outputFiles,
+      props.onOpenDocument,
+      props.documents,
+      props.made?.outputs,
+    ],
+  );
+  const missing = useMissingPaths(useMemo(() => linkedFiles.map((file) => file.path), [linkedFiles]));
   // A command's row shows its call where its terminal cannot open; a wakeup or cron job's row shows
   // the call that made it on any chat (tasks.ts `scheduledRow`).
   const showsCalls =
@@ -527,6 +547,8 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       outputsSection(
         {
           files: (props.made?.outputs ?? []) as readonly TurnFile[],
+          linkedFiles: linkedFiles.filter((file) => !missing.has(file.path)),
+          onOpenPath: props.onOpenOutputFile,
           links: props.links,
           produced: props.produced,
           repository: props.repository,

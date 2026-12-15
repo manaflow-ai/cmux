@@ -75,7 +75,16 @@ test("canonical scratch paths count, but project source and ordinary edits stay 
   expect(toolArtifacts(call({ diffs: [{ path: "demo.tsx", canonical: path, newText: code }] }))).toEqual([
     { path, lang: "tsx", kind: "html", code },
   ]);
-  for (const name of ["/tmpx/demo.tsx", "src/demo.jsx", "README.md", "/tmp/demo.ts", "/tmp/chart.svg.ts"])
+  for (const name of [
+    "/tmpx/demo.tsx",
+    "src/demo.jsx",
+    "README.md",
+    "/tmp/demo.ts",
+    "/tmp/chart.svg.ts",
+    "/private/var/db/demo.jsx",
+    "/var/folders/ab/cd/C/plan.md",
+    "/tmp/../repo/demo.tsx",
+  ])
     expect(toolArtifacts(call({ diffs: [{ path: name, newText: code }] }))).toEqual([]);
   expect(toolArtifacts(call({ title: "Edit", diffs: [{ path, newText: newDoc }] }))).toEqual([]);
 });

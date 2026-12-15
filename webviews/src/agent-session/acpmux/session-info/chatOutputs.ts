@@ -14,8 +14,8 @@
 import type { TurnFile } from "../diff";
 import { codePath, linkPath } from "../chips/paths";
 import { contentsUnknown, pathKey, type AcpmuxRow } from "../model";
-import { homePath, isTemporaryFolder } from "../sessionList";
-import { writtenLanguage } from "../conversation/artifactWrites";
+import { homePath } from "../sessionList";
+import { temporaryOutputPath, writtenLanguage } from "../conversation/artifactWrites";
 import { PrefixFold } from "../conversation/prefixFlatMap";
 
 /// What a reply's link makes an output: a document.
@@ -184,7 +184,7 @@ function outputsOf(
     for (const target of row.pointed) {
       const path = absolute(target, cwd);
       const ext = extension(path);
-      if (LINKED.has(ext) || (isTemporaryFolder(path) && (DELIVERABLE.has(ext) || writtenLanguage({ path }))))
+      if (LINKED.has(ext) || (temporaryOutputPath(path) && (DELIVERABLE.has(ext) || writtenLanguage({ path }))))
         add(path);
     }
   }

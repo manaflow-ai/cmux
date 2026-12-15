@@ -1,16 +1,21 @@
 // Completed recorded writes only: never read paths, execute commands, or rebuild edit hunks.
 import { pathKey, toolCanonical, type AcpmuxActivity } from "../model";
-import { isTemporaryFolder } from "../sessionList";
 import { artifactKind, type Artifact } from "./artifactPreview";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const cache = new WeakMap<Tool, Artifact[]>();
 const DOCUMENT_FILE = /\.(html?|xhtml|md|markdown|svg|jsx|tsx)$/i;
 
+export function temporaryOutputPath(path: string): boolean {
+  return (
+    /^\/(?:private\/)?(?:tmp|var\/tmp|var\/folders\/[^/]+\/[^/]+\/T)\//.test(path) && !path.split("/").includes("..")
+  );
+}
+
 export function writtenLanguage(file: { path: string; canonical?: string }): string | undefined {
   const lang = DOCUMENT_FILE.exec(file.path)?.[1]?.toLowerCase();
   if (lang === "htm" || lang === "html") return "html";
-  return lang && isTemporaryFolder(pathKey(file)) ? lang : undefined;
+  return lang && temporaryOutputPath(pathKey(file)) ? lang : undefined;
 }
 const WRITE = /^(?:write|write_file|writefile|create_file)(?:[\s:]|$)/i;
 // Older logs did not mark replacement-only diffs as fragments. These calls describe edits, and
