@@ -121,5 +121,96 @@ class LookTest(unittest.TestCase):
         self.assertIn("own screens", info["note"])
 
 
+# The three Settings changes whose looks opened Settings on General, shot the same pixels before and after and posted
+# nothing (2026-12-15). Each file list is the PR's; the lines are the keys the PR's own files name (its head's text).
+PR_83006 = {  # bdbe0ec7: thumbnail tiles for the visual choices
+    "webviews/src/pages/settings/editors.test.tsx": '"appearance.mode"',
+    "webviews/src/pages/settings/editors/Editor.tsx": 'import { VisualChoiceEditor } from "./VisualChoiceEditor";',
+    "webviews/src/pages/settings/editors/VisualChoiceEditor.tsx": 'import { isVisualChoiceKey } from "./visualChoiceKeys";',
+    "webviews/src/pages/settings/editors/editorFaceKind.ts": "",
+    "webviews/src/pages/settings/editors/visualChoiceKeys.ts": "\n".join([
+        'export const VISUAL_CHOICE_KEYS = new Set([', '"appearance.mode",', '"appearance.backgroundBlur",',
+        '"appearance.statusIndicator.style",', '"sidebar.side",', '"appearance.sidebarSurface",',
+        '"workspaceColors.indicatorStyle",', '"tabs.barPosition",', '"appearance.chromeStyle",',
+        '"layout.splitSizing",', '"agentPane.display.layout.composer",', ']);',
+        '"appearance.mode": {', '"appearance.backgroundBlur": {', '"appearance.statusIndicator.style": {']),
+    "webviews/src/pages/settings/look.css": ".visual-choice { display: grid; }",
+    "webviews/src/pages/settings/settingsControls.gallery.tsx": '"sidebar.side"',
+    "webviews/src/pages/settings/visualChoice.test.tsx": '"tabs.barPosition"',
+}
+PR_83948 = {  # 71b6923e: the terminal cursor picker
+    "webviews/src/pages/settings/components/SettingRow.tsx":
+        'import { TerminalCursorPicker } from "./TerminalCursorPicker";',
+    "webviews/src/pages/settings/components/TerminalCursorPicker.tsx": 'import "../terminalCursor.css";',
+    "webviews/src/pages/settings/components/terminalCursorKeys.ts": "\n".join([
+        'export const TERMINAL_CURSOR_STYLE_KEY = "terminal.cursorStyle";',
+        'export const TERMINAL_CURSOR_BLINK_KEY = "terminal.cursorBlink";',
+        'export const TERMINAL_FONT_FAMILY_KEY = "terminal.fontFamily";']),
+    "webviews/src/pages/settings/editors.test.tsx": "",
+    "webviews/src/pages/settings/terminalCursor.css": ".cursor-picker { display: flex; }",
+    "webviews/src/pages/settings/terminalCursorPicker.test.tsx": "",
+}
+PR_84001 = {  # 3299cb2f: the Tabs and Panes preview
+    "webviews/src/pages/settings/components/SectionView.tsx": '{category.id === "tabs" && <TabsPanesPreview />}',
+    "webviews/src/pages/settings/components/TabsPanesPreview.tsx": "\n".join([
+        'import "../tabsPanesPreview.css";', 'useRowState("tabs.barPosition")', 'useRowState("tabs.verticalTabs")',
+        'useRowState("appearance.chromeStyle")', 'useRowState("layout.splitSizing")', 'useRowState("focusRing.style")']),
+    "webviews/src/pages/settings/tabsPanesPreview.css": ".tabs-panes-preview { display: grid; }",
+    "webviews/src/pages/settings/tabsPanesPreview.test.tsx": "",
+}
+
+
+class SettingsSurfaceTest(unittest.TestCase):
+    """Leo, 2026-12-15, on cutting the gate's noise. A Settings change's look goes to the page the change draws, read off the
+    Settings page registry, or fails out loud; never General with the same pixels twice and nothing posted."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hv = load("hot_verify_surface", ROOT / "scripts/cmux-next/hot-verify.py")
+
+    def surface(self, files: dict, read_lines: bool = True) -> dict:
+        return ui_routes.settings_surface(list(files), (files.get if read_lines else (lambda _path: None)))
+
+    def test_83006_visual_choice_tiles_go_to_appearance(self):
+        got = self.surface(PR_83006)
+        self.assertEqual((got["category"], got["title"], got["setting"]), ("appearance", "Appearance", "appearance.mode"))
+
+    def test_83948_cursor_picker_goes_to_terminal(self):
+        got = self.surface(PR_83948)
+        self.assertEqual((got["category"], got["setting"], got["row"]), ("terminal", "terminal.cursorStyle", "Cursor Style"))
+
+    def test_84001_tabs_panes_preview_goes_to_tabs_and_panes(self):
+        got = self.surface(PR_84001)
+        self.assertEqual((got["category"], got["title"], got["setting"]), ("tabs", "Tabs and Panes", "tabs.barPosition"))
+
+    def test_a_stylesheet_goes_with_the_file_that_imports_it(self):
+        # No key read: the page comes from the file names, and terminalCursor.css names the page its importer does.
+        for files, page in ((PR_83948, "terminal"), (PR_84001, "tabs")):
+            css = [p for p in files if p.endswith(".css")]
+            importer = {p: t for p, t in files.items() if "import" in t and any(Path(c).name in t for c in css)}
+            got = ui_routes.settings_surface(css + list(importer), lambda p: importer.get(p))
+            self.assertEqual(got["category"], page, css)
+            self.assertEqual(self.surface(files, read_lines=False)["category"], page)
+
+    def test_the_look_opens_the_page_on_the_release_socket(self):
+        steps, info = self.hv.route_plan({"changed": list(PR_83948)}, {"steps_source": "generic walk"},
+                                         read=PR_83948.get)
+        self.assertEqual(steps, [{"rpc": "settings.open", "params": {"setting": "terminal.cursorStyle"}, "wait": 3.0}])
+        self.assertEqual(info["id"], "settings/terminal")
+        self.assertEqual(info["surface"]["name"], "Settings > Terminal")
+        self.assertNotIn("unreached", info)
+
+    def test_a_page_no_one_can_name_fails_loudly(self):
+        changed = ["webviews/src/pages/settings/components/Glow.tsx", "webviews/src/pages/settings/shine.css"]
+        got = ui_routes.settings_surface(changed, lambda _path: "const x = 1;")
+        self.assertIsNone(got["category"])
+        steps, info = self.hv.route_plan({"changed": changed}, {"steps_source": "generic walk"},
+                                         read=lambda _path: "const x = 1;")
+        self.assertEqual(steps, [])
+        self.assertTrue(info["unreached"].startswith(
+            "UI look could not run: could not reach the Settings page this change draws ("), info["unreached"])
+        self.assertIn("next step: add click-through steps (state64) or `Visual: none (WHY)`", info["unreached"])
+
+
 if __name__ == "__main__":
     unittest.main()

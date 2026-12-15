@@ -3658,7 +3658,7 @@ LOOK_START = [
 ]
 
 
-def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
+def route_plan(planned: dict, flow_info: dict, read=None) -> tuple[list[dict], dict]:
     """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
     scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
     {id, matched_paths, arrived, note, passes}. A launch opens Chief Home: without this every look of a sidebar or agent
@@ -3675,6 +3675,10 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
             info.update(id="look-start", note="no ui goto route shows the change's paths: both sides start from the "
                         "same screen (Chief plus workspace-1, on a New Tab page)")
             return list(LOOK_START), info
+        if entry["id"] == "settings":
+            surfaced = settings_route(planned, paths, info, read, target)
+            if surfaced is not None:
+                return surfaced
         shown, steps, skipped = ui_routes.expand(table, target)
     except ui_routes.RouteError as error:
         info["note"] = f"ui goto routes: {error}"
@@ -3686,6 +3690,47 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
         info.update(arrived=True, note="Chief Home is the change's screen, and a launch opens it")
         return [], info
     return steps, info
+
+
+def settings_route(planned: dict, paths: list[str], info: dict, read, target: str):
+    """The steps to the Settings page the change draws (ui_routes.settings_surface, from the Settings page registry)
+    and the route record with its `surface` {category, title, setting, row, name}; None to take the file-name hint
+    variant TARGET names. A Settings change no page can be named for records `unreached`, the loud reason the record
+    fails with (ui_proof_verdict.py surface_problem), and takes no steps. Leo, 2026-12-15, on cutting the gate's noise:
+    cmux#83006's look clicked Settings, landed on General, shot the same pixels twice and posted nothing."""
+    try:
+        surface = ui_routes.settings_surface(list(planned.get("changed") or []), read or (lambda _path: None))
+    except ui_routes.RouteError as error:
+        surface = {"category": None, "why": str(error)}
+    info["matched_paths"] = paths[:20]
+    if surface.get("category") is None:
+        if target != "settings":
+            info["note"] = f"no Settings page from the registry ({surface['why']}): the file-name hint {target}"
+            return None
+        name = "the Settings page this change draws"
+        info.update(id="settings", surface={"name": name, "why": surface["why"]}, note=surface["why"],
+                    unreached=ui_routes.surface_unreached(name, surface["why"]))
+        return [], info
+    name = f"Settings > {surface['title']}"
+    info.update(id=f"settings/{surface['category']}", surface={**surface, "name": name},
+                note=f"{name} ({surface['how']}: {surface['setting']})")
+    return ui_routes.surface_steps(surface), info
+
+
+def change_lines(repo: Path, planned: dict):
+    """READ(path) for settings_surface: the lines the change adds to PATH (a new file's whole text), None unread."""
+    start = planned.get("fork") or planned.get("base")
+
+    def read(path: str) -> str | None:
+        if not start or not planned.get("head"):
+            return None
+        try:
+            diff = git(repo, "diff", "--no-renames", "-U0", start, planned["head"], "--", path, check=False)
+        except (OSError, subprocess.SubprocessError, LookError):
+            return None
+        lines = [line[1:] for line in (diff or "").splitlines() if line.startswith("+") and not line.startswith("+++")]
+        return "\n".join(lines) or None
+    return read
 
 
 # action.run answers after about 2 s while the action goes on: {"error": {"code": "timeout", "data": {"state":
@@ -3858,7 +3903,18 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         shutil.rmtree(scratch, ignore_errors=True)
         raise Usage(refused)
     receipt["flow"] = flow_info
-    route_steps, receipt["route"] = route_plan(planned, flow_info)
+    route_steps, receipt["route"] = route_plan(planned, flow_info, read=change_lines(repo, planned))
+    surface = receipt["route"].get("surface") or {}
+    if surface.get("category") and flow is None and kit is None and not args.state:
+        # The route opened the change's Settings page: its shot is the walk (the generic walk's New Tab and bare
+        # Settings would leave that page).
+        steps = [{"shot": "settings-" + re.sub(r"[^a-z0-9-]", "-", str(surface["category"]).lower())[:40]}]
+    # Steps that name shots run on both copies, before and after the change, each before its theme pair: the
+    # step shots are then a before/after pair the record diffs (before/steps/NAME.png against steps/NAME.png). Before
+    # this they ran on the after copy alone, the record diffed only the theme pair, which a click-through had left on
+    # another screen, and a look on the right page read "no change" (cmux#83006's steps/appearance-theme.png showed
+    # the new tiles; 2026-12-15).
+    paired = flow is None and kit is None and any(isinstance(s, dict) and "shot" in s for s in steps)
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
     shoot = Shooter(kit)
@@ -3966,6 +4022,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             try:
                 if route_steps:
                     arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
+                if paired:
+                    receipt["before_steps"] = run_steps(steps, pid, sock, side.app(), out / "before", shoot)
                 theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
             except LookError as error:
                 if built_app is None:
@@ -4033,6 +4091,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 pushed = commit_time(repo, planned["head"])
                 if pushed is not None:
                     receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+            if paired:
+                receipt["steps"] = run_steps(steps, pid, sock, side.app(), out, shoot)
             # A new copy's first theme may be the one it launched in, as before's was. A pair that shows one theme
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
@@ -4043,7 +4103,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
-            if flow is not None:
+            if paired:
+                pass  # taken with the after shots, as with the before ones
+            elif flow is not None:
                 receipt["steps"] = flow_pass("after", flow, steps, flow_info, flow_ctx())
             else:
                 receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
@@ -4089,7 +4151,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     if flow is not None and "steps" not in receipt:
         flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
     receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
-    looked = all((out / "after" / f"{mode}.png").is_file() for mode in ("light", "dark")) and "applied" in receipt
+    step_pairs = paired and any((out / "before" / "steps" / p.name).is_file() for p in (out / "steps").glob("*.png"))
+    looked = "applied" in receipt and (step_pairs or all((out / "after" / f"{mode}.png").is_file()
+                                                         for mode in ("light", "dark")))
     return finish(out, receipt, phases, began, EXIT_LOOKED if looked else EXIT_FAILED)
 
 
