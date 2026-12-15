@@ -115,14 +115,11 @@ afterEach(async () => {
   saved.clear();
 });
 
-/** A folder no chat has used: the plain new chat offers its repo tour, the part over the composer. */
-const tour = { onTake: () => undefined, onDismiss: () => undefined };
-
 /** A new chat as the chat view lays it out: the plain new chat over the dock's composer. */
 function Pane({ entrance, hero = true, chat }: { entrance?: NewChatEntrance; hero?: boolean; chat?: string }) {
   return (
     <div className="acpmux-main" data-new-chat="">
-      {hero && <EmptyState tour={tour} {...(entrance ? { entrance } : {})} {...(chat ? { entranceKey: chat } : {})} />}
+      {hero && <EmptyState {...(entrance ? { entrance } : {})} {...(chat ? { entranceKey: chat } : {})} />}
       <div className="acpmux-dock">
         <div className="acpmux-composer">
           <textarea aria-label="Message" />
@@ -173,14 +170,14 @@ test("the composer takes focus and keys in the commit that mounts the hero, befo
   expect(Number(composerMotion.keyframes[0]!.opacity)).toBeGreaterThan(0);
 });
 
-test("the default rise moves only transform and opacity, staggered, at rest within 450 ms", async () => {
+// The plain new chat lost its repo tour offer (https://github.com/manaflow-ai/cmux/pull/84324), the
+// hero's one rising part: only the dock's composer rises now, so there is no second part to stagger.
+test("the default rise moves only transform and opacity, on the stagger grid, at rest within 450 ms", async () => {
   const container = installDom();
   await render(container, <Pane />);
-  expect(animations.length).toBeGreaterThanOrEqual(2);
+  expect(animations.length).toBeGreaterThanOrEqual(1);
   const end = Math.max(...animations.map((animation) => Number(animation.options.delay ?? 0) + NEW_CHAT_PART_MS));
   expect(end).toBeLessThanOrEqual(450);
-  expect(animations[0]!.options.delay).toBe(0);
-  expect(new Set(animations.map((animation) => animation.options.delay)).size).toBeGreaterThan(1);
   for (const animation of animations) expect(Number(animation.options.delay) % NEW_CHAT_STAGGER_MS).toBe(0);
   for (const animation of animations)
     for (const frame of animation.keyframes)
