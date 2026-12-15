@@ -798,6 +798,10 @@ path = "tests/test_ci_linux_single_size.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_live_code_seed_bounds_its_disk.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_local_action_on_disk.py"
 lane = "linux-guard"
 
@@ -1522,6 +1526,10 @@ path = "tests/test_ci_rust_workspaces_disk.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_disk.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_rust_workspaces_jobs.py"
 lane = "linux-guard"
 
@@ -1667,6 +1675,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_steps_own_copy_loads.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_swift_isolation_typecheck.py"
 lane = "linux-guard"
 
 [[test]]

@@ -136,8 +136,22 @@ fn a_switch_model_is_one_model_id() {
     let with = |model: &str| json!({"_meta": {"acpmux": {"harness": "codex", "model": model}}});
     assert!(retarget(&with("claude-opus-5-5[1m]")).is_ok());
     assert!(retarget(&with("provider/model:tag")).is_ok());
-    for bad in ["m;id", "--dangerously-skip-permissions", "a b", "$(x)", "m`x`"] {
+    let pair = r#"["deepseek-account","deepseek-flash"]"#;
+    assert!(retarget(&with(pair)).is_err());
+    let deepseek = |model: &str| json!({"_meta": {"acpmux": {"harness": "deepseek", "model": model}}});
+    assert_eq!(retarget(&deepseek(pair)).unwrap().unwrap().model.as_deref(), Some(pair));
+    for bad in [
+        "m;id",
+        "--dangerously-skip-permissions",
+        "a b",
+        "$(x)",
+        "m`x`",
+        r#"["deepseek-account","--dangerously"]"#,
+        r#"["deepseek-account","deepseek-flash","extra"]"#,
+        r#"["deepseek-account", "deepseek-flash"]"#,
+    ] {
         assert!(retarget(&with(bad)).is_err(), "{bad}");
+        assert!(retarget(&deepseek(bad)).is_err(), "{bad}");
     }
 }
 

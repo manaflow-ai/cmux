@@ -12,8 +12,8 @@ public import Foundation
 /// Chief's spawn tool opens their workspaces with no host, so the tab records this Mac's. A tag
 /// check sent each of those to this Mac's acpmux, which lacks the chat ("Can't find this chat").
 public nonisolated struct AcpmuxChiefSessionRouter: AgentPaneHostProviding {
-    private let local: any AgentPaneHostProviding
-    private let chief: any AgentPaneHostProviding
+    let local: any AgentPaneHostProviding
+    let chief: any AgentPaneHostProviding
     private let chiefOwns: @Sendable (String) async -> Bool
 
     public init(local: any AgentPaneHostProviding, chief: any AgentPaneHostProviding,

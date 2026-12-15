@@ -14,50 +14,49 @@ set -uo pipefail
 root="${CMUX_MAC_ROOT:-$PWD}"
 cd "$root" || exit 2
 base="${1:-}"
-if [ -z "$base" ]; then
+if [ -z "$base" ] && [ -z "${TYPECHECK_TARGETS:-}" ]; then
   # the pull request's own change: its merge base with the base branch when the checkout has it, else the head's parent
   base="$(git merge-base HEAD origin/feat-cmux-next 2>/dev/null || true)"
   [ -n "$base" ] || base="$(git rev-parse -q --verify 'HEAD^1' 2>/dev/null || true)"
 fi
 
-pairs=()
-if [ -n "${TYPECHECK_TARGETS:-}" ]; then
-  # shellcheck disable=SC2206
-  pairs=($TYPECHECK_TARGETS)
-else
-  [ -n "$base" ] || { echo "swift-isolation-typecheck: no base commit to diff against"; exit 2; }
-  while IFS= read -r f; do
-    case "$f" in
-      Packages/*/*/Sources/*/*.swift) ;;
-      *) continue ;;
-    esac
-    pkg="$(printf '%s' "$f" | cut -d/ -f1-3)"
-    tgt="$(printf '%s' "$f" | cut -d/ -f5)"
-    pairs+=("$pkg:$tgt")
-  done < <(git diff --no-renames --diff-filter=AM --name-only "$base" HEAD)
+target_pairs() {
+  if [ -n "${TYPECHECK_TARGETS:-}" ]; then
+    printf '%s\n' "$TYPECHECK_TARGETS" | tr '[:space:]' '\n'
+    return
+  fi
+  [ -n "$base" ] || { echo "swift-isolation-typecheck: no base commit to diff against" >&2; return 2; }
+  git diff --no-renames --diff-filter=AM --name-only -z "$base" HEAD -- Packages/ |
+    while IFS=/ read -r -d '' tree platform package sources target file; do
+      [[ "$tree" == Packages && "$sources" == Sources && "$file" == *.swift ]] || continue
+      case "$platform/$package/$target" in
+        *:*|*$'\n'*) echo 'swift-isolation-typecheck: invalid package or target name' >&2; exit 2 ;;
+      esac
+      printf '%s/%s/%s:%s\n' "$tree" "$platform" "$package" "$target"
+    done
+}
+
+if ! targets="$(target_pairs | awk 'NF && !seen[$0]++')"; then
+  echo "swift-isolation-typecheck: failed to discover changed targets" >&2
+  exit 2
 fi
-if [ ${#pairs[@]} -eq 0 ]; then
+if [ -z "$targets" ]; then
   echo "the change reaches no SwiftPM source target: nothing to typecheck"
   exit 0
 fi
-# unique, in order
-uniq_pairs=()
-for p in "${pairs[@]}"; do
-  seen=0
-  for q in ${uniq_pairs[@]+"${uniq_pairs[@]}"}; do [ "$p" = "$q" ] && seen=1; done
-  [ $seen -eq 1 ] || uniq_pairs+=("$p")
-done
 
 fail=0
+count=0
 start=$SECONDS
-for p in "${uniq_pairs[@]}"; do
-  pkg="${p%%:*}"
-  tgt="${p#*:}"
-  [ -f "$pkg/Package.swift" ] || { echo "skip $p: no $pkg/Package.swift"; continue; }
+while IFS= read -r pair; do
+  count=$((count + 1))
+  pkg="${pair%%:*}"
+  tgt="${pair#*:}"
+  [ -f "$pkg/Package.swift" ] || { echo "skip $pair: no $pkg/Package.swift"; continue; }
   t0=$SECONDS
   echo "::group::swift build --target $tgt ($pkg)"
   log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
-  if swift build --package-path "$pkg" --target "$tgt" >"$log" 2>&1; then
+  if swift build --package-path "$pkg" --target "$tgt" </dev/null >"$log" 2>&1; then
     echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
   else
     fail=1
@@ -65,6 +64,6 @@ for p in "${uniq_pairs[@]}"; do
     grep -E 'error:' "$log" | head -20
   fi
   echo "::endgroup::"
-done
-echo "swift-isolation-typecheck: ${#uniq_pairs[@]} target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
+done < <(printf '%s\n' "$targets")
+echo "swift-isolation-typecheck: $count target(s), $((SECONDS - start)) s, $([ $fail -eq 0 ] && echo pass || echo FAIL)"
 exit $fail

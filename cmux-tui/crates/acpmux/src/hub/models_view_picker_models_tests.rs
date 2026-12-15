@@ -239,3 +239,51 @@ fn a_deprecated_model_never_leads_a_menu_that_runs_any_model() {
     let models = offered(&HarnessKind::Acp, Some(curated), &catalog, &menu, false);
     assert!(models.iter().any(|m| m["id"] == "gemini-4-argon"), "{models:?}");
 }
+
+/// Cursor's ACP list names each model by its bare slug, its id carrying the variant it runs
+/// (cursor-agent 2026.12.10, signed in, 2026-12-14: `claude-opus-5-5[context=300k,effort=medium,
+/// fast=false]` named "claude-opus-5-5"), so the picker showed "claude-opus-5-5". A slug the
+/// catalog knows (under any provider) reads by the catalog's name; the id the agent takes stays.
+#[test]
+fn a_reported_slug_name_reads_by_the_catalogs_name_and_keeps_its_id() {
+    let catalog = crate::catalog::schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1, "generatedAt": "2026-12-14T00:00:00.000Z", "source": "live",
+            "harnesses": [{
+                "id": "cursor", "name": "Cursor", "brand": "cursor", "families": ["cursor"],
+                "modelSource": "probe", "models": []
+            }],
+            "models": {
+                "anthropic/claude-opus-5-5": {"name": "Claude Opus 5.5"},
+                "opencode/claude-opus-5-5": {"name": "Claude Opus 5.5"},
+                "xai/grok-4.7": {"name": "Grok 4.7"}
+            },
+            "providers": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let reported = [
+        ("default[]", "Auto"),
+        ("claude-opus-5-5[context=300k,effort=medium,fast=false]", "claude-opus-5-5"),
+        ("grok-4.7[context=256k,reasoning_effort=high,fast=true]", "grok-4.7"),
+        ("composer-2.5[fast=true]", "composer-2.5"),
+        ("claude-opus-5-5-thinking", "Opus 5.5 Thinking"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()));
+    let rows = offered(&HarnessKind::Acp, None, &catalog, &reported, false);
+    let shown: Vec<(&str, &str)> =
+        rows.iter().map(|r| (r["id"].as_str().unwrap(), r["name"].as_str().unwrap())).collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("default[]", "Auto"),
+            ("claude-opus-5-5[context=300k,effort=medium,fast=false]", "Claude Opus 5.5"),
+            ("grok-4.7[context=256k,reasoning_effort=high,fast=true]", "Grok 4.7"),
+            // No catalog entry: the agent's own name stays.
+            ("composer-2.5[fast=true]", "composer-2.5"),
+            // A name the agent wrote itself is never replaced.
+            ("claude-opus-5-5-thinking", "Opus 5.5 Thinking"),
+        ]
+    );
+}

@@ -71,4 +71,9 @@ struct TerminalEnvironmentProviderTermTests {
         let provider = TerminalEnvironment.instance.shared(base: [:], overrides: ["TERM": "xterm-ghostty"], login: { [:] })
         #expect(await provider()["TERM"] == "xterm-256color")
     }
+
+    @Test
+    func defaultIntegrationHookReturnsNil() async {
+        #expect(await TerminalEnvironment.noIntegration() == nil)
+    }
 }

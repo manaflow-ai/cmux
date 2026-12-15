@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import Metal
 import QuartzCore
 
@@ -35,6 +36,7 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
         metalLayer.actions = RemoteLayerActions.none
         guard let renderer = MetalYUVRenderer(layer: metalLayer) else { return nil }
         pacer = Pacer(layer: metalLayer, renderer: renderer)
+        // Only a changed size hops to the main actor (none per frame at 120 Hz).
         pacer.onSize = { [weak self] size in Task { @MainActor in self?.reportSize(size) } }
     }
 
@@ -60,9 +62,10 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
 
     /// The link, its thread and the latch. Everything the link callback touches runs on the link's thread,
     /// except the mailbox (locked) and the wake semaphore.
+    // crash-allow: `link`, `idle` and `paused` are touched only on the link's thread (its callback and the blocks
+    // performed on its run loop); `runLoop` is written once before `init` returns (it waits for it); `onSize` is set
+    // once before the first frame; the mailbox is locked and the semaphores are thread-safe.
     nonisolated final class Pacer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
-        // @unchecked: `link`, `idle` and `paused` are touched only on the link's thread (the callback and
-        // blocks performed on its run loop); `onSize` is set once before the first frame.
         let mailbox = LatestFrameMailbox<RemoteDecodedFrame>()
         private let renderer: MetalYUVRenderer
         private let layer: CAMetalLayer
@@ -82,7 +85,9 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
             thread.name = "cmux.remote-view.display-link"
             thread.qualityOfService = .userInteractive
             thread.start()
-            started.wait()
+            // Bounded by the new thread's first lines (make the link, publish its run loop), a
+            // few microseconds; the presenter is made once per pane.
+            started.blockingWait()
         }
 
         private func runLinkThread() {
@@ -128,12 +133,13 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
 
         func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
             // Drain stale wakes: a frame posted before this refresh is already in the mailbox.
-            while wake.wait(timeout: .now()) == .success {}
+            while wake.blockingWait(timeout: .now()) == .success {}
             var frame = mailbox.take()
             if frame == nil {
                 // Latch: keep the drawable until just before the deadline for a frame that lands this refresh.
                 let left = update.targetTimestamp - CACurrentMediaTime() - DisplayLinkedMetalPresenter.latchMargin
-                if left > 0, wake.wait(timeout: .now() + left) == .success { frame = mailbox.take() }
+                // On the link's own thread, never the main thread: bounded by the refresh's deadline.
+                if left > 0, wake.blockingWait(timeout: .now() + left) == .success { frame = mailbox.take() }
             }
             guard let frame else {
                 idle += 1
@@ -144,17 +150,18 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
                 return
             }
             idle = 0
-            let drawn = renderer.queue.sync { () -> Bool in
+            // The renderer's state lives on its queue; this thread waits for one YUV draw's encode there.
+            let outcome = renderer.queue.blockingSync { () -> (rendered: Bool, changedSize: CGSize?) in
                 // A new size takes effect on the next drawable: this one is the old size.
-                if renderer.prepareLayer(for: frame) { return false }
-                return renderer.render(frame, into: update.drawable)
+                if renderer.prepareLayer(for: frame) { return (false, nil) }
+                return renderer.renderFrame(frame, into: update.drawable)
             }
-            if !drawn {
+            guard outcome.rendered else {
                 // Draw it on the next refresh instead (unless a newer frame replaces it first).
                 if mailbox.post(frame) { resume() }
                 return
             }
-            onSize?(frame.pixelSize)
+            if let size = outcome.changedSize { onSize?(size) }
         }
     }
 }
