@@ -219,17 +219,18 @@ struct KeyboardToggleKey: View {
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                        .transition(.opacity)
                 }
             }
+            // The key is as wide as what it shows, never narrower than its resting 40 pt: the
+            // glass and the label always lay out together (a fixed width the label outgrew left
+            // "Tap Mode" running over the joystick).
+            .frame(minWidth: TerminalDockMetrics.keyRowHeight)
             // Latched like a locked modifier: the accent fill, its own ink on it.
             .foregroundStyle(tapMode ? Color.cmuxMobileOnAccent : Color.primary.opacity(0.78))
-            .padding(.horizontal, tapMode && spelled ? 2 : 0)
             .animation(.easeInOut(duration: 0.2).unlessReduceMotion, value: shown)
-            .animation(.snappy(duration: 0.28).unlessReduceMotion, value: tapMode)
-            .animation(.snappy(duration: 0.28).unlessReduceMotion, value: spelled)
         }
-        .buttonStyle(KeyCapStyle(armed: tapMode, width: tapMode && spelled ? nil : TerminalDockMetrics.keyRowHeight + 12))
+        .buttonStyle(KeyCapStyle(armed: tapMode))
         .keyGlass()
         // A long press turns Tap Mode on or off; the tap's action does not run after it.
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
@@ -239,11 +240,12 @@ struct KeyboardToggleKey: View {
         })
         .sensoryFeedback(.impact(weight: .medium), trigger: longPresses)
         .task(id: model.tapModeAnnouncements) {
-            guard model.tapMode, model.tapModeAnnouncements > 0 else { spelled = false; return }
-            spelled = true
+            guard model.tapMode, model.tapModeAnnouncements > 0 else { return }
+            withAnimation(.snappy(duration: 0.28).unlessReduceMotion) { spelled = true }
             // wakeup-allow: how long the label shows (1.6 s); cancelled when the mode changes again.
             try? await Task.sleep(for: .seconds(1.6))
-            spelled = false
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy(duration: 0.28).unlessReduceMotion) { spelled = false }
         }
         .onChange(of: tapMode) { _, on in if !on { spelled = false } }
         .accessibilityLabel(tapMode ? "Tap Mode" : shown ? "Hide Keyboard" : "Show Keyboard")

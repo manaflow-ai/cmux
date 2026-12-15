@@ -18,18 +18,25 @@ final class TerminalTapModeUITests: XCTestCase {
         XCUIDevice.shared.appearance = .light
     }
 
-    @MainActor func testTapModePortraitLight() { walk(look: "light", landscape: false) }
-    @MainActor func testTapModePortraitDark() { walk(look: "dark", landscape: false) }
-    @MainActor func testTapModeLandscapeLight() { walk(look: "light", landscape: true) }
-    @MainActor func testTapModeLandscapeDark() { walk(look: "dark", landscape: true) }
+    @MainActor func testTapModePortraitLight() throws { try walk(look: "light", landscape: false) }
+    @MainActor func testTapModePortraitDark() throws { try walk(look: "dark", landscape: false) }
+    @MainActor func testTapModeLandscapeLight() throws { try walk(look: "light", landscape: true) }
+    @MainActor func testTapModeLandscapeDark() throws { try walk(look: "dark", landscape: true) }
 
     @MainActor
-    private func walk(look: String, landscape: Bool) {
+    private func walk(look: String, landscape: Bool) throws {
         let name = "\(landscape ? "landscape" : "portrait")-\(look)"
         let app = launch(look: look)
         if landscape {
             XCUIDevice.shared.orientation = .landscapeLeft
             pause(1.5)
+            // The app turns only in its wide layout (iPhone Duo's inner display,
+            // `ScreenSharingOrientation`); a phone's layout stays portrait.
+            let frame = app.windows.firstMatch.frame
+            if frame.width <= frame.height {
+                app.terminate()
+                throw XCTSkip("this phone's layout is portrait only; landscape is the wide layout's (iPhone Duo's inner display)")
+            }
         }
         let key = keyboardKey(app)
         XCTAssertTrue(key.waitForExistence(timeout: 10), "the keyboard key\n\(app.debugDescription)")
