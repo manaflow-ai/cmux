@@ -783,7 +783,29 @@ export function ModelPicker(given: ModelPickerProps) {
       // models are not evidence of a connected Copilot provider.
       if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
         return entry.login ?? terminalLoginFor([], catalog, id);
-      if (!entry.unavailable || (props.harnessFixed && entry.ids.includes(harness ?? ""))) return undefined;
+      const started = props.harnessFixed && entry.ids.includes(harness ?? "");
+      // A harness with a login whose finished probe lists no model, not known signed in, owes that login
+      // (the person, 2026-12-14: "it says checking for models but the problem is that the user
+      // isn't logged in.. it should instead say log in", for Copilot, OpenRouter, Kiro, oh-my-pi).
+      // Its probe cannot list models before the sign-in, so Checking…, No models yet and
+      // Unavailable with Refresh models all leave the person with nothing that helps. Health that
+      // reads signed in keeps the probe's own state; a plan's or a bound route's models are no
+      // login of the harness's.
+      // The login is looked up first: `models` can be a lazy catalog read a closed chip never makes.
+      const owed =
+        started || picksOwnModel(entry.family) || entry.accountName
+          ? undefined
+          : (entry.login ?? terminalLoginFor([], catalog, id));
+      // Only on evidence: a probe that finished (not Checking…, not failed) and listed nothing. A
+      // probe still running keeps its bounded Checking…, a failed one its Unavailable, unless
+      // health or the refusal itself says signed out (above, below).
+      if (owed && !entry.checking && !entry.unavailable && !entry.models.length) {
+        const family = entry.family ?? id;
+        const auth = signInCtx?.harnessAuth?.[id] ?? signInCtx?.harnessAuth?.[family];
+        const routed = signInCtx?.activeFamilyRoutes?.has(id) || signInCtx?.activeFamilyRoutes?.has(family);
+        if (auth !== "signedIn" && !routed) return owed;
+      }
+      if (!entry.unavailable || started) return undefined;
       // acpmux's own reading of the refusal (`probeSignIn`) first; these words for an older acpmux.
       if (
         !entry.signInRefusal &&
@@ -794,7 +816,15 @@ export function ModelPicker(given: ModelPickerProps) {
         return undefined;
       return entry.login ?? terminalLoginFor([], catalog, id);
     },
-    [pickerState, signedOut, catalog, props.harnessFixed, harness],
+    [
+      pickerState,
+      signedOut,
+      catalog,
+      props.harnessFixed,
+      harness,
+      signInCtx?.harnessAuth,
+      signInCtx?.activeFamilyRoutes,
+    ],
   );
   const needsSetup = useCallback(
     (entry: HarnessChoice) =>
