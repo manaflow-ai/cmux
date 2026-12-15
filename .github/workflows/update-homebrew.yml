@@ -80,8 +80,8 @@ jobs:
           fi
           conclusion="$(gh api \
             "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
-            --jq '[.jobs[] | select(.name == "build-sign-notarize") | .conclusion] | first // ""')"
-          echo "build-sign-notarize concluded: ${conclusion:-<not present>}"
+            --jq '[.jobs[] | select(.name == "publish-release" or .name == "build-sign-notarize") | .conclusion] | first // ""')"
+          echo "publish-release concluded: ${conclusion:-<not present>}"
           if [ "$conclusion" = "success" ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
           else
