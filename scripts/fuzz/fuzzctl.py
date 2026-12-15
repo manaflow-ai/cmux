@@ -155,7 +155,7 @@ def select(root: Path, base: str | None) -> list[Target]:
         print(f"fuzzctl: could not diff against {base}; every target is selected", file=sys.stderr)
         return targets
     # The fuzz tooling itself: a change to it runs every target.
-    if any(p.startswith("scripts/fuzz/") for p in paths):
+    if any(p in ("scripts/fuzz/fuzzctl.py", "scripts/fuzz/sanitizers.toml") for p in paths):
         return targets
     return [t for t in targets if any(p == t.crate_dir or p.startswith(t.crate_dir + "/") for p in paths)]
 

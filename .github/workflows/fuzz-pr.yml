@@ -54,7 +54,7 @@ jobs:
           ' "$plan" | tee -a "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: steps.plan.outputs.ghostty == 'true'
+        if: steps.plan.outputs.run == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -77,6 +77,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           rustup toolchain install nightly --profile minimal --component rust-src
           if ! cargo fuzz --version 2>/dev/null | grep -q "$CARGO_FUZZ_VERSION"; then
             cargo +nightly install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"

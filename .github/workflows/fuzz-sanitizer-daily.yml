@@ -32,7 +32,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/fuzz-sanitizer-daily.yml
-      - scripts/fuzz/**
+      - scripts/fuzz/fuzzctl.py
+      - scripts/fuzz/regression_pr.py
+      - scripts/fuzz/sanitizers.toml
   workflow_dispatch:
     inputs:
       fuzz_budget_s:
@@ -145,7 +147,7 @@ jobs:
           print("ghostty=" + ("true" if plan["needs_ghostty"] else "false"))
           ' "$plan" | tee -a "$GITHUB_OUTPUT"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: steps.plan.outputs.ghostty == 'true'
+        if: steps.plan.outputs.run == 'true'
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -166,6 +168,7 @@ jobs:
         timeout-minutes: 10
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           rustup toolchain install nightly --profile minimal --component rust-src
           cargo +nightly install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"
       - name: Cache the fuzz builds
@@ -432,6 +435,12 @@ jobs:
             fi
           done
           exit "$red"
+      - name: Stop acpmux and delete its home
+        if: always()
+        run: |
+          home="$RUNNER_TEMP/acpmux-home"
+          env -u ACPMUX_SOCKET ACPMUX_HOME="$home" acpmux daemon shutdown --end-agents || true
+          rm -rf "$home"
 
   regression-pr:
     name: Open a regression PR per finding target
