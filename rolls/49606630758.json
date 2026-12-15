@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49606630758",
+  "recorded_at": "2026-12-15T17:59:38Z",
+  "reason": "cmux-tui 9452f8240814 changes the image's cmux-tui (pinned 4309f78b4cac)",
+  "dry_run": false,
+  "cmux_tui": "9452f8240814dac60c92e4a47ad9037b8ba8d0ce",
+  "fixes": [
+    {
+      "sha": "9452f8240814dac60c92e4a47ad9037b8ba8d0ce",
+      "mergedAt": "2026-12-15T17:01:59Z",
+      "subject": "perf(acpmux): DBSP incremental materialized views for EvictedTier (#84689)"
+    },
+    {
+      "sha": "fd5b42212ff8f9e5d89187913593df1f43c3645a",
+      "mergedAt": "2026-12-15T17:00:47Z",
+      "subject": "feat(cli): cmux app inner (cmuxception), an agent's own offscreen DEV app (#84469)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T17:59:38Z",
+    "snapshot_id": "sh-48a9851d69894fbd9b6dc1459f389b3e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49606630758): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "35429d112a47ea4982755359549168acc1959af9",
+    "image": "cloud-native-auto-9452f824-49606630758-1",
+    "revision": "ci-49606630758-1",
+    "at": "2026-12-15T17:59:38Z"
+  },
+  "rolled_back": false
+}
