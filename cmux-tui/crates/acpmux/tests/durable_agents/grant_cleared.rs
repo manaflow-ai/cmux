@@ -16,7 +16,7 @@ fn release(gate: &Path) {
 /// Rewrites `session`'s saved meta (its daemon stopped) to what an older daemon saved for a
 /// handoff target (local, tagged) it gave approve-all: no `policySource`. Returns its path.
 fn saved_as_legacy_grant(daemon: &Daemon, session: &str) -> PathBuf {
-    let path = daemon.home.join("sessions").join(session).join("session.json");
+    let path = daemon.saved_meta_path(session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     meta["permissionPolicy"] = json!("approve-all");
     meta["tags"] = json!({"handoffKey": {"value": "k1"}});
