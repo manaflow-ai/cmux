@@ -33,7 +33,10 @@ import Testing
         let order = bar.badges.arrangedSubviews
         let egress = try #require(order.firstIndex { $0 === bar.egressButton })
         let annotate = try #require(order.firstIndex { $0 === bar.annotateButton })
-        #expect(egress + 1 == annotate)
+        // Next to it: only hidden badges between (the zoom badge shows at a zoom other than 100%).
+        let between = order.dropFirst(egress + 1).prefix(max(0, annotate - egress - 1))
+        #expect(egress < annotate && between.allSatisfy(\.isHidden),
+                "\(between.filter { !$0.isHidden }) between the egress switch (\(egress)) and Annotate Page (\(annotate))")
         #expect(AnnotatePageButton.spacing(after: bar.egressButton, in: bar.badges) == AnnotatePageButton.starSpacing)
         #expect(bar.egressButton.shownIcon == .cloud)
         #expect(bar.egressButton.accessibilityLabel() == "Loads from Cloud")

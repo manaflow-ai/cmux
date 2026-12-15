@@ -406,7 +406,13 @@ import UIKit
             given.append((value, WebMarkdownPlaces.shared.isMoving(host.scroller)))
             owner?(value)
         }
-        // The reader moves the transcript: 2 pt a frame.
+        // The reader's finger is on the transcript and moves it 2 pt a frame (`benchTracking`, as the scroll bench
+        // drags it): it reads as moving for as long as the finger is down. Before, only the offset's last change said
+        // so, for `WebMarkdownPlaces.rest` (0.15 s) of wall clock, and one late frame on a busy simulator outlasted
+        // that between two steps: "the transcript did not read as moving" (base, pr pipeline / ios 2026-12-15).
+        let transcript = try #require(rig.scroll as? ChatTranscriptCollectionView, "the transcript is not its own collection view")
+        transcript.benchTracking = true
+        defer { transcript.benchTracking = false }
         func step() async {
             rig.scroll.contentOffset.y -= 2
             await Self.frames(rig.window, 1)
@@ -419,7 +425,8 @@ import UIKit
         for _ in 0 ..< 3 { await step() }
         #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in before it rested")
         #expect(given.isEmpty, "the body's owner was given a height while the transcript moved: \(given)")
-        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
+        // The finger lifts. Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
+        transcript.benchTracking = false
         await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
         #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
         #expect(given.count == 1 && given.first?.height == height, "the held height went in once: \(given)")

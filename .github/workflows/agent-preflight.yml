@@ -167,6 +167,7 @@ jobs:
           fi
 
       - name: Checkout PR head read-only for diff and parity inspection
+        id: head
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ steps.meta.outputs.base_sha }}
@@ -179,12 +180,27 @@ jobs:
           git -C pr-head remote add pr-head "https://github.com/${GITHUB_REPOSITORY}.git"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
-          # Blobless shallow fetch of base and head (trees only, ~2s), then sparse-checkout ONLY changed files + config.
-          timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-            fetch --quiet --no-tags --no-recurse-submodules --depth=1 --filter=blob:none pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || \
+          # The pull request's own change is BASE...HEAD: its lines and commits since the merge base, as
+          # GitHub's diff shows them. A --depth=1 head has no parent, so `git merge-base` found nothing
+          # ("no merge base" from check-profanity.py) and BASE..HEAD counted base commits the head lacks
+          # as this change's files. GitHub's compare names the merge base and how many commits the head
+          # has past it: fetch the base tip and the merge base at depth 1 and the head that many commits
+          # deep plus one, so the head's history reaches the merge base (blobless: commits and trees only).
+          compare="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}?per_page=1" \
+            --jq '"\(.merge_base_commit.sha) \(.ahead_by)"')"
+          merge_base="${compare% *}" ahead="${compare#* }"
+          [[ "$merge_base" =~ ^[0-9a-f]{40}$ && "$ahead" =~ ^[0-9]+$ ]] || {
+            echo "::error::GitHub compare ${BASE_SHA}...${HEAD_SHA} gave no merge base (got '${compare}')"; exit 1; }
+          fetch() {
             timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-              fetch --quiet --no-tags --no-recurse-submodules --depth=1 --filter=blob:none pr-head "$BASE_SHA" "$HEAD_SHA"
-          git -C pr-head diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
+              fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none "$@"
+          }
+          fetch --depth=1 pr-head "$BASE_SHA" "$merge_base"
+          fetch --depth="$((ahead + 1))" pr-head "refs/pull/$PR_NUM/head" || fetch --depth="$((ahead + 1))" pr-head "$HEAD_SHA"
+          [ "$(git -C pr-head merge-base "$merge_base" "$HEAD_SHA")" = "$merge_base" ] || {
+            echo "::error::the fetched head ${HEAD_SHA} does not reach its merge base ${merge_base}"; exit 1; }
+          echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
+          git -C pr-head diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
           git -C pr-head sparse-checkout init --no-cone
           {
             cat "$RUNNER_TEMP/changed-paths.txt"
@@ -196,14 +212,23 @@ jobs:
               "plans/cmux-next/arch-ratchet.json" \
               "scripts/cmux-next/godfile-baseline.tsv" \
               "scripts/ci/swift-acpmux-protocol-allowlist.txt"
+            # test-registry validates the head's whole registry against every workflow, as ci-guards.yml's
+            # "Validate Python test execution registry" step does in a full checkout: it reads every
+            # workflow, ci/steps*.toml, scripts/verify-local.py, the workload entrypoints under scripts/
+            # and every tests/test_*.py. Same paths as agent_preflight.py's check_test_registry.
+            if grep -qE '^(tests/test_[^/]+\.py|tests/test-execution\.d/|\.github/workflows/)' "$RUNNER_TEMP/changed-paths.txt"; then
+              printf '%s/\n' .github ci tests scripts
+            fi
+            # no-godfiles sums a Swift type over every file of its module: a changed Sources file brings its module.
+            sed -nE 's#^(Packages/macOS/CmuxNext/Sources/[^/]+)/.+\.swift$#\1/#p' "$RUNNER_TEMP/changed-paths.txt"
           } | awk 'NF && !seen[$0]++ { print "/" $0 }' > "$RUNNER_TEMP/preflight-sparse.txt"
           git -C pr-head sparse-checkout set --no-cone --stdin < "$RUNNER_TEMP/preflight-sparse.txt"
-          timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+          timeout 90 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
             -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
           if [ -s "$RUNNER_TEMP/changed-paths.txt" ]; then
             mapfile -t changed_paths < "$RUNNER_TEMP/changed-paths.txt"
             timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-              diff -U0 "$BASE_SHA" "$HEAD_SHA" -- "${changed_paths[@]}" >/dev/null
+              diff -U0 "$merge_base" "$HEAD_SHA" -- "${changed_paths[@]}" >/dev/null
           fi
 
       - name: Run parity checks and publish agent-preflight Check Run
@@ -214,6 +239,9 @@ jobs:
           BASE_SHA: ${{ steps.meta.outputs.base_sha }}
           HEAD_SHA: ${{ steps.meta.outputs.head_sha }}
           IS_DRAFT: ${{ steps.meta.outputs.draft }}
+          # Every base-relative check (changed files, profanity's lines and commits, godfile and
+          # rustfmt debt, new tests) judges this change against its merge base, not the base tip.
+          MERGE_BASE: ${{ steps.head.outputs.merge_base }}
         run: |
           set -euo pipefail
           script="base/scripts/cmux-next/agent_preflight.py"
@@ -226,7 +254,7 @@ jobs:
           python3 -I "$script" check \
             --repo pr-head \
             --trusted-scripts-root base \
-            --base "$BASE_SHA" \
+            --base "$MERGE_BASE" \
             --head "$HEAD_SHA" \
             --base-ref "$BASE_REF" \
             --pr "$PR_NUM" \
