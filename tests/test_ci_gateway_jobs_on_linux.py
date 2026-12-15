@@ -52,6 +52,9 @@ GATEWAY_CLIENTS = frozenset({
     "ios-sim-linux-build.yml#build-fleet",
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
     "screen-stream-eval.yml#eval",
+    # The daily Computer Use eval (suite=cueval), the same shape as screen-stream-eval: one exclusive measure step on a
+    # gui-session-v1 Mac and a wait. cmux#37003 removed the old copy of it with the cmux-cua helper.
+    "cu-driver-eval.yml#eval",
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",

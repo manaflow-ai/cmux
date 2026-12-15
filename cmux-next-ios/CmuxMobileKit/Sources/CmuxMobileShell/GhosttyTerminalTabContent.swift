@@ -324,7 +324,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Live mode: uploads a terminal attachment to the Mac, returning its path there.
     /// Voice mode's source for a tab's terminal (its agent's Feed events in, typed prompts out).
     var voiceSourceProvider: (@MainActor (WorkspaceTab, Workspace, TerminalModel) -> (any AgentVoiceSource)?)?
-    var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (@MainActor (LinkUpload.Payload, String) async throws -> String)?)?
+    var uploaderProvider: (@MainActor (WorkspaceTab, _ macID: String) -> AttachmentUploads.Uploader?)?
     #if DEBUG
     /// DEBUG (`ws-terminal-states`): the kept frame a host built with none of its own starts with.
     var demoLastFrame: UIImage?
