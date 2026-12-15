@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import "./testCatalog";
 import { deviceFailure } from "./components/ChatGPTDevicePanel";
 
 // Settings > Models > GitHub Copilot > Connect: the daemon refuses the Copilot device code. The
