@@ -3,6 +3,7 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
+import UIKit
 
 private let theme = CmuxMobileTheme.standard
 
@@ -158,17 +159,19 @@ struct AboutPage: View {
                     .listRowInsets(EdgeInsets())
             }
             Section {
-                LinkRow("Join the cmux Discord", symbol: "bubble.left.and.bubble.right", url: "https://discord.gg/xsgFEVrWCZ")
-                LinkRow("Follow @cmux on X", symbol: "at", url: "https://x.com/cmux")
-                LinkRow("cmux on GitHub", symbol: "chevron.left.forwardslash.chevron.right", url: "https://github.com/manaflow-ai/cmux")
+                // The brands' own logos on their own colors, as their apps' icons look on the home screen.
+                LinkRow("Join the cmux Discord", glyph: .brand("BrandDiscord"), tint: .discord, url: "https://discord.gg/xsgFEVrWCZ")
+                LinkRow("Follow @cmux on X", glyph: .brand("BrandX"), tint: .black, url: "https://x.com/cmux")
+                LinkRow("cmux on GitHub", glyph: .brand("BrandGitHub"), tint: .black, url: "https://github.com/manaflow-ai/cmux")
             } header: {
                 Text("Community")
             }
             Section {
-                LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
-                LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
+                // Tiles like Community's, so every title on the page starts at one x.
+                LinkRow("Terms of Use", glyph: .symbol("doc.text.fill"), tint: .gray, url: "https://cmux.com/terms-of-service")
+                LinkRow("Privacy Policy", glyph: .symbol("hand.raised.fill"), tint: .blue, url: "https://cmux.com/privacy-policy")
                 NavigationLink(value: SettingsRoute.acknowledgements) {
-                    SettingsLabel("Acknowledgements", symbol: "info.circle")
+                    SettingsTileLabel("Acknowledgements", glyph: .symbol("heart.fill"), tint: .pink)
                 }
                 .accessibilityIdentifier("settings.acknowledgements")
             } header: {
@@ -179,22 +182,31 @@ struct AboutPage: View {
     }
 }
 
-/// The About page's top: the cmux mark on its tile, the name and the full version line.
+/// The About page's top: the app icon as the person's home screen shows it (``HomeScreenIcon``: the
+/// alternate icon they picked, else the primary), the name and the full version line. Read on every
+/// appearance, so a newly picked icon shows the next time About opens.
 private struct AboutHeader: View {
     @ScaledMetric(relativeTo: .largeTitle) private var mark: CGFloat = 76
+    @State private var icon: UIImage? = HomeScreenIcon.current()
 
     var body: some View {
         let side = min(mark, 120)
         VStack(spacing: 10) {
-            CmuxMark()
-                .fill(.white)
-                .frame(width: side * 0.34, height: side * 0.48)
-                .frame(width: side, height: side)
-                .background(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.06)], startPoint: .top, endPoint: .bottom),
-                            in: RoundedRectangle(cornerRadius: side * 0.24, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: side * 0.24, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-                .accessibilityHidden(true)
+            Group {
+                if let icon {
+                    // The home screen's mask: a continuous corner at 22.4% of the side.
+                    Image(uiImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: side * 0.224, style: .continuous))
+                        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                        .accessibilityHidden(true)
+                } else {
+                    drawnMark(side)
+                }
+            }
+            .onAppear { icon = HomeScreenIcon.current() }
             Text(verbatim: "cmux")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(theme.colors.label)
@@ -207,6 +219,19 @@ private struct AboutHeader: View {
         .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("settings.about.header")
+    }
+
+    /// The cmux mark on a dark tile, outside an app bundle (package tests, previews) where there is no icon PNG.
+    private func drawnMark(_ side: CGFloat) -> some View {
+        CmuxMark()
+            .fill(.white)
+            .frame(width: side * 0.34, height: side * 0.48)
+            .frame(width: side, height: side)
+            .background(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.06)], startPoint: .top, endPoint: .bottom),
+                        in: RoundedRectangle(cornerRadius: side * 0.24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: side * 0.24, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            .accessibilityHidden(true)
     }
 }
 #endif

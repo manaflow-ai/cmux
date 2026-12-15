@@ -8,6 +8,8 @@ private let theme = CmuxMobileTheme.standard
 /// small lit object rather than a flat swatch. One per row family, never chosen by the person.
 enum SettingsTint: CaseIterable, Sendable {
     case graphite, gray, blue, sky, indigo, purple, pink, red, orange, yellow, green, mint, teal
+    /// The brands' own colors, for their logos' rows (About → Community).
+    case discord, black
 
     /// The tile's top (lighter) and bottom colors.
     var stops: (top: Color, bottom: Color) {
@@ -25,6 +27,8 @@ enum SettingsTint: CaseIterable, Sendable {
         case .green: (Color(tile: 0x5EDB7C), Color(tile: 0x29B04D))
         case .mint: (Color(tile: 0x6EE6D0), Color(tile: 0x1FB89E))
         case .teal: (Color(tile: 0x5CCFE6), Color(tile: 0x1D9BB8))
+        case .discord: (Color(tile: 0x7883F5), Color(tile: 0x5865F2))
+        case .black: (Color(tile: 0x2A2A2E), Color(tile: 0x000000))
         }
     }
 }
@@ -51,18 +55,40 @@ enum SettingsTileMetrics {
     }
 }
 
-/// A white SF Symbol on a rounded tile of one ``SettingsTint``: the Settings root's row icon.
+/// What a tile draws: an SF Symbol, or a brand's logo from this module's `Brands` catalog (template SVGs).
+enum SettingsGlyph: Sendable, Hashable {
+    case symbol(String)
+    case brand(String)
+
+    var image: Image {
+        switch self {
+        case .symbol(let name): Image(systemName: name)
+        case .brand(let name): Image(name, bundle: .module)
+        }
+    }
+}
+
+/// A white glyph on a rounded tile of one ``SettingsTint``: the Settings root's row icon.
 struct SettingsTile: View {
-    let symbol: String
+    let glyph: SettingsGlyph
     let tint: SettingsTint
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(symbol: String, tint: SettingsTint) {
+        self.init(glyph: .symbol(symbol), tint: tint)
+    }
+
+    init(glyph: SettingsGlyph, tint: SettingsTint) {
+        self.glyph = glyph
+        self.tint = tint
+    }
 
     var body: some View {
         let side = SettingsTileMetrics.side(typeSize)
         let shape = RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
         // Fitted into one square box, not set at a font size: a font size draws a wide symbol (Devices)
         // far bigger than a compact one (General), so every glyph gets the same 2D bounds instead.
-        Image(systemName: symbol)
+        glyph.image
             .resizable()
             .fontWeight(.semibold)
             .scaledToFit()
@@ -123,7 +149,7 @@ struct SettingsTileLabelStyle: LabelStyle {
 /// text sizes the value goes under the title, as ``SettingsLabel`` does, so the title never breaks mid-word.
 struct SettingsTileLabel: View {
     let title: String
-    let symbol: String
+    let glyph: SettingsGlyph
     let tint: SettingsTint
     let value: String?
     let badge: String?
@@ -133,9 +159,17 @@ struct SettingsTileLabel: View {
         self.init(verbatim: String(localized: title), symbol: symbol, tint: tint, value: value, badge: badge)
     }
 
+    init(_ title: LocalizedStringResource, glyph: SettingsGlyph, tint: SettingsTint, value: String? = nil) {
+        self.init(verbatim: String(localized: title), glyph: glyph, tint: tint, value: value, badge: nil)
+    }
+
     init(verbatim title: String, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {
+        self.init(verbatim: title, glyph: .symbol(symbol), tint: tint, value: value, badge: badge)
+    }
+
+    init(verbatim title: String, glyph: SettingsGlyph, tint: SettingsTint, value: String?, badge: String?) {
         self.title = title
-        self.symbol = symbol
+        self.glyph = glyph
         self.tint = tint
         self.value = value
         self.badge = badge
@@ -143,7 +177,7 @@ struct SettingsTileLabel: View {
 
     var body: some View {
         CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
-            SettingsTile(symbol: symbol, tint: tint)
+            SettingsTile(glyph: glyph, tint: tint)
         } content: {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) {

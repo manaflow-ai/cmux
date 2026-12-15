@@ -694,12 +694,22 @@ struct LinkRow: View {
     let title: LocalizedStringResource
     let symbol: String
     let url: String
+    /// A tile row (About): the glyph on this tint in the tile column, as the Settings root draws its rows.
+    let tile: (glyph: SettingsGlyph, tint: SettingsTint)?
     @Environment(\.openURL) private var openURL
 
     init(_ title: LocalizedStringResource, symbol: String, url: String) {
         self.title = title
         self.symbol = symbol
         self.url = url
+        self.tile = nil
+    }
+
+    init(_ title: LocalizedStringResource, glyph: SettingsGlyph, tint: SettingsTint, url: String) {
+        self.title = title
+        self.symbol = ""
+        self.url = url
+        self.tile = (glyph, tint)
     }
 
     var body: some View {
@@ -707,7 +717,11 @@ struct LinkRow: View {
             if let url = URL(string: url) { openURL(url) }
         } label: {
             HStack {
-                SettingsLabel(title, symbol: symbol)
+                if let tile {
+                    SettingsTileLabel(title, glyph: tile.glyph, tint: tile.tint)
+                } else {
+                    SettingsLabel(title, symbol: symbol)
+                }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
