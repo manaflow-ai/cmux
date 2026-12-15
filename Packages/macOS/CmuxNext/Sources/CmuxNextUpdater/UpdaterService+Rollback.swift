@@ -312,6 +312,11 @@ extension UpdaterService {
     /// A quit right after staging must not end the process mid-keep, or the build this Mac came
     /// from is lost to Go back (cmux#41013 review F4); the App arms its quit deadline after this.
     public func prepareForQuitAfterKeep(limit: Duration = .seconds(20)) async {
+        // The quit is already decided while this bounded keep runs. This lifecycle boundary stays
+        // in Swift because the updater owns the AppKit quit coordinator and release-push handle.
+        // Close the release push before
+        // waiting so it cannot reconnect or trigger a check during the rest of shutdown.
+        stopReleasePush()
         if keptRunningBuild == .running {
             log.append("quit: waiting for the keep of \(identity.build) for rollback")
             if !(await awaitRunningKeep(limit: limit)) { log.append("quit: the keep of \(identity.build) did not finish in \(limit); the next launch tidies it") }
