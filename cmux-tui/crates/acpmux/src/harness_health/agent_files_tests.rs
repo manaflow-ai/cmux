@@ -286,3 +286,22 @@ fn a_cursor_login_or_logout_changes_its_fingerprint_and_a_settings_edit_does_not
     assert_eq!(auth_fingerprint("cursor", &env).unwrap(), signed_out, "a logout");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// GitHub Copilot through OpenCode signs in as OpenCode's `github-copilot` provider (the person,
+/// 2026-12-14: `opencode auth login --provider github-copilot` said "Login successful" and the
+/// picker still offered Log In). Only that entry counts: another provider's login is not
+/// Copilot's, and the login file is the one a login or logout changes.
+#[test]
+fn opencodes_github_copilot_entry_is_the_copilot_families_sign_in() {
+    let dir = home("copilot-opencode");
+    let env = env(&dir, &[]);
+    let file = dir.join(".local/share/opencode/auth.json");
+    assert_eq!(auth("github-copilot", "opencode", &env), None);
+    write(&file, r#"{"opencode":{"type":"api"}}"#);
+    assert_eq!(auth("github-copilot", "opencode", &env), None, "OpenCode's own key is not Copilot's");
+    write(&file, r#"{"opencode":{"type":"api"},"github-copilot":{"type":"oauth"}}"#);
+    assert_eq!(auth("github-copilot", "opencode", &env), Some(Auth::SignedIn));
+    assert_eq!(auth("github-copilot", "copilot", &env), None, "the native Copilot CLI keeps its own");
+    assert_eq!(auth_file_paths("github-copilot", &env), vec![file]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
