@@ -522,7 +522,7 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "::error::set the CMUX_FLEET_CONTROLLER repository variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client"
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER" --tries 3 --sleep 10
 
       - name: Build the stack on the fleet
         env:

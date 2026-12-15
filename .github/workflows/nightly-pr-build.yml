@@ -228,7 +228,7 @@ jobs:
           if [[ "$DETACH" != 0 && "$usage" != *--detach* && "$LOCAL_CLIENT_ONLY" != 1 && -n "$CONTROLLER" ]]; then
             fresh="$RUNNER_TEMP/fleet-client"
             mkdir -p "$fresh"
-            if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then
+            if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER" --tries 3 --sleep 10; then
               launch='import runpy, sys; d = sys.argv.pop(1); sys.path.insert(0, d); sys.argv[0] = d + "/ci-client.py"; runpy.run_path(sys.argv[0], run_name="__main__")'
               printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I -c %q %q "$@"\n' "$CONTROLLER" "$launch" "$fresh" > "$fresh/cmux-ci"
               chmod +x "$fresh/cmux-ci"

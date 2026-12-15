@@ -211,6 +211,24 @@ class NoCopies(unittest.TestCase):
         self.assertEqual(bad, [], "fetch the fleet client with scripts/ci/fleet_client_fetch.py, not curl or a copy")
 
 
+
+class WorkflowFetchesRideOutAControllerHandoff(unittest.TestCase):
+    """A controller deploy re-executes its binary, and a fetch made while that happens gets no answer for up to a
+    minute. With the default single try, cmux next swift typecheck failed on 5 PRs in 30 min on 2026-12-15
+    ("client fetch: runner ... is on the tailnet but the controller did not answer (1 tries, RequestTimeout)"). Every
+    workflow fetch passes --tries 2 or more. The fleet-client action probes first, so its own single fetch is exempt."""
+
+    def test_every_workflow_fetch_retries(self):
+        bad = []
+        for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            for n, line in enumerate(wf.read_text().splitlines(), 1):
+                if line.lstrip().startswith("#") or not re.search(r"fleet_client_fetch\.py\"? fetch\b", line):
+                    continue
+                m = re.search(r"--tries[ =](\d+)", line)
+                if not m or int(m.group(1)) < 2:
+                    bad.append(f"{wf.relative_to(ROOT)}:{n}")
+        self.assertEqual(bad, [], "pass --tries 3 --sleep 10 so a controller deploy does not fail the job")
+
 ACTION = ".github/actions/fleet-client"
 
 
