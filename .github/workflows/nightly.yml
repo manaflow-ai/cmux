@@ -149,11 +149,18 @@ on:
         required: false
         default: ''
         type: string
-      probe_target_sha:
-        description: Full SHA that directly changes a workflow file for the scratch-tag probe.
+      variants:
+        description: "RC variant(s): auto (split default), all (arm64+x86_64+universal in parallel), split (arm64+x86_64), or single (arm64, x86_64, universal)."
         required: false
-        default: ''
-        type: string
+        default: auto
+        type: choice
+        options:
+          - auto
+          - all
+          - split
+          - arm64
+          - x86_64
+          - universal
       probe_mode:
         description: Scratch-tag permission probe. `off` runs the normal workflow; any other value runs only the probe (no build or publish) with that credential path; run github-token first, then app-token.
         required: false
@@ -235,7 +242,7 @@ jobs:
           ) or inputs.pop("build_only", False) is not True:
               raise SystemExit("Xcode verification requires attempt 1 of a NIGHTLY NEXT build-only dispatch")
           inputs.pop("verify_xcode_27_2")
-          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default"}
+          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default", "variants": "auto"}
           for name, value in inputs.items():
               if value not in (None, "", False, defaults.get(name)):
                   raise SystemExit(f"Xcode verification cannot be combined with {name}")
@@ -552,6 +559,7 @@ jobs:
           FAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'true' || 'false' }}
           BUILD_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && 'true' || 'false' }}
           RC_DRY: ${{ inputs.rc_dry }}
+          RC_VARIANTS: ${{ inputs.variants }}
           SEED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_only && 'true' || 'false' }}
           COLD_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.cold_cache == 'true' && 'true' || 'false' }}
           PUSH_MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_PUSH_MIN_INTERVAL_HOURS || '2' }}
@@ -772,7 +780,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && !inputs.verify_xcode_27_2 && inputs.rc_dry == '' && !startsWith(github.ref, 'refs/heads/rc') && inputs.nightly_next_restore_notes == '' && (inputs.probe_mode || 'off') != 'off'
     uses: ./.github/workflows/nightly-tag-permission-probe.yml
     with:
-      target_sha: ${{ inputs.probe_target_sha || github.sha }}
+      target_sha: ${{ github.sha }}
       mode: ${{ inputs.probe_mode }}
 
   # Why: jobs/refresh-compilation-caches.md
@@ -2510,6 +2518,7 @@ jobs:
         if: steps.source-pack.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: ${{ steps.source-name.outputs.name }}
@@ -3374,6 +3383,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && !contains(needs.decide.outputs.optional_variants, matrix.variant) && 'true' || 'false' }}
           CMUX_CHANNEL: &sign-channel ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: &nightly-notarize-dmg |
           k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k
           PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run ./scripts/ci/notarize-nightly-dmg.sh \
@@ -3390,6 +3400,7 @@ jobs:
         id: upload-signed-app-for-the-verify-job
         continue-on-error: true
         if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: &signed-app-artifact cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
@@ -3400,6 +3411,7 @@ jobs:
           overwrite: true
       - name: Upload signed app for the verify job (retry)
         if: "!cancelled() && steps.upload-signed-app-for-the-verify-job.outcome == 'failure' && (!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: *signed-app-artifact
@@ -3411,11 +3423,13 @@ jobs:
       - name: Upload the signed unnotarized app
         if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' && (steps.notarize-nightly.outcome != 'success' || steps.notarize-nightly.outputs.submission_pending == 'true')"
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with:
           name: cmux-nightly-signed-unnotarized-${{ matrix.variant }}
           overwrite: true
           path: ${{ runner.temp }}/signed-unnotarized/*.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
       - name: Package signed fast dogfood DMG
@@ -3503,10 +3517,11 @@ jobs:
         id: upload-nightly-variant-artifacts
         continue-on-error: true
         if: *notary-pending-if
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
-          compression-level: ${{ needs.decide.outputs.track == 'rc' && '0' || '6' }}
+          compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
             ${{ steps.rc-dmg-alias.outputs.exclude }}
@@ -3517,6 +3532,7 @@ jobs:
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.upload-nightly-variant-artifacts.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *rc-variant-upload
       - name: Upload fast arm64 dogfood artifact
@@ -6663,6 +6679,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
@@ -6852,9 +6869,11 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         id: one-up-variant
         continue-on-error: true
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &one-up-variant
           name: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && 'cmux-nightly-feed-files-arm64' || 'cmux-nightly-variant-arm64' }}
+          compression-level: 0
           path: |
             final-dmg/*
             !final-dmg/${{ needs.decide.outputs.dmg_prefix }}-arm64.dmg
@@ -6864,6 +6883,7 @@ jobs:
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.one-up-variant.outcome == 'failure' && (!env.LEFT_SLOT)"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *one-up-variant
       - name: Upload tested DMG digests
