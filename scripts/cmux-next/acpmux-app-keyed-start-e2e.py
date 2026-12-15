@@ -294,7 +294,7 @@ def main():
         def create():
             body = None
             for _ in range(6):  # same key: a mutation.indeterminate answer resumes the same create
-                status, body = api.op("cloud.machine.create", {"name": f"cmuxnp kvmz t1 {tag}", "size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 16384, "ttl_seconds": 6 * 3600}}, f"{tag}-create")
+                status, body = api.op("cloud.machine.create", {"name": f"cmuxnp kvmz t1 {tag}", "size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 16384}, "ttl_seconds": 6 * 3600}, f"{tag}-create")
                 m = (body.get("value") or {}).get("machine") or {}
                 if m.get("id") and m["id"] not in created:
                     created.append(m["id"])
