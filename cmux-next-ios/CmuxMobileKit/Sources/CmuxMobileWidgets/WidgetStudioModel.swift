@@ -111,18 +111,20 @@ public final class WidgetStudioModel {
                 lastError = error.localizedDescription
                 continue
             }
-            let note = notes(in: reply) ?? String(localized: "Done. Check each size above, then add it.", bundle: .module)
+            let note = notes(in: reply, dropping: extracted.title) ?? String(localized: "Done. Check each size above, then add it.", bundle: .module)
             return .success((spec, note))
         }
         return .failure(Failure(text: String(localized: "The agent's widget didn't run: \(lastError ?? "unknown error")", bundle: .module)))
     }
 
     /// The reply's prose outside the code block, short.
-    nonisolated static func notes(in reply: String) -> String? {
+    nonisolated static func notes(in reply: String, dropping title: String? = nil) -> String? {
         var out: [String] = []
         var inFence = false
+        var droppedTitle = title == nil
         for line in reply.components(separatedBy: "\n") {
             if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inFence.toggle(); continue }
+            if !droppedTitle, let title, line.contains(title) { droppedTitle = true; continue }
             if !inFence { out.append(line) }
         }
         let text = out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)

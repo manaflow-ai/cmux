@@ -22,6 +22,9 @@ public final class AgentWidgetsHost {
 
     public init() {}
 
+    /// `-cmux-mobile-widgets-reset` ran this launch (DEBUG).
+    var didReset = false
+
     public func reloadWidgets() {
         #if canImport(WidgetKit) && os(iOS)
         WidgetCenter.shared.reloadAllTimelines()

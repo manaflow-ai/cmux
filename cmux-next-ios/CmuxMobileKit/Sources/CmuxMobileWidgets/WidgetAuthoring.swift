@@ -86,11 +86,12 @@ public enum WidgetAuthoringGuide {
             index += 1
         }
         if let block = blocks.last(where: { $0.body.joined(separator: "\n").contains("render") }) {
-            let title = lines[..<block.start].reversed()
-                .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#*_`:")) }
+            // The guide asks for a one-line title first: the reply's first line, when it is short.
+            let title = lines[..<block.start]
+                .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#*_`:")).trimmingCharacters(in: .whitespaces) }
                 .first { !$0.isEmpty }
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-            return Draft(title: title.map { String($0.prefix(40)) }, source: block.body.joined(separator: "\n"))
+                .flatMap { $0.count <= 40 ? $0 : nil }
+            return Draft(title: title, source: block.body.joined(separator: "\n"))
         }
         if reply.contains("function render") { return Draft(title: nil, source: reply) }
         return nil

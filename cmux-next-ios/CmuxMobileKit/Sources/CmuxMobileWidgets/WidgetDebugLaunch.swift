@@ -3,6 +3,7 @@ import SwiftUI
 
 /// DEBUG launch arguments for Agent Widgets' screenshots and demos (verify/agent-widgets.md):
 ///
+///   -cmux-mobile-widgets-reset YES             no saved widgets at launch (UI tests)
 ///   -cmux-mobile-widgets-seed YES              every starter saved as a widget (the extension sees them)
 ///   -cmux-mobile-widgets-matrix STARTER        one starter at every size, full screen
 ///   -cmux-mobile-widgets-matrix-part home|lock which half of the matrix
@@ -13,6 +14,7 @@ enum WidgetDebugLaunch {
     static var defaults: UserDefaults { .standard }
 
     static var seed: Bool { defaults.bool(forKey: "cmux-mobile-widgets-seed") }
+    static var reset: Bool { defaults.bool(forKey: "cmux-mobile-widgets-reset") }
     static var matrix: String? { defaults.string(forKey: "cmux-mobile-widgets-matrix") }
     static var matrixPart: String { defaults.string(forKey: "cmux-mobile-widgets-matrix-part") ?? "home" }
     static var matrixEmpty: Bool { defaults.string(forKey: "cmux-mobile-widgets-matrix-data") == "empty" }
@@ -35,6 +37,10 @@ extension AgentWidgetsHost {
     /// `-cmux-mobile-widgets-seed YES`: saves every starter once, so the gallery and the widget
     /// extension have widgets to show.
     public func seedStartersIfAsked() {
+        if WidgetDebugLaunch.reset, !didReset {
+            didReset = true
+            for spec in store.specs() { store.delete(id: spec.id) }
+        }
         guard WidgetDebugLaunch.seed, store.specs().isEmpty else { return }
         let base = Date()
         for (index, starter) in WidgetStarters.all.enumerated() {
@@ -120,20 +126,20 @@ enum WidgetStudioDemo {
         for character in request {
             typed.append(character)
             type(typed)
-            await pause(0.035)
+            await pause(0.02)
         }
         await pause(0.4)
         send()
         while model.isWriting || model.draft == nil { await pause(0.2) }
         await pause(1.4)
-        for _ in 0..<3 { model.perform(action: "wins.plus", value: nil); await pause(0.5) }
+        for _ in 0..<3 { model.perform(action: "wins.plus", value: nil); await pause(0.4) }
         model.perform(action: "losses.plus", value: nil)
         await pause(1.0)
         for family in [AgentWidgetFamily.medium, .large, .rectangular, .small] {
             model.family = family
-            await pause(1.6)
+            await pause(1.2)
         }
-        await pause(0.8)
+        await pause(0.6)
         add()
     }
 }

@@ -58,7 +58,7 @@ function render(ctx) {
   ]);
   if (ctx.family === "small") {
     return ui.root({ spacing: 6 }, [
-      header,
+      ui.hstack({ spacing: 5 }, [ui.symbol("sparkles", { color: "accent", size: 13 }), ui.text("Agents", { style: "headline" })]),
       ui.stat("Running", running, { caption: agents.length + " total", color: "green", size: 32 }),
       ui.spacer(),
       agents.slice(0, 2).map(function (a) { return ui.hstack({ spacing: 5 }, [ui.dot(a.state), ui.text(a.name, { size: 11, weight: "medium" })]); }),
@@ -125,7 +125,7 @@ function render(ctx) {
   ]);
   if (ctx.family === "small") {
     return ui.root({ spacing: 6 }, [
-      header,
+      ui.hstack({ spacing: 5 }, [ui.symbol("arrow.triangle.pull", { color: "purple", size: 13 }), ui.text("PRs", { style: "headline" })]),
       ui.hstack({ spacing: 12 }, [ui.stat("Open", prs.length), ui.stat("Red", failing, { color: failing ? "red" : "secondary" })]),
       ui.spacer(),
       ui.progress(prs.length ? passing / prs.length : 0, { color: "green", label: "Checks", trailing: passing + "/" + prs.length }),

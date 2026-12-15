@@ -123,8 +123,9 @@ struct WidgetRuntimeTests {
         """
         let draft = try #require(WidgetAuthoringGuide.extract(from: reply))
         #expect(draft.source.contains("function render"))
-        #expect(draft.title == "Here you go")
+        #expect(draft.title == "Standup timer")
         #expect(WidgetAuthoringGuide.extract(from: "Sorry, I can't.") == nil)
+        #expect(WidgetStudioModel.notes(in: reply, dropping: draft.title) == "Here you go:\nIt handles every size.")
     }
 
     @Test func storeKeepsOrderAndAnswersAcrossSnapshots() {
