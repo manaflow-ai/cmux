@@ -135,6 +135,31 @@ impl KittyInFlightTracker {
         }
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) leaves this tracker
+    /// where it is, apart from the bytes the command in progress retains:
+    /// at ground, and inside a Kitty or other APC body not just after an ESC.
+    /// No such byte ends a command, so [`Self::absorb_printable_run`] equals
+    /// stepping the run.
+    #[inline]
+    pub(crate) fn absorbs_printable_run(&self) -> bool {
+        match &self.scan {
+            KittyStreamScan::Ground => true,
+            KittyStreamScan::Kitty(command) => !command.saw_escape,
+            KittyStreamScan::OtherApc { saw_escape } => !saw_escape,
+            _ => false,
+        }
+    }
+
+    /// Steps a run of printable ASCII where [`Self::absorbs_printable_run`]
+    /// holds: a Kitty command retains it in one copy; ground and other APCs
+    /// ignore it.
+    #[inline]
+    pub(crate) fn absorb_printable_run(&mut self, run: &[u8]) {
+        if let KittyStreamScan::Kitty(command) = &mut self.scan {
+            command.extend(run);
+        }
+    }
+
     fn replay_prefix_parts(&self) -> Result<(&[u8], &[u8])> {
         if self.overflowed
             || matches!(&self.scan, KittyStreamScan::Kitty(command) if command.overflowed)
@@ -238,8 +263,13 @@ impl KittyInFlightTracker {
             if self.prefix.is_empty() {
                 self.prefix = command.bytes;
             } else {
+                // Grow geometrically (within the budget): an exact reserve
+                // per chunk copied the whole retained upload again on every
+                // 4 KB chunk, quadratic in the upload's size.
                 if self.prefix.capacity() < total {
-                    self.prefix.reserve_exact(total - self.prefix.len());
+                    let target =
+                        total.max(self.prefix.capacity().saturating_mul(2)).min(self.max_bytes);
+                    self.prefix.reserve_exact(target - self.prefix.len());
                 }
                 self.prefix.extend_from_slice(&command.bytes);
             }
@@ -347,6 +377,23 @@ impl KittyCommand {
         } else {
             self.overflowed = true;
         }
+    }
+
+    /// [`Self::push`] of every byte of `run` (none of them ESC), in one copy.
+    fn extend(&mut self, run: &[u8]) {
+        let room = self.max_bytes.saturating_sub(self.bytes.len());
+        let take = run.len().min(room);
+        if take < run.len() {
+            self.overflowed = true;
+        }
+        if take == 0 {
+            return;
+        }
+        if self.bytes.capacity() - self.bytes.len() < take {
+            let growth = take.max(self.bytes.capacity().max(64)).min(room);
+            self.bytes.reserve_exact(growth);
+        }
+        self.bytes.extend_from_slice(&run[..take]);
     }
 
     fn set_max_bytes(&mut self, max_bytes: usize) {
