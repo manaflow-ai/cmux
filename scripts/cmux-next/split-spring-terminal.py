@@ -138,6 +138,11 @@ if "--suite=renderer-rest" in sys.argv:
 if "--suite=bench-smoke" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench-launch-smoke.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=bench-smoke"])
+# `--suite=kitty-frame-memory`: Kitty graphics frames (one replaced id, new ids with deletes, new ids without) in a NEXT
+# terminal, memory per process over the frames and frames/s (scripts/cmux-next/kitty-frame-memory.py).
+if "--suite=kitty-frame-memory" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kitty-frame-memory.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=kitty-frame-memory"])
 # `--suite=terminal-throughput`: one large output burst through a NEXT terminal and through standalone Ghostty, MB/s
 # each and their ratio (scripts/cmux-next/terminal-throughput-bench.py; the perf cron's throughput part).
 if "--suite=terminal-throughput" in sys.argv:
