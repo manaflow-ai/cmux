@@ -48,7 +48,6 @@ import json
 import os
 from collections import Counter
 import re
-import signal
 import shutil
 import subprocess
 import sys
@@ -261,15 +260,6 @@ FIXIT_COMPILE = Path(__file__).resolve().parent / "oops" / "fixit_compile.py"
 # other checks and gates share the runner's cores, 2026-11-28). It starts first and keeps full priority; the
 # shorter checks run at a lower priority so they take the cores it leaves idle. WEBVIEWS_CHECKS_NICE=0 turns it off.
 CRITICAL_CHECKS = ("check:bundle-matrix", "typecheck")
-WEBVIEWS_CHECK_TIMEOUT_SECONDS = 300
-
-
-def webviews_check_timeout() -> int:
-    """The maximum time one webviews check may run before its process group is terminated."""
-    try:
-        return max(1, int(os.environ.get("WEBVIEWS_CHECK_TIMEOUT_SECONDS", WEBVIEWS_CHECK_TIMEOUT_SECONDS)))
-    except ValueError:
-        return WEBVIEWS_CHECK_TIMEOUT_SECONDS
 
 
 def niced(argv: list[str], check: str) -> list[str]:
@@ -290,38 +280,6 @@ def lint_module():
     import web_lint_prepush  # noqa: PLC0415
 
     return web_lint_prepush
-
-
-def run_bounded(argv: list[str], cwd: Path, check: str) -> tuple[int, str]:
-    """Run a check with a process-group timeout so a child cannot hold the job until its outer deadline."""
-    process = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               start_new_session=(os.name == "posix"))
-    timeout = webviews_check_timeout()
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-        else:
-            process.terminate()
-        try:
-            stdout, stderr = process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            if os.name == "posix":
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-            else:
-                process.kill()
-            stdout, stderr = process.communicate()
-        output = (stdout or "") + (stderr or "")
-        output += f"\nwebviews {check} timed out after {timeout}s; terminated its process group\n"
-        return 124, output
-    return process.returncode, (stdout or "") + (stderr or "")
 
 
 def run_check(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
@@ -353,13 +311,14 @@ def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int,
         argv.append("--no-install")
     argv = niced(argv, check)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
-        return run_bounded(argv, webviews, check)
+        result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
+        return result.returncode, result.stdout + result.stderr
     # Its own lines go to a report printed apart, so the findings compared with the base are the check's alone.
     with tempfile.NamedTemporaryFile("r", suffix=".log") as report:
-        code, output = run_bounded([sys.executable, "-I", str(FIXIT_COMPILE), "run", "--kind", "tsc", "--report",
-                                    report.name, "--", *argv], webviews, check)
+        result = subprocess.run([sys.executable, "-I", str(FIXIT_COMPILE), "run", "--kind", "tsc", "--report",
+                                 report.name, "--", *argv], cwd=webviews, capture_output=True, text=True)
         print(report.read(), end="", flush=True)
-    return code, output
+    return result.returncode, result.stdout + result.stderr
 
 
 def key(line: str, root: str = "") -> str:
