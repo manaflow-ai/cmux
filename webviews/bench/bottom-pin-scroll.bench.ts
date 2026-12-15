@@ -1,11 +1,12 @@
 // l10n-allow-file: benchmark output, not shipped UI.
-// A stick-to-bottom scroller (SubagentTranscript, the worktree setup log) while rows stream in and the
-// reader scrolls: each frame a row is appended in a task, the reader scrolls, and another view writes
-// the DOM in its own frame callback. Arms of the scroll handler:
+// A stick-to-bottom panel (SubagentTranscript, the worktree setup log) beside a chat that streams too,
+// while the reader scrolls the panel: between frames a row streams into each and the reader scrolls;
+// in the frame another view writes the DOM in its own frame callback. Arms of the scroll handler:
 //   read  scrollHeight - scrollTop - clientHeight in the scroll event (a forced layout per event)
 //   pin   ui/bottomPin.ts: scrollTop against the range last read, the range read once a frame
-// Per frame: ms of the handler plus the frame's forced layout; layouts per frame (CDP LayoutCount).
-// Prints p50/p95 over every frame of RUNS runs (n frames).
+// Per frame: ms from the scroll event to the frame's layout done; layouts per frame (CDP LayoutCount);
+// frames where the pin was wrong (pinned while scrolled up, or not while at the bottom). Prints p50/p95
+// over every frame of RUNS runs (n frames). Served cross-origin isolated, so the clock reads to 5 us.
 //   bun bench/bottom-pin-scroll.bench.ts [frames] [runs]   (default 240 5)
 /// <reference types="bun" />
 import { chromium } from "./browsers";
@@ -26,10 +27,17 @@ const pct = (values: number[], p: number) => {
 for (const arm of ["read", "pin"] as const) {
   const ms: number[] = [];
   const layouts: number[] = [];
-  let pinnedOk = true;
+  let wrong = 0;
   for (let run = 0; run < RUNS; run++) {
     const page = await browser.newPage();
-    await page.setContent(`<!doctype html><body style="margin:0"></body>`);
+    await page.route("http://bench.local/", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" },
+        body: `<!doctype html><body style="margin:0"></body>`,
+      }),
+    );
+    await page.goto("http://bench.local/");
     await page.addScriptTag({ content: script });
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
@@ -42,12 +50,12 @@ for (const arm of ["read", "pin"] as const) {
     );
     layouts.push(((await count()) - before) / FRAMES);
     ms.push(...result.ms);
-    pinnedOk &&= result.pinnedOk;
+    wrong += result.wrong;
     await page.close();
   }
   console.log(
     `${arm.padEnd(4)} ms/frame p50 ${pct(ms, 50).toFixed(3)} p95 ${pct(ms, 95).toFixed(3)} (n=${ms.length} frames)` +
-      `  layouts/frame p50 ${pct(layouts, 50).toFixed(2)} (n=${RUNS} runs)  pin held at the bottom: ${pinnedOk}`,
+      `  layouts/frame p50 ${pct(layouts, 50).toFixed(2)} p95 ${pct(layouts, 95).toFixed(2)} (n=${RUNS} runs)  wrong pin: ${wrong} frames`,
   );
 }
 await browser.close();
