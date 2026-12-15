@@ -417,10 +417,9 @@ extension LiveCoordinator {
         // This link binds its own channel: a recovery left from the last one stops.
         session.agentsKeeper.stop()
         do {
-            // With lane routing on, the open chats get a connection of their own on the chat lane.
-            let channel = LaneRouting.isOn
-                ? try await link.openChatsChannel(args: AcpmuxConnection.channelArgs)
-                : try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
+            // The open chats get a connection of their own on the chat lane; a link without
+            // the lane gives the one ordinary channel itself.
+            let channel = try await link.openChatsChannel(args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.
             guard session.currentLink === link else {
                 await channel.close(code: "eof", reason: "link replaced")

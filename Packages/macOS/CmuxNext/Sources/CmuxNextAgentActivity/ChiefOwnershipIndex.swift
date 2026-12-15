@@ -18,10 +18,12 @@ struct ChiefOwnershipIndex {
     init() {}
 
     init(_ lanes: [String: AgentActivityLane]) {
-        for (session, lane) in lanes {
-            guard let ownership = ChiefOwnership(lane) else { continue }
-            owners[ownership.key, default: [:]][session] = ownership.chief
-        }
+        for (session, lane) in lanes { insert(session, lane) }
+    }
+
+    mutating func insert(_ session: String, _ lane: AgentActivityLane) {
+        guard let ownership = ChiefOwnership(lane) else { return }
+        owners[ownership.key, default: [:]][session] = ownership.chief
     }
 
     var participants: [String: String] {
