@@ -98,6 +98,7 @@
   "cmux-next-media.yml:publish",
   "cmux-next-media.yml:route",
   "cmux-next-media.yml:whats-new-clips",
+  "cmux-next-merged-before-compile.yml:check",
   "cmux-next-merged-before-compile.yml:gate",
   "cmux-next-objc-probe-heal.yml:detect",
   "cmux-next-objc-probe-heal.yml:probe",

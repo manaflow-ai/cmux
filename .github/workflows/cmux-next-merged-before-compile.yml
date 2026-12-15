@@ -125,6 +125,17 @@ jobs:
           token: ${{ steps.app-token.outputs.token || github.token }}
           filter: blob:none
           fetch-depth: 2
+          # Most check runs wait for a green compile or post a comment and never revert.
+          # Keeping the checkout sparse avoids downloading untouched blobs up front; when a
+          # revert does run, git revert fetches only the reverted diff blobs and commits the full tree.
+          sparse-checkout: |
+            scripts/ci/merged_before_compile.py
+            .gitmodules
+            scripts/ci/gh_pages.py
+            scripts/ci/gate_read.py
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
+          sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
