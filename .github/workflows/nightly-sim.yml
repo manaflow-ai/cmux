@@ -88,16 +88,17 @@ jobs:
           path: tests
           what: tests
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       # The PR's own scripts/ci, before ci-stable's can supply a missing helper; the test is ci-stable's.
       - name: Replay Nightly preflight and runner picker from empty workspaces
         if: ${{ steps.scope.outputs.run_nightly != 'false' }}
         timeout-minutes: 1
         run: python3 -I tests/test_nightly_overlay_step_finds_its_script.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
 
       - name: Set up Node (the decide harness)
         if: ${{ steps.scope.outputs.run_nightly != 'false' }}

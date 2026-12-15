@@ -440,7 +440,6 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -592,7 +591,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -726,7 +724,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -825,7 +822,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -942,7 +938,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1111,7 +1106,6 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -3344,7 +3338,6 @@ jobs:
           restore-keys: webviews-test-history-${{ github.ref_name }}-
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.history-download.outcome == 'success'"
         continue-on-error: true
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -3489,7 +3482,6 @@ jobs:
         run: ./scripts/install-rust-ci.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -3618,7 +3610,6 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

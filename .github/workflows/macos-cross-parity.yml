@@ -194,6 +194,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       # otool and codesign in the run-time check come from the selected Xcode.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -224,10 +229,6 @@ jobs:
           path: ${{ runner.temp }}/mac
           merge-multiple: true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Run the Linux-built binaries beside the Mac-built ones
         run: |
           set -o pipefail
