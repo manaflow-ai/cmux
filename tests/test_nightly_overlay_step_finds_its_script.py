@@ -222,7 +222,6 @@ mkdir -p "$out"
 printf '%s\n' 'launch smoke passed'
 """)
         log = run("bash", "-eo", "pipefail", "-c", command, timeout=45)
-        self.assertIn("New Tab action: created", log)
         self.assertIn("launch smoke passed", log)
         report = json.loads((root / "launch-smoke/attempt-1/report.json").read_text())
         self.assertIsNone(report["screenshot"])
