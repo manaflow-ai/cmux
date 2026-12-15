@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 _PROCS_STUB = None
 try:
     import procs  # noqa: F401
-except OSError:
+except (ImportError, OSError):
     _PROCS_STUB = sys.modules["procs"] = types.ModuleType("procs")
 try:
     import xbench  # noqa: E402
