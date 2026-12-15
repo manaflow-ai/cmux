@@ -456,6 +456,9 @@ final class ChatScrollBench: NSObject {
 
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
+    /// The step's first frame carries its setup (seeding a pass took 2.7 s of main-thread CPU): not a frame's work
+    /// (verifier 005: SE and Pro Max `expand.worstCpuMs` 2711 and 2855).
+    private var setupFrame = false
     private var frameWallStart: CFTimeInterval = 0
     private var awakeSince = 0.0
     private var frameAwake = 0.0
@@ -1066,7 +1069,8 @@ final class ChatScrollBench: NSObject {
         }
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
-        let cpuMs = (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        let cpuMs = setupFrame ? 0 : (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        setupFrame = false
         let tickAt = CACurrentMediaTime()
         if cpuMs > 8 { stats.cpuOver8 += 1 }
         if cpuMs > 12 { stats.cpuOver12 += 1 }
@@ -1710,6 +1714,7 @@ final class ChatScrollBench: NSObject {
 
     private func startStep(now: CFTimeInterval) {
         stats = Stats()
+        setupFrame = true
         stats.cpuStart = Self.cpuSeconds(CLOCK_PROCESS_CPUTIME_ID)
         stats.mainCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         stepStart = now
