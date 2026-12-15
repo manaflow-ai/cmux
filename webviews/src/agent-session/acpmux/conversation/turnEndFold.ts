@@ -2027,6 +2027,10 @@ export function playTurnEnd(
         return;
       }
       const lag = viscousDelay.get(node) ?? 0;
+      // A held reply may still be fading after the slide landed. Replaying the slide with
+      // a negative delay longer than its duration can show an earlier position in WebKit
+      // when it samples just before the assigned start. Leave the row at its layout top.
+      if (elapsed >= lag + ms) return;
       restart(
         node,
         moving,

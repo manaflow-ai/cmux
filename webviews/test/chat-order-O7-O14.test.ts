@@ -400,6 +400,28 @@ test("O12: a pass after the first frames joins on the running clock, part way in
   }
 });
 
+test("O12b: a placement during the reply fade does not replay a finished slide", async () => {
+  const p = page();
+  const timeline = { currentTime: 100 };
+  Object.defineProperty(p.thread.ownerDocument, "timeline", { value: timeline });
+  const fold = playTurnEnd(p.thread, endOfTurn(p), "chat")!;
+  try {
+    p.runFrame();
+    const answer = p.thread.querySelector<HTMLElement>('[data-row-id="answer"]')!;
+    const slides = () => translates(p.played.filter((entry) => entry.node === answer));
+    const [move] = slides();
+    expect(move).toBeDefined();
+    // A later reply can still be fading after the kept rows have landed.
+    timeline.currentTime += move!.delay + move!.duration + 20;
+    answer.style.top = "144px";
+    await p.observed();
+    expect(slides()).toHaveLength(1);
+  } finally {
+    settleTurnEnd(p.thread, fold);
+    p.dom.window.close();
+  }
+});
+
 test("O13: with no live line mounted (reader scrolled away) a turn end is not captured and nothing plays", () => {
   const p = page();
   p.draw("worked-old", "worked", 0, 34);
