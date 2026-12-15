@@ -10,8 +10,9 @@
 //! `SignedHelperStaging`, the helper never runs from inside the app bundle (macOS would check
 //! the outermost app's grants): one verified copy per bundle id lives at the fixed path
 //! `~/Library/Application Support/cmux-next/helper/<bundle id>/<bundle name>.app`
-//! (`cmux_signed_bundle::helper_folder`), shared by every stager under the folder's lock,
-//! replaced in place when a build's helper differs, checked against the source bundle's
+//! (`cmux_signed_bundle::folder_for`: a side or tagged DEV build's own folder inside it),
+//! shared by every stager of that build under the folder's lock, replaced in place when the
+//! build's helper bytes changed, checked against the source bundle's
 //! designated requirement, and started with macOS responsibility disclaimed. One path for
 //! every build is what keeps macOS from asking again after an update: it keeps a
 //! screen-capture approval per executable path.
@@ -66,10 +67,11 @@ pub(crate) fn is_helper_bundle_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
-/// The folder of the helper with bundle id `bundle_id`'s one copy, shared with the acpmux
-/// share host and the app.
-pub(crate) fn staging_root(user_home: &Path, bundle_id: &str) -> PathBuf {
-    cmux_signed_bundle::helper_folder(user_home, bundle_id)
+/// The folder of the copy of `helper` (bundle id `bundle_id`): its build's own, keyed by the app
+/// that carries it (`cmux_signed_bundle::folder_for`), the same one the acpmux share host and
+/// the app name, so two builds never take turns replacing one copy.
+pub(crate) fn staging_root(user_home: &Path, helper: &Path, bundle_id: &str) -> PathBuf {
+    cmux_signed_bundle::folder_for(user_home, helper, bundle_id)
 }
 
 /// This daemon's folder of the old per-digest layout, and the folder its cleanup stops at.
@@ -88,7 +90,7 @@ pub(crate) fn stage(helper: &Path, user_home: &Path) -> Result<PathBuf, String> 
     let requirement = cmux_signed_bundle::designated_requirement(helper)?;
     let parts = cmux_signed_bundle::digest_parts(EXECUTABLE);
     let staged =
-        cmux_signed_bundle::stage(helper, &staging_root(user_home, &id), &parts, |copy| {
+        cmux_signed_bundle::stage(helper, &staging_root(user_home, helper, &id), &parts, |copy| {
             cmux_signed_bundle::verify(copy, &requirement)
         })?;
     let (legacy, stop) = legacy_root(user_home, &id);

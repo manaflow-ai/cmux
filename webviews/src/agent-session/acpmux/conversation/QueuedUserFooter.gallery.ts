@@ -254,6 +254,14 @@ export default agentPaneEntry({
       snapshot: snapshot(),
       play: checkRest,
     },
+    "send-now-help": {
+      note: "The full Send now explanation wraps above its control instead of ending in an ellipsis.",
+      snapshot: snapshot(),
+      play: async (ctx) => {
+        await ctx.hover({ selector: ".cv-user__send-now" });
+        await ctx.waitFor(() => ctx.document.querySelector(".ui-tooltip-detail"));
+      },
+    },
     stack: {
       note: "Three waiting steers, oldest first, hovering the newest: Copy, Retry, × then Send now; only the newest offers Send now and ends on its bubble's right edge, the sent row's gap under it; the upper steers, stuck to it as one group, keep their controls beside their bubbles.",
       snapshot: stack(),
