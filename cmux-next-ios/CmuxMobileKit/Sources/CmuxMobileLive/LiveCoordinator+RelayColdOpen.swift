@@ -1,4 +1,4 @@
-#if canImport(CmuxMobileLinkFFI)
+#if os(iOS) && canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 import CmuxMobileNotifications
 import Foundation
