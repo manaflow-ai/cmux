@@ -4,7 +4,7 @@ use cmux_terminal_prediction::OutputSignal::{
     AlternateScreen, ClearAtCursor, Concealed, CursorLeft, CursorLeftBy, Disruptive, Ignorable,
     Printable,
 };
-use cmux_terminal_prediction::{OutputSignal, TerminalOutputScanner};
+use cmux_terminal_prediction::{OutputSignal, OutputSkim, TerminalOutputScanner};
 
 fn scan_chunks(chunks: &[&str]) -> Vec<OutputSignal> {
     let mut scanner = TerminalOutputScanner::new();
@@ -326,4 +326,89 @@ fn a_c0_control_inside_a_control_sequence_runs_and_the_sequence_goes_on() {
     assert_eq!(scan("\x1b[3\x7f2m"), [Ignorable]);
     assert_eq!(scan("\x1b[8\x18m"), [Disruptive, Printable(b'm')]);
     assert_eq!(scan("\x1b[8\x1b[0m"), [Ignorable]);
+}
+
+#[test]
+fn skim_matches_byte_by_byte_scan_across_random_streams_and_chunk_splits() {
+    let pieces: &[&[u8]] = &[
+        b"Compiling cmux-tui v0.1.0\r\n",
+        b"\x1b[32m",
+        b"\x1b[0m",
+        b"\x1b[8m",
+        b"\x1b[28m",
+        b"\x1b[38;5;8m",
+        b"\x1b[48;2;255;8;128m",
+        b"\x1b[38:2::255:8:0m",
+        b"\x1b[1;2;3;4;5;6;7;9;31;42m",
+        b"\x1b[10;20H",
+        b"\x1b[K",
+        b"\x1b[2J",
+        b"\x1b[3D",
+        b"\x1b[s",
+        b"\x1b[u",
+        b"\x1b7",
+        b"\x1b8",
+        b"\x1b[?1049h",
+        b"\x1b[?1049l",
+        b"\x1b[?25l",
+        b"\x1b[?1048h",
+        b"\x1b[?1048l",
+        b"\x1b[#{",
+        b"\x1b[#}",
+        b"\x1b[!p",
+        b"\x1bc",
+        b"\x1b]0;window title with spaces\x07",
+        b"\x1b]52;c;SGVsbG8gd29ybGQ=\x1b\\",
+        b"\x1b]9;4;1;50\x18aborted",
+        b"\x1b_Ga=T,f=32;AAAAAAAAAAAAAAAAAAAAAAAAAAAA\x1b\\",
+        b"\x1b_Gsplit\x9c",
+        b"\x1bP0;0;0q#0;2;0;0;0#1~-\x1b\\",
+        b"\x1bP+q544e\x1b\\",
+        b"\x1b_not-kitty payload with \xc3\xa9 utf8 and \x85 c1",
+        b"\x1b(B",
+        b"\x1b(0",
+    ];
+    let mut state: u64 = 0x5EED_CAFE_BABE_1234;
+    let mut next = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 33) as usize
+    };
+
+    for case in 0..200 {
+        let mut stream = Vec::new();
+        for _ in 0..32 {
+            stream.extend_from_slice(pieces[next() % pieces.len()]);
+        }
+        let mut oracle = TerminalOutputScanner::new();
+        let mut fast = TerminalOutputScanner::new();
+        let mut at = 0usize;
+        while at < stream.len() {
+            let chunk_len = 1 + (next() % 29);
+            let end = (at + chunk_len).min(stream.len());
+            let chunk = &stream[at..end];
+            at = end;
+
+            let mut expected = OutputSkim::default();
+            for signal in oracle.scan(chunk) {
+                match signal {
+                    Ignorable | Concealed(_) => {}
+                    AlternateScreen(entered) => {
+                        expected.alternate_screen = Some(entered);
+                        expected.touched_the_screen = true;
+                    }
+                    _ => expected.touched_the_screen = true,
+                }
+            }
+            let got = fast.skim(chunk);
+            assert_eq!(got, expected, "case {case}: skim mismatch on chunk {chunk:?}");
+            assert_eq!(
+                fast.is_concealed(),
+                oracle.is_concealed(),
+                "case {case}: conceal state diverged on chunk {chunk:?}"
+            );
+        }
+        // Verify post-stream parse state by feeding a conceal-revealing restore and screen switch.
+        let probe = b"\x1b8\x1b[?1049l\x1b[#}\x1b[0m\x1b[?1049h";
+        assert_eq!(fast.scan(probe), oracle.scan(probe), "case {case}: post-stream state diverged");
+    }
 }
