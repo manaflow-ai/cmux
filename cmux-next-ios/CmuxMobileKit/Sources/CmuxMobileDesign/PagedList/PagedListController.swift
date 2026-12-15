@@ -797,10 +797,63 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// A section of the list: the screen's sections in the list's look, with a header and a footer
     /// when they have one; the edges and the list's own header and footer plain and ungrouped.
+    ///
+    /// The layout asks for every section again on every invalidation that changes the data (each
+    /// apply), so a section is built once per look (header, footer, first) and environment and
+    /// copied after: building a list section from its configuration for each of a few hundred
+    /// sections on every apply held the main thread (PagedList stress, up-medium-sections: 280-390 ms
+    /// a second of hitches, against 2-8 for the same flood in one section).
     private func layoutSection(_ index: Int, _ environment: any NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
-        guard case .rows(_, let header, let footer)? = dataSource.sectionIdentifier(for: index) else {
-            return Self.plainSection(environment)
+        let key = dataSource.sectionIdentifier(for: index)
+        let look: SectionLook
+        if case .rows(_, let header, let footer)? = key {
+            look = SectionLook(rows: true, header: header, footer: footer, first: index == firstRowsSection, spacing: sectionSpacing)
+        } else {
+            look = SectionLook(rows: false, header: false, footer: false, first: false, spacing: nil)
         }
+        let place = SectionEnvironment(environment)
+        if place != builtFor {
+            builtFor = place
+            built.removeAll(keepingCapacity: true)
+        }
+        if let section = built[look], let copy = section.copy() as? NSCollectionLayoutSection { return copy }
+        let section = look.rows ? makeSection(look, environment) : Self.plainSection(environment)
+        built[look] = section
+        return section.copy() as? NSCollectionLayoutSection ?? section
+    }
+
+    /// What a section's layout is built from: whether it holds the screen's rows, its header and
+    /// footer, and whether it is the first of the screen's sections (no gap above it).
+    private struct SectionLook: Hashable {
+        var rows: Bool
+        var header: Bool
+        var footer: Bool
+        var first: Bool
+        var spacing: CGFloat?
+    }
+
+    /// The parts of the layout environment a list section is built for: the container's size and
+    /// insets and the traits (text size, size class, scale, direction).
+    private struct SectionEnvironment: Equatable {
+        var size: CGSize
+        var insets: NSDirectionalEdgeInsets
+        var traits: UITraitCollection
+
+        init(_ environment: any NSCollectionLayoutEnvironment) {
+            size = environment.container.effectiveContentSize
+            insets = environment.container.effectiveContentInsets
+            traits = environment.traitCollection
+        }
+    }
+
+    /// Sections built per look, for ``builtFor``.
+    private var built: [SectionLook: NSCollectionLayoutSection] = [:]
+    private var builtFor: SectionEnvironment?
+    /// The index of the first of the screen's sections (nil: none), as of the last update.
+    private var firstRowsSection: Int?
+
+    private func makeSection(_ look: SectionLook, _ environment: any NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+        let header = look.header, footer = look.footer
         var config = UICollectionLayoutListConfiguration(appearance: appearance == .insetGrouped ? .insetGrouped : .plain)
         config.backgroundColor = .clear
         // A plain list's rows draw their own separators (a list separator asks each hosted row for
@@ -813,10 +866,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         config.leadingSwipeActionsConfigurationProvider = nil
         config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in self?.swipeConfiguration(at: indexPath) }
         let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-        if let sectionSpacing {
+        if let spacing = look.spacing {
             // The gap between the screen's sections, none above the first.
-            let first = shape.firstIndex { if case .rows = $0.key { true } else { false } }
-            section.contentInsets.top = index == first ? 0 : sectionSpacing
+            section.contentInsets.top = look.first ? 0 : spacing
         }
         return section
     }
@@ -1011,6 +1063,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         items = next
         order = newOrder
         shape = newShape
+        firstRowsSection = newShape.firstIndex { if case .rows = $0.key { true } else { false } }
         heads = newHeads
         showsEdge = newShowsEdge
         showsNewerEdge = newShowsNewerEdge
