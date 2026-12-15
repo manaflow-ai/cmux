@@ -761,6 +761,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if addingToGroupTab != nil { addingToGroupTab = nil }
         if savedGroupsChooser != nil { savedGroupsChooser = nil }
         if renamingTab != nil { renamingTab = nil }
+        // The grid's More, about the workspace: its questions go unanswered too.
+        if renamingWorkspace != nil { renamingWorkspace = nil }
+        if groupingWorkspace != nil { groupingWorkspace = nil }
+        if closingWorkspace != nil { closingWorkspace = nil }
         // The close's question waits on the person's answer: answered "no", the tab stays.
         resolvePendingClose(false)
         if forkingTab != nil { forkingTab = nil }
@@ -1925,6 +1929,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The tab whose name the person is editing (the screen shows the field).
     public var renamingTab: WorkspaceTab?
+    /// The grid's More asked about the workspace itself (+WorkspaceMenu): Rename…'s
+    /// field, Move Workspace to New Group's, and Close Workspace's question. The screen shows them.
+    var renamingWorkspace: Workspace?
+    var groupingWorkspace: Workspace?
+    var closingWorkspace: Workspace?
     /// The titles tabs had before this phone named them (Rename Tab…), by tab: what Clear Tab Name
     /// shows again until the Mac's list arrives.
     @ObservationIgnored private var titlesBeforeNaming: [String: String] = [:]

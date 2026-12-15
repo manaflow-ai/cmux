@@ -139,6 +139,13 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// Nil (the default): the drawer makes them of the page menu's own first short titles
     /// (`TabsKitMenuItem.drawerBar(of:)`). Empty: no bar.
     func drawerBar(for tab: TabsKitTab) -> [TabsKitMenuItem]?
+    /// The host's own sections of the grid's More menu (the top-right ellipsis), under the kit's
+    /// rows about every tab (Close All Tabs): what the tabs belong to, when the host has actions
+    /// for it (a window, a workspace). A section's `title` is its header (the workspace's name over
+    /// short rows about it); a row with `children` opens as a submenu. Read when the menu's rows
+    /// are, so keep it cheap. A host that draws the grid's More itself (a host bar,
+    /// `TabsKitTheme.Metrics.hostBar`) shows the same sections with `TabsKitMenuRows`. Default: none.
+    func overviewMenu() -> [TabsKitMenuSection]
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -252,6 +259,7 @@ extension TabsDataSource {
     public func pageMenu(for tab: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]] { pageMenu(for: tab) }
     public func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool { false }
     public func drawerBar(for tab: TabsKitTab) -> [TabsKitMenuItem]? { nil }
+    public func overviewMenu() -> [TabsKitMenuSection] { [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}

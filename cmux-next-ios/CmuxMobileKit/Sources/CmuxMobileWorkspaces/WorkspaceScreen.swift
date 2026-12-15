@@ -281,6 +281,9 @@ public struct WorkspaceScreen: View {
                     .keyboardShortcut(.defaultAction)
             }
             .modifier(TabMoveAndGroupSheets(source: source))
+            // The grid's More, about the workspace itself: Rename…, Move Workspace to
+            // New Group and Close Workspace ask here, as from its row in Workspaces.
+            .modifier(WorkspaceMenuQuestions(source: source, moreSize: hostBar ? 36 : TabsKitTheme.mobile.metrics.overviewTopControl))
             // Closing a tab with a running program asks first (Codex QA F9).
             // While a page is pushed (Screens, Panes, a tab group), its own copy of this question shows (this screen is under it).
             .alert(source.pendingClose?.title ?? "", isPresented: Binding(
@@ -483,6 +486,9 @@ struct WorkspaceHostBar: ViewModifier {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Menu {
                                     Button("Close All Tabs", systemImage: "xmark", role: .destructive) { requestsCloseAll = true }
+                                    // The workspace's own actions (Rename, Pin, its group,
+                                    // Duplicate, Close Workspace), under the rows about every tab.
+                                    WorkspaceGridMenuRows(source: source)
                                 } label: {
                                     Label("More", systemImage: "ellipsis")
                                 }
@@ -625,4 +631,14 @@ struct WorkspaceGridHeader: View {
     }
 }
 
+/// The workspace's own rows of the grid's More, read from the source in a view of their own: the
+/// bar's items (rebuilt with the screen) only name this view, and what the rows read (the pin, the
+/// Mac's groups, its link) re-runs these rows alone.
+private struct WorkspaceGridMenuRows: View {
+    let source: WorkspaceTabsSource
+
+    var body: some View {
+        TabsKitMenuRows(source.overviewMenu())
+    }
+}
 #endif

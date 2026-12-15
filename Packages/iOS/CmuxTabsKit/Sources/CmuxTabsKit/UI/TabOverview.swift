@@ -672,7 +672,9 @@ struct TabOverview<Source: TabsDataSource>: View {
         let y = layout.safeTop + 4 + d / 2
         return ZStack(alignment: .topLeading) {
             Menu {
-                Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)
+                Button(OverviewMenu.closeAllTitle, systemImage: OverviewMenu.closeAllSymbol, role: .destructive, action: onCloseAll)
+                // The host's own sections (a workspace's actions), under the rows about every tab.
+                OverviewHostMenu(source: source)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
