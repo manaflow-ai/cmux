@@ -32,6 +32,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -93,13 +94,6 @@ def producer_provenance_problems(manifest: dict) -> list[str]:
     return problems
 
 
-def allowed_product_artifacts(run_id: int, source_sha: str) -> tuple[str, ...]:
-    return (
-        f"cmux-nightly-prebuilt-app-{run_id}",
-        f"{reuse.NIGHTLY_NEXT.product_prefix}{source_sha}",
-    )
-
-
 def check_run(run: dict, repo: str) -> None:
     if run.get("event") not in PRODUCER_EVENTS:
         raise reuse.Miss(f"run {run.get('id')} is a {run.get('event')} run, not push")
@@ -119,21 +113,28 @@ def check_manifest(manifest: dict, key: str, run_id: int) -> None:
         raise reuse.Miss(f"record recipe {manifest.get('recipe')!r} is not {RECIPE}")
     if manifest.get("key") != key:
         raise reuse.Miss("the record names another key")
-    if manifest.get("run_id") != run_id:
+    if type(manifest.get("run_id")) is not int or manifest["run_id"] != run_id:
         raise reuse.Miss("the record names another run than the one that uploaded it")
+    attempt = manifest.get("run_attempt")
+    if type(attempt) is not int or attempt < 1:
+        raise reuse.Miss("the record has no valid producer attempt")
     sha = str(manifest.get("source_sha", ""))
     if not reuse.SHA.match(sha):
         raise reuse.Miss("the record has no valid source_sha")
-    product_artifact = str(manifest.get("product_artifact", ""))
-    if product_artifact not in allowed_product_artifacts(run_id, sha):
-        raise reuse.Miss(f"unexpected product artifact {product_artifact!r}")
+    # Only the split release job uploads a bare archive without a prebuilt handoff.
+    if manifest.get("producer_job") == "build-nightly-app":
+        expected_artifact = f"{reuse.NIGHTLY_NEXT.product_prefix}{sha}"
+    else:
+        expected_artifact = f"cmux-nightly-prebuilt-app-{run_id}"
+    if manifest.get("product_artifact") != expected_artifact:
+        raise reuse.Miss(f"expected product artifact {expected_artifact!r}")
     if not reuse.DIGEST.match(str(manifest.get("archive_sha256", ""))):
         raise reuse.Miss("the record has no valid archive_sha256")
     archive_name = str(manifest.get("archive_name", ""))
     if not archive_name or "/" in archive_name or archive_name.startswith(".") or not archive_name.endswith(".tar.gz"):
         raise reuse.Miss(f"invalid archive name {archive_name!r}")
     size = manifest.get("archive_bytes")
-    if not isinstance(size, int) or not 0 < size <= reuse.MAX_ARCHIVE_BYTES:
+    if type(size) is not int or not 0 < size <= reuse.MAX_ARCHIVE_BYTES:
         raise reuse.Miss(f"archive size {size!r} is out of range")
     job_name = manifest.get("producer_job")
     if job_name not in PRODUCER_JOBS:
@@ -143,11 +144,53 @@ def check_manifest(manifest: dict, key: str, run_id: int) -> None:
         raise reuse.Miss("untrusted provenance: " + "; ".join(problems))
 
 
-def check_producer_job(jobs: list[dict], run_id: int, expected_job: str) -> None:
+def check_producer_job(page: dict, manifest: dict, workflow_sha: str) -> None:
+    jobs = page.get("jobs")
+    count = page.get("total_count")
+    if type(count) is not int or count > 100 or not isinstance(jobs, list) or len(jobs) != count:
+        raise reuse.Miss("incomplete or oversized producer attempt job list")
+    expected_job = manifest["producer_job"]
     matched = [job for job in jobs if job.get("name") == expected_job]
-    if not any(job.get("status") == "completed" and job.get("conclusion") == "success" for job in matched):
-        states = ", ".join(f"{j.get('name')}: {j.get('conclusion') or j.get('status')}" for j in matched)
-        raise reuse.Miss(f"run {run_id}'s {expected_job} did not succeed ({states or 'missing'})")
+    if len(matched) != 1:
+        raise reuse.Miss(f"expected exactly one {expected_job} job")
+    job = matched[0]
+    for field in ("run_id", "run_attempt"):
+        if type(job.get(field)) is not int or job[field] != manifest[field]:
+            raise reuse.Miss(f"producer job has a different {field}")
+    if job.get("head_sha") != workflow_sha:
+        raise reuse.Miss("producer job has a different workflow revision")
+    if job.get("status") != "completed" or job.get("conclusion") != "success":
+        raise reuse.Miss(f"run {manifest['run_id']}'s {expected_job} did not succeed")
+
+
+def check_handoff(handoff: dict, manifest: dict) -> None:
+    # The artifact name is shared across reruns. Identical app bytes alone cannot
+    # distinguish a replacement from the original producer's handoff.
+    expected = {
+        "schema": prebuild.HANDOFF_SCHEMA,
+        "run_id": str(manifest["run_id"]),
+        "run_attempt": str(manifest["run_attempt"]),
+        "archive": manifest["archive_name"],
+        "bytes": manifest["archive_bytes"],
+        "sha256": manifest["archive_sha256"],
+        **{k: manifest[k] for k in ("source_sha", "producer_job", "ref", "clean_env", "cache_trust")},
+    }
+    if not isinstance(handoff, dict):
+        raise reuse.Miss("invalid prebuilt handoff")
+    for field, value in expected.items():
+        if handoff.get(field) != value:
+            raise reuse.Miss(f"prebuilt handoff disagrees with the record on {field}")
+
+
+def check_prebuilt_bundle(bundle: Path, manifest: dict) -> None:
+    try:
+        with zipfile.ZipFile(bundle) as artifact:
+            entries = [info for info in artifact.infolist() if info.filename == prebuild.MANIFEST_NAME]
+            if len(entries) != 1 or entries[0].file_size > reuse.MAX_JSON_BYTES:
+                raise reuse.Miss("expected one bounded prebuilt handoff manifest")
+            check_handoff(json.loads(artifact.read(entries[0])), manifest)
+    except (zipfile.BadZipFile, OSError, ValueError) as error:
+        raise reuse.Miss("unreadable prebuilt handoff manifest") from error
 
 
 def trusted_records(artifacts: list[dict], key: str, repository_id: str) -> list[dict]:
@@ -166,12 +209,21 @@ def trusted_records(artifacts: list[dict], key: str, repository_id: str) -> list
 
 
 def try_record(api: reuse.Api, item: dict, key: str, repo: str, out_dir: Path, products: Path, scratch: Path) -> dict[str, str]:
-    run_id = int(item["workflow_run"]["id"])
-    check_run(api.json(f"actions/runs/{run_id}"), repo)
-    jobs = api.json(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100").get("jobs", [])
+    record_run = item["workflow_run"]
+    run_id = int(record_run["id"])
+    run = api.json(f"actions/runs/{run_id}")
+    check_run(run, repo)
+    # The workflow revision can differ from the resolved build source in the handoff.
+    workflow_sha = run.get("head_sha", "")
+    if run.get("id") != run_id or not reuse.SHA.fullmatch(workflow_sha) or record_run.get("head_sha") != workflow_sha:
+        raise reuse.Miss("record and Nightly workflow run disagree")
     manifest = reuse.read_record(api, item, scratch)
     check_manifest(manifest, key, run_id)
-    check_producer_job(jobs, run_id, manifest["producer_job"])
+    # A later rerun must not erase a successful checkpoint or vouch for a failed
+    # producer. The manifest's attempt is immutable; the latest jobs view is not.
+    attempt = manifest["run_attempt"]
+    page = api.json(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    check_producer_job(page, manifest, workflow_sha)
     query = urllib.parse.urlencode({"name": manifest["product_artifact"], "per_page": 10})
     artifacts = [
         a for a in api.json(f"actions/runs/{run_id}/artifacts?{query}").get("artifacts", [])
@@ -179,10 +231,16 @@ def try_record(api: reuse.Api, item: dict, key: str, repo: str, out_dir: Path, p
     ]
     if len(artifacts) != 1:
         raise reuse.Miss(f"run {run_id} has no unexpired {manifest['product_artifact']}")
+    product_run = artifacts[0].get("workflow_run") or {}
+    for field in ("id", "repository_id", "head_repository_id", "head_branch", "head_sha"):
+        if product_run.get(field) != record_run[field]:
+            raise reuse.Miss(f"product and record disagree on workflow run {field}")
     bundle = scratch / f"product-{artifacts[0].get('id')}.zip"
     api.download(artifacts[0]["archive_download_url"], bundle)
     archive: Path | None = None
     try:
+        if manifest["producer_job"] != "build-nightly-app":
+            check_prebuilt_bundle(bundle, manifest)
         archive = reuse.extract_verified(bundle, manifest, out_dir)
     finally:
         bundle.unlink(missing_ok=True)
@@ -195,6 +253,7 @@ def try_record(api: reuse.Api, item: dict, key: str, repo: str, out_dir: Path, p
         "hit": "true",
         "products_dir": str(products),
         "source_run_id": str(run_id),
+        "source_run_attempt": str(attempt),
         "source_sha": manifest["source_sha"],
         "archive_sha256": manifest["archive_sha256"],
         "producer_job": manifest["producer_job"],
@@ -267,6 +326,8 @@ def record(args: argparse.Namespace, env: dict[str, str]) -> dict:
         **prov,
     }
     check_manifest(manifest, args.key, run_id)
+    if args.prebuilt_manifest:
+        check_handoff(src, manifest)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
