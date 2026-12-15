@@ -169,6 +169,15 @@ class RunnerSetTests(unittest.TestCase):
                     self.assertIsNone(hosted.search(line), line)
                     self.assertNotIn("hosted_saturated", line)
 
+    def test_guest_install_keeps_the_shared_vm_route(self) -> None:
+        # This workflow has a twin on main. The owned fallback must move
+        # together on both branches and still provide Docker for services.
+        workflow = "cloud-vm-guest-install.yml"
+        jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+        runs_on = runs_on_text(jobs["guest-install"], f"{workflow}#guest-install")
+        shared = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
+        self.assertTrue(runs_on.endswith(f"|| {shared} }}}}"), runs_on)
+
     def test_netem_guests_exclude_general_linux_jobs(self) -> None:
         # A runner with both labels can take a job asking only for cmux-linux
         # before the job that requested the VM gets a chance to start.
@@ -176,7 +185,6 @@ class RunnerSetTests(unittest.TestCase):
             ("backend.yml", "test"),
             ("billing.yml", "billing"),
             ("ci-web.yml", "web-db-migrations"),
-            ("cloud-vm-guest-install.yml", "guest-install"),
             ("cmux-projection-publish.yml", "build"),
             ("release-rails.yml", "rails"),
             ("web-validation.yml", "database"),
