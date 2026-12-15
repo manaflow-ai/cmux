@@ -89,8 +89,6 @@ GATEWAY_CLIENTS = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
-    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
-    "stable-next.yml#perf-budgets-fleet",
 })
 
 # Control-plane jobs run repository-local checks or redispatch queued gates on a
@@ -336,6 +334,19 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
                 self.assertIn("container", job, "RFD 0030 slots require the container hook")
 
+    def test_packed_slot_timeouts_cover_runner_placement(self) -> None:
+        # GitHub counts the container hook's placement wait against the job timeout.
+        # Match the slot's 17-minute cap and 10-minute minimum for running the steps.
+        for key, job in jobs():
+            if "cmux-ctl-linux-x64" not in str(job.get("runs-on", "")):
+                continue
+            timeout = str(job.get("timeout-minutes", ""))
+            if timeout.startswith("${{"):  # The performance planner computes its own budget.
+                continue
+            with self.subTest(job=key):
+                self.assertGreaterEqual(int(timeout), 17 + 10,
+                                        "allow time for runner placement before the job steps")
+
     def test_signed_in_clients_stay_on_the_tailnet_gateway(self) -> None:
         signed_in = sorted(key for key, job in jobs() if on_gateway(job) and tailnet_only(job))
         self.assertIn("chat-move-nightly-readback.yml#readback-fleet", signed_in)
@@ -473,20 +484,27 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                          "&& 'cmux-ctl-linux-x64' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
-    def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
-        """stable-next.yml's lane jobs (env LANE) post the annotations of the run's job named LANE
-        (stable_next_slack.py job_reasons matches by name). A gate whose id took -fleet for the hook keeps
-        `name: LANE`, so its Slack lane still finds its reasons and the check run keeps its name."""
-        document = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())
-        jobs = document["jobs"]
+    def test_stable_does_not_repeat_nightly_perf_or_drop_release_checks(self) -> None:
+        workflow = (WORKFLOWS / "stable-next.yml").read_text()
+        jobs = yaml.safe_load(workflow)["jobs"]
+        self.assertNotIn("--suite=budgets", workflow)
+        self.assertNotIn("perf-budgets-fleet", jobs)
+        self.assertNotIn("slack-perf-budgets", jobs)
+        gates = ["crash-class", "sign", "smoke-27", "smoke-26", "soak"]
+        self.assertCountEqual(jobs["publish"]["needs"], ["plan", *gates])
+        self.assertCountEqual(jobs["publish"]["if"].split(" && "), [
+            "needs.plan.outputs.go == 'true'", "!cancelled()",
+            *(f"needs.{gate}.result == 'success'" for gate in gates),
+        ])
+        # The shared reporter still displays its speed row. Skipped is distinct from a measured pass.
+        self.assertIn("perf-budgets=skipped", jobs["report"]["steps"][-1]["env"]["RESULTS"])
         lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
-        self.assertIn("slack-perf-budgets", lanes)
+        self.assertCountEqual(lanes, [f"slack-{gate}" for gate in gates])
         for job_id, job in lanes.items():
             lane = job["env"]["LANE"]
             with self.subTest(job=job_id):
                 gates = [need for need in job.get("needs") or [] if jobs[need].get("name", need) == lane]
                 self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")
-        self.assertEqual(jobs["perf-budgets-fleet"].get("name"), "perf-budgets")
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")

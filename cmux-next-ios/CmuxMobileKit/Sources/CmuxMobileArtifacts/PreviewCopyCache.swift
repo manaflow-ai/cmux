@@ -33,7 +33,19 @@ final class PreviewCopyCache: @unchecked Sendable {
     let root: URL
     let limitBytes: Int64
     let largestBytes: Int64
+    /// The kept copies' folders: a read, and the moment a keep puts its folder in place. Never
+    /// held while bytes are written or the kept files are counted: a page of a conversation reads
+    /// its pictures here on the main thread, and it waited for both (a 3 MB picture written, then
+    /// every kept file counted, each time a picture read from the Mac was kept).
     private let lock = NSLock()
+    /// One count of the kept files at a time.
+    private let trimLock = NSLock()
+    /// Marks copies as shown, after the read that showed them has answered.
+    private let shown = DispatchQueue(label: "dev.cmux.mobile.kept-copies.shown", qos: .utility)
+    /// A keep's folder while its bytes are written, beside the kept copies (the same volume: it
+    /// moves into place whole). One a keep never finished is removed by a later count.
+    static let stagingPrefix = ".keeping-"
+    static let stagingLife: TimeInterval = 3600
 
     init(root: URL, limitBytes: Int64 = 512 << 20, largestBytes: Int64 = 128 << 20) {
         self.root = root
@@ -72,11 +84,18 @@ final class PreviewCopyCache: @unchecked Sendable {
     /// The kept copy's bytes (mapped, not read), marked opened now. Nil when the file is not the
     /// size its record says.
     func data(of kept: Kept) -> Data? {
-        lock.withLock {
+        let data = lock.withLock { () -> Data? in
             guard let data = try? Data(contentsOf: kept.data, options: .mappedIfSafe), Int64(data.count) == kept.size else { return nil }
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.data.deletingLastPathComponent().path)
             return data
         }
+        guard data != nil else { return nil }
+        // Shown now: written after this read has answered (the next count waits for it).
+        let folder = kept.data.deletingLastPathComponent().path
+        let now = Date()
+        shown.async { [lock] in
+            lock.withLock { try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: folder) }
+        }
+        return data
     }
 
     /// Keeps the finished read at `file` as `path`'s copy for `scope`. Best effort: a copy that
@@ -90,39 +109,68 @@ final class PreviewCopyCache: @unchecked Sendable {
         keep(scope: scope, path: path, size: Int64(data.count), tag: tag) { try data.write(to: $0) }
     }
 
-    private func keep(scope: String, path: String, size: Int64, tag: String, write: (URL) throws -> Void) {
+    /// Internal for tests, which hold a write to see who waits for it.
+    func keep(scope: String, path: String, size: Int64, tag: String, write: (URL) throws -> Void) {
         guard !tag.isEmpty, size > 0, size <= largestBytes else { return }
-        lock.withLock {
+        // Written whole beside the kept copies first, outside the lock: a read waits only for
+        // the folder to move into place.
+        let staging = root.appendingPathComponent(Self.stagingPrefix + UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            try write(staging.appendingPathComponent("data"))
+            try JSONEncoder().encode(Record(size: size, tag: tag)).write(to: staging.appendingPathComponent("record.json"))
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            return
+        }
+        let kept = lock.withLock { () -> Bool in
             let folder = folder(scope: scope, path: path)
             try? FileManager.default.removeItem(at: folder)
             do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try write(folder.appendingPathComponent("data"))
-                // The record goes last: a copy without one is not a kept copy.
-                try JSONEncoder().encode(Record(size: size, tag: tag))
-                    .write(to: folder.appendingPathComponent("record.json"), options: .atomic)
+                try FileManager.default.moveItem(at: staging, to: folder)
+                return true
             } catch {
-                try? FileManager.default.removeItem(at: folder)
-                return
+                try? FileManager.default.removeItem(at: staging)
+                return false
             }
-            trim()
         }
+        if kept { trimLock.withLock { trim() } }
     }
 
     /// Removes the least recently opened copies while the whole is over `limitBytes`.
+    /// Runs as a trim begins (tests hold one to see who waits for it).
+    var willTrim: (@Sendable () -> Void)?
+
+    /// Counts the kept files and removes the ones shown longest ago past the limit. Outside the
+    /// readers' lock but for each removal: a read never waits for the count.
     private func trim() {
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: keys) else { return }
-        var copies: [(folder: URL, opened: Date, bytes: Int64)] = folders.map { folder in
-            let opened = (try? folder.resourceValues(forKeys: Set(keys)))?.contentModificationDate ?? .distantPast
+        willTrim?()
+        // The reads so far count as shown.
+        shown.sync {}
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey]
+        guard let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys)) else { return }
+        var copies: [(folder: URL, opened: Date, bytes: Int64)] = []
+        for folder in folders {
+            let opened = (try? folder.resourceValues(forKeys: keys))?.contentModificationDate ?? .distantPast
+            if folder.lastPathComponent.hasPrefix(Self.stagingPrefix) {
+                // A keep still writing is left alone; one that never finished goes.
+                if opened.timeIntervalSinceNow < -Self.stagingLife { try? FileManager.default.removeItem(at: folder) }
+                continue
+            }
             let size = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("data").path))?[.size] as? NSNumber
-            return (folder, opened, size?.int64Value ?? 0)
+            copies.append((folder, opened, size?.int64Value ?? 0))
         }
         copies.sort { $0.opened < $1.opened }
         var total = copies.reduce(0) { $0 + $1.bytes }
         for copy in copies where total > limitBytes {
-            try? FileManager.default.removeItem(at: copy.folder)
-            total -= copy.bytes
+            let removed = lock.withLock { () -> Bool in
+                // Shown or kept again since it was counted: it is not the oldest any more.
+                let now = (try? URL(fileURLWithPath: copy.folder.path).resourceValues(forKeys: keys))?.contentModificationDate
+                guard now == copy.opened else { return false }
+                try? FileManager.default.removeItem(at: copy.folder)
+                return true
+            }
+            if removed { total -= copy.bytes }
         }
     }
 
@@ -135,7 +183,7 @@ final class PreviewCopyCache: @unchecked Sendable {
     var byteCount: Int64 {
         lock.withLock {
             let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-            return folders.reduce(Int64(0)) { total, folder in
+            return folders.filter { !$0.lastPathComponent.hasPrefix(Self.stagingPrefix) }.reduce(Int64(0)) { total, folder in
                 let size = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("data").path))?[.size] as? NSNumber
                 return total + (size?.int64Value ?? 0)
             }

@@ -952,7 +952,12 @@ struct DemoDriver {
         await until(30) { model.connectionState.isAttached }
         await until(20) { model.debugState != "-" && !model.debugState.contains("draws=0 ") }
         await pause(1.5)
-        model.composerText = #"clear; for i in 0 1 2 3 4 5 6 7; do printf "\e[4${i}m   "; done; printf "\e[0m\n"; "#
+        // pair-e2e's terminal leg (`-cmux-mobile-terminal-e2e`) relaunches the phone to read what the Mac
+        // printed while it was gone: the colour rows' `clear` erased exactly that (run 20261211T164942Z-30540),
+        // so that leg gets the rows without it. (Without the rows at all, the leg's first typed line never
+        // reached the Mac: run 20261211T174357Z-28078.)
+        let clear = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-terminal-e2e") ? "" : "clear; "
+        model.composerText = clear + #"for i in 0 1 2 3 4 5 6 7; do printf "\e[4${i}m   "; done; printf "\e[0m\n"; "#
             + #"for i in 0 1 2 3 4 5 6 7; do printf "\e[10${i}m   "; done; printf "\e[0m\n"; "#
             + #"printf "\e[31mred \e[32mgreen \e[33myellow \e[34mblue \e[35mmagenta \e[36mcyan \e[1;37mbold\e[0m \e[2mfaint\e[0m\n""#
         model.send()
@@ -1118,17 +1123,14 @@ struct DemoDriver {
         await pause(2.0)
     }
 
-    /// The Chief tab (its root is the conversation), send (receipt, Chief's tapback, typing,
-    /// reply), tapback Chief's reply, send again, scroll.
+    /// The Chief tab (its root is the conversation), send (receipt, typing, reply), send
+    /// again, scroll. The iPhone offers no tapbacks (`ConversationFeatures.iOSTapbacks`).
     private func chief() async {
         let hook = ChiefDemoHook.shared
         shell.tab = .chief
         await pause(2.4)
         hook.lab("send thanks! what's the status?")
-        await pause(6.5)
-        // The tapback bar has no lab verb upstream; react through the store.
-        hook.react("thumbsup")
-        await pause(2.2)
+        await pause(8.7)
         hook.lab("send yes, allow it")
         await pause(6.5)
         hook.scroll(toTop: true)
