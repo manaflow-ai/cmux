@@ -26,14 +26,14 @@ RUNNER_TEMP="$runner_temp" npm_config_prefix="$prefix" PATH="$fake_bin:$PATH" \
   bash "$ROOT_DIR/scripts/create-dmg-kit.sh" pack
 
 archive="$runner_temp/live-code-variant/create-dmg-kit.tar.gz"
-mapfile -t entries < <(tar -tzf "$archive")
-[[ "${entries[*]}" == *"./lib/node_modules/create-dmg/cli.js"* ]] || {
+entries="$(tar -tzf "$archive")"
+printf '%s\n' "$entries" | grep -Fqx './lib/node_modules/create-dmg/cli.js' || {
   echo "FAIL: kit archive has no create-dmg cli" >&2
   exit 1
 }
-[[ "$(printf '%s\n' "${entries[@]}" | grep -c '/lib/node_modules/create-dmg/cli.js$')" == 1 ]] || {
+[[ "$(printf '%s\n' "$entries" | grep -c '/lib/node_modules/create-dmg/cli.js$')" == 1 ]] || {
   echo "FAIL: kit archive contains stale or nested create-dmg copies" >&2
-  printf '%s\n' "${entries[@]}" >&2
+  printf '%s\n' "$entries" >&2
   exit 1
 }
 
