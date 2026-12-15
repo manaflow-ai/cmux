@@ -202,5 +202,82 @@ class UnpackRefusesTest(unittest.TestCase):
         self.assertEqual(self.bundle.verify(self.tmp / "out"), [])
 
 
+# `gh` for the publish step: logs each call; MODE says how GitHub answers.
+#   missing  no release yet (view: "release not found"), every write works
+#   spent    every call refused as the job token's spent hour (the api_call_log shim's text, main 12-15)
+#   broken   release view fails with a server error (not "not found")
+FAKE_PUBLISH_GH = """#!/bin/sh
+echo "$*" >> "$(dirname "$0")/gh-calls"
+case "$MODE" in
+  spent)
+    echo "gh: API rate limit exceeded: this token's hour has 0 core calls left, held for NIGHTLY attest and publish until 1797339946 (scripts/ci/api_call_log/gh, API_CALL_LOG_RESERVE_FLOOR=200)" >&2
+    exit 1 ;;
+esac
+case "$1 $2" in
+  "release view")
+    [ "$MODE" = broken ] && { echo "HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/releases/tags/t)" >&2; exit 1; }
+    echo "release not found" >&2; exit 1 ;;
+  "release download") echo "no assets match the file pattern" >&2; exit 1 ;;
+esac
+exit 0
+"""
+
+
+def publish_step_script() -> str:
+    """The run block of ci-fast-guards.yml's publish-bundle job, as the runner would execute it."""
+    lines = (SOURCE / ".github/workflows/ci-fast-guards.yml").read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "publish-bundle:")
+    run = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+    indent = len(lines[run + 1]) - len(lines[run + 1].lstrip())
+    body = []
+    for line in lines[run + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        body.append(line[indent:])
+    return "\n".join(body) + "\n"
+
+
+class PublishStepTest(unittest.TestCase):
+    """publish-bundle on a main push: GitHub refusing a spent token hour leaves the bundle for the next main push
+    instead of failing the run whose conclusion merge-main reads as the commit's guard verdict
+    (scripts/ci/last_green_base.py). main 8d0e85fbb and 88dacb1d3 (12-15) went red on `gh release create` after
+    `gh release view` was refused for the spent hour and read as "no release yet"."""
+
+    def run_step(self, mode):
+        tmp = Path(tempfile.mkdtemp(prefix="gmg-pub-step-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        fake = tmp / "bin"
+        fake.mkdir()
+        (fake / "gh").write_text(FAKE_PUBLISH_GH)
+        (fake / "gh").chmod(0o755)
+        script = tmp / "step.sh"
+        script.write_text(publish_step_script())
+        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "MODE": mode, "RUNNER_TEMP": str(tmp),
+               "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": "manaflow-ai/cmux", "TAG": "gh-merge-green-bundle"}
+        env.pop("BASH_ENV", None)
+        r = subprocess.run(["bash", "-e", str(script)], cwd=SOURCE, capture_output=True, text=True, env=env,
+                           timeout=120)
+        calls = (fake / "gh-calls").read_text() if (fake / "gh-calls").exists() else ""
+        return r, calls
+
+    def test_a_spent_token_hour_leaves_the_bundle_for_the_next_push(self):
+        r, calls = self.run_step("spent")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("::warning::", r.stdout)
+        self.assertNotIn("release create", calls)
+
+    def test_no_release_yet_creates_it_and_uploads(self):
+        r, calls = self.run_step("missing")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("release create", calls)
+        self.assertIn("release upload", calls)
+
+    def test_a_failed_release_read_is_not_taken_for_no_release(self):
+        r, calls = self.run_step("broken")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("release create", calls)
+        self.assertNotIn("release upload", calls)
+
+
 if __name__ == "__main__":
     unittest.main()
