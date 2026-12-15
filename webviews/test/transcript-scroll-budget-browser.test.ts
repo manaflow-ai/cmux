@@ -65,8 +65,12 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
     await vite?.close();
   });
 
-  /** One wheel step and one virtual frame; the trace's TimeStamp marks where the frame begins. */
-  async function step(page: Page, clock: VirtualClock, dy: number): Promise<void> {
+  /**
+   * One wheel step and one virtual frame; the trace's TimeStamp marks where the frame begins. False
+   * when the view was already at the end the step scrolls toward (the rows' measured heights can end
+   * the way back down a step or two early), and nothing scrolled.
+   */
+  async function step(page: Page, clock: VirtualClock, dy: number): Promise<boolean> {
     await page.evaluate(() => {
       console.timeStamp("cmux-scroll-budget-frame");
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -85,9 +89,15 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
     // The scroll event comes with the browser's next frame; it never comes when the view is at an end.
     const moved = await Promise.race([
       page.evaluate(() => (window as unknown as { __scrolled: Promise<void> }).__scrolled.then(() => true)),
-      new Promise<false>((resolve) => setTimeout(() => resolve(false), 2000)),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 1000)),
     ]);
     if (!moved) {
+      // Read only after a second of the browser's own frames: the layout is clean, nothing is forced.
+      const atEnd = await page.evaluate((down) => {
+        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+        return down ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1 : scroller.scrollTop <= 0;
+      }, dy > 0);
+      if (atEnd) return false;
       const state = await page.evaluate(() => {
         const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
         return {
@@ -109,6 +119,7 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
       );
     }
     await clock.step(FRAME_MS);
+    return true;
   }
 
   async function heapBytes(cdp: CDPSession): Promise<number> {
@@ -158,8 +169,10 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
   async function round(page: Page, clock: VirtualClock, cdp: CDPSession): Promise<RoundValues> {
     const before = await heapBytes(cdp);
     await startTrace(cdp);
-    for (let index = 0; index < STEPS; index += 1) await step(page, clock, -STEP_PX);
-    for (let index = 0; index < STEPS; index += 1) await step(page, clock, STEP_PX);
+    for (let index = 0; index < STEPS; index += 1)
+      if (!(await step(page, clock, -STEP_PX))) throw new Error("scroll budget: the transcript ran out of rows above");
+    // Back down to the latest row, where the round began.
+    for (let index = 0; index < STEPS + 10; index += 1) if (!(await step(page, clock, STEP_PX))) break;
     const { forced, frameMs } = roundCost(await stopTrace(cdp));
     await clock.settle({ maxMs: 500, dtMs: FRAME_MS });
     const after = await heapBytes(cdp);
