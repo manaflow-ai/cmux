@@ -636,6 +636,8 @@ private struct ComposeOptionLabel: View {
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Developer > Switches > New Workspace Icons (`DevSwitch.composeIcons`).
+    @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
 
     var body: some View {
         Group {
@@ -649,6 +651,13 @@ private struct ComposeOptionLabel: View {
                         chevron
                     }
                     words.lineLimit(4)
+                }
+            } else if ComposeIconStyle(iconSwitch) == .baseline {
+                // The glyph sits on the title's line, not centered between title and subtitle.
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    tileView
+                    words.lineLimit(1)
+                    chevron
                 }
             } else {
                 HStack(spacing: 14) {
@@ -664,16 +673,7 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        Image(systemName: symbol)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(theme.colors.label.color)
-            .frame(width: tile, height: tile)
-            .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
-            }
-            .accessibilityHidden(true)
+        ComposeOptionIcon(symbol: symbol, style: ComposeIconStyle(iconSwitch), column: tile)
     }
 
     private var words: some View {
@@ -697,6 +697,82 @@ private struct ComposeOptionLabel: View {
                 .foregroundStyle(theme.colors.label3.color)
                 .rotationEffect(.degrees(open ? 180 : 0))
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The New Workspace panel's row icon treatments (Developer > Switches > New Workspace Icons). Every one
+/// keeps the same column width, so titles, child rows and the Mac header stay aligned.
+enum ComposeIconStyle: String, CaseIterable {
+    /// A filled rounded square with a hairline border (today).
+    case tile
+    /// A: no tile, a regular-weight glyph in the secondary label color, centered in its column.
+    case bare
+    /// B: a borderless, quieter rounded square with a regular-weight glyph.
+    case soft
+    /// C: a borderless circular plate.
+    case circle
+    /// D: no tile, the glyph on the title's baseline, in the title's color.
+    case baseline
+    /// E: no tile, the symbol's fill variant, hierarchical.
+    case filled
+
+    init(_ raw: String) { self = Self(rawValue: raw) ?? .tile }
+}
+
+/// A row's icon in one `ComposeIconStyle`.
+struct ComposeOptionIcon: View {
+    let symbol: String
+    let style: ComposeIconStyle
+    let column: CGFloat
+
+    var body: some View {
+        icon.accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch style {
+        case .tile:
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
+                }
+        case .bare:
+            Image(systemName: symbol)
+                .font(.body)
+                .imageScale(.large)
+                .foregroundStyle(theme.colors.label2.color)
+                .frame(width: column, height: column)
+        case .soft:
+            Image(systemName: symbol)
+                .font(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color.opacity(0.7), in: .rect(cornerRadius: 8, style: .continuous))
+        case .circle:
+            Image(systemName: symbol)
+                .font(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .circle)
+        case .baseline:
+            Image(systemName: symbol)
+                .font(.callout)
+                .imageScale(.large)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column)
+        case .filled:
+            Image(systemName: symbol)
+                .symbolVariant(.fill)
+                .symbolRenderingMode(.hierarchical)
+                .font(.body)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
         }
     }
 }
