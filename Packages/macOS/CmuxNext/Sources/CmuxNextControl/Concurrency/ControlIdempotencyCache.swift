@@ -68,7 +68,8 @@ public final class ControlIdempotencyCache: Sendable {
             var child = items.count - 1
             while child > 0 {
                 let parent = (child - 1) >> 1
-                if items[parent].sequence <= items[child].sequence { break }
+                guard let up = items[checked: parent], let down = items[checked: child],
+                      down.sequence < up.sequence else { break }
                 items.swapAt(parent, child)
                 child = parent
             }
@@ -76,9 +77,8 @@ public final class ControlIdempotencyCache: Sendable {
 
         mutating func popMin() -> Item? {
             guard !items.isEmpty else { return nil }
-            if items.count == 1 { return items.removeLast() }
-            let minimum = items[0]
-            items[0] = items.removeLast()
+            items.swapAt(0, items.count - 1)
+            let minimum = items.removeLast()
             siftDown(from: 0)
             return minimum
         }
@@ -93,12 +93,16 @@ public final class ControlIdempotencyCache: Sendable {
 
         private mutating func siftDown(from start: Int) {
             var parent = start
-            let total = items.count
-            while (parent << 1) + 1 < total {
+            while let current = items[checked: parent] {
                 let left = (parent << 1) + 1
-                let right = left + 1
-                let smallest = (right < total && items[right].sequence < items[left].sequence) ? right : left
-                if items[parent].sequence <= items[smallest].sequence { break }
+                guard let leftItem = items[checked: left] else { break }
+                var smallest = left
+                var smallestSequence = leftItem.sequence
+                if let rightItem = items[checked: left + 1], rightItem.sequence < smallestSequence {
+                    smallest = left + 1
+                    smallestSequence = rightItem.sequence
+                }
+                guard smallestSequence < current.sequence else { break }
                 items.swapAt(parent, smallest)
                 parent = smallest
             }
