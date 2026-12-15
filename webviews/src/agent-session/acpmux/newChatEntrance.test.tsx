@@ -115,14 +115,11 @@ afterEach(async () => {
   saved.clear();
 });
 
-/** A folder no chat has used: the plain new chat offers its repo tour, the part over the composer. */
-const tour = { onTake: () => undefined, onDismiss: () => undefined };
-
 /** A new chat as the chat view lays it out: the plain new chat over the dock's composer. */
 function Pane({ entrance, hero = true, chat }: { entrance?: NewChatEntrance; hero?: boolean; chat?: string }) {
   return (
     <div className="acpmux-main" data-new-chat="">
-      {hero && <EmptyState tour={tour} {...(entrance ? { entrance } : {})} {...(chat ? { entranceKey: chat } : {})} />}
+      {hero && <EmptyState {...(entrance ? { entrance } : {})} {...(chat ? { entranceKey: chat } : {})} />}
       <div className="acpmux-dock">
         <div className="acpmux-composer">
           <textarea aria-label="Message" />
