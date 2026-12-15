@@ -392,7 +392,7 @@ class Evidence(unittest.TestCase):
                      if runner_pools.X64_UBUNTU.match(label) and not runner_pools.TIER_LINUX.match(label)}
         # CI_OVERFLOW_LINUX routes to Namespace 4x8 separately from the typed pools.
         reachable.add("nscloud-ubuntu-24.04-amd64-4x8")
-        # The Namespace macOS member of cmux-need-mac26-12c has probe health too.
+        # A Namespace macOS pool member, if one is added back, has probe health too.
         reachable |= {label for spec in pools.values() for label in runner_pools.allowed(spec, pools)
                       if runner_pools.NAMESPACE_MACOS.match(label)}
         self.assertEqual(set(switch.HEALTH_LABELS), reachable)
