@@ -469,6 +469,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
     # The LAN cache fetch download-prebuilt-ghosttykit.sh tries before GitHub (#57515).
     "scripts/ci/lan_cache_fetch.py",
+    # embed-cef.sh clones the CEF framework into the bundle with it (APFS clone-dedup, #82654).
+    "scripts/ci/apfs_clone.py",
     # zig-fetch-all.sh seeds the Ghostty build from these locked archives and download helpers.
     "scripts/ci/seed-zig-package-archives.sh", "scripts/ci/zig-packages.lock",
     "scripts/ci/zig-packages-r2.sh", "scripts/ci/github-release-download.sh",
