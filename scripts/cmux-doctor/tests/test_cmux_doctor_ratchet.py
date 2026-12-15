@@ -118,6 +118,17 @@ class CliTests(unittest.TestCase):
             capture_output=True, text=True,
         )
 
+    def test_baseline_is_read_from_the_judged_root_and_a_tree_without_one_is_skipped(self) -> None:
+        # The pre-push hook runs the CLI from its trusted copy and passes no --baseline: the pushed tree's own
+        # baseline is data read from --root, and a tree from before the ratchet is not judged.
+        cmd = [sys.executable, str(CLI), "--root", str(self.root), "--pack", "webviews", "--policy", str(self.policy)]
+        skipped = subprocess.run([*cmd, "--ratchet"], capture_output=True, text=True)
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertIn("ratchet skipped", skipped.stderr)
+        self.assertEqual(subprocess.run([*cmd, "--write-baseline"], capture_output=True, text=True).returncode, 0)
+        self.assertTrue((self.root / "scripts" / "cmux-doctor" / "baseline.tsv").is_file())
+        self.assertEqual(subprocess.run([*cmd, "--ratchet"], capture_output=True, text=True).returncode, 0)
+
     def test_ratchet_end_to_end(self) -> None:
         wrote = self.run_cli("--write-baseline")
         self.assertEqual(wrote.returncode, 0, wrote.stderr)

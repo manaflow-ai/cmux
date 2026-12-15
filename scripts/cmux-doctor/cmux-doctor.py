@@ -124,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Apply the safe rewrites (fixes.py) to the files the scan reads, then report what is left",
     )
-    p.add_argument("--baseline", default=None, help="Baseline file (default: baseline.tsv beside this script)")
+    p.add_argument("--baseline", default=None, help="Baseline file (default: scripts/cmux-doctor/baseline.tsv in --root, the tree judged: the pre-push hook runs this script from its trusted copy and reads the pushed tree's baseline only as data)")
     p.add_argument("--policy", default=None, help="Rule policy file (default: ratchet-policy.json beside this script)")
     p.add_argument(
         "--list-packs",
@@ -154,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     root = pathlib.Path(args.root).resolve() if args.root else default_repo_root()
-    baseline_path = pathlib.Path(args.baseline) if args.baseline else ratchet.BASELINE_PATH
+    baseline_path = pathlib.Path(args.baseline) if args.baseline else root / ratchet.BASELINE_REL
     policy_path = pathlib.Path(args.policy) if args.policy else ratchet.POLICY_PATH
     # A sparse checkout (wt) leaves pack roots out: their files are not there to scan, so their baseline lines are
     # neither fixed nor rewritten from this tree.
@@ -172,6 +172,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cmux-doctor: wrote {count} finding(s) to {baseline_path}")
         return 0
 
+    if args.ratchet and not baseline_path.is_file():
+        # A tree from before the ratchet (an old branch's push): nothing to compare with, so nothing is judged.
+        print(f"cmux-doctor: no {baseline_path}; ratchet skipped (this tree predates it)", file=sys.stderr)
+        return 0
     changed_base = args.base if args.changed else None
     report = run_doctor(root, packs, changed_base=changed_base)
     if args.fix:
