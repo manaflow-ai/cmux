@@ -8928,9 +8928,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       const rows = "html" in params && chatRowsState() === "on" ? { rows: "on" } : undefined;
       // The chat's render seed, its rows as data, rides with the copy or its miss (chatSnapshot/dataSeed.ts);
       // a forget carries none. Built here, at a write the page already makes when quiet or hidden.
-      const shown = snapshotRef.current;
       const seed =
-        ("html" in params || "miss" in params) && shown?.sessionId === snapshotSession ? seedOf(shown) : undefined;
+        "html" in params || "miss" in params
+          ? seedOf(snapshotSession, snapshotRef.current, transcriptAnchor.current)
+          : undefined;
       return callNative("chat.snapshot.put", {
         ...params,
         ...rows,

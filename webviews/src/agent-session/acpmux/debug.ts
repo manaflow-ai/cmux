@@ -30,7 +30,6 @@ import { chipProbe } from "./chipProbe";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 import type { PasteProbeOptions } from "./pasteProbe";
 import type { TypingLoadOptions } from "./typingLoadDebug";
-import { seedOf } from "./chatSnapshot/dataSeed";
 import type { OnboardingReplayScenario } from "./onboardingReplay";
 
 // `window.cmuxAcpmuxDebug`, called by the DEBUG `debug.agent_pane` socket method. The first
@@ -168,6 +167,7 @@ export function createAcpmuxDebug(
     sessionId?(): string | undefined;
     /// The pane's toasts (paneNotices `transient`).
     toast?(text: string): void;
+    chatSeed?(): unknown;
     automation?: automation.AutomationHost;
   },
   wire: AcpWireLog = acpWire,
@@ -520,8 +520,7 @@ export function createAcpmuxDebug(
     },
 
     chatSeed() {
-      const shown = host.automation?.snapshot();
-      return (shown && seedOf(shown)) ?? null;
+      return host.chatSeed?.() ?? null;
     },
     chatState() {
       return host.automation

@@ -116,7 +116,7 @@ await requireBrowserLane("chat-render-seed-browser.test.ts", async () => {
   for (const arm of ["same rows", "one row changed"] as const) {
     describe(arm, () => {
       test("the relaunch's first frame is the quit's last, and live rows move nothing", async () => {
-        const pane = await papercutPane(() => browser, { turns: 30, running: false });
+        const pane = await papercutPane(() => browser, { turns: 30, running: false, warmTimeoutMs: 200_000 });
         try {
           // 1. Before quit: scrolled up into the chat, the seed built as the page builds it at the quit.
           const before = await pane.open({ width: 900, height: 700 });
@@ -131,7 +131,9 @@ await requireBrowserLane("chat-render-seed-browser.test.ts", async () => {
           );
           expect(seed).toBeTruthy();
           expect(quit.rows.length).toBeGreaterThan(3);
+          expect(quit.rows.map((row) => row.id)).toContain(seed.anchor?.rowId);
           await before.close();
+          const attaches = pane.methods.filter((method) => method === "_acpmux/attach").length;
 
           // 2. After relaunch: acpmux holds its attach; the host serves the seed before the bundle runs.
           if (arm === "one row changed") pane.recordAway(1, "turn_result", { status: "completed" });
@@ -156,9 +158,13 @@ await requireBrowserLane("chat-render-seed-browser.test.ts", async () => {
             expect(Math.abs(box.height - quit.rows[i]!.height)).toBeLessThanOrEqual(1);
           }
           expect(Math.abs(first.scrollTop - quit.scrollTop)).toBeLessThanOrEqual(1);
-          // Mildly interactive while it connects: text selects, and the composer takes keys.
+          // Overscan can start on an offscreen, non-selectable footer. Select a reply the reader can see.
           const selected = await page.evaluate((selector) => {
-            const node = document.querySelector(selector);
+            const view = document.querySelector(".acpmux-scroll")!.getBoundingClientRect();
+            const node = [...document.querySelectorAll(selector)].find((el) => {
+              const rect = el.getBoundingClientRect();
+              return rect.top >= view.top && rect.bottom <= view.bottom && el.textContent?.includes("Answer ");
+            });
             if (!node) return "";
             const range = document.createRange();
             range.selectNodeContents(node);
@@ -167,12 +173,17 @@ await requireBrowserLane("chat-render-seed-browser.test.ts", async () => {
             return getSelection()?.toString() ?? "";
           }, TRANSCRIPT_ROW);
           expect(selected.length).toBeGreaterThan(0);
+          expect(selected).toContain("Answer ");
 
           // 3. acpmux answers: nothing moves.
           await watchShifts(page);
           pane.stall([]);
-          // The attach answered: the stand-in sent it, and the page read it (two frames later at most).
-          await pane.sent("_acpmux/attach", 0);
+          // The first page already attached. Wait for this page's request and for it to leave the seed.
+          await pane.sent("_acpmux/attach", attaches);
+          await page.waitForFunction((session) => {
+            const state = window.cmuxAcpmuxDebug?.chatState();
+            return state?.sessionId === session && state.connection !== "connecting" && !state.unavailable;
+          }, PAPERCUT_CHAT);
           await paints(page, 4);
           await paints(page, 20);
           const after = await stopShifts(page);

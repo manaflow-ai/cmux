@@ -185,6 +185,8 @@ export async function papercutPane(
     otherSessions?: Array<{ sessionId: string; cwd: string }>;
     /// Test-only Vite plugins, kept optional so existing papercut lanes stay unchanged.
     vitePlugins?: PluginOption[];
+    /// Bounds only the initial transform of the dev server's module graph, before any page opens.
+    warmTimeoutMs?: number;
     /// Delay older-history replies to exercise the native scroll path while a page is in flight.
     historyDelayMs?: number;
     /// Older pages (`_acpmux/events` with `beforeSeq`) honor the asked `limit` and `maxBytes` as acpmux
@@ -406,7 +408,7 @@ export async function papercutPane(
       plugins: options.vitePlugins,
     });
     await vite.listen();
-    await warmViteServer(vite, "/");
+    await warmViteServer(vite, "/", { timeoutMs: options.warmTimeoutMs });
     pagePort = (vite.httpServer!.address() as { port: number }).port;
     stopPages = () => vite.close();
   }

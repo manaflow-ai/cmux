@@ -21,13 +21,12 @@ afterAll(() => {
 });
 
 const seedModule = await importWithDom(() => import("../src/agent-session/acpmux/chatSnapshot/dataSeed"));
-const { buildSeed, readSeed, takeBootSeed, seedTaken, resetSeedsForTests, SEED_GLOBAL, SEED_MISS_GLOBAL } = seedModule;
+const { buildSeed, seedOf, readSeed, takeBootSeed, seedTaken, resetSeedsForTests, SEED_GLOBAL, SEED_MISS_GLOBAL } =
+  seedModule;
 const { reuseRows, withSeedRows, sameValue } = await importWithDom(
   () => import("../src/agent-session/acpmux/seedRows"),
 );
-const { keptLayouts, notePlace, placeOf } = await importWithDom(
-  () => import("../src/agent-session/acpmux/transcriptKeptLayouts"),
-);
+const { keptLayouts } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptKeptLayouts"));
 const { LayeredMap } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/layeredMap"));
 const { emptySnapshot } = await importWithDom(() => import("../src/agent-session/acpmux/snapshotCache"));
 
@@ -123,11 +122,21 @@ test("a refused seed records why and draws nothing", () => {
   expect(win()[SEED_MISS_GLOBAL]).toBe("format");
 });
 
-test("the reader's place is kept per chat for its seed", () => {
-  notePlace(SESSION, { rowId: "r3", offset: 12 });
-  expect(placeOf(SESSION)).toEqual({ rowId: "r3", offset: 12 });
-  notePlace(SESSION, null);
-  expect(placeOf(SESSION)).toBeNull();
+test("a seed reads the mounted transcript at save time and ignores a stale session", () => {
+  const shown = chat([row(1), row(2), row(3)]);
+  const place = { rowId: "r2", offset: 12.5 };
+  let following = false;
+  let reads = 0;
+  const read = () => {
+    reads++;
+    return following ? null : place;
+  };
+  expect(seedOf(SESSION, shown, read)?.anchor).toEqual(place);
+  following = true;
+  expect(seedOf(SESSION, shown, read)?.anchor).toBeNull();
+  expect(seedOf("previous", shown, read)).toBeUndefined();
+  expect(seedOf(SESSION, undefined, read)).toBeUndefined();
+  expect(reads).toBe(2);
 });
 
 test("live rows equal to the seed keep the seed's objects and array; a changed row alone is replaced", () => {

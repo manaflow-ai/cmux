@@ -15,7 +15,7 @@ import type { ScrollAnchor } from "../transcript/scrollAnchors";
 import type { DrawnHeight } from "../transcript/drawnHeight";
 import type { KeptHeight, RowHeight } from "../conversation/keptLayouts";
 import { LayeredMap } from "../conversation/layeredMap";
-import { keptLayouts, placeOf } from "../transcriptKeptLayouts";
+import { keptLayouts } from "../transcriptKeptLayouts";
 import { cappedCopy, emptySnapshot } from "../snapshotCache";
 
 /// The seed's format (seed.rs SEED_FORMAT): another one is refused by the host, never migrated.
@@ -191,9 +191,15 @@ export function adoptSeedLayout(seed: ReadSeed): void {
   keptLayouts.adopt(seed.sessionId, heights, LayeredMap.empty<DrawnHeight>().with(drawn));
 }
 
-/// The seed of the chat `snapshot` shows, at the reader's place now (VirtualTranscript `notePlace`).
-export function seedOf(snapshot: AcpmuxSnapshot): ChatSeed | undefined {
-  return buildSeed(snapshot, placeOf(snapshot.sessionId));
+/// Read the mounted list's place when saving. A pending write from the previous chat must never
+/// capture the new chat's rows or ask its list for a position.
+export function seedOf(
+  sessionId: string | undefined,
+  snapshot: AcpmuxSnapshot | undefined,
+  readAnchor: (() => ScrollAnchor | null | undefined) | undefined,
+): ChatSeed | undefined {
+  if (!sessionId || snapshot?.sessionId !== sessionId) return undefined;
+  return buildSeed(snapshot, readAnchor?.());
 }
 
 /// For tests: forget every taken seed.
