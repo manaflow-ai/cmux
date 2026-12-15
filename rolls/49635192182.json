@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49635192182",
+  "recorded_at": "2026-12-15T20:20:21Z",
+  "reason": "cmux-tui a6dc5bbaaa71 changes the image's cmux-tui (pinned 1fdf47e6d6c5)",
+  "dry_run": false,
+  "cmux_tui": "a6dc5bbaaa711622d7320449b933b2904e6cca40",
+  "fixes": [
+    {
+      "sha": "d25528a6bad689bd15384a2e7920e1c49686814e",
+      "mergedAt": "2026-12-15T19:38:28Z",
+      "subject": "perf(render-tap): 64-bit word bitset and SWAR dirty-row coalescing (#84647)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T20:20:21Z",
+    "snapshot_id": "sh-2e886b4a91144e948e03259e2d5266e2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49635192182): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0063150642f4c1f9e3cdcfffc22869000733b2ec",
+    "image": "cloud-native-auto-a6dc5bba-49635192182-1",
+    "revision": "ci-49635192182-1",
+    "at": "2026-12-15T20:20:21Z"
+  },
+  "rolled_back": false
+}
