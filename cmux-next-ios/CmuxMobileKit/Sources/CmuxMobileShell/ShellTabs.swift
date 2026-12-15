@@ -23,7 +23,8 @@ import SwiftUI
 import OSLog
 import UIKit
 
-/// Chief, Workspaces, Feed, Settings, and Search apart at the bar's trailing end; the Feed only while ``FeedGate`` allows it
+/// Chief, Workspaces, Feed, Settings, and Search apart at the bar's trailing end (a shortcut to the
+/// Workspaces list's search, ``ShellModel/openWorkspacesSearch()``); the Feed only while ``FeedGate`` allows it
 /// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
 /// content scrolls: it never minimizes to the selected tab's pill. Whether it
@@ -39,7 +40,13 @@ struct ShellTabs: View {
 
     var body: some View {
         @Bindable var shell = shell
-        TabView(selection: $shell.tab) {
+        // Picking Search never selects it: it opens the Workspaces list's search instead.
+        let selection = Binding<RootTab>(
+            get: { shell.tab },
+            set: { tab in
+                if tab == .search { shell.openWorkspacesSearch() } else { shell.tab = tab }
+            })
+        TabView(selection: selection) {
             // The main Chief's conversation (``ChiefScreen``). Its glyph is the Mac's Chief mark
             // (the Chief panel's `bubble.left.fill`; a tab bar draws the fill variant itself), not
             // Home's house: the tab is a conversation now, no longer a Home list.
@@ -69,18 +76,15 @@ struct ShellTabs: View {
                 .modifier(TabBarProbeHost())
             }
             // The search role, drawn apart at the bar's trailing end (with
-            // `tabViewSearchActivation(.searchTabSelection)` below); while it is selected the bar
-            // gives way to the search field (``SearchTabContent``).
+            // `tabViewSearchActivation(.searchTabSelection)` below). It has no page of its own: a
+            // tap opens the Workspaces list's search (`selection` above), so this never shows.
             Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
-                SearchTabContent(shell: shell)
-                    .modifier(TabBarVisibility(shell: shell, tab: .search))
-                    .modifier(TabBarProbeHost())
+                Color.clear
             }
         }
         .tabBarMinimizeBehavior(.never)
-        // Picking the Search tab activates its field. It is also what draws the tab apart, bottom
-        // right: without it iOS 27 lays Search out inline as one more tab (checked on an iOS 27.2
-        // simulator, 2026-12-13).
+        // What draws the Search tab apart, bottom right: without it iOS 27 lays Search out inline
+        // as one more tab (checked on an iOS 27.2 simulator, 2026-12-13).
         .tabViewSearchActivation(.searchTabSelection)
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         // From launch, before a restore or a notification opens a workspace.
@@ -133,35 +137,6 @@ private struct SettingsTabContent: View {
             saveAppearance: { shell.saveAppearance($0, for: $1) }
         ) {
             SidebarToolbarItem(sidebar: shell.sidebar)
-        }
-    }
-}
-
-/// The Search tab's content (``WorkspaceSearchScreen``), built from the shell model alone for the
-/// same reason as ``FeedTabContent``. The field is `.searchable` on the tab's stack: iOS 26 puts
-/// it in the bottom bar in the tab's place. It takes focus (and the keyboard comes up) each time
-/// the tab is picked, as Apple's apps' search tabs do; scrolling the results or opening one puts
-/// the keyboard away, and the query stays for the next visit.
-private struct SearchTabContent: View {
-    let shell: ShellModel
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        @Bindable var shell = shell
-        NavigationStack {
-            WorkspaceSearchScreen(store: shell.store, query: shell.searchQuery) { workspace, status in
-                focused = false
-                shell.openSearchResult(workspace, status: status)
-            }
-            .navigationTitle("Search")
-            .toolbar { SidebarToolbarItem(sidebar: shell.sidebar) }
-        }
-        .searchable(text: $shell.searchQuery, prompt: "Workspaces, branches, folders, chats")
-        .searchFocused($focused)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .onChange(of: shell.tab, initial: true) { _, tab in
-            if tab == .search { focused = true }
         }
     }
 }

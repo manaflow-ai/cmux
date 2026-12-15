@@ -13,6 +13,16 @@ public extension View {
             .autocorrectionDisabled()
             .background { PullDownSearch() }
     }
+
+    /// The same search, which the caller can also open: `isPresented` set brings the field out of
+    /// its tuck, active (the bar's Search tab opening the Workspaces list's search).
+    func cmuxMobilePullDownSearch(text: Binding<String>, isPresented: Binding<Bool>) -> some View {
+        searchable(text: text, isPresented: isPresented, placement: .navigationBarDrawer(displayMode: .automatic),
+                   prompt: "Search")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .background { PullDownSearch() }
+    }
 }
 
 /// Starts the list with the search field tucked under the navigation bar,

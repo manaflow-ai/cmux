@@ -28,8 +28,9 @@ private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// "home tab on iOS will turn into Chief and it will simply be a single conversation of the main
 /// chief"); it was Home, a list of the Mac's conversations.
 enum RootTab: String, Hashable, CaseIterable {
-    /// `search` is the bar's separate search tab (`Tab(role: .search)`): iOS 26 draws it apart,
-    /// at the bar's trailing end, and turns the bar into its search field while it is selected.
+    /// `search` is the bar's separate search tab (`Tab(role: .search)`, drawn apart at the bar's
+    /// trailing end). It is never the selected tab: picking it opens the Workspaces list's search
+    /// (``ShellModel/openWorkspacesSearch()``).
     case chief, workspaces, feed, settings, search
 
     /// The tab a launch argument names (`-cmux-mobile-tab`). `home`, the Chief tab's name before it
@@ -83,8 +84,19 @@ final class ShellModel {
         }
     }
 
-    /// The Search tab's field (``RootTab/search``): kept while the person visits a result.
-    var searchQuery = ""
+    /// Counts the Search tab's taps (``openWorkspacesSearch()``): each one opens the Workspaces
+    /// list's search field with the keyboard up (`WorkspacesList`'s `searchRequest`).
+    var workspacesSearchRequest = 0
+
+    /// The bar's Search tab was tapped: the Workspaces tab (as it was, when it is the one showing)
+    /// with its list's search field focused. From another tab, a workspace page left open on
+    /// Workspaces goes back to the list first, so the field is there to focus.
+    func openWorkspacesSearch() {
+        if tab != .workspaces, !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
+        tab = .workspaces
+        workspacesSearchRequest &+= 1
+    }
+
     var tab: RootTab = .chief {
         didSet {
             // With the Feed hidden it is never selected, whoever asks (a notification, a demo,
@@ -737,7 +749,6 @@ final class ShellModel {
                 live.showing(macIDs: nil)
             }
         case .feed, .search:
-            // Search lists every Mac's workspaces, as the Workspaces list does with nothing open.
             live.showing(macIDs: nil)
         case .chief, .settings:
             live.showing(macIDs: [])
@@ -927,7 +938,7 @@ final class ShellModel {
         case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: settingsPath.count
-        // Its results open on Workspaces: nothing is pushed on Search.
+        // Never selected (``openWorkspacesSearch()``).
         case .search: 0
         }
     }
