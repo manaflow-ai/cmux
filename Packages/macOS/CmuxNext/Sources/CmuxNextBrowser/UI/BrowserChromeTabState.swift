@@ -179,6 +179,7 @@ struct BrowserChromeTabSwitch {
                 BrowserChromeTabHooks(chrome: chrome, state: state).apply()
                 chrome.toolbarButtons.bind(tab, modes: state.modes)
                 chrome.render()
+                chrome.bindProgressLine()
                 BrowserWakingAddress.syncAnnotatePage(on: chrome, tab: tab, designMode: state.modes.designMode)
                 chrome.updateMachineBadge()
                 BrowserPageArea(container: chrome.contentContainer).show(chrome.tab.contentView)

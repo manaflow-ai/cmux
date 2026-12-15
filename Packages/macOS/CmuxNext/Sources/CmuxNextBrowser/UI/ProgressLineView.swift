@@ -22,15 +22,24 @@ final class ProgressLineView: NSView {
 
     /// Follows `tab.loadProgress` only while `browser.showLoadingBar` is enabled, so default
     /// browser loads incur zero progress-bar observation wakes.
+    ///
+    /// Each pass reads the setting and the tab before it checks `isAwaitingTab` (a plain property, never tracked):
+    /// a pass that returned before reading anything tracked would leave the loop armed on nothing, and the line
+    /// would stop following the tab once the wait for a new tab ends. The chrome binds again when the same tab
+    /// comes back from that wait, so what changed during it shows at once.
     func bind(tab: any BrowserTab, design: DesignSettings, isAwaitingTab: @escaping @MainActor () -> Bool) {
         observation?.cancel()
         observation = ObservationLoop { [weak self, weak tab] in
-            guard let self, !isAwaitingTab() else { return }
-            guard design.browserShowsLoadingBar, let tab else {
+            guard let self else { return }
+            let shows = design.browserShowsLoadingBar
+            let progress = shows ? tab?.loadProgress : nil
+            let loading = shows ? tab?.state.showsLoad : nil
+            guard !isAwaitingTab() else { return }
+            guard let progress, let loading else {
                 self.set(progress: 0, visible: false)
                 return
             }
-            self.set(progress: tab.loadProgress, visible: tab.state.showsLoad)
+            self.set(progress: progress, visible: loading)
         }
     }
 
