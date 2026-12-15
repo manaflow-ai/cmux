@@ -3,7 +3,7 @@ import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
 import CmuxNextDesign
-import CmuxNextSidebar
+@testable import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
 import Testing
