@@ -23,6 +23,7 @@ public struct CodeBoxesLabRoot: View {
             arguments.firstIndex(of: flag).flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
         }
         isPairing = value("-cmux-mobile-code-boxes") != "email"
+        if let clip = value("-cmux-mobile-code-boxes-clipboard") { UIPasteboard.general.string = clip }
         let look = value("-cmux-mobile-gallery-appearance")
         scheme = look == "dark" ? .dark : look == "light" ? .light : nil
     }
