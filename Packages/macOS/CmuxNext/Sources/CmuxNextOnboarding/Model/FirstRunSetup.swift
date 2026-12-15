@@ -29,6 +29,7 @@ public final class FirstRunSetup {
         self.skipsOnboarding = skipsOnboarding
         self.cardWait = cardWait
         shows = !skipsOnboarding && ["pending", "reopened"].contains(defaults.string(forKey: Self.stateKey) ?? "")
+        hiddenChiefNeed = defaults.string(forKey: Self.chiefAgentHiddenKey).flatMap(ChiefAgentCard.Need.init(rawValue:))
     }
 
     @ObservationIgnored private let skipsOnboarding: Bool
@@ -44,23 +45,39 @@ public final class FirstRunSetup {
     private var agentsModel: AgentsStepModel?
 
     /// The agent Chief answers through when no route is configured: the person's own Claude Code.
-    public static let chiefAgentID = "claude"
+    public static let chiefAgentID = ChiefAgentCard.agentID
+    /// UserDefaults: the ``ChiefAgentCard/Need`` the person hid the Chief card in; it stays away, across launches,
+    /// while Claude Code lacks the same thing (cmux#84215: Hide used to last until the next launch only).
+    public static let chiefAgentHiddenKey = "home.firstRun.chiefAgentCardHidden"
 
-    /// Hide on the Chief card: it stays away until the next launch.
-    private var chiefAgentHidden = false
+    /// Hide on the Chief card: the state it was hidden in (``chiefAgentHiddenKey``).
+    private var hiddenChiefNeed: ChiefAgentCard.Need?
+
+    /// What the person's own Claude Code lacks, by acpmux's read alone, whatever engine a Chief runs on: acpmux
+    /// answered and Claude Code is not installed, or its sign-in check says signed out or expired, or its login
+    /// opened here waits to be confirmed. A read not made yet, a list acpmux did not answer (Claude Code not
+    /// listed at all) and an unknown sign-in (a Keychain login) are no evidence: nil.
+    var chiefAgentLack: ChiefAgentCard.Need? {
+        guard let model = agentsModel, model.loaded else { return nil }
+        if model.installable.contains(where: { $0.id == Self.chiefAgentID }) { return .install }
+        guard let agent = model.agents.first(where: { $0.id == Self.chiefAgentID }) else { return nil }
+        if agent.auth == .signedOut || agent.auth == .expired { return .signIn }
+        return model.awaitsConfirmation(agent) ? .confirm : nil
+    }
 
     /// Whether Home's Chief chat shows the card's Chief form (first-run findings rows 1 and 4: with onboarding off,
-    /// a fresh Mac opened straight into Home and Chief refused every message). True only on evidence that Chief
-    /// cannot answer: acpmux answered and Claude Code is not installed, or its sign-in check says signed out or
-    /// expired, or its login opened here waits to be confirmed. A read not made yet, a list acpmux did not answer
-    /// (Claude Code not listed at all), an unknown sign-in (a Keychain login) and a configured Claude route never
-    /// show it. Independent of the onboarding switch.
-    public var needsChiefAgent: Bool {
-        guard !chiefAgentHidden, let model = agentsModel, model.loaded, model.source?.chiefUsesRoute != true else { return false }
-        if model.installable.contains(where: { $0.id == Self.chiefAgentID }) { return true }
-        guard let agent = model.agents.first(where: { $0.id == Self.chiefAgentID }) else { return false }
-        return agent.auth == .signedOut || agent.auth == .expired || model.awaitsConfirmation(agent)
+    /// a fresh Mac opened straight into Home and Chief refused every message): only for a Chief that answers
+    /// through the person's own Claude Code (`harness`: its engine, nil for the brain's default; `cloud`: a Cloud
+    /// Chief, never), on evidence that Claude Code cannot answer (``chiefAgentLack``), unless a configured Claude
+    /// route answers or the person hid it in this state (``ChiefAgentCard/shown(need:usesRoute:harness:cloud:hidden:)``).
+    /// Independent of the onboarding switch.
+    public func needsChiefAgent(harness: String?, cloud: Bool = false) -> Bool {
+        ChiefAgentCard.shown(need: chiefAgentLack, usesRoute: agentsModel?.source?.chiefUsesRoute == true, harness: harness,
+                             cloud: cloud, hidden: hiddenChiefNeed) != nil
     }
+
+    /// ``needsChiefAgent(harness:cloud:)`` for a Chief on the brain's default engine (Claude Code).
+    public var needsChiefAgent: Bool { needsChiefAgent(harness: nil) }
 
     /// Which Set Up card Chief's chat shows (``SetupCardHost``).
     public enum CardForm: Sendable, Equatable {
@@ -70,18 +87,23 @@ public final class FirstRunSetup {
         case chief
     }
 
-    /// The card Chief's chat shows now, or `nil` for none: the whole card while ``shows``, else its Chief form while
-    /// ``needsChiefAgent``.
-    public var cardForm: CardForm? { shows ? .full : needsChiefAgent ? .chief : nil }
+    /// The card a Chief's chat shows now, or `nil` for none: the whole card while ``shows``, else its Chief form while
+    /// ``needsChiefAgent(harness:cloud:)`` for that Chief's engine (`chiefHarness`) and place (`cloud`).
+    public func cardForm(chiefHarness: String?, cloud: Bool) -> CardForm? {
+        shows ? .full : needsChiefAgent(harness: chiefHarness, cloud: cloud) ? .chief : nil
+    }
 
     /// Reads the agents once (the shared model's first read), so ``needsChiefAgent`` can answer.
     public func checkChiefAgent(source: (any AgentSignInSource)?) {
         agents(source: source).start()
     }
 
-    /// Hide on the Chief card: away for this launch; Chief's own reply still says what is missing.
+    /// Hide on the Chief card: away, across launches, while Claude Code lacks what it lacks now; Chief's own reply
+    /// still says what is missing.
     public func hideChiefAgent() {
-        chiefAgentHidden = true
+        guard let need = chiefAgentLack else { return }
+        hiddenChiefNeed = need
+        defaults.set(need.rawValue, forKey: Self.chiefAgentHiddenKey)
     }
 
     /// The card's agent installs and sign-ins, one for every card this launch: a card made again (another Home
