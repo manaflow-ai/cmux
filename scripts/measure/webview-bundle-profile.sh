@@ -12,7 +12,8 @@
 # a Vite CPU profile (vp build --profile).
 #
 # Prints one `WEBVIEW-BUILD <phase> <seconds>` line per phase (and `WEBVIEW-BUILD-FAIL <phase> <exit>` for a phase
-# that failed). Builds only: run it on the CI fleet, never on a lane host or a laptop:
+# that failed). WBP_ONLY=xtrace runs only the agent pane and pages builders under bash -x, with the shell's time by
+# command (`xtrace.*.word.*`). Builds only: run it on the CI fleet, never on a lane host or a laptop:
 #
 #   cmux-ci test --not-tests --timeout 3600 --artifact /tmp/wbp -- bash scripts/measure/webview-bundle-profile.sh
 #
@@ -118,6 +119,25 @@ BWB="$ROOT/scripts/cmux-next/build-web-bundles.sh"
 
 # The Cloud v2 bridge has its own key; built once here so the clean build below times the web bundles only.
 phase prewarm.cloud_bridge "$ROOT/scripts/cmux-next/build-cloud-v2-bridge.sh"
+
+# xtrace_builder NAME SCRIPT ARGS...: runs one builder under bash -x with a timestamp per traced command, and sums the
+# wall time after each command by its first word (the shell's own work between bun commands: perl, cp, loops).
+xtrace_builder() {
+  name="$1"; shift
+  # PS4 set inside the shell: bash ignores an inherited PS4 when it runs as root (CI containers).
+  phase "xtrace.$name" bash -c 'PS4="+ \${EPOCHREALTIME:-0} "; set -x; . "$0" "$@"' "$@"
+  perl -ne 'next unless /^\++ ([\d.]+) (\S+)/ && $1 > 0; push @t, [$1, $2]; END {
+      for my $i (0 .. $#t - 1) { my $w = $t[$i][1]; $w =~ s{.*/}{}; $s{$w} += $t[$i + 1][0] - $t[$i][0]; $n{$w}++ }
+      printf "%s %.2f %d\n", $_, $s{$_}, $n{$_} for (sort { $s{$b} <=> $s{$a} } keys %s)[0 .. 11] }' "$OUT/logs/xtrace.$name.log" \
+    | while read -r w sec n; do [ -n "$w" ] && emit "xtrace.$name.word.$w(x$n)" "$sec"; done
+}
+if [ "${WBP_ONLY:-}" = xtrace ]; then
+  make_clean xtrace
+  (cd "$ROOT/webviews" && webviews_install . >/dev/null && bun scripts/pages/gen-strings.mjs >/dev/null)
+  CMUX_WEB_BUNDLES_PREPARED=1 xtrace_builder agent-pane "$ROOT/scripts/cmux-next/build-agent-pane-web.sh" --out "$SCR/xtrace/agent-pane"
+  CMUX_WEB_BUNDLES_PREPARED=1 xtrace_builder pages "$ROOT/scripts/cmux-next/build-pages-web.sh" --out "$SCR/xtrace/pages"
+  exit 0
+fi
 
 # 1. End to end, as a DEV build runs it.
 make_clean e2e
