@@ -3,7 +3,7 @@ import { Button } from "../../ui/Button";
 import { motionMode } from "../../ui/motion/motionMode";
 import { AgentMark } from "../shared/AgentMark";
 import { agentBrand } from "../shared/agentBrand";
-import { EnvironmentIcon } from "./EnvironmentPicker";
+import { EnvironmentIcon } from "./environmentPickerIcons";
 import { useT } from "./i18n";
 import "./conversation/cardFit.css";
 import "./cloudChatHint.css";

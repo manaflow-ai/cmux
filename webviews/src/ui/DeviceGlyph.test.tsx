@@ -68,7 +68,7 @@ test("the location picker draws each SSH machine's reported kind", () => {
 
 /// The web surfaces that draw a machine. Each draws its glyph from ui/DeviceGlyph, never a copy.
 const SURFACES = [
-  "agent-session/acpmux/EnvironmentPicker.tsx",
+  "agent-session/acpmux/environmentPickerIcons.tsx",
   "agent-session/acpmux/ComposerContext.tsx",
   "agent-session/acpmux/ProjectChooser.tsx",
 ];

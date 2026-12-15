@@ -137,9 +137,7 @@ webviews/src/agent-session/acpmux/ComposerPickers.tsx	5
 webviews/src/agent-session/acpmux/ComposerQueue.tsx	2
 webviews/src/agent-session/acpmux/EffortPicker.tsx	3
 webviews/src/agent-session/acpmux/EffortTrack.tsx	1
-webviews/src/agent-session/acpmux/EnvironmentPicker.tsx	2
 webviews/src/agent-session/acpmux/FileSearch.tsx	1
-webviews/src/agent-session/acpmux/FolderPopover.tsx	2
 webviews/src/agent-session/acpmux/Inspector.tsx	1
 webviews/src/agent-session/acpmux/MarkdownField.tsx	2
 webviews/src/agent-session/acpmux/ModelPicker.tsx	12
