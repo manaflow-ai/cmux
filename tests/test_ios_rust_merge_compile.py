@@ -47,6 +47,16 @@ class Wiring(unittest.TestCase):
         checkout = steps[names.index("Checkout")]["with"]
         self.assertNotIn("sparse-checkout", checkout)
 
+    def test_the_wire_manifest_assertion_runs_after_compile_on_the_merge(self):
+        steps = jobs()["compile-ios-rust"]["steps"]
+        compile_step = next(s for s in steps if "cargo test --locked --workspace --no-run" in s.get("run", ""))
+        command = ("cargo test --locked --workspace --test wire_lockstep "
+                   "manifest::mobile_link_manifest_is_current -- --exact")
+        manifest_step = next(s for s in steps if command in s.get("run", "").splitlines())
+        self.assertGreater(steps.index(manifest_step), steps.index(compile_step))
+        self.assertEqual(manifest_step["working-directory"], compile_step["working-directory"])
+        self.assertEqual(manifest_step["if"], compile_step["if"])
+
     def test_a_dispatch_runs_it(self):
         # compile-rust and compile-swift run on pull_request only; this one must run when a merger dispatches.
         condition = jobs()["compile-ios-rust"]["if"]
@@ -68,6 +78,11 @@ class Wiring(unittest.TestCase):
 
 
 class Reach(unittest.TestCase):
+    def test_the_runtime_wire_snapshot_routes_the_check(self):
+        snapshot = "cmux-tui/spec/wire/mobile-link.json"
+        paths = reach_mod.reach(ROOT)
+        self.assertEqual(reach_mod.reached(paths, [snapshot]), [snapshot])
+
     def test_reach_covers_the_culprits_paths_and_not_unrelated_ones(self):
         paths = reach_mod.reach(ROOT)
         # #65536's culprit (cmux-cloud-handlers/src/wake_hint.rs, Hint) left the list when #73277 put the iPhone app
