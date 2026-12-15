@@ -17,6 +17,7 @@ fn main() -> Result<()> {
     let signals = host.join("generated/signals.json");
     let runtime = host.join("js/src/index.ts");
     // Package-relative paths so warm targets reused across worktrees/slots stay fresh.
+    println!("cargo::rerun-if-changed=build.rs");
     for rel in [
         "../cmux-app-host/schema/v2/events.json",
         "../cmux-app-host/generated/scopes.json",
@@ -27,8 +28,15 @@ fn main() -> Result<()> {
     }
     let out = std::env::var("OUT_DIR").map_err(|e| e.to_string())?;
     let source = api(&json(&events)?, &json(&scopes)?, &json(&signals)?, &text(&runtime)?)?;
-    std::fs::write(PathBuf::from(&out).join("api.rs"), source).map_err(|e| e.to_string())?;
+    write_if_changed(&PathBuf::from(&out).join("api.rs"), source.as_bytes())?;
     customize_types(Path::new(&manifest_dir), Path::new(&out))
+}
+
+fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
+    if std::fs::read(path).ok().as_deref() == Some(content) {
+        return Ok(());
+    }
+    std::fs::write(path, content).map_err(|e| e.to_string())
 }
 
 /// The customize schema's types (`cmux_customize::schema`, the one source `cmux customize
@@ -40,8 +48,8 @@ fn customize_types(manifest_dir: &Path, out: &Path) -> Result<()> {
     let schema = cmux_customize::schema::Schema::current();
     let rust = cmux_customize::schema::rust(&schema);
     let typescript = cmux_customize::schema::typescript(&schema);
-    std::fs::write(out.join("customize.rs"), rust).map_err(|e| e.to_string())?;
-    std::fs::write(out.join("customize.ts"), &typescript).map_err(|e| e.to_string())?;
+    write_if_changed(&out.join("customize.rs"), rust.as_bytes())?;
+    write_if_changed(&out.join("customize.ts"), typescript.as_bytes())?;
     let file = manifest_dir.join(TYPESCRIPT_TYPES);
     if std::fs::read_to_string(&file).ok().as_deref() != Some(typescript.as_str()) {
         let written = file
