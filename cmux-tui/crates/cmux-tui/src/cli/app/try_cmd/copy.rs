@@ -525,7 +525,7 @@ fn needs_build(global: &GlobalArgs, job: &Job, result: &Value) -> i32 {
                         messages().build_ready.replace("{commit}", head.get(..12).unwrap_or(&head))
                     );
                 }
-                return super::run_try(global, &head, false, None, false, false, false, None);
+                return super::run_try(global, &head, false, None, false, super::TryVia::default());
             }
             Err(why) => {
                 text = why;
