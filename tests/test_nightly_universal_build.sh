@@ -368,6 +368,9 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "app" && /select-ci-xcode\.sh/ { saw_app_selection=1 }
   job == "app" && /name: cmux-nightly-unsigned-app/ { saw_app_artifact=1 }
   job == "app" && /tar -C "\$products" -czf "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" cmux\.app/ { saw_app_only_archive=1 }
+  # The CI overlay streams only cmux.app through pigz, with a gzip fallback.
+  job == "app" && /tar -C "\$products" -cf - cmux\.app \| pigz -1 > "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" *$/ { saw_pigz_archive=1 }
+  job == "app" && /tar -C "\$products" -cf - cmux\.app \| gzip -1 > "\$RUNNER_TEMP\/cmux-nightly-unsigned\.tar\.gz" *$/ { saw_gzip_archive=1 }
   job == "app" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_app_dsym_upload=1 }
   job == "publish" && /build-nightly-ghostty-cli-helper/ { saw_publish_needs_helper=1 }
   job == "publish" && /build-nightly-app/ { saw_publish_needs_app=1 }
@@ -377,8 +380,11 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   job == "publish" && /name: cmux-nightly-unsigned-app/ { saw_app_download=1 }
   job == "publish" && /path: nightly-inputs\/app/ { saw_app_download_path=1 }
   job == "publish" && /tar (--warning=no-unknown-keyword )?-C "\$products" -xzf nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz/ { saw_app_restore=1 }
+  job == "publish" && /^ +archive="nightly-inputs\/app\/cmux-nightly-unsigned\.tar\.gz" *$/ { app_path=1 }
+  job == "publish" && app_path && /pigz -dc "\$archive" \| tar (--warning=no-unknown-keyword )?-C "\$products" -xf - *$/ { saw_pigz_restore=1 }
+  job == "publish" && app_path && /tar (--warning=no-unknown-keyword )?-C "\$products" -xzf "\$archive" *$/ { saw_tar_restore=1 }
   job == "publish" && /^      (- |  )name: Upload dSYMs to Sentry/ { saw_publish_dsym_upload=1 }
-  END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_xcode && saw_app_selection && saw_app_artifact && saw_app_only_archive && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_app_download && saw_app_download_path && saw_app_restore && !saw_publish_dsym_upload) }
+  END { exit !(saw_helper_runner && saw_build && saw_arch_assert && saw_helper_artifact && saw_app_xcode && saw_app_selection && saw_app_artifact && (saw_app_only_archive || (saw_pigz_archive && saw_gzip_archive)) && saw_app_dsym_upload && saw_publish_needs_helper && saw_publish_needs_app && saw_publish_xcode && saw_app_download && saw_app_download_path && (saw_app_restore || (saw_pigz_restore && saw_tar_restore)) && !saw_publish_dsym_upload) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: nightly must build and hand off the macOS 26 helper and Xcode 26.5 app before publishing"
   exit 1
