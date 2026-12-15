@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49627217956",
+  "recorded_at": "2026-12-15T19:38:04Z",
+  "reason": "cmux-tui 7f162406bddf changes the image's cmux-tui (pinned 2b950534a79e)",
+  "dry_run": false,
+  "cmux_tui": "7f162406bddf1cfb3472dcdef42760ed3d704c4c",
+  "fixes": [
+    {
+      "sha": "2ef8fbda30edb97e71a67cb4dadab5f7d091a7b5",
+      "mergedAt": "2026-12-15T18:35:56Z",
+      "subject": "acpmux: a count or a new name never holds the chat map while it waits for the evicted tier (#84711)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T19:38:04Z",
+    "snapshot_id": "sh-51a47172b6514a088125b493d88a156c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49627217956): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "da86b8419196a284b5d0694548c57179e6593d03",
+    "image": "cloud-native-auto-7f162406-49627217956-1",
+    "revision": "ci-49627217956-1",
+    "at": "2026-12-15T19:38:04Z"
+  },
+  "rolled_back": false
+}
