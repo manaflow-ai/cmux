@@ -6,6 +6,7 @@
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
                        [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
+    hot-verify.py inspect --side NAME
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
 
@@ -167,8 +168,8 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
 RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
-# A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
-# hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
+# A head's webviews checkout for a dev server: everything but the large folders no bundle imports,
+# then the inputs web-bundle-key.py names outside them.
 # cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
 # cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
 # crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
@@ -1608,8 +1609,10 @@ class Video:
         ffmpeg = shutil.which("ffmpeg")
         tries = []
         if ffmpeg:
-            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-movflags", "+faststart",
-                          str(mp4)])
+            # record-window's frames come on a 120 Hz clock (its --fps default): a 1/120 s track timescale keeps
+            # each one and makes the file read 120 fps (r_frame_rate 120/1) instead of the movie's 1/19200 ticks.
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-video_track_timescale",
+                          "120", "-movflags", "+faststart", str(mp4)])
         if shutil.which("avconvert"):
             tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
                           "PresetPassthrough", "--replace"])
@@ -3450,7 +3453,7 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     if shutil.which("ffmpeg"):
         return look_flow.make_gif(mp4, gif)
     why = "no GIF made"
-    for fps, width in ((look_flow.GIF_FPS, look_flow.GIF_WIDTH), (10, 560), (8, 440), (6, 320)):
+    for fps, width in look_flow.GIF_STEPS:
         try:
             tool = swift_tool(HERE / "media/make-gif.swift")
             done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
@@ -3608,11 +3611,11 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
         return [], info
     try:
         table = ui_routes.load()
-        entry, paths = ui_routes.pick(table, list(planned.get("changed") or []))
-        if entry is None:
+        entry, target, paths = ui_routes.pick_target(table, list(planned.get("changed") or []))
+        if entry is None or target is None:
             info["note"] = "no ui goto route shows the change's paths"
             return [], info
-        shown, steps, skipped = ui_routes.expand(table, entry["id"])
+        shown, steps, skipped = ui_routes.expand(table, target)
     except ui_routes.RouteError as error:
         info["note"] = f"ui goto routes: {error}"
         return [], info
@@ -4744,6 +4747,38 @@ def command_run(args) -> int:
         golden_held.close()
 
 
+def inspect_side(side: Side) -> dict:
+    """Observe a named child once; this is not a capture or input authorization."""
+    result = {"schema": 1, "side": side.name, "state": "unavailable"}
+    if sys.platform != "darwin":
+        result["state"] = "unsupported_platform"
+        return result
+    if not side.exists():
+        return result
+    pid = side.running_pid()
+    if pid is None:
+        result["state"] = "stopped"
+        return result
+    # Inspect only this copy's named endpoint, without the launch-time socket scan.
+    named = side.socket()
+    if not named or rpc(named, "system.identify", timeout=2).get("pid") != pid:
+        result["state"] = "waiting_for_control"
+        return result
+    # Observe a window using the same child-specific selector as the existing look.
+    # A window observation is neither a committed frame nor a grant to view or drive it.
+    wid = window_id(pid)
+    if side.running_pid() != pid:
+        result["state"] = "instance_changed"
+        return result
+    result["state"] = "window_observed" if wid is not None else "waiting_for_window"
+    return result
+
+
+def command_inspect(args) -> int:
+    print(json.dumps(inspect_side(Side(args.side))), flush=True)
+    return EXIT_LOOKED
+
+
 def command_extract(args) -> int:
     """The code a run swapped in, kept: the branch cmux-try/NAME at the commit it ran (the working tree as it was
     then) and a patch of the change (from its fork with the app's commit to that commit) under the cache, so both
@@ -4828,6 +4863,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default=str(ROOT))
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=command_golden)
+    p = sub.add_parser("inspect", help="read a named side copy's process, control and window readiness")
+    p.add_argument("--side", required=True)
+    p.set_defaults(func=command_inspect)
     p = sub.add_parser("extract")
     p.add_argument("--side", required=True)
     p.add_argument("--out")
