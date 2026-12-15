@@ -171,6 +171,7 @@ describe("ThreadMinimap 120Hz scroll capture", () => {
       experiments.cmuxExperiments = priorExperiments;
     });
     const { ThreadMinimap } = await import("../src/agent-session/acpmux/threadMinimap/ThreadMinimap");
+    const { drawWaitingTicksForTests } = await import("../src/agent-session/acpmux/threadMinimap/ticksFrame");
 
     const host = win.document.createElement("div");
     const scroller = win.document.createElement("div");
@@ -237,6 +238,9 @@ describe("ThreadMinimap 120Hz scroll capture", () => {
       );
     });
     act(() => flushRaf());
+    // The rail draws its ticks in the frame after the chat's first paint (test/support/railFrame.ts).
+    act(() => {});
+    act(() => drawWaitingTicksForTests());
     const lit = () =>
       [...(scroller as unknown as HTMLElement).querySelectorAll<HTMLElement>('[data-tick][aria-current="true"]')].map(
         (tick) => Number(tick.dataset.tick),
