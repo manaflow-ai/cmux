@@ -49,7 +49,8 @@ def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", 
     })
 
 
-def caller_fat_runner(job: str, pools_linux_32: str, variable: str, overflow: str = "", overflow_l: str = "") -> str:
+def caller_fat_runner(job: str, pools_linux_32: str, variable: str, overflow: str = "", overflow_l: str = "",
+                      overflow_xl: str = "") -> str:
     """LINUX_FAT_RUNNER as cmux-tui-artifacts.yml's JOB calls the build: its linux_fat_runner input, then plan-build.
 
     OVERFLOW and OVERFLOW_L are vars.CI_OVERFLOW_LINUX and vars.CI_OVERFLOW_LINUX_L, which the pool writer sets once the
@@ -58,6 +59,7 @@ def caller_fat_runner(job: str, pools_linux_32: str, variable: str, overflow: st
     given = route(jobs[job]["with"].get("linux_fat_runner", "${{ '' }}"), {
         "vars.RUNNER_POOLS.linux_32": pools_linux_32,
         "vars.CI_OVERFLOW_LINUX": overflow, "vars.CI_OVERFLOW_LINUX_L": overflow_l,
+        "vars.CI_OVERFLOW_LINUX_XL": overflow_xl,
     })
     return route(fat_runner_expression(), {
         "github.repository_owner": "manaflow-ai", "inputs.nightly_runner": True, "inputs.lto": "fat",
@@ -141,6 +143,27 @@ class FatLegsNeverOneShot(unittest.TestCase):
                                                    "nscloud-ubuntu-24.04-amd64-4x8", namespace), namespace)
                 self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", blacksmith,
                                                    "nscloud-ubuntu-24.04-amd64-4x8", ""), blacksmith)
+
+    def test_a_stalled_blacksmith_sends_the_fat_legs_where_the_xl_switch_points(self) -> None:
+        # rc/v2.0.0 2e97f08bd445, 2026-12-14: the RC nightly (run 49401538246) failed at "Bundle the cmux-tui client"
+        # because its tree's four fat legs (cmux-tui artifacts run 49401538525) sat 80+ min on
+        # blacksmith-32vcpu-ubuntu-2404 while Blacksmith's 16 and 32 vCPU sizes stalled and Namespace sat idle. The
+        # overflow switch had moved CI_OVERFLOW_LINUX_XL to Namespace's 32x64, but the legs read only
+        # CMUX_TUI_FAT_RUNNER (no CI_OVERFLOW_LINUX yet) or CI_OVERFLOW_LINUX_L, which the switch keeps on Blacksmith
+        # while the whole 16 vCPU stream would not fit Namespace. The fat legs are 32 vCPU jobs: they follow XL.
+        namespace_xl, blacksmith_16 = "nscloud-ubuntu-24.04-amd64-32x64", "blacksmith-16vcpu-ubuntu-2404"
+        blacksmith_32 = "blacksmith-32vcpu-ubuntu-2404"
+        for job in OWNED_FIRST_CALLERS:
+            with self.subTest(job=job, overflow="off"):
+                self.assertEqual(caller_fat_runner(job, blacksmith_32, blacksmith_32, "", blacksmith_16, namespace_xl),
+                                 namespace_xl)
+            with self.subTest(job=job, overflow="on"):
+                self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", blacksmith_32,
+                                                   "blacksmith-4vcpu-ubuntu-2404", blacksmith_16, namespace_xl),
+                                 namespace_xl)
+            with self.subTest(job=job, owned="room"):
+                self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", blacksmith_32, "", blacksmith_16,
+                                                   namespace_xl), BUILD_JIT)
 
     def test_no_attempt_one_tree_leg_names_the_one_shot_label(self) -> None:
         self.assertNotIn(ONE_SHOT_LABEL, fat_runner_expression())
