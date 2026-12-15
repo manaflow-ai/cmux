@@ -203,7 +203,6 @@ final class NewTabSparePool {
     var preparedFor: Target?
     var targetIdentity: Target? { targetPane.map { Target(pane: ObjectIdentifier($0), tab: $0.selectedTab?.id, revision: services.newTabChoices.revision) } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
-    func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
     func schedulePrepare() { prepareTimer.schedule(after: Self.fitSettle) { @MainActor [weak self] in self?.prepareParked() } }
     /// Prepares put off before handshake/first paint (tests wait on it); tracks parked & reserved waits.
