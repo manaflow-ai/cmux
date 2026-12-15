@@ -1,5 +1,6 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { useCallback, useContext, useMemo, useSyncExternalStore, useEffect, useState } from "react";
+import { picksOwnModel } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
@@ -163,6 +164,19 @@ export function rereadHarnesses(client: QueryClient, queryKey: readonly unknown[
   return client.invalidateQueries({ queryKey });
 }
 
+/// An installed harness acpmux listed before its model probe answered (only its "default"
+/// placeholder, no refusal): any harness, not only Grok (Muse Code's tab read "No models yet" while
+/// acpmux already had its six models). The Chief picks its own model and never lists one.
+function awaitsProbe(row: HarnessCatalog[number]): boolean {
+  return (
+    row.pickable !== false &&
+    !row.unavailable &&
+    !row.folder &&
+    !picksOwnModel(row.family ?? row.id) &&
+    !probedModels(row)
+  );
+}
+
 // A pane can stay focused across a model release. A normal read lets acpmux decide
 // which probes are due, without forcing every CLI to launch on every open.
 export function useRefreshOnPickerOpen(shown: boolean) {
@@ -180,10 +194,7 @@ export function useRefreshOnPickerOpen(shown: boolean) {
           predicate: (query) => {
             if (includeStale && query.isStale()) return true;
             const rows = query.state.data as HarnessCatalog | undefined;
-            return (
-              rows?.some((row) => row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row))) ??
-              false
-            );
+            return rows?.some((row) => row.checking || awaitsProbe(row)) ?? false;
           },
         },
         { cancelRefetch: false },

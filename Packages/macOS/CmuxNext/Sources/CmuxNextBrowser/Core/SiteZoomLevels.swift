@@ -30,11 +30,29 @@ public final class SiteZoomLevels {
         loaded(profile)[host.lowercased()]
     }
 
+    /// Whether `profile`'s persisted levels have been read (always true for in-memory or incognito stores).
+    public func isLoaded(_ profile: BrowserProfileID) -> Bool {
+        file(for: profile) == nil || (requested.contains(profile) && pending[profile] == nil)
+    }
+
+    /// Runs `ready` once `profile`'s persisted file has been read (immediately when already loaded).
+    public func whenLoaded(_ profile: BrowserProfileID, _ ready: @escaping () -> Void) {
+        if isLoaded(profile) { return ready() }
+        loadWaiters[profile, default: []].append(ready)
+        _ = loaded(profile)
+    }
+
+    /// Whether `host` in `profile` was explicitly reset to 100% during this session (single-site or all-sites).
+    public func wasReset(host: String, profile: BrowserProfileID) -> Bool {
+        resets > 0 || cleared[profile]?.contains(host.lowercased()) == true
+    }
+
     /// Stores `level` for `host` (100% removes it) and tells every follower.
     public func set(_ level: Double, host: String, profile: BrowserProfileID) {
         let host = host.lowercased()
         var table = loaded(profile)
         let value: Double? = abs(level - 1) < 0.001 ? nil : level
+        if value == nil { cleared[profile, default: []].insert(host) } else { cleared[profile]?.remove(host) }
         guard table[host] != value else { return }
         table[host] = value
         levels[profile] = table
@@ -82,17 +100,21 @@ public final class SiteZoomLevels {
             levels[profile] = table
             pending[profile] = nil
             for host in stored.keys { notify(profile, host) }
+            for waiter in loadWaiters.removeValue(forKey: profile) ?? [] { waiter() }
         }
         pending[profile] = task
         await task.value
     }
 
     private var requested: Set<BrowserProfileID> = []
+    /// Hosts explicitly reset to 100% this session (so switching to a hidden tab never re-seeds them).
+    private var cleared: [BrowserProfileID: Set<String>] = [:]
     /// ``resetAll()`` calls so far: a file read that a reset overtook brings nothing.
     private var resets = 0
     /// The last reset's file removal: a profile's first read waits for it.
     private var lastReset: Task<Void, Never>?
     private var pending: [BrowserProfileID: Task<Void, Never>] = [:]
+    private var loadWaiters: [BrowserProfileID: [() -> Void]] = [:]
 
     private func loaded(_ profile: BrowserProfileID) -> [String: Double] {
         if !requested.contains(profile) { Task { await load(profile) } }
