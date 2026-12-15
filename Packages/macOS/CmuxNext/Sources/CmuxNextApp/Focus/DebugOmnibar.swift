@@ -103,15 +103,17 @@ enum DebugOmnibar {
     #endif
 
     static func addressBar(_ params: [String: JSONValue], services: AppServices) -> AddressBarView? {
-        entry(params, services: services)?.chrome?.addressBar
+        NewTabPage.activeOmnibar(in: paneController(params, services: services)) // a browser tab's, else the New Tab page's or a page's
     }
 
     private static func entry(_ params: [String: JSONValue], services: AppServices) -> BrowserEntry? {
+        if case .browser(let entry)? = paneController(params, services: services)?.currentContent { entry } else { nil }
+    }
+
+    private static func paneController(_ params: [String: JSONValue], services: AppServices) -> PaneController? {
         let windowID = params["window"]?.stringValue
         guard let controller = services.windows.controllers.first(where: { windowID == nil || $0.state.id == windowID }),
-              let pane = params["pane"]?.stringValue ?? controller.focus.state.pane,
-              let paneController = controller.content?.paneController(key: pane),
-              case .browser(let entry)? = paneController.currentContent else { return nil }
-        return entry
+              let pane = params["pane"]?.stringValue ?? controller.focus.state.pane else { return nil }
+        return controller.content?.paneController(key: pane)
     }
 }
