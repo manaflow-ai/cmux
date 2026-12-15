@@ -39,6 +39,85 @@ export const WAVE_STATE_ATTRIBUTE = "data-wave-state";
 /// The tick's parts the wave draws (threadMinimap.css).
 const PARTS = ["acpmux-minimap__bar", "acpmux-minimap__dot"];
 
+type TickEntry = { tick: HTMLElement; childCount: number; parts: HTMLElement[] };
+
+function collectParts(tick: HTMLElement): HTMLElement[] {
+  const parts: HTMLElement[] = [];
+  for (const part of tick.children) {
+    if (part instanceof HTMLElement && PARTS.some((name) => part.classList.contains(name))) parts.push(part);
+  }
+  return parts;
+}
+
+/// O(1) index of mounted tick elements and their animated parts, rebuilt only when the list's
+/// child window changes instead of running `list.querySelector` per tick on every 120Hz wave frame.
+class TickPartsIndex {
+  private list: HTMLElement | null = null;
+  private readonly entries = new Map<number, TickEntry>();
+  private childCount = -1;
+  private firstChild: Element | null = null;
+  private lastChild: Element | null = null;
+
+  clear(): void {
+    this.list = null;
+    this.entries.clear();
+    this.childCount = -1;
+    this.firstChild = null;
+    this.lastChild = null;
+  }
+
+  partsFor(list: HTMLElement, index: number): readonly HTMLElement[] | undefined {
+    if (list !== this.list) {
+      this.clear();
+      this.list = list;
+    }
+    let cached = this.entries.get(index);
+    if (cached && cached.tick.isConnected && cached.tick.dataset.tick === String(index)) {
+      if (cached.tick.childElementCount !== cached.childCount) {
+        cached.parts = collectParts(cached.tick);
+        cached.childCount = cached.tick.childElementCount;
+      }
+      return cached.parts;
+    }
+    if (
+      list.childElementCount !== this.childCount ||
+      list.firstElementChild !== this.firstChild ||
+      list.lastElementChild !== this.lastChild
+    ) {
+      this.reindex(list);
+      cached = this.entries.get(index);
+      if (cached && cached.tick.isConnected && cached.tick.dataset.tick === String(index)) return cached.parts;
+    }
+    return undefined;
+  }
+
+  private reindex(list: HTMLElement): void {
+    this.entries.clear();
+    this.childCount = list.childElementCount;
+    this.firstChild = list.firstElementChild;
+    this.lastChild = list.lastElementChild;
+    const register = (tick: HTMLElement) => {
+      const raw = tick.dataset.tick;
+      if (raw === undefined) return;
+      const idx = Number(raw);
+      if (Number.isInteger(idx)) {
+        this.entries.set(idx, { tick, childCount: tick.childElementCount, parts: collectParts(tick) });
+      }
+    };
+    for (const child of list.children) {
+      if (child instanceof HTMLElement && child.dataset.tick !== undefined) {
+        register(child);
+      } else if (child.firstElementChild instanceof HTMLElement && child.firstElementChild.dataset.tick !== undefined) {
+        register(child.firstElementChild);
+      }
+    }
+    // Fallback for synthetic DOM shapes where `[data-tick]` is nested deeper than `ol > li > button`.
+    if (this.entries.size === 0 && this.childCount > 0) {
+      for (const tick of list.querySelectorAll<HTMLElement>("[data-tick]")) register(tick);
+    }
+  }
+}
+
 export class HoverWave {
   private frame: number | undefined;
   /// The bump's fractional row now, and the pointer's it eases toward.
@@ -49,6 +128,8 @@ export class HoverWave {
   private lastAt = 0;
   /// The bars and dots carrying the property, with the value each was last given.
   private readonly written = new Map<HTMLElement, number>();
+  private readonly ticks = new TickPartsIndex();
+  private readonly seen = new Set<HTMLElement>();
 
   constructor(
     private readonly shape: WaveShape,
@@ -147,6 +228,7 @@ export class HoverWave {
     rail?.removeAttribute(WAVE_STATE_ATTRIBUTE);
     for (const tick of this.written.keys()) tick.style.removeProperty(WAVE_PROPERTY);
     this.written.clear();
+    this.ticks.clear();
   }
 
   private readonly step = (time: number) => {
@@ -168,15 +250,15 @@ export class HoverWave {
     const { reach } = this.shape;
     const first = Math.max(0, Math.floor(this.focus - reach));
     const last = Math.min(this.rows() - 1, Math.ceil(this.focus + reach));
-    const seen = new Set<HTMLElement>();
+    const seen = this.seen;
+    seen.clear();
     for (let index = first; index <= last; index += 1) {
-      const tick = list.querySelector<HTMLElement>(`[data-tick="${index}"]`);
-      if (!tick) continue;
       // To a thousandth (0.02 px of a tick), so the follow's last frames write nothing they cannot show.
       const value = Math.round(waveProgress(this.shape, index, this.focus, amplitude) * 1000) / 1000;
       if (value === 0) continue;
-      for (const part of tick.children) {
-        if (!(part instanceof HTMLElement) || !PARTS.some((name) => part.classList.contains(name))) continue;
+      const parts = this.ticks.partsFor(list, index);
+      if (!parts) continue;
+      for (const part of parts) {
         seen.add(part);
         if (this.written.get(part) === value) continue;
         part.style.setProperty(WAVE_PROPERTY, String(value));
@@ -188,6 +270,7 @@ export class HoverWave {
       tick.style.removeProperty(WAVE_PROPERTY);
       this.written.delete(tick);
     }
+    seen.clear();
   }
 }
 
@@ -216,6 +299,9 @@ export class ZipperWave {
   /// Each moving or magnified tick's motion, by row.
   private readonly motions = new Map<number, ZipMotion>();
   private readonly written = new Map<HTMLElement, number>();
+  private readonly ticks = new TickPartsIndex();
+  private readonly seen = new Set<HTMLElement>();
+  private readonly stepValues = new Map<number, number>();
 
   constructor(
     private readonly rail: () => HTMLElement | null,
@@ -304,6 +390,7 @@ export class ZipperWave {
     rail?.removeAttribute(WAVE_STATE_ATTRIBUTE);
     for (const part of this.written.keys()) part.style.removeProperty(WAVE_PROPERTY);
     this.written.clear();
+    this.ticks.clear();
   }
 
   private schedule(rail: HTMLElement): void {
@@ -313,7 +400,7 @@ export class ZipperWave {
   }
 
   private paint(rail: HTMLElement, now: number): void {
-    const values = zipStep(this.motions, this.hovered, now);
+    const values = zipStep(this.motions, this.hovered, now, this.stepValues);
     this.draw(values);
     for (const [index, motion] of this.motions)
       if (motion.to === 0 && now - motion.start >= motion.ms) this.motions.delete(index);
@@ -340,15 +427,15 @@ export class ZipperWave {
   private draw(values: Map<number, number>): void {
     const list = this.list();
     if (!list) return;
-    const seen = new Set<HTMLElement>();
+    const seen = this.seen;
+    seen.clear();
     for (const [index, raw] of values) {
       // To a thousandth (0.02 px of a tick), so the ease's last frames write nothing they cannot show.
       const value = Math.round(raw * 1000) / 1000;
       if (value === 0) continue;
-      const tick = list.querySelector<HTMLElement>(`[data-tick="${index}"]`);
-      if (!tick) continue;
-      for (const part of tick.children) {
-        if (!(part instanceof HTMLElement) || !PARTS.some((name) => part.classList.contains(name))) continue;
+      const parts = this.ticks.partsFor(list, index);
+      if (!parts) continue;
+      for (const part of parts) {
         seen.add(part);
         if (this.written.get(part) === value) continue;
         part.style.setProperty(WAVE_PROPERTY, String(value));
@@ -360,5 +447,6 @@ export class ZipperWave {
       part.style.removeProperty(WAVE_PROPERTY);
       this.written.delete(part);
     }
+    seen.clear();
   }
 }
