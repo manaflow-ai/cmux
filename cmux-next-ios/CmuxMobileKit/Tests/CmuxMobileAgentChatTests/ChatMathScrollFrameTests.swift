@@ -48,7 +48,7 @@ import UIKit
 @MainActor @Suite(.serialized) struct ChatMathScrollFrameTests {
     static var probeRows: [[String: Double]] = []
     /// PROBE ONLY: the main thread at background QoS through the drive (a loaded host's efficiency cores).
-    static let probeSlowCores = false
+    static let probeSlowCores = true
     /// A turn whose answer has inline math and a display block, different for every `salt` (bodies the renderer
     /// has not measured).
     static func mathTurn(_ n: Int, salt: String) -> [AgentSessionEvent] {
