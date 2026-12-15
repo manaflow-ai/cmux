@@ -46,7 +46,7 @@ export function missingSubagentView(id: string): AcpmuxRow[] {
 }
 
 /// Whether `view` (a `childView`) draws none of the subagent's own rows: only the empty row.
-const drawsNothing = (view: readonly AcpmuxRow[]) => view.some((row) => row.kind === SUBAGENT_EMPTY);
+export const drawsNothing = (view: readonly AcpmuxRow[]) => view.some((row) => row.kind === SUBAGENT_EMPTY);
 
 /// Whether a pane on subagent `id` reads its own records (`useOwnLog`), given the chat's loaded
 /// rows: when they do not hold it, when they hold it but none of its own rows (a chat whose loaded

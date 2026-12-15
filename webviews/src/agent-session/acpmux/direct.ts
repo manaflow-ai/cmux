@@ -1091,6 +1091,8 @@ const BACKGROUND_TURN_KIND = "background_turn";
 /// acpmux's lost-card refusals (hub/secrets.rs).
 /// Capability: tree-listed subagents (`_acpmux/subagents`).
 const SUBAGENT_LIST_CAPABILITY = "subagent-list-v1";
+/// The daemon finds a subagent's transcript by its Agent call (hub/subagent_transcript.rs).
+const SUBAGENT_TRANSCRIPT_TOOL_USE = "subagentTranscriptToolUse";
 /// `_acpmux/agent_login/*` capability ids.
 const AGENT_LOGIN_CAPABILITIES = ["agent_login", "agent-login-v1"];
 /// Remote wire only (RemoteAcpmuxWire): chatless login steps run on the chat's machine (cmux-tui
@@ -6054,6 +6056,22 @@ export class AcpmuxDirectClient {
   }): Promise<unknown> {
     // l10n-allow: selection race; never shown.
     if (params.sessionId !== this.selectedSessionId) return Promise.reject(new Error("Session changed"));
+    return this.request("_acpmux/subagent_transcript", params, 15_000);
+  }
+
+  /// A Claude subagent's transcript by its Agent call (hub/subagent_transcript.rs `toolUseId`), when
+  /// the daemon says it serves that; selected chat only.
+  readSubagentTranscript(params: {
+    sessionId: string;
+    toolUseId: string;
+    agentId?: string;
+    before?: number;
+    after?: number;
+  }): Promise<unknown> {
+    // l10n-allow: selection race; never shown.
+    if (params.sessionId !== this.selectedSessionId) return Promise.reject(new Error("Session changed"));
+    // l10n-allow: an older daemon; the pane keeps what it drew.
+    if (!this.features.has(SUBAGENT_TRANSCRIPT_TOOL_USE)) return Promise.reject(new Error("Not served"));
     return this.request("_acpmux/subagent_transcript", params, 15_000);
   }
 

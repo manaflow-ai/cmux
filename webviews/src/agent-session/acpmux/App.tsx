@@ -757,7 +757,15 @@ import { ShellRuns } from "./shell/shellRuns";
 import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
 import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subagentRows";
-import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
+import {
+  drawsNothing,
+  foldOwnLog,
+  subagentPaneView,
+  useOwnLog,
+  needsOwnLog,
+  type OwnLogRecord,
+} from "./subagents/subagentOwnLog";
+import { useClaudeSubagentTranscript, type ClaudeTranscriptRequest } from "./subagents/claudeTranscript";
 import { keptPaneSubagent } from "./subagents/subagentPaneKeep";
 import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
 import { knownMark } from "../shared/AgentMark";
@@ -2984,22 +2992,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           model: selectedSubagent.model ?? selectedSubagent.spawnModel,
         })
       : chatThoughts;
-  const childRows = useMemo(() => {
-    if (workflowTranscript.rows) return workflowTranscript.rows;
+  // What the chat's log and the subagent's own records draw for the pane.
+  const subagentLogView = useMemo(() => {
     if (!subagentView) return undefined;
     const chat = { rows: snapshot.rows, views: snapshot.subagentViews };
     const own = { log: ownLogged, loading: ownLoading };
-    const view = subagentPaneView(subagentView, chat, own, NO_EXPANDED);
-    return withSubagentLines(view, childDoneLines.current, workflowLabsEnabled) as AcpmuxRow[];
-  }, [
-    subagentView,
-    snapshot.rows,
-    snapshot.subagentViews,
-    ownLogged,
-    ownLoading,
-    workflowLabsEnabled,
-    workflowTranscript.rows,
-  ]);
+    return subagentPaneView(subagentView, chat, own, NO_EXPANDED);
+  }, [subagentView, snapshot.rows, snapshot.subagentViews, ownLogged, ownLoading]);
+  // A Claude subagent neither holds a row of (a trimmed log, an adopted chat) draws the transcript
+  // file Claude Code wrote for its Agent call (subagents/claudeTranscript.ts; Leo, 2026-12-14:
+  // "still cant see subagent transcripts.............").
+  const readSubagentTranscript = useCallback(
+    (request: ClaudeTranscriptRequest & { before?: number; after?: number }) =>
+      // l10n-allow: internal transport error; the pane keeps what it drew.
+      directClient.current?.readSubagentTranscript(request) ?? Promise.reject(new Error("Not connected")),
+    [],
+  );
+  const claudeTranscriptRows = useClaudeSubagentTranscript(
+    workflowRequest ? undefined : subagentView,
+    shownSessionId,
+    !!subagentLogView && !ownLoading && drawsNothing(subagentLogView),
+    selectedSubagent,
+    readSubagentTranscript,
+    snapshot.connection,
+  );
+  const childRows = useMemo(() => {
+    if (workflowTranscript.rows) return workflowTranscript.rows;
+    if (!subagentView || !subagentLogView) return undefined;
+    if (claudeTranscriptRows) return claudeTranscriptRows;
+    return withSubagentLines(subagentLogView, childDoneLines.current, workflowLabsEnabled) as AcpmuxRow[];
+  }, [subagentView, subagentLogView, claudeTranscriptRows, workflowLabsEnabled, workflowTranscript.rows]);
   // The changes card names the branch under the Transcript Work Log (turnChanges/sessionRows.ts).
   useEffect(() => setSessionBranch(snapshot.summary?.branch), [snapshot.summary?.branch]);
   // Transcript Work Log (Settings > Advanced > Experiments): recolors key off the root attribute

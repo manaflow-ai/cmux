@@ -19,7 +19,17 @@ export function workflowPaneRequest(id: string | undefined): WorkflowDetailReque
   }
 }
 
-export type TranscriptRead = (request: WorkflowDetailRequest & { before?: number; after?: number }) => Promise<unknown>;
+/// What a transcript read names: a workflow agent (`runId`, `agentId`), or a Claude subagent by its
+/// Agent call (`toolUseId`, subagents/claudeTranscript.ts).
+export type TranscriptRequest = { sessionId: string; runId?: string; agentId?: string; toolUseId?: string };
+export type TranscriptRead<R extends TranscriptRequest = WorkflowDetailRequest> = (
+  request: R & { before?: number; after?: number },
+) => Promise<unknown>;
+/// The rows' id prefix: a workflow agent's pane id, else the Agent call's.
+const transcriptPaneId = (request: TranscriptRequest) =>
+  request.runId && request.agentId
+    ? workflowPaneId({ sessionId: request.sessionId, runId: request.runId, agentId: request.agentId })
+    : `transcript:${JSON.stringify([request.sessionId, request.toolUseId ?? request.agentId ?? ""])}`;
 type Page = {
   start: number;
   end: number;
@@ -45,7 +55,7 @@ function pageOf(value: unknown): Page {
 /// One opened transcript only. Refresh replaces the last page (including an incomplete last
 /// JSONL line) and follows forward cursors if progress outran a page. Older history is pulled
 /// by the transcript's existing Load older control. No timer or parent-token subscription.
-export class WorkflowTranscript {
+export class WorkflowTranscript<R extends TranscriptRequest = WorkflowDetailRequest> {
   private pages: Page[] = [];
   private stopped = false;
   private pending = false;
@@ -64,8 +74,8 @@ export class WorkflowTranscript {
     return this.pages.some((page) => page.truncated);
   }
   constructor(
-    readonly request: WorkflowDetailRequest,
-    private readonly read: TranscriptRead,
+    readonly request: R,
+    private readonly read: TranscriptRead<R>,
     private readonly changed: () => void,
   ) {}
   dispose() {
@@ -159,7 +169,7 @@ export class WorkflowTranscript {
     const entries: ChildEntry[] = [];
     for (const chunk of this.pages)
       chunk.updates.forEach((update, index) => entries.push({ event: { seq: chunk.offset + index, at: 0 }, update }));
-    this.rows = childRows(workflowPaneId(this.request), entries, new Map(), this.version).map((row) => ({
+    this.rows = childRows(transcriptPaneId(this.request), entries, new Map(), this.version).map((row) => ({
       ...row,
       version: this.version,
     }));
