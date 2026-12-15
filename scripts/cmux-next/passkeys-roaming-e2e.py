@@ -23,12 +23,17 @@ go through the capture helper when --capture and --pid are given (nx-remote: $NX
 `--real` (a person at the Mac, real key or phone): Register and Authenticate with no virtual
 authenticator; `say` tells the person when to touch the key or type the PIN; a picture every 3 s.
 
+`--platform` needs a person at the Mac for both native prompts. The handoff only starts
+each request. Only a successful registration followed by the site's profile counts.
+
 Usage: passkeys-roaming-e2e.py --socket SOCK [--pid PID --capture HELPER] [--out DIR]
        [--transports usb,usb-u2f,nfc,ble,cable] [--site https://webauthn.io] [--no-dialogs]
        [--real [--real-seconds 120] [--discoverable discouraged]]
+       [--platform [--platform-seconds 90]]
 Writes roaming.json to --out. Exit 0 when every judged transport passes.
 """
 import argparse, json, os, socket, subprocess, sys, time, uuid
+from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_until, wait_stable
@@ -53,6 +58,10 @@ parser.add_argument("--platform-seconds", type=int, default=90, help="--platform
 parser.add_argument("--discoverable", default="", choices=["", "discouraged", "preferred", "required"],
                     help="webauthn.io Discoverable Credential; `discouraged` needs only a touch on a key with no PIN")
 opts = parser.parse_args()
+if opts.platform:
+    if opts.real or not 1 <= opts.platform_seconds <= 120:
+        parser.error("--platform needs its own run and a timeout between 1 and 120 seconds")
+    opts.transports, opts.no_dialogs = "", True
 
 AUTHENTICATORS = {
     # A YubiKey 5 over USB: CTAP 2.1, discoverable credentials, user verification (its PIN).
@@ -277,6 +286,21 @@ def ceremony(tab, transport):
         devtools("WebAuthn.disable")  # drops every virtual authenticator, one whose id was lost too
 
 
+def platform_step(tab, button, reason, **condition):
+    # Agent clicks are refused by CEFTab. Use the app's handoff to the person,
+    # then only read the page. Even a page.eval would take control back.
+    request = rpc("browser.page.passkey", {"tab": tab, "selector": "#" + button,
+                                           "agent": "Passkey test", "reason": reason})
+    if not isinstance(request, dict) or request.get("status") not in ("pending", "triggered"):
+        return "handoff failed"
+    seconds = opts.platform_seconds
+    result = rpc("browser.page.wait", {"tab": tab, "timeout_ms": seconds * 1000, **condition},
+                 timeout=seconds + 5)
+    if not isinstance(result, dict) or result.get("waited") is not True:
+        return f"site did not confirm success within {seconds} s (handoff {request['status']})"
+    return None
+
+
 def platform_ceremony(tab):
     """Register and authenticate with Apple's platform passkey provider.
 
@@ -292,27 +316,31 @@ def platform_ceremony(tab):
         window.__cmuxPlatform = null;
         try {
             const uvpa = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-            window.__cmuxPlatform = {secure: isSecureContext, uvpa};
+            window.__cmuxPlatform = {secure: isSecureContext, uvpa, origin: location.origin,
+                                     chromium: navigator.userAgent.includes('Chrome/')};
         } catch (error) {
             window.__cmuxPlatform = {error: error.name};
         }
     })()""")
     probe = wait(lambda: js(tab, "window.__cmuxPlatform"), 10)
-    if not isinstance(probe, dict) or probe.get("secure") is not True or probe.get("uvpa") is not True:
+    if (not isinstance(probe, dict) or probe.get("secure") is not True or probe.get("uvpa") is not True
+            or probe.get("chromium") is not True or probe.get("origin") != opts.site):
         return "FAIL", f"platform availability: {probe!r}"
     row("platform availability", "PASS", probe)
     username = f"cmux-platform-{uuid.uuid4().hex[:8]}"
     if fill(tab, username, "platform") != "platform":
         selected = js(tab, "document.getElementById('attachment').value")
         return "FAIL", f"platform attachment not selected: {selected}"
-    click(tab, "register-button")
-    registered = wait(lambda: alert_kind(tab), opts.platform_seconds, 1)
-    if registered != "success":
-        return "FAIL", f"platform register: {registered or 'no result'} {alert_text(tab)!r}; probe {probe}"
-    click(tab, "login-button")
-    wait(lambda: on_profile(tab) or alert_kind(tab) == "error", opts.platform_seconds, 1)
-    if not on_profile(tab):
-        return "FAIL", f"platform sign in: {alert_text(tab)!r}; probe {probe}"
+    error = platform_step(tab, "register-button", "Register a test passkey", selector=".alert.alert-success")
+    if error:
+        return "FAIL", f"platform register: {error}"
+    error = platform_step(tab, "login-button", "Sign in with the test passkey", url_contains="/profile")
+    if error:
+        return "FAIL", f"platform sign in: {error}"
+    state = rpc("browser.page.state", {"tab": tab})
+    url = state.get("url") if isinstance(state, dict) else None
+    if not url or urlsplit(url)._replace(query="", fragment="").geturl() != opts.site + "/profile":
+        return "FAIL", "platform sign in: unexpected profile URL"
     return "PASS", f"{username}: platform authenticator registered and signed in (/profile); probe {probe}"
 
 

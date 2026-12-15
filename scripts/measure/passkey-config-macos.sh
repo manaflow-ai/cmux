@@ -17,6 +17,7 @@ exec > >(tee "$out/run.log") 2>&1
 sw_vers
 rc=0
 python3 scripts/cmux-next/test_passkey_sample.py || rc=$?
+python3 scripts/cmux-next/test_passkey_platform.py || rc=$?
 bash scripts/cmux-next/test-passkey-config-cache-cpp.sh || rc=$?
 PASSKEY_CONFIG_REAL_RAW=1 bash scripts/cmux-next/test-passkey-config-mac.sh || rc=$?
 echo "PKC exit $rc"
