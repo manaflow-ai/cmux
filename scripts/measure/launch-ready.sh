@@ -258,6 +258,7 @@ main() {
   cp scripts/cmux-next/launch_shift.py "$out/launch_shift.py" # summary.py's PERCEIVED numbers (record=1)
   cp scripts/ci/fresh_home_launch_smoke.py "$out/fresh_home_launch_smoke.py"
   cp scripts/ci/apfs_clone.py "$out/apfs_clone.py" # fresh_home_launch_smoke.py imports it beside itself
+  cp scripts/ci/ci_process_tree.py "$out/ci_process_tree.py" # and this one (run_bounded)
   cp scripts/measure/launch-ready-cef.py "$out/cef.py"
   cp scripts/measure/launch-ready-applog.py "$out/applog.py"
   echo "LR session $session workspaces ${workspaces:-add60} windows $windows prerun $prerun copy $copy machines $machines engines ${engines:-none}"

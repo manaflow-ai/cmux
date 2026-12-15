@@ -57,6 +57,22 @@ pub unsafe fn process_main() -> Result<()> {
         // SAFETY: as above, before any thread exists.
         unsafe { std::env::remove_var(key) };
     }
+    // A HOME that is another account's folder (a privileged updater's restart can leave
+    // HOME=/var/root) becomes this account's own, before anything reads it.
+    #[cfg(unix)]
+    if let Some(home) = crate::daemon::foreign_home_replacement() {
+        eprintln!(
+            "acpmux: HOME {:?} is another account's; using {}",
+            std::env::var_os("HOME"),
+            home.display()
+        );
+        // SAFETY: as above, before any thread exists.
+        unsafe { std::env::set_var("HOME", &home) };
+    }
+    // A user process handed root's HOME (a root launcher's `sudo -u` without -H) takes its own
+    // account's home, so it and everything it starts read the user's files (account_home.rs).
+    // SAFETY: as above, before any thread exists.
+    unsafe { crate::daemon::pin_account_home() };
     // gh runs through the gh-quota shim in everything this process starts (`gh_shim_path.rs`).
     #[cfg(unix)]
     // SAFETY: as above, before any thread exists.
@@ -240,11 +256,34 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(code) = collate_shim_call(&args) {
         exit_as_command(code);
     }
+    // `--version` / `-V` needs neither clap's 100+ subcommand grammar tree nor a Tokio runtime.
+    if is_bare_version_call(&args) {
+        println!("{} {}", invocation.display_name, crate::hub::version_line());
+        return Ok(());
+    }
     let daemon = crate::daemon_priority::is_daemon_run(&args);
     let word_rule = runtime_workers(&args);
     let parsed = parse(args, invocation);
+    // A one-shot call is scheduled as the daemon is, not as the agent that called it
+    // (`daemon_priority.rs`): before the runtime starts, so its threads start there too.
+    if parsed.cli.command.as_ref().and_then(one_shot_kind).is_some() {
+        crate::daemon_priority::cli_join_daemon();
+    }
     runtime_with(daemon, workers_for(word_rule, parsed.cli.command.as_ref()))?
         .block_on(async_main(parsed))
+}
+
+/// True when the caller asked only for the root version (`acpmux --version` or `-V`),
+/// which can print directly without constructing clap's full subcommand grammar.
+fn is_bare_version_call(args: &[OsString]) -> bool {
+    matches!(args, [flag] if flag == "--version" || flag == "-V")
+}
+
+/// True when `argv` asks for help (`-h` / `--help` before `--`, or `help` as the command word),
+/// so `parse` attaches help examples in a single grammar build instead of building `Cli::command()` twice.
+fn wants_help(argv: &[OsString], at: usize) -> bool {
+    argv.iter().skip(1).take_while(|a| *a != "--").any(|a| *a == "-h" || *a == "--help")
+        || argv.get(at).is_some_and(|a| a == "help")
 }
 
 /// Ends this process with the exit of the command it ran for an agent's shell.
@@ -296,6 +335,9 @@ const TOOLS_MCP_WORKERS: usize = 1;
 /// that takes no bytes must not keep a stopped daemon from exiting.
 // timeout: a hang breaker on a local log write at exit, not a wait for a slow path; lines not written in time are dropped
 const LOG_FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+/// The final flush's least wait: the lines are in memory, so this is one write, not a disk sync.
+// timeout: a log writer stuck on a full or hung disk; the process exits regardless.
+const LOG_FLUSH_FLOOR: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The worker count `args` (without the program name) runs with: None is
 /// tokio's default, one per core.
@@ -426,8 +468,14 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
     // examples onto every command (`help_examples::attach`) was most of what an `acpmux ls`,
     // `send` or `register` spent before its first syscall, and on a host at load 10x its cores
     // each millisecond of CPU waits its turn (the duress bench's cpu leg: `start` 750 ms of a
-    // 1,099 ms `ls` p99). Help, a refusal or a recovery reparses with the examples attached.
-    let mut grammar = Cli::command().name(name).bin_name(name);
+    // 1,099 ms `ls` p99). When the caller explicitly asked for help, attach examples once up
+    // front instead of building the grammar twice; refusals/recoveries still reparse with them.
+    let help_requested = wants_help(&argv, at);
+    let mut grammar = if help_requested {
+        build_grammar(name == "cmux agent")
+    } else {
+        Cli::command().name(name).bin_name(name)
+    };
     let json_out = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
     let matches = match grammar.try_get_matches_from_mut(argv.clone()) {
         Ok(matches) => matches,
@@ -440,8 +488,12 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
             crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
-            grammar = build_grammar(name == "cmux agent");
-            let e = grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e);
+            let e = if help_requested {
+                e
+            } else {
+                grammar = build_grammar(name == "cmux agent");
+                grammar.try_get_matches_from_mut(argv.clone()).err().unwrap_or(e)
+            };
             let refusal = crate::cli::unknown_flag::explain(&e, &grammar, &argv, at, name)
                 .or_else(|| crate::cli::unknown_command::explain(&e, &grammar, &argv, at, name));
             if let Some(refusal) = refusal {
@@ -640,7 +692,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             // The lines logged so far reach the log before the process ends, and the counts of
             // the repeats held back since their last summary.
             crate::log_repeats::say_pending();
-            crate::log_sink::flush(crate::daemon::shutdown_time_left().unwrap_or(LOG_FLUSH_BUDGET));
+            // At least a short wait past the deadline: a stop that ran over lost its own
+            // "shutdown took" and "stopped" lines, the ones that say where its time went.
+            crate::log_sink::flush(
+                crate::daemon::shutdown_time_left()
+                    .unwrap_or(LOG_FLUSH_BUDGET)
+                    .max(LOG_FLUSH_FLOOR),
+            );
             if let Err(error) = result {
                 // A systemd start can race the daemon that is handing over
                 // this home. Keep its lock refusal a distinct, prevented
@@ -768,6 +826,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::Channel(command)) => {
             let json_out = cli.json;
             match crate::cli::channel::run(command, json_out).await {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, json_out),
+            }
+        }
+        Some(Command::Who(args)) => {
+            let json_out = cli.json;
+            match crate::cli::who::run(args, json_out).await {
                 Ok(()) => Ok(()),
                 Err(e) => errors::exit_with(&e, json_out),
             }

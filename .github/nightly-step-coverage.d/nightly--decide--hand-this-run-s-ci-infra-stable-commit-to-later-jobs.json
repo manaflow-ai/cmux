@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "decide",
+  "step": "Hand this run's ci-infra/stable commit to later jobs",
+  "plumbing": true
+}

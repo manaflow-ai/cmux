@@ -1,10 +1,12 @@
 # Usage (`cmux/usage`)
 
-Usage of every AI plan account the user's routers know: Claude, Codex and the other providers (keyed providers too). For each provider it shows a summary line: the pace verdict (under pace, on pace, over pace), the burn ratio, the actual and ideal burn in percent per hour, and how many accounts are usable. For each account it shows the router's label and state, the 5-hour and weekly percent left, both reset countdowns, extra usage money, and the account's own pace. It lives in the menu bar (status item), a pane with every provider and account, and a sidebar section with one line per provider.
+Usage combines two views of the same work. The host's live `usage.meter` signal shows recorded agent activity for Claude, Codex and other providers, including 24-hour tokens, list-price cost, model calls, working chats, and plan windows. The router account reading adds every AI plan account it knows, including session and weekly headroom, resets, and a pace verdict per provider. It lives in the menu bar (status item), a pane with every provider and account, and a sidebar section with one line per provider.
+
+For each account it shows the router's label and state, the 5-hour and weekly percent left, both reset countdowns, extra usage money, and the account's own pace. The live meter has no account labels and remains visible when the account server is unavailable, denied, or empty.
 
 The app never runs a process and never sees a credential. Its server, `cmux-usage serve`, runs the router's status command and keeps the history the pace needs; the app reads it through `account.list`, `account.usage` and the stream `account.watch`. The app does not poll.
 
-Status: prototype. The server and the operations below do not exist yet; the app shows "Usage server not available" until they do. Tests and previews use invented fixtures (no real labels, ids or emails).
+Status: prototype. The live agent meter is available from the host signal. The router account server and the operations below remain proposed, so account data can still show "Usage server not available" while the live meter remains available. Tests and previews use invented fixtures (no real labels, ids or emails).
 
 ## Contributions
 

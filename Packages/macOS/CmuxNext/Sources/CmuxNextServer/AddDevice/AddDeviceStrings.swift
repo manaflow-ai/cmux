@@ -81,6 +81,7 @@ public nonisolated struct AddDeviceStrings {
         case .toggleAdvanced: advanced
         case .openCode: rowEnterCode
         case .openInstall: rowInstallNewDevice
+        case .openNetwork: rowConnectSSH
         case .back: back
         case .copyPrimaryCommand: copied ? s("addDevice.copied", "Copied") : copyCommand
         case .done: s("addDevice.done", "Done")

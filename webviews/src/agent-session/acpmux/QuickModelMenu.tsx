@@ -1,4 +1,4 @@
-import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
+import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, {
   Fragment,
   useCallback,
@@ -792,7 +792,7 @@ export function QuickModelMenu({
   // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
   const modelRows = (
     <>
-      {rows.length === 0 && (query || !shown?.cloudSoon) ? (
+      {rows.length === 0 && (query || (!shown?.cloudSoon && (families || !authBlocksSend(auth?.verdict)))) ? (
         <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
@@ -811,7 +811,11 @@ export function QuickModelMenu({
         )
       )}
       {!query && shown?.logIn && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.logIn?.()}>
+        <MenuItem
+          className="acpmux-quick-item"
+          {...(shown.logInKeepsOpen ? { closeOnClick: false } : {})}
+          onSelect={() => shown.logIn?.()}
+        >
           <span className="acpmux-menu-label">{shown.logInLabel ?? t("harness.logIn")}</span>
         </MenuItem>
       )}
@@ -821,8 +825,13 @@ export function QuickModelMenu({
         </MenuItem>
       )}
       {!query && shown?.note && shown.setUp && (
-        <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
-          <span className="acpmux-menu-label">{t("harnesses.install")}</span>
+        <MenuItem
+          className="acpmux-quick-item"
+          closeOnClick={!shown.setUpInPlace}
+          disabled={shown.setUpInPlace && shown.setup?.busy}
+          onSelect={() => shown.setUp?.()}
+        >
+          <span className="acpmux-menu-label">{shown.setUpLabel ?? t("harnesses.install")}</span>
         </MenuItem>
       )}
       <MenuRadioGroup

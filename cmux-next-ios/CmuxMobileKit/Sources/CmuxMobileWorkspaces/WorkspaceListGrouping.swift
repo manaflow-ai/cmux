@@ -10,8 +10,8 @@ public enum WorkspaceListGrouping: String, CaseIterable, Hashable, Sendable {
     /// The Mac's menu titles.
     public var title: String {
         switch self {
-        case .none: "Group by None"
-        case .folder: "Group by Folder"
+        case .none: String(localized: "mobile.workspaces.group.none", defaultValue: "Group by None", bundle: .module)
+        case .folder: String(localized: "mobile.workspaces.group.folder", defaultValue: "Group by Folder", bundle: .module)
         }
     }
 
