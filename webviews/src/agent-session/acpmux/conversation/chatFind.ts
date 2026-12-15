@@ -613,15 +613,17 @@ export function paintFindHighlights(
           : NodeFilter.FILTER_ACCEPT,
     });
     for (const nodes of findRuns(walker)) {
-      // A run's nodes share one presentation (a label's verb and subject sit in one element).
+      const single = nodes.length === 1 ? nodes[0] : undefined;
+      const text = foldFind(single ? (single.textContent ?? "") : nodes.map((node) => node.textContent ?? "").join(""));
+      let at = text.indexOf(needle);
+      if (at < 0) continue;
+      // Only matched runs need an ancestor walk to resolve their presentation.
       const presentation = nodes[0]!.parentElement?.closest<HTMLElement>("[data-find-primary], [data-find-fallback]");
       const pair = presentation?.dataset.findPrimary ?? presentation?.dataset.findFallback;
       const kind = presentation?.hasAttribute("data-find-primary") ? "primary" : "fallback";
       const counts = pair === undefined ? undefined : alternatives.get(pair);
-      const single = nodes.length === 1 ? nodes[0] : undefined;
-      const text = foldFind(single ? (single.textContent ?? "") : nodes.map((node) => node.textContent ?? "").join(""));
       let locate: ((at: number, end: boolean) => [Node, number]) | undefined;
-      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      for (; at >= 0; at = text.indexOf(needle, at + needle.length)) {
         const range = document.createRange();
         if (single) {
           range.setStart(single, at);
