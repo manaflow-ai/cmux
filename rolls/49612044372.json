@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49612044372",
+  "recorded_at": "2026-12-15T18:25:06Z",
+  "reason": "cmux-tui b8836fb1b227 changes the image's cmux-tui (pinned b8280ce2c509)",
+  "dry_run": false,
+  "cmux_tui": "b8836fb1b227d0a16f124da47a128f3c39ae1a36",
+  "fixes": [
+    {
+      "sha": "ae0d64d1e76080b47e39561526f226241c88671a",
+      "mergedAt": "2026-12-15T17:16:36Z",
+      "subject": "security(acpmux): enforce no-token-clone auth boundaries across session moves and add round-trip fencing tests (#82783)"
+    },
+    {
+      "sha": "a38383214ef50b4d95f2d23366217af56b8fc266",
+      "mergedAt": "2026-12-15T17:16:18Z",
+      "subject": "perf(resume-ring): contiguous fixed-budget circular byte ring with slice copies (#84671)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T18:25:06Z",
+    "snapshot_id": "sh-0a4f8359085b44ff97f90fcc278b7c31",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49612044372): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5ab91d2b3c79b48038047f29e90b9f630f126af1",
+    "image": "cloud-native-auto-b8836fb1-49612044372-1",
+    "revision": "ci-49612044372-1",
+    "at": "2026-12-15T18:25:06Z"
+  },
+  "rolled_back": false
+}
