@@ -3,15 +3,14 @@
 // host's live state (`iphone` in the host lists, through cmux.settings.host.changed), every text
 // localized by the host. Room for more mobile parts goes here.
 import { Button } from "../../../ui/Button";
-import { useSettingsSelector, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { ActionRow } from "./ActionRow";
 import { EmptyCallout } from "./EmptyCallout";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 
 export function MobileCard() {
   const store = useStore();
-  const host = useSettingsSelector((s) => s.host);
-  const state = host?.iphone;
+  const state = useSettingsSelector((s) => s.host?.iphone, deepEqual);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(state));
   if (!state) return null;

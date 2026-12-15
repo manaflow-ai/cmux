@@ -7,8 +7,7 @@ import { ActionRow } from "./ActionRow";
 /** Developer's file action: open the settings file directly. */
 export function PlaceholderSection({ section }: { section: string }) {
   const store = useStore();
-  const host = useSettingsSelector((s) => s.host);
-  const fileName = settingsFileName(host);
+  const fileName = useSettingsSelector((state) => settingsFileName(state.host));
   return (
     <section className="group">
       <div className="rows">

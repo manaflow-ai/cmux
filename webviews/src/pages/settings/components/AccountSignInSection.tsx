@@ -17,7 +17,7 @@ import { terminalSignIn, type SettingsSignIn } from "./useSettingsSignIn";
 
 export function AccountSignInSection({ signIn }: { signIn: SettingsSignIn }) {
   const store = useStore();
-  const settingsAccounts = useSettingsSelector((s) => s.accounts);
+  const settingsAccounts = useSettingsSelector((state) => state.accounts);
   const listed = settingsAccounts?.signInAccounts;
   const start = (family: AccountFamily, account: string | null) =>
     signIn.begin(family, account, () => void store.runHarnesses(terminalSignIn(family, account)));

@@ -96,8 +96,9 @@ export function ModelConnectionDialog({
   const store = useStore();
   // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
   // the dialog asks for an update from that record only, never from a sign-in reply.
-  const claudeUpdateNeeded =
-    useSettingsSelector((s) => s.harnesses)?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
+  const claudeUpdateNeeded = useSettingsSelector(
+    (state) => state.harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false,
+  );
   const accountLabels = useAccountLabels();
   const accountSignIn = useSettingsSignIn(() => {
     void store.refreshModels();
@@ -689,7 +690,7 @@ function LocalSignInForm({
   // agy isn't on this Mac yet: Connect installs it first (Leo, 2026-11-30: "cmux needs to be able to install
   // agy for you in its either model picker or settings Model or both"). The host runs Google's installer,
   // then agy's sign-in, in one terminal tab.
-  const harnesses = useSettingsSelector((s) => s.harnesses);
+  const harnesses = useSettingsSelector((state) => state.harnesses);
   const installsFirst =
     isGoogleSignIn(signIn) &&
     !!harnesses &&

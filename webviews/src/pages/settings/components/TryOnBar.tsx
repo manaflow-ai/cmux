@@ -63,7 +63,7 @@ export function TryOnBar({
  * at the end time, which is the look that reverts it. */
 export function TryOnSlot() {
   const store = useStore();
-  const connected = useSettingsSelector((s) => s.connected);
+  const connected = useSettingsSelector((state) => state.connected);
   const queryClient = useQueryClient();
   const [tryOn, setTryOn] = useState<CustomizeTryOn | null>(null);
   const [now, setNow] = useState(() => Date.now());

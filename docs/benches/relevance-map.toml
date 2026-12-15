@@ -6034,6 +6034,10 @@ paths = ["scripts/cmux-next/rust-change-class/**"]
 tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.toml"]
 
 [[unit]]
+name = "scripts:code-index"
+paths = ["scripts/code-index/**"]
+
+[[unit]]
 name = "scripts:dev"
 paths = ["scripts/dev/**"]
 

@@ -163,7 +163,7 @@ export function AllConnections({
   const strings = useConnectStrings();
   const signIn = useSignInStrings();
   const router = useSettingsRouter();
-  const accounts = useSettingsSelector((s) => s.accounts);
+  const accounts = useSettingsSelector((state) => state.accounts);
   const rows = allConnectionRows(accounts, entries, pending);
   if (rows.length === 0) return null;
   const go = (action: NonNullable<AllConnectionsRow["action"]>) => {

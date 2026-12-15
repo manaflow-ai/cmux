@@ -11,7 +11,7 @@ import { DEVICE_SYMBOLS, deviceKindOf, type DeviceKind } from "../../../ui/devic
 import { Icon } from "../icons";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
-import { useSettingsSelector, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { revealRow } from "../keyboard";
 import { joinConsentKey } from "../search";
 import { t } from "../strings";
@@ -102,8 +102,7 @@ function AllowedGrant({ label }: { label: string }) {
 export function DevicesCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
   const devices = useSettingsSelector((s) => s.devices);
-  const host = useSettingsSelector((s) => s.host);
-  const join = host?.devices_join ?? null;
+  const join = useSettingsSelector((s) => s.host?.devices_join ?? null, deepEqual);
   // Like Accounts: the host reads again when the card mounts (a stable callback ref runs once per mount).
   const mounted = useCallback(
     (node: HTMLDivElement | null) => {

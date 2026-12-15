@@ -20,12 +20,7 @@ import { userMessage } from "../../shared/userMessage";
 import { useSettingsSelector, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
-import {
-  SETTINGS_SENTENCES,
-  type HarnessesRun,
-  type ModelsState,
-  type ProviderAccount,
-} from "../ops";
+import { SETTINGS_SENTENCES, type HarnessesRun, type ModelsState, type ProviderAccount } from "../ops";
 import { MAC_GOOGLE_SIGN_IN_HARNESS, providerById } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
@@ -767,7 +762,7 @@ export function InlineAddAccountDrawer({
   const store = useStore();
   // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
   // the drawer offers the update from that record only, never from a sign-in reply.
-  const harnessRows = useSettingsSelector((s) => s.harnesses)?.harnesses;
+  const harnessRows = useSettingsSelector((state) => state.harnesses?.harnesses);
   const claudeUpdateNeeded = harnessRows?.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
   const labelId = useId();
   const [methodId, setMethodId] = useState<StackLoginMethod["id"]>(

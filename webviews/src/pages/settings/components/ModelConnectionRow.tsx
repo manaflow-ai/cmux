@@ -120,7 +120,7 @@ export function ModelConnectionRow({
     if (focusRequest) revealRow(row.current);
   }, [focusRequest]);
   const store = useStore();
-  const listed = useSettingsSelector((s) => s.accounts)?.signInAccounts;
+  const listed = useSettingsSelector((state) => state.accounts?.signInAccounts);
   const signIn = useSettingsSignIn(() => {
     void store.refreshModels();
     if (!cloud) void store.runHarnesses({ action: "refresh" });

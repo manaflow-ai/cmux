@@ -4,7 +4,7 @@
 // Tailscale address with Pair. Restart… opens the host's own confirm (the toast's); the page never
 // restarts anything itself (plans/cmux-next/server-updates-DESIGN.md section 10).
 import { Button } from "../../../ui/Button";
-import { useSettingsSelector, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import type { ServerHostState } from "../ops";
 import { ActionRow } from "./ActionRow";
 
@@ -60,7 +60,7 @@ function ServerSection({ state, server }: { state: ServerHostState; server: Serv
 }
 
 export function ServerCard() {
-  const state = useSettingsSelector((s) => s.host)?.server;
+  const state = useSettingsSelector((s) => s.host?.server, deepEqual);
   if (!state) return null;
   if (state.servers.length === 0)
     return (

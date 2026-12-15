@@ -255,7 +255,7 @@ function Tile({
 export function ConnectionsPanel({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const store = useStore();
   const ownerId = useId();
-  const teams = useSettingsSelector((s) => s.accounts)?.teams ?? null;
+  const teams = useSettingsSelector((state) => state.accounts?.teams ?? null);
   const team = teams?.options.find((option) => option.active) ?? null;
   const [state, setState] = useCardMemory<ConnectionsState>("connections");
   const [busy, setBusy] = useState(false);

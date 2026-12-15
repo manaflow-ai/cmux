@@ -21,7 +21,7 @@ import { watchPress } from "../../../ui/pressRelease";
 import { Input } from "../../../ui/Input";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { nativeMenu, pickedId } from "../../../ui/nativeMenu";
-import { useSettingsRouter, useSettingsSelector, useStore } from "../context";
+import { deepEqual, useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import "../../../ui/motion/motion.css";
 import { revealControls } from "../../../ui/revealCover";
 import { Switch } from "../editors/ToggleEditor";
@@ -141,7 +141,7 @@ function ActionButton({
 
 export function ContextMenusCard({ focus }: { focus: string | null }) {
   const store = useStore();
-  const state = useSettingsSelector((s) => s.host)?.context_menus;
+  const state = useSettingsSelector((s) => s.host?.context_menus, deepEqual);
   const router = useSettingsRouter();
   const toggleId = useId();
   // The layout just saved, shown until the host lists bring it back, and the last write's refusal.

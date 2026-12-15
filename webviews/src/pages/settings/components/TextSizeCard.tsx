@@ -12,7 +12,7 @@ import {
   textSizeChoices,
   type AllPickerDensity,
 } from "../../../ui/textSize";
-import { useSettingsSelector, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import {
   CUSTOM_DENSITIES_KEY,
   CUSTOM_DENSITY_KEY,
@@ -61,17 +61,22 @@ function formatPoints(points: number): string {
 
 export function TextSizeCard({ embedded = false }: { embedded?: boolean }) {
   const store = useStore();
-  const rows = useSettingsSelector((s) => s.rows);
-  const connected = useSettingsSelector((s) => s.connected);
-  const readable = useSettingsSelector((s) => s.readable);
-  const customs = useMemo(() => customDensities(rows.get(CUSTOM_DENSITIES_KEY)?.value), [rows]);
-  const customID = rows.get(CUSTOM_DENSITY_KEY)?.value;
+  const { connected, readable, customDensitiesValue, customID, textSizeRow, densityRow } = useSettingsSelector(
+    (state) => ({
+      connected: state.connected,
+      readable: state.readable,
+      customDensitiesValue: state.rows.get(CUSTOM_DENSITIES_KEY)?.value,
+      customID: state.rows.get(CUSTOM_DENSITY_KEY)?.value,
+      textSizeRow: state.rows.get(TEXT_SIZE_KEY),
+      densityRow: state.rows.get(DENSITY_KEY),
+    }),
+    shallowEqual,
+  );
+  const customs = useMemo(() => customDensities(customDensitiesValue), [customDensitiesValue]);
   const custom = typeof customID === "string" ? customs.find((item) => item.id === customID) : undefined;
-  const density = custom?.id ?? ((rows.get(DENSITY_KEY)?.value ?? DEFAULT_DENSITY) as string);
+  const density = custom?.id ?? ((densityRow?.value ?? DEFAULT_DENSITY) as string);
   // The steps are whole points over the density's own body text (Swift `DensityTokens.bodySize`).
   const body = custom ? resolve(custom).body : (DENSITY_BODY_POINTS[density] ?? DENSITY_BODY_POINTS.cozy!);
-  const textSizeRow = rows.get(TEXT_SIZE_KEY);
-  const densityRow = rows.get(DENSITY_KEY);
   const value = textSizeRow?.value;
   const numericValue = typeof value === "number" ? value : null;
   const sizeDisabled = !connected || !readable || Boolean(textSizeRow?.managed);

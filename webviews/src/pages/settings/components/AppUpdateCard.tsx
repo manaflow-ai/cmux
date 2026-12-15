@@ -6,7 +6,7 @@
 // retry-prompt-ok: the host (UpdaterService) owns these actions; a download's Try Again installs an update.
 import { useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useRowState, useSettingsSelector, useStore } from "../context";
+import { deepEqual, useRowState, useSettingsSelector, useStore } from "../context";
 import type { AppUpdateAction, AppUpdateState, PreviousBuild } from "../ops";
 import { ActionRow } from "./ActionRow";
 import { ChangelogButton } from "./Phase1Rows";
@@ -54,11 +54,13 @@ function parseHeroHeading(
 
 export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   const store = useStore();
-  const host = useSettingsSelector((s) => s.host);
+  const { appUpdate: state, devBuild } = useSettingsSelector(
+    (s) => ({ appUpdate: s.host?.app_update, devBuild: s.host?.dev_build }),
+    deepEqual,
+  );
   const colorScheme = useColorScheme();
   const channelSetting = useRowState("updates.channel").value;
   const [running, setRunning] = useState<AppUpdateAction | null>(null);
-  const state = host?.app_update;
   const [previous, setPrevious] = useState<PreviousBuild | null>(null);
   // Default-off Labs row (labs.previousBuild): off, the card reads no kept build and shows no row.
   const previousOn = useRowState("labs.previousBuild").value === true;
@@ -86,7 +88,7 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
   const lastUpdated = state.schedule?.find((line) => !/next/i.test(line.id) && !/next check/i.test(line.label));
 
   if (embedded) {
-    const channel = detectChannel(state.status, channelSetting, host?.dev_build);
+    const channel = detectChannel(state.status, channelSetting, devBuild);
     const hero = parseHeroHeading(state.status, channel);
     const statusDetail = state.detail || (hero.upToDate ? "Up to date" : null);
     const appIconSrc = appIconFor(channel, colorScheme);
