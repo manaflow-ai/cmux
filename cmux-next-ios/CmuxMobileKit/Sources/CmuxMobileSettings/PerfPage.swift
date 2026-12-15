@@ -1,10 +1,25 @@
 #if os(iOS) && DEBUG
 import CmuxMobileDesign
 import CmuxMobileModel
+import CoreTransferable
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private let theme = CmuxMobileTheme.standard
+
+/// The monitor's recording as a JSON file (`PerfTools.recording()`), read from the monitor when
+/// it is shared: AirDrop, Files or Mail take it from the share sheet.
+struct PerfRecordingFile: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .json) { _ in
+            let data = await MainActor.run { PerfTools.shared.recording() } ?? Data("{}".utf8)
+            let file = FileManager.default.temporaryDirectory.appending(path: PerfTools.recordingFileName(at: Date()))
+            try data.write(to: file, options: .atomic)
+            return SentTransferredFile(file)
+        }
+    }
+}
 
 /// Settings > Developer > Performance (DEBUG and Demo builds): the performance monitor and its
 /// dashboard's address, and the Workspaces stress bench: a load started and stopped at any time,
@@ -38,6 +53,12 @@ struct PerfPage: View {
                     }
                     .accessibilityIdentifier("settings.perf.address")
                 }
+                if tools.monitoring {
+                    ShareLink(item: PerfRecordingFile(), preview: SharePreview(Text(verbatim: "cmux performance recording"))) {
+                        SettingsLabel(verbatim: "Share Recording", symbol: "square.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("settings.perf.share")
+                }
                 if !tools.latest.isEmpty {
                     Text(verbatim: tools.latest)
                         .font(theme.type.meta.monospacedDigit())
@@ -50,7 +71,7 @@ struct PerfPage: View {
                 Text(verbatim: tools.monitoring
                      ? (tools.addresses.isEmpty
                         ? "Measuring. The dashboard has no address yet: join the Mac's Wi-Fi or tailnet."
-                        : "Open an address in a browser on the Mac (same Wi-Fi or tailnet) while you use the app. Tap one to copy it. The dashboard answers only while cmux is in front.")
+                        : "Open an address in a browser on the Mac (same Wi-Fi or tailnet) while you use the app. Tap one to copy it. The dashboard answers only while cmux is in front. Share Recording sends the last ten minutes as a file: every hold of the main thread with its stack.")
                      : "Measures CPU, memory, frames, stalls and the Workspaces list's layout shifts once a second, and serves a live dashboard to the Mac.")
             }
 
