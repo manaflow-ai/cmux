@@ -3142,6 +3142,7 @@ jobs:
             /scripts/create-dmg-kit.sh
             /scripts/ci/nightly-steps/install-create-dmg.sh
             /scripts/ci/nightly-steps/net-retry.sh
+            /scripts/ci/language_boundaries.py
       - name: Check out the kit scripts
         if: steps.mirror.outputs.served != 'true'
         uses: *a-checkout
@@ -3153,7 +3154,9 @@ jobs:
             /scripts/create-dmg-kit.sh
             /scripts/ci/nightly-steps/install-create-dmg.sh
             /scripts/ci/nightly-steps/net-retry.sh
+            /scripts/ci/language_boundaries.py
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts
       - &set-up-node
         name: Set up Node
         if: ${{ !env.LEFT_SLOT }}
@@ -4574,6 +4577,7 @@ jobs:
             /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
+            scripts/ci/language_boundaries.py
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
             /.gitmodules
@@ -4622,6 +4626,7 @@ jobs:
             **/rust-toolchain.toml
             .node-version
             .node-version-22
+            scripts/ci/language_boundaries.py
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
             scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
@@ -7623,6 +7628,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts
       - name: Skip when the feed has this build's deltas
         id: deltas-needed
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-needed.sh"

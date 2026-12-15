@@ -543,7 +543,6 @@ def findings(name: str, text: str) -> list[str]:
                     checkouts.setdefault(".publish-tooling", None)
                     trees.setdefault(".publish-tooling", tree_record(base=True))
                     lay(trees, ".publish-tooling", cond(step), provider="chain")
-                    continue
                 for at, spec in checkouts.items():
                     if covers_marker(spec):
                         lay(trees, at, cond(step), provider="chain")
