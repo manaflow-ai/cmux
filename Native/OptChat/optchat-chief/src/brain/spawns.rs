@@ -14,7 +14,7 @@
 use cmux_chief::acp::{AcpmuxEvent, SessionStatus, SessionSummary};
 use serde_json::{Value, json};
 
-use super::children::{NO_REPLY_TEXT, ended_replies, has_task_prompt, report_of};
+use super::children::{HowClosed, NO_REPLY_TEXT, ended_replies, has_task_prompt, report_of};
 use super::{Brain, Queued, Source};
 use crate::daemon::OpError;
 use crate::fold::TurnFold;
@@ -1323,9 +1323,20 @@ impl Brain {
         match session.status {
             SessionStatus::Idle | SessionStatus::Ready => self.finish_sub(&id, &session.session_id),
             SessionStatus::Closed | SessionStatus::Disconnected => {
-                let (reopens, with_last_host) = self.how_closed(&id, &session.session_id);
-                if reopens || (with_last_host && self.resume_closed(&id)) {
-                    return true;
+                match self.how_closed(&id, &session.session_id) {
+                    HowClosed::Reopens => return true,
+                    HowClosed::AcpmuxResumes => {
+                        // acpmux runs the cut turn again itself: its end is not the run's.
+                        (self.log)(&format!(
+                            "subagent {id}: its session is {:?}; acpmux continues its turn",
+                            session.status
+                        ));
+                        self.trace
+                            .emit("subagent.acpmux_resumes", json!({"id": id}));
+                        return true;
+                    }
+                    HowClosed::WithLastHost if self.resume_closed(&id) => return true,
+                    HowClosed::WithLastHost | HowClosed::Ended => {}
                 }
                 let report = format!(
                     "(stopped without a report: its session is {:?})",
@@ -1338,30 +1349,14 @@ impl Brain {
         true
     }
 
-    /// How running subagent `id`'s session closed: whether a newer prompt is
-    /// queued behind the close (acpmux logged it after the `exited`: it
-    /// reopens, so the close is not its end, and a stale close that reaches
-    /// the host after the prompt that resumes it reports nothing), and
-    /// whether it closed before this host started (it ended with the last
-    /// host: `cmux chief shutdown` stops the daemon and its agents).
-    fn how_closed(&mut self, id: &str, session_id: &str) -> (bool, bool) {
+    /// How running subagent `id`'s session closed ([`HowClosed`], read from its events since
+    /// the run began); an unreadable log counts as its end.
+    fn how_closed(&mut self, id: &str, session_id: &str) -> HowClosed {
         let floor = self.state.sub(id).map_or(0, |(_, s)| s.floor);
-        let Ok(events) = self.agents.events(session_id, floor) else {
-            return (false, false);
-        };
-        let closed = events.iter().rev().find(|e| {
-            e.dir == "mux"
-                && (e.kind == "exited"
-                    || (e.kind == "status"
-                        && e.msg.get("status").and_then(Value::as_str) == Some("closed")))
-        });
-        let Some(closed) = closed else {
-            return (false, false);
-        };
-        (
-            super::children::prompt_after(&events, closed.seq),
-            closed.at.is_some_and(|at| at < self.born_ms),
-        )
+        match self.agents.events(session_id, floor) {
+            Ok(events) => super::children::how_closed(&events, self.born_ms),
+            Err(_) => HowClosed::Ended,
+        }
     }
 
     /// Running subagent `id`'s session closed with the last host and no
