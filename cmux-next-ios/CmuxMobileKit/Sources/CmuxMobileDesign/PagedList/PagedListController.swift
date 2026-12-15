@@ -972,6 +972,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// text or info changed is drawn again in place, and sections, headers and rows that come or go
     /// above the reader leave what they read where it was.
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
+        // SwiftUI hands the list its sections whenever the screen around it redraws, often with
+        // nothing changed: compare them with the last ones first, without the tables below.
+        let input = UpdateInput(edge: newEdge, newerEdge: newNewerEdge, listHeader: listHeader != nil,
+                                listFooter: listFooter != nil, edgeHasEndView: edgeHasEndView)
+        if loaded, input == lastInput, Self.same(given, lastGiven) { return }
+        lastInput = input
+        lastGiven = given
         // The diffable data source raises on a repeated id (a row or a section): a source that sends
         // one twice shows it once (the first).
         var seen = Set<Item.ID>()
@@ -1172,6 +1179,27 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// Whether `.end` shows a row (an end label).
     var edgeHasEndView = false
+
+    /// What the last update was given (``update(sections:edge:newerEdge:)`` skips the same again).
+    private struct UpdateInput: Equatable {
+        var edge: PagedListEdge
+        var newerEdge: PagedListEdge
+        var listHeader: Bool
+        var listFooter: Bool
+        var edgeHasEndView: Bool
+    }
+    private var lastInput: UpdateInput?
+    private var lastGiven: [PagedListSection<Item>] = []
+
+    /// The same sections: ids, heads and rows, in order (no hashing, no tables).
+    private static func same(_ a: [PagedListSection<Item>], _ b: [PagedListSection<Item>]) -> Bool {
+        guard a.count == b.count else { return false }
+        for (x, y) in zip(a, b) where x.id != y.id || x.header != y.header || x.footer != y.footer
+            || x.info != y.info || x.items != y.items {
+            return false
+        }
+        return true
+    }
 
     /// Draws the headers and footers of `ids` again (their text or info changed) and has the layout
     /// size them again, inside the update that keeps the reader in place.
