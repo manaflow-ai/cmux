@@ -414,7 +414,7 @@ final class PagedListCollectionView: UICollectionView {
         didLayout?()
         let t3 = PagedListTiming.now()
         PagedListTiming.passes += 1
-        PagedListTiming.passNs += t3 - t0
+        PagedListTiming.passNs += t3 - t0; PagedListTiming.add("passAll", since: t0)
         PagedListTiming.willNs += t1 - t0
         PagedListTiming.didNs += t3 - t2
     }
@@ -1000,7 +1000,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// above the reader leave what they read where it was.
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
         let tU = PagedListTiming.now()
-        defer { PagedListTiming.updates += 1; PagedListTiming.updateNs += PagedListTiming.now() - tU }
+        defer { PagedListTiming.updates += 1; PagedListTiming.updateNs += PagedListTiming.now() - tU; PagedListTiming.add("updAll", since: tU) }
         // SwiftUI hands the list its sections whenever the screen around it redraws, often with
         // nothing changed: compare them with the last ones first, without the tables below.
         let input = UpdateInput(edge: newEdge, newerEdge: newNewerEdge, listHeader: listHeader != nil,
@@ -1171,9 +1171,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         let tB = PagedListTiming.now()
         PagedListTiming.applyNs += tB - tA
+        PagedListTiming.add(reconfigure.count > 100 ? "apBig" : "apSmall", since: tA)
         keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
+        PagedListTiming.add(reconfigure.count > 100 ? "layBig" : "laySmall", since: tB)
         PagedListTiming.updateLayoutNs += PagedListTiming.now() - tB
         let tPost = PagedListTiming.now()
         defer { PagedListTiming.add("post", since: tPost) }
