@@ -130,6 +130,7 @@ extension LiveCoordinator {
             }
             session.daemonError = nil
             self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
+            if let home = part.homeWorkspaces.first { self.store.setChiefHome(home, chatDock: part.chatDockPanes, macID: macID) }
             self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
             // Part of the list: it says "Updating…" until whole, and a read that stops here is
             // watched by the list's bound (whichever path read it: a bind, a try, a refresh), never
@@ -1663,6 +1664,8 @@ extension LiveCoordinator {
         }
         store.replaceWorkspaces(macID: macID, with: tree.workspaces)
         store.handleMacData(.received(count: tree.workspaces.count), macID: macID)
+        // Chief's own panes and tabs (the Mac's Home less its chat dock): the Chief tab's (`ChiefArea`).
+        store.setChiefHome(tree.homeWorkspaces.first, chatDock: tree.chatDockPanes, macID: macID)
         // Rows of tabs and workspaces closed on the Mac or on this phone leave the Feed.
         feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: macID)
         session.fedData = true

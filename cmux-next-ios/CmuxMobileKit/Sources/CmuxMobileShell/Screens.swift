@@ -42,6 +42,7 @@ struct ChiefScreen: View {
 
     var body: some View {
         @Bindable var shell = shell
+        let panes = ChiefPanesContext(shell: shell)
         NavigationStack(path: $shell.chiefPath) {
             ChiefHome(store: shell.store, macFilter: shell.macFilter,
                       reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
@@ -56,6 +57,13 @@ struct ChiefScreen: View {
                       openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
                       open: { shell.openInChief($0) })
                 .agentChatDestinations()
+                .toolbar { ChiefTabsButton(context: panes) }
+                .chiefTabsDestination(shell)
+        }
+        .task(id: panes.area?.id) {
+            guard ChiefPanesContext.opensAtLaunch, panes.hasTabs, shell.chiefPath.isEmpty else { return }
+            try? await Task.sleep(for: .seconds(1))
+            panes.open()
         }
     }
 }
