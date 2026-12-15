@@ -113,16 +113,21 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Test routing and result enforcement
         run: python3 tests/test_web_validation.py
       - name: Validate the per-file webviews test runner
         run: python3 tests/test_webviews_tests_per_file.py
       - name: Validate the webviews new-reds comparison
         run: python3 tests/test_webviews_tests_new_reds.py
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: Select web validation
         id: route
         env:
