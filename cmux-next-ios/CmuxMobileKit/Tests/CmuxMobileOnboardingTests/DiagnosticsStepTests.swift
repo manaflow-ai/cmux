@@ -47,6 +47,13 @@ import Testing
         #expect(SetupFlow.path(to: .diagnostics, in: plan) == [.team, .pairMac, .notifications, .diagnostics])
     }
 
+    /// The question is a planned page: setup's progress bar counts it.
+    @Test func theProgressBarCountsTheQuestion() {
+        let plan = SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: true, asksDiagnostics: true)
+        #expect(SetupFlow.progress(of: .diagnostics, in: plan).map { [$0.index, $0.count] } == [4, 5])
+        #expect(SetupFlow.progress(of: .diagnostics, in: [.intro, .team]) == nil)
+    }
+
     @Test func aCaptureShowsThePageOnlyWhenAskedFor() {
         #expect(!SetupFlow.captureSteps(sellsPlans: true, permissions: true).contains(.diagnostics))
         #expect(SetupFlow.captureSteps(sellsPlans: true, permissions: false, diagnostics: true)

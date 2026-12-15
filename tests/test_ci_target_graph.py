@@ -278,6 +278,19 @@ class DroppedTargetCase(unittest.TestCase):
             self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
         self.assertFalse(self.path.exists())
 
+    def test_a_local_package_the_dump_lost_is_refused(self):
+        """The 2026-12-15 base autofix (3bb7b9f28d2) dumped fileSystem paths outside its checkout, so
+        local_packages dropped all 21 and every package change routed to no target."""
+        manifest = '.package(path: "../Shared/Kept"),\n// .package(path: "../Shared/Gone"),\n.package(path: "../Shared/Lost")'
+        self.assertEqual(self.graph.missing_packages({"packages": {"Kept": "Packages/Shared/Kept"}}, manifest), ["Lost"])
+        self.assertEqual(self.graph.missing_packages({"packages": {"Kept": "k", "Lost": "l"}}, manifest), [])
+
+    def test_the_committed_graph_keeps_every_declared_local_package(self):
+        package = ROOT / "Packages/macOS/CmuxNext"
+        graph = json.loads((package / "ci-target-graph.json").read_text(encoding="utf-8"))
+        manifest = (package / "Package.swift").read_text(encoding="utf-8")
+        self.assertEqual(self.graph.missing_packages(graph, manifest), [])
+
     def test_linux_only_ffi_is_not_required_in_apple_graph(self):
         manifest = '.binaryTarget(name: "CCmuxAppFFI")\n.systemLibrary(name: "CCmuxAppFFILinux")'
         self.assertEqual(self.graph.missing_declared({"targets": {"CCmuxAppFFI": {}}}, manifest), [])

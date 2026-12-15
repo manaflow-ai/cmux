@@ -6,7 +6,7 @@
 //! process, the signaling, the deadline and the capture exclusions an effect names.
 
 use cmux_rd_proto::app_line::AppLine;
-use cmux_rd_proto::rd_doc::{RdDocument, Turn, is_relayed};
+use cmux_rd_proto::rd_doc::{DocWindow, RdDocument, Turn, is_relayed};
 use serde::{Deserialize, Serialize};
 
 /// How long the started host may take to answer (its key and candidates).
@@ -61,6 +61,10 @@ pub struct Setup {
     /// macOS: run the shared display at its fastest refresh for this session (absent: off).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub raise_refresh: bool,
+    /// The viewer's `a=cmux-rd-window:` (the app pane): one window streamed alone, its app
+    /// driven in the background; absent: the display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
 }
 
 /// The setup line for a viewer's offer.
@@ -79,6 +83,7 @@ pub fn setup(session: &HostSession, offer: &RdDocument) -> Setup {
         cursor: offer.cursor,
         encode_profile: offer.encode_profile.clone(),
         raise_refresh: session.raise_refresh,
+        window: offer.window,
     }
 }
 
@@ -334,6 +339,14 @@ impl Host {
             let doc = self.answer.get_or_insert_with(RdDocument::default);
             doc.displays = displays;
             doc.current_display = line.current;
+            // The windows the viewer may pick one of for an app pane (serve lists them beside
+            // the displays).
+            doc.windows = line
+                .windows
+                .unwrap_or_default()
+                .into_iter()
+                .map(|w| DocWindow { id: w.id, width: w.width, height: w.height, title: w.title })
+                .collect();
         }
         if let Some(key) = line.key {
             self.answer.get_or_insert_with(RdDocument::default).key = key;
