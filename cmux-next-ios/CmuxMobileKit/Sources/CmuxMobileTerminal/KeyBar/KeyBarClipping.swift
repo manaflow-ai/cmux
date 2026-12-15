@@ -19,15 +19,20 @@ public struct TerminalDockVisibility: Equatable, Sendable {
     public var chromeHidden = false
     public var composerPresented = true
     public var softKeyboard: SoftKeyboard = .none
+    /// Tap Mode holds the composer aside (the field would raise the keyboard). Find's bar, which
+    /// stands in the composer's place, still shows: the dock sets this false while Find is on.
+    public var tapMode = false
 
-    public init(chromeHidden: Bool = false, composerPresented: Bool = true, softKeyboard: SoftKeyboard = .none) {
+    public init(chromeHidden: Bool = false, composerPresented: Bool = true, softKeyboard: SoftKeyboard = .none,
+                tapMode: Bool = false) {
         self.chromeHidden = chromeHidden
         self.composerPresented = composerPresented
         self.softKeyboard = softKeyboard
+        self.tapMode = tapMode
     }
 
     public var showsKeyRow: Bool { !chromeHidden }
-    public var showsComposer: Bool { !chromeHidden && composerPresented }
+    public var showsComposer: Bool { !chromeHidden && composerPresented && !tapMode }
 
     /// A will-show or will-change-frame notification's end frame height (pt
     /// on screen): a frame under 100 pt is a hardware keyboard's bar or none.

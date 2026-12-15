@@ -1402,6 +1402,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func dockChanged() {
         dock.chromeHidden = model.chromeHidden
         dock.composerPresented = model.composerPresented
+        dock.tapMode = model.tapMode && !model.findActive
         guard keyRowCollapsed != nil else { return }
         keyRowCollapsed.isActive = !dock.showsKeyRow
         composerCollapsed.isActive = !dock.showsComposer
@@ -3755,11 +3756,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // as focused and its draft is never closed by surprise.
         if model.chromeHidden {
             model.setChromeHidden(false)
-            if model.composerPresented {
+            if model.composerPresented, !model.tapMode {
                 model.focusComposer()
                 return
             }
         }
+        // Tap Mode: the tap was for what it landed on (a link, a full-screen app's click), never
+        // for the keyboard.
+        if model.tapMode { return }
         focusTerminal()
     }
 
@@ -3920,6 +3924,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     func focusTerminal() {
+        // Tap Mode keeps the keyboard down whoever asks (a tap, Find or Copy Mode ending, a demo):
+        // the keys that ask for it end the mode first (`TerminalModel.toggleKeyboard`).
+        guard !model.tapMode else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd focus t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif

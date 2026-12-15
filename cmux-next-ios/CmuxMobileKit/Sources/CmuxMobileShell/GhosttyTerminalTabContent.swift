@@ -767,6 +767,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     func draft(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) {
         let model = host(for: tab, in: workspace).model
         model.composerText = text
+        // A draft put in the field is for editing there: Tap Mode ends so the field shows.
+        model.setTapMode(false)
         model.focusComposer()
     }
 
@@ -988,6 +990,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
                 model.selectText()
             },
             TerminalTabAction(title: "Select All", systemImage: "selection.pin.in.out") { model.selectAll() },
+            // Tap Mode: the keyboard stays down; taps scroll, select, open links and click.
+            TerminalTabAction(id: WorkspaceTabsSource.tapModeItemID, title: model.tapModeMenuTitle,
+                              systemImage: model.tapMode ? "keyboard" : "hand.tap") { model.toggleTapMode() },
             TerminalTabAction(title: "Send Text…", systemImage: "text.cursor", isEnabled: model.connectionState.isAttached) {
                 model.showSendText()
             },

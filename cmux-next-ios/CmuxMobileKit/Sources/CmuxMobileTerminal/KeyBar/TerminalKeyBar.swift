@@ -183,23 +183,70 @@ struct KeyBarScrollerKey: View {
 /// The key row's first key (classic): the keyboard's glyph while it is down
 /// (tap: show it for the last input target), the hide glyph while it is up.
 /// The glyph cross-dissolves in 0.2 s.
+///
+/// Tap Mode's indicator and way out: in Tap Mode the key shows a hand in the
+/// accent color (spelled out as "Tap Mode" for a moment when it turns on), and
+/// a tap ends the mode and raises the keyboard. A long press turns the mode on
+/// or off without raising anything.
 struct KeyboardToggleKey: View {
     let model: TerminalModel
+    /// "Tap Mode" spelled out beside the hand, for a moment after the mode turns on.
+    @State private var spelled = false
+    @State private var longPresses = 0
+    /// When the long press ran: the same touch's lift is not also a tap (a lift
+    /// outside the key runs no tap, so the mark lapses instead of eating the next one).
+    @State private var longPressedAt: Date?
 
     var body: some View {
         let shown = model.keyboardVisible
+        let tapMode = model.tapMode
         Button {
+            if let at = longPressedAt {
+                longPressedAt = nil
+                if Date().timeIntervalSince(at) < 3 { return }
+            }
             model.toggleKeyboard()
         } label: {
-            Image(systemName: shown ? "keyboard.chevron.compact.down" : "keyboard")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.primary.opacity(0.78))
-                .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.2).unlessReduceMotion, value: shown)
+            HStack(spacing: 4) {
+                Image(systemName: tapMode ? "hand.tap.fill" : shown ? "keyboard.chevron.compact.down" : "keyboard")
+                    .font(.system(size: 13, weight: .medium))
+                    .contentTransition(.symbolEffect(.replace))
+                if tapMode, spelled {
+                    Text("Tap Mode")
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                }
+            }
+            // Latched like a locked modifier: the accent fill, its own ink on it.
+            .foregroundStyle(tapMode ? Color.cmuxMobileOnAccent : Color.primary.opacity(0.78))
+            .padding(.horizontal, tapMode && spelled ? 2 : 0)
+            .animation(.easeInOut(duration: 0.2).unlessReduceMotion, value: shown)
+            .animation(.snappy(duration: 0.28).unlessReduceMotion, value: tapMode)
+            .animation(.snappy(duration: 0.28).unlessReduceMotion, value: spelled)
         }
-        .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.keyRowHeight + 12))
+        .buttonStyle(KeyCapStyle(armed: tapMode, width: tapMode && spelled ? nil : TerminalDockMetrics.keyRowHeight + 12))
         .keyGlass()
-        .accessibilityLabel(shown ? "Hide Keyboard" : "Show Keyboard")
+        // A long press turns Tap Mode on or off; the tap's action does not run after it.
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+            longPressedAt = Date()
+            longPresses += 1
+            model.toggleTapMode()
+        })
+        .sensoryFeedback(.impact(weight: .medium), trigger: longPresses)
+        .task(id: model.tapModeAnnouncements) {
+            guard model.tapMode, model.tapModeAnnouncements > 0 else { spelled = false; return }
+            spelled = true
+            // wakeup-allow: how long the label shows (1.6 s); cancelled when the mode changes again.
+            try? await Task.sleep(for: .seconds(1.6))
+            spelled = false
+        }
+        .onChange(of: tapMode) { _, on in if !on { spelled = false } }
+        .accessibilityLabel(tapMode ? "Tap Mode" : shown ? "Hide Keyboard" : "Show Keyboard")
+        .accessibilityValue(tapMode ? "On" : "")
+        .accessibilityHint(tapMode ? "Ends Tap Mode and shows the keyboard" : "")
+        .accessibilityAction(named: model.tapModeMenuTitle) { model.toggleTapMode() }
         .accessibilityIdentifier("terminal.key.keyboard")
     }
 }
