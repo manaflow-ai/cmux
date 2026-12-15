@@ -45,9 +45,15 @@ public struct CodeBoxesLabRoot: View {
                               boxSize: isPairing ? CGSize(width: 34, height: 46) : theme.metrics.codeBoxSize)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 24)
-                    CodePasteButton(text: $code, groups: groups, characters: .alphanumeric)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 16)
+                    ForEach(0..<5, id: \.self) { v in
+                        HStack {
+                            Text(verbatim: ["glass", "glass + label tint", "glassProminent + fill", "glass + fill tint", "fill + glassEffect"][v])
+                                .font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                            Spacer()
+                            CodePasteButton(text: $code, groups: groups, characters: .alphanumeric, variant: v)
+                        }
+                        .padding(.top, 14)
+                    }
                     // What the boxes hold, for the tests to read.
                     Text(verbatim: code.isEmpty ? "-" : code)
                         .font(theme.type.meta)

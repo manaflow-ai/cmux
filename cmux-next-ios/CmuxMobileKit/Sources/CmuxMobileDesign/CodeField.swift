@@ -263,6 +263,21 @@ final class CodeTextField: UITextField {
     override func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
 }
 
+/// PREVIEW ONLY: glass variants of the Paste button, compared in the DEBUG lab.
+struct PasteGlassVariant: ViewModifier {
+    let variant: Int
+    let fill: Color
+    func body(content: Content) -> some View {
+        switch variant {
+        case 1: AnyView(content.buttonStyle(.glass).tint(theme.colors.label.color))
+        case 2: AnyView(content.buttonStyle(.glassProminent).tint(fill))
+        case 3: AnyView(content.buttonStyle(.glass).tint(fill))
+        case 4: AnyView(content.tint(fill).glassEffect(.regular.interactive(), in: .capsule))
+        default: AnyView(content.buttonStyle(.glass))
+        }
+    }
+}
+
 /// The system Paste button for code boxes (SwiftUI `PasteButton`), shown
 /// under them while they are empty. iOS draws it and grants the paste on its
 /// tap, so it shows no "Allow Paste" prompt and the pasteboard is read only
@@ -272,6 +287,7 @@ public struct CodePasteButton: View {
     @Binding var text: String
     let characters: CodeEntryCharacters
     let length: Int
+    let variant: Int
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
 
@@ -279,10 +295,11 @@ public struct CodePasteButton: View {
     ///   - text: The code ``CodeBoxes`` shows.
     ///   - groups: The boxes' groups (their total is the code's length).
     ///   - characters: The accepted characters.
-    public init(text: Binding<String>, groups: [Int] = [6], characters: CodeEntryCharacters) {
+    public init(text: Binding<String>, groups: [Int] = [6], characters: CodeEntryCharacters, variant: Int = 0) {
         _text = text
         self.characters = characters
         length = groups.reduce(0, +)
+        self.variant = variant
     }
 
     private var isShown: Bool { text.isEmpty && isEnabled }
@@ -303,7 +320,7 @@ public struct CodePasteButton: View {
                 code.wrappedValue = characters.pasted(pasted, into: code.wrappedValue, length: length)
             }
         }
-        .buttonStyle(.glass)
+        .modifier(PasteGlassVariant(variant: variant, fill: fill))
         .buttonBorderShape(.capsule)
         .labelStyle(.titleAndIcon)
         .accessibilityIdentifier("codeBoxes.paste")
