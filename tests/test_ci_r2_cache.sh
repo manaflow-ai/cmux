@@ -134,6 +134,24 @@ grep -q 'restore fetch budget of 3s exhausted' "$WORK/log" || fail "the timeout 
 [[ -z "$(ls -A "$WORK/bounded-tmp")" ]] || fail "timeout left partial downloads"
 echo "PASS: a stalled download and fallback share a deadline and preserve the target"
 
+# The real SwiftPM keys get a bound even when the workflow sets no override.
+mkdir -p "$WORK/record"
+cat > "$WORK/record/python3" <<SH
+#!/usr/bin/env bash
+if [[ "\$1" == */run_with_timeout.py && "\$2" == --timeout-seconds ]]; then echo "\$3" >> "$WORK/budgets"; fi
+exec "$(command -v python3)" "\$@"
+SH
+chmod +x "$WORK/record/python3"
+for cache_key in spm-one swiftpm-manifests-v1-one; do
+  : > "$WORK/budgets"
+  output_of save "$WORK/src" "$cache_key" >/dev/null
+  out="$(CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS= PATH="$WORK/record:$PATH" output_of restore "$WORK/swift" "$cache_key")"
+  [[ "$out" == *"cache-hit=true"* ]] || fail "a bounded $cache_key restore must still hit"
+  budget="$(head -n 1 "$WORK/budgets")"
+  [[ -n "$budget" ]] && (( budget > 0 && budget <= 420 )) || fail "$cache_key has no bounded fetch"
+done
+echo "PASS: SwiftPM source and manifest restores have a default fetch deadline"
+
 # Extra tar padding must be consumed so a successful extraction cannot send
 # SIGPIPE to the decompressor under pipefail (notably with macOS bsdtar).
 if command -v zstd >/dev/null 2>&1; then

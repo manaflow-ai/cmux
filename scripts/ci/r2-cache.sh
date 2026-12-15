@@ -36,8 +36,23 @@ fi
 namespace="v1/${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}"
 set_output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi; }
 
-lan_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lan_cache_fetch.py"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+lan_cache="$script_dir/lan_cache_fetch.py"
+restore_fetch_deadline=0
+run_fetch() {
+  # One deadline covers the broker, curl retries, archive formats and prefix
+  # lookups. The parent shell still owns cleanup and unpacking.
+  if (( restore_fetch_deadline == 0 )); then
+    "$@"
+    return
+  fi
+  local remaining=$((restore_fetch_deadline - SECONDS))
+  (( remaining > 0 )) || return 124
+  python3 "$script_dir/run_with_timeout.py" --timeout-seconds "$remaining" -- "$@"
+}
+
 fetch() { # <relative object path> <destination file>
+  if (( restore_fetch_deadline > 0 && SECONDS >= restore_fetch_deadline )); then return 124; fi
   # An archive comes from the site's LAN cache host first, through the mini's glaeda broker: the minis
   # share one uplink, and the host fetches each object over it once. A miss there means the bucket has
   # none; anything else (no broker, host down) falls through to the bucket. feat-cmux-next has had this
@@ -50,7 +65,7 @@ fetch() { # <relative object path> <destination file>
     local lan_status=1 lan_dir
     if lan_dir="$(mktemp -d "${TMPDIR:-/tmp}/r2-cache-lan.XXXXXX")"; then
       lan_status=0
-      python3 "$lan_cache" "${CI_CACHE_R2_PUBLIC_URL%/}" "$1" "$lan_dir/object" || lan_status=$?
+      run_fetch python3 "$lan_cache" "${CI_CACHE_R2_PUBLIC_URL%/}" "$1" "$lan_dir/object" || lan_status=$?
       if [[ "$lan_status" == 0 ]] && mv -f "$lan_dir/object" "$2"; then
         rm -rf "$lan_dir"
         return 0
@@ -59,7 +74,7 @@ fetch() { # <relative object path> <destination file>
       [[ "$lan_status" == 3 ]] && return 22
     fi
   fi
-  curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+  run_fetch curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
     --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
 }
 
@@ -114,6 +129,19 @@ restore() {
     echo "r2-cache: CI_CACHE_R2_PUBLIC_URL is not set; treating as a miss"
     return 0
   fi
+  # SwiftPM can resolve cold. A stalled optional cache once used an hour
+  # of macOS admission before the build even started.
+  local fetch_budget="${CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS:-}"
+  case "$key" in
+    spm-*|swiftpm-manifests-*) fetch_budget="${fetch_budget:-420}" ;;
+  esac
+  if [[ -n "$fetch_budget" ]]; then
+    if [[ ! "$fetch_budget" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      echo "r2-cache: invalid CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS; treating as a miss"
+      return 0
+    fi
+    restore_fetch_deadline=$((SECONDS + fetch_budget))
+  fi
   if restore_key "$key"; then
     echo "r2-cache: restored $key"
     set_output cache-hit true
@@ -137,7 +165,11 @@ restore() {
       rm -f "$pointer"
     fi
   done
-  echo "r2-cache: no entry for $key"
+  if (( restore_fetch_deadline > 0 && SECONDS >= restore_fetch_deadline )); then
+    echo "r2-cache: restore fetch budget of ${fetch_budget}s exhausted; treating as a miss"
+  else
+    echo "r2-cache: no entry for $key"
+  fi
 }
 
 # Authenticated S3 metadata reads avoid CDN state when publishing pointers.
