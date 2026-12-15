@@ -39,8 +39,10 @@ permissions:
   actions: read
 
 concurrency:
-  group: cu-driver-eval
-  cancel-in-progress: false
+  # Dispatched evals share one group, so two never hold GUI Macs at once; a pull request run gets its own
+  # group (its ref) and a newer push cancels it.
+  group: cu-driver-eval-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
