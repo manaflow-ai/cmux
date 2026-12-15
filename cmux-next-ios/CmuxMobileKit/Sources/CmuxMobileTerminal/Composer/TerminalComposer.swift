@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileRealtime
 import CmuxMobileSupport
@@ -187,7 +188,9 @@ struct TerminalComposer: View {
         // SPEC 10.2: with nothing typed over a full-screen app the circle is Return (a bare
         // Return: a coding agent's permission menu, Press Enter); off at a shell prompt.
         let action = ComposerSendAction(draft: model.composerText, attachments: model.attachments.count, fullScreenApp: model.isTUI)
-        let canSend = action.isEnabled
+        // Attachments upload as they are added: Send waits until each is on the Mac.
+        let waiting = model.attachmentsBlockSend
+        let canSend = action.isEnabled && !waiting
         let failed = model.attachmentError != nil
         return Button {
             send()
@@ -215,20 +218,21 @@ struct TerminalComposer: View {
             // send button should not be liquid glass, just a normal material"); the field's surface
             // around it stays. Empty at a shell prompt (disabled): the plain fill of a control with nothing to do.
             .cmuxMobilePressBackground(failed ? Color.red
-                                       : canSend || model.isUploading ? Color.cmuxMobileAccent
+                                       : canSend || (waiting && model.isUploading) ? Color.cmuxMobileAccent
                                        : Color.cmuxMobileFill, in: .circle)
             // The send circle stays (it rides the field's last line); a draft turns it on with
             // the motion every composer's send has (`ComposerSendMotion`, T18), a fade with Reduce Motion.
             .composerSendAnimation(value: canSend)
         }
         .buttonStyle(.cmuxPressFillInLabel)
-        .disabled(model.isUploading || !canSend)
+        .disabled(!canSend)
         .contextMenu {
             Button("Send without Return", systemImage: "arrow.up.to.line") {
                 model.sendWithoutReturn()
             }
         }
-        .accessibilityLabel(model.isUploading ? "Sending" : failed ? "Send failed" : action == .bareReturn ? "Return" : "Send")
+        .accessibilityLabel(model.isUploading ? "Uploading attachments" : failed ? "Send failed" : action == .bareReturn ? "Return" : "Send")
+        .accessibilityHint(waiting && !model.isUploading ? "Retry or remove the attachments that didn't upload" : "")
         .accessibilityIdentifier("terminal.composer.send")
     }
 
@@ -420,6 +424,10 @@ struct AttachmentStrip: View {
         .scrollIndicators(.hidden)
     }
 
+    private func phase(_ attachment: ComposerAttachment) -> AttachmentUploadPhase? {
+        model.uploads.phase(attachment.id.uuidString)
+    }
+
     @ViewBuilder
     private func tile(_ attachment: ComposerAttachment) -> some View {
         switch attachment.kind {
@@ -439,7 +447,10 @@ struct AttachmentStrip: View {
                 }
             }
             .frame(width: 56, height: 56)
+            .attachmentUpload(phase(attachment), cancel: { model.cancelUpload(attachment.id) },
+                              retry: { model.retryUpload(attachment.id) })
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(attachment.name)
         case .file:
             HStack(spacing: 8) {
@@ -451,10 +462,18 @@ struct AttachmentStrip: View {
                     }
                 }
                 .frame(width: 32, height: 40)
+                // The ring sits over the icon (the chip keeps its size); the size line below says
+                // how much went, in the same line, so the label never moves.
+                .attachmentUpload(phase(attachment), cornerRadius: 6, blursContent: false,
+                                  cancel: { model.cancelUpload(attachment.id) }, retry: { model.retryUpload(attachment.id) })
                 VStack(alignment: .leading, spacing: 2) {
                     Text(attachment.name).font(.footnote.weight(.medium)).lineLimit(1)
-                    if let bytes = attachment.byteCount {
-                        Text(Int64(bytes), format: .byteCount(style: .file)).font(.caption).foregroundStyle(.secondary)
+                    if let detail = AttachmentUploadText.detail(phase(attachment), byteCount: attachment.byteCount) {
+                        Text(detail).font(.caption.monospacedDigit())
+                            .foregroundStyle(phase(attachment).map { if case .failed = $0 { true } else { false } } == true
+                                             ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                            .lineLimit(1)
+                            .contentTransition(.numericText())
                     }
                 }
                 .frame(maxWidth: 140, alignment: .leading)
