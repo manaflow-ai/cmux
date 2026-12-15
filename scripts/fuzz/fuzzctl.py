@@ -362,7 +362,9 @@ def sanitizer_pass(args, kind: str) -> int:
             env.setdefault("CARGO_TARGET_DIR", str(root / "cmux-tui" / "target" / "tsan"))
             filt = entry.get("filter", "")
             cmds = [["cargo", "+nightly", "test", "-Zbuild-std", "--target", args.triple, "-p", pkg,
-                     *entry.get("args", ["--lib"]), *(["--", filt] if filt else [])]]
+                     *entry.get("args", ["--lib"]), "--",
+                     *([filt] if filt else []),
+                     *[a for sk in config.get("skip", []) + entry.get("skip", []) for a in ("--skip", sk)]]]
         for cmd in cmds:
             ran += 1
             code = _run_logged(cmd, root / "cmux-tui", env, args.timeout)

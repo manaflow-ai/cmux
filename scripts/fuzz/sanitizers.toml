@@ -9,7 +9,9 @@
 # ASan fuzz build covers it instead.
 #
 # [tsan]: the crates with threads, atomics or locks in the code tonight's fast paths touch. `args` picks the
-# test binaries (default --lib) and `filter` the test-name substring.
+# test binaries (default --lib) and `filter` the test-name substring. `skip` (here or per crate) drops tests by name:
+# wall-clock budget tests ("..._under_200ms") cannot hold at TSan's 5-15x slowdown, and they test speed, not races.
+# Thread leaks at exit are not reported: a test harness exits with worker threads parked, and the job hunts races.
 
 [miri]
 env = { PROPTEST_CASES = "16", MIRIFLAGS = "-Zmiri-disable-isolation -Zmiri-strict-provenance" }
@@ -34,7 +36,8 @@ lib_filter = "ascii"
 name = "acpmux"
 
 [tsan]
-env = { PROPTEST_CASES = "256", TSAN_OPTIONS = "halt_on_error=1 second_deadlock_stack=1" }
+env = { PROPTEST_CASES = "256", TSAN_OPTIONS = "halt_on_error=1 second_deadlock_stack=1 report_thread_leaks=0" }
+skip = ["_under_"]
 
 [[tsan.crate]]
 name = "cmux-git"
