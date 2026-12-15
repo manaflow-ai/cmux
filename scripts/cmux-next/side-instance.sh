@@ -338,6 +338,11 @@ clear_state() {
   # The copy's own privacy rows (TCC: Full Disk Access, Automation, Screen Recording...), and those of its own
   # Screen Sharing helper (--fresh): ids only this copy ever had, so no other app's grant is touched.
   tcc_reset "$bundle"
+  # The copy's own staged Screen Sharing helper: a side build stages the helper it carries in its own
+  # folder, cmux-next/helper/<helper id>/<its bundle id>/ (cmux_signed_bundle::build_helper_folder).
+  for path in "$HOME/Library/Application Support/cmux-next/helper/"*/"$bundle"; do
+    if [[ -d "$path" && ! -L "$path" ]]; then rm -rf "${path:?}"; fi
+  done
   if [[ -n "$helper" ]]; then
     [[ "$helper" == com.cmuxterm.app.side-"$name"-*.screen-sharing ]] || die "unexpected helper id $helper"
     tcc_reset "$helper"

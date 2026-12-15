@@ -43,6 +43,50 @@ pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -
     walks_models(&crate::config::base_agent(name, profile))
 }
 
+/// The probe's refusal for an agent of `family` whose `session/new` answer lists no model: oh-my-pi
+/// (omp 19.6.0) with no provider signed in answers with only its mode and thinking options, and
+/// its "use existing local credentials" method makes it look signed in (a Nightly read "No models
+/// yet" with nothing to press, 2026-12-14). Worded as a sign-in refusal (`probe_needs_person`), so
+/// the picker offers its Sign In (`omp login`). Hermes Agent 1.0.4 with no provider set up answers
+/// the same way (only its edit-approval and reasoning options, scratch HOME 2026-12-14): its
+/// `hermes model` is owed. Only these two: another agent may list its models later or not at all.
+pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<String> {
+    let refusal = match family {
+        "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
+        "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
+        _ => return None,
+    };
+    let options = session_new.get("configOptions").and_then(Value::as_array);
+    let has_model_option = options
+        .is_some_and(|o| o.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")));
+    let has_models = session_new
+        .get("models")
+        .and_then(|m| m.get("availableModels"))
+        .and_then(Value::as_array)
+        .is_some_and(|m| !m.is_empty());
+    (!has_model_option && !has_models).then(|| format!("Authentication required: {refusal}"))
+}
+
+/// OpenClaw before `openclaw onboard` (no `openclaw.json`, `harness_health::agent_files`): its ACP
+/// bridge exits at once, its refusal on stderr only, which a probe read as a transient failure to
+/// retry ("Checking"). Refused before it starts, as the onboarding owed, so the picker offers it.
+/// `program`: the harness's own program; `env`: its profile's environment.
+pub(super) fn setup_owed_refusal(
+    family: &str,
+    program: Option<&std::path::Path>,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    if family != "openclaw" {
+        return None;
+    }
+    let program = program?.file_name()?.to_string_lossy().to_lowercase();
+    let env = crate::login_env::effective_for(Some(family), env);
+    let (auth, _) = crate::harness_health::agent_files::file_auth(family, &program, &env)?;
+    (auth == crate::harness_health::Auth::SignedOut).then(|| {
+        "Authentication required: OpenClaw is not set up yet. Run `openclaw onboard`.".to_owned()
+    })
+}
+
 /// The model ids `session/new` lists in its `model` option, except the one it runs now (its
 /// levels are already in the answer).
 fn listed_models(config_options: &[Value]) -> Vec<String> {

@@ -109,7 +109,7 @@ export class HarnessCatalogCache {
 export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
   return catalog.map((entry) => {
     if (!entry.probeFailed || entry.refusalConfirmed) return entry;
-    const { unavailable: _unavailable, probeFailed: _probeFailed, ...rest } = entry;
+    const { unavailable: _unavailable, probeFailed: _probeFailed, signInRefusal: _signInRefusal, ...rest } = entry;
     return { ...rest, checking: true as const };
   });
 }

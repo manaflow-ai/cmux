@@ -35,9 +35,12 @@ import Testing
     }
 
     @Test func onlyWebLinksAndWideCharactersKeepTheirCells() {
-        // A file URL or a bare host is not a web link; a wide character before a link
-        // shifts its cells by two.
-        #expect(TerminalLinkFinder(rows: ["file:///etc/passwd"], firstRow: 0, columns: 80).link(row: 0, column: 5) == nil)
+        // A file URL is a link but not a web one (a tap leaves it; the selection's menu opens it);
+        // a wide character before a link shifts its cells by two.
+        let file = TerminalLinkFinder(rows: ["file:///etc/passwd"], firstRow: 0, columns: 80).link(row: 0, column: 5)
+        #expect(file?.url == URL(fileURLWithPath: "/etc/passwd"))
+        #expect(file?.isWeb == false)
+        #expect(TerminalLinkFinder(rows: ["see cmux.com"], firstRow: 0, columns: 80).link(row: 0, column: 6) == nil)
         let finder = TerminalLinkFinder(rows: ["日本 http://a.io/x"], firstRow: 0, columns: 80)
         let link = finder.link(row: 0, column: 6)
         #expect(link?.url.absoluteString == "http://a.io/x")
