@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "build": "4956669244901",
+  "notes": "notes/4956669244901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 84313,
+      "title": "perf(daemon-store): pre-size StoreIndex rebuild, skip redundant applyProvisional passes, and guard nil SessionStateStore overlay",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84091,
+      "title": "perf(sidebar): route SidebarRows flushes through MainWorkScheduler visible budget and skip disabled Priority snapshot sorts",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84263,
+      "title": "perf(webviews): add queryable 120Hz Chromium CDP hotspot profiler CLI with source-map attribution and diffing",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84263/hv-90bcec612f6a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84157,
+      "title": "perf(sidebar): eliminate redundant inVisibleRect NSTrackingArea churn on scroll and layout",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84466,
+      "title": "perf(ci): lean blobless checkout and single-pass shard files in ci-web web-subarea-scope",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84450,
+      "title": "webviews: first-user journey reads BUNDLED_MODEL_CATALOG from bundledModelCatalog.ts",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84232,
+      "title": "perf(settings): narrow store subscriptions, zero-alloc useRowState, and structural shareScope",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84232/hv-a7aa318e8ab8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84442,
+      "title": "perf(webviews): thread rail filter and offered caches reread only the streamed turn",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84562,
+      "title": "webviews: scroll budget PR check, gated on measured noise bands (forced reflows ratchet, heap bound)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84655,
+      "title": "webviews tests: run geometry-only browser checks in WebKit alone",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84658,
+      "title": "(withheld: shows a personal machine or account name)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84207,
+      "title": "feat(release): support parallel (all/split) and individual (arm64/x86_64/universal) variants in release.yml",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84627,
+      "title": "measure: fail noisy launch hosts without retry",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84488,
+      "title": "perf(web-bundles): default CMUX_VITE_TRANSFORM_CACHE in build-web-bundles.sh",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84295,
+      "title": "perf(webviews): O(1) incremental prefix updates for turnRenderCache putRowHeights and hydrateRows",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84295/hv-dc4cacd88f6b-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84192,
+      "title": "acpmux: install_gone_exit reads its test override in every build, not only Debug",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84638,
+      "title": "tests(guards): the main route scopes product paths once ci-stable carries cmux-infra#8837",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81231,
+      "title": "fix(newtab): theme & populate prerendered boot composer and stop submit reload",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/81231/hv-84bfe3290125-flow-after.mp4",
+      "source": "manual",
+      "note": "13 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84668,
+      "title": "Default optional iPhone diagnostics to off and respect saved choices",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84618,
+      "title": "bench gate: red only when slower than the same-runner base beyond its noise band",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84563,
+      "title": "perf(transcript): reuse placement prefixes, 100k → 0 height-only comparisons",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83819,
+      "title": "Computer Use evals: batch independent session initialization",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84643,
+      "title": "Preserve full history when fetching a projection benchmark base",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84561,
+      "title": "nightly: the signer's delta run makes no GitHub call",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84566,
+      "title": "nightly-next-deltas: the signer selects no Xcode and cleans up in one step",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84636,
+      "title": "Keep measure guards portable across CI platforms",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84620,
+      "title": "Keep measured launch time when Time Profiler exports no frames",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84252,
+      "title": "perf(settings): fix 36 React Compiler bailouts and skip closed-popover work in pickers",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84352,
+      "title": "perf(webviews): add reusable differential oracle and adversarial worst-case perf verification suite",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84352/hv-b45e0bba8e16-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84314,
+      "title": "perf(tracking): add .inVisibleRect areas once in popups, menus and the palette",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84565,
+      "title": "perf(chat): check the live tail first, 100,000 → 1 frame-budget row comparisons",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84565/hv-65e90daa988a-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84446,
+      "title": "Exercise the warm checkout retry helper with its selected repository",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84273,
+      "title": "Test the Home Chief settings popover as it is now: settings only",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84289,
+      "title": "perf(webviews): O(1) tail metadata and plain-paragraph fast path in layoutConversation",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84289/hv-1129c5eb4e4a-flow-after.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84283,
+      "title": "perf(uploads): overlap next-chunk base64 read-ahead with bridge chunk IPC",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84247,
+      "title": "perf(webviews): share ResizeObserver, rAF-coalesce scroll reads, and eliminate expanded reflow flips in watchOutputViewport",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84247/hv-2bc8efce621a-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
