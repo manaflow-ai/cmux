@@ -330,6 +330,16 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         self.assertEqual(res3["status"], "fail", res3)
 
 
+class AgentPreflightRateLimitTests(unittest.TestCase):
+    def test_rate_limit_waits_for_the_reset_and_other_errors_do_not(self) -> None:
+        exhausted = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1100"}
+        self.assertEqual(ap.rate_limit_delay(403, exhausted, 1000.0), 101.0)
+        self.assertEqual(ap.rate_limit_delay(429, {"Retry-After": "7"}, 1000.0), 8.0)
+        # A plain permission 403 (budget left) and any other status are real answers, not waits.
+        self.assertIsNone(ap.rate_limit_delay(403, {"X-RateLimit-Remaining": "4000"}, 1000.0))
+        self.assertIsNone(ap.rate_limit_delay(404, exhausted, 1000.0))
+
+
 class AgentPreflightWorkflowContractTests(unittest.TestCase):
     def test_workflow_fetches_the_head_to_its_merge_base_and_judges_from_it(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
@@ -337,8 +347,11 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         head = steps["Checkout PR head read-only for diff and parity inspection"]
         self.assertEqual(head.get("id"), "head")
         run = head["run"]
-        self.assertIn("compare/${BASE_SHA}...${HEAD_SHA}", run)
-        self.assertIn('--depth="$((ahead + 1))"', run)
+        # The merge base comes from git, never the REST compare endpoint: that spends the shared token budget.
+        self.assertNotIn("gh api", run)
+        self.assertNotIn("compare/", run)
+        self.assertIn('git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA"', run)
+        self.assertIn('--deepen="$deepen"', run)
         self.assertIn('echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"', run)
         self.assertIn('diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA"', run)
         # The registry check reads every workflow and test, so a change that triggers it checks them out.

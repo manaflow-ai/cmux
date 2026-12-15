@@ -183,22 +183,24 @@ jobs:
           # The pull request's own change is BASE...HEAD: its lines and commits since the merge base, as
           # GitHub's diff shows them. A --depth=1 head has no parent, so `git merge-base` found nothing
           # ("no merge base" from check-profanity.py) and BASE..HEAD counted base commits the head lacks
-          # as this change's files. GitHub's compare names the merge base and how many commits the head
-          # has past it: fetch the base tip and the merge base at depth 1 and the head that many commits
-          # deep plus one, so the head's history reaches the merge base (blobless: commits and trees only).
-          compare="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}?per_page=1" \
-            --jq '"\(.merge_base_commit.sha) \(.ahead_by)"')"
-          merge_base="${compare% *}" ahead="${compare#* }"
-          [[ "$merge_base" =~ ^[0-9a-f]{40}$ && "$ahead" =~ ^[0-9]+$ ]] || {
-            echo "::error::GitHub compare ${BASE_SHA}...${HEAD_SHA} gave no merge base (got '${compare}')"; exit 1; }
+          # as this change's files. Find the merge base with git alone: GitHub's compare endpoint spends
+          # the workflow token's hourly API budget, shared by every run in the repo, and a spent budget
+          # failed this step with a 403 for a PR that was fine. Fetch both tips shallow, then deepen
+          # both until their histories meet (blobless: commits and trees only; git transport is not
+          # metered like the REST API).
           fetch() {
-            timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+            timeout 60 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
               fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none "$@"
           }
-          fetch --depth=1 pr-head "$BASE_SHA" "$merge_base"
-          fetch --depth="$((ahead + 1))" pr-head "refs/pull/$PR_NUM/head" || fetch --depth="$((ahead + 1))" pr-head "$HEAD_SHA"
-          [ "$(git -C pr-head merge-base "$merge_base" "$HEAD_SHA")" = "$merge_base" ] || {
-            echo "::error::the fetched head ${HEAD_SHA} does not reach its merge base ${merge_base}"; exit 1; }
+          fetch --depth=20 pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || fetch --depth=20 pr-head "$BASE_SHA" "$HEAD_SHA"
+          merge_base=""
+          for deepen in 100 400 1600 6400; do
+            merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+            [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && break
+            fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
+          done
+          [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] || merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")" || {
+            echo "::error::no merge base between ${BASE_SHA} and ${HEAD_SHA} after deepening"; exit 1; }
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
           git -C pr-head diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
           git -C pr-head sparse-checkout init --no-cone
