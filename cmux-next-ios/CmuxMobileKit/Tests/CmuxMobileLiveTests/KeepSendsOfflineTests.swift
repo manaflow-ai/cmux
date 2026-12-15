@@ -218,6 +218,36 @@ import Testing
         #expect(store.returnedDraft == nil)
     }
 
+    @Test func reopeningAfterReplayOverflowSharesOneOrderedOutbox() async throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mac = Mac()
+        let link = ChatPromptBlipTests.link(mac)
+        let hub = AcpmuxHub()
+        hub.heldSendsDirectory = folder
+        hub.pendingPrompts = .inMemory()
+        let original = hub.source(sessionID: "s1", summary: Self.summary)
+        original.send(.prompt(text: "first", attachments: [], steer: false, promptID: "p1", resend: false))
+        await settle { original.heldPrompts.count == 1 }
+        for _ in 0...AcpmuxSessionSource.replayEventLimit {
+            hub.emitLocal(.turnStarted(turnId: "t0", at: Date()), sessionID: "s1")
+        }
+        let reopened = hub.source(sessionID: "s1", summary: Self.summary)
+        try #require(reopened !== original)
+        #expect(reopened.heldPrompts.isEmpty)
+        #expect(reopened.shown.map(\.text) == ["first"])
+        reopened.send(.prompt(text: "second", attachments: [], steer: false, promptID: "p2", resend: false))
+        await settle { original.heldPrompts.count == 2 }
+        #expect(reopened.shown.map(\.text) == ["first", "second"])
+        var disk = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        #expect(disk.load().map(\.text) == ["first", "second"])
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        await settle { mac.prompts.count >= 2 && disk.load().isEmpty }
+        #expect(mac.prompts.map(\.text) == ["first", "second"])
+        #expect(disk.load().isEmpty)
+        withExtendedLifetime(reopened) {}
+    }
+
     @Test func sendsKeptByAKilledRunGoAgainAsResendsInTapOrder() async throws {
         let mac = Mac()
         let folder = directory()
