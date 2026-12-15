@@ -83,6 +83,20 @@ interface DeviceRow {
   kind: string | null;
 }
 
+/**
+ * The install an `appId` stands for across side copies (PROTOCOL.md, One record per machine): a side copy
+ * of a build (scripts/cmux-next/side-instance.sh) is `<bundle id>.side-<NAME>-<6 hex>`, plus `-f<6 hex>` when
+ * made fresh, where the hex is the copy's root folder's hash and a per-make nonce. A fleet run makes a new
+ * root (and a fresh copy a new nonce) each time, so each run is a new bundle id with an empty Keychain and
+ * registers a new device; without this every run's record stayed listed. The copy's channel is
+ * `<bundle id>.side-<NAME>`: one per Mac, build and NAME, so the next run of that copy retires the last
+ * one's offline record, and never the build's own record or another NAME's. Any other id is its own channel.
+ */
+export function appChannel(appId: string): string {
+  const side = /^(.+\.side-[a-z0-9-]+)-[0-9a-f]{6}(?:-f[0-9a-f]{6})?$/.exec(appId);
+  return side ? side[1]! : appId;
+}
+
 /** A client's `machineKey`: lowercase hex SHA-256 of a hardware id (PROTOCOL.md, One record per machine). */
 const MACHINE_KEY = /^[0-9a-f]{64}$/;
 
@@ -1000,15 +1014,17 @@ export class UserDO extends DurableObject<Env> {
    * One record per app install on a machine (PROTOCOL.md, One record per machine): a record that
    * registers with a machine id and an app id replaces that install's older records on the machine,
    * the ones a renewal (`device_removed`, `device_key_mismatch`) left behind: an install has one
-   * identity at a time, so they are never used again. The machine's other installs' records (NIGHTLY
+   * identity at a time, so they are never used again. Every run of a side copy is one install
+   * (``appChannel``). The machine's other installs' records (NIGHTLY
    * beside DEV: another bundle id, another identity, still in use) stay, listed with the same
    * `machineId` for the app to show as one device. A record still online is kept until a later
    * registration finds it offline.
    */
   private async retireReplaced(id: string, machineId: string, appId: string, platform: DevicePlatform) {
-    const replaced = this.sql
-      .exec("SELECT * FROM devices WHERE removed_at IS NULL AND id != ? AND machine_id = ? AND app_id = ? AND platform = ?", id, machineId, appId, platform)
-      .toArray() as unknown as DeviceRow[];
+    const channel = appChannel(appId);
+    const replaced = (this.sql
+      .exec("SELECT * FROM devices WHERE removed_at IS NULL AND id != ? AND machine_id = ? AND app_id IS NOT NULL AND platform = ?", id, machineId, platform)
+      .toArray() as unknown as DeviceRow[]).filter((d) => appChannel(d.app_id!) === channel);
     for (const old of replaced) {
       if (this.online(old.id)) continue;
       await this.retire(old, `${old.id} ${old.name} (replaced by ${id})`);

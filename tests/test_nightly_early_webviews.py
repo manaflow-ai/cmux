@@ -73,13 +73,19 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         self.assertIn("needs.nightly-next-one-presign.outputs.webview_red != 'true'", cond)
         self.assertIn(RED_ON_BUILT, cond)
 
-    def test_the_signer_compiles_nothing_so_the_retry_reads_no_compile_red(self) -> None:
-        # Run 45556730650: the retry rebuilt an E0063 red on the same tree. The signer now takes
-        # nightly-next-build's app and compiles nothing, so it declares no compile_red for the retry to read.
+    def test_standalone_build_steps_cannot_recompile_on_an_actions_retry(self) -> None:
+        # Actions must fail a missing handoff before any compiler runs. Each step also skips a hit.
         job = self.jobs["nightly-next-one"]
-        ids = [s.get("id") for s in job["steps"]]
-        for step in COMPILE_STEPS:
-            self.assertNotIn(step, ids, f"nightly-next-one compiles again: {step}")
+        steps = job["steps"]
+        stop = next(s for s in steps if s.get("name", "").startswith("Stop when no prebuilt app arrived"))
+        for step_id in COMPILE_STEPS:
+            step = next(s for s in steps if s.get("id") == step_id)
+            self.assertLess(steps.index(stop), steps.index(step))
+            condition = one_line(step["if"])
+            self.assertIn("steps.nightly-product.outputs.hit != 'true'", condition)
+            self.assertIn("inputs.nightly_next_unsigned_run == ''", condition)
+            self.assertIn("!env.LEFT_SLOT", condition)
+            self.assertNotRegex(condition, r"(always|failure|cancelled)\(")
         self.assertNotIn("compile_red", job.get("outputs") or {})
         self.assertNotIn("needs.nightly-next-one.outputs.compile_red", one_line(self.jobs["retry-nightly-next"]["if"]))
 

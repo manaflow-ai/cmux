@@ -212,3 +212,33 @@ fn the_setting_is_off_by_default_and_reads_camel_case() {
     let c: PolicyConfig = serde_json::from_value(json!({"whileLocked": true})).unwrap();
     assert!(c.while_locked);
 }
+
+#[test]
+fn lock_transitions_are_enforced_in_an_existing_session() {
+    let (d, e) = engine(false, false);
+    let context = ctx();
+    let observe = json!({"window_id": "1"});
+    let input = json!({"window_id": "1", "text": "fixture", "observe": false});
+
+    let first = e.call(&context, "screenshot", &observe);
+    assert!(!first.is_error, "{:?}", first.body);
+
+    *d.locked.lock().unwrap() = true;
+    let captures = *d.captures.lock().unwrap();
+    let events = d.events().len();
+
+    assert!(is_locked(&e.call(&context, "screenshot", &observe)));
+    assert!(is_locked(&e.call(&context, "get_ui_tree", &observe)));
+    assert!(is_locked(&e.call(&context, "type_text", &input)));
+    assert_eq!(*d.captures.lock().unwrap(), captures);
+    assert_eq!(d.events().len(), events);
+
+    let status = e.call(&context, "status", &json!({}));
+    assert!(!status.is_error);
+    assert_eq!(status.body["screen_locked"], true);
+
+    *d.locked.lock().unwrap() = false;
+    let restored = e.call(&context, "screenshot", &observe);
+    assert!(!restored.is_error, "{:?}", restored.body);
+    assert!(*d.captures.lock().unwrap() > captures);
+}

@@ -190,6 +190,26 @@ test("shows 'Your agents are ready', orders ready agents first, uses Connect ins
   expect(document.querySelector('[data-harness="claude"] .nt-post-agents-btn')?.textContent).toBe("Connect");
 });
 
+test("Show more exposes Install for agents beyond the four suggested ones", async () => {
+  const catalog = makeCatalog(new Set());
+  for (const id of ["opencode", "kiro", "pi", "deepseek", "openclaw"]) {
+    catalog.harnesses.push({ id, name: id, brand: id, acpmuxHarness: null, installed: false, pickable: true, models: [] });
+  }
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents catalog={catalog} acpmux={[]} callNative={async () => ({})} onDismiss={() => {}} />,
+    );
+  });
+  const more = document.querySelector<HTMLButtonElement>(".nt-post-agents-more")!;
+  expect(document.querySelectorAll(".nt-post-agents-row")).toHaveLength(4);
+  await act(async () => more.click());
+  for (const id of ["kiro", "pi", "deepseek", "openclaw"]) {
+    expect(document.querySelector(`[data-harness="${id}"] .nt-post-agents-btn`)?.textContent).toContain("Install");
+  }
+  await act(async () => more.click());
+  expect(document.querySelectorAll(".nt-post-agents-row")).toHaveLength(4);
+});
+
 test("selectPostOnboardingRows filters hidden harnesses and gemini, prioritizes ready, and includes Antigravity", () => {
   const picked = selectPostOnboardingRows([
     { harness: "chief", name: "Chief", mark: "chief", status: "ready" },

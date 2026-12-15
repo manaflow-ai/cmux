@@ -85,38 +85,9 @@ public final class LaunchSentinel {
 
     private let store: any ResourceStateStore
     private var state: SentinelState?
-    private let writesAway: Bool
-    /// The beats written away from the main thread, in the order they were made.
-    private let writer = DispatchQueue(label: "cmux.launch-sentinel", qos: .utility)
 
-    /// `devswitch.resources.sentinelWrite` at `away` (read once a launch; a DEBUG launch says it with
-    /// `CMUX_MOBILE_SENTINEL_WRITE`): the beat of an app on screen is encoded and written to its file
-    /// away from the main thread. It ran there every 30 s: 4.6 to 5.0 ms inside 15 of the at-rest
-    /// holds of an iPhone 16 Plus (2026-12-11).
-    public static let beatsAway: Bool = {
-        #if DEBUG
-        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_SENTINEL_WRITE"] { return asked == "away" }
-        #endif
-        return UserDefaults.standard.string(forKey: "devswitch.resources.sentinelWrite") == "away"
-    }()
-
-    public init(store: any ResourceStateStore, writesAway: Bool = LaunchSentinel.beatsAway) {
+    public init(store: any ResourceStateStore) {
         self.store = store
-        self.writesAway = writesAway
-    }
-
-    /// `current` to the file. An app on screen (`away`) hands it to the writer and goes on; anything
-    /// else (it left the screen, it ends) is written before this returns, after every beat still on
-    /// its way, so the file's last word is the newest state: a late beat never undoes `terminated`.
-    private func write(_ current: SentinelState, away: Bool) {
-        let key = Self.storeKey
-        guard writesAway else { return store.save(current, key: key) }
-        let store = store
-        if away {
-            writer.async { store.save(current, key: key) }
-        } else {
-            writer.sync { store.save(current, key: key) }
-        }
     }
 
     /// Reads the previous run's sentinel, then writes this launch's. Returns how the previous run
@@ -136,7 +107,7 @@ public final class LaunchSentinel {
         current.lastBeat = max(now, current.launchedAt)
         current.foreground = foreground
         state = current
-        write(current, away: foreground)
+        store.save(current, key: Self.storeKey)
     }
 
     /// `applicationWillTerminate`: the one clean end. `foreground` is where the app was when it came.
@@ -146,7 +117,7 @@ public final class LaunchSentinel {
         current.foreground = foreground
         current.terminated = true
         state = current
-        write(current, away: false)
+        store.save(current, key: Self.storeKey)
     }
 
     /// The state machine, pure.

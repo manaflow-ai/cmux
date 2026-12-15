@@ -158,7 +158,9 @@ pub(crate) const FREE_CONFIG_IDS: &[&str] = &[
     "effort",
     "reasoning_effort",
     "thought_level",
+    "thinking_level",
     "thinking",
+    "reasoning",
     crate::claude_stdio::RECAP_OPTION,
 ];
 

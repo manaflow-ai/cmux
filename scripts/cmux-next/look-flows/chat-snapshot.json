@@ -1,0 +1,79 @@
+{
+  "name": "chat-snapshot",
+  "why": "A change to the chat snapshot (chatSnapshot: the copy of a chat a new document draws before the live chat swaps in). Subpixel font smoothing on, a chat with history (two turns, then 12 more in the same chat), a quiet wait so the page writes its copy, a pane reload, and shots of the copy while it is up next to the live chat before and after: the copy's text weight, smoothing and layout show at the window's native pixels. The shots before the reload are the loaded chat; the shots right after it are its loading copy.",
+  "paths": [
+    "webviews/src/agent-session/acpmux/chatSnapshot/**"
+  ],
+  "steps": [
+    {
+      "cmux": [
+        "settings",
+        "set",
+        "appearance.fontSmoothing",
+        "subpixel"
+      ],
+      "name": "Subpixel font smoothing"
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "chat": {
+        "prompt": "Read the launch path and say where the first frame comes from. The chat should come back as it was.",
+        "expect": "first frame",
+        "harness": "claude",
+        "show": true,
+        "turns": [
+          {
+            "prompt": "Now list every place the pane can go blank between the saved picture and the live transcript.",
+            "expect": "live transcript"
+          }
+        ],
+        "history": 12,
+        "timeout": 120
+      },
+      "name": "A chat with history: 14 turns in one chat, shown"
+    },
+    {
+      "wait": 4.0,
+      "name": "Quiet, so the page writes its copy (1.5 s quiet)"
+    },
+    {
+      "shot": "chat-live"
+    },
+    {
+      "action": "agentPaneReload",
+      "name": "Reload the pane: the new document draws the copy first"
+    },
+    {
+      "shot": "snapshot-copy"
+    },
+    {
+      "wait": 0.2
+    },
+    {
+      "shot": "snapshot-copy-later"
+    },
+    {
+      "wait": 4.0
+    },
+    {
+      "shot": "chat-after-reload"
+    }
+  ],
+  "cleanup": [
+    {
+      "action": "closeTab",
+      "name": "Close the chat"
+    },
+    {
+      "cmux": [
+        "settings",
+        "set",
+        "appearance.fontSmoothing",
+        "auto"
+      ],
+      "name": "Smoothing back to auto"
+    }
+  ]
+}

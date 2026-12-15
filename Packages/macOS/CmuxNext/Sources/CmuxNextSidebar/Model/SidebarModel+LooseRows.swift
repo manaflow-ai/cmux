@@ -11,7 +11,11 @@ extension SidebarModel {
             for node in section.nodes {
                 switch node {
                 case let .workspace(ws): if ws.id == id { seen += 1 }
-                case let .group(group): seen += group.workspaces.lazy.filter { $0.id == id }.count
+                case let .group(group):
+                    for ws in group.workspaces where ws.id == id {
+                        seen += 1
+                        if seen > 1 { return false }
+                    }
                 case .item: break
                 }
                 if seen > 1 { return false }

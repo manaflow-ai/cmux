@@ -104,6 +104,13 @@ DEV) are never removed: each build still uses its own, and removing it would mak
 and remove the other's in turn. Apps show the records of one `machineId` as one device
 (`cmux-cloud-config` `device_list`: machine id first, the folded name for records without one).
 
+A side copy of a build (`scripts/cmux-next/side-instance.sh`) has the bundle id
+`<bundle id>.side-<NAME>-<6 hex>`, plus `-f<6 hex>` when made fresh. The hex changes with each copy's
+root folder and fresh make, so each fleet run of a copy is a new bundle id with an empty Keychain and a
+new device. For the match above the hub compares app ids by channel: a side copy's channel is
+`<bundle id>.side-<NAME>`, any other id is its own. The next run of a copy retires the earlier runs'
+offline records on that Mac; the build it was copied from and copies of another NAME stay.
+
 ## Records (User DO SQLite)
 
 ```
