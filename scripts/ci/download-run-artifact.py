@@ -503,10 +503,19 @@ def _publish_extracted(staging: Path, out: Path) -> None:
 
 
 def default_range_attempts(pattern: str | None) -> int:
-    """The RC publisher tries ranges once; its existing action handles a miss."""
-    if (pattern and os.environ.get("GITHUB_REPOSITORY") == "manaflow-ai/cmux"
-            and os.environ.get("GITHUB_JOB") == "publish-nightly"
-            and os.environ.get("NIGHTLY_TRACK") == "rc"):
+    """Jobs with an immediate actions/download-artifact fallback try ranges once on stall.
+
+    RC publish-nightly (pattern download) and build-nightly-deltas (all 3 variants can land on one
+    host with 96 concurrent blob connections, causing Azure resets/stalls as on RC run 48912746720
+    where every variant burned its 10m step timeout before download-artifact finished in 1.5-3m)
+    hand off after one attempt instead of spending minutes retrying stalled ranges.
+    """
+    if os.environ.get("GITHUB_REPOSITORY") != "manaflow-ai/cmux":
+        return 3
+    job = os.environ.get("GITHUB_JOB")
+    if pattern and job == "publish-nightly" and os.environ.get("NIGHTLY_TRACK") == "rc":
+        return 1
+    if job == "build-nightly-deltas":
         return 1
     return 3
 
