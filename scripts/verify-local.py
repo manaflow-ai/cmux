@@ -165,6 +165,9 @@ def explain_affected(evidence, stream):
     for name, reasons in evidence["reasons"].items():
         # repr keeps filenames with newlines from becoming terminal control text.
         print(f"  {name}: " + ", ".join(repr(reason) for reason in reasons), file=stream)
+    if evidence.get("fallback_paths"):
+        # Name the paths no check declares, so the full-recipe fallback says what caused it.
+        print("  unknown inputs: " + ", ".join(repr(path) for path in evidence["fallback_paths"]), file=stream)
 
 
 def stop_process(proc):
