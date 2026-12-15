@@ -138,3 +138,49 @@ fn swar_find_byte_matches_position_at_every_lane() {
         assert_eq!(find_byte(&[], needle), None);
     }
 }
+
+#[test]
+fn numstat_counts_parse_like_str_parse() {
+    // `str::parse::<u64>`, which numstat used before the SWAR rewrite, takes one leading `+`.
+    let counts = numstat(b"+7\t+0\ta\0+\t1\tb\0++1\t1\tc\0");
+    assert_eq!(counts.get("a"), Some(&Some(LineCounts { additions: 7, deletions: 0 })));
+    assert_eq!(counts.get("b"), Some(&None));
+    assert_eq!(counts.get("c"), Some(&None));
+}
+
+#[test]
+fn a_header_line_that_names_no_path_does_not_stop_the_path_search() {
+    // The first `+++` line has no `b/` prefix; the path is the next `+++` line's, as the
+    // per-line parsers found it before the single-pass rewrite.
+    let patch = concat!(
+        "diff --git a/src/mod.rs b/src/mod.rs\n",
+        "index 1111111..2222222 100644\n",
+        "+++ --- a/src/mod.rs\n",
+        "+++ b/src/mod.rs\n",
+        "@@ -1 +1 @@\n",
+        "-a\n",
+        "+b\n",
+        "diff --git a/bin.png b/bin.png\n",
+        "index 3333333..4444444 100644\n",
+        "Binary files a/bin.png and c/bin.png differ\n",
+        "Binary files a/bin.png and b/bin.png differ\n",
+    );
+    let parsed = patches_and_fingerprints(patch.as_bytes());
+    let patch_paths: Vec<&str> = parsed.patches.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(patch_paths, vec!["src/mod.rs"]);
+    let fp_paths: Vec<&str> = parsed.fingerprints.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(fp_paths, vec!["src/mod.rs", "bin.png"]);
+    assert_eq!(parsed.patches, patches(patch.as_bytes()));
+    assert_eq!(parsed.fingerprints, blob_fingerprints(patch.as_bytes()));
+}
+
+#[test]
+fn index_and_mode_lines_trim_like_str_trim_end() {
+    // The fingerprint hashes the index and mode lines without trailing whitespace, as
+    // `str::trim_end` defines it: a vertical tab is whitespace there.
+    let plain =
+        "diff --git a/x b/x\nindex 1111111..2222222 100644\nold mode 100644\nnew mode 100755\n";
+    let padded = "diff --git a/x b/x\nindex 1111111..2222222 100644\x0b \nold mode 100644\x0b\nnew mode 100755\x0c\r\n";
+    assert_eq!(blob_fingerprints(padded.as_bytes()), blob_fingerprints(plain.as_bytes()));
+    assert_eq!(blob_fingerprints(plain.as_bytes()).len(), 1);
+}
