@@ -3383,6 +3383,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && !contains(needs.decide.outputs.optional_variants, matrix.variant) && 'true' || 'false' }}
           CMUX_CHANNEL: &sign-channel ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: &nightly-notarize-dmg |
           k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k
           PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run ./scripts/ci/notarize-nightly-dmg.sh \
@@ -6678,6 +6679,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
