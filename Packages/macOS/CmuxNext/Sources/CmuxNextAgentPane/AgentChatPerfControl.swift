@@ -100,6 +100,26 @@ public struct AgentChatPerfControl: Sendable {
         return JSON.stringify(await bridge.perfCapture({ seconds }));
         """
 
+    @MainActor
+    private static func page(for tabID: String, find: @MainActor @Sendable (String) -> ChatPage) throws -> AgentPaneView {
+        switch find(tabID) {
+        case .missing: throw ControlError(code: "not_found", message: Text.noTab)
+        case .notAgentChat: throw ControlError.invalidParams(Text.notAgentChat)
+        case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
+        case .notLoadedStamped(let log):
+            throw ControlError(code: "unavailable", message: Text.pageNotLoaded,
+                               data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
+        case .page(let page): return page
+        }
+    }
+
+    private static func captureReport(from result: Any?) throws -> [String: JSONValue] {
+        guard let text = result as? String, case .object(let report)? = try? JSONValue.parse(Data(text.utf8)) else {
+            throw ControlError(code: "unavailable", message: Text.noCapture)
+        }
+        return report
+    }
+
     /// On the main actor: the tab is found, and a frozen page refused, in the same turn that sends the call.
     @MainActor
     static func run(_ params: [String: JSONValue], find: @MainActor @Sendable (String) -> ChatPage,
@@ -115,14 +135,7 @@ public struct AgentChatPerfControl: Sendable {
             throw ControlError.invalidParams(Text.needsTab)
         }
         let tabID = normalizedControlTabID(raw)
-        let view: AgentPaneView
-        switch find(tabID) {
-        case .missing: throw ControlError(code: "not_found", message: Text.noTab)
-        case .notAgentChat: throw ControlError.invalidParams(Text.notAgentChat)
-        case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
-        case .notLoadedStamped(let log): throw ControlError(code: "unavailable", message: Text.pageNotLoaded, data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
-        case .page(let page): view = page
-        }
+        let view = try page(for: tabID, find: find)
         // A hidden page the app froze runs no script, and any call would thaw it first: measuring
         // must not wake it, and a frozen page has no frames to report.
         guard !view.pageIsFrozen else { throw ControlError(code: "unavailable", message: Text.pageAsleep) }
@@ -130,9 +143,7 @@ public struct AgentChatPerfControl: Sendable {
         // its 5 s default, so it gets the capture's length and a margin (the control's own limit is +15 s).
         let stamps = view.model.pageStamps.json
         let result = try await view.callPageScript(script, arguments: ["seconds": seconds], timeout: .seconds(seconds + 10))
-        guard let text = result as? String, case .object(var report)? = try? JSONValue.parse(Data(text.utf8)) else {
-            throw ControlError(code: "unavailable", message: Text.noCapture)
-        }
+        var report = try captureReport(from: result)
         switch report["error"]?.stringValue {
         case "capture_running"?: throw ControlError(code: "conflict", message: Text.running)
         case .some: throw ControlError(code: "unavailable", message: Text.noCapture)
