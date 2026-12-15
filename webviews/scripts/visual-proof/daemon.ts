@@ -298,7 +298,7 @@ async function runShotActions(page: Page, actions: readonly ShotAction[], timeou
 }
 
 /** Whether a TCP request came from the CLI rather than a web page: browsers always send `Origin` or a
- * `Sec-Fetch-*` header on a POST, and a DNS-rebound page sends its own host name in `Host`. */
+ * `Sec-Fetch-*` header on a POST, and a DNS-rebound page puts the attacker domain in `Host`. */
 export function isCliRequest(req: Pick<http.IncomingMessage, "headers">, port: number): boolean {
   const headers = req.headers;
   if (
