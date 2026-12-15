@@ -237,15 +237,10 @@ class PartialBranchListTests(unittest.TestCase):
             def cancel(self, run_id):
                 self.cancelled.append(run_id)
 
-        real = shed.GitHub
-        shed.GitHub = FakeGitHub  # type: ignore[misc]
-        try:
-            import os
-            os.environ.setdefault("GH_REPO", "manaflow-ai/cmux")
-            os.environ.setdefault("GH_TOKEN", "x")
+        from unittest import mock
+        env = {"GH_REPO": "manaflow-ai/cmux", "GH_TOKEN": "x", "GITHUB_STEP_SUMMARY": ""}
+        with mock.patch.dict(shed.os.environ, env), mock.patch.object(shed, "GitHub", FakeGitHub):
             self.assertEqual(shed.main([]), 0)
-        finally:
-            shed.GitHub = real  # type: ignore[misc]
 
     def test_ls_remote_ignores_runner_git_config(self):
         text = SCRIPT.read_text(encoding="utf-8")
