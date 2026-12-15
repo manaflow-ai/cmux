@@ -914,10 +914,15 @@ mod auth_tests {
                 _ => None,
             };
             let mut stderr = Vec::new();
-            assert!(stored_token(config_flag, &env, false, &mut stderr)
-                .unwrap()
-                .is_none());
-            assert!(stderr.is_empty(), "explicit auth read the store: {stderr:?}");
+            assert!(
+                stored_token(config_flag, &env, false, &mut stderr)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                stderr.is_empty(),
+                "explicit auth read the store: {stderr:?}"
+            );
         }
 
         let _ = std::fs::remove_dir_all(root);

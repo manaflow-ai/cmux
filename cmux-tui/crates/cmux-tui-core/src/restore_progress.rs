@@ -1,6 +1,8 @@
 //! Session restore progress is shared with the startup-timing recorder. The daemon owns its fault-injection hook.
 
-pub(crate) use cmux_startup_timings::restore_progress::{RestorePhase, RestoreProgress, advance, enter};
+pub(crate) use cmux_startup_timings::restore_progress::{
+    RestorePhase, RestoreProgress, advance, enter,
+};
 
 /// Test hook (fault injection, debug builds): `CMUX_TUI_TEST_RESTORE_DELAY_MS`
 /// makes the agent roster step this much slower, advancing every 50 ms as a

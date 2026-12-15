@@ -57,7 +57,8 @@ fn observe_replays_and_streams_but_rejects_session_mutations() {
     }
     fake.no_frame();
     // Whether the observer's window shows the chat is still its own to say.
-    let viewed = client.request(json!({"cmd":"agent-session-view","surface":surface,"visible":false}));
+    let viewed =
+        client.request(json!({"cmd":"agent-session-view","surface":surface,"visible":false}));
     assert_eq!(viewed["ok"], json!(true), "{viewed}");
     assert_eq!(fake.frame()["method"], json!("_acpmux/view"));
 }
