@@ -1100,9 +1100,9 @@ fn json_rpc_lifecycle_and_errors() {
 #[test]
 fn stdio_message_size_limit_matches_in_both_modes() {
     let ping = b"{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\"}\n";
-    let mut input = vec![b' '; super::MAX_MESSAGE_BYTES - ping.len()];
+    let mut input = vec![b' '; MAX_MESSAGE_BYTES - ping.len()];
     input.extend_from_slice(ping);
-    input.extend(std::iter::repeat_n(b' ', super::MAX_MESSAGE_BYTES));
+    input.extend(std::iter::repeat_n(b' ', MAX_MESSAGE_BYTES));
     input.push(b'\n');
     input.extend_from_slice(ping);
 

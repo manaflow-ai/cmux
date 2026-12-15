@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-ghostty-cli-helper",
+  "step": "Record the reused helper's build commit",
+  "plumbing": true
+}

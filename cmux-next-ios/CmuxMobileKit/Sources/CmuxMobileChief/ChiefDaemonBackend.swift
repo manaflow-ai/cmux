@@ -3,6 +3,7 @@ import CmuxMobileAgentChat
 import CmuxMobileTransport
 import CryptoKit
 import Foundation
+import os
 
 /// The real Chief: the Mac's Chief conversation owner (the cmux-tui session
 /// of the Chief home that every cmux-next build on the Mac shares), reached
@@ -19,12 +20,23 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     let core: Core
 
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
+    /// `keptScope`: the account and the Mac whose attachment bytes this phone keeps on disk for the
+    /// next launch (``ChiefAttachmentBytes``); nil: they are kept for this run only.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
-                keptBytes: ChiefAttachmentBytes = .shared) {
+                keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil, bytesChannel: BytesChannel? = nil,
+                shown: ChiefShownChannel? = nil) {
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
-                    keptBytes: keptBytes)
+                    keptBytes: keptBytes, keptScope: keptScope, bytesChannel: bytesChannel, shownChannel: shown)
         control = ChiefControl(client: client)
+    }
+
+    /// The conversation is on screen or left it (``ChiefSession/isVisible``): with a
+    /// ``ChiefShownChannel`` its events and sends also go on the link's chat lane meanwhile.
+    public func setOnScreen(_ on: Bool) {
+        core.onScreen.withLock { $0 = on }
+        // The newest word wins whatever order these run in.
+        Task { [core] in await core.settleShown() }
     }
 
     /// Reads the Mac's recordings a message names on lines of their own over `movies` from now on
@@ -63,10 +75,36 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         ChiefWire(identity: identity).chiefConversation(in: conversations)
     }
 
+    /// What every `chief` channel is opened with: the Mac sends its large lines (a page of
+    /// messages, a chunk of a photo) compressed (cmux-mobile-host `link_deflate.rs`). An older Mac
+    /// ignores it and sends text, which reads the same.
+    public static let channelArgs = ["compression": "deflate"]
+
+    /// Opens a second `chief` channel for attachment bytes (photo reads and uploads). With one, a
+    /// send, a reply and typing never wait behind a photo's pieces on `client`'s channel (verified
+    /// against a Mac, 2026-12-11). The owner keeps attachments by hash per conversation, so an
+    /// upload on one connection is named by a message sent on another.
+    public typealias BytesChannel = @Sendable () async throws -> DaemonClient
+
+    /// A bytes channel on `link`: on the lane for large bodies when body routing is on
+    /// (``BodyRouting``), like a terminal composer's upload and a file preview, so a picture is
+    /// last in the tunnel's order (keys, the tab on screen, the list, the other chats, then
+    /// media). On the main stream it ranked with the other chats and the list's deltas (pair run
+    /// V9: Chief's picture on Bulk in both arms). Off, or a Mac without the lane: the main
+    /// stream, as before.
+    public static func bytesChannel(on link: any MacLink, routed: Bool = BodyRouting.isOn) -> BytesChannel {
+        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs, routed: routed)) }
+    }
+
+    /// The client of a channel opened with ``channelArgs``.
+    public static func client(on channel: any LinkChannel) -> DaemonClient {
+        DaemonClient(channel: channel, compressed: true)
+    }
+
     /// Opens the `chief` channel on `link`.
     public static func open(link: any MacLink, identity: ChiefIdentity = .standard) async throws -> ChiefDaemonBackend {
-        let channel = try await link.openChannel(service: service, args: [:])
-        return ChiefDaemonBackend(client: DaemonClient(channel: channel), identity: identity)
+        let channel = try await link.openChannel(service: service, args: channelArgs)
+        return ChiefDaemonBackend(client: client(on: channel), identity: identity, shown: .on(link))
     }
 
     /// Answers the question part `partIndex` of `messageID` (`question.answer`).
@@ -204,6 +242,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var attachmentBytes: [String: Data] = [:]
         /// Bytes read on earlier connections of this run (``ChiefAttachmentBytes``): a reconnect reads none again.
         private let keptBytes: ChiefAttachmentBytes
+        /// The account and Mac the bytes are kept on disk for; nil: not on disk.
+        private let keptScope: String?
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
         /// What one read of a message's attachment asks for at a time. The owner answers a
@@ -219,10 +259,36 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// A connect on its way, and the newest-page reads waiting for its snapshot.
         private var connecting = false
         private var connectWaiters: [CheckedContinuation<Void, Never>] = []
+        /// The channel open only while the conversation is on screen (``ChiefShownChannel``), and
+        /// the order of the events the two channels bring; both nil: one channel, as before.
+        private let shownChannel: ChiefShownChannel?
+        private let order: (any ChiefEventOrdering)?
+        private var shown: DaemonClient?
+        /// Whether the conversation is on screen now, as its session last said.
+        nonisolated let onScreen = OSAllocatedUnfairLock(initialState: false)
+        private var settlingShown = false
+        /// Changes the shown channel brought ahead of the kept one, by `rev`, until the order gives them.
+        private var heldChanges: [UInt64: [String: Any]] = [:]
+        /// What the read loop takes, one at a time: both channels' lines and the held events' timer.
+        private enum Arrival: Sendable {
+            case line(Data, shown: Bool)
+            case heldCheck
+        }
+        private var arrive: AsyncStream<Arrival>.Continuation?
+
+        /// Opens the bytes channel (``ChiefDaemonBackend/BytesChannel``); nil: bytes share `client`.
+        private let openBytes: BytesChannel?
+        /// The bytes channel being opened or open; a failed request drops it, and the next opens another.
+        private var bytesOpening: Task<DaemonClient?, Never>?
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
-             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared) {
+             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil,
+             bytesChannel: BytesChannel? = nil, shownChannel: ChiefShownChannel? = nil) {
+            openBytes = bytesChannel
+            self.shownChannel = shownChannel
+            order = shownChannel?.order()
             self.keptBytes = keptBytes
+            self.keptScope = keptScope
             self.client = client
             self.identity = identity
             self.conversationID = conversationID
@@ -239,6 +305,32 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             try Self.data(try await client.request(cmd, params: params), cmd: cmd)
         }
 
+        /// The client attachment bytes go over: the bytes channel, opened at its first use, else
+        /// (none given, or it does not open) the conversation's own.
+        private func bytesClient() async -> DaemonClient {
+            guard let openBytes else { return client }
+            if bytesOpening == nil {
+                bytesOpening = Task { try? await openBytes() }
+            }
+            if let opened = await bytesOpening?.value { return opened }
+            bytesOpening = nil
+            return client
+        }
+
+        /// `call` over the bytes channel. A request that fails there closes it, so the next opens a new one.
+        func bytesCall(_ cmd: String, _ params: sending [String: Any]) async throws -> [String: Any] {
+            let bytes = await bytesClient()
+            do {
+                return try Self.data(try await bytes.request(cmd, params: params), cmd: cmd)
+            } catch {
+                if bytes !== client, !(error is ConversationBackendError) {
+                    bytesOpening = nil
+                    await bytes.close()
+                }
+                throw error
+            }
+        }
+
         /// ``call(_:_:)`` for a read whose reply may be large or wait behind one (a page, a
         /// file's chunk): it is given up when the channel brought nothing for the reply window,
         /// not 15 s after it was asked (`DaemonClient.requestReceiving`). The owner still sends
@@ -247,6 +339,28 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// it timed out too: 58 of 66 MB that session were replies nobody waited for (2026-12-11).
         func receive(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
             try Self.data(try await client.requestReceiving(cmd, params: params).data, cmd: cmd)
+        }
+
+        /// ``call(_:_:)`` for what the person does in the conversation (a send, a reaction, typing):
+        /// on the shown channel while there is one. Pages and attachment bytes stay on the kept one.
+        func say(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
+            try Self.data(try await (shown ?? client).request(cmd, params: params), cmd: cmd)
+        }
+
+        /// ``receive(_:_:)`` over the bytes channel: a chunk's reply is given up when that channel
+        /// brought nothing for the reply window. A request that fails there closes it, so the
+        /// next opens a new one.
+        func bytesReceive(_ cmd: String, _ params: sending [String: Any]) async throws -> [String: Any] {
+            let bytes = await bytesClient()
+            do {
+                return try Self.data(try await bytes.requestReceiving(cmd, params: params).data, cmd: cmd)
+            } catch {
+                if bytes !== client, !(error is ConversationBackendError) {
+                    bytesOpening = nil
+                    await bytes.close()
+                }
+                throw error
+            }
         }
 
         /// A reply line's `data` object, or the daemon's refusal as a backend error.
@@ -315,7 +429,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             if let poster {
                 begin["poster"] = ["sha256": poster.hash, "byte_count": poster.data.count, "mime_type": "image/jpeg"]
             }
-            let started = try await call("conversation-attachment-upload", begin)
+            let started = try await bytesCall("conversation-attachment-upload", begin)
             if let upload = started["upload"] as? String {
                 // The pieces the owner still needs: the original, and a declared poster.
                 let needs = started["needs"] as? [String] ?? ["original"]
@@ -324,34 +438,46 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                     var offset = 0
                     repeat {
                         let chunk = bytes.subdata(in: offset..<min(bytes.count, offset + Self.chunkBytes))
-                        _ = try await call("conversation-attachment-upload", [
+                        _ = try await bytesCall("conversation-attachment-upload", [
                             "op": "chunk", "upload": upload, "piece": piece, "offset": offset,
                             "data": chunk.base64EncodedString(),
                         ])
                         offset += chunk.count
                     } while offset < bytes.count
                 }
-                _ = try await call("conversation-attachment-upload", ["op": "commit", "upload": upload])
+                _ = try await bytesCall("conversation-attachment-upload", ["op": "commit", "upload": upload])
             }
             // A video's bytes (up to 100 MB) are not kept here: the sent row keeps its own copy, and
             // a video is read again when it is played. Its poster stays, to draw the bubble.
-            if video == nil { attachmentBytes[hash] = data }
+            // What this phone sent is kept like what it read: no later connection or launch reads
+            // its own picture back from the Mac.
+            if video == nil {
+                attachmentBytes[hash] = data
+                keptBytes.keep(data, hash: hash, scope: keptScope)
+            }
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,
             ]
             if let width, width > 0 { part["width"] = width }
             if let height, height > 0 { part["height"] = height }
             if let durationMs = video?.durationMs, durationMs > 0 { part["duration_ms"] = durationMs }
-            // The poster the owner keeps: the first record of a hash wins, so a video it already
-            // held names that record's poster (or none), never one it did not store.
+            // The owner's record of a hash is its first upload's, and a part must name the bytes as
+            // that record does (type, size, poster, preview) or the send is refused
+            // (`attachment_mismatch`). So bytes it already held are named from the record it
+            // answered with, never from this upload's own words: a first send and one sent again
+            // from the outbox build the same part here, whatever type each called the bytes.
             let stored = started["stored"] as? [String: Any]
             if let stored {
+                if let kept = stored["mime_type"] as? String { part["mime_type"] = kept }
+                if let kept = stored["byte_count"] as? Int { part["byte_count"] = kept }
                 if let kept = stored["poster"] as? [String: Any] { part["poster"] = kept }
+                if let kept = stored["preview"] as? [String: Any] { part["preview"] = kept }
             } else if let poster {
                 part["poster"] = ["hash": poster.hash, "mime_type": "image/jpeg", "byte_count": poster.data.count]
             }
             if let posterHash = ChiefWire.posterHash(part), let poster, posterHash == poster.hash {
                 attachmentBytes[posterHash] = poster.data
+                keptBytes.keep(poster.data, hash: posterHash, scope: keptScope)
             }
             let attachment = wire.attachment(part, bytes: data, poster: ChiefWire.posterHash(part).flatMap { attachmentBytes[$0] }) ?? ConversationAttachment(
                 id: "att:\(hash)", kind: .file, width: 0, height: 0, url: nil, localData: data, file: file
@@ -389,7 +515,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 let video = (part["mime_type"] as? String ?? "").hasPrefix("video/")
                 guard let key = video ? ChiefWire.posterHash(part) : hash else { continue }
                 if attachmentBytes[key] != nil { continue }
-                if let kept = keptBytes.data(key) {
+                if let kept = keptBytes.data(key, scope: keptScope) {
                     attachmentBytes[key] = kept
                     continue
                 }
@@ -419,7 +545,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                     continue
                 }
                 attachmentBytes[next.key] = data
-                keptBytes.keep(data, hash: next.key)
+                keptBytes.keep(data, hash: next.key, scope: keptScope)
                 redraw(naming: next.key)
             }
             bytesReader = nil
@@ -458,7 +584,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             while true {
                 // A fresh dictionary each call (it is sent to the link): the original is the owner's
                 // default, asked as before, so an older Mac reads it the same.
-                guard let chunk = try? await receive("conversation-attachment-read", Self.readParams(
+                guard let chunk = try? await bytesReceive("conversation-attachment-read", Self.readParams(
                     conversation: id, hash: hash, offset: data.count, variant: variant, length: chunk
                 )), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else {
                     if resumes { keptBytes.keepPart(data, hash: hash) }
@@ -576,7 +702,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             let id = try await resolve()
             // The conversation changes with this: the connection's snapshot is not its newest page any more.
             newest = nil
-            let result = try await call("conversation-op", ["conversation": id, "idempotency_key": idempotencyKey, "op": op])
+            let result = try await say("conversation-op", ["conversation": id, "idempotency_key": idempotencyKey, "op": op])
             guard expectMessage else { return nil }
             guard let change = result["change"] as? [String: Any], let object = change["message"] as? [String: Any],
                   let message = decode(object) else {
@@ -621,7 +747,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
 
         func typing(_ on: Bool) async {
             guard let id = try? await resolve() else { return }
-            _ = try? await call("conversation-typing", ["conversation": id, "on": on])
+            _ = try? await say("conversation-typing", ["conversation": id, "on": on])
         }
 
         /// Where this phone has read to, whether or not it told the Mac.
@@ -691,16 +817,125 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         func run(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) async {
             self.continuation = continuation
             do {
+                // A conversation named at init (the link's probe, a row of Home) needs no list.
+                let named = conversationID != nil
                 let id = try await resolve()
-                try await connect(id: id, lagged: false, subscribing: true)
+                do {
+                    try await connect(id: id, lagged: false, subscribing: true)
+                } catch let refusal as ConversationBackendError {
+                    // A Mac from before a phone had its owner's rights (cmux#75488) answers for a
+                    // conversation only after its channel read the list: read it, once, and ask again.
+                    guard named else { throw refusal }
+                    _ = try await call("conversation-list")
+                    try await connect(id: id, lagged: false, subscribing: true)
+                }
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
             }
-            for await line in client.events {
-                await route(line)
+            // One reader for both channels, so events are applied one at a time whichever brought them.
+            let (arrivals, arrive) = AsyncStream<Arrival>.makeStream(bufferingPolicy: .unbounded)
+            self.arrive = arrive
+            // On screen before the first connect: the shown channel opens now.
+            Task { await self.settleShown() }
+            let kept = Task { [client] in
+                for await line in client.events { arrive.yield(.line(line, shown: false)) }
+                arrive.finish()
             }
+            for await arrival in arrivals {
+                switch arrival {
+                case .line(let line, let shown): await route(line, shown: shown)
+                case .heldCheck: await checkHeld()
+                }
+            }
+            kept.cancel()
+            self.arrive = nil
+            await dropShown()
             continuation.yield(.disconnected(reason: "daemon channel closed"))
+        }
+
+        // MARK: On screen
+
+        /// Opens or closes the shown channel until it matches ``onScreen``.
+        func settleShown() async {
+            guard let shownChannel, order != nil, !settlingShown else { return }
+            settlingShown = true
+            defer { settlingShown = false }
+            while onScreen.withLock({ $0 }) != (shown != nil) {
+                guard onScreen.withLock({ $0 }) else {
+                    await dropShown()
+                    continue
+                }
+                // Before the first connect there is no reader yet: `run` settles again.
+                guard let arrive, let opened = try? await shownChannel.open() else { return }
+                do {
+                    _ = try Self.data(try await opened.request("subscribe"), cmd: "subscribe")
+                } catch {
+                    await opened.close()
+                    return
+                }
+                shown = opened
+                Task { [weak self] in
+                    for await line in opened.events { arrive.yield(.line(line, shown: true)) }
+                    await self?.shownEnded(opened)
+                }
+            }
+        }
+
+        /// The shown channel closed under us (its lane went): the kept one goes on alone.
+        private func shownEnded(_ client: DaemonClient) {
+            if shown === client { shown = nil }
+        }
+
+        private func dropShown() async {
+            let old = shown
+            shown = nil
+            await old?.close()
+        }
+
+        private static func nowMs() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+
+        /// A change event of this conversation from either channel, in the order's hands.
+        private func changed(_ incoming: UInt64, _ change: [String: Any], shown: Bool, order: any ChiefEventOrdering) async {
+            switch order.offer(cursor: rev, shown: shown, rev: incoming, nowMs: Self.nowMs()) {
+            case .drop:
+                return
+            case .apply:
+                rev = incoming
+                newest = nil
+                await apply(change)
+                await applyHeld(order)
+            case .hold:
+                heldChanges[incoming] = change
+                let limit = order.holdLimitMs
+                Task { [arrive] in
+                    try? await Task.sleep(for: .milliseconds(limit + 50))
+                    arrive?.yield(.heldCheck)
+                }
+            case .resync:
+                guard let id = conversationID else { return }
+                try? await connect(id: id, lagged: true)
+                await applyHeld(order)
+            }
+        }
+
+        /// Applies the held changes that are next, in order, and forgets those the cursor passed.
+        private func applyHeld(_ order: any ChiefEventOrdering) async {
+            while let next = order.next(cursor: rev, nowMs: Self.nowMs()), let change = heldChanges.removeValue(forKey: next) {
+                rev = next
+                newest = nil
+                await apply(change)
+            }
+            heldChanges = heldChanges.filter { $0.key > rev }
+        }
+
+        /// Held changes the kept channel never filled are missed events: resync, as for a gap.
+        private func checkHeld() async {
+            guard let order, let id = conversationID else { return }
+            await applyHeld(order)
+            guard order.overdue(cursor: rev, nowMs: Self.nowMs()) else { return }
+            try? await connect(id: id, lagged: true)
+            await applyHeld(order)
         }
 
         /// Reads the conversation and its newest page in one snapshot, and tells the store it is
@@ -794,7 +1029,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             continuation?.yield(.conversationChanged(info))
         }
 
-        func route(_ line: Data) async {
+        func route(_ line: Data, shown: Bool = false) async {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let event = object["event"] as? String else { return }
             // The Mac's Chief Settings changed the avatar (capability
@@ -815,6 +1050,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 continuation?.yield(.typing(participantID: who, isTyping: object["on"] as? Bool ?? false))
             case "conversation-changed":
                 let incoming = (object["rev"] as? NSNumber)?.uint64Value ?? 0
+                if let order {
+                    await changed(incoming, object["change"] as? [String: Any] ?? [:], shown: shown, order: order)
+                    return
+                }
                 guard incoming > rev else { return }
                 if incoming > rev + 1, let id = conversationID {
                     // Missed ops: resync, and the store refetches the newest page.
@@ -875,7 +1114,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             wanted = []
             continuation?.finish()
             continuation = nil
+            arrive?.finish()
+            await dropShown()
             await client.close()
+            if let bytes = await bytesOpening?.value { await bytes.close() }
+            bytesOpening = nil
         }
     }
 }

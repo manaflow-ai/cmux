@@ -36,7 +36,7 @@ use crate::park::{
     ConnectDisposition, DAEMON_OFFLINE_CODE, DAEMON_OFFLINE_MESSAGE, ParkedConnect,
     connect_disposition, expired_while_parked, pairing_order, parked_and_live, parked_notice,
 };
-use crate::placement::{REGION_HEADER, is_region};
+use crate::placement::{HOME_HEADER, HOME_PATH, Home, REGION_HEADER, is_region, next_home, region};
 use crate::retire::{close_deadline_ms, closed_by_awake_daemon};
 use crate::wire::{
     CLOSE_POLICY, admits_protocol, capacity, close, decode_control, fail, send_control,
@@ -49,6 +49,10 @@ const CONNECT_TAG: &str = "client-allocation";
 /// `[vars]` switch, "1" to place far viewers' circuits near them. Off unless set (merge default-off).
 pub(crate) const VIEWER_CIRCUITS_VAR: &str = "CMUX_RELAY_VIEWER_CIRCUITS";
 const REGION_TAG_PREFIX: &str = "region:";
+/// A socket's tag naming the home of this slot object (`crate::placement`), which its Join tickets carry: `home:wnam`.
+const HOME_TAG_PREFIX: &str = "home:";
+/// The slot's home, kept by its first object (`crate::placement::Home`).
+const HOME_STORAGE_KEY: &str = "home-v1";
 const MAX_SLOT_ID_BYTES: usize = 128;
 const MAX_LANE_TOKEN_BYTES: usize = 128;
 const JOIN_TICKET_TTL_SECONDS: u64 = 30;
@@ -131,6 +135,43 @@ impl RelaySlot {
                 .filter(|region| is_region(region))
                 .map(str::to_owned)
         })
+    }
+
+    /// The home of this slot object, which the router tagged `socket` with (`crate::placement`).
+    fn socket_home(&self, socket: &WebSocket) -> Option<String> {
+        self.state.get_tags(socket).into_iter().find_map(|tag| {
+            tag.strip_prefix(HOME_TAG_PREFIX).filter(|home| is_region(home)).map(str::to_owned)
+        })
+    }
+
+    /// The slot's first object answering the router where the slot lives (`crate::placement::next_home`).
+    /// When the home moves, a Connect parked here is told the daemon is offline, as at its park's
+    /// expiry, so it redials to the object the daemon now registers in instead of waiting here.
+    async fn handle_home(&self, request: &Request) -> Result<Option<Response>> {
+        if request.method() != Method::Post || request.path() != HOME_PATH {
+            return Ok(None);
+        }
+        let url = request.url()?;
+        let daemon = url
+            .query_pairs()
+            .find(|(key, _)| key == "daemon")
+            .and_then(|(_, value)| region(&value));
+        let storage = self.state.storage();
+        let stored: Option<Home> = storage.get(HOME_STORAGE_KEY).await?;
+        let (home, record) = next_home(stored.as_ref(), daemon, self.now_ms());
+        if let Some(record) = record {
+            let moved = stored.as_ref().is_none_or(|stored| stored.region != record.region);
+            storage.put(HOME_STORAGE_KEY, record).await?;
+            if moved {
+                for socket in self.state.get_websockets_with_tag(CONNECT_TAG) {
+                    if Self::attachment(&socket).is_ok_and(|attachment| attachment.parked.is_some())
+                    {
+                        capacity(&socket, DAEMON_OFFLINE_CODE, DAEMON_OFFLINE_MESSAGE);
+                    }
+                }
+            }
+        }
+        Response::ok(home.unwrap_or("")).map(Some)
     }
 
     fn now(&self) -> u64 {
@@ -979,6 +1020,7 @@ impl RelaySlot {
                 now,
                 expires_at,
                 unjoined.route.region.as_deref(),
+                self.socket_home(daemon).as_deref(),
             )?;
             send_control(
                 daemon,
@@ -1004,6 +1046,7 @@ impl RelaySlot {
         now: u64,
         expires_at: u64,
         region: Option<&str>,
+        home: Option<&str>,
     ) -> Result<String> {
         let key = self.ticket_key()?;
         let issuer = self.ticket_issuer();
@@ -1020,6 +1063,7 @@ impl RelaySlot {
             expires_at_unix: expires_at,
             grant: None,
             region: region.map(str::to_owned),
+            home: home.map(str::to_owned),
         };
         issue_ticket(&claims, key.as_bytes(), &issuer).map_err(|error| {
             worker::Error::RustError(format!("failed to mint {role:?} join ticket: {error}"))
@@ -1047,6 +1091,7 @@ impl RelaySlot {
         let circuit = CircuitId(namespace.unique_id()?.to_string());
         // The viewer's region rides in both join tickets only with the switch on (`crate::placement`).
         let region = self.viewer_circuits().then(|| self.socket_region(socket)).flatten();
+        let home = self.socket_home(socket);
         let join_expires_at = now
             .saturating_add(JOIN_TICKET_TTL_SECONDS)
             .min(client_expires_at)
@@ -1060,6 +1105,7 @@ impl RelaySlot {
             now,
             join_expires_at,
             region.as_deref(),
+            home.as_deref(),
         )?;
         let daemon_join_ticket = self.join_ticket(
             RelayRole::Daemon,
@@ -1070,6 +1116,7 @@ impl RelaySlot {
             now,
             join_expires_at,
             region.as_deref(),
+            home.as_deref(),
         )?;
         let join_deadline_ms = join_expires_at.saturating_mul(1_000);
         let route = PendingRoute { lane: lane.clone(), generation, region: region.clone() };
@@ -1301,6 +1348,9 @@ impl DurableObject for RelaySlot {
     }
 
     async fn fetch(&self, request: Request) -> Result<Response> {
+        if let Some(response) = self.handle_home(&request).await? {
+            return Ok(response);
+        }
         // The staging far-viewer probe (`crate::diag`); `None` unless it is on.
         if let Some(response) = crate::diag::handle_internal(&request, &self.env).await? {
             return Ok(response);
@@ -1359,8 +1409,16 @@ impl DurableObject for RelaySlot {
             .flatten()
             .filter(|region| is_region(region))
             .map(|region| format!("{REGION_TAG_PREFIX}{region}"));
+        let home_tag = request
+            .headers()
+            .get(HOME_HEADER)
+            .ok()
+            .flatten()
+            .filter(|home| is_region(home))
+            .map(|home| format!("{HOME_TAG_PREFIX}{home}"));
         let mut tags = vec![tag];
         tags.extend(region_tag.as_deref());
+        tags.extend(home_tag.as_deref());
         self.state.accept_websocket_with_tags(&pair.server, &tags);
         if let Err(error) = self.ensure_cleanup_alarm(idle_deadline_ms).await {
             close(&pair.server, 1011, "cleanup scheduling failed");

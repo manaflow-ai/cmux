@@ -58,16 +58,18 @@ const ROW_ESTIMATE = 64;
 /** One write of a batch that the daemon refused, by name. */
 export type BatchFailure = { name: string; message: string };
 
-/** A delivery's entries (up to the vault's 512), drawn as the page's window over them (cardWindow.ts): the rows near the
+/** A delivery's entries (up to the vault's 512), or a pasted .env file's import rows, drawn as the page's window over them (cardWindow.ts): the rows near the
  * viewport, the focused one and the one whose form is open stay mounted. */
-function VaultRows({
+function VaultRows<Row extends { name: string }>({
   rows,
   editing,
+  className = "vault-rows",
   children,
 }: {
-  rows: VaultEntry[];
+  rows: Row[];
   editing: string | null;
-  children: (entry: VaultEntry, measure: (node: HTMLElement | null) => void, index: number) => ReactNode;
+  className?: string;
+  children: (entry: Row, measure: (node: HTMLElement | null) => void, index: number) => ReactNode;
 }) {
   const keys = useMemo(() => rows.map((entry) => entry.name), [rows]);
   const keep = useMemo(() => new Set(editing === null ? [] : [editing]), [editing]);
@@ -75,7 +77,7 @@ function VaultRows({
   const { items: windowRows } = rowWindow;
   return (
     <div
-      className="vault-rows"
+      className={className}
       ref={rowWindow.list}
       style={{ paddingBottom: rowWindow.padBottom }}
       onFocus={rowWindow.onFocus}
@@ -790,13 +792,14 @@ export function DotenvImport({
         </>
       ) : (
         <>
-          <div className="vault-import-rows">
-            {rows.map((row) => {
+          <VaultRows rows={rows} editing={null} className="vault-import-rows">
+            {(row, measure, index) => {
               const keyShaped = KEY_SHAPED.test(row.name);
               return (
                 <div
                   className="vault-import-entry"
-                  key={row.name}
+                  ref={measure}
+                  data-index={index}
                   data-vault-import-entry={row.name}
                   data-included={row.include || undefined}
                 >
@@ -836,8 +839,8 @@ export function DotenvImport({
                   )}
                 </div>
               );
-            })}
-          </div>
+            }}
+          </VaultRows>
           {newSecrets && (
             <>
               <label className="host-field">
