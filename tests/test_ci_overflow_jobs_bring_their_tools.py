@@ -9,8 +9,8 @@ jobs to those labels.
 
 Rule: in a job whose runs-on can name an overflow label, a step that runs bun/bunx or uv/uvx comes after one
 that provides it (oven-sh/setup-bun, astral-sh/setup-uv, scripts/ci/toolchain-r2.sh restore bun, a pip install
-of uv), or the step checks for it itself (`command -v bun`, `type uv`). Comment lines and echo/printf text are
-not calls.
+of uv), or the step checks for it itself (`command -v bun`, `type uv`). Comment lines, echo/printf text and
+quoted strings are not calls.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 OVERFLOW = re.compile(r"CI_OVERFLOW_LINUX|CI_GATE_LINUX|\boverflow_[a-z_]+|blacksmith-\d+vcpu-ubuntu|nscloud-ubuntu")
 CALL = re.compile(r"(?:^|[\s;|&(`])(bun|bunx|uv|uvx)(?=\s|$)")
 TEXT_LINE = re.compile(r"^\s*(#|echo\b|printf\b)")
+QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 
 
 def provides(step: dict) -> set[str]:
@@ -52,7 +53,7 @@ def unprovided_calls(job: dict) -> list[str]:
         for line in run.splitlines():
             if TEXT_LINE.match(line):
                 continue
-            for m in CALL.finditer(line):
+            for m in CALL.finditer(QUOTED.sub("''", line)):
                 tool = m.group(1).rstrip("x")
                 if tool not in provided and tool not in checked:
                     bad.append(f"step {step.get('name') or line.strip()[:60]!r} runs {tool}")
@@ -82,6 +83,8 @@ class OverflowJobsBringTheirTools(unittest.TestCase):
         self.assertEqual(unprovided_calls(checked), [])
         text = {"steps": [{"name": "t", "run": "echo 'then bun run codegen'\n# uv sync\n"}]}
         self.assertEqual(unprovided_calls(text), [])
+        quoted = {"steps": [{"name": "t", "run": "print('true' if ' bun ' in c else \"false bun \")\n"}]}
+        self.assertEqual(unprovided_calls(quoted), [])
         late = {"steps": [{"name": "t", "run": "uvx ruff\n"}, {"uses": "astral-sh/setup-uv@abc"}]}
         self.assertEqual(unprovided_calls(late), ["step 't' runs uv"])
 
