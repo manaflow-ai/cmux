@@ -55,11 +55,17 @@ pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<S
     let refusal = match family {
         "omp" => "oh-my-pi has no model provider signed in. Run `omp login`.",
         "hermes" => "Hermes has no model provider set up. Run `hermes model`.",
+        "muse" | "muse-code" => "Muse Code is not signed in. Run `muse login`.",
+        "prime" => "Prime Agent is not signed in. Run `prime-agent`.",
         _ => return None,
     };
     let options = session_new.get("configOptions").and_then(Value::as_array);
-    let has_model_option = options
-        .is_some_and(|o| o.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")));
+    let has_model_option = options.is_some_and(|o| {
+        o.iter().any(|o| {
+            o.get("id").and_then(Value::as_str) == Some("model")
+                && !crate::model_catalog::choices(o).is_empty()
+        })
+    });
     let has_models = session_new
         .get("models")
         .and_then(|m| m.get("availableModels"))
@@ -87,6 +93,13 @@ pub(super) fn setup_owed_refusal(
         "copilot" | "github-copilot-cli" => {
             "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`."
         }
+        "muse" | "muse-code" => {
+            "Authentication required: Muse Code is not signed in. Run `muse login`."
+        }
+        "hermes" => {
+            "Authentication required: Hermes has no model provider set up. Run `hermes model`."
+        }
+        "prime" => "Authentication required: Prime Agent is not signed in. Run `prime-agent`.",
         _ => return None,
     };
     let program = program?.file_name()?.to_string_lossy().to_lowercase();
@@ -180,9 +193,7 @@ pub(super) async fn cursor_catalog(
     parse_cursor_catalog(&answer)
 }
 
-fn parse_cursor_catalog(
-    response: &Value,
-) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+fn parse_cursor_catalog(response: &Value) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
     let Some(models) = response.get("models").and_then(Value::as_array) else {
         return Default::default();
     };
