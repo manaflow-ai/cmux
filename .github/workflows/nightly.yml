@@ -2475,6 +2475,7 @@ jobs:
           submodules: false
           fetch-depth: 64
           sparse-checkout: ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.head_sha == github.sha && format('.github{0}scripts{0}/scripts/ci/language_boundaries.py', fromJSON('"\n"')) || '' }}
+          sparse-checkout-cone-mode: false
       - *ci-infra-scripts
       - name: Drop the reused git store after a failed checkout
         if: steps.checkout.outcome == 'failure'
