@@ -22,6 +22,11 @@ public struct ChiefBenchConfig: Sendable, Equatable {
     /// Mac's wire styles them, and a third of mine run to a paragraph. The default history is
     /// mostly one-liners, which a long working conversation is not.
     public var longBodies = false
+    /// `away=N`: every Nth history message carries a tapback of mine that an earlier launch's
+    /// copy does not: what was done from another device while this phone was away. A page
+    /// that lands from the phone's history is then not the server's copy of it, which follows a
+    /// round trip later and changes those messages in place.
+    public var awayEvery = 0
     /// Pressure: the Chief sends by itself from launch until the app ends, for trying the
     /// conversation by hand (`pressure=1|2|3`; verify/chief-bench.md). Replies in flight at
     /// once: each shows as typing dots for its `pressureWords` at `pressureWordsPerSecond`, lands
@@ -65,6 +70,7 @@ public struct ChiefBenchConfig: Sendable, Equatable {
             case "pageDelayMs": pageDelayMs = max(0, Int(value) ?? 0)
             case "fresh": fresh = value == "1"
             case "bodies": longBodies = value == "long"
+            case "away": awayEvery = max(0, Int(value) ?? 0)
             case "streams": pressureStreams = min(32, max(0, Int(value) ?? pressureStreams))
             case "words": pressureWords = max(1, Int(value) ?? pressureWords)
             case "wps": pressureWordsPerSecond = max(1, Int(value) ?? pressureWordsPerSecond)
@@ -119,7 +125,7 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
 
     public init(config: ChiefBenchConfig = ChiefBenchConfig(), identity: ChiefIdentity = .standard) {
         self.config = config
-        engine = Engine(script: ChiefBenchScript(identity: identity, seed: config.seed, longBodies: config.longBodies), history: config.history,
+        engine = Engine(script: ChiefBenchScript(identity: identity, seed: config.seed, longBodies: config.longBodies, awayEvery: config.awayEvery), history: config.history,
                         pageDelayMs: config.pageDelayMs, liveFeed: liveFeed)
     }
 
@@ -373,6 +379,7 @@ struct ChiefBenchScript: Sendable {
     let seed: UInt64
     /// Chief's messages are long reports (``ChiefBenchConfig/longBodies``).
     var longBodies = false
+    var awayEvery = 0
     /// The newest seeded message's time: fixed, so day headers and time gaps fall on the same
     /// rows in every run.
     static let epoch = Date(timeIntervalSince1970: 1_780_000_000)
@@ -402,6 +409,16 @@ struct ChiefBenchScript: Sendable {
     }
 
     func message(seq: Int, liveAt: Date? = nil) -> ConversationMessage {
+        var message = written(seq: seq, liveAt: liveAt)
+        // Done from another device since (``ChiefBenchConfig/awayEvery``).
+        if awayEvery > 0, seq % awayEvery == 0, message.senderID != identity.meID {
+            message.reactions.removeAll { $0.participantID == identity.meID }
+            message.reactions.append(ConversationReactionMark(participantID: identity.meID, reaction: .thumbsup))
+        }
+        return message
+    }
+
+    private func written(seq: Int, liveAt: Date?) -> ConversationMessage {
         var rng = random(seq)
         let mine = rng.below(100) < 34
         if longBodies { return longMessage(seq: seq, mine: mine, rng: &rng, liveAt: liveAt) }

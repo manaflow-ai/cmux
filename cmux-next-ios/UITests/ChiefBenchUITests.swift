@@ -408,8 +408,29 @@ final class ChiefBenchLongHistoryUITests: ChiefBenchCase {
         pause(1.5)
         send("end")
         let kept = try finish("long-history-kept")
+
+        // Once more, and this time the server's copy of every fifth message has a tapback the
+        // phone's history lacks (done from another device while the phone was away): each page
+        // from the phone's history is followed, a round trip later, by the server's copy, which
+        // changes six or seven of its messages in place, at the top of the rows held, while the
+        // transcript moves.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+        try launch(fresh: false, history: 6_000, pageDelayMs: 250, bodies: "long", away: 5)
+        send("open")
+        pause(3)
+        send("begin", ["name": "long-walk-kept-away", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        shot("long-kept-away")
+        let away = try finish("long-history-kept-away")
         judge(first, still: ["long-rest"])
         judge(kept, still: [])
+        judge(away, still: [])
     }
 }
 
@@ -735,14 +756,14 @@ class ChiefBenchCase: XCTestCase {
 
     @MainActor
     func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light", pressure: Int = 0,
-                bodies: String = "", environment: [String: String] = [:], arguments: [String] = []) throws {
+                bodies: String = "", away: Int = 0, environment: [String: String] = [:], arguments: [String] = []) throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
         FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
         app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH"] = "history=\(count ?? history),seed=7,pageDelayMs=\(pageDelayMs),fresh=\(fresh ? 1 : 0)"
-            + (pressure > 0 ? ",pressure=\(pressure)" : "") + (bodies.isEmpty ? "" : ",bodies=\(bodies)")
+            + (pressure > 0 ? ",pressure=\(pressure)" : "") + (bodies.isEmpty ? "" : ",bodies=\(bodies)") + (away > 0 ? ",away=\(away)" : "")
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH_CHANNEL"] = channel
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,
