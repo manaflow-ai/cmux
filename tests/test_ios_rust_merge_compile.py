@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The iPhone Rust workspace (cmux-next-ios/rust) is compiled on the merge the fast gates judge, and its result is
+"""The joined cmux-tui Cargo workspace is compiled on the merge the fast gates judge, and its result is
 part of cmux-next/fast-gates, so a merger's fresh dispatch (the PR merged into feat-cmux-next's current tip) builds
 it again.
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,6 +42,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("prepare --event pull_request", merge)
         self.assertIn('git rev-parse HEAD^1)" == "$BASE"', merge)
         compile_step = next(s for s in steps if "cargo test --locked --workspace --no-run" in s.get("run", ""))
+        # The phone command remains rooted at its anchor manifest, which names cmux-tui as its workspace.
         self.assertEqual(compile_step["working-directory"], "cmux-next-ios/rust")
         self.assertLess(names.index("Merge with the base"), steps.index(compile_step))
         # The workspace compiles in files from all over the tree (include_str!): no sparse checkout.
@@ -74,21 +76,19 @@ class Reach(unittest.TestCase):
         # back to 2026-11-22: cmux-mobile-link-ffi no longer depends on cmux-cloud-handlers, so the iPhone Rust compile
         # does not reach it.
         culprits = ["cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
-                    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml",   # #56625, #60612
-                    "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs",  # #54075
-                    "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml",
-                    "cmux-next-ios/backend/src/placement.ts"]                      # include_str! by cmux-region-pick
+                    "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml"]
         self.assertEqual(reach_mod.reached(paths, culprits), culprits)
-        self.assertEqual(reach_mod.reached(paths, ["webviews/src/app.ts", "cmux-tui/crates/acpmux/src/lib.rs",
-                                                   "Packages/macOS/CmuxNext/Package.swift"]), [])
+        self.assertEqual(reach_mod.reached(paths, ["webviews/src/app.ts", "Packages/macOS/CmuxNext/Package.swift"]), [])
 
     def test_a_crate_reached_through_another_crates_path_dependency(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = {
-                "cmux-next-ios/rust/Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n'
-                                                 '[workspace.dependencies]\nb = { path = "../../lib/b" }\n',
-                "cmux-next-ios/rust/crates/a/Cargo.toml": '[package]\nname = "a"\n[dependencies]\nb.workspace = true\n',
+                "cmux-next-ios/rust/Cargo.toml": '[package]\nname = "phone-anchor"\nworkspace = "../../cmux-tui"\n',
+                "cmux-next-ios/rust/crates/a/Cargo.toml": '[package]\nname = "a"\nworkspace = "../../../../cmux-tui"\n'
+                                                       '[dependencies]\nb.workspace = true\n',
+                "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["../cmux-next-ios/rust", "../cmux-next-ios/rust/crates/a"]\n'
+                                  '[workspace.dependencies]\nb = { path = "../lib/b" }\n',
                 "lib/Cargo.toml": '[workspace]\nmembers = ["b", "c"]\n[workspace.dependencies]\nc = { path = "c" }\n',
                 "lib/b/Cargo.toml": '[package]\nname = "b"\n[dependencies]\nc.workspace = true\n',
                 "lib/c/Cargo.toml": '[package]\nname = "c"\n',
@@ -102,12 +102,38 @@ class Reach(unittest.TestCase):
             self.assertIn("lib/Cargo.lock", paths)
             self.assertNotIn("lib/d/", paths)
 
+    def test_a_joined_phone_anchor_reaches_phone_crates_and_included_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["../cmux-next-ios/rust", "../cmux-next-ios/rust/crates/a"]\n'
+                                      '[workspace.dependencies]\nb = { path = "../lib/b" }\n',
+                "cmux-tui/Cargo.lock": "",
+                "cmux-tui/rust-toolchain.toml": "channel = 'stable'\n",
+                "cmux-next-ios/rust/Cargo.toml": '[package]\nname = "phone-anchor"\nworkspace = "../../cmux-tui"\n',
+                "cmux-next-ios/rust/crates/a/Cargo.toml": '[package]\nname = "a"\nworkspace = "../../../../cmux-tui"\n'
+                                                       '[dependencies]\nb.workspace = true\n',
+                "cmux-next-ios/rust/crates/a/src/lib.rs": 'include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "../../../backend/src/placement.ts"));\n',
+                "cmux-next-ios/backend/src/placement.ts": "export const placement = true;\n",
+                "lib/Cargo.toml": '[workspace]\nmembers = ["b", "c"]\n[workspace.dependencies]\nc = { path = "c" }\n',
+                "lib/b/Cargo.toml": '[package]\nname = "b"\n[dependencies]\nc.workspace = true\n',
+                "lib/c/Cargo.toml": '[package]\nname = "c"\n',
+            }
+            for path, text in files.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            paths = reach_mod.reach(root)
+            # Nested crates are represented by their containing reached directory.
+            self.assertIn("cmux-next-ios/rust/", paths)
+            self.assertIn("lib/c/", paths)
+            self.assertIn("cmux-next-ios/backend/src/placement.ts", paths)
+
     def test_an_unloadable_manifest_compiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "cmux-next-ios/rust").mkdir(parents=True)
-            (root / "cmux-next-ios/rust/Cargo.toml").write_text('[workspace]\nmembers = []\na = 1\na = 1\n')
-            done = subprocess.run(["python3", "-I", str(REACH), "--root", str(root), "--list"],
+            (root / "cmux-tui").mkdir(parents=True)
+            (root / "cmux-tui/Cargo.toml").write_text('[workspace]\nmembers = []\na = 1\na = 1\n')
+            done = subprocess.run([sys.executable, "-I", str(REACH), "--root", str(root), "--list"],
                                   capture_output=True, text=True)
             self.assertEqual((done.returncode, done.stdout.strip()), (2, "true"))
 
