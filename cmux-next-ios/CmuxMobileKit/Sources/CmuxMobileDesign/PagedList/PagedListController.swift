@@ -442,7 +442,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     let appearance: PagedListAppearance
     let collectionView: PagedListCollectionView
     private let layout: PagedListLayout
-    private var dataSource: UICollectionViewDiffableDataSource<PagedListSectionKey, CellID>!
+    private var dataSource: PagedListDiffSource<Item.ID>!
 
     var row: (Item) -> Row
     var edgeView: (PagedListEdge, PagedListEnd) -> AnyView
@@ -677,7 +677,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             self?.configureChrome(cell, id)
         }
         let grouped = appearance == .insetGrouped
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, id -> UICollectionViewCell? in
+        dataSource = PagedListDiffSource(collectionView: collectionView) { view, indexPath, id -> UICollectionViewCell? in
             switch id {
             case .row(let rowID):
                 return grouped ? view.dequeueConfiguredReusableCell(using: groupedCell, for: indexPath, item: rowID)
@@ -1103,11 +1103,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         }
 
-        var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
-        for (key, ids) in keys {
-            snapshot.appendSections([key])
-            snapshot.appendItems(ids, toSection: key)
-        }
         // A changed row was in the old `items`, so the last apply showed it.
         var reconfigure = changed
         if edgeChanged, edgeShown, newShowsEdge { reconfigure.append(.edge) }
@@ -1117,7 +1112,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // snapshot apply diffs every row of the list (about 6 ms a change under the sections stress
         // load) to tell it what it already knows.
         let contentOnly = loaded && !rowsChanged && !edgeChanged && !newerEdgeChanged
-        if !contentOnly { snapshot.reconfigureItems(reconfigure) }
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
         // the list's own: the layout pass doesn't pin them first.
@@ -1138,7 +1132,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if contentOnly {
             redrawRows(reconfigure)
         } else {
-            dataSource.apply(snapshot, animatingDifferences: false)
+            dataSource.apply(keys, reconfigure: reconfigure)
             stale.removeAll()
         }
         keptStarts = nil
@@ -1253,13 +1247,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Draws the headers and footers of `ids` again (their text or info changed) and has the layout
     /// size them again, inside the update that keeps the reader in place.
     private func redrawHeads(_ ids: Set<String>) {
-        let snapshot = dataSource.snapshot()
         let kinds = [UICollectionView.elementKindSectionHeader, UICollectionView.elementKindSectionFooter]
         // The layout's own kind of context (the compositional layout's is its own subclass).
         guard let context = (PagedListLayout.invalidationContextClass as? NSObject.Type)?.init()
             as? UICollectionViewLayoutInvalidationContext else { return }
         var invalidated = false
-        for (section, key) in snapshot.sectionIdentifiers.enumerated() {
+        for (section, key) in dataSource.sectionIdentifiers.enumerated() {
             guard case .rows(let id, let header, let footer) = key, ids.contains(id) else { continue }
             let indexPath = IndexPath(item: 0, section: section)
             for kind in kinds where kind == UICollectionView.elementKindSectionHeader ? header : footer {
