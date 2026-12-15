@@ -162,8 +162,12 @@ def chrome(reply):
 
 
 def click_in_page(bench):
-    """A click in the shown page: the user activation Chromium needs before it runs a `beforeunload` handler."""
-    return rpc(bench.path, "debug.mouse", {"target": "page", "action": "click"})
+    """A click in the shown page, then a key: the user activation Chromium needs before it runs a `beforeunload`
+    handler. `debug.mouse`'s page click goes straight to Chromium's view (no AppKit dispatch), so the app's input
+    tracker never sees it; the key reaches the page through the app as a person's does."""
+    click = rpc(bench.path, "debug.mouse", {"target": "page", "action": "click"})
+    time.sleep(0.2)
+    return {"click": click, "key": bench.key("a")}
 
 
 def burst(bench, kept, port, n):
