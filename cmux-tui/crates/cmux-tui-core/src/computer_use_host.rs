@@ -627,7 +627,6 @@ impl Inner {
             let setup = setup.as_ref().ok_or("this daemon runs no Computer Use worker")?;
             (setup.paths.clone(), Arc::clone(&setup.launcher), setup.machine.clone())
         };
-        let config = lock(&this.config).as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
         let secret = mint_secret()?;
         this.set_phase(Phase::Starting);
         let process = launcher.launch(&paths.log)?;
@@ -642,16 +641,37 @@ impl Inner {
             exit: Condvar::new(),
             replaced: AtomicBool::new(false),
         });
-        let configure = json!({
-            "type": "configure", "config": config, "socket": paths.endpoint, "secret": secret,
-            "state_dir": paths.state, "machine": machine,
-        });
-        if !link.send(&configure) {
+        // Launch can block. Read the current policy only now, and serialize
+        // its initial delivery and link publication with policy updates.
+        // In particular, Off must not configure a worker that finished
+        // launching after the person disabled Computer Use.
+        let configured = {
+            let mut current = lock(&this.link);
+            let config = lock(&this.config);
+            match config.as_ref() {
+                Some((policy, _)) if policy.mode != Mode::Off => {
+                    let configure = json!({
+                        "type": "configure", "config": policy, "socket": paths.endpoint,
+                        "secret": secret, "state_dir": paths.state, "machine": machine,
+                    });
+                    if link.send(&configure) {
+                        *current = Some(Arc::clone(&link));
+                        Ok(true)
+                    } else {
+                        Err("the Computer Use worker exited at once".to_owned())
+                    }
+                }
+                _ => Ok(false),
+            }
+        };
+        if !matches!(&configured, Ok(true)) {
+            // The unconfigured worker exits on EOF, before opening its
+            // desktop. Release the pipes and reap it without publishing it.
             link.close();
+            drop(process.output);
             (process.reap)();
-            return Err("the Computer Use worker exited at once".into());
+            return configured.map(|_| ());
         }
-        *lock(&this.link) = Some(Arc::clone(&link));
         let weak = Arc::downgrade(this);
         let (output, reap) = (process.output, process.reap);
         let reading = Arc::clone(&link);

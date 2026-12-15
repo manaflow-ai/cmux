@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { LEVEL_KEYS, reasoningChoices } from "../src/agent-session/acpmux/composerPickerModel";
 import { modelIdName, ownModelName } from "../src/agent-session/acpmux/defaultChoice";
 
 // Cursor's ACP list (cursor-agent 2026.12.10, signed in, 2026-12-14) names each model by its bare
@@ -23,4 +24,35 @@ test("a name that is only the id's slug is no name of the session's own", () => 
   expect(ownModelName("default[]", "Auto")).toBe("Auto");
   expect(ownModelName("gpt-6.3-astra[context=272k]", "GPT-6.3 Astra")).toBe("GPT-6.3 Astra");
   expect(ownModelName("x", undefined)).toBeUndefined();
+});
+
+test("Cursor's extra-high and boolean thinking levels map to standard localized labels", () => {
+  expect(LEVEL_KEYS["extra-high"]).toBe("effort.level.xhigh");
+  expect(LEVEL_KEYS.false).toBe("effort.level.off");
+  expect(LEVEL_KEYS.true).toBe("effort.level.thinking");
+  const choices = reasoningChoices(
+    [
+      { value: "low" },
+      { value: "medium" },
+      { value: "high" },
+      { value: "extra-high" },
+    ],
+    { efforts: ["low", "medium", "high", "extra-high"] },
+    t as Parameters<typeof reasoningChoices>[2],
+  );
+  expect(choices.map((c) => [c.id, c.name])).toEqual([
+    ["low", "effort.level.low"],
+    ["medium", "effort.level.medium"],
+    ["high", "effort.level.high"],
+    ["extra-high", "effort.level.xhigh"],
+  ]);
+  const boolChoices = reasoningChoices(
+    [{ value: "false" }, { value: "true" }],
+    { efforts: ["false", "true"] },
+    t as Parameters<typeof reasoningChoices>[2],
+  );
+  expect(boolChoices.map((c) => [c.id, c.name])).toEqual([
+    ["false", "effort.level.off"],
+    ["true", "effort.level.thinking"],
+  ]);
 });
