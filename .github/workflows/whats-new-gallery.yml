@@ -108,10 +108,13 @@ jobs:
             !/cmux-next-ios/verify/
           persist-credentials: false
 
-      - name: Fetch recent branch history for the gallery plan
+      - name: Fetch branch history for the gallery plan
         if: steps.mirror-1.outputs.served != 'true'
-        timeout-minutes: 5
-        run: git fetch --no-recurse-submodules --quiet --no-tags --filter=blob:none --shallow-since="8 days ago" origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+        timeout-minutes: 10
+        run: |
+          # The plan follows every highlight's first commit and its parent. A recent-only
+          # shallow fetch leaves older highlights without the parent needed for their before state.
+          git fetch --no-recurse-submodules --quiet --no-tags --filter=blob:none --unshallow origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
 
       - name: Plan the states to render
         id: plan

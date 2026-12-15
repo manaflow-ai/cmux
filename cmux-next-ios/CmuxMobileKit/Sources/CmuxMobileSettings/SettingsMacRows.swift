@@ -36,7 +36,7 @@ struct LongPressMenusPage: View {
                             CmuxMobileMenuCustomization.setShown(shown, item.id)
                             hidden = CmuxMobileMenuCustomization.hidden()
                         })) {
-                            SettingsLabel(verbatim: item.title, symbol: item.systemImage)
+                            SettingsLabel(verbatim: item.title, action: item.systemImage)
                         }
                         .accessibilityIdentifier("settings.menus.\(item.id)")
                     }
@@ -47,7 +47,7 @@ struct LongPressMenusPage: View {
                     CmuxMobileMenuCustomization.reset()
                     hidden = []
                 } label: {
-                    SettingsLabel("Show All Items", symbol: "arrow.counterclockwise")
+                    SettingsLabel("Show All Items", action: "arrow.counterclockwise")
                 }
                 .disabled(hidden.isEmpty)
                 .accessibilityIdentifier("settings.menus.reset")
@@ -132,7 +132,7 @@ struct CopyLogsRow: View {
             }
         } label: {
             HStack {
-                SettingsLabel("Copy Logs", symbol: "doc.on.clipboard", value: copied ? String(localized: "Copied") : nil)
+                SettingsLabel("Copy Logs", action: "doc.on.clipboard", value: copied ? String(localized: "Copied") : nil)
                 if copying { Spacer(); CmuxSpinner() }
             }
         }

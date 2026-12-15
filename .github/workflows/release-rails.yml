@@ -116,9 +116,18 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # A new branch (all-zero BEFORE) lints against origin/feat-cmux-next; a base that cannot be resolved fails.
-          if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then BASE=origin/feat-cmux-next; fi
-          git cat-file -e "${BASE}^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$BASE" || { echo "::error title=Migration lint::cannot resolve the base $BASE; refusing to lint without it"; exit 1; }
+          # A new tag or branch has no previous head. Fetch the branch into the
+          # tracking ref that lint.ts reads, even in a single-tag checkout.
+          refspec="$BASE"
+          if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then
+            BASE=refs/remotes/origin/feat-cmux-next
+            refspec="+refs/heads/feat-cmux-next:$BASE"
+          fi
+          git cat-file -e "${BASE}^{commit}" 2>/dev/null || \
+            git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$refspec" || {
+              echo "::error title=Migration lint::cannot resolve the base $BASE; refusing to lint without it"
+              exit 1
+            }
           bun lint.ts --base "$BASE"
       - name: Rails tests (scratch Postgres, fake PlanetScale, fake wrangler, fake image provider)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

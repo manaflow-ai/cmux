@@ -1686,10 +1686,12 @@ jobs:
     needs: [test, deploy-staging]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 25
-    # One repository-wide queue with promote-production and deploy-production (review P2).
+    # Not the production queue: the gates deploy nothing, and promote-production rechecks the hold and the lineage in
+    # that queue right before it deploys. In the production `queue: max` group (100 pending jobs, every one after
+    # failed at admission) a backlog of pushes failed promote-gates 152859156593 and 152859156627 (2026-12-15).
+    # One running and one pending per ref: a newer push replaces only the pending gates. A dispatch keeps its own.
     concurrency:
-      group: cmux-next-deploy-production${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}
-      queue: max
+      group: cmux-next-promote-gates-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}
       cancel-in-progress: false
     permissions:
       contents: read
