@@ -1616,7 +1616,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Mac's mirrored page, a terminal and a chat answer false: their pinch keeps opening the grid.
     public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool {
         guard let tab = workspaceTab(id), tab.kind == .browser else { return false }
-        let model = nativeBrowser(tab) ?? (streamModel(tab) == nil ? browsers[tab.id] : nil)
+        // The page on screen, picked as `kitFields` picks it: a tab opened here before its Mac made
+        // it has only its local page, even in a linked workspace.
+        let model = tab.isProvisional ? browsers[tab.id]
+            : nativeBrowser(tab) ?? (streamModel(tab) == nil ? browsers[tab.id] : nil)
         guard let scroll = model?.webView.scrollView else { return false }
         return Self.canZoomOut(scroll)
     }
