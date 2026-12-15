@@ -402,12 +402,24 @@ def streamed(argv: list[str], stdin: str | None, timeout, check: bool) -> subpro
     return res
 
 
-def remote(host: str, op: list[str], stdin: str | None = None, check=True, stream=False, timeout=None):
-    """Run this file's remote verb on HOST, after making sure HOST has this exact file."""
+MISSING_REMOTE_SCRIPT = 86
+_SCRIPT_DIGEST_CACHE: tuple[Path, int, int, str] | None = None
+
+
+def script_digest() -> str:
+    """Short SHA-256 of SCRIPT, cached by (path, mtime_ns, size) so fan-outs do not re-hash 250 KB per host."""
+    global _SCRIPT_DIGEST_CACHE
+    st = SCRIPT.stat()
+    if _SCRIPT_DIGEST_CACHE and _SCRIPT_DIGEST_CACHE[:3] == (SCRIPT, st.st_mtime_ns, st.st_size):
+        return _SCRIPT_DIGEST_CACHE[3]
     digest = hashlib.sha256(SCRIPT.read_bytes()).hexdigest()[:16]
-    target = f"~/.cache/cmux-loop/loop-{digest}.py"
-    install = (f"mkdir -p ~/.cache/cmux-loop && if [ ! -f {target} ]; then cat > {target}.tmp && "
-               f"mv {target}.tmp {target}; else cat >/dev/null; fi")
+    _SCRIPT_DIGEST_CACHE = (SCRIPT, st.st_mtime_ns, st.st_size, digest)
+    return digest
+
+
+def _install_remote_script(host: str, target: str, check: bool):
+    install = (f"mkdir -p ~/.cache/cmux-loop && if [ ! -f {target} ]; then cat > {target}.$$.tmp && "
+               f"mv -f {target}.$$.tmp {target}; else cat >/dev/null; fi")
     with SCRIPT.open("rb") as fh:
         try:
             got = subprocess.run(["ssh", *SSH_OPTS, host, install], stdin=fh, capture_output=True, timeout=60)
@@ -421,15 +433,48 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
             raise subprocess.CalledProcessError(got.returncode, got.args, got.stdout, got.stderr)
         why = (got.stderr or b"").decode(errors="replace").strip() or f"ssh {host} exit {got.returncode}"
         return subprocess.CompletedProcess(got.args, UNREACHABLE, "", why)
+    return None
+
+
+def remote(host: str, op: list[str], stdin: str | None = None, check=True, stream=False, timeout=None):
+    """Run this file's remote verb on HOST in a single SSH call when HOST already caches this exact file.
+
+    Only uploads SCRIPT on a cache miss (exit 86), eliminating one SSH invocation and a ~250 KB stdin upload
+    from every steady-state status, push, lease, shot, side, renew, release, and health RPC.
+    """
+    digest = script_digest()
+    target = f"~/.cache/cmux-loop/loop-{digest}.py"
     # The slot-side knobs travel with the call: LOOP_CARGO_PROFILE, LOOP_PRIORITY, LOOP_CAS, LOOP_BACKGROUND.
     knobs = " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(os.environ.items())
                      if k in ("LOOP_CARGO_PROFILE", "LOOP_PRIORITY", "LOOP_CAS", "LOOP_BACKGROUND", "LOOP_CAS_ROOT"))
-    cmd = (f"PATH=$HOME/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:$PATH {knobs} python3 {target} remote "
-           + " ".join(map(shlex.quote, op)))
-    if stream:
-        return streamed(["ssh", *SSH_OPTS, host, cmd], stdin, timeout, check)
-    return subprocess.run(["ssh", *SSH_OPTS, host, cmd], text=True, input=stdin, capture_output=True,
-                          check=check, timeout=timeout)
+    run_cmd = (f"PATH=$HOME/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:$PATH {knobs} exec python3 {target} remote "
+               + " ".join(map(shlex.quote, op)))
+    fast_cmd = f"if [ ! -f {target} ]; then exit {MISSING_REMOTE_SCRIPT}; fi; {run_cmd}"
+
+    def invoke(cmd: str, raise_on_err: bool):
+        argv = ["ssh", *SSH_OPTS, host, cmd]
+        try:
+            if stream:
+                return streamed(argv, stdin, timeout, raise_on_err)
+            return subprocess.run(argv, text=True, input=stdin, capture_output=True,
+                                  check=raise_on_err, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if raise_on_err:
+                raise
+            return subprocess.CompletedProcess(["ssh", host], UNREACHABLE, "", f"ssh {host}: no answer in {timeout} s")
+
+    res = invoke(fast_cmd, False)
+    if res.returncode == MISSING_REMOTE_SCRIPT:
+        err = _install_remote_script(host, target, check)
+        if err is not None:
+            return err
+        return invoke(run_cmd, check)
+    if res.returncode != 0:
+        if check:
+            raise subprocess.CalledProcessError(res.returncode, res.args, res.stdout, res.stderr)
+        if res.returncode == UNREACHABLE and not (res.stderr or "").strip():
+            return subprocess.CompletedProcess(res.args, UNREACHABLE, "", f"ssh {host} exit {res.returncode}")
+    return res
 
 
 NO_ROUTE = re.compile(r"connect to host \S+ port \d+: (Operation timed out|No route to host|Connection refused)"
@@ -522,6 +567,23 @@ def all_slots(hosts: list[str]) -> list[dict]:
     return slots
 
 
+SETUP_DEADLINE_S = 3 * 3600  # a first setup is 15-40 min (2 h on a loaded Mac); past this it is stuck, not "setup"
+
+
+def setup_stalled(s: dict, now: float) -> str | None:
+    """Why a not-ready slot has been in `setup` past SETUP_DEADLINE_S, else None. 2026-12-14: two slots read `setup`
+    for 14 h, one refused at the disk floor and one timed out in a daemon fetch, with nobody alerted: an unfinished
+    setup is an error state (`unhealthy`, which status and the alert path already carry) once the deadline passes,
+    whatever is written (a dead build's busy lock, a failed last run, or no state at all)."""
+    last = s.get("last") if isinstance(s.get("last"), dict) else {}
+    setup = s.get("setup") if isinstance(s.get("setup"), dict) else {}
+    stamps = [x for x in (s.get("busy_since"), last.get("ts"), setup.get("ts")) if isinstance(x, (int, float))]
+    if not stamps or now - max(stamps) < SETUP_DEADLINE_S:
+        return None
+    why = last.get("error") if last.get("ok") is False and last.get("error") else "setup never finished"
+    return f"setup stalled {int((now - max(stamps)) // 3600)} h: {str(why)[:160]}; `loop setup HOST --slot NAME` again"
+
+
 def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     """The one answer to "is this slot free?", read by status, lease and pick alike (2026-12-09: status printed
     `free` for a slot still in setup and lease then refused it with a bare "no free slot"). Returns (phase, detail),
@@ -543,6 +605,9 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
     if not s.get("ready"):
+        stuck = setup_stalled(s, now)
+        if stuck:
+            return "unhealthy", stuck
         if s.get("busy") and yields(owner):
             what = f"moving back to {BASE_BRANCH}"
         elif s.get("busy"):
@@ -2200,7 +2265,7 @@ def wait_healthy(p, slot: str, deadline_s: float = 120) -> dict:
         h = health(p, slot)
         if h["ok"]:
             return h
-        time.sleep(1)
+        time.sleep(0.2)
     return h
 
 
