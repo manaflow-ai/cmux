@@ -474,6 +474,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "cloud-acpmux-v1",
             "needs-you-v1",
             "appearance-v1",
+            "mailbox-chat-send-v1",
             "daemon-deflate-stream-v1",
             "browser-stream-v1",
             "browser-video-track-v1",

@@ -6,22 +6,21 @@ import OSLog
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "held-send-mailbox")
 
 extension LiveCoordinator: HeldSendMailbox {
-    static let mailboxSendCapability = "mailbox-send-v1"
-    /// The Macs that listed ``mailboxSendCapability`` on their last link, kept so a relaunch
+    /// The Macs that advertised chat sends on their last link, kept so a relaunch
     /// while the Mac is away still knows (its capabilities come only over the link).
     static let mailboxSendMacsKey = "cmuxMobile.mailboxSendMacs"
 
-    /// Remembers whether `macID` listed ``mailboxSendCapability`` in its `version` reply.
+    /// Remembers whether `macID` advertised chat sends in its `version` reply.
     static func noteMailboxSends(macID: String, capabilities: Set<String>, defaults: UserDefaults = .standard) {
         var macs = Set(defaults.stringArray(forKey: mailboxSendMacsKey) ?? [])
-        let lists = capabilities.contains(mailboxSendCapability)
+        let lists = HeldSend.supported(by: capabilities)
         guard macs.contains(macID.lowercased()) != lists else { return }
         if lists { macs.insert(macID.lowercased()) } else { macs.remove(macID.lowercased()) }
         defaults.set(macs.sorted(), forKey: mailboxSendMacsKey)
     }
 
     func macListsMailboxSends(_ macID: String) -> Bool {
-        if let capabilities = store.macCapabilities[macID] { return capabilities.contains(Self.mailboxSendCapability) }
+        if let capabilities = store.macCapabilities[macID] { return HeldSend.supported(by: capabilities) }
         return (UserDefaults.standard.stringArray(forKey: Self.mailboxSendMacsKey) ?? []).contains(macID.lowercased())
     }
 
