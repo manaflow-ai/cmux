@@ -32,6 +32,7 @@ fn nothing_found_is_unknown_not_signed_out() {
         ("opencode", "opencode"),
         ("pi", "pi-acp"),
         ("cursor", "cursor-agent"),
+        ("copilot", "copilot"),
         ("grok", "grok"),
         ("muse", "muse-acp"),
         ("antigravity", "agy_acp_server.par"),
@@ -90,7 +91,7 @@ fn login_files_prove_a_sign_in() {
     write(&dir.join(".config/cursor/auth.json"), r#"{"accessToken":"x"}"#);
     assert_eq!(auth("cursor", "cursor-agent", &env), Some(Auth::SignedIn));
     write(&dir.join(".copilot/config.json"), "// comment\n{\"loggedInUsers\": []}");
-    assert_eq!(auth("copilot", "copilot", &env), Some(Auth::SignedOut));
+    assert_eq!(auth("copilot", "copilot", &env), None);
     write(
         &dir.join(".copilot/config.json"),
         "// comment\n{\"lastLoggedInUser\": {\"host\": \"https://github.com\", \"login\": \"a\"}}",
@@ -320,155 +321,5 @@ fn openclaws_setup_file_is_watched_for_the_next_probe() {
     let state = dir.join("state");
     let moved = env(&dir, &[("OPENCLAW_STATE_DIR", state.to_str().unwrap())]);
     assert_eq!(auth_file_paths("openclaw", &moved), vec![state.join("openclaw.json")]);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn github_copilot_opencode_sign_in_and_fingerprint_watch_auth_json_and_tokens() {
-    let dir = home("github-copilot-opencode");
-    let plain = env(&dir, &[]);
-    let auth_json = dir.join(".local/share/opencode/auth.json");
-    assert_eq!(auth_file_paths("github-copilot", &plain), vec![auth_json.clone()]);
-    assert_eq!(auth("github-copilot", "opencode", &plain), Some(Auth::SignedOut));
-    assert_eq!(auth("github-copilot", "opencode-wrapper", &plain), None);
-
-    // Other OpenCode providers do not count as a GitHub Copilot sign-in.
-    write(&auth_json, r#"{"anthropic":{"type":"oauth"}}"#);
-    assert_eq!(auth("github-copilot", "opencode", &plain), Some(Auth::SignedOut));
-    let before = auth_fingerprint("github-copilot", &plain).unwrap();
-
-    // Signing in to github-copilot in auth.json flips auth to SignedIn and changes fingerprint.
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    write(
-        &auth_json,
-        r#"{"anthropic":{"type":"oauth"},"github-copilot":{"type":"oauth","refresh":"r"}}"#,
-    );
-    assert_eq!(auth("github-copilot", "opencode", &plain), Some(Auth::SignedIn));
-    let after = auth_fingerprint("github-copilot", &plain).unwrap();
-    assert_ne!(after, before, "adding github-copilot to auth.json must change fingerprint");
-
-    // Enterprise key and XDG_DATA_HOME override.
-    let xdg = dir.join("xdg-data");
-    let moved = env(&dir, &[("XDG_DATA_HOME", xdg.to_str().unwrap())]);
-    assert_eq!(auth("github-copilot", "opencode", &moved), Some(Auth::SignedOut));
-    write(&xdg.join("opencode/auth.json"), r#"{"github-copilot-enterprise":{"type":"oauth"}}"#);
-    assert_eq!(auth("github-copilot", "opencode", &moved), Some(Auth::SignedIn));
-
-    // Empty inline OPENCODE_AUTH_CONTENT is still signed out; a github-copilot entry signs in.
-    let empty_inline = env(
-        &dir,
-        &[("XDG_DATA_HOME", dir.join("empty").to_str().unwrap()), ("OPENCODE_AUTH_CONTENT", "{}")],
-    );
-    assert_eq!(auth("github-copilot", "opencode", &empty_inline), Some(Auth::SignedOut));
-    let inline = env(
-        &dir,
-        &[
-            ("XDG_DATA_HOME", dir.join("empty").to_str().unwrap()),
-            ("OPENCODE_AUTH_CONTENT", r#"{"github-copilot":{"type":"oauth"}}"#),
-        ],
-    );
-    assert_eq!(auth("github-copilot", "opencode", &inline), Some(Auth::SignedIn));
-    assert_ne!(
-        auth_fingerprint("github-copilot", &empty_inline).unwrap(),
-        auth_fingerprint("github-copilot", &inline).unwrap()
-    );
-
-    // Env tokens sign in and change the fingerprint without leaking the secret.
-    for key in ["COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"] {
-        let absent = env(&dir, &[("XDG_DATA_HOME", dir.join("empty").to_str().unwrap())]);
-        let present = env(
-            &dir,
-            &[("XDG_DATA_HOME", dir.join("empty").to_str().unwrap()), (key, "ghu_secret")],
-        );
-        let (state, detail) = file_auth("github-copilot", "opencode", &present).unwrap();
-        assert_eq!(state, Auth::SignedIn, "{key}");
-        assert!(!detail.unwrap_or_default().contains("ghu_secret"), "{key}");
-        assert_ne!(
-            auth_fingerprint("github-copilot", &absent).unwrap(),
-            auth_fingerprint("github-copilot", &present).unwrap(),
-            "{key}"
-        );
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn openrouter_sign_in_and_fingerprint_watch_auth_json_and_api_key() {
-    let dir = home("openrouter-auth");
-    let plain = env(&dir, &[]);
-    let auth_json = dir.join(".local/share/opencode/auth.json");
-    assert_eq!(auth_file_paths("openrouter", &plain), vec![auth_json.clone()]);
-    assert_eq!(auth("openrouter", "opencode", &plain), Some(Auth::SignedOut));
-
-    write(&auth_json, r#"{"github-copilot":{"type":"oauth"}}"#);
-    assert_eq!(auth("openrouter", "opencode", &plain), Some(Auth::SignedOut));
-    let before = auth_fingerprint("openrouter", &plain).unwrap();
-
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    write(&auth_json, r#"{"openrouter":{"type":"api","key":"sk-or-secret"}}"#);
-    let (state, detail) = file_auth("openrouter", "opencode", &plain).unwrap();
-    assert_eq!(state, Auth::SignedIn);
-    assert!(!detail.unwrap_or_default().contains("sk-or-secret"));
-    assert_ne!(auth_fingerprint("openrouter", &plain).unwrap(), before);
-
-    // OPENROUTER_API_KEY signs in and changes the fingerprint even without auth.json.
-    let no_file = env(&dir, &[("XDG_DATA_HOME", dir.join("empty").to_str().unwrap())]);
-    let with_key = env(
-        &dir,
-        &[
-            ("XDG_DATA_HOME", dir.join("empty").to_str().unwrap()),
-            ("OPENROUTER_API_KEY", "sk-or-v1-secret"),
-        ],
-    );
-    assert_eq!(auth("openrouter", "opencode", &no_file), Some(Auth::SignedOut));
-    let (state, detail) = file_auth("openrouter", "opencode", &with_key).unwrap();
-    assert_eq!(state, Auth::SignedIn);
-    assert!(!detail.unwrap_or_default().contains("sk-or-v1-secret"));
-    assert_ne!(
-        auth_fingerprint("openrouter", &no_file).unwrap(),
-        auth_fingerprint("openrouter", &with_key).unwrap()
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn native_copilot_cli_reports_signed_out_and_watches_config_hosts_apps_and_tokens() {
-    let dir = home("copilot-native");
-    let plain = env(&dir, &[]);
-    let paths = auth_file_paths("github-copilot-cli", &plain);
-    assert_eq!(paths[0], dir.join(".copilot/config.json"), "config.json must stay first");
-    assert!(paths.contains(&dir.join(".config/github-copilot/hosts.json")));
-    assert!(paths.contains(&dir.join(".config/github-copilot/apps.json")));
-
-    for family in ["copilot", "github-copilot-cli"] {
-        assert_eq!(auth(family, "copilot", &plain), Some(Auth::SignedOut), "{family}");
-    }
-    let signed_out_fp = auth_fingerprint("github-copilot-cli", &plain).unwrap();
-
-    // hosts.json signs in and changes the fingerprint.
-    write(&dir.join(".config/github-copilot/hosts.json"), r#"{"github.com":{"user":"octo"}}"#);
-    assert_eq!(auth("github-copilot-cli", "copilot", &plain), Some(Auth::SignedIn));
-    let hosts_fp = auth_fingerprint("github-copilot-cli", &plain).unwrap();
-    assert_ne!(hosts_fp, signed_out_fp);
-
-    // apps.json also counts when XDG_CONFIG_HOME is set.
-    let xdg = dir.join("xdg-cfg");
-    let moved = env(&dir, &[("XDG_CONFIG_HOME", xdg.to_str().unwrap())]);
-    assert_eq!(auth("copilot", "copilot", &moved), Some(Auth::SignedOut));
-    write(&xdg.join("github-copilot/apps.json"), r#"{"github.com:Iv1.abc":{"user":"octo"}}"#);
-    assert_eq!(auth("copilot", "copilot", &moved), Some(Auth::SignedIn));
-
-    // Env token toggles change the fingerprint.
-    let no_tok = env(&dir, &[("XDG_CONFIG_HOME", dir.join("empty").to_str().unwrap())]);
-    let with_tok = env(
-        &dir,
-        &[("XDG_CONFIG_HOME", dir.join("empty").to_str().unwrap()), ("GH_TOKEN", "gho_secret")],
-    );
-    assert_eq!(auth("github-copilot-cli", "copilot", &no_tok), Some(Auth::SignedOut));
-    assert_eq!(auth("github-copilot-cli", "copilot", &with_tok), Some(Auth::SignedIn));
-    assert_ne!(
-        auth_fingerprint("github-copilot-cli", &no_tok).unwrap(),
-        auth_fingerprint("github-copilot-cli", &with_tok).unwrap()
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }

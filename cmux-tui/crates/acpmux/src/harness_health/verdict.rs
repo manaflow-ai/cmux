@@ -74,9 +74,7 @@ pub fn with_probe_refusals(
         };
         // The same rule a check applies to the probe error it sees (`mod.rs`): a sign-in the
         // message names, never a transport failure; a known sign-in stays the check's.
-        if row.auth != Auth::Unknown
-            || (!super::names_sign_in(error) && !crate::recovery::probe_needs_person(error))
-        {
+        if row.auth != Auth::Unknown || !super::names_sign_in(error) {
             continue;
         }
         let auth = super::auth_failure(error);

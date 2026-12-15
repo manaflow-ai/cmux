@@ -991,8 +991,5 @@ mod efforts;
 pub(super) mod probe_stamps;
 
 #[cfg(all(test, acpmux_tests_hub))]
-#[path = "model_probe_parity_tests.rs"]
-mod parity_tests;
-#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;

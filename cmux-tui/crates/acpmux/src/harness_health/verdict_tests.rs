@@ -94,16 +94,3 @@ fn a_probe_error_never_overrides_a_known_sign_in_or_a_transport_failure() {
     assert_eq!(rows[1].auth, Auth::Unknown);
     assert_eq!(rows[1].verdict(), Verdict::Ready);
 }
-
-#[test]
-fn openrouter_connect_probe_refusal_marks_unknown_row_signed_out() {
-    let mut openrouter = row(Some("/bin/opencode"), "native", "unknown", false);
-    openrouter.id = "openrouter".to_owned();
-    let errors = std::collections::HashMap::from([(
-        "openrouter".to_owned(),
-        "Connect OpenRouter in Models".to_owned(),
-    )]);
-    let rows = with_probe_refusals(vec![openrouter], &errors);
-    assert_eq!(rows[0].auth, Auth::SignedOut);
-    assert_eq!(rows[0].verdict(), Verdict::SignedOut);
-}

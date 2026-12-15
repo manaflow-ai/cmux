@@ -67,31 +67,24 @@ pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<S
     (!has_model_option && !has_models).then(|| format!("Authentication required: {refusal}"))
 }
 
-/// OpenClaw before `openclaw onboard` (no `openclaw.json`), GitHub Copilot (OpenCode) without a
-/// `github-copilot` sign-in, and native Copilot CLI without a Copilot sign-in: refused before the
-/// probe starts, as the setup/sign-in owed, so the picker offers Log In immediately instead of
-/// retrying as Checking. `program`: the harness's own program; `env`: its profile's environment.
+/// OpenClaw before `openclaw onboard` (no `openclaw.json`, `harness_health::agent_files`): its ACP
+/// bridge exits at once, its refusal on stderr only, which a probe read as a transient failure to
+/// retry ("Checking"). Refused before it starts, as the onboarding owed, so the picker offers it.
+/// `program`: the harness's own program; `env`: its profile's environment.
 pub(super) fn setup_owed_refusal(
     family: &str,
     program: Option<&std::path::Path>,
     env: &std::collections::BTreeMap<String, String>,
 ) -> Option<String> {
-    let refusal = match family {
-        "openclaw" => {
-            "Authentication required: OpenClaw is not set up yet. Run `openclaw onboard`."
-        }
-        "github-copilot" => {
-            "Authentication required: GitHub Copilot is not signed in. Run `opencode auth login --provider github-copilot`."
-        }
-        "copilot" | "github-copilot-cli" => {
-            "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`."
-        }
-        _ => return None,
-    };
+    if family != "openclaw" {
+        return None;
+    }
     let program = program?.file_name()?.to_string_lossy().to_lowercase();
     let env = crate::login_env::effective_for(Some(family), env);
     let (auth, _) = crate::harness_health::agent_files::file_auth(family, &program, &env)?;
-    (auth == crate::harness_health::Auth::SignedOut).then(|| refusal.to_owned())
+    (auth == crate::harness_health::Auth::SignedOut).then(|| {
+        "Authentication required: OpenClaw is not set up yet. Run `openclaw onboard`.".to_owned()
+    })
 }
 
 /// The model ids `session/new` lists in its `model` option, except the one it runs now (its

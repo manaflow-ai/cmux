@@ -430,17 +430,18 @@ pub(crate) fn standin_wire_mode(
 
 /// Local harness modes that ask before changes. Remote eligibility remains in `web_modes`.
 fn local_asking_modes(family: &str) -> &'static [&'static str] {
-    // Local asking defaults (never infer remote eligibility): Gemini/Antigravity/Grok `default`,
-    // Cursor `agent` (Grok/Cursor `ask` is read-only Q&A, no edits or commands).
-    match family {
-        "gemini" | "antigravity" | "grok" => &["default"],
-        "cursor" => &["agent"],
-        _ => crate::web_modes::ASKING_MODES
-            .iter()
-            .find(|(f, _)| *f == family)
-            .map(|(_, modes)| *modes)
-            .unwrap_or(&[]),
+    // Gemini CLI, packages/cli/src/acp/acpUtils.ts buildAvailableModes:
+    // default prompts for approval, autoEdit approves edits, yolo approves everything.
+    // Antigravity (`agy acp`): default asks before edits and commands.
+    // Do not infer remote eligibility from a local permission-mode mapping.
+    if family == "gemini" || family == "antigravity" {
+        return &["default"];
     }
+    crate::web_modes::ASKING_MODES
+        .iter()
+        .find(|(f, _)| *f == family)
+        .map(|(_, modes)| *modes)
+        .unwrap_or(&[])
 }
 
 /// The mode that asks before each change among `available`: the family's
@@ -1213,10 +1214,9 @@ impl Hub {
                 )
             })
             .or_else(|| {
-                let fam = crate::config::derive_family(agent, profile);
                 probed.as_ref().and_then(|(modes, options)| {
                     mode_rows(
-                        super::permission_modes::of_probed(&fam, modes.as_ref(), options.as_ref())
+                        super::permission_modes::permission_modes(modes.as_ref(), options.as_ref())
                             .as_ref(),
                     )
                 })

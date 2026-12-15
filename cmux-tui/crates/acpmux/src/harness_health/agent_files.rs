@@ -21,10 +21,6 @@
 //! - OpenCode: `OPENCODE_AUTH_CONTENT`, else
 //!   `<XDG_DATA_HOME or ~/.local/share>/opencode/auth.json`, one entry per
 //!   provider (`opencode auth list` reads the same file; `auth/index.ts`).
-//!   `github-copilot` and `openrouter` check their own provider entry in that
-//!   file (or `OPENCODE_AUTH_CONTENT`, `COPILOT_GITHUB_TOKEN`/`GITHUB_TOKEN`
-//!   for Copilot, `OPENROUTER_API_KEY` for OpenRouter) and report `SignedOut`
-//!   when none is present.
 //! - Pi: `<PI_CODING_AGENT_DIR or ~/.pi/agent>/auth.json`, one entry per
 //!   provider (`core/auth-storage.ts`).
 //! - Cursor CLI: `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`; else
@@ -37,9 +33,7 @@
 //! - Copilot CLI: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`; else
 //!   a signed-in user in `<COPILOT_HOME or ~/.copilot>/config.json`
 //!   (`lastLoggedInUser`, `loggedInUsers`; the token itself is in the
-//!   keychain or that file), or an entry in
-//!   `<XDG_CONFIG_HOME or ~/.config>/github-copilot/{hosts,apps}.json`.
-//!   When none is present it reports `SignedOut`.
+//!   keychain or that file).
 //! - Grok CLI (xAI's Grok Build): `GROK_API_KEY` or `XAI_API_KEY`; else the
 //!   `grok login` session in `<GROK_HOME or ~/.grok>/auth.json` (a SuperGrok
 //!   or X Premium+ sign-in; xai-org/grok-build `02-authentication.md`), or
@@ -109,8 +103,8 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
                 folder.join("google_accounts.json"),
             ]
         }
-        "opencode" | "github-copilot" | "openrouter" => {
-            vec![opencode_auth_file(env, &home)]
+        "opencode" => {
+            vec![dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json")]
         }
         "pi" => vec![dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")],
         "cursor" => vec![
@@ -119,12 +113,7 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             cursor_config_dir(env, &home).join(CURSOR_CLI_CONFIG),
         ],
         "copilot" | "github-copilot-cli" => {
-            let xdg_config = dir("XDG_CONFIG_HOME", home.join(".config"));
-            vec![
-                dir("COPILOT_HOME", home.join(".copilot")).join("config.json"),
-                xdg_config.join("github-copilot/hosts.json"),
-                xdg_config.join("github-copilot/apps.json"),
-            ]
+            vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")]
         }
         "grok" => vec![
             dir("GROK_HOME", home.join(".grok")).join("auth.json"),
@@ -276,7 +265,7 @@ pub(crate) fn auth_fingerprint(
     if paths.is_empty() {
         return None;
     }
-    let mut stamps: AuthFingerprint = paths
+    let stamps = paths
         .into_iter()
         .map(|path| {
             let stamp = std::fs::metadata(&path).ok().and_then(|meta| {
@@ -302,38 +291,6 @@ pub(crate) fn auth_fingerprint(
             (path, stamp)
         })
         .collect();
-    // Presence-only env stamps (never hashes secret values) so setting or clearing an auth
-    // env variable also triggers a re-probe.
-    let push_env = |stamps: &mut AuthFingerprint, key: &str, present: bool| {
-        stamps.push((PathBuf::from(format!("env:{key}")), present.then_some((1, 0))));
-    };
-    let var = |key: &str| env.get(key).is_some_and(|v| !v.trim().is_empty());
-    match family {
-        "github-copilot" => {
-            for key in ["COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"] {
-                push_env(&mut stamps, key, var(key));
-            }
-            push_env(
-                &mut stamps,
-                "OPENCODE_AUTH_CONTENT",
-                opencode_inline_has_provider(env, &["github-copilot", "github-copilot-enterprise"]),
-            );
-        }
-        "openrouter" => {
-            push_env(&mut stamps, "OPENROUTER_API_KEY", var("OPENROUTER_API_KEY"));
-            push_env(
-                &mut stamps,
-                "OPENCODE_AUTH_CONTENT",
-                opencode_inline_has_provider(env, &["openrouter"]),
-            );
-        }
-        "copilot" | "github-copilot-cli" => {
-            for key in ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] {
-                push_env(&mut stamps, key, var(key));
-            }
-        }
-        _ => {}
-    }
     Some(stamps)
 }
 
@@ -348,10 +305,10 @@ pub(crate) fn file_auth(
     // name: a wrapper (`my-gemini-wrapper`, `ssh`) may run it elsewhere.
     let names: &[&str] = match family {
         "gemini" => &["gemini"],
-        "opencode" | "github-copilot" | "openrouter" => &["opencode"],
+        "opencode" => &["opencode"],
         "pi" => &["pi", "pi-acp"],
         "cursor" => &["cursor-agent", "agent"],
-        "copilot" | "github-copilot-cli" => &["copilot"],
+        "copilot" => &["copilot"],
         "grok" => &["grok"],
         "muse" => &["muse", "muse-acp"],
         "antigravity" => &["agy", "agy_acp_server.par"],
@@ -387,47 +344,9 @@ pub(crate) fn file_auth(
                 .map(holds)
         }),
         "opencode" => set(&["OPENCODE_AUTH_CONTENT"]).or_else(|| {
-            let file = opencode_auth_file(env, &home);
+            let file = dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json");
             providers(&file)
         }),
-        "github-copilot" => {
-            const IDS: &[&str] = &["github-copilot", "github-copilot-enterprise"];
-            set(&["COPILOT_GITHUB_TOKEN", "GITHUB_TOKEN"])
-                .or_else(|| {
-                    opencode_inline_has_provider(env, IDS)
-                        .then(|| signed_in("OPENCODE_AUTH_CONTENT signs in github-copilot".into()))
-                })
-                .or_else(|| {
-                    let file = opencode_auth_file(env, &home);
-                    if has_provider(&file, IDS) {
-                        Some(signed_in(format!("{} signs in github-copilot", file.display())))
-                    } else {
-                        Some((
-                            Auth::SignedOut,
-                            Some(format!("no github-copilot sign-in in {}", file.display())),
-                        ))
-                    }
-                })
-        }
-        "openrouter" => set(&["OPENROUTER_API_KEY"])
-            .or_else(|| {
-                opencode_inline_has_provider(env, &["openrouter"])
-                    .then(|| signed_in("OPENCODE_AUTH_CONTENT signs in openrouter".into()))
-            })
-            .or_else(|| {
-                let file = opencode_auth_file(env, &home);
-                if has_provider(&file, &["openrouter"]) {
-                    Some(signed_in(format!("{} signs in openrouter", file.display())))
-                } else {
-                    Some((
-                        Auth::SignedOut,
-                        Some(format!(
-                            "no openrouter sign-in in {} and OPENROUTER_API_KEY is not set",
-                            file.display()
-                        )),
-                    ))
-                }
-            }),
         "pi" => providers(&dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")),
         "cursor" => set(&["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]).or_else(|| {
             [
@@ -443,27 +362,11 @@ pub(crate) fn file_auth(
                     .map(|_| signed_in(format!("{} names a signed-in account", file.display())))
             })
         }),
-        "copilot" | "github-copilot-cli" => {
-            set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"])
-                .or_else(|| {
-                    let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
-                    copilot_has_user(&file)
-                        .then(|| signed_in(format!("{} names a signed-in user", file.display())))
-                })
-                .or_else(|| {
-                    let xdg = dir("XDG_CONFIG_HOME", home.join(".config"));
-                    [xdg.join("github-copilot/hosts.json"), xdg.join("github-copilot/apps.json")]
-                        .into_iter()
-                        .find_map(|file| providers(&file))
-                })
-                .or_else(|| {
-                    let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
-                    Some((
-                        Auth::SignedOut,
-                        Some(format!("no Copilot sign-in in {}", file.display())),
-                    ))
-                })
-        }
+        "copilot" => set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]).or_else(|| {
+            let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
+            copilot_has_user(&file)
+                .then(|| signed_in(format!("{} names a signed-in user", file.display())))
+        }),
         "grok" => set(&["GROK_API_KEY", "XAI_API_KEY"]).or_else(|| {
             let session = dir("GROK_HOME", home.join(".grok")).join("auth.json");
             if non_empty(&session) {
@@ -544,40 +447,6 @@ pub(crate) fn file_auth(
         }),
         _ => None,
     }
-}
-
-/// OpenCode's auth file: `<XDG_DATA_HOME or ~/.local/share>/opencode/auth.json`.
-fn opencode_auth_file(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
-    env.get("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"))
-        .join("opencode/auth.json")
-}
-
-/// Whether `OPENCODE_AUTH_CONTENT` is a JSON object with an object entry for any id in `ids`.
-fn opencode_inline_has_provider(env: &BTreeMap<String, String>, ids: &[&str]) -> bool {
-    let Some(raw) = env.get("OPENCODE_AUTH_CONTENT").map(String::as_str) else {
-        return false;
-    };
-    if raw.len() as u64 > JSON_CAP {
-        return false;
-    }
-    serde_json::from_str::<Value>(raw)
-        .ok()
-        .and_then(|v| {
-            v.as_object().map(|obj| ids.iter().any(|id| obj.get(*id).is_some_and(Value::is_object)))
-        })
-        .unwrap_or(false)
-}
-
-/// Whether JSON file `file` has an object entry for any provider id in `ids`.
-fn has_provider(file: &Path, ids: &[&str]) -> bool {
-    read_json(file)
-        .and_then(|v| {
-            v.as_object().map(|obj| ids.iter().any(|id| obj.get(*id).is_some_and(Value::is_object)))
-        })
-        .unwrap_or(false)
 }
 
 /// Muse's login file: `$MUSE_AUTH_PATH`, else `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`
