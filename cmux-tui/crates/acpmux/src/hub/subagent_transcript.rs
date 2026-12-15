@@ -8,6 +8,14 @@
 //! session as `projects/<project>/<session>.jsonl` (`adopt::find_claude`) and its subagents
 //! under `projects/<project>/<session>/subagents`: a workflow agent's as
 //! `workflows/<runId>/agent-<agentId>.jsonl`, a background agent's as `agent-<agentId>.jsonl`.
+//!
+//! A caller may name the Agent tool call instead (`toolUseId`, a `toolu_…` id): the transcript is
+//! then the one whose sibling `agent-<id>.meta.json` names that call. A background agent's file
+//! name is not the `agentId` its parent's tool result reports (Claude Code 2.1.337: the result
+//! says `a0a9c2a310e4ed870`, every line inside says it too, the file is
+//! `agent-a0a9c2a310e4ed870.jsonl`), so the call id is the one link a pane always has. With both,
+//! the `agentId` file is tried first and the call's when it is missing. The folder scan is bounded
+//! (`META_SCAN` names, `META_BYTES` of each meta) and every file is opened as the transcript is.
 //! Only this chat's recorded Claude session folders and readable fork ancestors are tried.
 //! Neither a workflow index nor a sibling session folder grants access.
 //!
@@ -53,12 +61,20 @@ const INDEXED_LINES: usize = 1 << 20;
 /// Lines before a page replayed with it, so a call there pairs with its result on the page.
 const REPLAY_BEFORE: usize = 1000;
 
+/// The most names of a subagents folder looked at for a `toolUseId`, and the most of one
+/// `agent-<id>.meta.json` read.
+const META_SCAN: usize = 4096;
+const META_BYTES: u64 = 64 << 10;
+
 /// Transcript reads running at once on this daemon: each replays a transcript, which is CPU work.
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// The `initialize` feature of a daemon that serves `_acpmux/subagent_transcript`; a peer that
 /// does not list it is never sent one (`peer_forward.rs`).
 pub const FEATURE: &str = "subagentTranscript";
+
+/// The `initialize` feature of a daemon whose `_acpmux/subagent_transcript` takes `toolUseId`.
+pub const TOOL_USE_FEATURE: &str = "subagentTranscriptToolUse";
 
 pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let session = hub.resolve(crate::server::session_key(params)?)?;
@@ -82,10 +98,15 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
         ));
     }
     let text = |key: &str| params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
-    let agent = text("agentId")
-        .filter(|id| plain_id(id))
-        .ok_or_else(|| refused("transcript.id", "agentId must be a plain id"))?
-        .to_owned();
+    let plain = |key: &str| match text(key) {
+        Some(id) if plain_id(id) => Ok(Some(id.to_owned())),
+        Some(_) => Err(refused("transcript.id", &format!("{key} must be a plain id"))),
+        None => Ok(None),
+    };
+    let (agent, tool_use) = (plain("agentId")?, plain("toolUseId")?);
+    if agent.is_none() && tool_use.is_none() {
+        return Err(refused("transcript.id", "agentId or toolUseId must be a plain id"));
+    }
     let run = match text("runId") {
         Some(run) if run.strip_prefix("wf_").is_some_and(plain_id) => Some(run.to_owned()),
         Some(_) => return Err(refused("transcript.id", "runId must be a workflow run id (wf_…)")),
@@ -99,10 +120,11 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
         |key: &str| params.get(key).and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok());
     let limit = number("limit").unwrap_or(PAGE_LINES).clamp(1, MAX_LINES);
     let (before, after) = (number("before"), number("after"));
-    let (text, truncated) =
-        tokio::task::spawn_blocking(move || read(&sessions, run.as_deref(), &agent))
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))??;
+    let (text, truncated) = tokio::task::spawn_blocking(move || {
+        find(&sessions, run.as_deref(), agent.as_deref(), tool_use.as_deref())
+    })
+    .await
+    .map_err(|e| RpcError::internal(e.to_string()))??;
     let total = text.lines.len();
     let (start, end) = window(total, limit, before, after);
     let (start, end, from) = text.bounded(start, end, after.is_some());
@@ -256,32 +278,105 @@ impl Text {
     }
 }
 
-/// The transcript, and whether only its end was read (it was longer than `FILE_BYTES`, or had more
-/// than `INDEXED_LINES` lines). Blocking.
+/// The transcript of agent `agent`, and whether only its end was read (it was longer than
+/// `FILE_BYTES`, or had more than `INDEXED_LINES` lines). Blocking.
+#[cfg(all(test, acpmux_tests_hub))]
 fn read(
     sessions: &[(PathBuf, String)],
     run: Option<&str>,
     agent: &str,
 ) -> Result<(Text, bool), RpcError> {
-    for (home, session) in sessions {
-        let Some(own) = crate::adopt::find_claude(home, session) else { continue };
-        let Some(project) = own.parent() else { continue };
-        let mut parts: Vec<OsString> = vec![session.into(), "subagents".into()];
-        if let Some(run) = run {
-            parts.extend(["workflows".into(), run.into()]);
+    find(sessions, run, Some(agent), None)
+}
+
+/// The transcript named by `agent`, else by the Agent tool call `tool_use` (the agent whose
+/// `agent-<id>.meta.json` names it), in the readable sessions in order. Blocking.
+fn find(
+    sessions: &[(PathBuf, String)],
+    run: Option<&str>,
+    agent: Option<&str>,
+    tool_use: Option<&str>,
+) -> Result<(Text, bool), RpcError> {
+    let folders: Vec<(PathBuf, Vec<OsString>)> = sessions
+        .iter()
+        .filter_map(|(home, session)| {
+            let own = crate::adopt::find_claude(home, session)?;
+            let mut parts: Vec<OsString> = vec![session.into(), "subagents".into()];
+            if let Some(run) = run {
+                parts.extend(["workflows".into(), run.into()]);
+            }
+            Some((own.parent()?.to_path_buf(), parts))
+        })
+        .collect();
+    if let Some(agent) = agent {
+        for (project, folder) in &folders {
+            if let Some(found) = open_agent(project, folder, agent) {
+                return found;
+            }
         }
-        parts.push(format!("agent-{agent}.jsonl").into());
-        if let Ok(file) = super::media_read::open_regular_below(project, &parts) {
-            return lines_of(file);
-        }
-        // Compressed in place by disk hygiene: the same transcript, byte for byte.
-        parts.pop();
-        parts.push(format!("agent-{agent}.jsonl.zst").into());
-        if let Ok(file) = super::media_read::open_regular_below(project, &parts) {
-            return lines_of_zst(file);
+    }
+    if let Some(tool_use) = tool_use {
+        for (project, folder) in &folders {
+            for agent in agents_of_call(project, folder, tool_use) {
+                if let Some(found) = open_agent(project, folder, &agent) {
+                    return found;
+                }
+            }
         }
     }
     Err(refused("transcript.missing", "no such transcript"))
+}
+
+/// `agent-<agent>.jsonl` in `folder` below `project`, or its `.zst` sibling; none when neither
+/// opens.
+fn open_agent(
+    project: &std::path::Path,
+    folder: &[OsString],
+    agent: &str,
+) -> Option<Result<(Text, bool), RpcError>> {
+    let mut parts = folder.to_vec();
+    parts.push(format!("agent-{agent}.jsonl").into());
+    if let Ok(file) = super::media_read::open_regular_below(project, &parts) {
+        return Some(lines_of(file));
+    }
+    // Compressed in place by disk hygiene: the same transcript, byte for byte.
+    parts.pop();
+    parts.push(format!("agent-{agent}.jsonl.zst").into());
+    let file = super::media_read::open_regular_below(project, &parts).ok()?;
+    Some(lines_of_zst(file))
+}
+
+/// The agents in `folder` whose `agent-<id>.meta.json` names the Agent tool call `tool_use`, in
+/// name order. Only the folder's names are listed by path; each meta is opened as a transcript is
+/// (no link, no other mount, one name), so a listed name from a linked folder opens nothing.
+fn agents_of_call(project: &std::path::Path, folder: &[OsString], tool_use: &str) -> Vec<String> {
+    use std::io::Read;
+    let dir = folder.iter().fold(project.to_path_buf(), |dir, part| dir.join(part));
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let mut agents: Vec<String> = entries
+        .take(META_SCAN)
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name();
+            let agent = name.to_str()?.strip_prefix("agent-")?.strip_suffix(".meta.json")?;
+            plain_id(agent).then(|| agent.to_owned())
+        })
+        .filter(|agent| {
+            let mut parts = folder.to_vec();
+            parts.push(format!("agent-{agent}.meta.json").into());
+            let Ok(file) = super::media_read::open_regular_below(project, &parts) else {
+                return false;
+            };
+            let mut bytes = Vec::new();
+            if file.take(META_BYTES).read_to_end(&mut bytes).is_err() {
+                return false;
+            }
+            serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .is_some_and(|meta| meta.get("toolUseId").and_then(Value::as_str) == Some(tool_use))
+        })
+        .collect();
+    agents.sort();
+    agents
 }
 
 /// The opened transcript's lines, from its last `FILE_BYTES` when it is longer and its last
