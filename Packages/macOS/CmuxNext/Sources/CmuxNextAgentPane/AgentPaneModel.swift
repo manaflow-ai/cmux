@@ -574,8 +574,8 @@ public final class AgentPaneModel {
         guard sessionId == nil else { return }
         newTab = page
     }
-    /// The reply for one page request.
-    public func respond(to request: AgentPaneRequest, userGesture: Bool = false) async -> [String: Any] {
+    /// The reply for one page request; `gestureEvent`: the page host's click behind it (``AgentPaneUserGestures/consume(pageGesture:)``).
+    public func respond(to request: AgentPaneRequest, userGesture: Bool = false, gestureEvent: TimeInterval? = nil) async -> [String: Any] {
         switch request {
         // Boot traffic, and a request the host refused (it changed nothing), leave it untouched.
         case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .newTabViewShown, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
@@ -681,7 +681,7 @@ public final class AgentPaneModel {
             // `agent.chat.live_paint`, once per chat.
             if settled || live, let events = machineLink?.events { livePaintedSession = events.livePainted(session: sessionId, last: livePaintedSession) }
             return AgentPaneReply.success()
-        case .openTab(let request): return request.open(in: self)
+        case .openTab(let request): return request.open(in: self, pageGesture: userGesture ? gestureEvent : nil)
         case .runAttach(let request): return await request.attach(in: self)
         case .invalidRunAttach: return AgentPaneRunAttach.invalidReply
         case .typeAhead(let text): return AgentPaneOpenTab.typeAhead(text, in: self)
