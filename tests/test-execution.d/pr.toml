@@ -26,6 +26,10 @@ path = "tests/test_pr_design_spec_check.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_pr_format_autofix.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_pr_lane_coverage.py"
 lane = "linux-guard"
 
