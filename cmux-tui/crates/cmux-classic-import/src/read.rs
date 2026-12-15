@@ -33,7 +33,8 @@ pub fn read(finder: &Finder, file: Option<&Path>, home: &Path) -> Result<Option<
     let home_text = home.to_string_lossy();
     let mut skipped = Vec::new();
     for (path, bundle) in &candidates {
-        let snapshot = match decode::read_file(path, &home_text) {
+        let live = finder.claude_liveness(bundle);
+        let snapshot = match decode::read_file_with(path, &home_text, &live) {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => continue,
             Err(error) => {
@@ -81,8 +82,11 @@ pub fn resume(finder: &Finder, source: &Source, backups: &Path, home: &Path) -> 
     let home_text = home.to_string_lossy();
     // The ledger's path is read only while it is still one of classic's own session files.
     let original = finder.is_session_file(&original).then_some(original);
+    let live = finder.claude_liveness(&source.bundle_id);
     for path in original.into_iter().chain(copies) {
-        let Ok(Some(snapshot)) = decode::read_file(&path, &home_text) else { continue };
+        let Ok(Some(snapshot)) = decode::read_file_with(&path, &home_text, &live) else {
+            continue;
+        };
         let Some(found) = finder.source(&path, &source.bundle_id, snapshot.created_at) else {
             continue;
         };

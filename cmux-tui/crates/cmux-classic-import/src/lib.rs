@@ -12,6 +12,8 @@
 //!   running and may still save.
 //! - [`ledger`]: the version-stamped record of what earlier runs made, and
 //!   the folder holding it and the backups.
+//! - [`live`]: which Claude sessions classic's hook store holds live at
+//!   quit, for saves that wrongly record them as stopped.
 //! - [`plan`]: whether a launch runs, and what a run makes. Pure.
 //! - [`read`]: the save a run reads, trying the session file, its
 //!   `-previous` copy and the newest archive of each channel in turn, newest
@@ -39,6 +41,7 @@ pub mod ghostty;
 pub mod harnesses;
 pub mod ledger;
 mod limits;
+pub mod live;
 pub mod model;
 mod names;
 pub mod plan;

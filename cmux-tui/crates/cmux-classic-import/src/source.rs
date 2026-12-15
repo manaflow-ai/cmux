@@ -76,11 +76,32 @@ pub struct Finder {
     pub support: PathBuf,
     /// This build's bundle id; none prefers no channel.
     pub own_bundle_id: Option<String>,
+    /// Classic's home, whose hook store and defaults say which Claude
+    /// sessions were live at quit ([`crate::live`]); none reads neither.
+    pub classic_home: Option<PathBuf>,
 }
 
 impl Finder {
     pub fn new(support: &Path, own_bundle_id: Option<&str>) -> Self {
-        Self { support: support.to_path_buf(), own_bundle_id: own_bundle_id.map(str::to_string) }
+        Self {
+            support: support.to_path_buf(),
+            own_bundle_id: own_bundle_id.map(str::to_string),
+            classic_home: None,
+        }
+    }
+
+    /// This finder, reading classic's live-session evidence under `home`.
+    pub fn with_classic_home(mut self, home: &Path) -> Self {
+        self.classic_home = Some(home.to_path_buf());
+        self
+    }
+
+    /// The live-session evidence for a save of `bundle_id`; none without a classic home.
+    pub fn claude_liveness(&self, bundle_id: &str) -> crate::live::ClaudeLiveness {
+        self.classic_home
+            .as_deref()
+            .map(|home| crate::live::ClaudeLiveness::load(home, bundle_id))
+            .unwrap_or_default()
     }
 
     /// The classic channel this build replaces: its bundle id without a

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::limits::{self, Budget, objects, strings};
+use crate::live::ClaudeLiveness;
 use crate::model::{
     Agent, Group, Layout, MAX_KEY_BYTES, Orientation, Pane, Rect, Remote, Snapshot, Tab, Window,
     Workspace,
@@ -114,10 +115,20 @@ pub fn checkpoint_folder(session: &Path) -> Option<PathBuf> {
 /// The session at `path`, with checkpoint scrollback beside it; none when
 /// there is no file.
 pub fn read_file(path: &Path, home: &str) -> Result<Option<Snapshot>, Error> {
+    read_file_with(path, home, &ClaudeLiveness::default())
+}
+
+/// [`read_file`], with classic's hook-store evidence of which Claude
+/// sessions were live at quit ([`decode_with`]).
+pub fn read_file_with(
+    path: &Path,
+    home: &str,
+    live: &ClaudeLiveness,
+) -> Result<Option<Snapshot>, Error> {
     let Some(data) = limits::read_capped(path, limits::MAX_SNAPSHOT_BYTES)? else {
         return Ok(None);
     };
-    decode(&data, checkpoint_folder(path).as_deref(), home).map(Some)
+    decode_with(&data, checkpoint_folder(path).as_deref(), home, live).map(Some)
 }
 
 /// Decodes a session's bytes. Each terminal's scrollback comes from
@@ -127,10 +138,24 @@ pub fn read_file(path: &Path, home: &str) -> Result<Option<Snapshot>, Error> {
 /// wins, as in classic's restore. `home` is the folder a workspace without
 /// one names.
 pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Snapshot, Error> {
+    decode_with(data, checkpoints, home, &ClaudeLiveness::default())
+}
+
+/// [`decode`], where a local Claude session the save records as stopped
+/// (`wasAgentRunning: false`) still resumes automatically when `live`, read
+/// from classic's hook store, shows it was live on that panel at quit and
+/// classic's auto-resume setting is on ([`crate::live`]).
+pub fn decode_with(
+    data: &[u8],
+    checkpoints: Option<&Path>,
+    home: &str,
+    live: &ClaudeLiveness,
+) -> Result<Snapshot, Error> {
     limits::validate_encoded(data, limits::MAX_SNAPSHOT_BYTES)?;
     let root: Value =
         serde_json::from_slice(data).map_err(|error| Error::Json(error.to_string()))?;
     let Some(object) = root.as_object() else { return Err(Error::NotASnapshot) };
+    let live = &live.as_of(object.get("createdAt").and_then(Value::as_f64));
     let windows = objects(object.get("windows")).unwrap_or_default();
     if windows.len() > limits::MAX_WINDOWS {
         return Err(Error::TooComplex);
@@ -182,11 +207,11 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
             .iter()
             .map(|value| {
                 let name = names.next().unwrap_or_default();
-                workspace(value, name, home, &mut scrollback)
+                workspace(value, name, home, &mut scrollback, live)
             })
             .collect();
         let dock = dock_value.and_then(|value| {
-            decode_dock(value, window_id.as_deref(), window_index, home, &mut scrollback)
+            decode_dock(value, window_id.as_deref(), window_index, home, &mut scrollback, live)
         });
         let groups = ["workspaceGroups", "workspace_groups"]
             .iter()
@@ -310,13 +335,14 @@ fn decode_dock(
     window_index: usize,
     home: &str,
     checkpoints: &mut Checkpoints,
+    live: &ClaudeLiveness,
 ) -> Option<Workspace> {
     let panels = objects(value.get("panels")).unwrap_or_default();
     let entries: Vec<(&str, Tab)> = panels
         .iter()
         .filter_map(|panel| {
             let id = panel.get("id")?.as_str()?;
-            tab(panel, || checkpoints.take(id)).map(|tab| (id, tab))
+            tab(panel, live, || checkpoints.take(id)).map(|tab| (id, tab))
         })
         .collect();
     let left_out_panels = panels.iter().any(|panel| {
@@ -374,13 +400,14 @@ fn workspace(
     name: String,
     home: &str,
     checkpoints: &mut Checkpoints,
+    live: &ClaudeLiveness,
 ) -> Workspace {
     let panels = objects(value.get("panels")).unwrap_or_default();
     let entries: Vec<(&str, Tab)> = panels
         .iter()
         .filter_map(|panel| {
             let id = panel.get("id")?.as_str()?;
-            tab(panel, || checkpoints.take(id)).map(|tab| (id, tab))
+            tab(panel, live, || checkpoints.take(id)).map(|tab| (id, tab))
         })
         .collect();
     // Panels nothing here can show (markdown, file preview) stay in classic.
@@ -425,7 +452,11 @@ fn workspace(
 
 /// A terminal or browser panel as a tab; none for a panel nothing here can
 /// show. Old snapshots name no type.
-fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) -> Option<Tab> {
+fn tab(
+    panel: &Map<String, Value>,
+    live: &ClaudeLiveness,
+    checkpoint: impl FnOnce() -> Option<String>,
+) -> Option<Tab> {
     match panel.get("type").and_then(Value::as_str).unwrap_or("terminal") {
         "terminal" => {
             let terminal = panel.get("terminal").and_then(Value::as_object);
@@ -433,9 +464,13 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
                 .and_then(|terminal| text(terminal, &["workingDirectory", "working_directory"]))
                 .or_else(|| text(panel, &["directory", "working_directory"]))
                 .map(str::to_string);
+            let surface = text(panel, &["id"]).unwrap_or_default();
+            let live_at_quit = |kind: &str, session: &str| {
+                kind == "claude" && !surface.is_empty() && live.admits(surface, session)
+            };
             let agent = terminal.and_then(|terminal| {
-                running_agent(terminal, directory.as_deref())
-                    .or_else(|| bound_agent(terminal, directory.as_deref()))
+                running_agent(terminal, directory.as_deref(), &live_at_quit)
+                    .or_else(|| bound_agent(terminal, directory.as_deref(), &live_at_quit))
             });
             let own = terminal
                 .and_then(|terminal| terminal.get("scrollback"))
@@ -481,7 +516,29 @@ fn terminal_harness(value: &Map<String, Value>) -> Option<&str> {
     value.get("kind")?.as_str().filter(|kind| crate::model::terminal_resume(kind).is_some())
 }
 
-fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
+/// Whether the save records the agent as stopped (`wasAgentRunning: false`)
+/// although classic's hook store shows it live on the panel at quit: a
+/// Claude started through a launcher that classic's process check misread.
+/// Only a hook binding classic kept (a `SessionEnd` clears it) qualifies.
+fn stopped_but_live(
+    terminal: &Map<String, Value>,
+    binding: Option<&Map<String, Value>>,
+    kind: &str,
+    session: &str,
+    live_at_quit: &dyn Fn(&str, &str) -> bool,
+) -> bool {
+    binding.is_some_and(|binding| {
+        binding.get("source").and_then(Value::as_str) == Some("agent-hook")
+            && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
+    }) && terminal.get("wasAgentRunning").and_then(Value::as_bool) == Some(false)
+        && live_at_quit(kind, session)
+}
+
+fn running_agent(
+    terminal: &Map<String, Value>,
+    directory: Option<&str>,
+    live_at_quit: &dyn Fn(&str, &str) -> bool,
+) -> Option<Agent> {
     let value = terminal.get("agent")?.as_object()?;
     let kind = terminal_harness(value)?;
     let session = non_empty(value, &["sessionId", "session_id"])?;
@@ -493,7 +550,8 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
             && binding.get("launchFlavor").and_then(|v| v.get("kind")).is_none_or(|v| v == "local")
     });
     let auto_resume = matching
-        && terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true))
+        && (terminal.get("wasAgentRunning").is_none_or(|v| v.as_bool() == Some(true))
+            || stopped_but_live(terminal, binding, kind, session, live_at_quit))
         && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]);
     let account_directory = value
         .get("launchCommand")
@@ -514,22 +572,30 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
 
 /// Classic can retain just the hook binding for a running session or after exit.
 /// Only explicit liveness and consent let a binding alone start a local agent.
-fn bound_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Option<Agent> {
+fn bound_agent(
+    terminal: &Map<String, Value>,
+    directory: Option<&str>,
+    live_at_quit: &dyn Fn(&str, &str) -> bool,
+) -> Option<Agent> {
     let binding = terminal.get("resumeBinding")?.as_object()?;
     if binding.get("source").and_then(Value::as_str) != Some("agent-hook") {
         return None;
     }
-    if binding.get("launchFlavor").is_some_and(|flavor| {
-        flavor.get("kind").and_then(Value::as_str) != Some("local")
-    }) {
+    if binding
+        .get("launchFlavor")
+        .is_some_and(|flavor| flavor.get("kind").and_then(Value::as_str) != Some("local"))
+    {
         return None;
     }
     let kind = terminal_harness(binding)?;
     let session = binding.get("checkpointId")?.as_str().filter(|id| !id.is_empty())?;
+    // A binding saved for a stopped agent says `autoResume: false` whatever
+    // the setting was; the hook store's evidence carries classic's setting.
     Some(Agent {
         auto_resume: terminal.get("agent").is_none_or(Value::is_null)
-            && terminal.get("wasAgentRunning").and_then(Value::as_bool) == Some(true)
-            && binding.get("autoResume").and_then(Value::as_bool) == Some(true)
+            && ((terminal.get("wasAgentRunning").and_then(Value::as_bool) == Some(true)
+                && binding.get("autoResume").and_then(Value::as_bool) == Some(true))
+                || stopped_but_live(terminal, Some(binding), kind, session, live_at_quit))
             && !flag(terminal, &["isRemoteTerminal", "is_remote_terminal"]),
         account_directory: account_directory(binding, kind),
         harness: kind.to_string(),

@@ -144,8 +144,10 @@ impl Places {
         })
     }
 
+    /// Classic's hook store and defaults are read under `probe_home`, so a DEV
+    /// build reads its own folder, never the person's classic.
     fn finder(&self, bundle_id: &str) -> Finder {
-        Finder::new(&self.support, Some(bundle_id))
+        Finder::new(&self.support, Some(bundle_id)).with_classic_home(&self.probe_home)
     }
 
     /// Check known paths using metadata. Tagged palette plists have unknown names

@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 cmux-config.workspace = true
 cmux-file-lock.workspace = true
+# Classic's defaults plist (its auto-resume setting); already in the graph through cmux-config.
+plist = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"
