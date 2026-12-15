@@ -94,8 +94,9 @@ public final class PerfScrollDriver {
             client.activate()
             return
         }
-        guard let target = NSApp.keyWindow ?? NSApp.mainWindow, let content = target.contentView else {
-            error = "no key or main window"
+        guard let target = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.orderedWindows.first(where: { $0.isVisible }),
+              let content = target.contentView else {
+            error = "no visible window"
             return
         }
         let bounds = content.bounds
