@@ -828,7 +828,12 @@ impl Mux {
                 "cmux-tui: terminal {} has a program resume record; respawn prefills {kind:?}",
                 plan.terminal_id
             );
-            if kind == Some(Prefilled::Program) {
+            // The agent's own resume (its hooks' relaunch record) supersedes
+            // the pane's OSC 7577 record, usually the same agent reporting
+            // through its hooks: marked as resuming too, so a later restart
+            // never runs it as a second resume (the agent's new process
+            // reports again; a resume that failed is not retried).
+            if matches!(kind, Some(Prefilled::Program | Prefilled::Harness)) {
                 self.mark_program_resuming(&plan.terminal_id, program.owner_pid);
             }
         }

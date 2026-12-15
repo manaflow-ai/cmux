@@ -1448,10 +1448,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config bubblewrap >/dev/null 2>&1; then
-            echo "clang libclang-dev pkg-config bubblewrap: already installed"
+          # neovim: the OSC 7577 Neovim test (terminal_host_recovery program_resume).
+          if dpkg -s clang libclang-dev pkg-config bubblewrap neovim >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config bubblewrap neovim: already installed"
           else
-            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap neovim
           fi
           # The runner image grants bwrap userns via its scoped AppArmor profile.
           bwrap --unshare-all --ro-bind / / true
