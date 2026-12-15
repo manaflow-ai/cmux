@@ -49,6 +49,8 @@ final class MacScreenChromeActions {
     /// What that Sign In signs in to, the line under the card's buttons.
     var signInBackend: () -> String? = { nil }
     var selectDisplay: (Int) -> Void = { _ in }
+    /// Show one app window in the pane (its CGWindowID), or the display again (nil).
+    var selectWindow: (UInt32?) -> Void = { _ in }
     var setQuality: (ScreenQuality) -> Void = { _ in }
     var toggleStats: () -> Void = {}
     /// Customize: the stream's bitrate cap in kbit/s (nil: Auto); a change starts a new session.

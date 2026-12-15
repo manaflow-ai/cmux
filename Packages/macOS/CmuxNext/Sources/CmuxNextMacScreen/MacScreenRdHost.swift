@@ -104,6 +104,7 @@ nonisolated final class MacScreenRdHost: Sendable {
                     var document = answer ?? MacScreenRdDocument(key: "")
                     document.displays = displays.compactMap { $0.count == 2 ? CGSize(width: Double($0[0]), height: Double($0[1])) : nil }
                     document.currentDisplay = line.current
+                    document.windows = (line.windowLines ?? []).compactMap(MacScreenRdDocument.Window.init(line:))
                     answer = document
                 }
                 if let key = line.key {
