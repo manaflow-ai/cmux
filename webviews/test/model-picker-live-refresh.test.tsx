@@ -384,3 +384,36 @@ test("Refresh models that never answers ends as failed and can be pressed again"
   await act(async () => refresh().click());
   expect(asked).toBe(2);
 });
+
+// Cursor signed out on the person's Nightly (2026-12-14): its tab read "Refreshing models" and
+// never ended. The composer's own refresh state (ComposerChips) waited on a daemon answer with no
+// bound, and each catalog update during it cleared the picker's bounded failure, so the host's
+// "fetching" stood again. A refresh that outlasts its bound reads failed, whoever started it.
+test("a host refresh that never ends reads failed after its bound, through later catalog updates", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  root = createRoot(host);
+  const render = (date: string) =>
+    root!.render(
+      <ModelPicker
+        catalog={[{ id: "openrouter", name: "OpenRouter", models: [] }]}
+        harness="openrouter"
+        label="OpenRouter"
+        efforts={[]}
+        recents={[]}
+        onLand={() => undefined}
+        onEffort={() => undefined}
+        catalogRefresh={{ status: "fetching", date, boundMs: 20, refresh: () => new Promise(() => undefined) }}
+      />,
+    );
+  await act(async () => render("2026-12-14T10:00:00Z"));
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  const refresh = () => dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh models"]')!;
+  expect(refresh().getAttribute("data-refresh-status")).toBe("fetching");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
+  expect(refresh().disabled).toBe(false);
+  // A catalog update arrives while the host still says fetching: the failure stands.
+  await act(async () => render("2026-12-14T10:00:05Z"));
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
+});
