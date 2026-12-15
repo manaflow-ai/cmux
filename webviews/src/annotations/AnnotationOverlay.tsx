@@ -420,8 +420,12 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       down = true;
       setShown(undefined);
     };
-    const pointerUp = () => {
+    const pointerUp = (event: PointerEvent) => {
       down = false;
+      if (event.detail >= 3 && selectTripleClickTarget(doc, event.target)) {
+        schedule();
+        return;
+      }
       schedule();
     };
     const click = (event: MouseEvent) => {
