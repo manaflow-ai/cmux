@@ -814,7 +814,10 @@ impl Hub {
     }
 
     pub(super) fn unique_name(&self, agent: &str) -> String {
-        unique_name_among(&self.sessions.lock().unwrap(), &self.evicted.names(), agent)
+        // The tier's names first, with the map unlocked: one lock is never held while waiting on
+        // the other (`Hub::session_count`).
+        let evicted = self.evicted.names();
+        unique_name_among(&self.sessions.lock().unwrap(), &evicted, agent)
     }
 
     /// The session's agent, for a request that came when the session had been stopped `stops`
