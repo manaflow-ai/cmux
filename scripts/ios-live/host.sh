@@ -2033,6 +2033,22 @@ def builds(i, s):  # the kept Mac DerivedData of pair-e2e (only a rerun of its t
         cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
         if done() or (cur and cur.get("owner") != cap): return
         remove(i, os.path.join(s, rel), rel)
+def warm_build(i, s):
+    # A cap-held slot has no caller waiting for its warm app. Once the host is below its Data
+    # floor, the app DerivedData is regenerable and may be the only reclaimable tree left. Do
+    # not remove it while its simulator is alive. The next supervisor pass shuts down idle
+    # cap-held simulators, then this phase removes the highest slot first.
+    cur = holder(i)
+    if not cur or cur.get("owner") != cap or not under_floor(): return
+    try:
+        sim = subprocess.run(["pgrep", "-f", os.path.join(s, "sims")], capture_output=True, text=True,
+                             timeout=10).stdout.split()
+    except Exception:
+        sim = ["unknown"]
+    if sim:
+        say("slot %d: kept dd (cap-held under floor; simulator still running)" % i)
+        return
+    if not done(): remove(i, os.path.join(s, "dd"), "dd (cap-held under floor)")
 def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so nothing in it is warm for anyone
     cur = holder(i)
     if not cur or cur.get("owner") != cap or now - cur.get("since", now) < PARKED_S: return
@@ -2127,7 +2143,7 @@ def pair_floor(p, d):
         premove(p, os.path.join(d, rel), rel)
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
-for phase in (old_runs, parked, leftovers, builds):
+for phase in (old_runs, parked, leftovers, builds, warm_build):
     for i in sorted(slot_nums(), reverse=True):
         if done(): break
         in_slot(i, phase)
