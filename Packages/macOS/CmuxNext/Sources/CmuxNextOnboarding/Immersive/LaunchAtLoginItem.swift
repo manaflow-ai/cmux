@@ -16,16 +16,24 @@ enum LaunchAtLoginItem {
     }
 
     static func set(_ enabled: Bool) {
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-            // An explicit choice here supersedes any registration made by Stay Ready.
-            UserDefaults.standard.removeObject(forKey: BackgroundReadySetting.ownsLoginItemKey)
-        } catch {
-            // Unsigned dev builds may refuse SMAppService registration; the walk still reflects the toggle.
+        set(enabled, defaults: .standard, status: { SMAppService.mainApp.status }) {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
         }
+    }
+
+    static func set(_ enabled: Bool, defaults: UserDefaults, status: () -> SMAppService.Status,
+                    update: () throws -> Void) {
+        do {
+            try update()
+        } catch {
+            // ServiceManagement throws even for an already registered or already removed item.
+            // Only recheck on error, and keep ownership for a failed removal that still needs a retry.
+            guard defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey) else { return }
+            let current = status()
+            guard enabled ? (current == .enabled || current == .requiresApproval) : current == .notRegistered else { return }
+        }
+        // An explicit choice here supersedes any registration made by Stay Ready.
+        defaults.removeObject(forKey: BackgroundReadySetting.ownsLoginItemKey)
     }
 }

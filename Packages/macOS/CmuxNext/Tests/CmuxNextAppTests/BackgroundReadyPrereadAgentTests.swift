@@ -1,3 +1,4 @@
+@testable import CmuxNextOnboarding
 @testable import CmuxNextQuit
 import CmuxNextSettings
 import Foundation
@@ -87,6 +88,36 @@ struct BackgroundReadyPrereadAgentTests {
             #expect(action == (mode == .afterQuitAndLogin ? .startHidden : .normal))
         }
         #expect(fake.registers == 0 && fake.unregisters == 0)
+        #expect(!defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
+    }
+
+    @Test(arguments: [SMAppService.Status.enabled, .requiresApproval, .notRegistered])
+    func explicitOnboardingChoiceAlreadyInEffectSupersedesStayReady(_ status: SMAppService.Status) throws {
+        let suite = "BackgroundReadyLoginItemTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fake = Fake(status)
+        defaults.set(true, forKey: BackgroundReadySetting.ownsLoginItemKey)
+        LaunchAtLoginItem.set(status != .notRegistered, defaults: defaults, status: { fake.status }) {
+            throw CancellationError()
+        }
+        #expect(!defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
+        #expect(BackgroundReadyLoginItem.launchAction(.off, launchedAsLoginItem: true, defaults: defaults) == .normal)
+        BackgroundReadyLoginItem.apply(registers: false, defaults: defaults, service: Self.mainApp(fake))
+        #expect(fake.unregisters == 0)
+    }
+
+    @Test func failedOnboardingRemovalKeepsOwnershipUntilSuccess() throws {
+        let suite = "BackgroundReadyLoginItemTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: BackgroundReadySetting.ownsLoginItemKey)
+        LaunchAtLoginItem.set(false, defaults: defaults, status: { .enabled }) { throw CancellationError() }
+        #expect(defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
+        LaunchAtLoginItem.set(false, defaults: defaults, status: {
+            Issue.record("Successful changes need no synchronous status read")
+            return .notRegistered
+        }) {}
         #expect(!defaults.bool(forKey: BackgroundReadySetting.ownsLoginItemKey))
     }
 
