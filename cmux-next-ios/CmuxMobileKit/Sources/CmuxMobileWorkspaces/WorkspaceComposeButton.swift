@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -379,7 +380,7 @@ struct WorkspaceComposeButton: View, Equatable {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
             ComposeOptionButton(symbol: CmuxSymbol.agent, title: "New \(Self.agentName(harness)) Workspace",
-                                detail: "\(Self.agentName(harness)) in a terminal") { run { create(.agent(harness), nil) } }
+                                detail: "\(Self.agentName(harness)) in a terminal", agent: harness) { run { create(.agent(harness), nil) } }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
             ComposeDisclosureRow(symbol: CmuxSymbol.agent, title: "New Agent Workspace",
@@ -390,7 +391,7 @@ struct WorkspaceComposeButton: View, Equatable {
             if expanded == .agentWorkspace {
                 VStack(spacing: 0) {
                     ForEach(harnesses, id: \.self) { harness in
-                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: "In a terminal") {
+                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: "In a terminal", agent: harness) {
                             run { create(.agent(harness), nil) }
                         }
                         .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
@@ -598,11 +599,13 @@ private struct ComposeOptionButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): the row draws its brand mark instead of `symbol`.
+    var agent: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil)
+            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil, agent: agent)
         }
         .buttonStyle(ComposeOptionStyle())
     }
@@ -633,6 +636,8 @@ private struct ComposeOptionLabel: View {
     let detail: String
     /// Nil: a plain option. False or true: the row opens in place, and is open.
     let disclosure: Bool?
+    /// A harness whose brand mark the tile draws instead of `symbol`.
+    var agent: String? = nil
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -680,7 +685,7 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), column: tile)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), agent: agent, column: tile)
     }
 
     private var words: some View {
@@ -732,6 +737,8 @@ struct ComposeOptionIcon: View {
     let symbol: String
     let style: ComposeIconStyle
     var family: ComposeGlyphFamily = .symbols
+    /// A harness (`claude`, `codex`): its own brand mark, in its colors, instead of `symbol`.
+    var agent: String? = nil
     let column: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -748,7 +755,9 @@ struct ComposeOptionIcon: View {
 
     /// The row's mark: its custom glyph, or the SF Symbol in `font` when it has none.
     @ViewBuilder private func mark(_ font: Font, large: Bool = false) -> some View {
-        if !parts.isEmpty {
+        if let agent, ComposeAgentMark.has(agent) {
+            AgentBrandMark(agent: agent, size: (column * (large ? 0.66 : 0.56)).rounded(), style: .brand)
+        } else if !parts.isEmpty {
             // On a tile the glyph fills 60% of it, like the symbols; bare it takes more of the column.
             ComposeGlyphView(parts: parts, size: column * (large ? 0.72 : 0.6))
         } else {
@@ -801,6 +810,8 @@ private struct ComposeChildButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): its own brand mark instead of `symbol`.
+    var agent: String? = nil
     var checked = false
     let action: () -> Void
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
@@ -811,11 +822,17 @@ private struct ComposeChildButton: View {
             HStack(spacing: 14) {
                 // The icon only decorates; at Accessibility sizes its column goes to the words.
                 if !typeSize.isAccessibilitySize {
-                    Image(symbol: symbol)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(theme.colors.label2.color)
-                        .frame(width: tile)
-                        .accessibilityHidden(true)
+                    Group {
+                        if let agent, ComposeAgentMark.has(agent) {
+                            AgentBrandMark(agent: agent, size: (tile * 0.53).rounded(), style: .brand)
+                        } else {
+                            Image(symbol: symbol)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(theme.colors.label2.color)
+                        }
+                    }
+                    .frame(width: tile)
+                    .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
@@ -907,5 +924,11 @@ struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 
     var body: some View { host.composeButton() }
+}
+
+/// The agent rows' brand marks (Aziz, 2026-12-15: "for claude and codex here we should use the Claude
+/// Code and Codex icons"): a harness with a mark draws it; any other keeps buddy.
+enum ComposeAgentMark {
+    static func has(_ harness: String) -> Bool { AgentBrandCatalog.spec(forAgent: harness, pointSize: 16) != nil }
 }
 #endif
