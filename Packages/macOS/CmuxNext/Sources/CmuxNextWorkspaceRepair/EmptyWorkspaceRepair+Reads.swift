@@ -10,7 +10,7 @@ extension EmptyWorkspaceRepair {
     public func failure(_ key: WorkspaceKey) -> String? { failures[key] }
 
     /// This repair with ``keepsEmpty`` set (for a stored property's initializer): a window's dock stays empty on its
-    /// empty Dock page; `createFirstTab(_:terminal:created:)` fills it when the page asks (New Chat, New Terminal).
+    /// empty Dock page; `createFirstTab(_:terminal:using:created:)` fills it when the page asks (New Chat, New Terminal, Open Chief).
     public func keepingEmpty(_ rule: @escaping @MainActor (WorkspaceKey) -> Bool) -> EmptyWorkspaceRepair {
         keepsEmpty = rule
         return self
