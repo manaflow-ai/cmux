@@ -107,6 +107,9 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             vec![dir("XDG_DATA_HOME", home.join(".local/share")).join("opencode/auth.json")]
         }
         "pi" => vec![dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")],
+        // oh-my-pi keeps its provider logins in `agent.db` (table `auth_credentials`), which `omp
+        // login` writes and checkpoints as it exits (omp 19.6.0).
+        "omp" => vec![dir("PI_CODING_AGENT_DIR", home.join(".omp/agent")).join("agent.db")],
         "cursor" => vec![
             dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
             home.join(".cursor/auth.json"),

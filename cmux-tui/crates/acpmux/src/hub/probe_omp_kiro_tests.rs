@@ -1,5 +1,6 @@
-//! oh-my-pi and Kiro in the model picker (the person's Nightly, 2026-12-14: oh-my-pi read "No models
-//! yet" and Kiro read Checking with no models, where omp owed a sign-in and Kiro was signed in).
+//! oh-my-pi and Kiro in the model picker (the person's Nightly, 2026-12-14: oh-my-pi read "No
+//! models yet" and Kiro read Checking with no models, where omp owed a sign-in and Kiro was signed
+//! in).
 
 use super::*;
 
@@ -72,4 +73,18 @@ for line in sys.stdin:
     let ids: Vec<String> =
         hub.model_lists.acp_list("kiro").unwrap().models.into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids, ["auto", "claude-sonnet-4.5", "glm-5"]);
+}
+
+/// Both refusals reach the picker as a sign-in (`probeSignIn`, Log In), never as a key to
+/// replace: omp's own wording here, and Kiro 3.9.0's (its binary's text, 2026-12-14), which names
+/// `KIRO_API_KEY` beside its login.
+#[test]
+fn omp_and_kiro_refusals_offer_their_login() {
+    let omp = "omp: Authentication required: oh-my-pi has no model provider signed in. Run `omp \
+               login`.";
+    let kiro = "Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` \
+                first. Authentication required. (code -32000)";
+    for message in [omp, kiro] {
+        assert!(crate::recovery::probe_wants_sign_in(message), "{message}");
+    }
 }
