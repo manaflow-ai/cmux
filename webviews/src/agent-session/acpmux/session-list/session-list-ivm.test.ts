@@ -432,7 +432,7 @@ test("10,000-op randomized differential oracle proves incremental view === naive
   let nextQuestionId = 0;
   let clock = 1_000;
 
-  const pick = <T,>(items: readonly T[]): T => items[Math.floor(rng() * items.length)]!;
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(rng() * items.length)]!;
   const makeRow = (idNum: number, forceActivity?: number, forceTieChatId?: boolean): SessionListRow => {
     const origin = origins[idNum % origins.length]!;
     const sessionId = `chat-${idNum}`;
@@ -682,7 +682,12 @@ test("single-row update and removal in a 2,000-row live slot read only the touch
   });
   store.commit(sid);
   expect(reads).toBe(2);
-  expect(store.snapshot(sid)!.slots.get("live")!.find((r) => r.sessionId === "live-42")?.title).toBe("updated-status");
+  expect(
+    store
+      .snapshot(sid)!
+      .slots.get("live")!
+      .find((r) => r.sessionId === "live-42")?.title,
+  ).toBe("updated-status");
 
   // 2) Timestamp bump moving a bottom row to the very top: still only 2 getter reads.
   reads = 0;
@@ -737,11 +742,13 @@ test("single-row update and removal in a 2,000-row live slot read only the touch
   store.close(sid);
 });
 
-test("non-finite activity timestamps fall back cleanly without corrupting order", () => {
+test("non-finite activity timestamps fall back cleanly and match naive order", () => {
   const store = new SessionListStore();
+  const oracle = new NaiveSessionListOracle();
   const sid = "s.nan";
   store.open(sid);
-  store.apply({
+  oracle.open(sid);
+  const initial: SessionListChange = {
     kind: "rows",
     sid,
     slot: "live",
@@ -752,18 +759,32 @@ test("non-finite activity timestamps fall back cleanly without corrupting order"
     ],
     remove: [],
     complete: true,
-  });
+  };
+  store.apply(initial);
+  oracle.apply(initial);
   store.commit(sid);
-  expect(store.snapshot(sid)!.slots.get("live")!.map((r) => r.sessionId)).toEqual(["c", "a", "b"]);
-  store.apply({
+  oracle.commitAll();
+  assertSnapshotsEqual(store.snapshot(sid)!, oracle.snapshot(sid)!, 0);
+
+  const repaired: SessionListChange = {
     kind: "rows",
     sid,
     slot: "live",
     upserts: [{ sessionId: "b", updatedMs: 30 }],
     remove: [],
     complete: true,
-  });
+  };
+  store.apply(repaired);
+  oracle.apply(repaired);
   store.commit(sid);
-  expect(store.snapshot(sid)!.slots.get("live")!.map((r) => r.sessionId)).toEqual(["b", "c", "a"]);
+  oracle.commitAll();
+  assertSnapshotsEqual(store.snapshot(sid)!, oracle.snapshot(sid)!, 1);
+  expect(
+    store
+      .snapshot(sid)!
+      .slots.get("live")!
+      .map((r) => r.sessionId),
+  ).toEqual(["b", "c", "a"]);
   store.close(sid);
+  oracle.close(sid);
 });

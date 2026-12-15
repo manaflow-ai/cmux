@@ -98,6 +98,7 @@ impl Default for Words {
 /// One piece of the message, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Piece {
+    /// Text already folded and trimmed by the parser.
     Words(String),
     Table(Table),
 }
@@ -134,16 +135,25 @@ impl MessagePreview {
         if let [Piece::Words(text)] = self.pieces.as_slice() {
             return text.clone();
         }
-        let parts: Vec<String> = self
-            .pieces
-            .iter()
-            .map(|piece| match piece {
-                Piece::Words(w) => w.clone(),
-                Piece::Table(t) if t.columns.is_empty() => words.untitled_table.clone(),
-                Piece::Table(t) => words.table.replace("{}", &t.columns.join(" / ")),
-            })
-            .collect();
-        let line = folded(&parts.join(" "));
+        let mut line = String::new();
+        for piece in &self.pieces {
+            match piece {
+                Piece::Words(w) => {
+                    if !w.is_empty() {
+                        if !line.is_empty() {
+                            line.push(' ');
+                        }
+                        line.push_str(w);
+                    }
+                }
+                Piece::Table(t) if t.columns.is_empty() => {
+                    append_folded(&mut line, &words.untitled_table);
+                }
+                Piece::Table(t) => {
+                    append_folded(&mut line, &words.table.replace("{}", &t.columns.join(" / ")));
+                }
+            }
+        }
         if !line.is_empty() || self.images.is_empty() {
             return line;
         }
@@ -172,7 +182,44 @@ pub fn lines(markdown: &str, words: &Words) -> Vec<String> {
 /// `s` with every run of white space as one space, trimmed.
 pub(crate) fn folded(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut space = false;
+    append_folded(&mut out, s);
+    out
+}
+
+/// Append trimmed, folded text, separated from any existing text by one space.
+pub(crate) fn append_folded(out: &mut String, s: &str) {
+    if s.is_empty() {
+        return;
+    }
+    let bytes = s.as_bytes();
+    if bytes.is_ascii() {
+        let mut space = !out.is_empty();
+        let mut i = 0usize;
+        while let Some(&b) = bytes.get(i) {
+            if matches!(b, b' ' | b'\t'..=b'\r') {
+                space = !out.is_empty();
+                i += 1;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            while let Some(&nb) = bytes.get(i) {
+                if matches!(nb, b' ' | b'\t'..=b'\r') {
+                    break;
+                }
+                i += 1;
+            }
+            if space {
+                out.push(' ');
+            }
+            space = false;
+            if let Some(chunk) = s.get(start..i) {
+                out.push_str(chunk);
+            }
+        }
+        return;
+    }
+    let mut space = !out.is_empty();
     for ch in s.chars() {
         if ch.is_whitespace() {
             space = !out.is_empty();
@@ -184,7 +231,6 @@ pub(crate) fn folded(s: &str) -> String {
             out.push(ch);
         }
     }
-    out
 }
 
 #[cfg(test)]

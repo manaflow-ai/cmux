@@ -18,3 +18,20 @@ and names the rest. A verdict of `unavailable` warns that no suite ran and passe
 
 The repository variable `CI_PR_SWIFT_SUITES=0` turns the pull request path off; `CI_CMUX_NEXT_SWIFT_TEST_STEP` still
 switches the post-merge path. Test: tests/test_cmux_next_pr_swift_suites.py PullRequestSwiftSuites.
+
+## 2026-12-14: the suites that use what changed
+
+The shard named only the suites called after a changed file (`FooTests` for `Foo.swift`). A product change that
+broke a suite named otherwise merged green and the tip found it: cmux#77305 changed `UpdaterService`, and the
+UpdateClick suites, which reach it only through `typealias Base = UpdateStagedYieldsToNewerTests` and its Harness,
+went red on the tip on 12-08 with about 130 other tests. A product file with no suite of its name ran no Swift suite
+on its pull request, and a diff naming more than 40 suites got no shard at all. Leo, 2026-12-14: "we canT ALWAYS BE
+ENCOUNTERING REDS IN THE FIRST PLACE".
+
+Now `scripts/ci/swift_dependent_suites.py` (called by the router, which R6 keeps from growing) adds, after the
+changed suites, the suites of the selected test targets (the SwiftPM dependents of the changed targets) whose files
+call a member a changed Swift file declares that few test files call, or name a top-level type it declares, or
+extends when the package declares it, and then, one hop, the suites that name a type one of those files declares (a
+shared harness). Direct users that name more changed types come first. The shard keeps at most 40 suites and 1000
+bytes of filter, the changed suites first, and the route's reasons name the suites left out. The tip suite still
+runs everything. Test: tests/test_cmux_next_route.py DependentSuites.

@@ -386,8 +386,8 @@ public final class DaemonStore: StateResourceQueries {
                 applyTreeIncrementally(tree, touching: touchedWorkspaces(diff), diff: diff)
                 advanceSnapshotMemo(tree, applying: diff)
             } else {
-                applyTree(tree)
-                rebuildIndex()
+                let wasEmpty = workspaces.isEmpty; applyTree(tree)
+                rebuildIndex(fresh: wasEmpty)
                 recordSnapshotMemo(tree)
             }
             if isProvisional { isProvisional = false }
@@ -433,19 +433,16 @@ public final class DaemonStore: StateResourceQueries {
     public func applyProvisional(snapshot tree: DaemonTree) {
         guard !isLoaded else { return }
         withOverlayLifted {
-            applyTree(tree)
+            let wasEmpty = workspaces.isEmpty; applyTree(tree)
             // The records equal this tree: the memo the first live tree of the same daemon is diffed against.
             recordLaunchMemo(tree)
             isProvisional = true
-            // Launch snapshot tabs are restored tabs (pages made from them reload).
-            restoredTabIDs = currentTabIDs
-            rebuildIndex()
+            rebuildIndex(fresh: wasEmpty)
+            restoredTabIDs = currentTabIDs // Launch snapshot tabs are restored tabs (pages made from them reload).
         }
     }
 
-    private var currentTabIDs: Set<String> {
-        Set(workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).map(\.id))
-    }
+    private var currentTabIDs: Set<String> { Set(index.tabsByID.keys) }
 
     private func applyTree(_ tree: DaemonTree) {
         directories.follow(tree.generation)
@@ -531,12 +528,10 @@ public final class DaemonStore: StateResourceQueries {
     /// Indexes the whole tree again, primes every record and flattens the
     /// sidebar: a snapshot only. Events change the index per record
     /// (`indexed(_:)`), and the sidebar once per batch (`sidebarNeedsRecompute`).
-    func rebuildIndex() {
+    func rebuildIndex(fresh: Bool = false) {
         index.rebuild(workspaces)
-        for workspace in workspaces {
-            for screen in workspace.screens {
-                for pane in screen.panes { prime(pane) }
-            }
+        if !(fresh && savedOpenGroups.isEmpty && formerLocalHosts.isEmpty && agents.isEmpty && heldPresence.isEmpty && directories.isEmpty) {
+            for workspace in workspaces { for screen in workspace.screens { for pane in screen.panes { prime(pane) } } }
         }
         recomputeSidebar()
         session.overlay(workspaces)
