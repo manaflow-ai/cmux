@@ -92,6 +92,7 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
     // The scroll event comes with the browser's next frame; it never comes when the view is at an end.
     const moved = await Promise.race([
       page.evaluate(() => (window as unknown as { __scrolled: Promise<void> }).__scrolled.then(() => true)),
+      // fixed-wait: a bound, not a wait: a step at the view's end gets no scroll event, which the read below then confirms
       new Promise<false>((resolve) => setTimeout(() => resolve(false), 1000)),
     ]);
     if (!moved) {
@@ -147,6 +148,7 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
       });
       const late = await Promise.race([
         frame.then(() => false),
+        // fixed-wait: a bound, not a wait: a browser that never draws fails here with a message instead of hanging the file
         new Promise<true>((resolve) => setTimeout(() => resolve(true), 5000)),
       ]);
       if (late) throw new Error("scroll budget: the browser drew no frame in 5 s");
