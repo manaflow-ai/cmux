@@ -90,9 +90,14 @@ local function send(body)
   local mac = vim.fn.sha256(body .. ":" .. token)
   local report = "\027]7577;" .. body .. ":mac=" .. mac .. "\027\\"
   -- Through the UI when Neovim can (whole, between the TUI's own writes),
-  -- else straight to the terminal.
+  -- else on the server's stderr, which the TUI hands the terminal. Not
+  -- /dev/tty: the TUI's server (0.10 and later) has no controlling terminal,
+  -- so opening it fails with ENXIO.
   if vim.api.nvim_ui_send ~= nil then
     pcall(vim.api.nvim_ui_send, report)
+    return
+  end
+  if pcall(vim.api.nvim_chan_send, vim.v.stderr, report) then
     return
   end
   local tty = io.open("/dev/tty", "w")

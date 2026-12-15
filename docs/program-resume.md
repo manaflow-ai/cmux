@@ -260,6 +260,9 @@ come first. It also works in any other terminal that sets the token.
   and reports `nvim -S <file>` for its own pid, with its global directory as
   `cwd`. `nvim` is the bare name when PATH finds the same Neovim, else
   `v:progpath`. A resumed Neovim keeps its file.
+- It sends the report through `nvim_ui_send` where Neovim has it (0.12), else on
+  `v:stderr`, the terminal the TUI shares with its server; not `/dev/tty`: the
+  TUI's server can have no controlling terminal (0.10 on macOS: `ENXIO`).
 - It reports only while a terminal UI is attached (`nvim_list_uis()` with
   `stdout_tty`): never from `--headless` or a GUI's `--embed`. It reports at
   `VimEnter` and `UIEnter`, and 300 ms after window, buffer, tab or directory
