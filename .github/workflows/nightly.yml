@@ -3993,7 +3993,7 @@ jobs:
         run: |
           # Why: 2026-12-14-signer-scripts-by-digest.md
           set -euo pipefail
-          ws="$GITHUB_WORKSPACE" t="$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" from=""
+          ws="${SIGNER_SCRIPTS_ROOT:-$GITHUB_WORKSPACE}" t="$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" from=""
           if [ -n "$WANT_SHA256" ] && [ -f "$t" ]; then
             got=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)
             [ "$got" = "$WANT_SHA256" ] || { echo "::error title=Signer scripts::this run's scripts are sha256 $got, not the $WANT_SHA256 their pack recorded; nothing runs"; exit 1; }
@@ -7528,6 +7528,7 @@ jobs:
       SPARKLE_MINIMUM_SYSTEM_VERSION: ${{ needs.nightly-next-one.outputs.deltas_min_system }}
       DMG_SHA256: ${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}
       PUBLISH_TOOLING: ${{ github.workspace }}/.nightly-next-deltas/.publish-tooling/scripts
+      SIGNER_SCRIPTS_ROOT: ${{ github.workspace }}/.nightly-next-deltas
     steps:
       - *github-token-for-git
       - &next-deltas-build-ref
@@ -7605,7 +7606,7 @@ jobs:
         if: always()
         run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
   nightly-next-deltas:
-    needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-deltas-prebuild]
+    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-one, nightly-next-deltas-prebuild]
     if: "!cancelled() && needs.nightly-next-deltas-prebuild.outputs.handed == 'true'"
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
@@ -7619,9 +7620,8 @@ jobs:
     env: *next-deltas-env
     steps:
       - *hold-the-whole-mac
-      - *github-token-for-git
-      - *next-deltas-build-ref
-      - *nd-tooling
+      - *nightly-scripts-download
+      - *admit-signer-scripts
       - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Download the prebuilt deltas
