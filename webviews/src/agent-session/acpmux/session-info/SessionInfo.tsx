@@ -83,7 +83,7 @@ import {
 } from "./sessionInfoState";
 import { OutputsSection } from "./OutputsSection";
 import { sessionInfoLists, type SessionInfoProcess } from "./processes";
-import type { OutputArtifact } from "./outputsSectionModel";
+import { filesWithoutPreview, type OutputArtifact } from "./outputsSectionModel";
 import { ServersSection } from "./ServersSection";
 import { SubagentLimitStepper } from "./SubagentLimitStepper";
 import { SubagentCountsMeta, SubagentsSection } from "./SubagentsSection";
@@ -626,7 +626,11 @@ export function SessionInfo({
   // What the chat made (chatOutputs.ts): documents its replies link to and deliverables its file
   // tools created, never code edits (the Changes row has those).
   const cwd = summary?.cwd;
-  const madeFiles = useMemo(() => outputFiles ?? chatOutputs(rows, cwd), [outputFiles, rows, cwd]);
+  const listedFiles = useMemo(() => outputFiles ?? chatOutputs(rows, cwd), [outputFiles, rows, cwd]);
+  const madeFiles = useMemo(
+    () => (onOpenDocument ? filesWithoutPreview(listedFiles, documents) : listedFiles),
+    [listedFiles, documents, onOpenDocument],
+  );
   const produced = useMemo(() => givenProduced ?? producedLinks(rows, repository), [givenProduced, rows, repository]);
   // A file made then deleted drops off, as the host answers (local only: other machines' files
   // are never asked about).

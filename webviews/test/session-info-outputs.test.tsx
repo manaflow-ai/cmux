@@ -151,6 +151,35 @@ test("every Outputs row opens what it names: artifacts in the side panel, made f
   }
 });
 
+test("a temporary file opens once from its latest recorded write without needing the original", async () => {
+  const container = installDom();
+  const opened: Artifact[] = [];
+  const path = "/tmp/brief.md";
+  const write = (newText: string) =>
+    tool("Write", "edit", "completed", { diffs: [{ path, canonical: "/private/tmp/brief.md", newText }] });
+  const made = [activity([write("# Draft")], 3), activity([write("# Final")], 2), assistant(`See [brief](${path})`, 1)];
+  const base = chat(made);
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <SessionInfo
+        summary={base.summary}
+        rows={made}
+        documents={outputArtifacts(made)}
+        onOpenDocument={(artifact) => opened.push(artifact)}
+        sections={{ ...DEFAULT_SECTIONS, outputs: true }}
+      />,
+    );
+  });
+  const buttons = container.querySelectorAll<HTMLButtonElement>(
+    'ul[data-section="outputs"] button.acpmux-session-info-row',
+  );
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]!.textContent).toBe(`Final${translate("sessionInfo.outputs.artifact")}`);
+  await act(async () => buttons[0]!.click());
+  expect(opened).toEqual([{ path: "/private/tmp/brief.md", kind: "markdown", lang: "md", code: "# Final" }]);
+});
+
 test("a file the agent made, then deleted, drops off Outputs", async () => {
   const container = installDom();
   resetLinkStore();
