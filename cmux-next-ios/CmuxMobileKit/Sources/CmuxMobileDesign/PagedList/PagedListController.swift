@@ -396,9 +396,17 @@ final class PagedListCollectionView: UICollectionView {
     override func layoutSubviews() {
         laying += 1
         defer { laying -= 1 }
+        let t0 = PagedListTiming.now()
         willLayout?()
+        let t1 = PagedListTiming.now()
         super.layoutSubviews()
+        let t2 = PagedListTiming.now()
         didLayout?()
+        let t3 = PagedListTiming.now()
+        PagedListTiming.passes += 1
+        PagedListTiming.passNs += t3 - t0
+        PagedListTiming.willNs += t1 - t0
+        PagedListTiming.didNs += t3 - t2
     }
 
     /// The layer's layout ended (the outermost one): UIKit's own work after `layoutSubviews` is done.
@@ -407,8 +415,14 @@ final class PagedListCollectionView: UICollectionView {
     override func layoutSublayers(of layer: CALayer) {
         layingLayer += 1
         defer { layingLayer -= 1 }
+        let t0 = PagedListTiming.now()
         super.layoutSublayers(of: layer)
+        let t1 = PagedListTiming.now()
         if layingLayer == 1 { didLayoutLayer?() }
+        if layingLayer == 1 {
+            PagedListTiming.layerNs += PagedListTiming.now() - t0
+            PagedListTiming.layerExtraNs += PagedListTiming.now() - t1
+        }
     }
 
     #if DEBUG
@@ -798,6 +812,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A section of the list: the screen's sections in the list's look, with a header and a footer
     /// when they have one; the edges and the list's own header and footer plain and ungrouped.
     private func layoutSection(_ index: Int, _ environment: any NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+        let t0 = PagedListTiming.now()
+        defer { PagedListTiming.providerCalls += 1; PagedListTiming.providerNs += PagedListTiming.now() - t0 }
         guard case .rows(_, let header, let footer)? = dataSource.sectionIdentifier(for: index) else {
             return Self.plainSection(environment)
         }
@@ -920,6 +936,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// text or info changed is drawn again in place, and sections, headers and rows that come or go
     /// above the reader leave what they read where it was.
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
+        let tU = PagedListTiming.now()
+        defer { PagedListTiming.updates += 1; PagedListTiming.updateNs += PagedListTiming.now() - tU }
         // The diffable data source raises on a repeated id (a row or a section): a source that sends
         // one twice shows it once (the first).
         var seen = Set<Item.ID>()
@@ -1048,10 +1066,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // No diff animation: a page lands out of view, or under a reader who stays put; rows that
         // arrive at the newest end slide in on the list's spring below.
         keptStarts = nil
+        let tA = PagedListTiming.now()
         dataSource.apply(snapshot, animatingDifferences: false)
+        let tB = PagedListTiming.now()
+        PagedListTiming.applyNs += tB - tA
         keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
+        PagedListTiming.updateLayoutNs += PagedListTiming.now() - tB
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
