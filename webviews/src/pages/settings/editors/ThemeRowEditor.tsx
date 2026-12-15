@@ -86,11 +86,13 @@ export function ThemeRowEditor({ row, value, disabled, labelId, syncAppTheme = f
       // The pick replaces the slot in effect; the other keeps what it shows (a single stored name
       // moves to its own side's slot first, as the settings owner migrates it).
       onPick={async (name) => {
-        const result = !name ? await store.reset(row.key) : await store.set(row.key, formatThemeSpec(picked(name)));
-        if (splitAppTheme && result.ok) {
-          return store.set(APP_THEME_KEY, FOLLOW_TERMINAL);
-        }
-        return result;
+        // The theme and the App Theme that follows it go as one write and one reload, so the click
+        // commits the preview already on screen instead of reloading twice (Leo 2026-12-11).
+        const follow = splitAppTheme ? [{ key: APP_THEME_KEY, value: FOLLOW_TERMINAL }] : undefined;
+        if (name)
+          return store.set(row.key, formatThemeSpec(picked(name)), follow);
+        const result = await store.reset(row.key);
+        return follow && result.ok ? store.set(APP_THEME_KEY, FOLLOW_TERMINAL) : result;
       }}
       onPreview={(name, owner) =>
         name

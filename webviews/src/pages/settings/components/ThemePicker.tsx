@@ -4,7 +4,9 @@
 // does not: the preview follows the pointer once it rests on a row for DWELL_MS, so sweeping down
 // the list no longer flashes every theme across the whole app (the "loud" hover, Lawrence
 // 2026-10-18) or reloads every terminal's config per row. A right-click pins a row's preview so it
-// stays while the pointer moves on. Return or a click picks; Escape reverts. Every theme choice on
+// stays while the pointer moves on. A row that only scrolled under a resting pointer does not preview
+// either: scrolling the list never repaints the whole app under it (Leo 2026-12-11: "it is also slow to
+// scroll through"); the pointer moving again on a row does. Return or a click picks; Escape reverts. Every theme choice on
 // the page uses it: the terminal theme, the app theme, their light and dark sides, and a theme row
 // in search results (ThemeRowEditor). The button has one width, so a long name ellipsizes instead of
 // moving the row's controls. Each row has a star (appearance.favoriteThemes, Leo 2026-10-20: "you
@@ -133,8 +135,32 @@ export function ThemePicker({
     // The pointer passing over, or the list re-highlighting its first row while typing: wait for a rest.
     cancelDwell();
     if (target === showing.current) return;
+    // A row the list scrolled under a resting pointer (the browser's hover update after a scroll):
+    // no preview until the pointer itself moves.
+    if (by === "pointer" && scrolling.current) return;
     dwell.current = setTimeout(() => preview(target), DWELL_MS);
   };
+  // Set by a scroll of the open list, cleared by the pointer's own next move.
+  const scrolling = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    const scrolled = (event: Event) => {
+      if (!(event.target instanceof Element) || !event.target.closest(".theme-popover")) return;
+      scrolling.current = true;
+      if (dwell.current !== null) clearTimeout(dwell.current);
+      dwell.current = null;
+    };
+    const moved = (event: PointerEvent) => {
+      if (event.movementX !== 0 || event.movementY !== 0) scrolling.current = false;
+    };
+    document.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    document.addEventListener("pointermove", moved, { capture: true, passive: true });
+    return () => {
+      scrolling.current = false;
+      document.removeEventListener("scroll", scrolled, { capture: true });
+      document.removeEventListener("pointermove", moved, { capture: true });
+    };
+  }, [open]);
   const label = (name: string) => (custom(name) ? t("settingsPage.theme.custom", name) : name);
   const shown = pickerRows({ names, query, nullChoice, favorites });
   // The heading each group's first row carries (Starred, then All Themes).
