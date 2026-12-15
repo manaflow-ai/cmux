@@ -141,10 +141,7 @@ final class SidebarNowPlayingCardView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverArea = area
+        keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .activeInActiveApp])
     }
 
     override func mouseEntered(with event: NSEvent) {
