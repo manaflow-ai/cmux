@@ -161,7 +161,8 @@ pub fn receive(port: mach_port_t, timeout_ms: u32) -> Result<Option<Incoming>, M
     let word = |at: usize| u32::from_ne_bytes(buf[at..at + 4].try_into().unwrap_or_default());
     let bits = word(0);
     let size = (word(4) as usize).min(RECV_CAP);
-    let mut msg = Incoming { id: word(20) as i32, reply: word(8), ..Incoming::default() };
+    let mut msg =
+        Incoming { id: word(20) as i32, reply: word(8), ports: Vec::new(), body: Vec::new() };
     let mut at = HEADER;
     if bits & MACH_MSGH_BITS_COMPLEX != 0 {
         let count = word(at) as usize;
