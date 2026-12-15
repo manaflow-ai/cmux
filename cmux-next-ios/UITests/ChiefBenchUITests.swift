@@ -360,41 +360,56 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
 /// older messages the display held for 50 to 67 ms about every 0.3 s. The default history
 /// (mostly one-liners, pages at once) never showed it.
 final class ChiefBenchLongHistoryUITests: ChiefBenchCase {
-    /// Flings toward older messages while pages arrive from the server, back toward the newest,
-    /// then up again over ground already reached (pages from the phone's history).
+    /// Flings toward older messages (long bubbles shown for the first time), then a reader
+    /// faster than the pages: up through pages from the server, back down, and after a
+    /// relaunch up again through pages from the phone's history.
     @MainActor
-    func testFlingsThroughLongMessages() throws {
+    func testReadsUpThroughLongMessages() throws {
         defer { app?.terminate() }
         try launch(fresh: true, history: 6_000, pageDelayMs: 250, bodies: "long")
         send("open")
         pause(2.5)
         shot("long-newest")
         send("begin", ["name": "long-fling-older", "trace": true])
-        for _ in 0..<14 {
+        for _ in 0..<6 {
             fling(towardOlder: true)
             pause(0.25)
         }
         pause(2)
         send("end")
         shot("long-older")
-        send("begin", ["name": "long-fling-newer", "trace": true])
-        for _ in 0..<8 {
-            fling(towardOlder: false)
-            pause(0.25)
-        }
-        pause(2)
+        // Two screens a display frame: the reader reaches the loaded rows' edge and each page
+        // lands under a moving transcript, one after the other.
+        send("begin", ["name": "long-walk-older", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
         send("end")
-        send("begin", ["name": "long-fling-older-again", "trace": true])
-        for _ in 0..<8 {
-            fling(towardOlder: true)
-            pause(0.25)
-        }
-        pause(2)
+        send("begin", ["name": "long-walk-newer", "trace": true])
+        send("scroll", ["screens": 2.0, "times": 200, "gapMs": 16], timeout: 90)
+        pause(1.5)
         send("end")
         send("begin", ["name": "long-rest", "still": true])
         pause(3)
         send("end")
-        judge(try finish("long-history"), still: ["long-rest"])
+        let first = try finish("long-history")
+
+        // The app leaves the foreground (the transcript is kept), then a cold launch: the pages
+        // read above are in the phone's history.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+        try launch(fresh: false, history: 6_000, pageDelayMs: 250, bodies: "long")
+        send("open")
+        pause(3)
+        send("begin", ["name": "long-walk-kept", "trace": true])
+        send("scroll", ["screens": -2.0, "times": 600, "gapMs": 16], timeout: 90)
+        pause(1.5)
+        send("end")
+        let kept = try finish("long-history-kept")
+        judge(first, still: ["long-rest"])
+        judge(kept, still: [])
     }
 }
 
