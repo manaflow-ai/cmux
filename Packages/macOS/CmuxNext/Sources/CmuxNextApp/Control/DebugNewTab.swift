@@ -105,7 +105,7 @@ enum DebugNewTab {
         return .object(report)
     }
 
-    private static func opening(_ opening: NewTabSparePool.Opening) -> JSONValue {
+    private static func opening(_ opening: AgentPaneSpareOpening) -> JSONValue {
         .object(["spare": .bool(opening.spare), "idle": .bool(opening.idle), "cross_window": .bool(opening.crossWindow), "refit": .bool(opening.refit),
                  "ms": .number(opening.milliseconds)])
     }
