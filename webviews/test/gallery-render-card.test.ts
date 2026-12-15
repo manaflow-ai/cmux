@@ -12,6 +12,7 @@ import {
   buildGalleryCard,
   detectGalleryHost,
   discoverGalleryEntries,
+  pairedSidePath,
   parseRenderCardArgs,
   readCardSourceState,
   resolveHostModulePath,
@@ -178,12 +179,47 @@ describe("gallery render-card CLI and HTML assembler", () => {
     expect(script).toContain("screenshot(tab, { path: out })");
   });
 
-  test("buildGalleryCard bundles a paired Dark/Light interactive card under 1 MiB", async () => {
-    const result = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back", "--pair-schemes"]));
-    expect(result.paired).toEqual({ kind: "schemes", labels: ["Dark", "Light"] });
-    expect(result.bytes).toBeLessThanOrEqual(DEFAULT_MAX_HTML_BYTES);
-    expect(result.html).toStartWith("<!doctype html>");
-  }, 60_000);
+  // HQ#57760: each side of a pair is the card a single build of it makes, byte for byte, in either
+  // order; no side shares a document (chip host, experiment overrides, media) with the other.
+  test("a paired build's sides equal their single builds, in both orders", async () => {
+    const single = async (...args: string[]) => (await buildGalleryCard(parseRenderCardArgs(args))).sha256;
+    const markers = await single("annotations.overlay/markers");
+    const editor = await single("annotations.overlay/editor-new");
+    expect(markers).not.toBe(editor);
+    const ab = await buildGalleryCard(
+      parseRenderCardArgs(["annotations.overlay", "--pair-variants", "markers,editor-new"]),
+    );
+    const ba = await buildGalleryCard(
+      parseRenderCardArgs(["annotations.overlay", "--pair-variants", "editor-new,markers"]),
+    );
+    expect(ab.pair?.map((side) => side.sha256)).toEqual([markers, editor]);
+    expect(ba.pair?.map((side) => side.sha256)).toEqual([editor, markers]);
+    expect(ab.paired).toEqual({ kind: "variants", labels: ["markers", "editor-new"] });
+    expect(ab.html.match(/<iframe sandbox="allow-scripts" srcdoc=/g)).toHaveLength(2);
+  }, 180_000);
+
+  test("a Dark/Light pair is the entry built once per scheme, each side under 1 MiB", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-card-pair-"));
+    try {
+      const out = path.join(dir, "card.html");
+      const result = await buildGalleryCard(
+        parseRenderCardArgs(["pages.changelog.go-back", "--pair-schemes", "--out", out]),
+      );
+      const dark = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back", "--scheme", "dark"]));
+      const light = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back", "--scheme", "light"]));
+      expect(result.paired).toEqual({ kind: "schemes", labels: ["Dark", "Light"] });
+      expect(result.pair?.map((side) => side.sha256)).toEqual([dark.sha256, light.sha256]);
+      expect(result.pair?.map((side) => side.path)).toEqual([
+        pairedSidePath(out, "left"),
+        pairedSidePath(out, "right"),
+      ]);
+      expect(fs.readFileSync(pairedSidePath(out, "left"), "utf8")).toBe(dark.html);
+      expect(fs.existsSync(out)).toBe(false);
+      for (const side of result.pair ?? []) expect(side.bytes).toBeLessThanOrEqual(DEFAULT_MAX_HTML_BYTES);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
 
   test("source provenance distinguishes unavailable, clean and dirty Git checkouts", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-card-provenance-"));

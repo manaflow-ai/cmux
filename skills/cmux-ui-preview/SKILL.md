@@ -22,15 +22,17 @@ capture it in one command and render it directly in chat:
 2. **Show a 1:1 interactive card in chat** (zero HTML tokens in model context via `render({ path })`):
    ```bash
    cd webviews && bun run gallery:card <entry>[/<variant>] --out /tmp/preview.html
-   # Side-by-side variants or Dark | Light inside one interactive card:
+   # Side-by-side variants or Dark | Light: each side is built as its own independent card
+   # (/tmp/pair.left.html and /tmp/pair.right.html), exactly what a single build of it makes:
    bun run gallery:card <entry> --pair-variants before-var,after-var --labels "Before,After" --out /tmp/pair.html
    bun run gallery:card <entry>[/<variant>] --pair-schemes --out /tmp/schemes.html
    ```
    Then render it right above your answer via `cmux_exec`:
    ```js
-   // Single card (or single card with --pair-variants / --pair-schemes):
+   // Single card:
    await cmux.render({ path: "/tmp/preview.html", title: "Component — 1:1 Interactive Preview" });
-   // Pair two separate built cards (for example Before from base commit vs After from your branch):
+   // A --pair-* build's two sides (/tmp/pair.left.html, /tmp/pair.right.html), or two separate
+   // built cards (for example Before from base commit vs After from your branch):
    await cmux.render({
      pair: [
        { path: "/tmp/before.html", label: "Before" },

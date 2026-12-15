@@ -47,9 +47,10 @@ never because it exists. The person's own instructions win.
 ## Live HTML cards (`render`)
 
 - For cmux webview components with a `*.gallery.ts(x)` entry, bundle a 1:1 interactive card with
-  `cd webviews && bun run gallery:card <entry>[/<variant>] --out /tmp/card.html` (add `--pair-variants a,b`
-  or `--pair-schemes` for side-by-side panes, or `--for <file>` to find the entry) and render it
-  with zero HTML tokens in context via `cmux.render({ path: "/tmp/card.html", title })`. To pair
+  `cd webviews && bun run gallery:card <entry>[/<variant>] --out /tmp/card.html` (or `--for <file>` to find the entry) and render it
+  with zero HTML tokens in context via `cmux.render({ path: "/tmp/card.html", title })`.
+  `--pair-variants a,b` or `--pair-schemes` with `--out /tmp/card.html` builds each side as its own
+  independent card (`/tmp/card.left.html`, `/tmp/card.right.html`) for `render({ pair })`. To pair
   two separate HTML cards (for example Before from base commit vs After from your branch), pass
   `cmux.render({ pair: [{ path: "/tmp/before.html", label: "Before" }, { path: "/tmp/after.html", label: "After" }], title })`.
 - Design every custom rendered card like a quiet native macOS surface (Linear / Vercel restraint):

@@ -54,9 +54,9 @@ export type GalleryHostKind = GalleryEntry["host"];
 export type RenderCardOptions = {
   entry: string;
   variant?: string;
-  /** Pair two variants of the same component entry side-by-side inside one live card. */
+  /** Pair two variants of the same entry: two independent single-card builds, one per side. */
   pairVariants?: [string, string];
-  /** Pair Dark and Light schemes side-by-side inside one live card. */
+  /** Pair Dark and Light: the same entry built once per scheme, each side its own document. */
   pairSchemes?: boolean;
   /** Custom labels for the two paired panes (`[left, right]`). */
   labels?: [string, string];
@@ -115,7 +115,14 @@ export type RenderCardResult = {
   video?: string;
   captureMs?: number;
   paired?: { kind: "variants" | "schemes"; labels: [string, string] };
+  /**
+   * A paired build's two sides, each an independent single-card build (its own document, chip
+   * host, experiment overrides and color scheme): pass the paths to `render({ pair })`.
+   */
+  pair?: [PairedSide, PairedSide];
 };
+
+export type PairedSide = { label: string; sha256: string; bytes: number; path?: string };
 
 export type DiscoveredGalleryEntry = {
   id: string;
@@ -326,8 +333,8 @@ function usage(): string {
     "       bun run gallery:card --list [--json]",
     "       bun run gallery:card --for <file> [--for <file2> ...] [--json]",
     "  --variant <name>            initial variant (or pass <entry>/<variant>)",
-    "  --pair-variants <a,b>       render two component variants side-by-side in one interactive card",
-    "  --pair-schemes              render Dark and Light themes side-by-side in one interactive card",
+    "  --pair-variants <a,b>       build variants a and b as two independent cards (--out X.html writes X.left/right.html for render({pair}))",
+    "  --pair-schemes              build the entry once in Dark and once in Light, as two independent cards",
     "  --labels <left,right>       labels for paired panes (default: variant names or Dark,Light)",
     "  --scheme <auto|dark|light>  initial appearance (default: auto, follows chat pane)",
     "  --dark-theme <name>         Ghostty dark theme name",
@@ -563,9 +570,6 @@ function generateVirtualEntry(input: {
     lightThemeName: input.options.lightTheme,
     width: input.options.width,
     bare: input.options.bare,
-    ...(input.options.pairVariants ? { pairVariants: input.options.pairVariants } : {}),
-    ...(input.options.pairSchemes ? { pairSchemes: true } : {}),
-    ...(input.options.labels ? { pairLabels: input.options.labels } : {}),
   };
   return [
     `import entry from ${JSON.stringify(input.entryAbsPath)};`,
@@ -672,6 +676,7 @@ function sha256(text: string): string {
 
 /** Builds one real gallery entry into a self-contained offline interactive HTML card. */
 export async function buildGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
+  if (options.pairVariants || options.pairSchemes) return buildPairedGalleryCard(options);
   const started = performance.now();
   const checkout = readCardSourceState(webviewsRoot);
   ensureGeneratedStrings();
@@ -690,16 +695,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     (exportedAt >= 0 ? /\btitle\s*:\s*"([^"]+)"/.exec(sourceText.slice(exportedAt)) : null) ??
     /\btitle\s*:\s*"([^"]+)"/.exec(sourceText);
   const baseTitle = titleMatch?.[1] ?? options.entry;
-  const pairLabels: [string, string] | undefined = options.pairVariants
-    ? (options.labels ?? options.pairVariants)
-    : options.pairSchemes
-      ? (options.labels ?? ["Dark", "Light"])
-      : undefined;
-  const cardTitle = pairLabels
-    ? `${baseTitle} — ${pairLabels[0]} vs ${pairLabels[1]}`
-    : options.variant
-      ? `${baseTitle} — ${options.variant}`
-      : baseTitle;
+  const cardTitle = options.variant ? `${baseTitle} — ${options.variant}` : baseTitle;
 
   const output = await build({
     configFile: false,
@@ -770,20 +766,13 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     fs.writeFileSync(options.out, assembled.html, "utf8");
   }
 
-  const paired = options.pairVariants
-    ? { kind: "variants" as const, labels: pairLabels! }
-    : options.pairSchemes
-      ? { kind: "schemes" as const, labels: pairLabels! }
-      : undefined;
-
   let captured: { screenshot?: string; video?: string; captureMs?: number } | undefined;
   if (options.screenshot || options.video) {
-    const defaultViewport = paired ? { width: 1120, height: 440 } : { width: 720, height: 420 };
     captured = await captureGalleryCard({
       html: assembled.html,
       screenshot: options.screenshot,
       video: options.video,
-      viewport: options.viewport ?? defaultViewport,
+      viewport: options.viewport ?? { width: 720, height: 420 },
       fps: options.fps,
       steps: options.steps,
     });
@@ -791,9 +780,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
 
   return {
     entry: options.entry,
-    variant: options.pairVariants
-      ? `${options.pairVariants[0]},${options.pairVariants[1]}`
-      : (options.variant ?? "(default)"),
+    variant: options.variant ?? "(default)",
     title: cardTitle,
     host: resolved.host,
     html: assembled.html,
@@ -815,7 +802,106 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     ...(captured?.screenshot ? { screenshot: captured.screenshot } : {}),
     ...(captured?.video ? { video: captured.video } : {}),
     ...(captured?.captureMs !== undefined ? { captureMs: captured.captureMs } : {}),
-    ...(paired ? { paired } : {}),
+  };
+}
+
+/** `card.html` -> `card.<side>.html`: where a paired build writes each side. */
+export function pairedSidePath(out: string, side: "left" | "right"): string {
+  const ext = path.extname(out);
+  return `${ext ? out.slice(0, -ext.length) : out}.${side}${ext || ".html"}`;
+}
+
+/**
+ * A review/capture page showing two built cards side by side, each in its own sandboxed frame.
+ * Only the trusted capture layer and a person's browser load it; a chat card gets the two side
+ * files through `render({ pair })`, whose renderer gives each its own frame.
+ */
+export function composePairReviewHtml(title: string, labels: [string, string], sides: [string, string]): string {
+  const pane = (label: string, html: string) =>
+    `<section><div class="label">${escapeHtmlText(label)}</div><iframe sandbox="allow-scripts" srcdoc="${html
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")}"></iframe></section>`;
+  return [
+    `<!doctype html><html data-gallery-card-ready="1"><head><meta charset="utf-8"><title>${escapeHtmlText(title)}</title>`,
+    "<style>body{margin:0;font:12px -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText}",
+    "main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:12px}",
+    "@media (max-width:560px){main{grid-template-columns:minmax(0,1fr)}}",
+    ".label{font-weight:600;opacity:.7;padding:0 0 6px}iframe{display:block;width:100%;height:380px;border:0}</style>",
+    `</head><body><main id="root">${pane(labels[0], sides[0])}${pane(labels[1], sides[1])}</main></body></html>`,
+  ].join("");
+}
+
+/**
+ * A pair is two single-card builds, never two React roots in one document (HQ#57760): each
+ * side keeps its own chip host, experiment overrides, `matchMedia` and color-scheme rules, so
+ * each side is byte-for-byte the card a single build of it makes, in either order.
+ */
+async function buildPairedGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
+  const started = performance.now();
+  const kind = options.pairVariants ? ("variants" as const) : ("schemes" as const);
+  const labels: [string, string] = options.labels ?? options.pairVariants ?? ["Dark", "Light"];
+  const {
+    pairVariants: _pairVariants,
+    labels: _labels,
+    out: _out,
+    screenshot: _screenshot,
+    video: _video,
+    ...single
+  } = options;
+  const sideOptions = ([0, 1] as const).map((index): RenderCardOptions => ({
+    ...single,
+    pairSchemes: false,
+    ...(options.pairVariants
+      ? { variant: options.pairVariants[index] }
+      : { scheme: index === 0 ? ("dark" as const) : ("light" as const) }),
+  }));
+  const left = await buildGalleryCard(sideOptions[0]!);
+  const right = await buildGalleryCard(sideOptions[1]!);
+  const baseTitle = options.pairVariants ? left.title.slice(0, -` — ${options.pairVariants[0]}`.length) : left.title;
+  const title = `${baseTitle} — ${labels[0]} vs ${labels[1]}`;
+  const html = composePairReviewHtml(title, labels, [left.html, right.html]);
+  const paths = options.out
+    ? ([pairedSidePath(options.out, "left"), pairedSidePath(options.out, "right")] as const)
+    : undefined;
+  if (paths) {
+    fs.mkdirSync(path.dirname(path.resolve(paths[0])), { recursive: true });
+    fs.writeFileSync(paths[0], left.html, "utf8");
+    fs.writeFileSync(paths[1], right.html, "utf8");
+  }
+  let captured: { screenshot?: string; video?: string; captureMs?: number } | undefined;
+  if (options.screenshot || options.video) {
+    captured = await captureGalleryCard({
+      html,
+      screenshot: options.screenshot,
+      video: options.video,
+      viewport: options.viewport ?? { width: 1120, height: 440 },
+      fps: options.fps,
+      steps: options.steps,
+    });
+  }
+  const side = (result: RenderCardResult, index: 0 | 1): PairedSide => ({
+    label: labels[index],
+    sha256: result.sha256,
+    bytes: result.bytes,
+    ...(paths ? { path: path.resolve(paths[index]) } : {}),
+  });
+  const { out: _leftOut, ...leftSummary } = left;
+  return {
+    ...leftSummary,
+    variant: options.pairVariants ? `${options.pairVariants[0]},${options.pairVariants[1]}` : left.variant,
+    title,
+    html,
+    sha256: sha256(html),
+    presentation: { ...left.presentation, requestedScheme: options.scheme },
+    bytes: left.bytes + right.bytes,
+    rawBytes: left.rawBytes + right.rawBytes,
+    compressed: left.compressed || right.compressed,
+    buildMs: Math.round(performance.now() - started),
+    ...(captured?.screenshot ? { screenshot: captured.screenshot } : {}),
+    ...(captured?.video ? { video: captured.video } : {}),
+    ...(captured?.captureMs !== undefined ? { captureMs: captured.captureMs } : {}),
+    paired: { kind, labels },
+    pair: [side(left, 0), side(right, 1)],
   };
 }
 
@@ -845,6 +931,10 @@ if (import.meta.main) {
     } else {
       const parts: string[] = [];
       if (result.out) parts.push(`card=${result.out}`);
+      if (result.pair?.[0].path && result.pair[1].path)
+        parts.push(
+          `pair=${result.pair[0].path},${result.pair[1].path} (render({ pair: [{ path, label }, { path, label }] }))`,
+        );
       if (result.screenshot) parts.push(`screenshot=${result.screenshot}`);
       if (result.video) parts.push(`video=${result.video}`);
       process.stderr.write(
