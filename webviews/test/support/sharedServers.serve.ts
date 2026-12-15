@@ -28,7 +28,24 @@ import { chromium } from "playwright";
 import { SHARED_SERVERS_ENV, type SharedAddress, type ViteKey } from "./sharedServers";
 import { useSystemChrome } from "./systemChrome";
 
-type Lent<T> = { value: Promise<T>; holder: number | null; lease: string };
+type Lent<T> = {
+  value: Promise<T>;
+  holder: number | null;
+  lease: string;
+  pool: Lent<T>[];
+  lastUsed: number;
+  stop: () => void;
+};
+
+// Idle servers kept warm for the next file, past which the least recently used one stops. Each Vite server holds
+// its config's module graph (hundreds of MB) and each Chromium its own processes: kept without a bound, every
+// config times every width the run ever reached stayed alive, and a 6 GB fleet slot ran out of memory.
+const idleMax = (name: string, fallback: number) => {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value >= 0 ? value : fallback;
+};
+const VITE_IDLE_MAX = idleMax("CMUX_WEB_TEST_SHARED_VITE_IDLE", 3);
+const CHROMIUM_IDLE_MAX = idleMax("CMUX_WEB_TEST_SHARED_CHROMIUM_IDLE", 2);
 
 const cacheRoot = process.env.CMUX_WEB_TEST_SHARED_CACHE_DIR || mkdtempSync(path.join(tmpdir(), "cmux-shared-vite-"));
 const children = new Set<ChildProcess>();
@@ -37,7 +54,7 @@ const browsers: Lent<{ wsEndpoint: () => string; close: () => Promise<void> }>[]
 const leases = new Map<string, Lent<unknown>>();
 const counts = { chromium: { asks: 0, started: 0 }, vite: {} as Record<string, { asks: number; started: number }> };
 
-function startVite(key: ViteKey, id: string, index: number): Promise<SharedAddress> {
+function startVite(key: ViteKey, id: string, index: number): { value: Promise<SharedAddress>; stop: () => void } {
   const cache = path.join(cacheRoot, `${id}-${index}`);
   // The first server's optimized dependencies, once it has them: a later one starts warm, as the runner seeds a
   // file's own cache from its config's warming file.
@@ -57,7 +74,7 @@ function startVite(key: ViteKey, id: string, index: number): Promise<SharedAddre
     stdio: ["ignore", "pipe", "inherit"],
   });
   children.add(child);
-  return new Promise<SharedAddress>((resolve, reject) => {
+  const value = new Promise<SharedAddress>((resolve, reject) => {
     let out = "";
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (chunk: string) => {
@@ -70,31 +87,60 @@ function startVite(key: ViteKey, id: string, index: number): Promise<SharedAddre
       reject(new Error(`shared Vite server for ${key.configFile} exited (${code ?? signal})`));
     });
   });
+  return { value, stop: () => child.kill("SIGTERM") };
 }
 
 function startChromium() {
   // The same system Chrome a file's own launch gets (test/preload.ts wraps every launch the same way).
-  return chromium.launchServer({ headless: true, host: "127.0.0.1" });
+  const value = chromium.launchServer({ headless: true, host: "127.0.0.1" });
+  return { value, stop: () => void value.then((browser) => browser.close()).catch(() => {}) };
 }
 useSystemChrome(chromium as unknown as Parameters<typeof useSystemChrome>[0]);
 
+let started = 0;
 /** An idle member of `pool` lent to `pid`, or a new one from `start`. A member that failed to start is dropped. */
-function lend<T>(pool: Lent<T>[], pid: number, prefix: string, start: (index: number) => Promise<T>): Lent<T> {
-  let lent = pool.find((member) => member.holder === null);
-  if (lent) {
-    lent.holder = pid;
-    return lent;
+function lend<T>(
+  pool: Lent<T>[],
+  pid: number,
+  prefix: string,
+  start: (index: number) => { value: Promise<T>; stop: () => void },
+): Lent<T> {
+  const idle = pool.find((member) => member.holder === null);
+  if (idle) {
+    idle.holder = pid;
+    idle.lastUsed = Date.now();
+    return idle;
   }
-  const index = pool.length;
-  lent = { value: start(index), holder: pid, lease: `${prefix}#${index}` };
-  const member = lent;
+  const index = started++;
+  const { value, stop } = start(index);
+  const member: Lent<T> = { value, stop, holder: pid, lease: `${prefix}#${index}`, pool, lastUsed: Date.now() };
   pool.push(member);
-  leases.set(member.lease, member as Lent<unknown>);
-  member.value.catch(() => {
-    pool.splice(pool.indexOf(member), 1);
-    leases.delete(member.lease);
-  });
+  leases.set(member.lease, member as unknown as Lent<unknown>);
+  value.catch(() => drop(member as unknown as Lent<unknown>));
   return member;
+}
+
+function drop(member: Lent<unknown>) {
+  const at = member.pool.indexOf(member);
+  if (at >= 0) member.pool.splice(at, 1);
+  leases.delete(member.lease);
+}
+
+/** Stops the least recently used idle members past `max`, across `pools`. */
+function trim(pools: Iterable<Lent<unknown>[]>, max: number) {
+  const idle = [...pools].flat().filter((member) => member.holder === null);
+  idle.sort((a, b) => a.lastUsed - b.lastUsed);
+  for (const member of idle.slice(0, Math.max(0, idle.length - max))) {
+    drop(member);
+    member.stop();
+  }
+}
+
+function giveBack(member: Lent<unknown>) {
+  member.holder = null;
+  member.lastUsed = Date.now();
+  if (member.lease.startsWith("chromium")) trim([browsers as Lent<unknown>[]], CHROMIUM_IDLE_MAX);
+  else trim(vitePools.values() as Iterable<Lent<unknown>[]>, VITE_IDLE_MAX);
 }
 
 function alive(pid: number) {
@@ -152,7 +198,7 @@ const server = Bun.serve({
       }
       if (pathname === "/release") {
         const lent = leases.get(String(body.lease));
-        if (lent) lent.holder = null;
+        if (lent) giveBack(lent);
         return json({ released: Boolean(lent) });
       }
       return json({ error: `no route ${pathname}` }, 404);
@@ -164,8 +210,8 @@ const server = Bun.serve({
 
 // A lease whose file has exited goes back to its pool.
 setInterval(() => {
-  for (const lent of leases.values())
-    if (lent.holder !== null && lent.holder > 0 && !alive(lent.holder)) lent.holder = null;
+  for (const lent of [...leases.values()])
+    if (lent.holder !== null && lent.holder > 0 && !alive(lent.holder)) giveBack(lent);
 }, 1_000).unref();
 
 let stopping = false;
