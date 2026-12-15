@@ -12,6 +12,8 @@ on:
   pull_request:
     branches: [feat-cmux-next, main]
     types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "**"
   workflow_dispatch:
     inputs:
       pr:
