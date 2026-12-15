@@ -33,6 +33,8 @@ main-thread busy ms per frame), `debug.journal` (the mouse-up's event time) and,
   picture on more than a third of the sampled pixels (only pixels can tell a page that has not painted); and
   `pixel_noise_frames`, the same test on the frames at rest before the press, which bounds what live content adds;
 - `jumps`: a pane whose rect changes again after it rested (unchanged for `REST_FRAMES` frames) since the commit.
+- `ownership`: split/join verification from workspace snapshots outside the measured trace (matched, mismatch or
+  unverified). Only matched ownership and observed motion contribute to the successful tab-drop statistics.
 
 Report only: no threshold fails the run (exit 0 unless the app never came up). Out: --json (the report), and per drop
 the trace file in --out.
@@ -45,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import struct
@@ -200,6 +203,95 @@ def pixel_late(head: dict, frames: list, scale: float, rects: dict, after_s: flo
             "pixel_frames": len(frames)}
 
 
+def workspace_tab_ownership(snapshot: dict, workspace: str | None) -> dict[str, set[str]] | None:
+    """Read tab identities from snapshot.get, independently of presentation trace rows."""
+    if not workspace:
+        return None
+    try:
+        topology = snapshot["topology"]
+        if (topology.get("loaded") is not True or topology.get("daemon_state") != "connected"
+                or topology.get("settling") is not False):
+            return None
+        matches = [w for w in topology["workspaces"] if workspace in (w.get("id"), w.get("key"))]
+        if len(matches) != 1:
+            return None
+        owners: dict[str, set[str]] = {}
+        seen: set[str] = set()
+        for screen in matches[0]["screens"]:
+            for pane in screen["panes"]:
+                pane_id = pane["id"]
+                if not isinstance(pane_id, str) or not pane_id or pane_id in owners:
+                    return None
+                tabs = set()
+                for tab in pane["tabs"]:
+                    tab_id = tab["id"]
+                    if not isinstance(tab_id, str) or not tab_id or tab_id in seen:
+                        return None
+                    seen.add(tab_id)
+                    tabs.add(tab_id)
+                owners[pane_id] = tabs
+        return owners
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def tab_drop_ownership(what: str, before: dict | None, after: dict | None,
+                       source: str | None, target: str | None) -> str:
+    """Check logical ownership independently of observed motion.
+
+    For a split, one tab must leave the intended source for the sole new pane;
+    for a join, the sole source tab must arrive in the intended destination.
+    Other tab memberships must be identical. The split's precise destination
+    edge and which source tab was grabbed need additional evidence.
+    """
+    if before is None or after is None or source == target or source not in before or target not in before:
+        return "unverified"
+    expected = dict(before)
+    if what == "split":
+        if len(before[source]) < 2:
+            return "unverified"
+        added = after.keys() - before.keys()
+        if len(added) != 1 or source not in after:
+            return "mismatch"
+        new_pane = next(iter(added))
+        moved = before[source] - after[source]
+        if len(moved) != 1:
+            return "mismatch"
+        expected[source] = before[source] - moved
+        expected[new_pane] = moved
+    elif what == "join":
+        if len(before[source]) != 1:
+            return "unverified"
+        expected[target] = before[target] | expected.pop(source)
+    else:
+        return "unverified"
+    return "matched" if expected == after else "mismatch"
+
+
+def pane_swap_outcome(before: dict | None, after: dict | None,
+                      before_owners: dict | None, after_owners: dict | None,
+                      source: str | None, target: str | None) -> str:
+    """Check the fixed-viewport swap fixture: exchange two pane rectangles, keep their tabs.
+
+    The pane IDs, not tab IDs, exchange layout slots. This does not certify a
+    swap when a camera move or other layout edit changes the viewport geometry.
+    """
+    if (not before or not after or before_owners is None or after_owners is None
+            or source == target or source not in before or target not in before
+            or not before.keys() <= before_owners.keys() or not after.keys() <= after_owners.keys()):
+        return "unverified"
+    for rect in (*before.values(), *after.values()):
+        if len(rect) < 4 or not all(math.isfinite(v) for v in rect[:4]) or min(rect[2:4]) <= 0:
+            return "unverified"
+    if not _moved(before[source], before[target]):
+        return "unverified"
+    if before_owners != after_owners or before.keys() != after.keys():
+        return "mismatch"
+    expected = dict(before)
+    expected[source], expected[target] = expected[target], expected[source]
+    return "mismatch" if _layout_differs(expected, after) else "matched"
+
+
 def judge_drop(drop: dict) -> dict:
     """One drop's numbers from its trace (`samples`, `t0_s`, `refresh_ms`), its input times (`press_s`,
     `first_move_s`, `up_s`, host seconds), `frames` (debug.frames raw) and optional `scan` ((head, frames, scale))."""
@@ -228,7 +320,8 @@ def judge_drop(drop: dict) -> dict:
         result["lift_ms"] = round((at[lifted] - first_move) * 1000, 2) if lifted is not None and at[lifted] < up + 0.5 else None
 
     # The commit: the first frame after that whose layout differs; it shows at the next vsync (`at + refresh`). A pane
-    # swap keeps every layout pane's rect and moves the tabs between them: its commit is the strips' change.
+    # swap exchanges pane IDs at fixed slots. Strip changes can also mark motion onset; the
+    # independent settled-state oracle in Driver.measure decides whether the requested swap succeeded.
     swap = drop.get("gesture") == "pane"
     def changed(i: int, j: int) -> bool:
         return _layout_differs(maps[i], maps[j]) or (swap and _tabs_key(samples[i]) != _tabs_key(samples[j]))
@@ -246,6 +339,21 @@ def judge_drop(drop: dict) -> dict:
         result["drop_ms_send"] = round(max(0.0, shown - float(drop["up_send_s"])) * 1000, 2)
     final = maps[-1]
     result["panes_after"] = len(final)
+    # Geometry change proves motion onset, not that a split or join happened.
+    # The benchmark splits a tab out of a multi-tab pane, then joins a
+    # single-tab pane back. The initial and final pane sets must therefore
+    # differ by exactly one identity in the requested direction.
+    before = set(maps[pre])
+    after = set(final)
+    if drop.get("gesture") == "tab" and drop.get("what") in ("split", "join"):
+        if drop["what"] == "split":
+            matches = before < after and len(after) == len(before) + 1
+        else:
+            matches = after < before and len(before) == len(after) + 1
+        result["topology_matches"] = matches
+        if not matches:
+            result["landed"] = False
+            result["note"] = "final pane topology does not match the requested " + drop["what"]
     last_change = max((i for i in range(commit, len(samples)) if i == commit or changed(i, i - 1)), default=commit)
     result["settle_ms"] = round((at[last_change] - up) * 1000, 1)
 
@@ -304,6 +412,7 @@ def summarize(drops: list[dict]) -> dict:
         return {"p50": round(_percentile(values, 0.5), 2), "max": round(max(values), 2), "n": len(values)}
 
     pixel = [d for d in landed if d.get("pixel_measured")]
+    landed_blanks = [d["blank_frames"] for d in landed if d.get("blank_frames") is not None]
     return {
         "drops": len(drops), "landed": len(landed),
         "drop_ms": spread("drop_ms"), "lift_ms": spread("lift_ms"), "settle_ms": spread("settle_ms"),
@@ -312,7 +421,7 @@ def summarize(drops: list[dict]) -> dict:
         "drag_frames": total("drag_frames"), "drop_frames_counted": total("drop_frames"),
         "main_max_ms": max([d.get(k) or 0 for d in drops for k in ("drag_main_max_ms", "drop_main_max_ms")], default=None),
         "blank_frames": total("blank_frames"),
-        "blank_frames_per_drop": round(total("blank_frames") / len(landed), 2) if landed and total("blank_frames") is not None else None,
+        "blank_frames_per_drop": round(sum(landed_blanks) / len(landed_blanks), 2) if landed_blanks else None,
         "jumps": total("jumps"),
         "pixel_late_frames": sum(d["pixel_late_frames"] for d in pixel) if pixel else None,
         "pixel_late_per_drop": round(sum(d["pixel_late_frames"] for d in pixel) / len(pixel), 2) if pixel else None,
@@ -592,6 +701,16 @@ class Driver:
 
     def measure(self, start: tuple, end: tuple, modifiers: list, meta: dict, name: str) -> dict:
         """One drop: recorder, trace and frame probe around the drag, then the judge's input."""
+        check_swap = meta.get("gesture") == "pane" and meta.get("what") in ("swap", "swap back")
+        check_ownership = check_swap or (meta.get("gesture") == "tab" and meta.get("what") in ("split", "join"))
+        before_rects = self.panes() if check_swap else None
+        workspace, before_owners = None, None
+        if check_ownership:
+            snapshot = self.rpc("snapshot.get")
+            topology = snapshot.get("topology")
+            focus = topology.get("focus") if isinstance(topology, dict) else None
+            workspace = self.workspace or (focus.get("workspace") if isinstance(focus, dict) else None)
+            before_owners = workspace_tab_ownership(snapshot, workspace)
         record = None
         if self.pixels and self.scale:
             sample = self.rest()
@@ -635,13 +754,34 @@ class Driver:
         verdict["samples"] = len((drop.get("trace") or {}).get("samples") or [])
         verdict["winner_before_up"] = self.last_winner
         verdict["stalls"] = stall_stacks(hangs)
-        verdict["panes_rest_after"] = len(self.panes())
+        settled = self.settle(f"the window after {name}")  # outside the measured trace
+        rest_after = self.panes()
+        if check_ownership:
+            after_owners = workspace_tab_ownership(self.rpc("snapshot.get"), workspace) if settled else None
+            source, target = meta.get("source_pane"), meta.get("target_pane")
+            verdict["source_pane"], verdict["target_pane"] = source, target
+            if check_swap:
+                outcome = pane_swap_outcome(before_rects, rest_after if settled else None,
+                                            before_owners, after_owners, source, target)
+                verdict["swap_outcome"] = outcome
+                if outcome != "matched":
+                    verdict["landed"] = False
+                    verdict.setdefault("note", "pane swap " + outcome)
+            else:
+                ownership = tab_drop_ownership(meta["what"], before_owners, after_owners, source, target)
+                verdict["ownership"] = ownership
+                if ownership != "matched":
+                    verdict["landed"] = False
+                    verdict.setdefault("note", "tab ownership " + ownership)
+                elif meta["what"] == "split":
+                    verdict["created_pane"] = next(iter(after_owners.keys() - before_owners.keys()))
+        verdict["panes_rest_after"] = len(rest_after)
         print("PANE-DRAG drop " + json.dumps({k: verdict.get(k) for k in (
             "gesture", "kind", "drop", "landed", "note", "error", "panes_before", "panes_after", "drop_ms", "lift_ms",
-            "blank_frames", "jumps", "up_from", "samples", "pixel_measured", "winner_before_up", "panes_rest_after")})[:900], flush=True)
+            "blank_frames", "jumps", "up_from", "samples", "pixel_measured", "ownership", "swap_outcome", "source_pane", "target_pane",
+            "created_pane", "winner_before_up", "panes_rest_after")})[:900], flush=True)
         for stall in verdict["stalls"][:3]:
             print(f"PANE-DRAG stall {stall['ms']} ms ({stall['kind']}): " + " < ".join(stall["frames"]), flush=True)
-        self.settle(f"the window after {name}")  # the next drop starts from a window at rest
         return verdict
 
     def tab_drops(self, drops: int, kinds: dict) -> list:
@@ -670,20 +810,24 @@ class Driver:
             tr = target[1]
             name = f"tab-{len(panes)}-{pair}"
             split = self.measure((tx + tw / 2, ty + th / 2), (tr[0] + tr[2] / 2, tr[1] + tr[3] * 0.9), [],
-                                 {"gesture": "tab", "kind": kind, "what": "split"}, name + "-split")
+                                 {"gesture": "tab", "kind": kind, "what": "split",
+                                   "source_pane": pane, "target_pane": target[0]}, name + "-split")
             out.append(split)
+            if split.get("ownership") != "matched":
+                continue  # do not drag an unrelated pane after a failed split
             # Back: the new pane's only tab onto the source pane's center (a join).
             after = self.panes()
-            new = [p for p in after if p not in panes]
-            if not new or pane not in after:
+            new_pane = split.get("created_pane")
+            if new_pane not in after or new_pane in panes or pane not in after:
                 continue
-            strip_new = self.strip_of(after[new[0]], self.strips())
+            strip_new = self.strip_of(after[new_pane], self.strips())
             if not strip_new or not strip_new.get("tabs"):
                 continue
             nx, ny, nw, nh = strip_new["tabs"][0]["frame"]
             home = after[pane]
             out.append(self.measure((nx + nw / 2, ny + nh / 2), (home[0] + home[2] / 2, home[1] + home[3] / 2), [],
-                                    {"gesture": "tab", "kind": kind, "what": "join"}, name + "-join"))
+                                    {"gesture": "tab", "kind": kind, "what": "join",
+                                      "source_pane": new_pane, "target_pane": pane}, name + "-join"))
         return out
 
     @staticmethod
@@ -728,8 +872,12 @@ class Driver:
                 break
             tr = target[1]
             name = f"pane-{len(panes)}-{pair}"
-            out.append(self.measure(point, (tr[0] + tr[2] / 2, tr[1] + tr[3] / 2), ["option"],
-                                    {"gesture": "pane", "kind": kind, "what": "swap"}, name + "-swap"))
+            swapped = self.measure(point, (tr[0] + tr[2] / 2, tr[1] + tr[3] / 2), ["option"],
+                                   {"gesture": "pane", "kind": kind, "what": "swap",
+                                    "source_pane": pane, "target_pane": target[0]}, name + "-swap")
+            out.append(swapped)
+            if swapped.get("swap_outcome") != "matched":
+                continue
             after = self.panes()
             if pane not in after or target[0] not in after:
                 continue
@@ -739,7 +887,8 @@ class Driver:
                 continue
             home = after[target[0]]
             out.append(self.measure(back, (home[0] + home[2] / 2, home[1] + home[3] / 2), ["option"],
-                                    {"gesture": "pane", "kind": kind, "what": "swap back"}, name + "-back"))
+                                    {"gesture": "pane", "kind": kind, "what": "swap back",
+                                     "source_pane": pane, "target_pane": target[0]}, name + "-back"))
         return out
 
 

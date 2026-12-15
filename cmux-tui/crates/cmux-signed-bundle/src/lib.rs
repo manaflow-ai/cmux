@@ -1,8 +1,17 @@
 //! A verified copy of a signed macOS helper bundle, run from outside the app that carries it:
 //! the bundle's content digest (its executable, its seal and its Info.plist), its signature
-//! checked by `codesign` against a code requirement, and ONE copy per helper bundle id at a
-//! fixed path, [`helper_folder`] (`~/Library/Application Support/cmux-next/helper/<bundle
-//! id>/<bundle name>.app`).
+//! checked by `codesign` against a code requirement, and ONE copy per app build at a fixed
+//! path, [`build_helper_folder`]: the channel's own app (Release, NIGHTLY, DEV) at
+//! [`helper_folder`] (`~/Library/Application Support/cmux-next/helper/<helper id>/<bundle
+//! name>.app`), every other build that carries that helper id (a NIGHTLY side build, a tagged
+//! DEV build) in its own folder inside it, `<helper id>/<app id>/`.
+//!
+//! One folder per build, never one shared by two builds: two builds whose helpers differ took
+//! turns replacing one shared copy (each one's worker saw its executable replaced and started
+//! again, staging its own bytes back), every few seconds for as long as both ran. Every swap
+//! re-registered the helper with LaunchServices, and WindowServer kept every old database
+//! generation open, so the disk filled with deleted files until the next logout. Now a copy
+//! is replaced only when its own build's helper bytes changed.
 //!
 //! The path never changes between builds: macOS keeps a screen-capture approval per executable
 //! path (replayd's `ScreenCaptureApprovals.plist`), so a copy per build digest asked the person
@@ -50,6 +59,46 @@ pub const INSTALLED_APPS: [&str; 2] = ["/Applications/cmux NIGHTLY.app", "/Appli
 /// `SignedHelperStaging.screenSharing` names the same folder.
 pub fn helper_folder(user_home: &Path, bundle_id: &str) -> PathBuf {
     user_home.join("Library/Application Support/cmux-next/helper").join(bundle_id)
+}
+
+/// The folder of the copy of the helper `helper_id` that the app `app_id` carries: the
+/// channel's own app (`<app id>.screen-sharing` is `helper_id`: Release, NIGHTLY, untagged DEV)
+/// and a helper outside any app (`None`) use [`helper_folder`], so their path, and macOS's
+/// screen-capture approval kept for it, stays; any other build (a side build or a tagged DEV
+/// build carrying the channel's helper id) gets `<helper folder>/<app id>/`, its own. An app id
+/// that is not a plain bundle id falls back to [`helper_folder`].
+pub fn build_helper_folder(user_home: &Path, helper_id: &str, app_id: Option<&str>) -> PathBuf {
+    let folder = helper_folder(user_home, helper_id);
+    match app_id.filter(|id| is_plain_bundle_id(id) && format!("{id}.screen-sharing") != helper_id)
+    {
+        Some(id) => folder.join(id),
+        None => folder,
+    }
+}
+
+/// The bundle id of the app that carries `helper` (`X.app/Contents/Library/<helper>.app` ->
+/// `X.app`'s), read by `plutil`; None for a helper outside any app.
+pub fn carrier_id(helper: &Path) -> Option<String> {
+    bundle_id(&app_of(helper.parent()?)?)
+}
+
+/// [`build_helper_folder`] for the helper bundle at `helper` (bundle id `helper_id`), keyed by
+/// the app that carries it ([`carrier_id`]). Every stager of a build's helper names its folder
+/// with this.
+pub fn folder_for(user_home: &Path, helper: &Path, helper_id: &str) -> PathBuf {
+    build_helper_folder(user_home, helper_id, carrier_id(helper).as_deref())
+}
+
+/// A bundle id that is safe as one folder name and is no folder this crate cleans up: plain
+/// reverse-DNS (letters, digits, `.`, `-`), no `..`, no leading or trailing dot, and not a
+/// slot of the old per-digest layout.
+fn is_plain_bundle_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.contains("..")
+        && !id.starts_with('.')
+        && !id.ends_with('.')
+        && !is_legacy_slot(id)
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
 /// The app bundle holding `executable` (`X.app/Contents/Resources/bin/acpmux` -> `X.app`).

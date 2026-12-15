@@ -740,11 +740,11 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
                 if *once || pass.is_err() {
                     break pass;
                 }
-                if global.output == OutputMode::Human {
-                    if let Ok(pass) = &pass {
-                        for step in pass["pass"].as_array().into_iter().flatten() {
-                            println!("{step}");
-                        }
+                if global.output == OutputMode::Human
+                    && let Ok(pass) = &pass
+                {
+                    for step in pass["pass"].as_array().into_iter().flatten() {
+                        println!("{step}");
                     }
                 }
                 std::thread::sleep(KEEP_EVERY);
