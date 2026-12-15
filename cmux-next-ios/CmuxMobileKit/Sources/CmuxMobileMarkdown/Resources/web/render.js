@@ -23,7 +23,7 @@
     if (span.length > 80) return false;
     if (/[;"`]|&&|\|\|/.test(span)) return false;
     if ((span.match(/\//g) || []).length >= 2) return false;
-    return !/^[A-Z_]{2}/.test(span);
+    return !/^[A-Z_]{3}/.test(span);
   }
   var mathInline = {
     name: 'mathInline', level: 'inline',

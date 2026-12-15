@@ -53,11 +53,54 @@ enum ChatLongFold {
         /// Bytes and lines left after `text` (0 when it is the whole body).
         var restBytes: Int
         var restLines: Int
+        /// The preview ends in a whole code block (a command's first lines of output): no fade over it.
+        var endsInCode = false
+        /// `restLines` counts lines the reader sees as lines (output), not a paragraph's source lines.
+        var countsLines = false
         var isWhole: Bool { restBytes == 0 }
+    }
+
+    /// A preview's head before a command's output: at most this many bytes.
+    static let headBytes = 300
+    /// The output lines a preview shows.
+    static let outputLines = 4
+
+    /// The folded preview of a body whose output is a code block (an acpmux notice): its head, cut to
+    /// about three lines, then the output's first lines as a whole code block. Nil for any other body.
+    static func outputPreview(_ text: String) -> Shown? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let open = lines.firstIndex(where: { fenceMark($0) != nil }), let mark = fenceMark(lines[open]),
+              lines[..<open].reduce(0, { $0 + $1.utf8.count + 1 }) < 2_000 else { return nil }
+        let close = lines[(open + 1)...].firstIndex { $0.drop { $0 == " " }.hasPrefix(mark) } ?? lines.endIndex
+        let output = lines[(open + 1)..<close]
+        guard output.count > outputLines || close < lines.endIndex - 1 else { return nil }
+        var head = lines[..<open].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if head.utf8.count > headBytes {
+            var end = head.utf8.index(head.utf8.startIndex, offsetBy: headBytes)
+            while end > head.startIndex, String.Index(end, within: head) == nil { end = head.utf8.index(before: end) }
+            var cut = head[..<end]
+            if let space = cut.lastIndex(of: " "), cut.distance(from: space, to: cut.endIndex) < 40 { cut = cut[..<space] }
+            head = cut.trimmingCharacters(in: .whitespaces) + "…"
+        }
+        let shownOutput = output.prefix(outputLines)
+        let preview = (head.isEmpty ? "" : head + "\n\n") + lines[open] + "\n" + shownOutput.joined(separator: "\n") + "\n" + mark
+        let hiddenOutput = output.count - shownOutput.count
+        let after = close < lines.endIndex ? lines[(close + 1)...].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count : 0
+        let restBytes = max(text.utf8.count - preview.utf8.count, 1)
+        return Shown(text: preview, restBytes: restBytes, restLines: hiddenOutput + after, endsInCode: true, countsLines: hiddenOutput > 0)
+    }
+
+    /// The backticks or tildes that open a fenced block on `line`, nil when it opens none.
+    private static func fenceMark(_ line: Substring) -> String? {
+        let trimmed = line.drop { $0 == " " }
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        let mark = trimmed.prefix { $0 == first }
+        return mark.count >= 3 ? String(mark) : nil
     }
 
     /// The body shown at `level` (0: the preview).
     static func shown(_ text: String, level: Int) -> Shown {
+        if level == 0, let preview = outputPreview(text) { return preview }
         let utf8 = text.utf8
         let limit = level == 0 ? previewBytes : level * chunkBytes
         let lineLimit = level == 0 ? previewLines : Int.max
@@ -90,9 +133,10 @@ enum ChatLongFold {
         // A code fence opened in the shown part is closed there, so the rest never draws as code.
         if fences(shown) % 2 == 1 { shown += "\n```" }
         let rest = text[end...]
-        var restLines = 0
-        for byte in rest.utf8 where byte == 0x0A { restLines += 1 }
-        return Shown(text: shown, restBytes: rest.utf8.count, restLines: max(restLines, 1))
+        // Lines the reader sees as lines: the rest's non-empty lines, fences left out.
+        let restLines = rest.split(separator: "\n").filter { fenceMark($0) == nil && !$0.allSatisfy(\.isWhitespace) }.count
+        let inCode = fences(shown) > 0
+        return Shown(text: shown, restBytes: rest.utf8.count, restLines: max(restLines, 1), countsLines: inCode)
     }
 
     /// Lines that open or close a code fence.
@@ -109,7 +153,7 @@ enum ChatLongFold {
     static func moreLabel(_ shown: Shown) -> String { "Show more" }
 
     static func moreDetail(_ shown: Shown) -> String? {
-        guard shown.restLines > 1 else { return nil }
+        guard shown.countsLines, shown.restLines > 1 else { return nil }
         return "\(shown.restLines.formatted()) more lines"
     }
 }

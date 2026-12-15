@@ -30,7 +30,31 @@ import Testing
         #expect(shown.text.split(separator: "\n").count <= ChatLongFold.previewLines)
         #expect(!shown.isWhole)
         #expect(shown.restLines > 1_900)
-        #expect(ChatLongFold.moreDetail(shown) == "\(shown.restLines.formatted()) more lines")
+        // Lines of a paragraph are not what the reader sees as lines: no count.
+        #expect(ChatLongFold.moreDetail(shown) == nil)
+    }
+
+    /// acpmux's notice as the app draws it (`AgentIncoming.fencingOutput`): the preview is its head, cut to
+    /// about three lines, and the output's first lines as a whole code block, with how many are left.
+    @Test func aNoticePreviewShowsTheFirstLinesOfItsOutput() {
+        let head = "[notice from acpmux] Background command finished: " + String(repeating: "cd ~/Development/cmux-wt && ", count: 20)
+        let output = (0..<20).map { "test bench::row_\($0) ... ok" }.joined(separator: "\n")
+        let text = head + "Last 20 lines of its output:\n\n```text\n" + output + "\n```"
+        let shown = ChatLongFold.shown(text, level: 0)
+        #expect(shown.endsInCode)
+        #expect(shown.text.hasSuffix("```text\ntest bench::row_0 ... ok\ntest bench::row_1 ... ok\ntest bench::row_2 ... ok\ntest bench::row_3 ... ok\n```"))
+        #expect(shown.text.contains("…"))
+        #expect(shown.text.utf8.count < ChatLongFold.headBytes + 200)
+        #expect(shown.restLines == 16)
+        #expect(ChatLongFold.moreDetail(shown) == "16 more lines")
+        #expect(!shown.isWhole)
+        // Open, the whole body.
+        #expect(ChatLongFold.shown(text, level: 1).text == text)
+    }
+
+    @Test func aShortOutputIsNotPreviewedAsOutput() {
+        let text = String(repeating: "word ", count: 400) + "\n```text\nok\n```"
+        #expect(ChatLongFold.outputPreview(text) == nil)
     }
 
     @Test func eachLevelShowsAChunkMoreUntilWhole() {

@@ -83,6 +83,11 @@ import Testing
         #expect(MarkdownDocument(parsing: "so $a_1 + a_2$ holds").needsWebRenderer)
         #expect(MarkdownDocument(parsing: "and $\\frac{a}{b}$ too").needsWebRenderer)
         #expect(MarkdownDocument(parsing: "the ratio $x/y$ stays").needsWebRenderer)
+        // A capital and a subscript, or two capitals, are a formula's (verifier 001, P5).
+        #expect(MarkdownDocument(parsing: "let $A_1$ be").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the series $X_t$ grows").needsWebRenderer)
+        #expect(MarkdownDocument(parsing: "the segment $AB$ here").needsWebRenderer)
+        #expect(!MarkdownDocument(parsing: "cd $PWD$ now").needsWebRenderer)
     }
 
     @Test func unclosedDisplayMathStaysSource() {

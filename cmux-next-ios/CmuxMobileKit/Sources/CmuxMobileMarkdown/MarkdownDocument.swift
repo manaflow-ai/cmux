@@ -171,13 +171,14 @@ struct MarkdownInlineMath {
             previous = byte
         }
         if slashes >= 2 { return false }
-        // A shell variable: two or more capitals or underscores first, then nothing of a formula's.
+        // A shell variable: three or more capitals or underscores first ($PWD, $HOME/x, $CARGO_HOME), not
+        // a formula's capital and subscript ($A_1$, $X_t$, $AB$).
         var caps = 0
         for byte in span {
             guard (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z")) || byte == UInt8(ascii: "_") else { break }
             caps += 1
         }
-        return caps < 2
+        return caps < 3
     }
 
     private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D }

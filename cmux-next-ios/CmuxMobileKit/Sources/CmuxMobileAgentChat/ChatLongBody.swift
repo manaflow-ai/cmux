@@ -29,29 +29,25 @@ struct ChatLongBody: View {
             let level = self.level
             let shown = ChatLongFold.shown(text, level: level)
             VStack(alignment: .leading, spacing: 6) {
-                if level == 0 {
-                    MarkdownView(markdown: shown.text, margin: 0)
-                        // Ten lines at most: a preview of long lines (a log's) never draws taller than that.
-                        .frame(maxHeight: Self.previewCap, alignment: .top)
-                        .clipped()
-                        .mask(alignment: .top) { Self.fade }
-                } else {
-                    MarkdownView(markdown: shown.text, margin: 0)
-                }
+                // One body whatever the level, its text swapped with no animation: two bodies cross-faded,
+                // and the one going drew over the rows below at its old size (verifier 001, P1). The
+                // transcript grows or shrinks the row (`toggleDisclosure`); the body never leaves it.
+                MarkdownView(markdown: shown.text, margin: 0)
+                    .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
+                    .transaction { $0.animation = nil }
                 foldRow(level: level, shown: shown)
             }
+            .clipped()
         }
     }
 
-    /// The tallest a folded preview draws.
-    static let previewCap: CGFloat = 236
-
-    /// The preview's last line fades out, as the Mac's clamped prompt's mask does.
-    private static var fade: some View {
+    /// The preview's last line fades out, as the Mac's clamped prompt's mask does (not over a code
+    /// block: the preview of a command's output ends in the whole block).
+    private static func fade(on: Bool) -> some View {
         VStack(spacing: 0) {
             Rectangle()
-            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 34)
+            LinearGradient(colors: [.black, .black.opacity(on ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: on ? 34 : 0)
         }
     }
 
@@ -59,14 +55,10 @@ struct ChatLongBody: View {
         HStack(spacing: 18) {
             if !shown.isWhole {
                 Button { change(to: level + 1) } label: {
-                    HStack(spacing: 5) {
-                        Text("Show more").fontWeight(.semibold)
-                        if let detail = ChatLongFold.moreDetail(shown) {
-                            Text(detail).foregroundStyle(.secondary)
-                        }
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
+                    // The count goes before the row wraps (iPhone SE, with Show less beside it).
+                    ViewThatFits(in: .horizontal) {
+                        moreLabel(detail: ChatLongFold.moreDetail(shown))
+                        moreLabel(detail: nil)
                     }
                     .frame(minHeight: 32)
                     .contentShape(.rect)
@@ -81,6 +73,7 @@ struct ChatLongBody: View {
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
                     }
+                    .fixedSize()
                     .frame(minHeight: 32)
                     .contentShape(.rect)
                 }
@@ -88,11 +81,23 @@ struct ChatLongBody: View {
             }
             Spacer(minLength: 0)
         }
+        .lineLimit(1)
         .font(.subheadline)
         .foregroundStyle(.primary)
         .buttonStyle(.plain)
         // The row's 32 pt reach the card's 44 pt tap height in its padding.
         .padding(.vertical, -2)
+    }
+
+    private func moreLabel(detail: String?) -> some View {
+        HStack(spacing: 5) {
+            Text("Show more").fontWeight(.semibold)
+            if let detail { Text(detail).foregroundStyle(.secondary) }
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize()
     }
 
     /// Opens to `next` chunks (0 folds it): through the transcript's disclosure, so the tapped row's top holds
