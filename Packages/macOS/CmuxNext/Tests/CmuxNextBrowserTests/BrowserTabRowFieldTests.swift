@@ -56,7 +56,11 @@ import Testing
         #expect(bar.pill.tabFillShare == 1, "the selected tab's fill")
         try #require(bar.bookmarkStarAnchor != nil, "the star is visible")
         #expect(abs(bar.badges.frame.maxX - (bar.bounds.maxX - OmnibarStyle.badgesTrailingInset)) < 0.5, "the star keeps the field's end")
-        #expect(abs(bar.field.alignmentRect(forFrame: bar.field.frame).maxX - (bar.badges.frame.minX - OmnibarStyle.fieldTrailingGap)) < 0.5, "the address ends before the star")
+        // Within a pixel: Compact's 4.5 pt gap lands on whole points in a 1x window (a fleet Mac's virtual display), half a
+        // point off either way; in a 2x window it lands exactly.
+        let pixel = 1 / max(window.backingScaleFactor, 1)
+        #expect(abs(bar.field.alignmentRect(forFrame: bar.field.frame).maxX - (bar.badges.frame.minX - OmnibarStyle.fieldTrailingGap)) <= pixel / 2 + 0.001,
+                "the address ends before the star")
         let trail = try #require(field.takeTabRowField(Self.offer(), from: Self.pane)?.trail)
         #expect(trail > 0 && chrome.toolbarButtons.frame.maxX == chrome.toolbar.bounds.maxX - 60 - OmnibarStyle.buttonSpacing(scale: window.backingScaleFactor),
                 "the toolbar buttons end before the pane's own, and the tabs end before them")
@@ -349,8 +353,17 @@ import Testing
         page.layoutSubtreeIfNeeded()
         #expect(page.chrome.showsNavigation && !page.chrome.navigationGroup.isHidden)
         #expect(!page.chrome.backButton.isEnabled && !page.chrome.forwardButton.isEnabled && !page.chrome.reloadButton.isEnabled)
-        let newTabFillAlpha = page.chrome.addressBar.pill.layer?.backgroundColor?.alpha ?? 0
-        #expect(newTabFillAlpha == 0, "the New Tab omnibar is bare and transparent at rest")
+        // A New Tab row in a key window takes the keyboard (its field edits, on the editing fill): at rest is with the
+        // keyboard elsewhere.
+        pageWindow.makeFirstResponder(nil)
+        page.layoutSubtreeIfNeeded()
+        let pill = page.chrome.addressBar.pill
+        #expect(pill.state == .idle, "the New Tab omnibar is at rest once the keyboard leaves it: \(pill.state)")
+        let newTabFillAlpha = pill.layer?.backgroundColor?.alpha ?? 0
+        #expect(newTabFillAlpha == 0, """
+            the New Tab omnibar is bare and transparent at rest: state \(pill.state), look \(pill.look), new tab row \(pill.isInNewTabRow), \
+            shell compact \(pill.isShellCompactTab), hovering \(pill.isHovering), fill \(String(describing: pill.layer?.backgroundColor))
+            """)
         let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                     windowNumber: pageWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         #expect(page.chrome.reloadButton.menu(for: click) == nil, "disabled Reload on New Tab opens no context menu")
