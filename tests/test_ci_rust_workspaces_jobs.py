@@ -109,6 +109,17 @@ class TestCommands(unittest.TestCase):
         }
         self.assertFalse(truthy(Expression(expression, context).evaluate()))
 
+    def test_workflow_call_on_another_ref_does_not_save_the_cargo_cache(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/rust-workspaces.yml").read_text())
+        cache = next(step for step in workflow["jobs"]["workspace"]["steps"]
+                     if step.get("name") == "Cache cargo build")
+        expression = str(cache["with"]["save-if"])[3:-2].strip()
+        context = {
+            "github.event_name": "workflow_call",
+            "github.ref": "refs/heads/main",
+        }
+        self.assertFalse(truthy(Expression(expression, context).evaluate()))
+
 
 if __name__ == "__main__":
     unittest.main()
