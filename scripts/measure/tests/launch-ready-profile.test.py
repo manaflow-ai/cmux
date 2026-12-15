@@ -39,6 +39,17 @@ class TaggedBacktraceTests(unittest.TestCase):
                                               ("0x10245f24c", "cmux", "0x10245f24c")])
         self.assertTrue(all(w == 1000000 for _, w, _ in self.samples))
 
+    def test_kperf_stacks_keep_frames_images_and_references(self):
+        xml = (HERE / "fixtures" / "launch-ready-profile-tagged.xml").read_bytes()
+        xml = xml.replace(b"tagged-backtrace", b"kperf-bt")
+        self.assertEqual(module.parse(xml, 11153), (self.samples, self.others, self.images))
+
+    def test_empty_direct_stack_does_not_shadow_wrapped_stack(self):
+        xml = b"""<root><backtrace id="1"><frame name="work"/></backtrace>
+            <row><sample-time>1</sample-time><thread fmt="Main Thread (cmux, pid: 42)"/>
+            <backtrace/><kperf-bt><backtrace ref="1"/></kperf-bt></row></root>"""
+        self.assertEqual(module.parse(xml, 42)[0], [(1, 1000000, [("work", "?", "")])])
+
     def test_other_processes_kept_apart(self):
         self.assertEqual(self.others, [(250592458, 1000000, "simdiskimaged (478)")])
 
