@@ -7902,11 +7902,24 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
       - *admit-signer-scripts
       - *nightly-step-dup-8
+      # Bounded, retried once (as generate-nightly-deltas): run 49504025669 spent 581 s here on a signing Mac
+      # while nightly-next-one runs queued for one.
       - name: Download the grafted variant
+        id: grafted-download
+        continue-on-error: true
+        timeout-minutes: 8
         uses: *a-download
-        with:
+        with: &live-code-grafted-download
           name: live-code-variant-unsigned-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code-variant
+      - name: Empty the grafted variant directory before the retry
+        if: "!cancelled() && steps.grafted-download.outcome == 'failure'"
+        run: rm -rf "$RUNNER_TEMP/live-code-variant"
+      - name: Download the grafted variant (retry)
+        if: "!cancelled() && steps.grafted-download.outcome == 'failure'"
+        timeout-minutes: 15
+        uses: *a-download
+        with: *live-code-grafted-download
       - name: Import the Developer ID certificate
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
