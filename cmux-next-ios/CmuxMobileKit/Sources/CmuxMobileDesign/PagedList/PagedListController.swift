@@ -331,7 +331,10 @@ struct PagedListSizing {
             sized?(attributes, height)
             return fitted
         }
+        let tF = PagedListTiming.now()
         let fitted = measure(attributes)
+        PagedListTiming.fitCount += 1; PagedListTiming.fitNs += PagedListTiming.now() - tF
+        PagedListTiming.add("fitMeasure", since: tF)
         measured?(width, fitted.size.height)
         sized?(attributes, fitted.size.height)
         return fitted
@@ -742,6 +745,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     // MARK: Rows
 
     private func configure(_ cell: UICollectionViewCell & PagedListSizingView, _ id: Item.ID) {
+        let tC = PagedListTiming.now()
+        defer { PagedListTiming.cfgCount += 1; PagedListTiming.cfgNs += PagedListTiming.now() - tC }
         if !stale.isEmpty { stale.remove(id) }
         guard let item = items[id] else { return }
         let row = row
@@ -1168,8 +1173,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         PagedListTiming.add(reconfigure.count > 100 ? "apBig" : "apSmall", since: tA)
         keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
+        let f0 = (PagedListTiming.fitCount, PagedListTiming.fitNs, PagedListTiming.cfgCount, PagedListTiming.cfgNs,
+                  PagedListTiming.providerCalls, PagedListTiming.providerNs, PagedListTiming.now())
         collectionView.layoutIfNeeded()
         PagedListTiming.add(reconfigure.count > 100 ? "layBig" : "laySmall", since: tB)
+        if PagedListTiming.now() - f0.6 > 16_000_000 {
+            PagedListTiming.addRaw("slowLay", count: 1, ns: PagedListTiming.now() - f0.6)
+            PagedListTiming.addRaw("slowLayFit", count: PagedListTiming.fitCount - f0.0, ns: PagedListTiming.fitNs - f0.1)
+            PagedListTiming.addRaw("slowLayCfg", count: PagedListTiming.cfgCount - f0.2, ns: PagedListTiming.cfgNs - f0.3)
+            PagedListTiming.addRaw("slowLayProv", count: PagedListTiming.providerCalls - f0.4, ns: PagedListTiming.providerNs - f0.5)
+            PagedListTiming.addRaw("slowLayRows", count: items.count, ns: 0)
+        }
         PagedListTiming.updateLayoutNs += PagedListTiming.now() - tB
         let tPost = PagedListTiming.now()
         defer { PagedListTiming.add("post", since: tPost) }

@@ -16,6 +16,15 @@ public enum PagedListTiming {
     public static var layerNs: UInt64 = 0
     public static var layerExtraNs: UInt64 = 0
     public static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+    public static var fitCount = 0
+    public static var fitNs: UInt64 = 0
+    public static var cfgCount = 0
+    public static var cfgNs: UInt64 = 0
+    public static func addRaw(_ name: String, count: Int, ns: UInt64) {
+        var e = named[name] ?? (0, 0, 0, 0)
+        e.count += count; e.ns += ns; e.maxNs = max(e.maxNs, ns)
+        named[name] = e
+    }
     public static var named: [String: (count: Int, ns: UInt64, over16: Int, maxNs: UInt64)] = [:]
     public static func add(_ name: String, since start: UInt64) {
         let d = now() - start
