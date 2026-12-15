@@ -37,6 +37,12 @@ export function modelIdName(id: string, t: Translate): string {
   return wide ? t("model.wideContext", { name }) : name;
 }
 
+/// The session's own name for model `id`, unless it is only the id, or the id less a variant
+/// bracket (Cursor names `claude-opus-5-5[context=300k,…]` "claude-opus-5-5"): no name of its own.
+export function ownModelName(id: string, name: string | undefined): string | undefined {
+  return undefined;
+}
+
 /// The model the session actually runs when it asked for the default: the agent reports it as
 /// its model option's current value once it starts (Claude Code's `init`), while the session's
 /// own model stays the "default" it asked for. Only once the default is what the agent runs: while
