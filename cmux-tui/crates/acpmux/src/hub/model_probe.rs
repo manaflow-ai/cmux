@@ -644,14 +644,18 @@ impl Hub {
         let probed_family = family.clone();
         let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
-        let (binary, auth) = tokio::task::spawn_blocking(move || {
+        let (binary, auth, owed) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
-            (binary, auth)
+            (binary, auth, efforts::setup_owed_refusal(&family, program.as_deref(), &env))
         })
         .await
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, None));
         self.remember_probe_stamps(name, binary.as_ref(), auth.as_ref());
+        // Watched above: once its setup writes the file, the next read probes it again.
+        if let Some(refusal) = owed {
+            anyhow::bail!(refusal);
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
