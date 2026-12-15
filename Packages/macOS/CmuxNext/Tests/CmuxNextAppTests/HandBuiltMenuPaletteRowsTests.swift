@@ -133,11 +133,15 @@ import CmuxNextTestSupport
         #expect(registry.perform("browser.goToHistoryEntry", invocation: invocation))
         #expect(tab.commands.contains(.goToEntry(-2)))
 
-        // A typed offset past Int's range from a nonzero current page is no entry: refused, not an overflow trap.
+        // A typed offset past Int's range from a nonzero current page is no entry: refused, not an overflow trap. The
+        // handler refuses through its effect (`.refused`), so the run happens and says why: perform's Bool says it ran.
         for typed in [String(Int.max), String(Int.min)] {
             var huge = invocation
             huge.arguments = ["entry": .string(typed)]
-            #expect(!registry.perform("browser.goToHistoryEntry", invocation: huge), "entry \(typed) was not refused")
+            let before = tab.commands
+            let refusal = registry.capturingRefusal { _ = registry.perform("browser.goToHistoryEntry", invocation: huge) }
+            #expect(refusal != nil, "entry \(typed) was not refused")
+            #expect(tab.commands == before, "entry \(typed) moved the tab")
         }
     }
 

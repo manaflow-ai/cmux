@@ -55,6 +55,7 @@ glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing
 mac-gateway
 mac-gui
+mac-ios-sim
 mac-nightly
 mac-std
 mac-trusted-signing
