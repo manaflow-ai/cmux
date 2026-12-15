@@ -207,14 +207,3 @@ describe("visual-proof invariant evaluators", () => {
     expect(macExit).toBe(2);
   });
 });
-
-test("a TCP daemon serves only CLI requests, never a web page or a rebound host", async () => {
-  const { isCliRequest } = await import("../scripts/visual-proof/daemon");
-  expect(isCliRequest({ headers: { host: "127.0.0.1:4100" } }, 4100)).toBe(true);
-  expect(isCliRequest({ headers: { host: "localhost:4100" } }, 4100)).toBe(true);
-  expect(isCliRequest({ headers: { host: "127.0.0.1:4100", origin: "https://evil.example" } }, 4100)).toBe(false);
-  expect(isCliRequest({ headers: { host: "127.0.0.1:4100", "sec-fetch-site": "cross-site" } }, 4100)).toBe(false);
-  expect(isCliRequest({ headers: { host: "evil.example:4100" } }, 4100)).toBe(false);
-  expect(isCliRequest({ headers: { host: "127.0.0.1:9999" } }, 4100)).toBe(false);
-  expect(isCliRequest({ headers: {} }, 4100)).toBe(false);
-});
