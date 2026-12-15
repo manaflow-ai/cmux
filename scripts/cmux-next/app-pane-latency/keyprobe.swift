@@ -34,6 +34,7 @@ struct Options {
     var clickCenter = false
     var record: String?
     var settleMs = 1500
+    var calibrate = 1
 }
 
 func fail(_ code: Int32, _ error: String, _ detail: String = "") -> Never {
@@ -62,6 +63,10 @@ func parse() -> Options {
         case "--click-center": o.clickCenter = true
         case "--record": o.record = value(arg)
         case "--settle-ms": o.settleMs = Int(value(arg)) ?? 1500
+        case "--calibrate": o.calibrate = max(1, Int(value(arg)) ?? 1)
+        // #84516's Doom probe: F13 flips a 32x32 marker while the game keeps drawing, so the region is the cells
+        // that flip on every one of several presses (the moving picture changes others only some of the time).
+        case "--marker": o.keycode = 105; o.calibrate = 4
         default: fail(2, "usage", "unknown argument \(arg)")
         }
     }
@@ -256,10 +261,21 @@ func run(_ o: Options) async {
     }
     sleepMs(o.settleMs)
     guard let after = capture.latest() else { fail(4, "no_frames") }
-    let roi = changed.filter { abs(Int(after.cells[$0]) - Int(before.cells[$0])) > 48 }
+    var roi = changed.filter { abs(Int(after.cells[$0]) - Int(before.cells[$0])) > 48 }
+    // More presses: keep the cells that flip back and forth with each one.
+    var previous = after
+    for _ in 1..<max(1, o.calibrate) where !roi.isEmpty {
+        pressKey(o, source: source)
+        sleepMs(o.settleMs)
+        guard let next = capture.latest() else { fail(4, "no_frames") }
+        roi = roi.filter { abs(Int(next.cells[$0]) - Int(previous.cells[$0])) > 48 }
+        previous = next
+    }
+    // An odd count of extra presses leaves the region at `before`'s level, so the last two levels are the pair.
+    let flipped = (max(1, o.calibrate) - 1) % 2 == 1
     guard !roi.isEmpty else { fail(5, "unstable", "the changed region did not hold its new level") }
     func level(_ grid: Grid) -> Double { Double(roi.reduce(0) { $0 + Int(grid.cells[$1]) }) / Double(roi.count) }
-    let levels = (level(before), level(after))
+    let levels = flipped ? (level(after), level(previous)) : (level(before), level(after))
     var current = levels.1
     var samples: [Double] = []
     var misses = 0
@@ -292,7 +308,7 @@ func run(_ o: Options) async {
         "p99_ms": round2(percentile(sorted, 0.99)), "min_ms": round2(sorted.first), "max_ms": round2(sorted.last),
         "mean_ms": round2(samples.isEmpty ? nil : samples.reduce(0, +) / Double(samples.count)),
         "samples_ms": samples.map { ($0 * 100).rounded() / 100 },
-        "roi_cells": roi.count, "levels": [round2(levels.0), round2(levels.1)],
+        "roi_cells": roi.count, "calibrate": o.calibrate, "keycode": Int(o.keycode), "levels": [round2(levels.0), round2(levels.1)],
         "window": ["id": Int(window.windowID), "title": window.title ?? "", "pid": Int(o.capturePid),
                    "width": Int(window.frame.width), "height": Int(window.frame.height)],
         "post": o.postHid ? "hid" : "pid", "film": o.record ?? NSNull(),

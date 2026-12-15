@@ -30,7 +30,7 @@ Parts (--parts, both by default):
   `present`, keyprobe's ScreenCaptureKit film for `keypress`.
 
   app-pane-latency.py --app "<cmux DEV tag.app>" --out DIR [--json FILE] [--parts present,keypress]
-      [--presenters metal,displayLinked] [--runs 3] [--presses 60] [--record]
+      [--presenters metal,displayLinked] [--runs 3] [--presses 60] [--record] [--marker]
 
 On a CI-fleet Mac with a 120 Hz virtual display (scripts/measure/app-pane-latency.sh):
   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/app-pane-latency.sh \\
@@ -184,9 +184,11 @@ def build_doom(build_dir):
     return {"app": os.path.join(root, "Doom.app"), "iwad": os.path.join(root, "wad", "freedoom1.wad")}
 
 
-def start_doom(doom):
+def start_doom(doom, marker=False):
     exe = os.path.join(doom["app"], "Contents", "MacOS", "doom-window")
-    proc = subprocess.Popen([exe, "-iwad", doom["iwad"], "-latencyprobe", "-nosound", "-nomusic", "-scale", "2"],
+    # --marker: the game keeps drawing and F13 flips #84516's 32x32 marker; else -latencyprobe flips the window.
+    probe = [] if marker else ["-latencyprobe"]
+    proc = subprocess.Popen([exe, "-iwad", doom["iwad"], *probe, "-nosound", "-nomusic", "-scale", "2"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2.0)  # sleep-ok: the window's first composite; keyprobe waits for its first frame anyway
     return proc
@@ -209,12 +211,13 @@ def run_keypress(opts, scratch, launch_app):
     out = {"surfaces": {}, "presenters": list(opts.presenters)}
     probe = compile_swift(PROBE_SRC, os.path.join(scratch, "keyprobe"))
     doom = build_doom(opts.build_dir)
-    doom_proc = start_doom(doom)
+    doom_proc = start_doom(doom, marker=opts.marker)
+    mark = ["--marker"] if opts.marker else []
     try:
         films = os.path.join(opts.out, "films")
         os.makedirs(films, exist_ok=True)
         bare = keyprobe(probe, ["--capture-pid", str(doom_proc.pid), "--post-pid", str(doom_proc.pid),
-                                "--count", str(opts.presses)])
+                                "--count", str(opts.presses), *mark])
         log("keypress bare: " + json.dumps(bare))
         out["surfaces"]["bare"] = bare
         if bare.get("error") in ("screen_recording", "post_event"):
@@ -231,11 +234,11 @@ def run_keypress(opts, scratch, launch_app):
                 activate(app)
                 film = os.path.join(films, f"keypress-pane-{presenter}.mov") if opts.record else None
                 pane = keyprobe(probe, ["--capture-pid", str(pid), "--post-hid", "--click-center",
-                                        "--count", str(opts.presses), *(["--record", film] if film else [])])
+                                        "--count", str(opts.presses), *mark, *(["--record", film] if film else [])])
                 log(f"keypress pane {presenter}: " + json.dumps(pane))
                 out["surfaces"][f"pane.{presenter}"] = pane
                 direct = keyprobe(probe, ["--capture-pid", str(pid), "--post-pid", str(doom_proc.pid),
-                                          "--count", str(opts.presses)])
+                                          "--count", str(opts.presses), *mark])
                 log(f"keypress pane_direct {presenter}: " + json.dumps(direct))
                 out["surfaces"][f"pane_direct.{presenter}"] = direct
             finally:
@@ -256,6 +259,8 @@ def main(argv=None):
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--presses", type=int, default=60)
     parser.add_argument("--record", action="store_true", help="film each pane run at 120 Hz")
+    parser.add_argument("--marker", action="store_true",
+                        help="time F13 flipping the 32x32 marker of #84516's Doom probe, with the game still drawing")
     parser.add_argument("--build-dir", default=os.path.join(os.environ.get("CI_SHARED_CACHE_DIR")
                                                             or os.path.expanduser("~/.cache"), "doom-timedemo"))
     opts = parser.parse_args(argv)
