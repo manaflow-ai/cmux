@@ -39,6 +39,8 @@ private extension Color {
 /// The root's icon column: a 30 pt tile at Large, growing with the text up to 44 pt, 14 pt to the title.
 enum SettingsTileMetrics {
     static let tile: CGFloat = 30
+    /// The glyph's square box, as a share of the tile's side.
+    static let glyph: CGFloat = 0.6
 
     static func side(_ size: DynamicTypeSize) -> CGFloat {
         min(CmuxMobileListColumn.scaled(tile, size), 44)
@@ -58,15 +60,62 @@ struct SettingsTile: View {
     var body: some View {
         let side = SettingsTileMetrics.side(typeSize)
         let shape = RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+        // Fitted into one square box, not set at a font size: a font size draws a wide symbol (Devices)
+        // far bigger than a compact one (General), so every glyph gets the same 2D bounds instead.
         Image(systemName: symbol)
-            .font(.system(size: side * 0.5, weight: .semibold))
+            .resizable()
+            .fontWeight(.semibold)
+            .scaledToFit()
+            .frame(width: side * SettingsTileMetrics.glyph, height: side * SettingsTileMetrics.glyph)
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.18), radius: 0.5, y: 0.5)
-            .frame(width: side, height: side)
+            .settingsTileBackground(tint, side: side)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// The tile: a `side` square of `tint`'s gradient, corners at 28% of the side, a hairline rim.
+    func settingsTileBackground(_ tint: SettingsTint, side: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+        return frame(width: side, height: side)
             .background(LinearGradient(colors: [tint.stops.top, tint.stops.bottom], startPoint: .top, endPoint: .bottom),
                         in: shape)
             .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+    }
+}
+
+/// The account row's mark: the person's initials on a ``SettingsTile``-sized gray tile, so the name
+/// starts at every other title's x.
+struct SettingsInitialsTile: View {
+    let initials: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let side = SettingsTileMetrics.side(typeSize)
+        Text(verbatim: initials)
+            .font(.system(size: side * 0.4, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .minimumScaleFactor(0.5)
+            .settingsTileBackground(.gray, side: side)
             .accessibilityHidden(true)
+    }
+}
+
+/// A `Label` drawn as a root row: the tile in the icon column, the title at the other titles' x. For a row
+/// another module draws with a plain `Label` (Connect GitHub), whose own icon this replaces.
+struct SettingsTileLabelStyle: LabelStyle {
+    let symbol: String
+    let tint: SettingsTint
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
+            SettingsTile(symbol: symbol, tint: tint)
+        } content: {
+            configuration.title.foregroundStyle(theme.colors.label)
+        }
+        .padding(.vertical, 2)
     }
 }
 

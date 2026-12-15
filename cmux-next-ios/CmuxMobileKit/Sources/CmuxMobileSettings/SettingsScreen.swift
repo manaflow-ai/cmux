@@ -94,7 +94,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         NavigationLink(value: SettingsRoute.team) {
                             // The avatar centered on the icon column: the name at the other titles' x.
                             CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
-                                SettingsTeamAvatar(team: team, size: 30)
+                                // At the tiles' side, not SettingsTeamAvatar's own scale: same 2D size as every tile.
+                                TeamAvatar(name: team.name, colorHex: team.appearance.colorHex,
+                                           emoji: team.appearance.emoji, size: SettingsTileMetrics.side(typeSize),
+                                           transparent: team.appearance.isTransparent)
                             } content: {
                                 UnbrokenText(team.name)
                             }
@@ -132,6 +135,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         }
                         .accessibilityIdentifier("settings.automations")
                         cloudPages.connectGitHub()
+                            .labelStyle(SettingsTileLabelStyle(symbol: "link", tint: .graphite))
                     }
                 }
                 Section {
@@ -326,8 +330,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         if let user = auth.user {
             Section {
                 NavigationLink(value: SettingsRoute.account) {
-                    HStack(spacing: 14) {
-                        UserInitials(user.initials, size: 40)
+                    // The initials on a tile in the icon column, so the name starts at every other title's x.
+                    CmuxMobileGutterRow(.fixed(SettingsTileMetrics.column(typeSize))) {
+                        SettingsInitialsTile(initials: user.initials)
+                    } content: {
                         VStack(alignment: .leading, spacing: 2) {
                             UnbrokenText(user.name, weight: .semibold)
                             if let email = user.email {
@@ -471,7 +477,7 @@ public enum SettingsRoute: Hashable, Sendable {
     }
 }
 
-/// A settings row icon: 17 pt line symbol in a 22 pt frame, both growing with
+/// A settings row icon: a line symbol fitted in a 19 pt square, in the 22 pt column, both growing with
 /// Dynamic Type up to twice their size.
 struct SettingsIcon: View {
     let symbol: String
@@ -484,8 +490,13 @@ struct SettingsIcon: View {
 
     var body: some View {
         // The grouped lists' icon column, the one header and footer text start after.
+        // Fitted into one square box rather than set at a font size, so a wide symbol (Haptic feedback's)
+        // takes the same 2D bounds as a compact one and every icon in a list reads as one size.
+        let box = min(size, 34) * 1.12
         Image(systemName: symbol)
-            .font(.system(size: min(size, 34)))
+            .resizable()
+            .scaledToFit()
+            .frame(width: box, height: box)
             .frame(width: CmuxMobileListColumn.grouped(typeSize).mark)
     }
 }
