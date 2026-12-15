@@ -40,7 +40,9 @@ class WindowServer(Bench):
         unknown = [item for item in selected if item not in SCENARIOS]
         if unknown:
             raise BenchError(f"windowserver: unknown scenarios {unknown}; known: {','.join(SCENARIOS)}")
-        args = [f"--scenarios={','.join(selected)}"]
+        # The many-pane window needs 1000 usable points after the Dock and menu bar.
+        rate = ctx.arg("vdisplay", "120" if "many-panes" in selected else "0")
+        args = [f"--scenarios={','.join(selected)}", f"--vdisplay={rate}"]
         for key in ("rounds", "idle_s", "tabs", "samples", "app", "app_source_sha"):
             value = ctx.arg(key)
             if value not in (None, ""):
