@@ -2,15 +2,19 @@
 // 1:1 interactive replay comparing queued transcript rendering across PR #82619 (normal right-aligned
 // UserBubble + inline screenshot + AnnotationChip + single Stop & send), PR #82709 (Antigravity
 // mid-turn steer handoff), and Before (#82219 legacy left-aligned Queued strip).
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { withAnnotations } from "../../agent-session/acpmux/annotations/annotationModel";
+import { DisclosureChevron } from "../../agent-session/acpmux/conversation/DisclosureChevron";
 import { ROW_ICON } from "../../agent-session/acpmux/conversation/messageActionsModel";
 import { PendingActionsRow } from "../../agent-session/acpmux/conversation/PendingSteer";
 import { PresentationContext } from "../../agent-session/acpmux/conversation/presentationContextModel";
+import { ToolRow } from "../../agent-session/acpmux/conversation/ToolRow";
 import { TurnActionsContext, type TurnActions } from "../../agent-session/acpmux/conversation/turnActions";
+import { TimedLabel } from "../../agent-session/acpmux/conversation/TurnTokens";
 import { UserBubble } from "../../agent-session/acpmux/conversation/UserBubble";
+import { WorkingFor } from "../../agent-session/acpmux/conversation/WorkingFor";
 import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import type { AcpmuxRow } from "../../agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../agent-session/acpmux/model";
 import { Button } from "../../ui/Button";
 import { KeyHint } from "../../ui/KeyHint";
 import { Tooltip } from "../../ui/Tooltip";
@@ -65,6 +69,7 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
   const [elapsed, setElapsed] = useState(4);
   const [phase, setPhase] = useState<"working" | "stopping" | "done">("working");
   const [toolStatus, setToolStatus] = useState<"running" | "cancelled" | "completed">("running");
+  const [workExpanded, setWorkExpanded] = useState(true);
   const [q1, setQ1] = useState<ItemState>("queued");
   const [q2, setQ2] = useState<ItemState>("queued");
   const [q1Text, setQ1Text] = useState(DEFAULT_Q1_TEXT);
@@ -74,19 +79,28 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
   const [reply, setReply] = useState("");
   const [note, setNote] = useState(() => modeNote(initialMode));
   const [runSeq, setRunSeq] = useState(0);
+  const stopTimersRef = useRef<number[]>([]);
 
   const screenshotUrl = useMemo(() => paintShot(SCREENSHOT_SHOT), []);
+
+  const clearStopTimers = useCallback(() => {
+    for (const id of stopTimersRef.current) window.clearTimeout(id);
+    stopTimersRef.current = [];
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";
     void installPaneStrings().finally(() => setStringsReady(true));
-  }, []);
+    return clearStopTimers;
+  }, [clearStopTimers]);
 
   const replay = (nextMode: ReplayMode) => {
+    clearStopTimers();
     setMode(nextMode);
     setElapsed(4);
     setPhase("working");
     setToolStatus("running");
+    setWorkExpanded(true);
     setQ1("queued");
     setQ2("queued");
     setQ1Text(DEFAULT_Q1_TEXT);
@@ -132,15 +146,16 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
   const stopAndSend = (which: "q1" | "q2") => {
     const cur = which === "q1" ? q1 : q2;
     if (cur !== "queued") return;
+    clearStopTimers();
     const setItem = which === "q1" ? setQ1 : setQ2;
     setItem("sending");
     setPhase("stopping");
     setNote("Stop & send disabled immediately + optimistic Stopping.");
-    window.setTimeout(() => {
+    const t1 = window.setTimeout(() => {
       setItem("sent");
       setNote("Queue edit accepted; Stop & send cleared via shared pending state.");
     }, 520);
-    window.setTimeout(() => {
+    const t2 = window.setTimeout(() => {
       setPhase("done");
       setToolStatus("cancelled");
       setReply(
@@ -150,6 +165,7 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
       );
       setNote("Next turn running with the UserBubble intact (zero layout jump).");
     }, 1050);
+    stopTimersRef.current = [t1, t2];
   };
 
   const startEdit = (which: "q1" | "q2") => {
@@ -188,6 +204,35 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
     setEditing(null);
     setDraft("");
   };
+
+  const workingRow = useMemo<AcpmuxRow>(
+    () => ({
+      id: "qbr-working",
+      version: 1,
+      at: BASE_TIME,
+      kind: "working",
+      durationMs: elapsed * 1000,
+    }),
+    [elapsed],
+  );
+
+  const toolItem = useMemo<AcpmuxActivity>(
+    () => ({
+      kind: "tool",
+      at: BASE_TIME + 1_000,
+      text: "sleep 6 && echo OK",
+      tool: {
+        id: `qbr-tool-${runSeq}`,
+        title: "sleep 6 && echo OK",
+        kind: "execute",
+        status: toolStatus === "running" ? "in_progress" : toolStatus === "cancelled" ? "failed" : "completed",
+        command: "sleep 6 && echo OK",
+        output:
+          toolStatus === "completed" ? "OK\n" : toolStatus === "cancelled" ? "Cancelled by Stop & send\n" : undefined,
+      },
+    }),
+    [runSeq, toolStatus],
+  );
 
   const queuedImageRow = useMemo<AcpmuxRow>(
     () => ({
@@ -246,6 +291,8 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
     }),
     [screenshotUrl],
   );
+
+  const currentNow = useCallback(() => BASE_TIME + elapsed * 1000, [elapsed]);
 
   // Only the newest visible queued bubble shows Stop & send (matching PendingSteer so Stop & send never repeats twice).
   const activeStopSendTarget: "q1" | "q2" | null =
@@ -367,26 +414,36 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
               </div>
             </article>
 
-            <div className="qbr-worked">
-              <div className="qbr-worked-head">
-                <span className={`qbr-worked-label${phase !== "done" ? " is-live" : ""}`}>
-                  {phase === "done"
-                    ? mode === "pr-82709"
-                      ? `Worked for ${elapsed}s`
-                      : `Turn switched at ${elapsed}s`
-                    : phase === "stopping"
-                      ? `Stopping at ${elapsed}s…`
-                      : `Working for ${elapsed}s`}
-                </span>
-                <span className="qbr-worked-rule" />
-              </div>
-              <div className="qbr-tool-row">
-                <Icon name="tool.terminal" size={14} />
-                <span className="qbr-tool-cmd">sleep 6 &amp;&amp; echo OK</span>
-                <span className={`qbr-tool-state is-${toolStatus}`}>
-                  {toolStatus === "running" ? "Running" : toolStatus === "cancelled" ? "Stopped" : "Done"}
-                </span>
-              </div>
+            <div className="qbr-turn-work">
+              {phase === "done" ? (
+                <Button
+                  bare
+                  type="button"
+                  className="cv-worked has-divider is-toggle"
+                  aria-expanded={workExpanded}
+                  onClick={() => setWorkExpanded((v) => !v)}
+                >
+                  <span className="cv-worked__label">
+                    <TimedLabel
+                      text={(time) => (toolStatus === "cancelled" ? `Stopped after ${time}` : `Worked for ${time}`)}
+                      time={elapsed * 1000}
+                    />
+                  </span>
+                  <DisclosureChevron open={workExpanded} look="worked" />
+                </Button>
+              ) : (
+                <WorkingFor
+                  row={workingRow}
+                  now={currentNow}
+                  expanded={workExpanded}
+                  onToggle={() => setWorkExpanded((v) => !v)}
+                />
+              )}
+              {workExpanded && (
+                <div className="cv-turn-tools">
+                  <ToolRow item={toolItem} />
+                </div>
+              )}
             </div>
 
             {mode === "before-82219" ? (

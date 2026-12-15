@@ -58,47 +58,10 @@
   flex-direction: column;
 }
 
-.qbr-worked {
+.qbr-turn-work {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-2, 8px);
-  padding: var(--ds-space-1, 4px) 0;
-}
-
-.qbr-worked-head {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2, 8px);
-  color: var(--cv-text-dim, color-mix(in srgb, currentColor 65%, transparent));
-  font-size: var(--ds-font-xs, 12px);
-}
-
-.qbr-worked-label.is-live {
-  color: var(--agent-text, inherit);
-}
-
-.qbr-worked-rule {
-  flex: 1;
-  border-top: 1px solid var(--cmux-border-subtle, color-mix(in srgb, currentColor 14%, transparent));
-}
-
-.qbr-tool-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2, 8px);
-  font-size: var(--ds-font-xs, 12px);
-  color: var(--cv-text-dim, color-mix(in srgb, currentColor 72%, transparent));
-}
-
-.qbr-tool-cmd {
-  font-family: var(--cmux-font-mono, ui-monospace, SFMono-Regular, monospace);
-}
-
-.qbr-tool-state {
-  border-radius: var(--ds-radius-full, 999px);
-  padding: 0 var(--ds-space-2, 8px);
-  border: 1px solid var(--cmux-border-subtle, color-mix(in srgb, currentColor 18%, transparent));
-  font-size: var(--ds-font-2xs, 11px);
+  gap: var(--ds-space-1, 4px);
 }
 
 .qbr-queue {

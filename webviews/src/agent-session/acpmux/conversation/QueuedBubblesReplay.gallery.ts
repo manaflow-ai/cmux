@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery replay entry metadata for queued UserBubbles, annotations, and Stop & send.
-// gallery-card-omit: katex, shiki, chat-fonts, emoji
+// gallery-card-omit: katex, shiki, chat-fonts, emoji, model-catalog, github-refs, tool-tiles, agent-brands, diagrams
 import { componentEntry } from "../../../gallery/format";
 import type { QueuedBubblesReplayProps } from "../../../gallery/fixtures/QueuedBubblesReplayFixture";
 
