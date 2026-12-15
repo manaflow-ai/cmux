@@ -7810,7 +7810,7 @@ jobs:
     if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
     continue-on-error: true
     runs-on: *shared-runs-on-10
-    timeout-minutes: ${{ 60 }}
+    timeout-minutes: ${{ 80 }}
     permissions:
       contents: read
       actions: read # the overlay's artifact ZIP, over parallel range requests
@@ -7863,7 +7863,7 @@ jobs:
           overwrite: true
       - name: Yield to primary Nightly signing
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 23
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/live-code/yield-signer.py
