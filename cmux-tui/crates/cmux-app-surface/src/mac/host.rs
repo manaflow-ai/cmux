@@ -148,7 +148,7 @@ impl Host {
             MACH_NOTIFY_DEAD_NAME => {
                 // Body: NDR record (8 bytes), then the dead name.
                 let dead =
-                    msg.body.get(8..12).map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]));
+                    msg.body.get(8..12).and_then(|b| b.try_into().ok()).map(u32::from_ne_bytes);
                 let mut state = self.lock();
                 if dead != Some(state.app) {
                     // An app replaced by a newer hello: drop the notice's reference, keep going.

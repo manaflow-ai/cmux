@@ -20,6 +20,8 @@ pub struct Client {
     host: mach_port_t,
     generation: u32,
     buffers: Vec<Surface>,
+    /// The set a resize replaced, kept until the next `begin_frame`.
+    retired: Vec<Surface>,
     last: Option<usize>,
     drawing: Option<usize>,
     locked: bool,
@@ -84,6 +86,7 @@ impl Client {
             host,
             generation: 0,
             buffers: Vec::new(),
+            retired: Vec::new(),
             last: None,
             drawing: None,
             locked: false,
@@ -134,7 +137,8 @@ impl Client {
                     if self.locked {
                         self.end_frame_unlocked_only();
                     }
-                    self.buffers = buffers;
+                    // The caller may still hold the old set's pixels: keep it mapped until the next frame.
+                    self.retired = std::mem::replace(&mut self.buffers, buffers);
                     self.generation = s.generation;
                     self.last = None;
                     self.drawing = None;
@@ -151,7 +155,13 @@ impl Client {
                         self.pending.push_back(e);
                     }
                 }
-                MACH_NOTIFY_DEAD_NAME => self.mark_gone(),
+                MACH_NOTIFY_DEAD_NAME => {
+                    if !self.gone {
+                        // The notice carries one more reference to the dead name than our send right.
+                        port::deallocate(self.host);
+                    }
+                    self.mark_gone();
+                }
                 _ => {}
             }
         }
@@ -181,10 +191,12 @@ impl Client {
         if self.gone {
             return Err(BeginError::Gone);
         }
+        self.retired.clear();
         let deadline = now_ns() + BUFFER_WAIT_MS * 1_000_000;
         let index = loop {
-            let found =
-                proto::next_buffer(self.buffers.len(), self.last, |i| self.buffers[i].in_use());
+            let found = proto::next_buffer(self.buffers.len(), self.last, |i| {
+                self.buffers.get(i).is_some_and(Surface::in_use)
+            });
             if let Some(i) = found {
                 break i;
             }
@@ -193,7 +205,7 @@ impl Client {
             }
             std::thread::sleep(std::time::Duration::from_micros(250));
         };
-        let buffer = &self.buffers[index];
+        let Some(buffer) = self.buffers.get(index) else { return Err(BeginError::Busy) };
         let pixels = if gpu { std::ptr::null_mut() } else { buffer.lock() };
         self.locked = !gpu;
         self.drawing = Some(index);
@@ -209,9 +221,9 @@ impl Client {
     }
 
     fn end_frame_unlocked_only(&mut self) {
-        if let Some(i) = self.drawing {
-            if self.locked {
-                self.buffers[i].unlock();
+        if let (Some(i), true) = (self.drawing, self.locked) {
+            if let Some(b) = self.buffers.get(i) {
+                b.unlock();
             }
         }
         self.locked = false;

@@ -93,8 +93,10 @@ pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
     }
     let mut at = 0;
     let mut put = |buf: &mut [u8], v: u32| {
-        buf[at..at + 4].copy_from_slice(&v.to_ne_bytes());
-        at += 4;
+        if let Some(dst) = buf.get_mut(at..at.saturating_add(4)) {
+            dst.copy_from_slice(&v.to_ne_bytes());
+        }
+        at = at.saturating_add(4);
     };
     put(buf, bits);
     put(buf, size as u32);
@@ -111,7 +113,9 @@ pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
             put(buf, (disposition << 16) | (MACH_MSG_PORT_DESCRIPTOR << 24));
         }
     }
-    buf[at..at + msg.body.len()].copy_from_slice(msg.body);
+    if let Some(dst) = buf.get_mut(at..at.saturating_add(msg.body.len())) {
+        dst.copy_from_slice(msg.body);
+    }
     // SAFETY: a well-formed message of `size` bytes in a buffer we own.
     let kr = unsafe {
         mach_msg(
@@ -158,7 +162,11 @@ pub fn receive(port: mach_port_t, timeout_ms: u32) -> Result<Option<Incoming>, M
     check(kr)?;
     // SAFETY: the kernel filled a message of msgh_size bytes (<= RECV_CAP) into `storage`.
     let buf = unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), RECV_CAP) };
-    let word = |at: usize| u32::from_ne_bytes(buf[at..at + 4].try_into().unwrap_or_default());
+    let word = |at: usize| {
+        buf.get(at..at.saturating_add(4))
+            .and_then(|b| b.try_into().ok())
+            .map_or(0, u32::from_ne_bytes)
+    };
     let bits = word(0);
     let size = (word(4) as usize).min(RECV_CAP);
     let mut msg =
@@ -178,7 +186,7 @@ pub fn receive(port: mach_port_t, timeout_ms: u32) -> Result<Option<Incoming>, M
             at += DESCRIPTOR;
         }
     }
-    msg.body = buf[at.min(size)..size].to_vec();
+    msg.body = buf.get(at.min(size)..size).unwrap_or_default().to_vec();
     Ok(Some(msg))
 }
 
