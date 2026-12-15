@@ -17,19 +17,17 @@ const DESKTOP_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Compact live preview at the top of Settings > Notifications showing how macOS banners,
- * message previews, notification sound, Dock unread badge, and workspace attention ring /
- * Needs You indicator combine in real time.
+ * Compact live preview at the top of Settings > Notifications showing an authentic macOS
+ * notification banner, quiet delivery chips, an authentic cmux sidebar workspace row with live
+ * warm attention ring / Needs You mark (`--ds-color-attention`), and a live Dock unread badge.
  */
 export function NotificationPreview() {
   const desktop = useRowState("notifications.desktop").value ?? "unlessFocused";
   const dockBadge = useRowState("notifications.dockBadge").value !== false;
   const showPreviews = useRowState("notifications.showPreviews").value ?? "whenUnlocked";
   const sound = useRowState("notifications.sound").value ?? "default";
-  const ring =
-    typeof useRowState("notifications.attention.style").value === "string"
-      ? (useRowState("notifications.attention.style").value as string)
-      : "steady";
+  const styleVal = useRowState("notifications.attention.style").value;
+  const ring = typeof styleVal === "string" ? styleVal : "steady";
   const mark = useRowState("notifications.attention.mark").value === "glow" ? "glow" : "badge";
 
   const bannersOff = desktop === "never";
@@ -49,30 +47,46 @@ export function NotificationPreview() {
   return (
     <div className="notif-preview-wrap" data-notification-preview="" aria-hidden="true">
       <div className="notif-preview-card">
-        <div className="notif-banner" data-notif-banner="" data-off={bannersOff ? "" : undefined}>
-          <span className="notif-app-icon">
-            <Icon name="terminal" />
-          </span>
-          <div className="notif-banner-body">
-            <div className="notif-banner-top">
-              <span className="notif-banner-app">Claude · cmux-next</span>
-              <span className="notif-banner-time">now</span>
+        <div className="notif-banner-col">
+          <div className="notif-banner" data-notif-banner="" data-off={bannersOff ? "" : undefined}>
+            <span className="notif-app-icon">
+              <Icon name="terminal" />
+            </span>
+            <div className="notif-banner-body">
+              <div className="notif-banner-top">
+                <span className="notif-banner-title">cmux</span>
+                <span className="notif-banner-time">now</span>
+              </div>
+              <div className="notif-banner-sub">Claude · cmux-next</div>
+              <div className="notif-banner-text" data-notif-preview-text="">
+                {previewText}
+              </div>
             </div>
-            <div className="notif-banner-text" data-notif-preview-text="">
-              {previewText}
-            </div>
-            <div className="notif-banner-meta" data-notif-banner-meta="">
-              <span>{desktopLabel}</span>
-              <span>·</span>
-              <span>{previewHint}</span>
-              <span>·</span>
-              <span>{soundLabel}</span>
-            </div>
+          </div>
+
+          <div className="notif-chips" data-notif-banner-meta="">
+            <span className="notif-chip">{desktopLabel}</span>
+            <span className="notif-chip">{previewHint}</span>
+            <span className="notif-chip">{soundLabel}</span>
           </div>
         </div>
 
         <div className="notif-aside">
-          <div className="notif-aside-row">
+          <div className="notif-rail">
+            <div className="notif-rail-head">Workspaces</div>
+            <div className="notif-ws-row" data-notif-ws-pill="" data-ring={ring} data-mark={mark}>
+              <div className="notif-ws-top">
+                <span className="notif-ws-name">cmux-next</span>
+                {mark === "badge" && <span className="notif-ws-dot" data-notif-ws-dot="" />}
+              </div>
+              <div className="notif-ws-meta">
+                <Icon name="folder" />
+                <span>~/Projects/cmux</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="notif-dock-strip">
             <span className="notif-dock-tile" data-notif-dock="">
               <Icon name="terminal" />
               {dockBadge && (
@@ -81,13 +95,9 @@ export function NotificationPreview() {
                 </span>
               )}
             </span>
-            <div className="notif-ws-pill" data-notif-ws-pill="" data-ring={ring} data-mark={mark}>
-              <span className="notif-ws-name">cmux-next</span>
-              {mark === "badge" && <span className="notif-ws-dot" data-notif-ws-dot="" />}
-            </div>
-          </div>
-          <div className="notif-aside-caption" data-notif-aside-caption="">
-            {dockBadge ? "Dock badge on" : "Dock badge off"} · {ringLabel} · {markLabel}
+            <span className="notif-aside-caption" data-notif-aside-caption="">
+              {dockBadge ? "Dock badge on" : "Dock badge off"} · {ringLabel} · {markLabel}
+            </span>
           </div>
         </div>
       </div>
