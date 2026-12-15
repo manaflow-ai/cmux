@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: MIT
 import json
+import sys
 import unittest
+from pathlib import Path
 
-from .multi_agent import chunks, interference, leased
+if not __package__:  # Changed test files CI invokes this file directly.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cueval.multi_agent import chunks, interference, leased
 
 
 class R:
