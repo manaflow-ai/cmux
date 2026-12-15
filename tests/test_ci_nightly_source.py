@@ -285,6 +285,18 @@ class Wiring(unittest.TestCase):
         self.assertLess(ids.index("preflight-src"), pre.index(checkout))
         self.assertIn("steps.preflight-src.outputs.ok != 'true'", str(checkout.get("if")))
 
+    def test_the_mirror_step_is_not_gated_on_the_workflow_commit(self) -> None:
+        # The pre-#75080 shortcut set CMUX_SRC_LOCAL=1 when the host mirror held GITHUB_SHA (the workflow
+        # commit), and that switched the mirror step off, though the build SHA can differ (RC, resume).
+        text = WORKFLOW.read_text()
+        self.assertNotIn("CMUX_SRC_LOCAL", text)
+        steps = [s for job in yaml.safe_load(text)["jobs"].values() for s in job.get("steps") or []]
+        gates = [str(s.get("if")) for s in steps if s.get("id") in ("nightly-source-mirror", "nightly-source-get-first")]
+        self.assertTrue(gates)
+        for gate in gates:
+            self.assertNotIn("GITHUB_SHA", gate)
+            self.assertNotIn("github.sha", gate)
+
     def test_chief_key_fetches_only_a_missing_commit(self) -> None:
         text = (ROOT / "scripts/ci/nightly-steps/chief-input-key.sh").read_text()
         # The fetch goes through net-retry.sh since #46050; it still runs only when the commit is missing.
