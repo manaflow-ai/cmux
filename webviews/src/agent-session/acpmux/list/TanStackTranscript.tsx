@@ -1764,29 +1764,38 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     if (released || pendingScroll || followingRef.current || pendingRailJumpRef.current || draggingThumbRef.current)
       return;
+    // A page landed or rows were trimmed: virtual-core re-anchored the row at the offset already, from the new
+    // measurements, room included (`setOptions`, anchorTo "end"), and wrote or held that move. A second write here
+    // from `readingAnchorRef` landed a wheel step late: that anchor is read at the last scroll event, and a wheel
+    // step moves `scrollTop` a frame before its scroll event, so the write undid the reader's newest step (the
+    // scroll-up duress gate: "drift -30 wheel -30 (write anchor 30)"; Leo, 2026-12-15, "it snaps back a tiny bit").
+    // A pinned anchor (an open or a jump that landed, cleared by the reader's first scroll) was placed by code, not
+    // read a frame late, so it still holds its row where it put it.
+    const pinned = pinnedAnchorRef.current?.sessionId === sessionId ? pinnedAnchorRef.current : null;
+    if (edgeKeysChanged && !pinned) return;
     const el = scroller.current;
     if (!el || el.clientHeight <= 0 || rows.length === 0) return;
-    const anchor =
-      (pinnedAnchorRef.current?.sessionId === sessionId ? pinnedAnchorRef.current : null) ??
-      (readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null);
-    const anchorIdx = anchor ? rowIndexOf(rows, anchor.rowId) : undefined;
     const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
     const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
     const ceiling = Math.max(olderRoomPx, totalH - newerRoomRef.current - viewH);
-    let nextTop: number | undefined;
-    if (anchor && anchorIdx !== undefined) {
-      const measurements = virtualApi.getMeasurements();
-      const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
-      if (item) {
-        nextTop = Math.max(olderRoomPx, Math.min(ceiling, item.start - holdOffsetRef.current - anchor.screenY));
-      }
-    } else if (!edgeKeysChanged) {
-      // Only apply raw delta when TanStack Virtual did not already shift for prepended/trimmed edges,
-      // and base it on pre-clamp `lastScrollTopRef` rather than the browser-clamped `el.scrollTop`.
-      nextTop = Math.max(olderRoomPx, Math.min(ceiling, lastScrollTopRef.current + deltaOlder));
-    }
-    if (nextTop === undefined || Math.abs(el.scrollTop - nextTop) <= 0.5) return;
-    const landed = writeProgrammaticScrollTop(el, nextTop, "anchor");
+    const pinnedIdx = pinned ? rowIndexOf(rows, pinned.rowId) : undefined;
+    const pinnedItem = pinnedIdx !== undefined ? virtualApi.getMeasurements()[pinnedIdx] : undefined;
+    // Only the room moved, so every row moved by `deltaOlder`: move the offset by exactly that from where the reader
+    // is now. `el.scrollTop` is now unless the browser clamped it to a shorter end, where the last offset that was
+    // not clamped stands for it (Chromium clamps before this effect; that double-subtracted once and teleported).
+    const live = el.scrollTop;
+    const clamped = live >= el.scrollHeight - viewH - 0.5 && lastScrollTopRef.current > live + 0.5;
+    const nextTop = Math.max(
+      olderRoomPx,
+      Math.min(
+        ceiling,
+        pinned && pinnedItem
+          ? pinnedItem.start - holdOffsetRef.current - pinned.screenY
+          : (clamped ? lastScrollTopRef.current : live) + deltaOlder,
+      ),
+    );
+    if (Math.abs(el.scrollTop - nextTop) <= 0.5) return;
+    const landed = writeProgrammaticScrollTop(el, nextTop, "older");
     applySubpixelLift(landed - nextTop);
     const synced = landed > 0 || nextTop === 0 ? landed : nextTop;
     virtualApi.syncOffset(synced);
