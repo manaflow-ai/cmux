@@ -1141,21 +1141,69 @@ fn runs_command(who: &crate::agent_host::tree::Identity, sandbox: &Sandbox) -> b
 /// folder as a relayed harness program (`relays`), named after it (`.../bin/codex-code-mode-host`
 /// beside `.../bin/codex`), and the file the kernel says it runs. Only the helper itself: what
 /// runs under it is judged on its own.
+///
+/// A helper of the same release elsewhere is its own too (`own_helper`): the yield floor's
+/// folder, whose `codex-package.json` links to the cask's, runs the cask's host.
 #[cfg(unix)]
 fn part_of(who: &crate::agent_host::tree::Identity, harness_programs: &[String]) -> bool {
     let Some(program) = who.argv.first().filter(|w| w.starts_with('/')) else {
         return false;
     };
-    let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).map(str::to_owned);
-    let beside = harness_programs.iter().map(Path::new).any(|h| {
-        let program = Path::new(program);
-        program.parent() == h.parent()
-            && named(h).zip(named(program)).is_some_and(|(h, p)| {
-                let stem = program_stem(&h);
-                p.starts_with(&format!("{stem}-"))
-            })
-    });
-    beside && runs_file(who, program)
+    own_helper(program, harness_programs) && runs_file(who, program)
+}
+
+/// Whether `helper`, by absolute path, is a helper of one of the harness's programs: named after
+/// it (`codex-code-mode-host` for `codex` or `codex.heal-<stamp>`), and beside it or in an install
+/// of the same release (`same_release`).
+fn own_helper(helper: &str, harness_programs: &[String]) -> bool {
+    let helper = Path::new(helper);
+    let Some(name) = helper.file_name().and_then(|n| n.to_str()) else { return false };
+    helper.is_absolute()
+        && harness_programs.iter().map(Path::new).any(|h| {
+            let Some(stem) = h.file_name().and_then(|n| n.to_str()).map(program_stem) else {
+                return false;
+            };
+            name.starts_with(&format!("{stem}-"))
+                && (helper.parent() == h.parent() || same_release(h, helper, stem))
+        })
+}
+
+/// Whether two programs are of one release, told by the installs themselves: each in a `bin`
+/// whose install's `<stem>-package.json` (`package_install`) is one file. The Codex yield floor
+/// (a code-mode relay set up beside a Codex release) runs Codex from `~/.cache/codex-yield-floor/<version>/`
+/// with that manifest a link to the cask's, and relays code mode to the cask's own
+/// `codex-code-mode-host`.
+fn same_release(a: &Path, b: &Path, stem: &str) -> bool {
+    let manifest = |p: &Path| {
+        let bin = p.parent().filter(|bin| bin.file_name().is_some_and(|n| n == "bin"))?;
+        Some(bin.parent()?.join(format!("{stem}-package.json")))
+    };
+    manifest(a).zip(manifest(b)).is_some_and(|(a, b)| b.is_file() && same_file(&a, &b))
+}
+
+/// A relay to one of the harness's helpers (`own_helper`): an interpreter by absolute path,
+/// the file the kernel says it runs, running a script by path whose args name that helper and
+/// then the args it passes on (`node .../codex_yield_floor_grpc.cjs 30000
+/// <cask>/bin/codex-code-mode-host --listen grpc+stdio://`). The helper and those args, so its
+/// child running exactly them is the helper too. Before, the relay was other work, so since the
+/// yield floor no idle Codex chat paused: 34 done chats on one Mac were each
+/// refused `not_idle (process)`.
+#[cfg(unix)]
+fn helper_relay(
+    who: &crate::agent_host::tree::Identity,
+    harness_programs: &[String],
+) -> Option<(String, Vec<String>)> {
+    let [interpreter, script, rest @ ..] = who.argv.as_slice() else { return None };
+    if !interpreter.starts_with('/')
+        || !is_interpreter(interpreter)
+        || !runs_file(who, interpreter)
+        || !script.starts_with('/')
+    {
+        return None;
+    }
+    let mut words = rest.iter().skip_while(|w| !own_helper(w, harness_programs));
+    let helper = words.next()?.clone();
+    Some((helper, words.cloned().collect()))
 }
 
 /// The leader's own program when it is a native harness program by absolute path, not an
@@ -1281,6 +1329,8 @@ pub(crate) fn unknowns<'a>(
         harness_programs.push(program);
     }
     let mut parts: Vec<u32> = Vec::new();
+    // Relays to a helper (`helper_relay`): the relay, the helper it runs and the args it passes.
+    let mut helper_relays: Vec<(u32, String, Vec<String>)> = Vec::new();
     let mut allowed: Vec<u32> = Vec::new();
     // Each child's identity is read once, however many passes look at it.
     let mut identities: std::collections::HashMap<u32, Option<Identity>> =
@@ -1316,6 +1366,20 @@ pub(crate) fn unknowns<'a>(
             if allowed.contains(&p.ppid) {
                 allowed.push(p.pid);
                 grew = true;
+                continue;
+            }
+            // A relay's child running exactly the helper and args it relays to is that helper.
+            if let Some((_, helper, args)) = helper_relays.iter().find(|(pid, ..)| *pid == p.ppid) {
+                let who = identities.entry(p.pid).or_insert_with(|| identity_of(p.pid));
+                if who.as_ref().is_some_and(|who| {
+                    who.argv
+                        .split_first()
+                        .is_some_and(|(w, rest)| w == helper && rest == args.as_slice())
+                        && runs_file(who, helper)
+                }) {
+                    parts.push(p.pid);
+                    grew = true;
+                }
                 continue;
             }
             // The harness starts its servers, its relayed program and its helpers itself: only
@@ -1392,6 +1456,9 @@ pub(crate) fn unknowns<'a>(
                 allowed.push(p.pid);
             } else if part_of(who, &harness_programs) {
                 parts.push(p.pid);
+            } else if let Some((helper, args)) = helper_relay(who, &harness_programs) {
+                parts.push(p.pid);
+                helper_relays.push((p.pid, helper, args));
             } else {
                 continue;
             }
