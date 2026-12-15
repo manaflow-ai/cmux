@@ -276,6 +276,6 @@ export async function installSharedServers(chromium: LaunchingType, env: Env = p
     const { mock } = await import("bun:test");
     const vite = await import("vite");
     const createServer = sharedCreateServer(vite.createServer, url);
-    mock.module("vite", () => ({ ...vite, createServer }));
+    await mock.module("vite", () => ({ ...vite, createServer }));
   }
 }

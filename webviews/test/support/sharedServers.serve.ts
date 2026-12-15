@@ -221,7 +221,7 @@ async function stop() {
   for (const child of children) child.kill("SIGTERM");
   const closing = browsers.map((member) => member.value.then((browser) => browser.close()).catch(() => {}));
   await Promise.race([Promise.all(closing), Bun.sleep(5_000)]);
-  server.stop(true);
+  await server.stop(true);
   process.exit(0);
 }
 process.on("SIGTERM", stop);

@@ -63,7 +63,7 @@ describe("shared servers", () => {
 
   test("a server a file may not share is its own; the stand-in names the way out of what it lacks", async () => {
     const own = { own: true };
-    const createServer = sharedCreateServer(async () => own, "http://127.0.0.1:1");
+    const createServer = sharedCreateServer(async (_options?: never) => own, "http://127.0.0.1:1");
     expect(await createServer({ configFile: "/w/c.mjs", define: {} } as never)).toBe(own);
     const standIn = viteStandIn({ address: "127.0.0.1", family: "IPv4", port: 4321 }, { configFile: "/w/c.mjs" });
     expect(await (standIn.listen as () => Promise<unknown>)()).toBe(standIn);
