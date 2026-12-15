@@ -209,9 +209,22 @@ def assign(files: list[str], serial: set[str], durations: dict[str, float], coun
     dev_floor = max(MIN_COST_MS, plausible[len(plausible) // 2] if plausible else 0)
     known = [(max(dev_floor if kind == "dev" else MIN_COST_MS, cost), name, kind, config, index)
              for cost, name, kind, config, index in known]
+    cur_max_wall = max((plan.wall() for plan in plans), default=0)
     for cost, _, kind, config, index in sorted(known, key=lambda item: (-item[0], item[1])):
-        target = min(range(count), key=lambda shard: (plans[shard].wall(kind, cost, config), plans[shard].total, shard))
+        def _shard_key(shard: int) -> tuple[int, int, int]:
+            nw = plans[shard].wall(kind, cost, config)
+            # When a file fits underneath the current makespan without raising it, place it on the shard with the
+            # least total work (preventing hundreds of small files from piling onto one shard that happens to have a
+            # lower multi-lane wall plateau, which explodes wall time when a shard lands on a 4 vCPU runner).
+            if nw <= cur_max_wall:
+                return (0, plans[shard].total, shard)
+            return (1, nw, plans[shard].total)
+
+        target = min(range(count), key=_shard_key)
         plans[target].add(kind, cost, config)
+        nw = plans[target].wall()
+        if nw > cur_max_wall:
+            cur_max_wall = nw
         shards[index] = target
     return shards
 

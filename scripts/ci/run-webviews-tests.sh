@@ -456,28 +456,48 @@ durations="${CMUX_WEB_TEST_DURATIONS:-/dev/null}"
 # same node_modules/.vite, and each loses files the other wrote. `"dev",` is the argument a file
 # passes when it spawns `vp dev` itself, `configFile: …` one that calls createServer. `--null`, not `-Z`: BSD grep reads -Z as decompress.
 dev_servers='vite\.config\.(acpmux-pane\.mjs|gallery-dev\.ts)|"dev",|configFile: path\.join\(webviews, "vite\.config'
+# CMUX_WEB_TEST_HELD_REDS: a file of test files (one a line) red on every base push for a day or more
+# (webviews_test_history.py held-red-files). Every shard of a run reads the exact same held-reds artifact from
+# web-subarea-scope, so dropping them BEFORE sharding keeps every shard deterministic while preventing 300-600 s
+# skipped held-reds from starving their shard and overloading sibling shards.
+: > "$results/held"
+if [ -n "${CMUX_WEB_TEST_HELD_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_HELD_REDS" ]; then
+  python3 - "$results/files" "$CMUX_WEB_TEST_HELD_REDS" "$results/held" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+listed = [item.decode() for item in path.read_bytes().split(b"\0") if item]
+held = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines() if line.strip()}
+path.write_bytes(b"".join(name.encode() + b"\0" for name in listed if name not in held))
+pathlib.Path(sys.argv[3]).write_text("".join(name + "\n" for name in listed if name in held))
+PY
+  if [ -s "$results/held" ] && [ "${CMUX_WEB_TEST_LIST_ALL_SHARDS:-}" != 1 ] && [ "${CMUX_WEB_TEST_LIST_ONLY:-}" != 1 ]; then
+    echo "red on the base for a day or more, so left to the batch runs: $(grep -c . "$results/held")"
+    sed 's/^/  HELD RED /' "$results/held"
+  fi
+fi
 if [ "${CMUX_WEB_TEST_LIST_ALL_SHARDS:-}" = 1 ]; then
   if [[ ! "$shard_count" =~ ^[1-9][0-9]*$ ]]; then
     echo "error: CMUX_WEB_TEST_SHARD_COUNT must be a positive integer" >&2
     exit 2
   fi
   if [ ! -s "$results/files" ]; then
+    if [ -s "$results/held" ]; then
+      exit 0
+    fi
     echo "error: no webviews test files found under $PWD" >&2
     exit 1
   fi
   xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/all-serial" || true
   python3 "$shards_py" assign-all "$results/files" "$results/all-serial" "$durations" "$shard_count" \
     ${split_widths:+"$split_widths"} > "$results/all-shards"
-  if { [ -n "${CMUX_WEB_TEST_REUSED:-}" ] && [ -s "$CMUX_WEB_TEST_REUSED" ]; } || \
-     { [ -n "${CMUX_WEB_TEST_HELD_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_HELD_REDS" ]; }; then
-    python3 - "$results/all-shards" "${CMUX_WEB_TEST_REUSED:-}" "${CMUX_WEB_TEST_HELD_REDS:-}" <<'PY'
+  if [ -n "${CMUX_WEB_TEST_REUSED:-}" ] && [ -s "$CMUX_WEB_TEST_REUSED" ]; then
+    python3 - "$results/all-shards" "$CMUX_WEB_TEST_REUSED" <<'PY'
 import pathlib
 import sys
 
-drop = set()
-for arg in sys.argv[2:]:
-    if arg and pathlib.Path(arg).is_file():
-        drop.update(line.strip() for line in pathlib.Path(arg).read_text().splitlines() if line.strip())
+drop = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines() if line.strip()}
 kept = [line for line in pathlib.Path(sys.argv[1]).read_text().splitlines(True)
         if line.rstrip("\n").split("\t", 1)[1] not in drop]
 pathlib.Path(sys.argv[1]).write_text("".join(kept))
@@ -491,11 +511,13 @@ if [ -n "$shard" ] || [ -n "$shard_count" ]; then
     echo "error: CMUX_WEB_TEST_SHARD and CMUX_WEB_TEST_SHARD_COUNT must be a valid one-based shard" >&2
     exit 2
   fi
-  # The split weighs dev-server files by how few run at once, so it needs them before it splits.
-  xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/all-serial" || true
-  python3 "$shards_py" assign "$results/files" "$results/all-serial" "$durations" "$shard" "$shard_count" \
-    ${split_widths:+"$split_widths"} > "$results/shard-files"
-  mv "$results/shard-files" "$results/files"
+  if [ -s "$results/files" ]; then
+    # The split weighs dev-server files by how few run at once, so it needs them before it splits.
+    xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/all-serial" || true
+    python3 "$shards_py" assign "$results/files" "$results/all-serial" "$durations" "$shard" "$shard_count" \
+      ${split_widths:+"$split_widths"} > "$results/shard-files"
+    mv "$results/shard-files" "$results/files"
+  fi
 fi
 # CMUX_WEB_TEST_REUSED: a file of test files (one a line) that passed at the pull request's previous head and that no
 # change since can reach (ci-web.yml reads them with webviews_affected.py). This run drops them as passed, after the
@@ -516,26 +538,6 @@ PY
     echo "passed at the previous head, and no change since reaches them, so not run again: $(grep -c . "$results/reused")"
     sed 's/^/  REUSED /' "$results/reused"
     if [ -n "${CMUX_WEB_TEST_PASSED_OUT:-}" ]; then cat "$results/reused" >> "$CMUX_WEB_TEST_PASSED_OUT"; fi
-  fi
-fi
-# CMUX_WEB_TEST_HELD_REDS: a file of test files (one a line) red on every base push for a day or more
-# (webviews_test_history.py held-red-files). A pull request drops them after the split, as the reused files above, and
-# reports no verdict for them; the batch runs keep running them, so the history says when one goes green.
-: > "$results/held"
-if [ -n "${CMUX_WEB_TEST_HELD_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_HELD_REDS" ]; then
-  python3 - "$results/files" "$CMUX_WEB_TEST_HELD_REDS" "$results/held" <<'PY'
-import pathlib
-import sys
-
-path = pathlib.Path(sys.argv[1])
-listed = [item.decode() for item in path.read_bytes().split(b"\0") if item]
-held = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines() if line.strip()}
-path.write_bytes(b"".join(name.encode() + b"\0" for name in listed if name not in held))
-pathlib.Path(sys.argv[3]).write_text("".join(name + "\n" for name in listed if name in held))
-PY
-  if [ -s "$results/held" ]; then
-    echo "red on the base for a day or more, so left to the batch runs: $(grep -c . "$results/held")"
-    sed 's/^/  HELD RED /' "$results/held"
   fi
 fi
 count="$(tr -cd '\0' < "$results/files" | wc -c | tr -d ' ')"

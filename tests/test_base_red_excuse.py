@@ -18615,7 +18615,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
             # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
+            "ios-launch-tti-hosted.yml", "pause-ab.yml",
+            # Replays base-red webviews files once per feat-cmux-next commit (cmux#78472); on PRs it triggers
+            # only when this workflow changes so the PR can judge its own merge parent.
+            "webviews-base-verdict.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
@@ -18660,6 +18663,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         # cmux#76370 (RFD 0217) deletes .github/workflows/cmux-next-batch.yml; land-gates on it read "a classified
         # workflow is gone: ['cmux-next-batch.yml']" until this table existed (2026-12-13).
         "cmux-next-batch.yml": "cmux#76370 deletes it",
+        # cmux#78472 introduces .github/workflows/webviews-base-verdict.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #78472 goes red across the landing.
+        "webviews-base-verdict.yml": "cmux#78472 adds it",
     }
 
     @classmethod

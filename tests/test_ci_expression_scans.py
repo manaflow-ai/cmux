@@ -192,23 +192,70 @@ def _substitutions_in_tree(tree: ast.AST, guards: bool) -> list[int]:
     return lines
 
 
+_EXPR_ESCAPES = (
+    b"\\x24", b"\\u0024", b"\\U00000024", b"\\044", b"\\44",
+    b"\\x7b", b"\\x7B", b"\\u007b", b"\\u007B", b"\\U0000007b", b"\\U0000007B", b"\\173", b"\\N{",
+)
+
+
+def _may_hold_expression_pattern(raw: bytes, guards: bool) -> bool:
+    r"""Sound byte prefilter before ast.parse: returns True whenever raw Python source can possibly
+    evaluate a string constant containing OPEN (r"\$\{\{") or, when guards is True, a .replace()
+    call whose argument contains "${{" (including split string literal concatenation and escapes)."""
+    if b"\\$" in raw and b"\\{" in raw:
+        return True
+    if guards and b"replace" in raw and (
+        b"${{" in raw
+        or (b"$" in raw and b"{{" in raw)
+        or b"${\"" in raw
+        or b"${'" in raw
+        or b"\"$\"" in raw
+        or b"'$'" in raw
+    ):
+        return True
+    if b"\\" in raw and any(esc in raw for esc in _EXPR_ESCAPES):
+        return True
+    return False
+
+
 def _scan_repository(root: Path, own_file: Path) -> tuple[tuple[tuple[str, int, str], ...], tuple[str, ...]]:
-    """Read and parse each source once; both detectors consume the same per-file AST."""
+    """Prefilter raw bytes before ast.parse; both detectors consume the same per-file AST."""
     scans = []
     substitutions = []
     own_file = own_file.resolve()
+    try:
+        own_stat = own_file.stat()
+        own_id = (own_stat.st_dev, own_stat.st_ino)
+    except OSError:
+        own_id = None
     for base in ("scripts", "tests"):
-        for path in sorted((root / base).rglob("*.py")):
-            if path.resolve() == own_file:
+        base_dir = root / base
+        if not base_dir.is_dir():
+            continue
+        for path in sorted(base_dir.rglob("*.py")):
+            if own_id is not None:
+                try:
+                    st = path.stat()
+                    if (st.st_dev, st.st_ino) == own_id:
+                        continue
+                except OSError:
+                    continue
+            elif path.resolve() == own_file:
                 continue
             try:
-                tree = ast.parse(path.read_text(encoding="utf-8"))
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            guards = base == "scripts" or path.name == "workflow_jobs.py"
+            if not _may_hold_expression_pattern(raw, guards):
+                continue
+            try:
+                tree = ast.parse(raw.decode("utf-8"))
             except (SyntaxError, UnicodeDecodeError):
                 continue
             relative = str(path.relative_to(root))
             scans.extend((relative, line, source) for line, source in _scanning_regexes_in(tree))
-            substitutions.extend(f"{relative}:{line}" for line in _substitutions_in_tree(
-                tree, guards=base == "scripts" or path.name == "workflow_jobs.py"))
+            substitutions.extend(f"{relative}:{line}" for line in _substitutions_in_tree(tree, guards=guards))
     return tuple(scans), tuple(substitutions)
 
 
@@ -240,13 +287,49 @@ class SharedRepositoryScan(unittest.TestCase):
             own = root / "tests" / "self.py"
             own.write_text(fixture, encoding="utf-8")
             malformed = root / "tests" / "invalid.py"
-            malformed.write_text("def :\n", encoding="utf-8")
+            malformed.write_text("def :\n# " + OPEN + CLOSE + "\n", encoding="utf-8")
+            unrelated = root / "tests" / "unrelated.py"
+            unrelated.write_text("x = 1 + 2\n", encoding="utf-8")
+            escaped = root / "scripts" / "escaped.py"
+            escaped.write_text("text.replace('\\x24{{', 'tmp')\n", encoding="utf-8")
+            split_concat = root / "scripts" / "split_concat.py"
+            split_concat.write_text("text.replace('${' '{', 'tmp')\n", encoding="utf-8")
             with mock.patch.object(ast, "parse", wraps=ast.parse) as parse:
                 scans, substitutions = _scan_repository(root, own)
-            self.assertEqual(parse.call_count, 4)
+            # Skips own, ordinary (guards=False and no OPEN), and unrelated; parses script, workflow,
+            # malformed-with-OPEN, escaped, and split_concat once each.
+            self.assertEqual(parse.call_count, 5)
             self.assertEqual(scans, (("scripts/example.py", 2, old), ("scripts/example.py", 3, old)))
-            self.assertEqual(substitutions, ("scripts/example.py:3", "scripts/example.py:4",
+            self.assertEqual(substitutions, ("scripts/escaped.py:1", "scripts/example.py:3",
+                                             "scripts/example.py:4", "scripts/split_concat.py:1",
                                              "tests/workflow_jobs.py:1"))
+
+    def test_prefilter_matches_unfiltered_scan_on_synthetic_and_repo_files(self) -> None:
+        """Differential equivalence: prefiltered scan produces the exact same findings as parsing every file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "tests").mkdir()
+            old = OPEN + "(.*?)" + CLOSE
+            samples = {
+                "scripts/plain.py": "x = 1\n",
+                "scripts/shell_var.py": "s = '${HOME}'.replace('a', 'b')\n",
+                "scripts/regex_hit.py": "import re\np = " + repr(old) + "\nre.sub(" + repr(old) + ", 'x', s)\n",
+                "scripts/replace_hit.py": "s.replace('$' '{{', 'x')\n",
+                "scripts/replace_3way.py": "s.replace('$' '{' '{', 'x')\n",
+                "scripts/escaped_hit.py": "s.replace('\\u0024{{', 'x')\n",
+                "tests/test_only_replace.py": "s.replace('$' + '{{', 'x')\n",
+                "tests/test_regex_hit.py": "p = " + repr(old) + "\n",
+                "tests/workflow_jobs.py": "s.replace('$' '{{', 'x')\n",
+            }
+            for rel, body in samples.items():
+                (root / rel).write_text(body, encoding="utf-8")
+            fast_scans, fast_subs = _scan_repository(root, root / "tests/self.py")
+            # Reference unfiltered scan (always ast.parse every file).
+            with mock.patch(__name__ + "._may_hold_expression_pattern", return_value=True):
+                ref_scans, ref_subs = _scan_repository(root, root / "tests/self.py")
+            self.assertEqual(fast_scans, ref_scans)
+            self.assertEqual(fast_subs, ref_subs)
 
     def test_both_assertions_share_the_immutable_snapshot(self) -> None:
         _repository_findings.cache_clear()
