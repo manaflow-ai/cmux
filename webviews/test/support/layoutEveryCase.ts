@@ -48,8 +48,9 @@ const FPS = 60;
 
 type CaseServer = { origin: string; close(): Promise<void> };
 
-/** A dev server for the chat simulator's page, warmed. */
-async function caseServer(): Promise<CaseServer> {
+/** A dev server for the chat simulator's page, warmed. Each file optimizes its dependencies into its own
+ *  cache: parts that started together in one `.vite-chat-sim` lost the files another part wrote there. */
+async function caseServer(file: string): Promise<CaseServer> {
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "../..");
   const vite = await createServer({
@@ -57,7 +58,7 @@ async function caseServer(): Promise<CaseServer> {
     configFile: path.join(webviews, "vite.config.ts"),
     mode: "production",
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    cacheDir: path.join(webviews, "node_modules/.vite-chat-sim"),
+    cacheDir: path.join(webviews, `node_modules/.vite-${file.replace(/\.test\.ts$/, "")}`),
     server: { port: 0, host: "127.0.0.1", strictPort: false },
     logLevel: "error",
   });
@@ -118,7 +119,7 @@ export async function layoutEveryCase({ file, part }: { file: string; part: numb
   let server: CaseServer | undefined;
   let frames: Frames120 | undefined;
   beforeAll(async () => {
-    server = await caseServer();
+    server = await caseServer(file);
     frames = await openCasePage(server.origin, "layout-every-case");
   });
 
@@ -202,7 +203,7 @@ export async function layoutEveryCaseRerun({ file, ids, runs }: { file: string; 
   if (!(await framesClockHere(file))) return;
   let server: CaseServer | undefined;
   beforeAll(async () => {
-    server = await caseServer();
+    server = await caseServer(file);
   });
   afterAll(async () => {
     await server?.close();
