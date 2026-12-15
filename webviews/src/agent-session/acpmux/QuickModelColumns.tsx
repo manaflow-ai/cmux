@@ -2454,6 +2454,18 @@ function Columns({
         : undefined
     : shown?.logIn;
   const shownLogInLabel = shownNeedsLogIn ? undefined : shown?.logInLabel;
+  // A tab whose harness waits on a sign-in (its Log In row below): its empty list says what to do,
+  // never "No models yet" (Muse Code, Factory Droid, any harness with no account yet).
+  const shownAwaitsSignIn =
+    !!shown &&
+    !shown.notInstalled &&
+    !shown.setUp &&
+    !shown.locked &&
+    !shown.cloudSoon &&
+    !shown.starred &&
+    !!shownNote &&
+    !!shownLogIn &&
+    (shownNeedsLogIn || !shown.logInKeepsOpen);
   const shownLogInKeepsOpen = shownNeedsLogIn ? false : !!shown?.logInKeepsOpen;
   return (
     <>
@@ -2812,7 +2824,9 @@ function Columns({
                         <span className="acpmux-cols-name">
                           {shown.setUp
                             ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
-                            : (shownNote ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
+                            : shownAwaitsSignIn
+                              ? t("picker.signInToUse", { harness: shownTab?.name ?? shown.name })
+                              : (shownNote ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
                         </span>
                       </div>
                     )}
