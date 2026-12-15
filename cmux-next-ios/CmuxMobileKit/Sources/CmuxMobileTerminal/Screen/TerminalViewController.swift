@@ -352,6 +352,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         probe.count(name, phase: probePhase)
     }
 
+    /// How the frames since the last sample were placed, and the samples still described after a glide.
+    private var placeDebug = ""
+    private var glideTraceFrames = 0
+
     private var probePhase: TerminalScrollProbe.Phase {
         switch scroll.state {
         case .following: .following
@@ -375,12 +379,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let band = lower..<max(lower, min(surfaceRows, last))
         let scale = view.window?.screen.scale ?? surface.renderScale
         let skip = model.isTUI || freezeView != nil || document == nil || replayGate.isReplaying
-        return TerminalScrollProbe.Sample(
+        var sample = TerminalScrollProbe.Sample(
             phase: probePhase, skip: skip, offsetY: offset, bottomY: maxOffsetY, cellHeight: cell.height,
             presentedTop: presentedTop, surfaceMinY: surface.frame.minY, legibleTop: legibleTop, legibleBottom: legibleBottom,
             immutableBelow: max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows)), blank: legibleRowsBlank,
             signatures: skip || band.isEmpty || !readRows ? nil
                 : surface.presentedRowSignatures(rowHeight: Int((cell.height * scale).rounded()), band: band))
+        if glide != nil || glideTraceFrames > 0 {
+            glideTraceFrames = glide != nil ? 6 : glideTraceFrames - 1
+            sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ presents=%d place=%@",
+                                 scrollbar.offset, scrollbar.total, viewportTop, surface.frame.maxY, frameReach,
+                                 scrollView.contentInset.bottom, bottomStack.frame.minY,
+                                 glide.map { $0.pendingEntry != nil ? "wait" : "run" } ?? "-", surface.presents, placeDebug)
+            placeDebug = ""
+        }
+        return sample
     }
     #else
     private func measured<T>(_ name: StaticString, _ body: () -> T) -> T { body() }
@@ -2872,6 +2885,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 let result = match.match(previous: previous, current: rows)
                 top = result.top
                 #if DEBUG
+                if glide != nil { presentDebug = result.matched ? "m" : "u" }
+                #endif
+                #if DEBUG
                 if !result.matched, top != presentedTop, TerminalFrameLog.isEnabled {
                     sizingLog.notice("present: no match, placed at \(top, privacy: .public) (was \(self.presentedTop, privacy: .public), report \(self.scrollbar.offset, privacy: .public), request \(self.viewportTop, privacy: .public)\(match.requestIsNewer ? ", newer" : "", privacy: .public))")
                 }
@@ -2891,6 +2907,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobilePresentLog") {
             presentLog.append(String(format: "%.4f wall=%.4f top=%d prev=%d sb=%d req=%d off=%.1f", CACurrentMediaTime(), Date().timeIntervalSince1970, top, presentedTop, scrollbar.offset, viewportTop, scrollView.contentOffset.y) + " " + presentDebug)
         }
+        #endif
+        #if DEBUG
+        if glide != nil { placeDebug += " \(presentedTop)>\(placesFromReport ? scrollbar.offset : top)\(presentDebug.isEmpty ? "" : "(\(presentDebug))")" }
         #endif
         place(atRow: placesFromReport ? scrollbar.offset : top)
         // Jump to bottom from far up waits for this frame: the page moves to it in the same

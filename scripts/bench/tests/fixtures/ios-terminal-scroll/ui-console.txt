@@ -1,0 +1,7 @@
+Test Case '-[CmuxMobileAppUITests.TerminalScrollWhileStreamingUITests testScrollingWhileABusyAgentStreams]' started.
+    t =     0.00s Start Test at 2026-12-14 20:20:49.123
+SCROLL_BENCH agent {"mode":"agent","scroll":{"unexpectedSteps":0,"restPhase":"following","restBelowBottomPt":0,"phases":{"following+flood":{"frames":494,"hitches":0,"hitchMsPerS":0,"intervalMaxms":16.7,"intervalP99ms":16.7,"misplacedFrames":0,"blankFrames":2,"followLagRowsP95":7,"processCPUmsPerS":270.5,"mainCPUmsPerS":138.2},"interacting+flood":{"frames":732,"hitches":2,"hitchMsPerS":11.1,"intervalMaxms":116.6,"intervalP99ms":16.7,"misplacedFrames":0,"blankFrames":8},"reading+flood":{"frames":334,"hitches":0,"hitchMsPerS":0,"intervalMaxms":16.7,"intervalP99ms":16.7,"misplacedFrames":0,"blankFrames":0,"readerMovedFrames":0,"readerMovedMaxPt":0},"reading":{"frames":183,"hitches":0,"hitchMsPerS":0,"intervalMaxms":16.7,"intervalP99ms":16.7,"misplacedFrames":0,"blankFrames":0,"readerMovedFrames":0,"readerMovedMaxPt":0}},"counters":{"batch.reading+flood":344}}}
+SCROLL_BENCH not-json {oops
+FLOODBENCH something else {"scroll":{}}
+SCROLL_BENCH rate {"mode":"rate","scroll":{"unexpectedSteps":1,"phases":{"reading+flood":{"frames":334,"hitches":0,"hitchMsPerS":0,"intervalMaxms":16.7,"intervalP99ms":16.7,"misplacedFrames":0,"blankFrames":0,"readerMovedFrames":3,"readerMovedMaxPt":16}}}}
+Test Case '-[CmuxMobileAppUITests.TerminalScrollWhileStreamingUITests testScrollingWhileOutputFloods]' passed (61.2 seconds).

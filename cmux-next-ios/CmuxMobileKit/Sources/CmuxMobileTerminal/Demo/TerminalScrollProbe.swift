@@ -49,6 +49,8 @@ public final class TerminalScrollProbe {
         public var blank: Bool
         /// One hash per surface row of the frame on screen; `TerminalPresentMatch.unread` outside the legible band.
         public var signatures: [UInt64]?
+        /// The screen's own state for the frames around a blank one (`trace`).
+        public var note = ""
 
         public init(phase: Phase, skip: Bool, offsetY: CGFloat, bottomY: CGFloat, cellHeight: CGFloat, presentedTop: Int,
                     surfaceMinY: CGFloat, legibleTop: CGFloat, legibleBottom: CGFloat, immutableBelow: Int, blank: Bool,
@@ -87,6 +89,9 @@ public final class TerminalScrollProbe {
         var blank = 0
         var followLagRows: [Double] = []
         var compared = 0
+        /// CPU time of the whole process and of the main thread over the bucket's frames.
+        var processCPU = 0.0
+        var mainCPU = 0.0
     }
 
     private var buckets: [String: Bucket] = [:]
@@ -96,6 +101,7 @@ public final class TerminalScrollProbe {
     private var token: FrameClock.Token?
     private var observer: CFRunLoopObserver?
     private var lastTick: CFTimeInterval = 0
+    private var lastCPU: (process: Double, main: Double)?
     /// The frame's interval and duration, waiting for its commit.
     private var pending: (interval: Double, nominal: Double)?
     /// The signature first seen for an absolute row.
@@ -179,6 +185,7 @@ public final class TerminalScrollProbe {
         }
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
+            lastCPU = nil
             return
         }
         let key = sample.phase.rawValue + (flooding ? "+flood" : "")
@@ -187,6 +194,13 @@ public final class TerminalScrollProbe {
         let ms = frame.interval * 1000
         bucket.intervals.append(ms)
         bucket.seconds += frame.interval
+        // What the frame cost: every thread (Ghostty's parser and renderer too), and the main thread.
+        let cpu = Self.cpuSeconds()
+        if let lastCPU {
+            bucket.processCPU += cpu.process - lastCPU.process
+            bucket.mainCPU += cpu.main - lastCPU.main
+        }
+        lastCPU = cpu
         if sample.phase == .interacting {
             var gesture = gestures[step + (flooding ? "+flood" : "")] ?? Bucket()
             gesture.intervals.append(ms)
@@ -202,6 +216,22 @@ public final class TerminalScrollProbe {
             bucket.hitches += 1
             bucket.hitchMs += (frame.interval - frame.nominal) * 1000
             if hitchLog.count < 40 { hitchLog.append(String(format: "%@ [%@] %.1f ms", key, step, ms)) }
+        }
+        if !sample.note.isEmpty {
+            let line = String(format: "%@ [%@] off=%.1f bottom=%.1f frameTop=%.0f top=%d%@ %@", key, step, sample.offsetY,
+                              sample.bottomY, sample.surfaceMinY, sample.presentedTop, sample.blank ? " BLANK" : "", sample.note)
+            if sample.blank, traceLog.count < 160 {
+                traceLog.append(contentsOf: recent)
+                traceLog.append(line)
+                recent.removeAll()
+                traceAfter = 4
+            } else if traceAfter > 0 {
+                traceLog.append(line)
+                traceAfter -= 1
+            } else {
+                recent.append(line)
+                if recent.count > 10 { recent.removeFirst() }
+            }
         }
         if sample.blank {
             bucket.blank += 1
@@ -265,6 +295,17 @@ public final class TerminalScrollProbe {
         }
     }
 
+    /// CPU seconds used so far by the process and by the calling (main) thread.
+    private static func cpuSeconds() -> (process: Double, main: Double) {
+        var usage = rusage()
+        var process = 0.0
+        if getrusage(RUSAGE_SELF, &usage) == 0 {
+            process = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
+                + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+        }
+        return (process, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000)
+    }
+
     private static func mostCommon(_ values: ArraySlice<UInt64>) -> UInt64 {
         var sorted = values.filter { $0 != TerminalPresentMatch.unread }
         guard !sorted.isEmpty else { return TerminalPresentMatch.unread }
@@ -295,6 +336,8 @@ public final class TerminalScrollProbe {
                 "misplacedFrames": bucket.misplaced,
                 "rowsCompared": bucket.compared,
                 "blankFrames": bucket.blank,
+                "processCPUmsPerS": bucket.seconds > 0 ? round1(bucket.processCPU * 1000 / bucket.seconds) : 0,
+                "mainCPUmsPerS": bucket.seconds > 0 ? round1(bucket.mainCPU * 1000 / bucket.seconds) : 0,
             ]
             if key.hasPrefix(Phase.reading.rawValue) {
                 row["readerMovedFrames"] = bucket.readerMoved
@@ -320,7 +363,7 @@ public final class TerminalScrollProbe {
             ] as [String: Any]
         }
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
-                "hitched": hitchLog]
+                "hitched": hitchLog, "trace": traceLog]
     }
 }
 #endif

@@ -66,6 +66,15 @@ public struct TerminalFloodBenchRoot: View {
                 .onDisappear { bench.model.setPageShown(false) }
         }
         .overlay(alignment: .top) {
+            // Where the run is (idle, flood, after), for a UI test that acts in a phase
+            // (TerminalScrollWhileStreamingUITests' finger).
+            Text(bench.phase)
+                .accessibilityIdentifier("flood-bench.phase")
+                .accessibilityLabel(bench.phase)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .top) {
             // Only once the bench is done: the UI test (TerminalTypingWhileStreamingUITests) waits for it.
             if !bench.result.isEmpty {
                 Text(bench.result)
@@ -84,6 +93,8 @@ public struct TerminalFloodBenchRoot: View {
 final class TerminalFloodBench {
     /// The summary as one line of JSON, once the run is done (the result label's text).
     private(set) var result = ""
+    /// `idle`, `flood` or `after`.
+    private(set) var phase = "idle"
     let model: TerminalModel
     private let daemon: FloodDaemon
     private let probe = TerminalBenchProbe()
@@ -167,9 +178,11 @@ final class TerminalFloodBench {
         }
         if scrollMode == nil { keys.start() }
         if scrollMode != nil {
-            // This run's frames only (the log appends across launches).
+            // This run's frames only (the log appends across launches), and no result of an
+            // earlier run for a script that waits for this one's file (a phone).
             if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
                 try? FileManager.default.removeItem(at: documents.appendingPathComponent("frame-log.ndjson"))
+                try? FileManager.default.removeItem(at: documents.appendingPathComponent("flood-bench.json"))
             }
             TerminalScrollProbe.shared = scrollProbe
             // `-CmuxMobileFloodBenchScrollNoRows`: frame times only, no pixel read per frame (a hitch run on a phone).
@@ -218,11 +231,13 @@ final class TerminalFloodBench {
         let floodStart = clock.now
         daemon.startFlood()
         scrollProbe.flooding = true
+        phase = "flood"
         let scrolling = scrollMode == "script" ? Task { await self.scrollScript(flood: true) } : nil
         for index in 0..<floodSeconds { await second("flood", index) }
         await scrolling?.value
         daemon.stopFlood()
         scrollProbe.flooding = false
+        phase = "after"
         // Drain: from the stop until Ghostty processed every byte the daemon
         // had sent by then (+ the session's reset), timed by the probe as the
         // bytes are parsed. Echoes typed after the stop do not move the target.

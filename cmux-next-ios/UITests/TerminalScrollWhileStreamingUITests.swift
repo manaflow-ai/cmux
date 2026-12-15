@@ -34,12 +34,101 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         try run(name: "agent-framelog", workload: Self.busyAgent + ["-CmuxMobileFrameLog"])
     }
 
-    /// `cat` of a big file: 10 Mbit/s of output. The scrollback (8 MiB) turns over in under a
-    /// second at that rate, so no row stays for a reader to hold: the rows under them are the
-    /// oldest ones left, as in any terminal at its scrollback limit. The row checks do not apply.
+    /// `cat` of a big file: 10 Mbit/s of output. The scrollback (8 MiB, about 11,600 rows here)
+    /// turns over in about two seconds at that rate, so no row stays for a reader to hold: the rows
+    /// under them are the oldest ones left, as in any terminal at its scrollback limit. The corpus's
+    /// rows are nearly all alike too, so the row checks do not apply.
     @MainActor
     func testScrollingWhileOutputFloods() throws {
         try run(name: "rate", workload: ["-CmuxMobileFloodBenchMode", "rate", "-CmuxMobileFloodBenchMbps", "10"], rowsStay: false)
+    }
+
+    /// A real finger (XCUITest touches through UIScrollView's own pan and deceleration, not the
+    /// bench's script) on the page while the agent streams: a drag up, a fling up, Jump to bottom,
+    /// and the same once the output stopped. Keeps a screenshot of every state.
+    @MainActor
+    func testAFingerScrollsWhileABusyAgentStreams() throws {
+        try finger(appearance: .light)
+    }
+
+    /// The same in the dark appearance.
+    @MainActor
+    func testAFingerScrollsWhileABusyAgentStreamsInDark() throws {
+        try finger(appearance: .dark)
+    }
+
+    @MainActor
+    private func finger(appearance: XCUIDevice.Appearance) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .light }
+        let look = appearance == .dark ? "dark" : "light"
+        let app = XCUIApplication()
+        app.launchArguments += ["-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "18"]
+            + Self.busyAgent
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func keep(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "state-\(look)-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func reach(_ label: String, timeout: TimeInterval) {
+            let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: phase)
+            XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: timeout), .completed, "the bench never reached \(label)")
+        }
+        // Scrolling up is a finger moving down the page, in the rows above the composer.
+        func drag(_ velocity: XCUIGestureVelocity) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)),
+                       withVelocity: velocity, thenHoldForDuration: 0)
+        }
+        let jump = app.buttons["terminal.jumpToBottom"]
+        hold(1.5)
+        keep("1-idle-following")
+        reach("flood", timeout: 60)
+        hold(2)
+        keep("2-flood-following")
+        drag(.slow)
+        hold(1)
+        keep("3-flood-scrolled-up")
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after scrolling up under the flood")
+        drag(.fast)
+        hold(1.5)
+        keep("4-flood-scrolled-up-far")
+        jump.tap()
+        hold(1.5)
+        keep("5-flood-following-again")
+        XCTAssertFalse(jump.exists, "Jump to bottom still shows after its tap under the flood")
+        reach("after", timeout: 90)
+        hold(1)
+        keep("6-idle-following")
+        drag(.fast)
+        hold(1.5)
+        keep("7-idle-scrolled-up")
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
+        print("SCROLL_BENCH finger-\(look) \(result.label)")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "scroll-bench-result-finger-\(look)"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
+        for key in ["interacting+flood", "reading+flood", "following+flood"] {
+            XCTAssertGreaterThan(phases[key]?["frames"] as? Int ?? 0, 10, "frames measured in \(key)")
+        }
+        for (key, stats) in phases {
+            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
+            if key.hasPrefix("reading") {
+                XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
+            }
+        }
     }
 
     private static let busyAgent = [
