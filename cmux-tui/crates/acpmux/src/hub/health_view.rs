@@ -80,6 +80,7 @@ impl Hub {
         }
         self.refresh_for_version_changes(&rows, None).await;
         if update {
+            self.refresh_for_sign_in_changes(&rows).await;
             self.announce_harnesses().await;
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
@@ -349,5 +350,11 @@ impl Hub {
         self.scope.spawn_named("version-change-live-models", async move {
             hub.probe_live_models(false, Some(changed)).await;
         });
+    }
+
+    pub(super) async fn refresh_for_sign_in_changes(
+        self: &Arc<Self>,
+        _rows: &[crate::harness_health::HarnessHealth],
+    ) {
     }
 }

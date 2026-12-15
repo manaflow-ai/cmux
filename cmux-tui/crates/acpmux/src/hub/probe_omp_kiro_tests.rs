@@ -88,3 +88,76 @@ fn omp_and_kiro_refusals_offer_their_login() {
         assert!(crate::recovery::probe_wants_sign_in(message), "{message}");
     }
 }
+
+/// A harness whose login lives in the OS keychain (no watched file changes on disk) used to sit
+/// with its pre-login sign-in refusal and 0 models for `FAILED_REPROBE_AGE` (60 s) even after a
+/// health refresh already saw `Auth::SignedIn`. Seeing `SignedIn` against a stale sign-in refusal
+/// must re-probe immediately without waiting 60 s.
+#[tokio::test]
+async fn a_signed_in_health_refresh_reprobes_a_stale_sign_in_refusal_at_once() {
+    let script = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    m, i = msg.get("method"), msg.get("id")
+    if i is None:
+        continue
+    if m == "initialize":
+        result = {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}
+    elif m == "session/new":
+        result = {
+            "sessionId": "k1",
+            "configOptions": [{
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "auto",
+                "options": [{"value": "auto", "name": "Auto"}, {"value": "claude-sonnet-4.5", "name": "Claude Sonnet 4.5"}],
+            }],
+        }
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
+"#;
+    let hub = hub_with_harnesses(json!({
+        "kiro": {"argv": ["python3", "-c", script], "family": "kiro"},
+    }));
+    hub.seed_probe_error("kiro", "Not logged in. Authentication required. (code -32000)");
+    let row = crate::harness_health::HarnessHealth {
+        id: "kiro".to_owned(),
+        program: "python3".to_owned(),
+        path: None,
+        channel: crate::harness_health::Channel::Unknown,
+        package: None,
+        version: None,
+        latest: None,
+        latest_checked_at: None,
+        outdated: false,
+        new_codex_models: None,
+        auth: crate::harness_health::Auth::SignedIn,
+        auth_detail: Some("signed in via keychain".to_owned()),
+        login: Some("kiro-cli login".to_owned()),
+        update: None,
+        problem: None,
+        checked_at: 0,
+        auto_update: false,
+        last_auto_update: None,
+        codex_bundle: None,
+    };
+    hub.refresh_for_sign_in_changes(&[row]).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while hub.model_lists.acp_list("kiro").is_none() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let ids: Vec<String> = hub
+        .model_lists
+        .acp_list("kiro")
+        .expect("signed-in health refresh must re-probe immediately without waiting 60 s")
+        .models
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, ["auto", "claude-sonnet-4.5"]);
+    assert!(!hub.probe_failures_raw().contains_key("kiro"));
+}
