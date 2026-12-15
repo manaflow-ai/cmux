@@ -1686,3 +1686,160 @@ fn a_retention_archive_keeps_blob_segments_plain() {
     }
     assert_eq!(all(&store), want);
 }
+
+/// A synthetic long live chat under duress, `hours` of it: each minute 4 background task ends
+/// (a notice with its output's last lines, most of them a few repeating ones), 25 tool results
+/// (mostly a few KB, one in ten tens of KB, some the same output again, as `git status` is), 60
+/// streamed chunks; every 10 minutes a screenshot, sent twice (as `session/prompt` and
+/// `claude.stdin` both carry it).
+fn duress_records(hours: u64) -> impl Iterator<Item = EventRecord> {
+    const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let words = ["build", "test", "ok", "warning", "src/", "error[E0308]", "passed", "lane"];
+    let mut seq = 0u64;
+    let mut out = Vec::new();
+    let mut shot = String::new();
+    (0..hours * 60).flat_map(move |minute| {
+        out.clear();
+        let at = 1_765_000_000_000 + minute * 60_000;
+        let mut push = |kind: &str, msg: serde_json::Value, out: &mut Vec<EventRecord>| {
+            seq += 1;
+            out.push(EventRecord { seq, at, dir: "in".into(), kind: kind.into(), msg, host_seq: None });
+        };
+        let mut text = |n: usize, next: &mut dyn FnMut() -> u64| -> String {
+            (0..n).map(|_| words[(next() % 8) as usize]).collect::<Vec<_>>().join(" ")
+        };
+        for task in 0..4 {
+            let tail = if next() % 3 == 0 { text(300, &mut next) } else { format!("ok {task}\n").repeat(200) };
+            push("user_message", serde_json::json!({"text": format!("[notice from acpmux] Background command finished\nTask bg-{minute}-{task}\nLast lines of its output:\n{tail}")}), &mut out);
+        }
+        for call in 0..25 {
+            let size = if next() % 10 == 0 { 20_000 + (next() % 60_000) as usize } else { 2_000 };
+            let body = if call % 5 == 0 { "On branch main\nnothing to commit, working tree clean\n".repeat(size / 50) } else { text(size / 6, &mut next) };
+            push("tool_call_update", serde_json::json!({"update": {"toolCallId": format!("t{minute}-{call}"), "content": [{"type": "content", "content": {"type": "text", "text": body}}]}}), &mut out);
+        }
+        for _ in 0..60 {
+            push("agent_message_chunk", serde_json::json!({"update": {"content": {"text": text(60, &mut next)}}}), &mut out);
+        }
+        if minute % 10 == 0 {
+            shot = (0..250_000).map(|_| char::from(B64[(next() % 64) as usize])).collect();
+            for kind in ["session/prompt", "claude.stdin"] {
+                push(kind, serde_json::json!({"prompt": [{"type": "image", "data": shot}]}), &mut out);
+            }
+        }
+        std::mem::take(&mut out)
+    })
+}
+
+/// Before and after, same harness, under duress (Leo, 2026-12-15, a chat's store at 3.2 GB): a
+/// long live chat with many background tasks is appended in its order, its sealed segments go
+/// cold every 5 simulated minutes as the store pass moves them, and its store's bytes are read
+/// each simulated hour. Three runs of the same records: plain (no move: a chat under its budget
+/// today), cold with lines whole (a chat over its budget today), cold with blobs (this change).
+/// `ACPMUX_REPLAY=<file of log lines>` replays a real chat's records (a copy, `zstd -dc` of its
+/// cold segments); without it, [`duress_records`] for `ACPMUX_REPLAY_HOURS` (24) hours.
+/// `cargo test ... replay_store_growth -- --ignored --nocapture`.
+#[test]
+#[ignore = "a bench: run it with --ignored --nocapture"]
+fn replay_store_growth_before_and_after() {
+    let replay = std::env::var_os("ACPMUX_REPLAY").map(PathBuf::from);
+    let hours: u64 =
+        std::env::var("ACPMUX_REPLAY_HOURS").ok().and_then(|h| h.parse().ok()).unwrap_or(24);
+    let records = || -> Box<dyn Iterator<Item = EventRecord>> {
+        match &replay {
+            Some(path) => {
+                let file = BufReader::new(File::open(path).unwrap());
+                let mut seq = 0u64;
+                Box::new(file.split(b'\n').filter_map(move |line| {
+                    let mut rec: EventRecord = serde_json::from_slice(&line.ok()?).ok()?;
+                    seq += 1;
+                    rec.seq = seq;
+                    Some(rec)
+                }))
+            }
+            None => Box::new(duress_records(hours)),
+        }
+    };
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mode {
+        Plain,
+        Whole,
+        Blobs,
+    }
+    let run = |mode: Mode| -> (u64, u64, u64, Vec<(u64, u64)>, f64) {
+        blobs::OFF.with(|off| off.set(mode != Mode::Blobs));
+        let home = tempfile::tempdir().unwrap();
+        let sessions = home.path().join("sessions");
+        let store = LocalStore::new(sessions.clone(), 8 << 20).unwrap();
+        let session = sessions.join(ID);
+        let started = std::time::Instant::now();
+        let (mut raw, mut first_at, mut last_move, mut hour) = (0u64, None, 0u64, 0u64);
+        let mut by_hour = Vec::new();
+        let mut last_at = 0u64;
+        for rec in records() {
+            raw += serde_json::to_vec(&rec).unwrap().len() as u64 + 1;
+            let start = *first_at.get_or_insert(rec.at);
+            last_at = rec.at;
+            store.append(ID, &rec).unwrap();
+            if mode != Mode::Plain && rec.at.saturating_sub(last_move) >= 300_000 {
+                last_move = rec.at;
+                while let Some(staged) = store.stage_cold_segments(ID, 2, DEFAULT_LEVEL).unwrap() {
+                    store.commit_cold_segments(ID, staged).unwrap();
+                }
+            }
+            let h = rec.at.saturating_sub(start) / 3_600_000;
+            if h > hour {
+                hour = h;
+                by_hour.push((h, tree_bytes(&session)));
+            }
+        }
+        store.close_log(ID);
+        if mode != Mode::Plain {
+            while let Some(staged) = store.stage_cold_segments(ID, 2, DEFAULT_LEVEL).unwrap() {
+                store.commit_cold_segments(ID, staged).unwrap();
+            }
+        }
+        blobs::OFF.with(|off| off.set(false));
+        let span = last_at.saturating_sub(first_at.unwrap_or(last_at)).max(1);
+        let secs = started.elapsed().as_secs_f64();
+        (raw, tree_bytes(&session), span, by_hour, secs)
+    };
+    let mib = |b: u64| b as f64 / f64::from(1u32 << 20);
+    println!(
+        "REPLAY {}",
+        replay
+            .as_ref()
+            .map_or_else(|| format!("synthetic duress, {hours} h"), |p| p.display().to_string())
+    );
+    let mut ends = Vec::new();
+    for (name, mode) in [
+        ("plain (under budget today)", Mode::Plain),
+        ("cold, lines whole (over budget today)", Mode::Whole),
+        ("cold + blobs (this change)", Mode::Blobs),
+    ] {
+        let (raw, end, span, by_hour, secs) = run(mode);
+        let hours = span as f64 / 3_600_000.0;
+        // Growth per hour over the second half of the run: the steady rate, past any warm-up.
+        let half = by_hour.get(by_hour.len() / 2).copied();
+        let rate = match (half, by_hour.last()) {
+            (Some((h0, b0)), Some(&(h1, b1))) if h1 > h0 => {
+                mib(b1.saturating_sub(b0)) / (h1 - h0) as f64
+            }
+            _ => mib(end) / hours.max(1.0),
+        };
+        println!(
+            "REPLAY {name}: raw {:.0} MiB over {hours:.1} h -> store {:.0} MiB ({:.2}x of raw); growth {rate:.1} MiB/h; {secs:.0} s",
+            mib(raw),
+            mib(end),
+            end as f64 / raw.max(1) as f64
+        );
+        ends.push((end, rate));
+    }
+    assert!(ends[2].0 <= ends[1].0, "blobs never grow the store: {ends:?}");
+}
