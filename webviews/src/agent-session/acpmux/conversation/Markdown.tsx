@@ -15,7 +15,6 @@ import { TableBlock } from "./TableBlock";
 import { DiagramBlock } from "./DiagramBlock";
 import { RenderCard } from "./RenderCard";
 import { isChart } from "./diagramBlockModel";
-import { canRender } from "./renderCardModel";
 import { renderFence } from "./renderCall";
 import { TourBlock } from "../repoTour/TourBlock";
 import { isTourFence } from "../repoTour/tourBlockModel";
@@ -243,8 +242,8 @@ function Block({
       // A diagram draws once its fence closes; a Mermaid source still streaming stays code.
       if (isChart(block.lang, block.code) && !(block.open && block.lang.toLowerCase() === "mermaid"))
         return <DiagramBlock lang={block.lang} code={block.code} actions={trailing} />;
-      // A page in a closed ```cmux-render fence runs in the render frame; the dev server has none.
-      const render = canRender() && !block.open ? renderFence(block.lang, block.code) : undefined;
+      // A closed ```cmux-render fence gets the same card and execution policy as a render call.
+      const render = !block.open ? renderFence(block.lang, block.code) : undefined;
       if (render) return <RenderCard call={render} actions={trailing} />;
       // A closed ```html or ```svg fence draws as its document in a sandboxed frame (InlinePreview.tsx);
       // an open one stayed plain code above, so nothing renders mid-stream.

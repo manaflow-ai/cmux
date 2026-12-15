@@ -585,7 +585,8 @@ pub enum Command {
     #[command(aliases = aliases::PRESET)]
     Preset {
         name: Option<String>,
-        /// key=value pairs: harness, model, effort, policy, description, env.KEY, args (a JSON list)
+        /// key=value pairs: harness, model, effort, policy, description, env.KEY, args (a JSON list).
+        /// env.KEY sets a spawn env: only the cmux app may write one, so from the CLI it exits 1 with "approve this on the Mac app".
         pairs: Vec<String>,
         #[arg(long)]
         clear: bool,
@@ -596,7 +597,8 @@ pub enum Command {
     /// A name that is not a family or profile is an alias: `-u deepseek` then works. `key=` clears one key; `--clear` removes the entry.
     Defaults {
         family: Option<String>,
-        /// key=value pairs: model, effort, policy, prefer (comma list), env.KEY
+        /// key=value pairs: model, effort, policy, prefer (comma list), env.KEY.
+        /// env.KEY sets a spawn env: only the cmux app may write one, so from the CLI it exits 1 with "approve this on the Mac app".
         pairs: Vec<String>,
         #[arg(long)]
         clear: bool,
