@@ -1,0 +1,137 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "settings.chats.coldArchiveClosedAfterDays.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Days unused before a closed chat is compressed. The value cannot exceed the idle-chat threshold."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "عدد أيام عدم الاستخدام قبل ضغط الدردشة المغلقة. لا يمكن أن تتجاوز القيمة حد الدردشة الخاملة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dani bez korištenja prije nego što se zatvoreni razgovor sažme. Vrijednost ne može premašiti prag neaktivnog razgovora."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dage uden brug, før en lukket chat komprimeres. Værdien kan ikke overstige grænsen for inaktive chats."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tage ohne Nutzung, bevor ein geschlossener Chat komprimiert wird. Der Wert darf den Schwellenwert für inaktive Chats nicht überschreiten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Días sin uso antes de comprimir un chat cerrado. El valor no puede superar el umbral de chats inactivos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nombre de jours sans utilisation avant qu'un chat fermé soit compressé. La valeur ne peut pas dépasser le seuil d'inactivité des chats."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giorni di inutilizzo prima che una chat chiusa venga compressa. Il valore non può superare la soglia di inattività delle chat."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閉じたチャットが圧縮されるまでの未使用日数。値はアイドルチャットのしきい値を超えられません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចំនួនថ្ងៃដែលមិនបានប្រើ មុនពេលការជជែកដែលបានបិទត្រូវបានបង្ហាប់។ តម្លៃមិនអាចលើសកម្រិតការជជែកអសកម្មបានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "닫힌 채팅을 압축하기 전까지 사용하지 않은 일수입니다. 값은 유휴 채팅 기준을 초과할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dager ubrukt før en lukket chat komprimeres. Verdien kan ikke overstige grensen for inaktive chatter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Liczba dni bez użycia przed kompresją zamkniętego czatu. Wartość nie może przekraczać progu nieaktywności czatów."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dias sem uso antes de um chat fechado ser compactado. O valor não pode exceder o limite de inatividade dos chats."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сколько дней закрытый чат не используется до сжатия. Значение не может превышать порог неактивности чата."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "จำนวนวันที่แชตที่ปิดแล้วไม่ได้ใช้ก่อนถูกบีบอัด ค่านี้ต้องไม่เกินเกณฑ์แชตที่ไม่ได้ใช้งาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kapalı bir sohbet sıkıştırılmadan önce kullanılmadan geçen gün sayısı. Değer, boşta sohbet eşiğini aşamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скільки днів закритий чат не використовується до стискання. Значення не може перевищувати поріг неактивності чату."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Số ngày không dùng trước khi cuộc trò chuyện đã đóng bị nén. Giá trị không thể vượt quá ngưỡng cuộc trò chuyện không hoạt động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭聊天闲置多少天后进行压缩。该值不能超过聊天闲置阈值。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已關閉聊天閒置多少天後進行壓縮。此值不能超過聊天閒置閾值。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

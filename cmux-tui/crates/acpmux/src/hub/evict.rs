@@ -27,7 +27,7 @@ pub(crate) const EVICT_IDLE_ENV: &str = "ACPMUX_EVICT_IDLE_SECS";
 /// How long a chat stays in memory idle when `ACPMUX_EVICT_IDLE_SECS` is unset: ten minutes, five
 /// times the agent's own idle period (`ACPMUX_IDLE_CHILD_SECS`, 2 min), so a chat put down and
 /// picked up again within a few minutes never reads back from disk.
-pub(crate) const DEFAULT_EVICT_IDLE_SECS: u64 = 600;
+pub(crate) const DEFAULT_EVICT_IDLE_SECS: u64 = 120;
 
 /// Eviction's period in seconds from `ACPMUX_EVICT_IDLE_SECS`'s value: 0 is off, unset or not a
 /// number is the default.
@@ -376,6 +376,36 @@ impl Hub {
         session
     }
 
+    /// Brings back the evicted chats for a maintenance pass, returning the ids this pass owns.
+    pub(super) fn rehydrate_evicted_for_maintenance(&self) -> std::collections::HashSet<String> {
+        self.evicted
+            .rows()
+            .into_iter()
+            .filter_map(|row| {
+                let id = row.keys.id.clone();
+                self.rehydrate(&id).map(|_| id)
+            })
+            .collect()
+    }
+
+    /// Returns maintenance rehydrates to the evicted tier after the pass, when idle eviction is on.
+    pub(super) fn evict_maintenance_rehydrates(&self, ids: &std::collections::HashSet<String>) {
+        if self.evicted.after().is_none() {
+            return;
+        }
+        let now = self.clock_now();
+        for id in ids {
+            let Some(session) =
+                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
+            else {
+                continue;
+            };
+            if let Err(why) = self.evict(session, now, 0) {
+                tracing::debug!(session = %id, %why, "maintenance rehydrate stayed in memory");
+            }
+        }
+    }
+
     /// Brings back every evicted chat `key` may name (its id or qualified id, whole name, alias,
     /// last name segments, or a prefix of id, name or alias), so a resolve by key picks among the
     /// same chats it did before any left memory (`Hub::resolve_here` and the other name reads).
@@ -666,6 +696,25 @@ impl Hub {
     }
 
     /// How many chats are evicted now, and how many were evicted and rehydrated since the start.
+    /// Why each chat of `sessions` still sits in memory ([`Hub::kept_because`], the first reason
+    /// that holds; `"evictable"` for one the next pass takes), counted: `daemon status` shows it
+    /// as `evicted.keptBecause`, so the resident chats that are not live agents have a name.
+    /// Empty while eviction is off.
+    pub(crate) fn kept_census(
+        &self,
+        sessions: &[Arc<Session>],
+    ) -> std::collections::BTreeMap<&'static str, usize> {
+        let mut census = std::collections::BTreeMap::new();
+        let Some(after) = self.evicted.after() else { return census };
+        let after = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
+        let now = self.clock_now();
+        for s in sessions {
+            let why = self.kept_because(s, now, after).unwrap_or("evictable");
+            *census.entry(why).or_insert(0) += 1;
+        }
+        census
+    }
+
     pub(crate) fn eviction_counts(&self) -> (usize, u64, u64) {
         (
             self.evicted.len(),

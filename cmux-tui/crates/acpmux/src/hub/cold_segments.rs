@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. A chat's sealed log segments go cold as they seal
-//! (`store/cold_segments.rs`), with `agents.chats.coldSegments` on (off by default), at zstd
+//! (`store/cold_segments.rs`), with `agents.chats.coldSegments` on (on by default), at zstd
 //! `agents.chats.coldSegmentsLevel` (3 by default). The settings are read from the settings file
 //! at each pass, so turning it on takes the next seal (and each chat's backlog) and turning it off
 //! stops the next pass; segments already cold stay cold and read as before.
@@ -31,7 +31,7 @@
 use super::*;
 use crate::store::ColdMoved;
 
-/// Whether sealed segments go cold.
+/// Whether sealed segments go cold (on unless set false).
 pub(crate) const SETTING_ON: &str = "agents.chats.coldSegments";
 /// zstd's level for them.
 pub(crate) const SETTING_LEVEL: &str = "agents.chats.coldSegmentsLevel";
@@ -47,7 +47,10 @@ static MOVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The zstd level to move segments at, from the settings document; None when the setting is off.
 pub(crate) fn level_of(doc: &Value) -> Option<i32> {
-    if crate::user_settings::value(doc, SETTING_ON) != Some(Value::Bool(true)) {
+    // On unless set false (Leo: "if these disks fill well they should be expected to fill and be
+    // cleaned themselves without errant wild growth"): a sealed segment is compressed, losslessly,
+    // and its raw `.ndjson` retired, so a long chat's log stops growing at its raw size.
+    if crate::user_settings::value(doc, SETTING_ON) == Some(Value::Bool(false)) {
         return None;
     }
     let level = crate::user_settings::value(doc, SETTING_LEVEL)
@@ -63,21 +66,15 @@ pub(crate) fn history_of(doc: &Value) -> bool {
     crate::user_settings::value(doc, SETTING_HISTORY) != Some(Value::Bool(false))
 }
 
-/// [`history_of`] of the settings file as it is now; on when it does not read.
+/// [`history_of`] of the settings file as it is now; off if the file is unreadable.
 #[cfg(not(test))]
 fn history_now() -> bool {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => history_of(&doc),
-        _ => true,
-    }
+    crate::user_settings::read().into_document_or_default().as_ref().is_some_and(history_of)
 }
 
 /// [`level_of`] of the settings file as it is now.
 fn level_now() -> Option<i32> {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => level_of(&doc),
-        _ => None,
-    }
+    level_of(&crate::user_settings::read().into_document_or_default()?)
 }
 
 impl Hub {
@@ -183,6 +180,11 @@ impl Hub {
             }
             None => self.store.commit_cold_segments(id, staged)?,
         };
+        if moved.segments > 0 {
+            // The pack is a second compressed copy of the log (about the cold log's own size):
+            // a chat whose log is cold keeps one copy, and `seal_pack` leaves it unpacked.
+            self.drop_pack_store(id);
+        }
         Ok((moved, more))
     }
 

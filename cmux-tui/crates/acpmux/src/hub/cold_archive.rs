@@ -26,9 +26,9 @@
 //! no record is logged for it, since a write to the log brings the archive back.
 //!
 //! `_acpmux/cold_archive {sessionId, archived}` archives one chat now (`archived: true`) or brings
-//! it back (`false`). With `agents.chats.coldArchive` on (off by default), the retention worker
+//! it back (`false`). With `agents.chats.coldArchive` on (on by default), the retention worker
 //! (`hub/retention.rs`, same wakes and stop condition) also archives every chat idle for
-//! `agents.chats.coldArchiveAfterDays` (default 30): no record logged and no metadata change in
+//! `agents.chats.coldArchiveAfterDays` (default 7; a closed chat: `coldArchiveClosedAfterDays`, default 1): no record logged and no metadata change in
 //! that long. The settings are read from the settings file at each pass.
 //!
 //! A chat brought back is not archived again by an automatic pass (this one or the store
@@ -80,7 +80,10 @@ const PREVIEW_SCAN_CHARS: usize = PREVIEW_CHARS + 4096;
 pub(crate) const SETTING_ON: &str = "agents.chats.coldArchive";
 /// After how many idle days.
 pub(crate) const SETTING_DAYS: &str = "agents.chats.coldArchiveAfterDays";
-const DEFAULT_DAYS: u64 = 30;
+const DEFAULT_DAYS: u64 = 7;
+/// After how many idle days a *closed* chat is archived (shorter: nobody waits on it).
+pub(crate) const SETTING_CLOSED_DAYS: &str = "agents.chats.coldArchiveClosedAfterDays";
+const DEFAULT_CLOSED_DAYS: u64 = 1;
 
 /// How long a chat brought back from its archive stays out of the automatic passes.
 pub(crate) const REARCHIVE_HOLD_MS: u64 = 6 * 60 * 60 * 1000;
@@ -151,7 +154,9 @@ impl Recent {
 /// How long a chat stays idle before a pass archives it, from the settings document; None when
 /// automatic archiving is off.
 pub(crate) fn auto_after(doc: &Value) -> Option<std::time::Duration> {
-    if crate::user_settings::value(doc, SETTING_ON) != Some(Value::Bool(true)) {
+    // On unless set false: a closed or idle chat compresses on its own (Leo: "we need to have
+    // these more automated without you even doing anything").
+    if crate::user_settings::value(doc, SETTING_ON) == Some(Value::Bool(false)) {
         return None;
     }
     let days = crate::user_settings::value(doc, SETTING_DAYS)
@@ -161,12 +166,21 @@ pub(crate) fn auto_after(doc: &Value) -> Option<std::time::Duration> {
     Some(std::time::Duration::from_secs(days.saturating_mul(86_400)))
 }
 
-/// [`auto_after`] of the settings file as it is now.
-fn auto_after_now() -> Option<std::time::Duration> {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => auto_after(&doc),
-        _ => None,
-    }
+/// How long a *closed* chat stays idle before a pass archives it: [`DEFAULT_CLOSED_DAYS`], never
+/// longer than [`auto_after`]; None when automatic archiving is off.
+pub(crate) fn auto_closed_after(doc: &Value) -> Option<std::time::Duration> {
+    let idle = auto_after(doc)?;
+    let days = crate::user_settings::value(doc, SETTING_CLOSED_DAYS)
+        .and_then(|v| v.as_u64())
+        .filter(|days| *days > 0)
+        .unwrap_or(DEFAULT_CLOSED_DAYS);
+    Some(std::time::Duration::from_secs(days.saturating_mul(86_400)).min(idle))
+}
+
+/// [`auto_after`] and [`auto_closed_after`] of the settings file as it is now.
+fn auto_after_now() -> Option<(std::time::Duration, std::time::Duration)> {
+    let doc = crate::user_settings::read().into_document_or_default()?;
+    Some((auto_after(&doc)?, auto_closed_after(&doc)?))
 }
 
 /// A preview's messages: each of `entries` (the log's last ones) cut to [`PREVIEW_CHARS`].
@@ -274,6 +288,9 @@ impl Hub {
                 return Err("error");
             }
         }
+        // The pack (`history-pack`, `pack_as_it_grows.rs`) is a second, regenerable copy of the
+        // log a move reads: an archived chat keeps one copy, the archive. A move packs it again.
+        self.drop_pack_store(&session.id);
         #[cfg(test)]
         after_cold_commit(self, session);
         let preview = ColdPreview {
@@ -309,15 +326,18 @@ impl Hub {
     /// Brings `session`'s log back from its cold archive and drops its preview. Whether it was
     /// archived.
     pub(crate) fn rehydrate_chat(&self, session: &Session) -> anyhow::Result<bool> {
+        // The store hook can wake the rehydrate worker before `rehydrate` returns. Capture the
+        // row's archived state before entering the store so the RPC still reports what it began.
+        let had = session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.is_some();
         let back = self.store.rehydrate(&session.id)?;
-        let had = session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.take().is_some();
-        if had {
+        let cleared = session.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.take().is_some();
+        if cleared {
             self.save_meta(session);
         }
-        if back || had {
+        if back || had || cleared {
             self.cold_changed(session);
         }
-        Ok(back || had)
+        Ok(back || had || cleared)
     }
 
     /// Tells the watchers `session`'s row changed: its `coldArchive` came or went. Not a logged
@@ -511,19 +531,32 @@ impl Hub {
     /// preview whose chat a store read brought back is dropped here. Nothing when the setting is
     /// off.
     pub(super) fn cold_pass(self: &Arc<Self>) {
-        if let Some(after) = auto_after_now() {
-            self.cold_pass_after(after);
+        if let Some((idle, closed)) = auto_after_now() {
+            self.cold_pass_after_split(idle, closed);
         }
     }
 
     /// [`Self::cold_pass`] for chats idle longer than `after`: how many it archived.
     fn cold_pass_after(self: &Arc<Self>, after: std::time::Duration) -> u64 {
-        let cutoff = now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX));
+        self.cold_pass_after_split(after, after)
+    }
+
+    /// [`Self::cold_pass`]: chats idle longer than `idle`, and closed ones longer than `closed`.
+    fn cold_pass_after_split(
+        self: &Arc<Self>,
+        idle: std::time::Duration,
+        closed: std::time::Duration,
+    ) -> u64 {
+        let cutoff_of = |after: std::time::Duration| {
+            now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX))
+        };
+        let (idle_cutoff, closed_cutoff) = (cutoff_of(idle), cutoff_of(closed));
         let hosted = Self::live_host_sessions();
+        let rehydrated = self.rehydrate_evicted_for_maintenance();
         let mut sessions = self.sessions();
         sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let (mut archived, mut before, mut after_bytes) = (0u64, 0u64, 0u64);
-        for session in sessions {
+        for session in &sessions {
             if self.shutting_down() {
                 break;
             }
@@ -536,6 +569,14 @@ impl Hub {
             if self.rehydrated_lately(&session) {
                 continue;
             }
+            if rehydrated.contains(&session.id) && !self.session_log_loaded(&session) {
+                self.load_session_log(&session);
+            }
+            let cutoff = if matches!(session.meta().status, SessionStatus::Closed) {
+                closed_cutoff
+            } else {
+                idle_cutoff
+            };
             // `Recent` is in memory: a restart forgot every chat a read brought back, and this
             // pass (on the retention worker, minutes after the start) archived them all again.
             // A developer Mac, 2026-12-08..10: 45 daemon starts, about 17k rehydrates and 17k
@@ -553,6 +594,8 @@ impl Hub {
                 after_bytes += preview.bytes_after;
             }
         }
+        drop(sessions);
+        self.evict_maintenance_rehydrates(&rehydrated);
         if archived > 0 {
             tracing::info!("cold archive: {archived} idle chats, {before} bytes to {after_bytes}");
         }

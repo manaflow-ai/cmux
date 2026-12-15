@@ -135,6 +135,7 @@ impl Hub {
             return Err(RpcError::internal(format!("agent host records: {e:#}")));
         }
         let hosted = Self::live_host_sessions();
+        let rehydrated = self.rehydrate_evicted_for_maintenance();
         let mut sessions = self.session_handles();
         sessions.sort_by_key(|s| std::cmp::Reverse(s.read_meta(|m| m.updated_at)));
         let newest: std::collections::HashSet<String> =
@@ -143,7 +144,7 @@ impl Hub {
         let (mut count, mut bytes) = (0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: std::collections::BTreeMap<String, u64> = Default::default();
-        for session in sessions {
+        for session in &sessions {
             if self.shutting_down() {
                 break;
             }
@@ -196,6 +197,8 @@ impl Hub {
                 }
             }
         }
+        drop(sessions);
+        self.evict_maintenance_rehydrates(&rehydrated);
         let mut report = json!({
             "dryRun": dry_run,
             "olderThanDays": after.as_secs() / 86_400,

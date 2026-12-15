@@ -915,21 +915,29 @@
       "type" : "string"
     },
     "agents.chats.coldArchive" : {
-      "default" : false,
+      "default" : true,
       "description" : "Unused chats are compressed into one small file each and open as before.",
       "title" : "Compress Old Chats",
       "type" : "boolean"
     },
     "agents.chats.coldArchiveAfterDays" : {
-      "default" : 30,
+      "default" : 7,
       "description" : "Days unused before a chat is compressed. Busy chats never are.",
       "maximum" : 3650,
       "minimum" : 1,
       "title" : "Compress Chats Idle For",
       "type" : "number"
     },
+    "agents.chats.coldArchiveClosedAfterDays" : {
+      "default" : 1,
+      "description" : "Days unused before a closed chat is compressed. The value cannot exceed the idle-chat threshold.",
+      "maximum" : 3650,
+      "minimum" : 1,
+      "title" : "Compress Closed Chats Idle For",
+      "type" : "number"
+    },
     "agents.chats.coldSegments" : {
-      "default" : false,
+      "default" : true,
       "description" : "Compresses the older parts of long chats. Run cmux chats warm to undo.",
       "title" : "Compress Long Chats",
       "type" : "boolean"
