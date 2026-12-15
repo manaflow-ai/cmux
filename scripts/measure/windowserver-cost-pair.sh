@@ -34,8 +34,10 @@ for arm in baseline fixed; do
   [[ "$arm" != fixed ]] || sha="$fixed"
   mkdir -p "$out/$arm"
   build_status=0
-  app="$(measure_app_at_commit "$sha" "ws887-$arm" "$scratch/$arm-tree" \
-    --config bench --no-global-cli-links --build-only --keep-app "$scratch/$arm.app" \
+  # Keep the DEV name for BenchApp and a single bundle ID component for the browser socket.
+  tag="ws887$arm"
+  app="$(measure_app_at_commit "$sha" "$tag" "$scratch/$arm-tree" \
+    --config bench --no-global-cli-links --build-only --keep-app "$scratch/cmux DEV $tag.app" \
     2> "$out/$arm/build.log")" || build_status=$?
   python3 - "$out/$arm/build-receipt.json" "$sha" "$app" "$build_status" <<'PY'
 import json, pathlib, sys

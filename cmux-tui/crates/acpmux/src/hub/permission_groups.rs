@@ -101,10 +101,18 @@ pub(super) fn plain_tool_ask(request: &Value) -> bool {
 /// too, also under their auto-approve.
 const QUESTION_CALL_PREFIX: &str = "interaction_";
 
+/// The skip option Cursor adds when it asks a question through `session/request_permission`
+/// (cursor-agent 2026.12.10, when `cursor/ask_question` fails): its other options are the
+/// question's answers, each an `allow_once`, which full access must never pick.
+const CURSOR_QUESTION_SKIP: &str = "__ask_question_skip__";
+
 fn not_interactive(request: &Value) -> bool {
     let tool = &request["toolCall"];
     !super::permissions::external::is_external(request)
         && !tool["toolCallId"].as_str().is_some_and(|id| id.starts_with(QUESTION_CALL_PREFIX))
+        && !request["options"]
+            .as_array()
+            .is_some_and(|options| options.iter().any(|o| o["optionId"] == CURSOR_QUESTION_SKIP))
         && request.get("interactive").and_then(Value::as_bool) != Some(true)
         && request.pointer("/_meta/acpmux/interactive").and_then(Value::as_bool) != Some(true)
         && tool.pointer("/_meta/acpmux/interactive").and_then(Value::as_bool) != Some(true)
