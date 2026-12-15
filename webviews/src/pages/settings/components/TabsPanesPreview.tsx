@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { useRowState } from "../context";
+import { Icon } from "../icons";
 import "../tabsPanesPreview.css";
 
 const CHROME_LABELS: Readonly<Record<string, string>> = {
@@ -9,9 +10,10 @@ const CHROME_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Compact miniature live cmux workspace preview at the top of Settings > Tabs and Panes.
- * Live-reflects tab bar position, vertical tabs, window chrome style, split sizing (`even` vs
- * `halve`), borders, and active-pane focus ring style + color.
+ * Authentic miniature cmux split workspace preview at the top of Settings > Tabs and Panes.
+ * Each split pane renders its own tab strip with real cmux icons (`Chat`, `zsh`, `editor.tsx`,
+ * `Browser`), live-reflecting tab position, vertical tab rail, chrome style, split sizing,
+ * borders, and active-pane focus ring style + color.
  */
 export function TabsPanesPreview() {
   const barPos = useRowState("tabs.barPosition").value === "bottom" ? "bottom" : "top";
@@ -28,7 +30,7 @@ export function TabsPanesPreview() {
 
   const tabLabel = vertical ? "Vertical tabs" : barPos === "bottom" ? "Bottom tabs" : "Top tabs";
   const chromeLabel = CHROME_LABELS[chrome] ?? "Flat chrome";
-  const splitLabel = splits === "halve" ? "Halve splits" : "Even splits";
+  const splitLabel = splits === "halve" ? "Halve splits (2:1:1)" : "Even splits";
   const ringLabel = ringStyle === "none" ? "Focus ring off" : ringStyle === "glow" ? "Focus glow" : "Focus ring";
 
   const paneStyle = ringColor ? ({ "--tp-ring-color": ringColor } as CSSProperties) : undefined;
@@ -44,39 +46,111 @@ export function TabsPanesPreview() {
           data-chrome={chrome}
           data-borders={borders}
         >
-          <div className="tp-tabstrip" data-tp-tabstrip="">
-            <span className="tp-tab" data-active="">
-              zsh
-            </span>
-            <span className="tp-tab">editor.tsx</span>
-            <span className="tp-tab">Browser</span>
-          </div>
+          {vertical && (
+            <div className="tp-vrail" data-tp-vrail="">
+              <span className="tp-tab" data-active="">
+                <Icon name="sparkles" />
+                <span>Chat</span>
+              </span>
+              <span className="tp-tab">
+                <Icon name="terminal" />
+                <span>zsh</span>
+              </span>
+              <span className="tp-tab">
+                <Icon name="chevron.left.forwardslash.chevron.right" />
+                <span>editor.tsx</span>
+              </span>
+              <span className="tp-tab">
+                <Icon name="globe" />
+                <span>Browser</span>
+              </span>
+            </div>
+          )}
+
           <div className="tp-panes" data-tp-panes="" data-splits={splits}>
             <div className="tp-pane" data-tp-focused-pane="" data-focused="" data-ring={ringStyle} style={paneStyle}>
-              <span className="tp-pane-title">zsh · active</span>
-              <div className="tp-pane-lines">
-                <span className="tp-line" />
-                <span className="tp-line tp-line-short" />
+              {!vertical && (
+                <div className="tp-tabstrip" data-tp-tabstrip="">
+                  <span className="tp-tab" data-active="">
+                    <Icon name="sparkles" />
+                    <span>Chat</span>
+                  </span>
+                  <span className="tp-tab">
+                    <Icon name="terminal" />
+                    <span>zsh</span>
+                  </span>
+                  <span className="tp-tab-plus">+</span>
+                </div>
+              )}
+              <div className="tp-body">
+                <span className="tp-chat-bubble">Polish settings previews</span>
+                <div className="tp-lines">
+                  <span className="tp-line tp-line-med" />
+                  <span className="tp-line tp-line-short" />
+                </div>
               </div>
             </div>
+
             <div className="tp-pane">
-              <span className="tp-pane-title">editor.tsx</span>
-              <div className="tp-pane-lines">
-                <span className="tp-line tp-line-short" />
-                <span className="tp-line" />
+              {!vertical && (
+                <div className="tp-tabstrip">
+                  <span className="tp-tab" data-active="">
+                    <Icon name="chevron.left.forwardslash.chevron.right" />
+                    <span>editor.tsx</span>
+                  </span>
+                  <span className="tp-tab">
+                    <Icon name="globe" />
+                    <span>Browser</span>
+                  </span>
+                  <span className="tp-tab-plus">+</span>
+                </div>
+              )}
+              <div className="tp-body">
+                <div className="tp-lines">
+                  <div className="tp-code-row">
+                    <span className="tp-gutter">1</span>
+                    <span className="tp-line tp-line-med" />
+                  </div>
+                  <div className="tp-code-row">
+                    <span className="tp-gutter">2</span>
+                    <span className="tp-line tp-line-accent" />
+                  </div>
+                  <div className="tp-code-row">
+                    <span className="tp-gutter">3</span>
+                    <span className="tp-line tp-line-short" />
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="tp-pane">
-              <span className="tp-pane-title">Browser</span>
-              <div className="tp-pane-lines">
-                <span className="tp-line" />
-                <span className="tp-line tp-line-short" />
+
+            {splits === "halve" && (
+              <div className="tp-pane">
+                {!vertical && (
+                  <div className="tp-tabstrip">
+                    <span className="tp-tab" data-active="">
+                      <Icon name="terminal" />
+                      <span>logs</span>
+                    </span>
+                    <span className="tp-tab-plus">+</span>
+                  </div>
+                )}
+                <div className="tp-body">
+                  <div className="tp-lines">
+                    <span className="tp-line tp-line-med" />
+                    <span className="tp-line tp-line-short" />
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
-        <div className="tp-caption" data-tp-caption="">
-          {tabLabel} · {chromeLabel} · {splitLabel} · {borders === "none" ? "No borders" : "Borders"} · {ringLabel}
+
+        <div className="tp-chips" data-tp-caption="">
+          <span className="tp-chip">{tabLabel}</span>
+          <span className="tp-chip">{chromeLabel}</span>
+          <span className="tp-chip">{splitLabel}</span>
+          <span className="tp-chip">{borders === "none" ? "No borders" : "Borders"}</span>
+          <span className="tp-chip">{ringLabel}</span>
         </div>
       </div>
     </div>

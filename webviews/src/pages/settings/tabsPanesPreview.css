@@ -1,4 +1,4 @@
-/* Live miniature split workspace, tab bar, chrome style, and focus ring preview on Tabs and Panes. */
+/* Authentic miniature cmux split workspace preview with per-pane tab strips, real glyphs, and live focus ring. */
 :root[data-settings-look="refined"] .settings .tp-preview-wrap {
   margin-bottom: var(--ds-space-4);
 }
@@ -9,26 +9,18 @@
   gap: var(--ds-space-2);
   padding: var(--ds-space-3) var(--ds-space-4);
   border-radius: var(--ds-radius-lg);
-  background: color-mix(in srgb, var(--polish-ink) 3.5%, var(--polish-base));
+  background: color-mix(in srgb, var(--polish-ink) 3%, var(--polish-base));
   border: 1px solid var(--look-line);
 }
 
 :root[data-settings-look="refined"] .settings .tp-window {
   display: flex;
-  flex-direction: column;
-  block-size: 112px;
+  flex-direction: row;
+  block-size: 132px;
   border-radius: var(--ds-radius-md);
   background: color-mix(in srgb, var(--polish-ink) 2.5%, var(--polish-base));
   border: 1px solid var(--look-control-line);
   overflow: hidden;
-}
-
-:root[data-settings-look="refined"] .settings .tp-window[data-vertical] {
-  flex-direction: row;
-}
-
-:root[data-settings-look="refined"] .settings .tp-window[data-tab-pos="bottom"]:not([data-vertical]) {
-  flex-direction: column-reverse;
 }
 
 :root[data-settings-look="refined"] .settings .tp-window[data-chrome="shell"] {
@@ -37,6 +29,72 @@
   background: color-mix(in srgb, var(--polish-ink) 6%, var(--polish-base));
 }
 
+/* Vertical tabs rail (only shown when tabs.verticalTabs is ON). */
+:root[data-settings-look="refined"] .settings .tp-vrail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  inline-size: 112px;
+  padding: var(--ds-space-2) var(--ds-space-1);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, transparent);
+  border-right: 1px solid var(--look-line);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .tp-window[data-borders="none"] .tp-vrail {
+  border-right-color: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .tp-panes {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .tp-panes[data-splits="even"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:root[data-settings-look="refined"] .settings .tp-panes[data-splits="halve"] {
+  grid-template-columns: 2fr 1fr 1fr;
+}
+
+:root[data-settings-look="refined"] .settings .tp-pane {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--polish-ink) 2%, var(--polish-base));
+  border: 1px solid var(--look-line);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  transition:
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    box-shadow var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .tp-window[data-tab-pos="bottom"] .tp-pane {
+  flex-direction: column-reverse;
+}
+
+:root[data-settings-look="refined"] .settings .tp-window[data-borders="none"] .tp-pane {
+  border-color: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .tp-pane[data-focused][data-ring="ring"] {
+  border-color: var(--tp-ring-color, color-mix(in srgb, var(--polish-ink) 56%, transparent));
+  box-shadow: 0 0 0 1px var(--tp-ring-color, color-mix(in srgb, var(--polish-ink) 32%, transparent));
+}
+
+:root[data-settings-look="refined"] .settings .tp-pane[data-focused][data-ring="glow"] {
+  border-color: var(--tp-ring-color, color-mix(in srgb, var(--polish-ink) 48%, transparent));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tp-ring-color, var(--polish-ink)) 22%, transparent);
+}
+
+/* Per-pane authentic cmux tab strip. */
 :root[data-settings-look="refined"] .settings .tp-tabstrip {
   display: flex;
   align-items: center;
@@ -45,20 +103,12 @@
   background: color-mix(in srgb, var(--polish-ink) 4%, transparent);
   border-bottom: 1px solid var(--look-line);
   flex-shrink: 0;
+  min-width: 0;
 }
 
-:root[data-settings-look="refined"] .settings .tp-window[data-tab-pos="bottom"]:not([data-vertical]) .tp-tabstrip {
+:root[data-settings-look="refined"] .settings .tp-window[data-tab-pos="bottom"] .tp-tabstrip {
   border-bottom: 0;
   border-top: 1px solid var(--look-line);
-}
-
-:root[data-settings-look="refined"] .settings .tp-window[data-vertical] .tp-tabstrip {
-  flex-direction: column;
-  align-items: stretch;
-  inline-size: 96px;
-  padding: var(--ds-space-2) var(--ds-space-1);
-  border-bottom: 0;
-  border-right: 1px solid var(--look-line);
 }
 
 :root[data-settings-look="refined"] .settings .tp-window[data-borders="none"] .tp-tabstrip {
@@ -77,6 +127,13 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .tp-tab svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 
 :root[data-settings-look="refined"] .settings .tp-tab[data-active] {
@@ -89,85 +146,98 @@
   border: 1px solid var(--look-line);
 }
 
-:root[data-settings-look="refined"] .settings .tp-panes {
-  display: grid;
-  flex: 1 1 auto;
-  min-height: 0;
-  gap: var(--ds-space-1);
-  padding: var(--ds-space-1);
+:root[data-settings-look="refined"] .settings .tp-tab-plus {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  padding-inline: var(--grid-half-step);
+  flex-shrink: 0;
 }
 
-:root[data-settings-look="refined"] .settings .tp-panes[data-splits="even"] {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-:root[data-settings-look="refined"] .settings .tp-panes[data-splits="halve"] {
-  grid-template-columns: 2fr 1fr 1fr;
-}
-
-:root[data-settings-look="refined"] .settings .tp-pane {
+/* Realistic quiet pane body silhouettes. */
+:root[data-settings-look="refined"] .settings .tp-body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: var(--ds-space-2);
-  border-radius: var(--ds-radius-sm);
-  background: color-mix(in srgb, var(--polish-ink) 3%, var(--polish-base));
-  border: 1px solid var(--look-line);
-  min-width: 0;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
-  transition:
-    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    box-shadow var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
-:root[data-settings-look="refined"] .settings .tp-window[data-borders="none"] .tp-pane {
-  border-color: transparent;
-}
-
-:root[data-settings-look="refined"] .settings .tp-pane[data-focused][data-ring="ring"] {
-  border-color: var(--tp-ring-color, var(--accent));
-  box-shadow: 0 0 0 1px var(--tp-ring-color, var(--accent));
-}
-
-:root[data-settings-look="refined"] .settings .tp-pane[data-focused][data-ring="glow"] {
-  border-color: color-mix(in srgb, var(--tp-ring-color, var(--accent)) 80%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tp-ring-color, var(--accent)) 32%, transparent);
-}
-
-:root[data-settings-look="refined"] .settings .tp-pane-title {
+:root[data-settings-look="refined"] .settings .tp-chat-bubble {
+  align-self: flex-end;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--polish-ink) 7%, transparent);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
   color: var(--polish-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 85%;
 }
 
-:root[data-settings-look="refined"] .settings .tp-pane[data-focused] .tp-pane-title {
-  color: var(--polish-ink);
-}
-
-:root[data-settings-look="refined"] .settings .tp-pane-lines {
+:root[data-settings-look="refined"] .settings .tp-lines {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-1);
 }
 
-:root[data-settings-look="refined"] .settings .tp-line {
-  block-size: 3px;
-  border-radius: var(--ds-radius-xs);
-  background: color-mix(in srgb, var(--polish-ink) 18%, transparent);
+:root[data-settings-look="refined"] .settings .tp-code-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
 }
 
-:root[data-settings-look="refined"] .settings .tp-line-short {
-  inline-size: 62%;
-}
-
-:root[data-settings-look="refined"] .settings .tp-caption {
+:root[data-settings-look="refined"] .settings .tp-gutter {
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
   color: var(--polish-placeholder);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  opacity: 0.6;
+  inline-size: 10px;
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .tp-line {
+  block-size: 4px;
+  flex: 1 1 auto;
+  border-radius: var(--ds-radius-xs);
+  background: color-mix(in srgb, var(--polish-ink) 16%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .tp-line-med {
+  max-width: 74%;
+}
+
+:root[data-settings-look="refined"] .settings .tp-line-short {
+  max-width: 48%;
+}
+
+:root[data-settings-look="refined"] .settings .tp-line-accent {
+  max-width: 58%;
+  background: color-mix(in srgb, var(--ds-color-success) 34%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .tp-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .tp-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 4.5%, transparent);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
   white-space: nowrap;
 }
