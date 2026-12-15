@@ -54,13 +54,13 @@ struct ChoiceListPaletteOptionTests {
 
     @Test func aChoiceSetRowTogglesItsChoiceInChoiceOrder() throws {
         let row = try #require(SettingsSchema.descriptor(for: BrowserToolbarButtonsSetting.configPath))
-        let options = row.paletteOptions(current: .array(["media", "zoom", "downloads"].map(JSONValue.string)), themeColors: [])
-        let zoom = try #require(options.first { $0.title == "Zoom Level" })
-        #expect(zoom.isCurrent)
-        #expect(Self.strings(zoom.value) == ["media", "downloads"])
+        let options = row.paletteOptions(current: .array(["media", "devTools", "downloads"].map(JSONValue.string)), themeColors: [])
+        let developerTools = try #require(options.first { $0.title == "Developer Tools" })
+        #expect(developerTools.isCurrent)
+        #expect(Self.strings(developerTools.value) == ["media", "downloads"])
         let bookmarks = try #require(options.first { $0.title == "Bookmarks" })
         #expect(!bookmarks.isCurrent)
-        #expect(Self.strings(bookmarks.value) == ["media", "zoom", "favorites", "downloads"])
+        #expect(Self.strings(bookmarks.value) == ["media", "devTools", "favorites", "downloads"])
     }
 
     @Test func thePinnedTabBarButtonsToggleAndKeepTheirOrder() throws {
@@ -124,8 +124,8 @@ struct ChoiceListPaletteOptionTests {
 
     @Test func theRowSummarySaysWhatApplies() throws {
         let toolbar = try #require(SettingsSchema.descriptor(for: BrowserToolbarButtonsSetting.configPath))
-        let held = JSONValue.array(["zoom", "media"].map(JSONValue.string))
-        #expect(toolbar.paletteSummary(current: held, options: toolbar.paletteOptions(current: held, themeColors: [])) == "Media Controls, Zoom Level")
+        let held = JSONValue.array(["favorites", "media"].map(JSONValue.string))
+        #expect(toolbar.paletteSummary(current: held, options: toolbar.paletteOptions(current: held, themeColors: [])) == "Media Controls, Bookmarks")
         #expect(toolbar.paletteSummary(current: .array([]), options: toolbar.paletteOptions(current: .array([]), themeColors: [])) == "None")
         let order = try #require(SettingsSchema.descriptor(for: WorkspaceRowSetting.orderPath()))
         let stored = JSONValue.array(["branch"].map(JSONValue.string))
