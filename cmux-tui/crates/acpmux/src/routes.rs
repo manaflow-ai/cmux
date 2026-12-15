@@ -1246,7 +1246,7 @@ fn move_route_file(from: &Path, to: &Path) -> std::io::Result<()> {
 
 fn default_accounts_root() -> Option<PathBuf> {
     dirs::home_dir().and_then(|home| {
-        crate::server::account_sign_in::account_home(&home, "_").parent().map(Path::to_path_buf)
+        crate::agent_login::account::account_home(&home, "_").parent().map(Path::to_path_buf)
     })
 }
 
@@ -1290,11 +1290,11 @@ fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root:
         route.file.families.iter().any(|family| match family.as_str() {
             "codex" => {
                 crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, home_path)
-                    || crate::server::accounts::codex_login(home_path).signed_in
+                    || crate::agent_login::account::codex_login(home_path).signed_in
             }
             "claude" => {
                 crate::agent_login::signed_in_at(crate::agent_login::Agent::Claude, home_path)
-                    || crate::server::accounts::claude_login(Some(home_path)).signed_in
+                    || crate::agent_login::account::claude_login(Some(home_path)).signed_in
             }
             _ => true,
         })

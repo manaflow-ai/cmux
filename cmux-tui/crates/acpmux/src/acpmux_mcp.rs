@@ -1168,3 +1168,8 @@ mod restart_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_tests.rs"]
 mod tests;
+
+// mcp_args (base) read against this server's tool schemas: here, beside the schemas (RFD 0280).
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "mcp_args_tests.rs"]
+mod mcp_args_tests;
