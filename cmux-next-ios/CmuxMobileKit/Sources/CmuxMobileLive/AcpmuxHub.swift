@@ -996,6 +996,25 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }
     /// The hub's link to the Mac is down (it is reconnecting): observed through `isReady`.
     public var isOffline: Bool { hub?.isReady != true }
+    /// Sends a composer attachment into the session's folder as it is added (the chip's ring),
+    /// waiting for the Mac's link when it is coming back; ``promptBlocks`` then links the path.
+    public var attachmentUploader: AttachmentUploads.Uploader? {
+        let cwd = baseDirectory
+        let macName = summary.macName
+        return { [weak hub] payload, name, progress in
+            guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()),
+                  let link = hub.macLink else {
+                throw LinkUpload.Failure(code: "offline", message: "Connect to \(macName) to send \(name).")
+            }
+            try Task.checkCancellation()
+            let resume = LinkUpload.Resume { [weak hub] in
+                guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()) else { return nil }
+                return await hub.macLink
+            }
+            return try await Self.upload(payload, name: name, cwd: cwd, link: link, macName: macName, resume: resume,
+                                         progress: progress)
+        }
+    }
     private var attaching = false
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []
@@ -1849,8 +1868,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let inline = Self.inlineDocuments(attachments)
         for attachment in attachments where attachment.imageMIMEType == nil && !inline.contains(attachment.id) {
             let payload: LinkUpload.Payload
-            if attachment.data == nil, attachment.fileURL == nil, let path = attachment.macPath {
-                // A recorded video (Retry of an earlier prompt) is on the Mac already: its link goes again.
+            if let path = attachment.macPath {
+                // On the Mac already: uploaded as the composer took it (``AttachmentUploads``), or a
+                // recorded video (Retry of an earlier prompt). Its link goes, not its bytes again.
                 uploaded[attachment.id] = path
                 continue
             }
@@ -1891,11 +1911,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Uploads into the session's folder; a folder the Mac won't write to
     /// (not one of its tabs' folders) falls back to its uploads folder.
     static func upload(_ payload: LinkUpload.Payload, name: String, cwd: String?, link: any MacLink, macName: String,
-                       resume: LinkUpload.Resume? = nil) async throws -> String {
+                       resume: LinkUpload.Resume? = nil, progress: LinkUpload.OnProgress? = nil) async throws -> String {
         do {
-            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume)
+            return try await LinkUpload.upload(payload, name: name, cwd: LinkUpload.folder(cwd), over: link, resume: resume,
+                                               progress: progress)
         } catch let failure as LinkUpload.Failure where failure.code == "forbidden" || failure.code == "not_found" {
-            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
+            return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume, progress: progress)
         } catch let failure as LinkUpload.Failure {
             throw AgentFeatureUnavailable("Couldn't send \(name) to \(macName): \(failure.message)")
         }
