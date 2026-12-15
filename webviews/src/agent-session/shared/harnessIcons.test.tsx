@@ -43,7 +43,7 @@ test("a harness list's icons reach every AgentMark given the harness id", () => 
   expect(draw("my-gem")).toContain('data-agent="gemini"');
   // The profile's own icon beats the mark its id suggests; a detected one does not.
   expect(draw("claude-sr2")).toContain("🐙");
-  expect(draw("claude-sr3")).toContain('data-agent="claude"');
+  expect(draw("claude-sr3")).toContain('data-agent="claudecode"');
   expect(draw("hammer")).toContain(">H<");
   expect(draw("logo")).toContain('src="data:image/png;base64,iVBORw=="');
   // A spec no page may draw is dropped: the fallback shows.

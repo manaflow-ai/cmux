@@ -218,7 +218,7 @@ export function ModelConnectionDialog({
       : connection
         ? { agent: markOf(connection) }
         : harnessAccount
-          ? { agent: harnessAccount.family === "codex" ? "openai" : harnessAccount.family }
+          ? { agent: harnessAccount.family }
           : undefined);
   return (
     <Dialog

@@ -214,7 +214,48 @@ final class InlineTaskComposerUITests: XCTestCase {
         }
     }
 
+    /// The model chip names the model the task runs (not the agent), with the agent's own mark;
+    /// its menu lists each agent's models, and picking another agent's model switches both.
+    @MainActor
+    func testModelChipNamesTheModelAndSwitchesAgents() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch()
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            tapCapsule(app)
+            let chip = app.buttons.matching(identifier: "workspaces.inlineComposer.agent").firstMatch
+            XCTAssertTrue(chip.waitForExistence(timeout: 5), "the model chip\n\(app.debugDescription)")
+            XCTAssertTrue(waitFor(chip, label: "Model, Opus 5.5"), "the Mac's default model, by name: \(chip.label)")
+            settle()
+            shoot(app, "\(mode)-15-model-chip")
+
+            chip.tap()
+            let codex = app.buttons["Codex"].firstMatch
+            XCTAssertTrue(codex.waitForExistence(timeout: 5), "each agent in the menu\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Claude Code"].firstMatch.exists, "Claude Code in the menu")
+            settle()
+            shoot(app, "\(mode)-16-model-menu")
+            codex.tap()
+            let astra = app.buttons["GPT-6 Astra"].firstMatch
+            XCTAssertTrue(astra.waitForExistence(timeout: 5), "Codex's models\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-17-model-submenu")
+            astra.tap()
+            XCTAssertTrue(waitFor(chip, label: "Model, GPT-6 Astra"), "the picked model: \(chip.label)")
+            settle()
+            shoot(app, "\(mode)-18-model-picked")
+            app.terminate()
+        }
+    }
+
     // MARK: Helpers
+
+    @MainActor
+    private func waitFor(_ element: XCUIElement, label: String) -> Bool {
+        let matched = NSPredicate(format: "label == %@", label)
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: matched, object: element)], timeout: 10) == .completed
+    }
 
     @MainActor
     private func launch(_ extra: [String] = [], environment: [String: String] = [:]) -> XCUIApplication {

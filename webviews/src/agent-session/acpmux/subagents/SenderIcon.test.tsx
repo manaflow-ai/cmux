@@ -75,7 +75,7 @@ test("a session of a known family draws the family's mark big and its diamond ba
   const container = await render(<SenderIcon harness="claude" tone={3} size={12} />);
   const icon = container.querySelector(".cv-sender-icon")!;
   expect(icon.getAttribute("data-badged")).toBe("true");
-  expect(icon.querySelector(".cv-sender-icon__main [data-agent='claude']")).not.toBeNull();
+  expect(icon.querySelector(".cv-sender-icon__main [data-agent='claudecode']")).not.toBeNull();
   const badge = icon.querySelector<HTMLElement>(".cv-sender-icon__badge")!;
   expect(badge.dataset.badge).toBe("diamond");
   expect(badge.dataset.corner).toBe("bottom-right");
@@ -93,7 +93,7 @@ test("two sessions of one family share the mark and differ by their badge's tone
     node.getAttribute("data-agent-tone"),
   );
   expect(tones).toEqual(["0", "4"]);
-  expect(container.querySelectorAll(".cv-sender-icon__main [data-agent='claude']")).toHaveLength(2);
+  expect(container.querySelectorAll(".cv-sender-icon__main [data-agent='claudecode']")).toHaveLength(2);
 });
 
 test("a sender with no family mark draws its badge glyph alone, big, in its tone", async () => {
@@ -120,15 +120,15 @@ test("the reversed look draws the session's glyph big and the family's mark as t
   const badge = container.querySelector<HTMLElement>(".cv-sender-icon__badge")!;
   expect(badge.dataset.badge).toBe("family");
   expect(badge.dataset.corner).toBe("top-left");
-  // Codex draws OpenAI's mark (agentBrands.generated.ts).
-  expect(badge.querySelector("[data-agent='openai']")).not.toBeNull();
+  // Codex draws its own mark (agentBrands.generated.ts).
+  expect(badge.querySelector("[data-agent='codex']")).not.toBeNull();
 });
 
 test("with the badge off, or no session to tell apart, the family's mark is drawn alone as before", async () => {
   configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "none" });
   const off = await render(<SenderIcon harness="claude" tone={2} size={12} />);
   expect(off.querySelector(".cv-sender-icon__badge")).toBeNull();
-  expect(off.querySelector("[data-agent='claude']")).not.toBeNull();
+  expect(off.querySelector("[data-agent='claudecode']")).not.toBeNull();
 });
 
 test("an unknown or missing key keeps the default look", () => {
@@ -176,11 +176,11 @@ test("a change of the badge setting redraws a mounted subagent list at once (rev
   const container = await render(<SubagentsSection agents={agents} waiting={new Set()} harness="claude" />);
   const icon = () => container.querySelector(".acpmux-lineage__icon")!;
   // Badged: the chat's own family shows its mark with the subagent's diamond.
-  expect(icon().querySelector(".cv-sender-icon__main [data-agent='claude']")).not.toBeNull();
+  expect(icon().querySelector(".cv-sender-icon__main [data-agent='claudecode']")).not.toBeNull();
   await act(async () => configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "none" }));
   // None: the toned subagent glyph, as before the badge, with no parent render of its own.
-  expect(icon().querySelector("[data-agent='claude']")).toBeNull();
+  expect(icon().querySelector("[data-agent='claudecode']")).toBeNull();
   expect(icon().querySelector("[data-agent-tone] [data-icon='task.ai']")).not.toBeNull();
   await act(async () => configureSenderIconLook({}));
-  expect(icon().querySelector(".cv-sender-icon__main [data-agent='claude']")).not.toBeNull();
+  expect(icon().querySelector(".cv-sender-icon__main [data-agent='claudecode']")).not.toBeNull();
 });

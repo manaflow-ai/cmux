@@ -278,8 +278,7 @@ struct InlineTaskComposer: View {
                 .foregroundStyle(Color.cmuxMobileWarning)
                 .font(.body.weight(.semibold))
         case .agent(let family):
-            AgentBrandMark(agent: family, size: 18)
-                .foregroundStyle(theme.colors.label2.color)
+            AgentBrandMark(agent: family, size: 18, style: .brand)
         }
     }
 
@@ -444,24 +443,15 @@ struct InlineTaskComposer: View {
         .scrollClipDisabled()
     }
 
+    /// The model the task runs, named as the Mac's model chip names it ("Opus 5.5"), with its
+    /// agent's mark; a tap opens each agent's models. No capsule and no arrow: a menu row's own
+    /// press highlight says it opens (Aziz, 2026-12-15).
     private var agentMenu: some View {
         Menu {
             switch phase {
             case .loaded(_, let catalog) where !catalog.harnesses.isEmpty:
-                Section("Agent") {
-                    ForEach(catalog.harnesses) { harness in
-                        Button {
-                            creator.taskDraft.picks = [TaskAgentPick(harness: harness.id, name: harness.name, family: harness.family)]
-                        } label: {
-                            if harness.id == shownHarness?.id {
-                                Label(harness.name, systemImage: "checkmark")
-                            } else {
-                                Text(harness.name)
-                            }
-                            if let reason = harness.unavailableReason { Text(reason) }
-                        }
-                        .disabled(!harness.canStart)
-                    }
+                ForEach(catalog.harnesses) { harness in
+                    harnessMenuItem(harness)
                 }
             case .failed(_, let message):
                 Text(message)
@@ -478,24 +468,64 @@ struct InlineTaskComposer: View {
                     Image(systemName: AgentChooser.errorSymbol)
                         .frame(width: 16, height: 16)
                 } else {
-                    AgentBrandMark(agent: agentFamily, size: 16)
+                    AgentBrandMark(agent: agentFamily, size: 16, style: .brand)
                 }
                 Text(agentChipTitle)
                     .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(theme.colors.label3.color)
             }
             .font(theme.type.chip)
             .foregroundStyle(theme.colors.label2.color)
-            .padding(.horizontal, 10)
-            .frame(height: Self.chipHeight)
-            .background(Color.cmuxMobileFill, in: .capsule)
+            .padding(.horizontal, 4)
             .frame(minHeight: Self.target)
             .contentShape(.rect)
         }
-        .accessibilityLabel("Agent, \(agentChipTitle)")
+        .menuOrder(.fixed)
+        .accessibilityLabel("Model, \(agentChipTitle)")
         .accessibilityIdentifier("workspaces.inlineComposer.agent")
+    }
+
+    /// One agent in the model menu: a submenu of its models, the agent's name over the model it
+    /// runs now; an agent that lists no models is one row.
+    @ViewBuilder private func harnessMenuItem(_ harness: AgentHarnessChoice) -> some View {
+        let models = harness.models.filter { $0.isCurrent || $0.id == shownModelID }
+        let isShown = harness.id == shownHarness?.id
+        if models.isEmpty {
+            Button {
+                pick(harness, model: nil)
+            } label: {
+                if isShown { Label(harness.name, systemImage: "checkmark") } else { Text(harness.name) }
+                if let reason = harness.unavailableReason { Text(reason) }
+            }
+            .disabled(!harness.canStart)
+        } else {
+            Menu {
+                ForEach(models) { model in
+                    Button {
+                        pick(harness, model: model.id)
+                    } label: {
+                        if isShown, model.id == shownModelID {
+                            Label(model.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(model.displayName)
+                        }
+                        if let reason = model.unavailableReason { Text(reason) }
+                    }
+                    .disabled(model.unavailableReason != nil)
+                }
+            } label: {
+                Label {
+                    Text(harness.name)
+                    Text(harness.unavailableReason ?? (isShown ? shownModel?.displayName : nil) ?? "")
+                } icon: {
+                    if isShown { Image(systemName: "checkmark") }
+                }
+            }
+            .disabled(!harness.canStart)
+        }
+    }
+
+    private func pick(_ harness: AgentHarnessChoice, model: String?) {
+        creator.taskDraft.picks = [TaskAgentPick(harness: harness.id, model: model, name: harness.name, family: harness.family)]
     }
 
     private func chip(_ title: String?, systemImage: String) -> some View {
@@ -531,12 +561,22 @@ struct InlineTaskComposer: View {
         shownHarness?.family ?? draft.picks.first?.family ?? draft.picks.first?.harness
     }
 
+    /// The model the task runs: the one picked, else the person's last pick for the agent or the
+    /// Mac's own default (``WorkspaceCreator/settled(_:harness:catalog:)``, what Send starts).
+    private var shownModelID: String? {
+        guard let catalog, let harness = shownHarness else { return nil }
+        let pick = draft.picks.first.flatMap { $0.harness == harness.id ? $0 : nil } ?? TaskAgentPick(harness: harness.id)
+        return creator.settled(pick, harness: harness, catalog: catalog).model
+    }
+
+    private var shownModel: AgentModelChoice? { shownHarness?.model(shownModelID) }
+
     private var agentChipTitle: String {
         switch phase {
-        case .loading: return "Loading agents…"
-        case .failed: return "Couldn't load agents"
+        case .loading: return "Loading models…"
+        case .failed: return "Couldn't load models"
         case .loaded(_, let catalog) where catalog.harnesses.isEmpty: return "No agents"
-        default: return agentName ?? "Agent"
+        default: return shownModel?.displayName ?? shownModelID ?? agentName ?? "Agent"
         }
     }
 

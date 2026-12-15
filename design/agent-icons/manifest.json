@@ -74,6 +74,89 @@
       }
     },
     {
+      "id": "codex",
+      "name": "Codex",
+      "owner": "OpenAI",
+      "kind": "mark",
+      "color": {
+        "tone": "#7A9DFF",
+        "overlays": [
+          {
+            "x1": 12,
+            "y1": 0,
+            "x2": 12,
+            "y2": 24,
+            "stops": [
+              [
+                0,
+                "#B1A7FF",
+                1
+              ],
+              [
+                0.5,
+                "#7A9DFF",
+                1
+              ],
+              [
+                1,
+                "#3941FF",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/codex.svg",
+        "file": "@lobehub/icons-static-svg 1.107.0 icons/codex.svg (the Codex app's cloud with its prompt, cut out); the gradient follows icons/codex-color.svg",
+        "license": "Lobe Icons path data is MIT; the mark is a trademark of OpenAI."
+      },
+      "import": {
+        "fetch": {
+          "npm": "@lobehub/icons-static-svg@1.107.0",
+          "member": "package/icons/codex.svg"
+        },
+        "precision": 2,
+        "paths": [
+          {
+            "from": [
+              0
+            ],
+            "fillRule": "evenodd"
+          }
+        ]
+      }
+    },
+    {
+      "id": "claudecode",
+      "name": "Claude Code",
+      "owner": "Anthropic",
+      "kind": "mark",
+      "color": {
+        "tone": "#D97757"
+      },
+      "source": {
+        "url": "https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/claudecode.svg",
+        "file": "@lobehub/icons-static-svg 1.107.0 icons/claudecode.svg (Claude Code's pixel mascot, its eyes cut out); clay as icons/claudecode-color.svg",
+        "license": "Lobe Icons path data is MIT; the mark is a trademark of Anthropic."
+      },
+      "import": {
+        "fetch": {
+          "npm": "@lobehub/icons-static-svg@1.107.0",
+          "member": "package/icons/claudecode.svg"
+        },
+        "precision": 2,
+        "paths": [
+          {
+            "from": [
+              0
+            ],
+            "fillRule": "evenodd"
+          }
+        ]
+      }
+    },
+    {
       "id": "opencode",
       "name": "OpenCode",
       "owner": "OpenCode",
@@ -1387,7 +1470,10 @@
       "owner": "Vercel",
       "kind": "mark",
       "color": {
-        "tone": ["#FFFFFF", "#000000"]
+        "tone": [
+          "#FFFFFF",
+          "#000000"
+        ]
       },
       "source": {
         "url": "https://github.com/simple-icons/simple-icons/blob/16.34.0/icons/vercel.svg",
@@ -1408,7 +1494,10 @@
       "owner": "Prime Intellect",
       "kind": "mark",
       "color": {
-        "tone": ["#FFFFFF", "#000000"]
+        "tone": [
+          "#FFFFFF",
+          "#000000"
+        ]
       },
       "source": {
         "url": "https://github.com/PrimeIntellect-ai/prime-rl/blob/HEAD/src/prime_rl/dashboard/static/butterfly-white.svg",
@@ -1527,7 +1616,7 @@
     {
       "id": "claude",
       "name": "Claude Code",
-      "brand": "claude",
+      "brand": "claudecode",
       "aliases": [
         "claude-code",
         "claude_code",
@@ -1538,7 +1627,7 @@
     {
       "id": "codex",
       "name": "Codex",
-      "brand": "openai",
+      "brand": "codex",
       "aliases": [
         "codex-acp",
         "codex-cli"
@@ -1623,7 +1712,8 @@
       "brand": "copilot",
       "aliases": [
         "github-copilot",
-        "copilot-cli", "github-copilot-cli"
+        "copilot-cli",
+        "github-copilot-cli"
       ]
     },
     {
@@ -1812,23 +1902,23 @@
   "resolutionCases": [
     [
       "Claude",
-      "claude"
+      "claudecode"
     ],
     [
       "  claude-code ",
-      "claude"
+      "claudecode"
     ],
     [
       "acp:claude",
-      "claude"
+      "claudecode"
     ],
     [
       "/usr/local/bin/codex",
-      "openai"
+      "codex"
     ],
     [
       "codex-acp",
-      "openai"
+      "codex"
     ],
     [
       "cursor-agent",
@@ -1870,10 +1960,54 @@
       "xai",
       "grok"
     ],
-    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "antigravity"], ["agy", "antigravity"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
+    [
+      "github-copilot-cli",
+      "copilot"
+    ],
+    [
+      "Muse Code",
+      "meta"
+    ],
+    [
+      "acp:muse",
+      "meta"
+    ],
+    [
+      "grok-build",
+      "grok"
+    ],
+    [
+      "factory-droid",
+      "factory"
+    ],
+    [
+      "qwen-code",
+      "qwen"
+    ],
+    [
+      "antigravity-acp",
+      "antigravity"
+    ],
+    [
+      "agy",
+      "antigravity"
+    ],
+    [
+      "amp-acp",
+      "amp"
+    ],
+    [
+      "codebuddy-code",
+      "codebuddy"
+    ],
+    [
       "prime-agent",
       "prime"
-    ], ["vercel-ai-gateway", "vercel"],
+    ],
+    [
+      "vercel-ai-gateway",
+      "vercel"
+    ],
     [
       "campfire",
       null

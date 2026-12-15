@@ -18,8 +18,8 @@ import Testing
         TabStripModel(tabs: [
             TabItem(id: TabID("chat-claude"), title: "Claude chat", icon: .agentMark("claude")),
             TabItem(id: TabID("term-claude"), title: "claude (terminal)", icon: .terminalAgentMark("claude")),
-            TabItem(id: TabID("chat-codex"), title: "Codex chat", icon: .agentMark("openai")),
-            TabItem(id: TabID("term-codex"), title: "codex (terminal)", icon: .terminalAgentMark("openai")),
+            TabItem(id: TabID("chat-codex"), title: "Codex chat", icon: .agentMark("codex")),
+            TabItem(id: TabID("term-codex"), title: "codex (terminal)", icon: .terminalAgentMark("codex")),
             TabItem(id: TabID("zsh"), title: "zsh", icon: .terminal),
         ], selectedID: TabID(selected))
     }

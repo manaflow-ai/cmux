@@ -496,11 +496,9 @@ struct ChatComposer: View {
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
             .lineLimit(pillOwnRow ? 2 : 1)
-            .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .frame(minHeight: 34)
-            .background(Color.cmuxMobileFill, in: .capsule)
-            // 44 pt high target around the 34 pt pill.
+            .padding(.horizontal, 4)
+            // 44 pt high target around the label; no capsule and no arrow: its press highlight
+            // says it opens (Aziz, 2026-12-15).
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
@@ -522,7 +520,7 @@ struct ChatComposer: View {
 
     /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and
     /// the rest quieter. A mode other than the agent's first (Plan, Full access) is a small symbol,
-    /// not its name, and the effort a secondary word; a chevron says it opens a menu (issue 51331:
+    /// not its name, and the effort a secondary word (issue 51331:
     /// "Opus 5.5 Bypass permissions Medium" read as one long run of words).
     private func pickerLabel(withEffort: Bool) -> some View {
         let hasModel = store.currentModelName != nil || store.currentModelID != nil
@@ -544,10 +542,6 @@ struct ChatComposer: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Image(systemName: "chevron.down")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
         }
         .fixedSize(horizontal: withEffort, vertical: false)
     }

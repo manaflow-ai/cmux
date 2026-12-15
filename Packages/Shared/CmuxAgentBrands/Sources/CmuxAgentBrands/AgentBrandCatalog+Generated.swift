@@ -3,10 +3,12 @@
 
 extension AgentBrandID {
     /// Every brand with a mark, in manifest order.
-    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .antigravity, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .particle, .cmux, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
+    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .codex, .claudecode, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .antigravity, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .particle, .cmux, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
     public static let claude = AgentBrandID(rawValue: "claude")
     public static let anthropic = AgentBrandID(rawValue: "anthropic")
     public static let openai = AgentBrandID(rawValue: "openai")
+    public static let codex = AgentBrandID(rawValue: "codex")
+    public static let claudecode = AgentBrandID(rawValue: "claudecode")
     public static let opencode = AgentBrandID(rawValue: "opencode")
     public static let pi = AgentBrandID(rawValue: "pi")
     public static let omp = AgentBrandID(rawValue: "omp")
@@ -85,6 +87,32 @@ extension AgentBrandCatalog {
             tone: AgentBrandTone(dark: 0xFFFFFF, light: 0x000000),
             paths: [
                 AgentBrandPathSpec(d: "M508.7 317.4C517.04 286.28 508.15 253.08 485.39 230.29C462.62 207.5 429.42 198.59 398.3 206.9C375.51 184.07 342.25 175.14 311.09 183.5C279.93 191.86 255.61 216.22 247.3 247.4C216.2 255.78 191.92 280.1 183.61 311.22C175.3 342.34 184.22 375.53 207 398.3C198.64 429.44 207.54 462.67 230.34 485.46C253.13 508.26 286.36 517.16 317.5 508.8C340.29 531.63 373.55 540.56 404.71 532.2C435.87 523.84 460.19 499.48 468.5 468.3C499.6 459.92 523.88 435.6 532.19 404.48C540.5 373.36 531.58 340.17 508.8 317.4M471 244.8C487 260.8 493.6 282.6 490.8 303.4L415.6 260C412.4 258.2 408.6 258.2 405.3 260L317.4 310.8L317.4 277.5C317.4 275.2 318.7 273 320.7 271.8L387.7 233.2C414.93 218.15 448.83 222.87 470.9 244.8M357.9 311.1L398.3 334.5L398.3 381.2L357.8 404.5L317.4 381.2L317.4 334.5ZM264.8 269.7C265.23 243.35 280.48 219.5 304.22 208.05C327.95 196.61 356.12 199.53 377 215.6L302 258.9C298.75 260.68 296.75 264.1 296.8 267.8L296.8 369.3L268 352.7C266.02 351.47 264.78 349.33 264.7 347ZM203.4 316.5C209.06 295.48 224.18 278.3 244.3 270L244.3 356.7C244.3 360.4 246.3 363.7 249.3 365.6L337.3 416.4L308.5 433C306.44 434.1 303.96 434.1 301.9 433L234.9 394.4C208.21 378.31 195.36 346.51 203.4 316.4M244.8 470.8C229.46 455.4 222.14 433.75 225 412.2L300.1 455.5C303.3 457.4 307.1 457.4 310.3 455.5L398.3 404.8L398.3 438C398.3 440.4 397 442.6 395 443.7L328 482.4C300.77 497.45 266.87 492.73 244.8 470.8M450.9 445.8C450.56 472.24 435.3 496.21 411.48 507.7C387.66 519.18 359.4 516.2 338.5 500L413.7 456.6C416.8 454.8 418.7 451.4 418.7 447.8L418.7 346.3L447.7 363C449.7 364.1 450.9 366.3 450.9 368.7ZM512.3 399.1C506.64 420.12 491.52 437.3 471.4 445.6L471.4 358.8C471.4 355.2 469.4 351.8 466.3 350L378.3 299.2L407.2 282.6C409.2 281.4 411.7 281.4 413.7 282.6L480.7 321.2C507.43 337.26 520.32 369.06 512.3 399.2"),
+            ],
+            small: nil,
+            tile: nil,
+            overlays: []
+        ),
+        .codex: AgentBrandSpec(
+            name: "Codex",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: 0, y: 0, width: 24, height: 24),
+            tone: AgentBrandTone(dark: 0x7A9DFF, light: 0x7A9DFF),
+            paths: [
+                AgentBrandPathSpec(d: "M8.09 0.46C9.05 0.059 10.097 -0.086 11.13 0.04C12.463 0.2 13.653 0.767 14.7 1.74C14.725 1.768 14.764 1.78 14.8 1.77C16.155 1.416 17.591 1.547 18.86 2.14L18.93 2.17L19.08 2.24C21.094 3.261 22.379 5.312 22.42 7.57C22.435 8.119 22.374 8.667 22.24 9.2C22.233 9.253 22.247 9.307 22.28 9.35C23.068 10.15 23.615 11.155 23.86 12.25C24.275 14.052 23.836 15.945 22.67 17.38L22.49 17.6C21.717 18.491 20.697 19.135 19.56 19.45C19.516 19.47 19.48 19.506 19.46 19.55C18.729 22.216 16.284 24.048 13.52 24C11.94 24.001 10.424 23.38 9.3 22.27C9.262 22.235 9.209 22.224 9.16 22.24C8.64 22.41 8.12 22.44 7.56 22.43C6.657 22.418 5.768 22.203 4.96 21.8C4.113 21.384 3.377 20.774 2.81 20.02C2.603 19.76 2.42 19.487 2.26 19.2C2.057 18.788 1.89 18.36 1.76 17.92C1.492 16.918 1.489 15.864 1.75 14.86L1.75 14.78L1.72 14.72C1.105 14.096 0.634 13.345 0.34 12.52C0.143 12.008 0.032 11.468 0.01 10.92C-0.036 10.204 0.028 9.486 0.2 8.79C0.711 7.056 1.942 5.624 3.58 4.86C3.873 4.74 4.16 4.64 4.44 4.56C4.492 4.56 4.535 4.521 4.54 4.47C4.757 3.686 5.131 2.955 5.64 2.32C6.281 1.498 7.126 0.857 8.09 0.46M7.29 8.31C7.058 7.901 6.539 7.758 6.13 7.99C5.721 8.222 5.578 8.741 5.81 9.15L7.51 12.11L5.81 14.96C5.57 15.366 5.704 15.89 6.11 16.13C6.516 16.37 7.04 16.236 7.28 15.83L9.22 12.55C9.362 12.285 9.362 11.965 9.22 11.7ZM12.73 14.55C12.261 14.55 11.88 14.931 11.88 15.4C11.88 15.869 12.261 16.25 12.73 16.25L17.58 16.25C18.049 16.25 18.43 15.869 18.43 15.4C18.43 14.931 18.049 14.55 17.58 14.55Z", evenOdd: true),
+            ],
+            small: nil,
+            tile: nil,
+            overlays: [
+                AgentBrandGradient(x1: 12, y1: 0, x2: 12, y2: 24, stops: [AgentBrandGradientStop(offset: 0, color: 0xB1A7FF, opacity: 1), AgentBrandGradientStop(offset: 0.5, color: 0x7A9DFF, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x3941FF, opacity: 1)]),
+            ]
+        ),
+        .claudecode: AgentBrandSpec(
+            name: "Claude Code",
+            isWordmark: false,
+            viewBox: AgentBrandRect(x: 0, y: 0, width: 24, height: 24),
+            tone: AgentBrandTone(dark: 0xD97757, light: 0xD97757),
+            paths: [
+                AgentBrandPathSpec(d: "M21 10.95L24 10.95L24 14.05L21 14.05L21 17.08L19.51 17.08L19.51 20L18 20L18 17.08L16.51 17.08L16.51 20L15 20L15 17.08L9 17.08L9 20L7.49 20L7.49 17.08L6 17.08L6 20L4.49 20L4.49 17.08L3 17.08L3 14.05L0 14.05L0 10.95L3 10.95L3 5L21 5ZM6 10.95L7.49 10.95L7.49 8.1L6 8.1ZM16.51 10.95L18 10.95L18 8.1L16.51 8.1Z", evenOdd: true),
             ],
             small: nil,
             tile: nil,
@@ -656,17 +684,17 @@ extension AgentBrandCatalog {
         "campfire": nil,
         "cerebras": .cerebras,
         "chatgpt": .openai,
-        "claude": .claude,
-        "claude-code": .claude,
-        "claude-sr": .claude,
-        "claude_code": .claude,
-        "claudecode": .claude,
+        "claude": .claudecode,
+        "claude-code": .claudecode,
+        "claude-sr": .claudecode,
+        "claude_code": .claudecode,
+        "claudecode": .claudecode,
         "cloudflare": .cloudflare,
         "cmux": .cmux,
         "codebuddy": .codebuddy,
-        "codex": .openai,
-        "codex-acp": .openai,
-        "codex-cli": .openai,
+        "codex": .codex,
+        "codex-acp": .codex,
+        "codex-cli": .codex,
         "copilot": .copilot,
         "copilot-cli": .copilot,
         "cursor": .cursor,
@@ -737,8 +765,8 @@ extension AgentBrandCatalog {
 
     /// The agents and harnesses cmux supports, with their display names.
     public static let agents: [AgentDescriptor] = [
-        AgentDescriptor(id: "claude", name: "Claude Code", brand: .claude),
-        AgentDescriptor(id: "codex", name: "Codex", brand: .openai),
+        AgentDescriptor(id: "claude", name: "Claude Code", brand: .claudecode),
+        AgentDescriptor(id: "codex", name: "Codex", brand: .codex),
         AgentDescriptor(id: "chatgpt", name: "ChatGPT", brand: .openai),
         AgentDescriptor(id: "opencode", name: "OpenCode", brand: .opencode),
         AgentDescriptor(id: "pi", name: "Pi", brand: .pi),
@@ -769,11 +797,11 @@ extension AgentBrandCatalog {
 
     /// Inputs and the brand they must resolve to; shared with the TypeScript resolver's tests.
     public static let resolutionCases: [(input: String, brand: AgentBrandID?)] = [
-        ("Claude", .claude),
-        ("  claude-code ", .claude),
-        ("acp:claude", .claude),
-        ("/usr/local/bin/codex", .openai),
-        ("codex-acp", .openai),
+        ("Claude", .claudecode),
+        ("  claude-code ", .claudecode),
+        ("acp:claude", .claudecode),
+        ("/usr/local/bin/codex", .codex),
+        ("codex-acp", .codex),
         ("cursor-agent", .cursor),
         ("hermes-agent", .hermes),
         ("oh-my-pi", .omp),
