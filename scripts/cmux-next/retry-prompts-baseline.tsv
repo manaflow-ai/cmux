@@ -36,7 +36,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/History/HistoryAppStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/FileTree/FileTreeStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownLiveShareServer.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Passwords/PasswordStrings.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Quit/QuitStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/RemoteStrings.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Screenshots/ScreenshotStrings.swift	4
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/CloudPairingSource.swift	1
@@ -65,6 +64,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenCardView.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenSetupChecklist.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextNotifications/ToastActions.swift	1
+Packages/macOS/CmuxNext/Sources/CmuxNextQuit/QuitStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost/Strings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDeviceStrings.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsentStrings.swift	4
