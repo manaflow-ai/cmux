@@ -16,9 +16,13 @@ name: cu driver eval
 # run that brings back no result rows, or is blocked before the first trial, is never green.
 
 on:
-  # Registers the workflow so main's dispatch of it is not a 404 (tests/test_ci_workflows_registered.py); the eval job
-  # skips a push.
+  # The push registers the workflow so main's dispatch of it is not a 404 (tests/test_ci_workflows_registered.py); the
+  # pull request runs it before the merge (tests/test_ci_post_merge_checks.py). The eval job skips both: only a
+  # dispatch measures.
   push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cu-driver-eval.yml]
+  pull_request:
     branches: [feat-cmux-next]
     paths: [.github/workflows/cu-driver-eval.yml]
   workflow_dispatch:
