@@ -54,6 +54,18 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
         }
     }
 
+    /// The corner morph owns the sidebar edge where its shell or selected-row join lands.
+    /// Keep this separate from `lineMinY`: configured resting borders otherwise bypass the
+    /// curved-card line start and continue through the join.
+    var lineSuppressed = false {
+        didSet {
+            guard lineSuppressed != oldValue else { return }
+            needsLayout = true
+            updateLine()
+            updateLineFrame()
+        }
+    }
+
     /// The line's frame after layout, exposed for geometry tests without exposing its layer.
     var drawnLineFrame: CGRect { line.frame }
 
@@ -62,7 +74,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
 
     func resolvedLineFrame(restingWidth: CGFloat) -> CGRect {
         let width = restingWidth > 0 ? restingWidth : Metrics.lineWidth(Metrics.dividerThickness)
-        let minY = restingWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height)
+        let minY = lineSuppressed ? bounds.height : (restingWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height))
         return CGRect(x: edgeOffset - width / 2, y: minY, width: width, height: bounds.height - minY)
     }
 
@@ -72,7 +84,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     /// (``glow``) marks the hover. The hit area and the resize cursor stay.
     /// In the rounded shell (`CornerFlush.isShellActive`) no line or glow is drawn.
     var isLineVisible: Bool {
-        guard !CornerFlush.isShellActive else { return false }
+        guard !CornerFlush.isShellActive, !lineSuppressed else { return false }
         return restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
     }
 
@@ -117,8 +129,8 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
         let frame = resolvedLineFrame
         let width = frame.width
         line.frame = frame
-        let suppressLine = CornerFlush.isShellActive
-        wallpaperRim.isHidden = suppressLine
+        let suppressLine = CornerFlush.isShellActive || lineSuppressed
+        wallpaperRim.suppressed = suppressLine
         CATransaction.commit()
         // The glow runs the whole edge, also where the line keeps to the titlebar band beside the card.
         glow.place(along: CGRect(x: line.frame.minX, y: 0, width: width, height: bounds.height), vertical: true)
@@ -182,7 +194,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
 
     private func updateLine() {
         // Hover and drag light it in every style, except in the rounded shell where the resize edge stays invisible.
-        glow.set(CornerFlush.isShellActive ? .rest : (isDragging ? .dragging : isHovered ? .hovered : .rest))
+        glow.set(CornerFlush.isShellActive || lineSuppressed ? .rest : (isDragging ? .dragging : isHovered ? .hovered : .rest))
         let target: Float = isLineVisible ? 1 : 0
         guard line.opacity != target else { return }
         Motion.sidebar.set(line, "opacity", to: target, fade: .hover)
