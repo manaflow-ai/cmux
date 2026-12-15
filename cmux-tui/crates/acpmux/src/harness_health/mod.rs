@@ -972,6 +972,12 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             Auth::SignedOut,
             Some(format!("its Gateway is not running; `openclaw onboard` sets it up ({e})")),
         ),
+        // Gemini's "API key is missing" with no key or login file: its own sign-in is owed.
+        Some(e)
+            if s.family == "gemini" && crate::recovery::probe_wants_sign_in_for(&s.family, e) =>
+        {
+            (Auth::SignedOut, Some(e.clone()))
+        }
         Some(e) if SIGN_IN.is_match(e) || auth_failure(e) == Auth::Expired => {
             (auth_failure(e), Some(e.clone()))
         }

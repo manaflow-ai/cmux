@@ -57,7 +57,7 @@ impl Hub {
                 let (probe_error, confirmed, checking) = self.probe_view(name);
                 if let Some(r) = probe_error {
                     // A sign-in the agent's login clears: the picker offers that login.
-                    if crate::recovery::probe_wants_sign_in(&r) {
+                    if crate::recovery::probe_wants_sign_in_for(&family, &r) {
                         o.insert("probeSignIn".into(), json!(true));
                     }
                     o.insert("probeError".into(), json!(r));

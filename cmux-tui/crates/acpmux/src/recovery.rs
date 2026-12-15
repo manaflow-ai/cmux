@@ -273,6 +273,17 @@ pub fn probe_wants_sign_in(message: &str) -> bool {
         && !(lower.starts_with("connect ") && lower.ends_with(" in models"))
 }
 
+/// [`probe_wants_sign_in`] for a harness of `family`. Gemini CLI refuses every `session/new` with
+/// no sign-in as "Gemini API key is missing or not configured." (gemini-cli 0.73.0 `newSession`:
+/// its default auth type wants a key until `gemini`'s own Google sign-in picks another), although
+/// its login fixes it: for the Gemini family that refusal is its sign-in. Any other family's
+/// missing key stays a key to set up elsewhere.
+pub fn probe_wants_sign_in_for(family: &str, message: &str) -> bool {
+    probe_wants_sign_in(message)
+        || (family == "gemini"
+            && message.to_ascii_lowercase().contains("gemini api key is missing or not configured"))
+}
+
 /// Whether `message` is OpenClaw's ACP bridge refused by its own local Gateway, which nothing
 /// starts until `openclaw onboard` runs: a fresh install answers every start with
 /// `ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789` (install sweep, 2026-12-13). That is
