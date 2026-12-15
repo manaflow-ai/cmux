@@ -65,7 +65,15 @@ cmux --json agents chat new --top --harness claude --cwd <repo> --name "<title>"
   on each chat); other standing choices are already in `acpmux defaults`
   and `acpmux config`. Without a rule, leave them
   out: the agent's own defaults (and `acpmux defaults`) apply, so a new
-  model needs no change here. Codex: `--harness codex`. A model or effort
+  model needs no change here. Codex: `--harness codex`. `--harness` names
+  an agent, not a model's vendor: when the person names a vendor or model
+  ("send Gemini"), use the agent their New Tab runs it on, the newest row
+  for it in `acpmux daemon harnesses --json` `.lastPicks.harnesses` (Gemini
+  models run on Antigravity, `antigravity`, or on the Gemini CLI, `gemini`;
+  never guess between them), and save it in notes/agents.md. With no agent
+  named and no rule, leave `--harness` out too: the chat then starts on the
+  agent, model and approval mode the person's New Tab starts on in that
+  folder. A model or effort
   the person names for the task wins. The `agent-harnesses` skill has the
   approval modes and how to check a model id or flag before using it.
 - `--top` makes a new workspace first in the sidebar, under Home, holding

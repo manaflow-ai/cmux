@@ -34,3 +34,30 @@ fn a_malformed_or_oversized_harness_list_refuses_the_whole_set() {
     gate.set_new_chat_picks(&json!({"folders": []})).unwrap();
     assert!(gate.new_chat_picks().unwrap().get("harnesses").is_none());
 }
+
+/// `picked_harness` and `picked_model` read the picks as the New Tab reads its own copy
+/// (webviews `lastPick.ts`): the folder's pick, else the pick anywhere; a model while that pick
+/// is on the harness, else the harness's own last model; the harness's own default names none.
+#[test]
+fn the_picks_read_as_the_new_tab_reads_them() {
+    let gate = PersonGate::default();
+    assert_eq!(gate.picked_harness(Some("/w")), None);
+    gate.set_new_chat_picks(&json!({
+        "global": {"harness": "claude", "model": "claude-opus-5-5"},
+        "folders": [{"folder": "/w", "harness": "antigravity", "model": "gemini-4-neon"}],
+        "harnesses": [
+            {"harness": "gemini", "model": "gemini-4-carbon"},
+            {"harness": "codex", "model": "default"},
+            {"harness": "gemini", "model": "auto"},
+        ],
+    }))
+    .unwrap();
+    assert_eq!(gate.picked_harness(Some("/w")).as_deref(), Some("antigravity"));
+    assert_eq!(gate.picked_harness(Some("/elsewhere")).as_deref(), Some("claude"));
+    assert_eq!(gate.picked_harness(None).as_deref(), Some("claude"));
+    assert_eq!(gate.picked_model("antigravity", Some("/w")).as_deref(), Some("gemini-4-neon"));
+    assert_eq!(gate.picked_model("claude", Some("/w")).as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(gate.picked_model("gemini", None).as_deref(), Some("auto"));
+    assert_eq!(gate.picked_model("codex", None), None);
+    assert_eq!(gate.picked_model("pi", None), None);
+}
