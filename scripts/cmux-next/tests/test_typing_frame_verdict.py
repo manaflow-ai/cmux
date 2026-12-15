@@ -98,6 +98,35 @@ class SeedShort(unittest.TestCase):
         self.assertTrue(bench.seed_short({"requested": 100000, "rows": 0}))
 
 
+class LaunchProbe(unittest.TestCase):
+    def test_lazy_first_key_cannot_replace_rows_counted_from_the_previous_launch(self):
+        # The native probe creates its CSV on first use. With a shared path the second
+        # launch counts the first one's rows, then skips the same number of new rows.
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(bench, "OUT", out), \
+                mock.patch.object(bench, "PROBE", os.path.join(out, "typing.csv")), \
+                mock.patch.object(bench, "BenchApp") as app, mock.patch.object(bench, "rpc", return_value={}), \
+                mock.patch.object(bench.opts, "surfaces", "home"), mock.patch.object(bench.opts, "rounds", 1), \
+                mock.patch.dict(bench.results, {"runs": []}), mock.patch.dict(bench.LOAD, clear=True):
+            app.return_value.scratch = out
+            paths, measured = [], []
+
+            def measure(phase, pid):
+                path = app.call_args.kwargs["env"]["CMUX_NEXT_TYPING_PROBE"]
+                paths.append(path)
+                before = len(bench.probe_rows())
+                with open(path, "w") as output:
+                    output.write(f"index,complete,commit_ms\n0,1,{len(paths)}\n")
+                measured.append(bench.probe_rows()[before:])
+
+            with mock.patch.dict(bench.SURFACES, {"home": measure}):
+                for _ in range(2):
+                    bench.run_session("light", ["idle"], "blur-glassClear")
+
+            self.assertEqual([[row["commit_ms"] for row in batch] for batch in measured], [["1"], ["2"]])
+            self.assertNotEqual(paths[0], paths[1])
+            self.assertTrue(all(os.path.isfile(path) for path in paths))
+
+
 class KeyVerdicts(unittest.TestCase):
     """A surface whose keys the key router consumes measures nothing, and before key_verdicts said nothing about why:
     #45273's fleet run typed 80 keys into the chat and read 0 probe rows with no reason named (2026-11-23). What
