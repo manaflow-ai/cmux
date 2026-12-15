@@ -1,21 +1,21 @@
-// The right edge of a transcript block whose lines run past it (an unwrapped diff, Shell block or
-// output): `MORE_RIGHT` marks each sideways scroller while more of its lines lie past its right
-// edge, and the block's CSS fades that edge out (conversation.css, `PIERRE_BLOCK_CSS` inside
-// Pierre's shadow root). Scrolled to the end, the mark goes and the edge is hard again.
-// `SIDEWAYS_ATTRIBUTE` marks it while its lines run past its width at all, and it keeps a thin
-// thumb under them at rest (scrollers.ts), so a line cut at the edge reads as one that scrolls
-// (Leo 2026-10-21, ask-d900f5acf9). Trackpad swipes and Shift-wheel scroll the box itself (WebKit's
-// own sideways scroll; the app leaves a swipe over it to the page, PageInputReadiness `sideways`).
+// The right edge of a block that scrolls sideways (a Shell command's body, a Markdown code block,
+// a diff card, a wide table) fades out while more of its lines lie past that edge, so nothing reads
+// as cut off (Leo 2026-10-28, on a diff whose last word sat hard against the frame). Scrolled to
+// the end, the fade goes and the last character shows whole.
+//
+// `SIDEWAYS_ATTRIBUTE` marks the box whenever its content is wider than it, scrolled or not: the
+// box's own horizontal scrollbar (a table, a Shell body) only shows while it has sideways overflow
+// (and the app leaves a swipe over it to the page, PageInputReadiness `sideways`).
 // A reply's table also fades its left edge once scrolled (`MORE_LEFT`, conversation.css).
 import {
   followShownScrollerFade,
   installSidewaysScrollers,
-  markSidewaysEdges,
   MORE_LEFT_ATTRIBUTE,
   MORE_RIGHT_ATTRIBUTE,
   SIDEWAYS_ATTRIBUTE,
   SIDEWAYS_INK,
   SIDEWAYS_SCROLLER_ATTRIBUTE,
+  sidewaysEdges,
 } from "../../../scrollers";
 import { MORE_BELOW, moreBelow } from "./moreBelow";
 
@@ -23,8 +23,54 @@ import { MORE_BELOW, moreBelow } from "./moreBelow";
 export const MORE_RIGHT = MORE_RIGHT_ATTRIBUTE;
 /// On a sideways scroller while content lies past its left edge (it was scrolled).
 export const MORE_LEFT = MORE_LEFT_ATTRIBUTE;
-/// Whether `box`'s content is wider than it, scrolled or not.
-const sideways = (box: Element) => box.clientWidth < box.scrollWidth - 0.5;
+
+type BoxSnapshot = {
+  box: Element;
+  left: boolean;
+  right: boolean;
+  hasSideways: boolean;
+  checkBelow: boolean;
+  below: boolean;
+};
+
+/// Reads all layout metrics for `box` up front without writing any DOM attributes.
+function readBox(box: Element): BoxSnapshot {
+  const scrollLeft = box.scrollLeft;
+  const clientWidth = box.clientWidth;
+  const scrollWidth = box.scrollWidth;
+  const edges = sidewaysEdges({ scrollLeft, clientWidth, scrollWidth });
+  const checkBelow = box.hasAttribute("data-code");
+  return {
+    box,
+    left: edges.left,
+    right: edges.right,
+    hasSideways: clientWidth < scrollWidth - 0.5,
+    checkBelow,
+    below: checkBelow ? moreBelow(box) : false,
+  };
+}
+
+function setAttrIfChanged(box: Element, attr: string, next: boolean): void {
+  if (box.hasAttribute(attr) !== next) box.toggleAttribute(attr, next);
+}
+
+/// Applies the measured edge/overflow attributes for `snap`, skipping no-op attribute writes.
+function writeBox(snap: BoxSnapshot): void {
+  setAttrIfChanged(snap.box, MORE_LEFT, snap.left);
+  setAttrIfChanged(snap.box, MORE_RIGHT, snap.right);
+  setAttrIfChanged(snap.box, SIDEWAYS_ATTRIBUTE, snap.hasSideways);
+  if (snap.checkBelow) setAttrIfChanged(snap.box, MORE_BELOW, snap.below);
+}
+
+/// Two-phase read-then-write flush across `boxes`: reads every box's scroll/client geometry before
+/// mutating any attribute so neither intra-box checks (`MORE_LEFT`/`MORE_RIGHT` -> `SIDEWAYS` ->
+/// `MORE_BELOW`) nor multi-box batches (mount, `ResizeObserver`, rAF `flush`) force interleaved
+/// style recalculations and layouts.
+function flushBoxes(boxes: Iterable<Element>): void {
+  const snapshots: BoxSnapshot[] = [];
+  for (const box of boxes) snapshots.push(readBox(box));
+  for (const snap of snapshots) writeBox(snap);
+}
 
 /// Keeps `MORE_LEFT`, `MORE_RIGHT` and `SIDEWAYS_ATTRIBUTE` current on `container` and on every Pierre code
 /// box inside it (its sideways scrollers, `[data-code]` in the shadow roots Pierre draws in): on
@@ -39,8 +85,10 @@ export function watchSideways(container: HTMLElement): () => void {
   // The page's desktop layer installs it at start (installScrollers); a page without one gets it here.
   installSidewaysScrollers(container.ownerDocument);
   const view = container.ownerDocument.defaultView;
-  /// Each watched box: its update, and what of it the size observer watches.
-  const watched = new Map<Element, { update: () => void; sized: Element[]; unfade: () => void }>();
+  /// Each watched box: its scroll listener, the elements observed for resize, and its thumb-fade stop.
+  const watched = new Map<Element, { onScroll: () => void; sized: Element[]; unfade: () => void }>();
+  /// Maps each ResizeObserver target (`box` and its direct children) back to its owning watched `box`.
+  const targetToBox = new Map<Element, Element>();
   /// Boxes whose lines changed since the last frame.
   const dirty = new Set<Element>();
   /// Custom elements without their shadow root yet: Pierre attaches it as it draws.
@@ -49,12 +97,15 @@ export function watchSideways(container: HTMLElement): () => void {
   const observers = new Map<Node, MutationObserver>();
   let frame: number | undefined;
   const resize = view?.ResizeObserver
-    ? new view.ResizeObserver((entries) =>
-        entries.forEach(({ target }) => {
-          watched.get(target)?.update();
-          if (hosts.has(target)) adopt(target);
-        }),
-      )
+    ? new view.ResizeObserver((entries) => {
+        const batch = new Set<Element>();
+        for (const { target } of entries) {
+          const owner = targetToBox.get(target);
+          if (owner && watched.has(owner)) batch.add(owner);
+          if (hosts.has(target)) adopt(target, batch);
+        }
+        if (batch.size > 0) flushBoxes(batch);
+      })
     : undefined;
   const observe = (root: Node) => {
     if (!view?.MutationObserver || observers.has(root)) return;
@@ -62,13 +113,10 @@ export function watchSideways(container: HTMLElement): () => void {
     observer.observe(root, { childList: true, subtree: true, characterData: true });
     observers.set(root, observer);
   };
-  const watch = (box: Element) => {
+  const watch = (box: Element, pending?: Set<Element>) => {
     if (watched.has(box)) return;
-    const update = () => {
-      markSidewaysEdges(box);
-      box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways(box));
-      // A Pierre box cut to its block's preview scrolls down itself; its bottom fades while more lies under it.
-      if (box.hasAttribute("data-code")) box.toggleAttribute(MORE_BELOW, moreBelow(box));
+    const onScroll = () => {
+      writeBox(readBox(box));
     };
     const sized = [box, ...box.children];
     // A page-side sideways box (a table, a Shell body) fades its thumb in and out by script: WebKit
@@ -76,18 +124,25 @@ export function watchSideways(container: HTMLElement): () => void {
     const unfade = box.hasAttribute(SIDEWAYS_SCROLLER_ATTRIBUTE)
       ? followShownScrollerFade(box as HTMLElement, SIDEWAYS_INK)
       : () => {};
-    watched.set(box, { update, sized, unfade });
-    box.addEventListener("scroll", update, { passive: true });
-    for (const element of sized) resize?.observe(element);
-    update();
+    watched.set(box, { onScroll, sized, unfade });
+    box.addEventListener("scroll", onScroll, { passive: true });
+    for (const element of sized) {
+      targetToBox.set(element, box);
+      resize?.observe(element);
+    }
+    if (pending) pending.add(box);
+    else writeBox(readBox(box));
   };
   /// Stops watching `element`, and everything in its shadow root if it hosts one.
   function forget(element: Element) {
     const box = watched.get(element);
     if (box) {
-      element.removeEventListener("scroll", box.update);
+      element.removeEventListener("scroll", box.onScroll);
       box.unfade();
-      for (const sized of box.sized) resize?.unobserve(sized);
+      for (const sized of box.sized) {
+        if (targetToBox.get(sized) === element) targetToBox.delete(sized);
+        resize?.unobserve(sized);
+      }
       watched.delete(element);
       dirty.delete(element);
     }
@@ -101,7 +156,7 @@ export function watchSideways(container: HTMLElement): () => void {
   }
   /// A shadow host: its root's code boxes, and the root's own changes. One without a root yet
   /// waits in `hosts` until it resizes or the next frame.
-  function adopt(host: Element) {
+  function adopt(host: Element, pending?: Set<Element>) {
     const shadow = host.shadowRoot;
     if (!shadow) {
       if (!hosts.has(host)) {
@@ -113,17 +168,17 @@ export function watchSideways(container: HTMLElement): () => void {
     if (hosts.delete(host)) resize?.unobserve(host);
     if (observers.has(shadow)) return;
     observe(shadow);
-    take(shadow);
+    take(shadow, pending);
   }
-  const visit = (element: Element) => {
-    if (element.hasAttribute("data-code")) watch(element);
-    if (element.shadowRoot || element.localName.includes("-")) adopt(element);
+  const visit = (element: Element, pending?: Set<Element>) => {
+    if (element.hasAttribute("data-code")) watch(element, pending);
+    if (element.shadowRoot || element.localName.includes("-")) adopt(element, pending);
   };
   /// `node` and what lies under it: an added node, a shadow root, or the block at mount.
-  function take(node: Node) {
-    if (node.nodeType === 1) visit(node as Element);
+  function take(node: Node, pending?: Set<Element>) {
+    if (node.nodeType === 1) visit(node as Element, pending);
     else if (node.nodeType !== 11) return;
-    for (const element of (node as ParentNode).querySelectorAll("*")) visit(element);
+    for (const element of (node as ParentNode).querySelectorAll("*")) visit(element, pending);
   }
   /// A removed node and what lies under it, shadow roots too.
   function drop(node: Node) {
@@ -136,30 +191,37 @@ export function watchSideways(container: HTMLElement): () => void {
       const at = record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement;
       const box = at?.closest("[data-code]");
       dirty.add(box && watched.has(box) ? box : container);
-      for (const node of record.addedNodes) take(node);
+      for (const node of record.addedNodes) take(node, dirty);
       for (const node of record.removedNodes) drop(node);
     }
     frame ??= view?.requestAnimationFrame(flush);
   }
   function flush() {
     frame = undefined;
-    for (const host of hosts) adopt(host);
-    for (const box of dirty) watched.get(box)?.update();
-    dirty.clear();
+    for (const host of hosts) adopt(host, dirty);
+    if (dirty.size > 0) {
+      const batch: Element[] = [];
+      for (const box of dirty) if (watched.has(box)) batch.push(box);
+      dirty.clear();
+      if (batch.length > 0) flushBoxes(batch);
+    }
   }
-  watch(container);
+  const initial = new Set<Element>();
+  watch(container, initial);
   observe(container);
-  take(container);
+  take(container, initial);
+  if (initial.size > 0) flushBoxes(initial);
   return () => {
     if (frame !== undefined) view?.cancelAnimationFrame(frame);
     for (const observer of observers.values()) observer.disconnect();
     observers.clear();
     resize?.disconnect();
-    for (const [box, { update, unfade }] of watched) {
-      box.removeEventListener("scroll", update);
+    for (const [box, { onScroll, unfade }] of watched) {
+      box.removeEventListener("scroll", onScroll);
       unfade();
     }
     watched.clear();
+    targetToBox.clear();
     dirty.clear();
     hosts.clear();
   };

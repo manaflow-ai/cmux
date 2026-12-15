@@ -14,6 +14,9 @@ pub(crate) fn at(s: &[char], i: usize) -> Option<char> {
 /// A link destination's edge (removed) or embedded (refused) character: control, format,
 /// separator or whitespace.
 pub(crate) fn is_edge(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_control() || c.is_ascii_whitespace();
+    }
     matches!(
         get_general_category(c),
         G::Control | G::Format | G::SpaceSeparator | G::LineSeparator | G::ParagraphSeparator
@@ -31,12 +34,18 @@ pub(crate) fn has_scheme(s: &str) -> bool {
 
 /// Foundation's `CharacterSet.whitespaces`: space separators and tab.
 pub(crate) fn is_space(c: char) -> bool {
-    c == '\t' || get_general_category(c) == G::SpaceSeparator
+    if c.is_ascii() {
+        return c == ' ' || c == '\t';
+    }
+    get_general_category(c) == G::SpaceSeparator
 }
 
 /// Foundation's `CharacterSet.whitespacesAndNewlines`.
 pub(crate) fn is_space_or_newline(c: char) -> bool {
-    matches!(c, '\t'..='\r' | '\u{85}')
+    if c.is_ascii() {
+        return matches!(c, '\t'..='\r' | ' ');
+    }
+    c == '\u{85}'
         || matches!(
             get_general_category(c),
             G::SpaceSeparator | G::LineSeparator | G::ParagraphSeparator
@@ -62,21 +71,23 @@ pub(crate) fn is_alnum(c: Option<char>) -> bool {
 }
 
 pub(crate) fn is_punct(c: char) -> bool {
-    is_ascii_punct(c)
-        || matches!(
-            get_general_category(c),
-            G::ConnectorPunctuation
-                | G::DashPunctuation
-                | G::OpenPunctuation
-                | G::ClosePunctuation
-                | G::InitialPunctuation
-                | G::FinalPunctuation
-                | G::OtherPunctuation
-                | G::MathSymbol
-                | G::CurrencySymbol
-                | G::ModifierSymbol
-                | G::OtherSymbol
-        )
+    if c.is_ascii() {
+        return is_ascii_punct(c);
+    }
+    matches!(
+        get_general_category(c),
+        G::ConnectorPunctuation
+            | G::DashPunctuation
+            | G::OpenPunctuation
+            | G::ClosePunctuation
+            | G::InitialPunctuation
+            | G::FinalPunctuation
+            | G::OtherPunctuation
+            | G::MathSymbol
+            | G::CurrencySymbol
+            | G::ModifierSymbol
+            | G::OtherSymbol
+    )
 }
 
 /// Swift's `Character.isLetter` (its first scalar is alphabetic).
@@ -119,9 +130,11 @@ pub(crate) fn is_line_terminator(c: char) -> bool {
 }
 
 pub(crate) fn collect(s: &[char]) -> String {
-    s.iter().collect()
+    let mut out = String::with_capacity(s.len());
+    out.extend(s.iter());
+    out
 }
 
 pub(crate) fn utf16_len(s: &str) -> usize {
-    s.chars().map(char::len_utf16).sum()
+    if s.is_ascii() { s.len() } else { s.chars().map(char::len_utf16).sum() }
 }

@@ -1,5 +1,11 @@
-import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
-import { bundledIconPack, customIconPack, documentIconFamily, subscribeIconFamily } from "./iconPack";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  bundledIconPack,
+  documentIconFamily,
+  loadCustomIconPack,
+  loadedCustomIconPack,
+  subscribeIconFamily,
+} from "./iconPack";
 import type { IconAccent, IconPack } from "./types";
 
 export interface IconsValue {
@@ -14,13 +20,22 @@ function useDocumentIconFamily(): string | undefined {
   return useSyncExternalStore(subscribeIconFamily, documentIconFamily, () => undefined);
 }
 
+function useLoadedCustomIconPack(): IconPack | undefined {
+  return useSyncExternalStore(subscribeIconFamily, loadedCustomIconPack, () => undefined);
+}
+
 /// The pack and accent to draw with. Where the bundled pack applies and the host chose the cmux custom
-/// family (Debug Settings `icons.family`), the custom drawings replace it.
+/// family (Debug Settings `icons.family`), the custom drawings load on demand and replace it.
 export function useIcons(): IconsValue {
   const value = useContext(IconsContext);
   const family = useDocumentIconFamily();
+  const customPack = useLoadedCustomIconPack();
+  const needsCustom = family === "custom" && value.pack === bundledIconPack;
+  useEffect(() => {
+    if (needsCustom && !customPack) void loadCustomIconPack();
+  }, [needsCustom, customPack]);
   return useMemo(
-    () => (family === "custom" && value.pack === bundledIconPack ? { ...value, pack: customIconPack } : value),
-    [value, family],
+    () => (needsCustom && customPack ? { ...value, pack: customPack } : value),
+    [value, needsCustom, customPack],
   );
 }
