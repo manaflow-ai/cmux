@@ -20,7 +20,7 @@ closes it (`origin: user`), its page served by a local server:
   burst        BURST loaded tabs, BURST Cmd-W keys sent at once: from the first key to the strip without any of them
                (polled, so it includes the poll's round trip)
 
-  scripts/cmux-next/tab-close-latency.py --socket /tmp/cmux-debug-TAG.sock --rounds 15 --label base --out base.json
+  scripts/cmux-next/tab-close-latency.py --socket "$DEV_CONTROL_SOCKET" --rounds 15 --label base --out base.json
 
 It prints one JSON object: for each kind, every round's `chrome` (ms), its median and p90, and the rounds that timed
 out (the tab still showed at TIMEOUT_MS).
