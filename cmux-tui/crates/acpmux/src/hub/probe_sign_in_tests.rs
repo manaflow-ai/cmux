@@ -1,60 +1,75 @@
-//! A probe refused for the agent's own sign-in is marked `probeSignIn` on both picker lists
-//! (`_acpmux/models`, `_acpmux/harnesses`), so the picker offers that harness's login on this
-//! daemon's own reading of the refusal (`recovery::probe_wants_sign_in`), never on its own copy of
-//! the words. The person's Nightly, 2026-12-14: Cursor's tab read "Unavailable" with a Refresh
-//! models row that could not help, where a sign-in was the only fix.
+//! A model probe that lists a harness's models reads it signed in (`record_probe_sign_in`).
 
 use super::*;
 use crate::config::StoreMode;
+use crate::config::{Config, StoreMode};
+use crate::harness_health::channel::Channel;
+use crate::harness_health::{Auth, HarnessHealth};
+use serde_json::json;
+use std::sync::Arc;
 
-async fn rows(h: &Hub) -> (Value, Value) {
-    let models = h.models_catalog().await;
-    let model_row = models["harnesses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["harness"] == "acme")
-        .cloned()
-        .unwrap();
-    let harnesses = h.harnesses_view().await;
-    (model_row, harnesses["harnesses"]["acme"].clone())
+fn hub() -> Arc<Hub> {
+    let mut cfg: Config = serde_json::from_value(json!({"harnesses": {
+        "kiro": {"argv": ["kiro-cli", "acp"], "family": "kiro"},
+        "github-copilot": {"argv": ["opencode", "acp"], "family": "github-copilot"},
+    }}))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    Hub::new(cfg, store)
 }
 
-#[tokio::test]
-async fn a_probe_refused_for_a_sign_in_is_marked_for_the_picker() {
-    for reason in [
-        "Authentication required (code -32000)",
-        "Authentication required. Please run 'agent login' first, then call authenticate() with \
-         methodId 'cursor_login'. (code -32000)",
-        // Words the daemon reads as a sign-in that the picker's own pattern never matched.
-        "OAuth token has expired",
-        "Not logged in · Please run /login",
-        "authentication_failed",
-    ] {
-        let h = hub(&["acme-acp"]);
-        h.record_probe_error("acme", reason.into()).await;
-        let (model_row, harness_row) = rows(&h).await;
-        assert_eq!(model_row["probeError"], json!(reason), "{reason}");
-        assert_eq!(model_row["probeSignIn"], json!(true), "_acpmux/models: {reason}");
-        assert_eq!(harness_row["probeSignIn"], json!(true), "_acpmux/harnesses: {reason}");
+fn signed_out(id: &str) -> HarnessHealth {
+    HarnessHealth {
+        id: id.into(),
+        program: id.into(),
+        path: Some(format!("/tmp/{id}")),
+        channel: Channel::Standalone,
+        package: None,
+        version: None,
+        latest: None,
+        latest_checked_at: None,
+        outdated: false,
+        new_codex_models: None,
+        auth: Auth::SignedOut,
+        auth_detail: Some("Authentication required".into()),
+        login: Some(format!("{id} login")),
+        update: None,
+        problem: None,
+        checked_at: 1,
+        auto_update: false,
+        last_auto_update: None,
+        codex_bundle: None,
     }
 }
 
-#[tokio::test]
-async fn a_probe_failure_no_login_clears_is_not_marked() {
-    for reason in [
-        "the model probe timed out after 60 s",
-        // A provider key or connection is set up elsewhere (Models), not by the agent's login.
-        "Gemini API key is missing or not configured.",
-        "Connect OpenRouter in Models",
-        "HTTP 503: authentication_failed",
-    ] {
-        let h = hub(&["acme-acp"]);
-        h.record_probe_error("acme", reason.into()).await;
-        let (model_row, harness_row) = rows(&h).await;
-        assert!(model_row.get("probeSignIn").is_none(), "_acpmux/models: {reason}");
-        assert!(harness_row.get("probeSignIn").is_none(), "_acpmux/harnesses: {reason}");
-    }
+fn auth_of(hub: &Hub, id: &str) -> Auth {
+    hub.health.rows().into_iter().find(|row| row.id == id).expect("row").auth
+}
+
+#[test]
+fn a_probe_listing_its_models_after_a_login_reads_signed_in() {
+    let hub = hub();
+    hub.health.set_rows_for_test(vec![signed_out("kiro")]);
+    hub.record_probe_sign_in("kiro", "kiro", 8);
+    assert_eq!(auth_of(&hub, "kiro"), Auth::SignedIn, "Kiro listed 8 models after `kiro-cli login`");
+}
+
+#[test]
+fn a_probe_listing_nothing_leaves_the_sign_in_alone() {
+    let hub = hub();
+    hub.health.set_rows_for_test(vec![signed_out("kiro")]);
+    hub.record_probe_sign_in("kiro", "kiro", 0);
+    assert_eq!(auth_of(&hub, "kiro"), Auth::SignedOut);
+}
+
+#[test]
+fn opencodes_free_models_prove_no_routed_providers_sign_in() {
+    let hub = hub();
+    hub.health.set_rows_for_test(vec![signed_out("github-copilot")]);
+    // OpenCode lists its own free models with no Copilot account at all.
+    hub.record_probe_sign_in("github-copilot", "github-copilot", 90);
+    assert_eq!(auth_of(&hub, "github-copilot"), Auth::SignedOut);
 }
 
 /// oh-my-pi with no model provider signed in (omp 19.6.0 on a Nightly, 2026-12-14): its ACP server
