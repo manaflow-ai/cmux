@@ -1,4 +1,4 @@
-import { EnvironmentIcon } from "../environmentPickerIcons";
+import { EnvironmentIcon } from "../EnvironmentPicker";
 import { useT, type StringKey, type Translate } from "../i18n";
 import { useNow } from "./useNow";
 import {

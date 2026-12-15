@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motionMode } from "../../ui/motion/motionMode";
-import { EnvironmentIcon } from "./environmentPickerIcons";
+import { EnvironmentIcon } from "./EnvironmentPicker";
 import { useT } from "./i18n";
 import "./conversation/cardFit.css";
 import "./cloudChatHint.css";

@@ -136,11 +136,7 @@ const expectOnlyOptionsInListbox = () => {
   }
 };
 const openFolderMenu = async () => {
-  const { preloadFolderPopover } = await import("../src/agent-session/acpmux/lazyComposerPopups");
-  await act(async () => {
-    doc().querySelector<HTMLButtonElement>(".acpmux-location-button")!.click();
-    await preloadFolderPopover();
-  });
+  await act(async () => doc().querySelector<HTMLButtonElement>(".acpmux-location-button")!.click());
   await settle();
   expect(doc().querySelector(".acpmux-folder-popover [role=listbox]")).not.toBeNull();
   expectOnlyOptionsInListbox();

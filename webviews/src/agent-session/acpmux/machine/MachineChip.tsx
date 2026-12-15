@@ -43,7 +43,7 @@ import {
 } from "../hybrid/machinePlace";
 import { MACHINE_KIND_LABELS } from "../session-info/environmentSectionModel";
 import { ChevronIcon } from "../ComposerPickers";
-import { EnvironmentIcon } from "../environmentPickerIcons";
+import { EnvironmentIcon } from "../EnvironmentPicker";
 import type { OffloadKind, OffloadReasons } from "../environments";
 import { useHeaderState, type HeaderMoveTarget } from "../header/headerState";
 import { useT, type Translate } from "../i18n";
