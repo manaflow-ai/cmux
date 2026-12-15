@@ -290,11 +290,15 @@ impl Engine {
     }
 
     /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke): no agent's Computer Use is active any more, so
-    /// every cursor hides and every preview turns done.
+    /// person's Revoke). Discard the cached observations and geometry as
+    /// well as the cursors, so the next authorized look is fresh.
     pub fn revoke_sessions(&self) {
         self.sessions.revoke_all(None);
         self.cursor.end_where(|_| true);
+        lock(&self.seen).clear();
+        lock(&self.last_display).clear();
+        lock(&self.agent_front).clear();
+        self.forget_all_session_seen();
     }
 
     /// The live preview's cards and watchers.
@@ -1044,87 +1048,6 @@ impl Engine {
             .or_else(|| saved.is_never(&app.id).then_some(Refusal::NeverAllowed))
     }
 
-    /// The on-screen windows over `window_id`'s window, from any process,
-    /// sorted ids (None when the window or the list cannot be read).
-    fn window_ids_over_target(&self, window_id: &str) -> Option<Vec<String>> {
-        let w = self.window(window_id).ok()?;
-        self.desktop.window_ids_over(&w.frame).ok()
-    }
-
-    /// Windows as list_windows answers them (`window_id`, `app_name`; a
-    /// blocked app's title emptied and marked denied), those `keep` takes.
-    fn window_list(
-        &self,
-        config: &PolicyConfig,
-        keep: impl Fn(&Window) -> bool,
-    ) -> Result<Vec<Value>, ToolOutput> {
-        let saved = self.sessions.saved();
-        let names = self.app_names();
-        Ok(self
-            .windows()?
-            .into_iter()
-            .filter(|w| keep(w))
-            .map(|w| {
-                let t = self.target_of(&w, &names);
-                let blocked = self.blocked(config, &saved, &t);
-                let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
-                set_key(&mut v, "window_id", json!(w.id));
-                if let Some(o) = v.as_object_mut() {
-                    o.remove("id");
-                }
-                set_key(&mut v, "app_name", json!(t.name));
-                // Another agent session drives it: acting on it is refused.
-                if let Some(label) = crate::leases::held_by_other(&w.id) {
-                    set_key(&mut v, "leased_by", json!(label));
-                }
-                if let Some(r) = blocked {
-                    set_key(&mut v, "title", json!(""));
-                    set_key(&mut v, "denied", json!(true));
-                    set_key(&mut v, "denied_reason", json!(r.code()));
-                }
-                v
-            })
-            .collect())
-    }
-
-    fn windows(&self) -> Result<Vec<Window>, ToolOutput> {
-        self.desktop.list_windows().map_err(|e| ToolOutput::desktop(&e))
-    }
-
-    fn window(&self, id: &str) -> Result<Window, ToolOutput> {
-        self.desktop.window(id).map_err(|e| ToolOutput::desktop(&e))?.ok_or_else(|| {
-            ToolOutput::error(
-                "target_not_found",
-                format!("no window {id:?}; call list_windows for current ids"),
-            )
-        })
-    }
-
-    fn app_names(&self) -> HashMap<String, String> {
-        self.desktop
-            .list_apps()
-            .map(|apps| apps.into_iter().map(|a| (a.id.to_ascii_lowercase(), a.name)).collect())
-            .unwrap_or_default()
-    }
-
-    /// The app of one window, named by the desktop's lookup for it alone.
-    fn app_of(&self, window: &Window) -> TargetApp {
-        TargetApp {
-            id: window.app_id.clone(),
-            name: self.desktop.app_name(window).unwrap_or_else(|| window.app_id.clone()),
-        }
-    }
-
-    fn target_of(&self, window: &Window, names: &HashMap<String, String>) -> TargetApp {
-        TargetApp {
-            id: window.app_id.clone(),
-            name: names
-                .get(&window.app_id.to_ascii_lowercase())
-                .cloned()
-                .unwrap_or_else(|| window.app_id.clone()),
-        }
-    }
-
     /// The policy check, asking the person when the mode says so.
     fn authorize(
         &self,
@@ -1575,7 +1498,9 @@ impl Engine {
     ///   the agent last saw, up to the ceiling (elapsed time, captures
     ///   included); an unchanged window returns no image. A watched app that
     ///   sent no signal and whose window is unchanged at the first capture
-    ///   returns then: its frames are not waited for.
+    ///   returns then: its frames are not waited for. A quiet signalled app
+    ///   can also finish when the intended change reads back, even if its
+    ///   pixels have not changed.
     /// - anthropic: [`ANTHROPIC_SCREENSHOT_DELAY`] (none after typing), then
     ///   the screenshot, always with its image.
     /// - openai: the screenshot at once, always with its image.
@@ -1632,6 +1557,15 @@ impl Engine {
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
+                // At most one speculative read-back, and only for an action
+                // with a real before-to-wanted change. Keep the platform's
+                // check for the final, authoritative read-back.
+                let mut semantic_check = out
+                    .body
+                    .get("expect")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<crate::desktop::Expect>(v).ok())
+                    .filter(crate::desktop::Expect::states_change);
                 let mut first = true;
                 loop {
                     // Checkpoint: the person's Stop ends the settle wait.
@@ -1649,7 +1583,7 @@ impl Engine {
                         include_image,
                     ) {
                         Ok((shot, _)) => {
-                            let elapsed = (self.clock)().saturating_sub(start);
+                            let mut elapsed = (self.clock)().saturating_sub(start);
                             let read = watch.map(|w| w.signals());
                             let signals_now = read.as_ref().map(|r| r.total());
                             // Quiet: no new signal since the capture before,
@@ -1679,7 +1613,38 @@ impl Engine {
                                 && signals_now == signals_before
                                 && changed_shot.is_none();
                             first = false;
-                            if silent || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
+                            // Some semantic effects have no visual change.
+                            // After a signal and a known quiet interval, use
+                            // positive target evidence to avoid polling
+                            // unchanged pixels all the way to the ceiling.
+                            // A negative or unreadable check keeps the old
+                            // visual path; an already-matching baseline
+                            // cannot take this shortcut.
+                            let mut semantic = false;
+                            if changed_shot.is_none()
+                                && quiet
+                                && elapsed < s.ceiling
+                                && let Some(signal_count) = signals_now.filter(|n| *n > 0)
+                                && read.as_ref().and_then(|r| r.since_last_ms)
+                                    .is_some_and(|ms| ms >= QUIET_MS)
+                                && let Some(expect) = semantic_check.take()
+                            {
+                                if let Err(e) = self.stops.check(&ctx.session)
+                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
+                                {
+                                    break Err(e);
+                                }
+                                let holds = self.desktop.peek_back(&expect) == Some(true);
+                                if let Err(e) = self.stops.check(&ctx.session)
+                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
+                                {
+                                    break Err(e);
+                                }
+                                semantic = holds
+                                    && watch.is_some_and(|w| w.signals().total() == signal_count);
+                                elapsed = (self.clock)().saturating_sub(start);
+                            }
+                            if silent || semantic || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
                                 // One of the two is always set.
                                 match changed_shot.take().or(shot) {
                                     Some(last) => break Ok((last, elapsed)),
@@ -2243,6 +2208,9 @@ mod record_glue;
 
 #[path = "engine_window_name.rs"]
 mod window_name;
+
+#[path = "engine_windows.rs"]
+mod windows;
 
 #[path = "engine_pointer.rs"]
 mod pointer_glue;
