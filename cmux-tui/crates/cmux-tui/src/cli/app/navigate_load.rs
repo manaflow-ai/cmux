@@ -15,8 +15,11 @@ use serde_json::{Value, json};
 use super::{GlobalArgs, OutputMode};
 
 /// How long a navigation waits for its page to load.
+// timeout: a page that never finishes loading must not hang the command; past it the
+// answer says `loaded: false` and names `cmux browser <tab> wait` to wait longer.
 const LOAD_WAIT: Duration = Duration::from_secs(15);
 /// The CLI's own bound on that wait: the app's plus a margin.
+// timeout: the socket read bound, so the app's own 15 s answer always arrives first.
 const LOAD_WAIT_MARGIN: Duration = Duration::from_secs(5);
 
 /// Whether `method` loads a URL in the tab it names, so its answer waits for
