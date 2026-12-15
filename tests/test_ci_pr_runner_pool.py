@@ -3733,6 +3733,11 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(holds[4], ios_pool.Hold(2, 2))
         self.assertEqual(holds[5], ios_pool.Hold(1, 1, frozenset({"mini-a"})))
         self.assertEqual(holds[6], ios_pool.Hold())
+        # Retries of an owned Xcode 27.2 run still consume simulator slots.
+        retry = run(5, attempt=2)
+        self.assertEqual(ios_pool.hold(retry, jobs[5], MINI, placed, NOW), holds[5])
+        self.assertEqual(ios_pool.hold(retry, jobs[1], MINI, placed, NOW), ios_pool.Hold())
+        self.assertEqual(ios_pool.charged_sim_jobs(retry, placed, NOW), 2)
         self.assertEqual(holds[7], ios_pool.Hold())
         self.assertEqual(holds[8], ios_pool.Hold(2, 2))
         # The burst alone, all on Blacksmith, holds nothing.
@@ -3849,7 +3854,7 @@ class IOSRouting(unittest.TestCase):
                          list(range(1, ios_pool.MAX_JOB_READS + 1)))
         # A run the markers and age settle on Blacksmith is not read.
         client = Client()
-        ios_pool.run_jobs_read(client, [run(1, 30), run(2, 30)], ios_pool.Placements(frozenset({2})), NOW)
+        ios_pool.run_jobs_read(client, [run(1, 30), run(2, 30, attempt=2)], ios_pool.Placements(frozenset({2})), NOW)
         self.assertEqual(client.paths, ["/actions/runs/2/jobs?filter=latest&per_page=100"])
 
     def test_owned_placements_reads_one_page_of_watch_markers(self):
