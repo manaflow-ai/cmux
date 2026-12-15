@@ -460,7 +460,9 @@ public final class CmuxMobileAuthModel {
         if isMock {
             #if DEBUG
             await mockRecordingPause()
-            guard code == "424242" else { throw AuthError.invalidCode }
+            guard code == "424242" else {
+                throw StackAuthError(code: "VERIFICATION_CODE_NOT_FOUND", message: "Mock code rejected")
+            }
             mockSignedIn = true
             return
             #else
