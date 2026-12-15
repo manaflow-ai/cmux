@@ -2,23 +2,24 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-REPO = "manaflow-ai/cmux"
+# #85012 shipped on main. Use its exact bundle validator and receipt primitives.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from stable_candidate_preview import REPO, REPO_ID, SPARKLE, STABLE, check, dmg_name, validate_bundle  # noqa: E402
 WORKFLOW = ".github/workflows/stable-next.yml"
 # Reviewed producers before the resume input, including runs whose sign job carried into a rerun.
 PRODUCERS = {"ce61a504dc8a3a18126e635d697a70d56e77dc1e", "4a0dbcf1588bfdf928e9d4a8dad81bc3f6fe5178",
              "ff96f814bd3646a3fbe11516f2a076cad914d9db"}
-SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 FEED = "appcast-arm64.xml"
 
 
@@ -44,30 +45,40 @@ def field(log, pattern):
     return one(values, pattern)
 
 
-def receipts(run_id, build, commit, digest):
+def receipts(run_id, attempt, build, commit, digest):
     path = f"actions/runs/{run_id}"
+    # Reject an intervening rerun, even when it reused the same signed artifact.
+    latest = json.loads(read(path))
+    check(latest, id=int(run_id), run_attempt=attempt, status="completed")
+    path += f"/attempts/{attempt}"
     run = json.loads(read(path))
-    head, attempt = run["head_sha"], run["run_attempt"]
-    require(str(run["id"]) == run_id and run["repository"]["full_name"] == REPO
-            and run["head_repository"]["full_name"] == REPO and run["path"] == WORKFLOW
-            and run["event"] == "workflow_dispatch" and run["head_branch"] == "nightly-next"
-            and run["status"] == "completed" and run["conclusion"] in ("failure", "cancelled")
-            and re.fullmatch("[0-9a-f]{40}", head) and isinstance(attempt, int), "untrusted producer")
+    head = run["head_sha"]
+    check(run, id=int(run_id), run_attempt=attempt, path=WORKFLOW, workflow_id=401342480,
+          event="workflow_dispatch", head_branch="nightly-next", status="completed")
+    for repo in ("repository", "head_repository"):
+        check(run[repo], id=REPO_ID, full_name=REPO)
+    require(run["conclusion"] in ("failure", "cancelled") and re.fullmatch("[0-9a-f]{40}", head),
+            "untrusted producer")
+    check(latest, head_sha=head, conclusion=run["conclusion"])
     blob = json.loads(read(f"contents/{WORKFLOW}?ref={head}"))["sha"]
     local = subprocess.check_output(["git", "hash-object", WORKFLOW], text=True, timeout=10).strip()
     require(blob in PRODUCERS or blob == local, "producer workflow changed")
-    jobs = json.loads(read(f"{path}/attempts/{attempt}/jobs?per_page=100"))
+    jobs = json.loads(read(f"{path}/jobs?per_page=100"))
     require(jobs["total_count"] == len(jobs["jobs"]), "incomplete job list")
 
-    def job(name, steps):
+    def receipt(name):
         j = one((j for j in jobs["jobs"] if j["name"] == name), name)
-        require(j["run_id"] == run["id"] and j["run_attempt"] == attempt and j["head_sha"] == head
-                and j["conclusion"] == "success", name)
+        check(j, run_id=run["id"], run_attempt=attempt, head_sha=head, status="completed")
+        return j
+
+    def job(name, steps):
+        j = receipt(name)
+        check(j, conclusion="success")
         for step in steps:
             require(one((s for s in j["steps"] if s["name"] == step), step)["conclusion"] == "success", step)
         return read(f"actions/jobs/{j['id']}/logs").decode(errors="replace")
 
-    publish = one((j for j in jobs["jobs"] if j["name"] == "publish"), "publish")
+    publish = receipt("publish")
     require(publish["conclusion"] in ("skipped", "cancelled") and publish["steps"] == [],
             "previous publish was attempted")
     plan = job("plan", ["Pick the candidate build", "Resolve the commit the build was compiled from"])
@@ -81,15 +92,18 @@ def receipts(run_id, build, commit, digest):
     archive_hash = field(sign, r"SHA256 digest of uploaded artifact is ([0-9a-f]+)")
     artifact = json.loads(read(f"actions/artifacts/{artifact_id}"))
     origin = artifact["workflow_run"]
-    require(str(artifact["id"]) == artifact_id and artifact["name"] == "stable-next-signed"
-            and not artifact["expired"] and origin["id"] == run["id"] and origin["head_sha"] == head
-            and artifact["digest"] == "sha256:" + archive_hash, "signed artifact provenance")
-    name = f"cmux-nightly-next-macos-stable-arm64-{build}-{run_id}.dmg"
+    check(artifact, id=int(artifact_id), name="stable-next-signed", expired=False, digest="sha256:" + archive_hash)
+    check(origin, id=run["id"], head_sha=head, head_branch="nightly-next",
+          repository_id=REPO_ID, head_repository_id=REPO_ID)
+    candidate = dict(arch="arm64", candidate_run=run_id, build=build, source_sha=commit,
+                     dmg_sha256=digest, artifact_sha256=archive_hash)
+    name = dmg_name(candidate)
     tested = {}
     for os_version in ("26", "27"):
-        # A cancelled or skipped launch provides no result. Schedule it on the same verified bytes.
-        prior = one((j for j in jobs["jobs"] if j["name"] == f"smoke-{os_version}"), "smoke")
+        prior = receipt(f"smoke-{os_version}")
         if prior["conclusion"] in ("skipped", "cancelled"):
+            # Only a launch that never started is unambiguously missing.
+            require(prior["steps"] == [], f"interrupted smoke {os_version} has step evidence")
             continue
         smoke = job(f"smoke-{os_version}", [f"UI tests of cmux NEXT Stable (macOS {os_version})"])
         tested[os_version] = field(smoke, r"launch smoke passed: (\S+)")
@@ -97,39 +111,31 @@ def receipts(run_id, build, commit, digest):
                 and field(smoke, r"SHA256 digest of downloaded artifact is (\S+)") == archive_hash
                 and field(smoke, r"  EXPECT_SHA256: (\S+)") == tested[os_version] == digest,
                 f"smoke {os_version}")
-    return artifact_id, archive_hash, version, name, tested
-
-
-def sha256(path):
-    h = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return artifact_id, candidate, version, name, tested
 
 
 def restore(env):
     build, run_id, commit, digest = (env[k] for k in ("BUILD", "RESUME_RUN", "SOURCE_SHA", "DMG_SHA256"))
+    attempt = env["RESUME_ATTEMPT"]
+    require(re.fullmatch("[1-9][0-9]{0,18}", attempt) and env["STABLE_FEED_BASE"] == STABLE, "attempt or feed")
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF"] == "refs/heads/nightly-next" and env["MODE"] == "publish", "dispatch")
     require(re.fullmatch("[1-9][0-9]{0,19}", build) and re.fullmatch("[1-9][0-9]{0,19}", run_id)
             and re.fullmatch("[a-f0-9]{40}", commit) and re.fullmatch("[a-f0-9]{64}", digest), "candidate pins")
-    artifact_id, archive_hash, version, name, tested = receipts(run_id, build, commit, digest)
+    artifact_id, candidate, version, name, tested = receipts(run_id, int(attempt), build, commit, digest)
     folder = Path(env["RUNNER_TEMP"]) / "verified-stable"
     folder.mkdir()
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / "signed.zip"
         with archive.open("xb") as output:
             read(f"actions/artifacts/{artifact_id}/zip", output)
-        require(sha256(archive) == archive_hash, "archive digest")
+        validate_bundle(candidate, archive)
         with zipfile.ZipFile(archive) as z:
-            require(sorted(z.namelist()) == sorted([name, FEED]), "archive contents")
             for member, limit in ((name, 1024**3), (FEED, 1024**2)):
                 require(0 < z.getinfo(member).file_size <= limit, "archive size")
                 with z.open(member) as source, (folder / member).open("xb") as output:
                     shutil.copyfileobj(source, output)
         dmg = folder / name
-        require(sha256(dmg) == digest, "DMG digest")
         root = ET.parse(folder / FEED)
         item = one(root.iter("item"), "single signed item")
         enclosure = one(root.iter("enclosure"), "single enclosure")
@@ -148,7 +154,7 @@ def restore(env):
         for platform, tested_hash in tested.items():
             print(f"tested_{platform}={tested_hash}", file=out)
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-        print(f"Verified Stable run {run_id}, artifact {artifact_id}, build {build}, source {commit}, "
+        print(f"Verified Stable run {run_id}, attempt {attempt}, artifact {artifact_id}, build {build}, source {commit}, "
               f"DMG SHA-256 {digest}. Reused smoke results for macOS {sorted(tested)}.", file=summary)
 
 

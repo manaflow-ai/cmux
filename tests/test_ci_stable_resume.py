@@ -56,30 +56,32 @@ else:
         sig = openssl("pkeyutl", "-sign", "-inkey", "key", "-rawin", "-in", NAME)
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                         GITHUB_REPOSITORY=REPO, GITHUB_REF="refs/heads/nightly-next", MODE="publish",
-                        GITHUB_EVENT_NAME="workflow_dispatch", BUILD="101", RESUME_RUN="42", SOURCE_SHA=COMMIT,
-                        DMG_SHA256=sha(dmg), STABLE_FEED_BASE="https://example.invalid",
+                        GITHUB_EVENT_NAME="workflow_dispatch", BUILD="101", RESUME_RUN="42", RESUME_ATTEMPT="2", SOURCE_SHA=COMMIT,
+                        DMG_SHA256=sha(dmg), STABLE_FEED_BASE="https://files-next.cmux.com/nightly-next/stable",
                         NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY=base64.b64encode(key).decode(), RUNNER_TEMP=str(self.root),
                         GITHUB_OUTPUT=str(self.out), GITHUB_STEP_SUMMARY=str(self.root / "summary"))
         feed = f"""<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
         <channel><item><sparkle:version>101</sparkle:version>
-        <enclosure url="https://example.invalid/{NAME}" length="{len(dmg)}"
+        <enclosure url="https://files-next.cmux.com/nightly-next/stable/{NAME}" length="{len(dmg)}"
           sparkle:edSignature="{base64.b64encode(sig).decode()}"/></item></channel></rss>"""
         with zipfile.ZipFile(self.archive, "w") as archive:
             archive.writestr(NAME, dmg)
             archive.writestr("appcast-arm64.xml", feed)
         zipped = sha(self.archive.read_bytes())
-        repo = {"full_name": REPO}
-        self.run = dict(id=42, repository=repo, head_repository=repo, path=PATH, run_attempt=2, head_sha=HEAD,
+        repo = {"full_name": REPO, "id": 1144115288}
+        self.run = dict(id=42, repository=repo, head_repository=repo, path=PATH, workflow_id=401342480, run_attempt=2, head_sha=HEAD,
                         event="workflow_dispatch", head_branch="nightly-next", status="completed", conclusion="failure")
         self.artifact = dict(id=19, expired=False, name="stable-next-signed", digest="sha256:" + zipped,
-                             workflow_run=dict(id=42, head_sha=HEAD))
-        self.jobs = [{"name": "publish", "conclusion": "skipped", "steps": []}]
-        self.data = {"actions/runs/42": self.run, "actions/artifacts/19": self.artifact,
+                             workflow_run=dict(id=42, head_sha=HEAD, head_branch="nightly-next",
+                                               repository_id=1144115288, head_repository_id=1144115288))
+        self.jobs = [dict(name="publish", conclusion="skipped", steps=[], status="completed",
+                          run_id=42, run_attempt=2, head_sha=HEAD)]
+        self.data = {"actions/runs/42": self.run, "actions/runs/42/attempts/2": self.run, "actions/artifacts/19": self.artifact,
                      "actions/runs/42/attempts/2/jobs?per_page=100": dict(total_count=5, jobs=self.jobs),
                      f"contents/{PATH}?ref={HEAD}": dict(sha="ce61a504dc8a3a18126e635d697a70d56e77dc1e")}
 
         def job(i, name, steps, lines):
-            self.jobs.append(dict(id=i, name=name, head_sha=HEAD, run_id=42, run_attempt=2, conclusion="success",
+            self.jobs.append(dict(id=i, name=name, status="completed", head_sha=HEAD, run_id=42, run_attempt=2, conclusion="success",
                                   steps=[dict(name=s, conclusion="success") for s in steps]))
             self.data[f"actions/jobs/{i}/logs"] = "\n".join(f"2026-12-15T00:00:01Z {line}" for line in lines)
 
@@ -127,6 +129,36 @@ else:
                 finally:
                     record[key] = prior
 
+    def test_pin_cannot_follow_a_rerun(self):
+        plan = yaml.safe_load((ROOT / PATH).read_text())["jobs"]["plan"]
+        resume, = [s for s in plan["steps"] if s.get("id") == "resume"]
+        self.assertIn("inputs.resume_attempt != ''", resume["if"])
+        self.assertEqual(resume["env"]["RESUME_ATTEMPT"], "${{ inputs.resume_attempt }}")
+        for value in ("", "0", "01", "1", "latest"):
+            with self.subTest(attempt=value):
+                self.env["RESUME_ATTEMPT"] = value
+                self.replay()
+        self.env["RESUME_ATTEMPT"] = "2"
+        self.data["actions/runs/42"] = dict(self.run, run_attempt=3)
+        self.replay()
+        self.data["actions/runs/42"] = self.run
+        self.data["actions/runs/42/attempts/2"] = dict(self.run, run_attempt=1)
+        self.replay()
+
+    def test_unstarted_jobs_still_need_matching_receipts(self):
+        prior = self.jobs[4]
+        prior.update(conclusion="cancelled", steps=[])
+        for record in (prior, self.jobs[0]):
+            for key, value in (("run_attempt", 1), ("head_sha", "0" * 40), ("run_id", 8), ("status", "queued")):
+                with self.subTest(job=record["name"], key=key):
+                    old, record[key] = record[key], value
+                    self.replay()
+                    record[key] = old
+        for conclusion in ("skipped", "cancelled"):
+            prior.update(conclusion=conclusion, steps=[dict(name="UI tests of cmux NEXT Stable (macOS 27)",
+                                                          conclusion="failure")])
+            self.replay()
+
     def test_live_stable_rollback_check(self):
         publish = yaml.safe_load((ROOT / PATH).read_text())["jobs"]["publish"]
         check, = [s["run"] for s in publish["steps"] if "stable-pulled.json" in s.get("run", "")]
@@ -140,6 +172,13 @@ else:
 
     def test_cancelled_run_reuses_only_the_successful_smoke(self):
         self.run["conclusion"] = self.jobs[0]["conclusion"] = self.jobs[4]["conclusion"] = "cancelled"
+        self.jobs[4]["steps"] = []
+        self.env["RESUME_ATTEMPT"] = "1"
+        self.run["run_attempt"] = 1
+        for job in self.jobs:
+            job["run_attempt"] = 1
+        for suffix in ("", "/jobs?per_page=100"):
+            self.data["actions/runs/42/attempts/1" + suffix] = self.data.pop("actions/runs/42/attempts/2" + suffix)
         del self.data["actions/jobs/27/logs"]
         self.replay(True)
         fields = dict(line.split("=", 1) for line in self.out.read_text().splitlines())

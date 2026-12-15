@@ -61,7 +61,11 @@ on:
         default: ''
         type: string
       resume_run:
-        description: Interrupted Stable run ID to resume. Requires build, source_sha and dmg_sha256.
+        description: Interrupted Stable run ID to resume. Requires resume_attempt, build, source_sha and dmg_sha256.
+        type: string
+        default: ''
+      resume_attempt:
+        description: Exact attempt of resume_run (must still be the latest attempt)
         type: string
         default: ''
       source_sha:
@@ -217,10 +221,11 @@ jobs:
       # Explicit pins select immutable prior work. Never fall through to today's feed on a bad pin.
       - name: Verify the prior Stable signature, source and smoke results
         id: resume
-        if: inputs.resume_run != '' || inputs.source_sha != '' || inputs.dmg_sha256 != ''
+        if: inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN: ${{ inputs.resume_run }}
+          RESUME_ATTEMPT: ${{ inputs.resume_attempt }}
           BUILD: ${{ inputs.build }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           DMG_SHA256: ${{ inputs.dmg_sha256 }}
