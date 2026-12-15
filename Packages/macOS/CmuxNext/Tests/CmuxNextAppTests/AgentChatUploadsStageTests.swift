@@ -102,4 +102,33 @@ struct AgentChatUploadsStageTests {
         _ = await Self.ask(model, "chat.upload.cancel", ["token": token])
         #expect(!FileManager.default.fileExists(atPath: root.root.appending(path: "staged-" + token).path))
     }
+
+    @Test func multiChunkLocalUploadReusesWriterHandleAndCleansUpOnFinishAndCancel() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "agent-chat-uploads-multi-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stager = AgentChatUploads.stager(root: root, session: "sess-multi")
+        let chunkCount = 16, chunkSize = 4096
+        let total = chunkCount * chunkSize
+        let begun = await stager(.begin(name: "archive.dmg", size: total, batchToken: nil, batch: nil), "sess-multi")
+        let token = try #require(Self.value(begun)["token"] as? String)
+        var expected = Data(capacity: total)
+        for index in 0..<chunkCount {
+            let piece = Data(repeating: UInt8(index & 0xff), count: chunkSize)
+            expected.append(piece)
+            let ack = await stager(.chunk(token: token, offset: index * chunkSize, data: AgentPaneUploadChunk(piece)), "sess-multi")
+            #expect(Self.value(ack)["offset"] as? Int == (index + 1) * chunkSize)
+        }
+        let finished = await stager(.finish(token: token), "sess-multi")
+        let path = try #require(Self.value(finished)["path"] as? String)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == expected)
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "staged-" + token).path))
+
+        // Cancelling mid-upload closes the open writer handle and removes the staging directory.
+        let begunCancel = await stager(.begin(name: "cancelled.dmg", size: total, batchToken: nil, batch: nil), "sess-multi")
+        let cancelToken = try #require(Self.value(begunCancel)["token"] as? String)
+        _ = await stager(.chunk(token: cancelToken, offset: 0, data: AgentPaneUploadChunk(Data(repeating: 0xaa, count: chunkSize))), "sess-multi")
+        let cancelled = await stager(.cancel(token: cancelToken), "sess-multi")
+        #expect(cancelled["ok"] as? Bool == true)
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "staged-" + cancelToken).path))
+    }
 }

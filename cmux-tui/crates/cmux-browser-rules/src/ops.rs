@@ -228,6 +228,9 @@ pub fn serves(op: &str) -> bool {
 /// Runs `op` on `request` (a JSON object; null means `{}`).
 pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
     let request = if request.is_null() { json!({}) } else { request };
+    if op == "browser_rules_page_still_rects" {
+        return Ok(encode(&crate::page_still::rects(parse(request)?)));
+    }
     if let Some(answer) = crate::input::call(op, request.clone()) {
         return answer;
     }
