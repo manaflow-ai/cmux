@@ -1280,9 +1280,9 @@ jobs:
     strategy:
       # A pull request shard goes red only on a decisive gate (shard 1's lint, format and source rules, a bundle build,
       # an engine install, a lost result); its test reds go to react-apps-base-check. react-apps-check is then red
-      # whatever the other shards find, so the first red cancels them: about 9,000 runner-minutes a day of shards
-      # still testing after the verdict was known (2026-12-14, tests/test_react_apps_shard_fail_fast.py). Leo,
-      # 2026-12-15: "accelerate our checks to fail fast and loud". A push keeps every shard (the base history).
+      # whatever the other shards find, so the first red cancels them instead of leaving them testing after the
+      # verdict is known (tests/test_react_apps_shard_fail_fast.py). Leo, 2026-12-15: "accelerate our checks to fail
+      # fast and loud". A push keeps every shard (the base history).
       fail-fast: ${{ github.event_name == 'pull_request' }}
       # REACT_APPS_SHARDS (web-subarea-scope's Pick the react-apps-check shards): every shard on a push, a pull
       # request's picked ones (shard 1 always).
