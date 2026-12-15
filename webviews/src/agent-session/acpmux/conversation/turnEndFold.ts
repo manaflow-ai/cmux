@@ -1800,7 +1800,14 @@ export function playTurnEnd(
       }
       if (retainedPath) retainedPaths.set(node, retainedPath);
       restarted.add(node);
-      next.animations = frames.map((sequence) => play(node, sequence, timing));
+      next.animations = frames.map((sequence) => {
+        // WebKit can sample replacement translations at different instants in one frame, even
+        // with identical animation clocks. Add just the slide to the row's layout position.
+        // A pinned line already has an inline offset that the move must replace.
+        const slide =
+          sequence[0]?.translate !== undefined && sequence[0].opacity === undefined && !node.style.translate;
+        return play(node, sequence, slide ? { ...timing, composite: "add" } : timing);
+      });
       store.set(node, next);
     };
     /// Rows that start clipped this pass: start, drawn bottom, bottom at rest.
