@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import Observation
 import SwiftUI
 import Testing
 import UIKit
@@ -10,7 +11,8 @@ import UIKit
 /// rows could not be picked while the agent ran: each context usage update and each letter typed
 /// redrew the card, menu included.
 @MainActor @Suite(.serialized) struct ChatPlusMenuStableTests {
-    final class Draft {
+    /// The draft, observed as the chat screen's is: a letter typed redraws the composer.
+    @MainActor @Observable final class Draft {
         var text = ""
         var attachments: [AgentAttachment] = []
         var focused = true
@@ -68,6 +70,20 @@ import UIKit
         try #require(page.store.contextUsage?.used == 30_000, "the usage updates reached the store")
         #expect(page.builds - built == 0,
                 "the + menu was built \(page.builds - built) more times over 30 context usage updates")
+    }
+
+    /// The card redraws with each letter typed; the menu stays as it is.
+    @Test func typingDoesNotRebuildTheMenu() throws {
+        let page = page()
+        defer { page.window.isHidden = true }
+        let built = page.builds
+        try #require(built > 0, "the composer shows its + menu")
+        for letter in "look at this diff please" {
+            page.draft.text.append(letter)
+            page.frames(1)
+        }
+        #expect(page.builds - built == 0,
+                "the + menu was built \(page.builds - built) more times while 24 letters were typed")
     }
 
     /// What the menu lists still updates it: the agent's commands arriving add its Commands row.

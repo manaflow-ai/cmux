@@ -403,7 +403,7 @@ struct ChatComposer: View {
     // MARK: Controls
 
     /// Its own view, built again only when what it lists changes (`ChatPlusMenu`): the card
-    /// redraws with every letter typed and every context usage update while the agent runs.
+    /// redraws with every letter typed and with its other state (the queue, the running turn).
     private var plusMenu: some View {
         ChatPlusMenu(store: store, commands: commands, actions: ChatPlusMenu.Actions(
             camera: { showCamera = true },
@@ -1167,9 +1167,9 @@ struct ChatComposerUsageRing: View {
 
 /// The chat composer's + menu: Camera, Photos, Files, then Plan Mode, Permission Mode and
 /// Commands. Equal to another for the same chat and commands, so the card's redraws (each letter
-/// typed, each context usage update while the agent runs) leave it as it is: a menu rebuilt while
-/// it is open drops the finger's highlight and the tap with it. Its body reads the store's modes
-/// and the current one, so a mode list or a mode switch still rebuilds it.
+/// typed, the queue, the running turn) leave it as it is: a menu rebuilt while it is open drops
+/// the finger's highlight and the tap with it. Its body reads the store's modes and the current
+/// one, so a mode list or a mode switch still rebuilds it.
 struct ChatPlusMenu: View, Equatable {
     /// What its rows do, in the composer. Plain actions, not bindings: they take no part in
     /// the comparison and carry no state of their own into this view.
