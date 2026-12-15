@@ -1735,6 +1735,8 @@ pub fn flatten(c: Command) -> Command {
                 subscriptions: opts.subscriptions,
                 thread: opts.thread,
                 unread: opts.mark_read,
+                ack: None,
+                why: None,
             }),
             SessionCmd::Rules { session, rules, clear } => {
                 Command::RulesCmd { session, rules, clear }

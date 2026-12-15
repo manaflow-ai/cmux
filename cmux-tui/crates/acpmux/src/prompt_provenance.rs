@@ -519,6 +519,18 @@ pub fn notice_of(params: &Value) -> Result<Option<Value>, RpcError> {
         notice_refused("title", &format!("one line of 1 to {MAX_NOTICE_TITLE_CHARS} characters"))
     })?;
     out.insert("title".to_owned(), json!(title));
+    match raw.get("condition") {
+        None | Some(Value::Null) => {}
+        Some(value) => {
+            let condition = one_line(Some(value), MAX_NOTICE_TITLE_CHARS).ok_or_else(|| {
+                notice_refused(
+                    "condition",
+                    &format!("one line of 1 to {MAX_NOTICE_TITLE_CHARS} characters"),
+                )
+            })?;
+            out.insert("condition".to_owned(), json!(condition));
+        }
+    }
     match raw.get("links") {
         None | Some(Value::Null) => {}
         Some(Value::Array(links)) if links.len() <= MAX_NOTICE_LINKS => {
@@ -616,6 +628,9 @@ pub fn notice_text(notice: &Value, body: &str) -> String {
         .unwrap_or_default();
     if !links.is_empty() {
         head.push_str(&format!("\nLinks: {}", links.join(", ")));
+    }
+    if let Some(condition) = notice.get("condition").and_then(Value::as_str) {
+        head.push_str(&format!("\nCondition: {condition}"));
     }
     head
 }

@@ -98,6 +98,7 @@ fn notice_schema(description: &str) -> Value {
             "host": {"type": "string"},
             "severity": {"type": "string", "enum": crate::prompt_provenance::NOTICE_SEVERITIES},
             "title": {"type": "string", "description": "One line, at most 200 characters."},
+            "condition": {"type": "string", "description": "Stable cause key shared by repeated notices."},
             "links": {
                 "type": "array",
                 "maxItems": crate::prompt_provenance::MAX_NOTICE_LINKS,

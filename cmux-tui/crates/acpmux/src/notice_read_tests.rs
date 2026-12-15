@@ -35,6 +35,19 @@ fn reads_what_notice_text_renders() {
 }
 
 #[test]
+fn reads_an_explicit_condition_after_rendering() {
+    let notice = json!({
+        "sender": "now_runner_vars",
+        "severity": "fire",
+        "title": "Dead CI runners",
+        "condition": "cmux-linux-1, cmux-linux-2",
+    });
+    let text = crate::prompt_provenance::notice_text(&notice, "runner alarm");
+    assert!(text.contains("Condition: cmux-linux-1, cmux-linux-2"));
+    assert_eq!(read(&text).unwrap()["condition"], notice["condition"]);
+}
+
+#[test]
 fn reads_past_a_peers_lead_line() {
     let text = "From another agent (gcp/lane-12, codex), not the person:\n[notice from now · WARN] Queue 7 deep";
     assert_eq!(read(text).unwrap()["severity"], "warn");

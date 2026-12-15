@@ -26,10 +26,14 @@ pub fn read(text: &str) -> Option<Value> {
         .and_then(|l| l.trim().strip_prefix("Links: "))
         .map(links_of)
         .unwrap_or_default();
+    let condition = text.lines().find_map(|line| line.trim().strip_prefix("Condition: "));
     let mut notice = json!({
         "sender": sender, "severity": severity, "title": title, "links": links,
         "key": condition_key(sender, title), "read": true,
     });
+    if let Some(condition) = condition.filter(|c| !c.trim().is_empty()) {
+        notice["condition"] = json!(condition.trim());
+    }
     if let Some(host) = host {
         notice["host"] = json!(host);
     }

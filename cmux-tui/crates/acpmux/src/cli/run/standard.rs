@@ -93,6 +93,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 None,
                 None,
                 false,
+                None,
+                None,
                 json_out,
             )
             .await

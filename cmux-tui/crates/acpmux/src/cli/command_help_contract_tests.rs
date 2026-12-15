@@ -502,10 +502,11 @@ fn send_notice_takes_a_severity_and_a_title_and_its_flags_only_with_it() {
         "https://x.dev/run/2",
     ]);
     let Ok(Command::Send { notice, .. }) = full else { panic!("did not parse") };
-    let SendNotice { notice, severity, title, sender, host, links } = *notice;
+    let SendNotice { notice, severity, title, condition, sender, host, links } = *notice;
     assert!(notice);
     assert_eq!(severity.as_deref(), Some("fire"));
     assert_eq!(title.as_deref(), Some("T"));
+    assert_eq!(condition, None);
     assert_eq!(sender.as_deref(), Some("base-red-watch"));
     assert_eq!(host.as_deref(), Some("mini-3"));
     assert_eq!(links, ["https://x.dev/pull/1=#1", "https://x.dev/run/2"]);

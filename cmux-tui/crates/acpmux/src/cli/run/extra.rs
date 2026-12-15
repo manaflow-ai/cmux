@@ -409,6 +409,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             subscriptions,
             thread,
             unread,
+            ack,
+            why,
         }) => {
             let client = connect(true).await?;
             crate::cli::session_inbox::run(
@@ -421,6 +423,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 subscribe.as_deref(),
                 unsubscribe.as_deref(),
                 subscriptions,
+                ack.as_deref(),
+                why.as_deref(),
                 json_out,
             )
             .await
