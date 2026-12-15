@@ -659,11 +659,23 @@ fn moved_work_outlives_its_turn(answer_late: bool) {
         assert!(std::time::Instant::now() < deadline, "no background move");
         tick(&mut h);
     }
+    let turns = h.agents.inner.lock().unwrap().answered_turns;
     h.agents.hold(false);
     h.agents.release();
     // Timers too (the re-armed steer deadline): settle alone steps inputs.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !h.brain.is_idle() {
+    // The late answer is let go once the harness ended the turn, not once the
+    // brain is idle: the runner waits for an asked move's answer before it
+    // returns (`Interrupt::settled_moved_work`), so the brain idles only after
+    // that wait gave up, and the session was ended every run on the base.
+    let ended = |h: &Harness| {
+        if answer_late {
+            h.agents.inner.lock().unwrap().answered_turns > turns
+        } else {
+            h.brain.is_idle()
+        }
+    };
+    while !ended(&h) {
         assert!(std::time::Instant::now() < deadline, "the turn never ended");
         tick(&mut h);
     }
