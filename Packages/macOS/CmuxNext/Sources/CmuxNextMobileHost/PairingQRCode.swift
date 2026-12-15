@@ -7,8 +7,25 @@ public import Foundation
 /// pixel per module, dark on white with a quiet zone, as a PNG data URL the
 /// page scales up without smoothing (`image-rendering: pixelated`). Dark on
 /// white whatever the theme, so every camera reads it.
+///
+/// The software `CIContext` is created lazily on the first render rather than in
+/// `init()`, so constructing a `PairingQRCode` at launch never pays CoreImage
+/// context initialization synchronously on the main actor when no QR is shown.
 public struct PairingQRCode {
-    private let context = CIContext(options: [.useSoftwareRenderer: true])
+    private final class LazyContext {
+        private var value: CIContext?
+        var isInitialized: Bool { value != nil }
+
+        func get() -> CIContext {
+            if let value { return value }
+            let created = CIContext(options: [.useSoftwareRenderer: true])
+            value = created
+            return created
+        }
+    }
+
+    private let context = LazyContext()
+    var hasContext: Bool { context.isInitialized }
 
     public init() {}
 
@@ -24,7 +41,7 @@ public struct PairingQRCode {
         filter.correctionLevel = "M"
         guard let output = filter.outputImage,
               // concurrency-allow: software-renderer CIContext on one pairing QR code (at most ~180x180 modules); no GPU wait.
-              let modules = context.createCGImage(output, from: output.extent) else { return nil }
+              let modules = context.get().createCGImage(output, from: output.extent) else { return nil }
         let side = modules.width + quiet * 2
         guard let bitmap = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
