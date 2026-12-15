@@ -68,7 +68,7 @@ fn record(seq: u64, op: u8, arg: u8) -> EventRecord {
     let kinds = kinds();
     // Half the records are prompts or turn ends, so turns open and close often.
     let kind = match op % 8 {
-        0 | 1 => "user_message",
+        0..=1 => "user_message",
         2 => "turn_result",
         3 => ["turn_end", "turn_error"][usize::from(arg & 1)],
         _ => kinds[usize::from(arg) % kinds.len()],

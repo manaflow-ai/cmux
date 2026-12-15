@@ -417,7 +417,7 @@ mod tests {
             let mut data = Vec::new();
             for (i, (seq, at, dir, kind, shape, msg)) in lines.iter().enumerate() {
                 let line = match shape {
-                    0 | 1 | 2 => format!(r#"{{"seq":{seq},"at":{at},"dir":"{dir}","kind":"{kind}","msg":{{"t":"{msg}"}}}}"#),
+                    0..=2 => format!(r#"{{"seq":{seq},"at":{at},"dir":"{dir}","kind":"{kind}","msg":{{"t":"{msg}"}}}}"#),
                     3 => format!(r#"{{"seq":{seq},"at":{at},"dir":"{dir}","kind":"{kind}","msg":{{}},"hostSeq":{at}}}"#),
                     4 => format!(r#"{{"seq":{seq},"at":{at},"kind":"{kind}","dir":"{dir}","msg":{{}}}}"#),
                     5 => format!(r#"{{"seq":{seq},"dir":"{dir}","kind":"{kind}","msg":{{}}}}"#),
