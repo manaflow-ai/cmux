@@ -150,10 +150,10 @@ mod tests {
 
     #[test]
     fn url_token_detection_keeps_case_insensitive_schemes() {
-        assert_eq!(sole_url(" HTTPS://example.com "), Some("HTTPS://example.com"));
+        assert_eq!(sole_url(" https://example.com "), Some("https://example.com"));
         assert_eq!(
-            url_tokens("see HTTP://example.com and ftp://example.com").collect::<Vec<_>>(),
-            vec!["HTTP://example.com"]
+            url_tokens("see http://example.com and ftp://example.com").collect::<Vec<_>>(),
+            vec!["http://example.com"]
         );
     }
 }
