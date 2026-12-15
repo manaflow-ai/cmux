@@ -13,122 +13,100 @@ struct WrappedShareCard: View {
 
     var body: some View {
         let palette = WrappedPalette.of(.summary, scheme: scheme)
-        ZStack {
-            WrappedBackground(palette: palette, animated: false)
+        ZStack(alignment: .topLeading) {
+            palette.base
+            Circle().fill(palette.shape)
+                .frame(width: 330, height: 330)
+                .position(x: 330, y: 60)
+            Capsule().fill(palette.shapeAlt)
+                .frame(width: 70, height: 230)
+                .rotationEffect(.degrees(28))
+                .position(x: 330, y: 610)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
-                    Text(verbatim: "❯").foregroundStyle(palette.accent)
-                    Text(verbatim: "cmux wrapped").foregroundStyle(palette.ink)
-                    Spacer()
-                    Text(verbatim: String(year.year)).foregroundStyle(palette.secondaryInk)
-                }
-                .font(.system(size: 15, weight: .bold, design: .monospaced))
-                Spacer(minLength: 18)
+                Text(wl("cmux Wrapped"))
+                    .font(.system(size: 17, weight: .black).width(.expanded))
+                    .foregroundStyle(palette.onAccent)
+                Text(verbatim: String(year.year))
+                    .font(.system(size: 64, weight: .black).width(.compressed))
+                    .foregroundStyle(palette.onAccent)
+                    .padding(.top, -6)
+                Spacer(minLength: 10)
                 if year.isEmpty {
                     Text(wl("Day one."))
-                        .font(.system(size: 76, weight: .black).width(.compressed))
-                        .foregroundStyle(palette.ink)
+                        .font(.system(size: 104, weight: .black).width(.compressed))
+                        .foregroundStyle(palette.accent)
                     Text(wl("My cmux year starts now."))
-                        .font(.system(size: 22, weight: .bold).width(.condensed))
-                        .foregroundStyle(palette.secondaryInk)
-                    Spacer(minLength: 18)
-                    if !year.snapshot.isEmpty {
-                        statsGrid(palette: palette, stats: [
-                            (year.snapshot.macs, wl("Macs")), (year.snapshot.workspaces, wl("workspaces")),
-                            (year.snapshot.terminals, wl("terminals")), (year.snapshot.agentTabs, wl("agent tabs")),
-                        ])
-                    }
+                        .font(.system(size: 24, weight: .black).width(.expanded))
+                        .foregroundStyle(palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 14)
+                    statsRow(palette: palette, stats: [
+                        (year.snapshot.macs, wl("Macs")), (year.snapshot.workspaces, wl("workspaces")),
+                        (year.snapshot.terminals, wl("terminals")),
+                    ].filter { $0.0 > 0 })
                 } else {
                     Text(year.allSessions, format: .number)
-                        .font(.system(size: 96, weight: .black).width(.compressed))
-                        .monospacedDigit()
+                        .font(.system(size: 118, weight: .black).width(.compressed))
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
-                        .foregroundStyle(palette.ink)
+                        .foregroundStyle(palette.accent)
                     Text(wl("agents put to work"))
-                        .font(.system(size: 22, weight: .bold).width(.condensed))
-                        .foregroundStyle(palette.secondaryInk)
-                    Spacer(minLength: 18)
-                    statsGrid(palette: palette, stats: [
-                        (year.turns, wl("turns")), (year.activeDays, wl("active days")),
-                        (year.longestStreak?.days ?? 0, wl("day streak")), (year.pullRequests, wl("pull requests")),
-                    ].filter { $0.0 > 0 })
-                    Spacer(minLength: 16)
+                        .font(.system(size: 22, weight: .black).width(.expanded))
+                        .foregroundStyle(palette.ink)
+                        .padding(.top, -8)
+                    Spacer(minLength: 14)
                     VStack(alignment: .leading, spacing: 10) {
-                        if let project = year.projects.first { line(wl("Top project"), project.name, palette: palette, mono: true) }
-                        if let agent = year.agents.first { line(wl("Top agent"), agent.name, palette: palette, mono: false) }
-                        if let peak = year.peakHour { line(wl("Persona"), WrappedDeck.persona(peakHour: peak).title, palette: palette, mono: false) }
+                        if let project = year.projects.first { line(wl("Top project"), project.name, palette: palette) }
+                        if let agent = year.agents.first { line(wl("Top agent"), agent.name, palette: palette) }
+                        if let peak = year.peakHour { line(wl("Persona"), WrappedDeck.persona(peakHour: peak).title, palette: palette) }
                     }
-                    Spacer(minLength: 16)
-                    MonthStrip(months: year.months, palette: palette)
+                    Spacer(minLength: 14)
+                    statsRow(palette: palette, stats: [
+                        (year.turns, wl("turns")), (year.longestStreak?.days ?? 0, wl("day streak")),
+                        (year.pullRequests, wl("pull requests")),
+                    ].filter { $0.0 > 0 })
                 }
                 Spacer(minLength: 14)
-                HStack {
-                    Text(verbatim: "cmux.com")
-                    Spacer()
-                    Text(verbatim: "#cmuxwrapped")
-                }
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(palette.secondaryInk)
+                Text(verbatim: "cmux.com")
+                    .font(.system(size: 13, weight: .black).width(.expanded))
+                    .foregroundStyle(palette.secondaryInk)
             }
             .padding(28)
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        .clipped()
         .environment(\.colorScheme, scheme)
     }
 
-    private func statsGrid(palette: WrappedPalette, stats: [(Int, String)]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
-            ForEach(Array(stride(from: 0, to: stats.count, by: 2)), id: \.self) { row in
-                GridRow {
-                    ForEach(row..<min(row + 2, stats.count), id: \.self) { index in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(stats[index].0, format: .number)
-                                .font(.system(size: 34, weight: .black).width(.condensed))
-                                .monospacedDigit()
-                                .foregroundStyle(palette.ink)
-                            Text(stats[index].1)
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(palette.secondaryInk)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+    private func statsRow(palette: WrappedPalette, stats: [(Int, String)]) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            ForEach(Array(stats.enumerated()), id: \.offset) { _, stat in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(stat.0, format: .number)
+                        .font(.system(size: 36, weight: .black).width(.compressed))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .foregroundStyle(palette.ink)
+                    Text(stat.1)
+                        .font(.system(size: 12, weight: .heavy))
+                        .foregroundStyle(palette.secondaryInk)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private func line(_ label: String, _ value: String, palette: WrappedPalette, mono: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+    private func line(_ label: String, _ value: String, palette: WrappedPalette) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Text(label)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(palette.secondaryInk)
-                .frame(width: 104, alignment: .leading)
             Text(verbatim: value)
-                .font(mono ? .system(size: 18, weight: .bold, design: .monospaced) : .system(size: 18, weight: .bold))
+                .font(.system(size: 30, weight: .black).width(.condensed))
                 .foregroundStyle(palette.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.5)
         }
-    }
-}
-
-/// Twelve small bars, one per month.
-private struct MonthStrip: View {
-    let months: [Int]
-    let palette: WrappedPalette
-
-    var body: some View {
-        let maxValue = CGFloat(max(1, months.max() ?? 1))
-        HStack(alignment: .bottom, spacing: 4) {
-            ForEach(0..<12, id: \.self) { month in
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(months[month] == months.max() ? palette.accent : palette.ink.opacity(0.28))
-                    .frame(height: max(3, 44 * CGFloat(months[month]) / maxValue))
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .frame(height: 44, alignment: .bottom)
     }
 }
 
@@ -136,7 +114,7 @@ private struct MonthStrip: View {
 @MainActor
 enum WrappedShareImage {
     static func render(year: WrappedYear, scheme: ColorScheme) -> UIImage? {
-        // still-renderer-allow: the share card is Text, shapes, a MeshGradient and a Canvas (no UIKit-drawn view, no
+        // still-renderer-allow: the share card is Text and solid shapes (no UIKit-drawn view, no
         // ScrollView or containerRelativeFrame) at a fixed size, and it sets the one environment value it reads (its scheme).
         let renderer = ImageRenderer(content: WrappedShareCard(year: year, scheme: scheme))
         renderer.scale = 3

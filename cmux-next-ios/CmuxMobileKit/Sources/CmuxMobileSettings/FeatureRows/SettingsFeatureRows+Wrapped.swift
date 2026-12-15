@@ -167,19 +167,22 @@ struct WrappedCoverHost: ViewModifier {
     }
 }
 
-/// The row's icon: the summary card's two hues, a prompt glyph on top.
+/// The row's icon: the intro card in small, a blue tile with a lime disc and a W.
 private struct WrappedTile: View {
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
-        let palette = WrappedPalette.of(.summary, scheme: .dark)
         RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(LinearGradient(colors: palette.hues, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay {
-                Text(verbatim: "❯")
-                    .font(.system(size: 16, weight: .black, design: .monospaced))
-                    .foregroundStyle(.black.opacity(0.85))
+            .fill(WrappedInk.blue)
+            .overlay(alignment: .topTrailing) {
+                Circle().fill(WrappedInk.lime).frame(width: 22, height: 22).offset(x: 7, y: -7)
             }
+            .overlay(alignment: .bottomLeading) {
+                Text(verbatim: "W")
+                    .font(.system(size: 17, weight: .black).width(.compressed))
+                    .foregroundStyle(WrappedInk.paper)
+                    .padding(.leading, 5)
+                    .padding(.bottom, 1)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .frame(width: 30, height: 30)
             .accessibilityHidden(true)
     }

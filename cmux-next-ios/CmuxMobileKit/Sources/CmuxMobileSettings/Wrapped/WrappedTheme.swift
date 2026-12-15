@@ -5,63 +5,97 @@ import SwiftUI
 /// Wrapped's copy, from this module's string catalog.
 func wl(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: .module) }
 
-/// The colors of one card: the cmux accent hues (the desktop's ANSI accents) over a near-black
-/// ground in dark mode, and over a warm paper ground in light mode.
+/// Flat, loud color: every card has its own ground, an ink that reads on it, and a pop color for the
+/// one thing the card is about. In light mode the ground is the color; in dark mode the ground is near
+/// black and the card's color moves into its shapes, so the story stays as loud at night.
 struct WrappedPalette: Equatable {
+    /// The card's ground.
     var base: Color
-    var hues: [Color]
+    /// The big shapes behind the type.
+    var shape: Color
+    /// A second, quieter shape color.
+    var shapeAlt: Color
     var ink: Color
     var secondaryInk: Color
+    /// The number, the #1, the sticker.
     var accent: Color
+    /// Text drawn on `accent` (a sticker's words).
+    var onAccent: Color
 
     static func of(_ card: WrappedCard, scheme: ColorScheme) -> WrappedPalette {
-        let dark = scheme == .dark
-        let (a, b) = card.hues
-        let hueA = dark ? a.dark : a.light
-        let hueB = dark ? b.dark : b.light
+        let look = card.look
+        if scheme == .dark {
+            // The card's own color, or its pop color for a card that is already night (the summary).
+            let hue = look.nightGround ? look.pop : look.ground
+            return WrappedPalette(
+                base: WrappedInk.night, shape: hue,
+                shapeAlt: look.nightGround ? WrappedInk.paper.opacity(0.1) : look.pop,
+                ink: WrappedInk.paper, secondaryInk: WrappedInk.paper.opacity(0.74),
+                accent: hue, onAccent: look.nightGround ? look.popInk : look.groundInk)
+        }
         return WrappedPalette(
-            base: dark ? Color(wrappedHex: 0x07070A) : Color(wrappedHex: 0xF6F3EC),
-            hues: [hueA, hueB],
-            ink: dark ? .white : Color(wrappedHex: 0x0B0B0F),
-            secondaryInk: dark ? .white.opacity(0.72) : Color(wrappedHex: 0x0B0B0F).opacity(0.68),
-            accent: dark ? a.dark : a.deep)
+            base: look.ground, shape: look.pop, shapeAlt: look.groundInk.opacity(0.1),
+            ink: look.groundInk, secondaryInk: look.groundInk.opacity(0.74),
+            accent: look.pop, onAccent: look.popInk)
     }
 }
 
-/// One accent hue in each appearance: `dark` glows on black, `light` is a pastel wash on paper, `deep`
-/// is the readable ink of that hue on paper.
-struct WrappedHue {
-    var dark: Color
-    var light: Color
-    var deep: Color
+/// The few colors everything is drawn from.
+enum WrappedInk {
+    static let night = Color(wrappedHex: 0x0E0D12)
+    static let paper = Color(wrappedHex: 0xFFF6E8)
+    static let blue = Color(wrappedHex: 0x2F45FF)
+    static let lime = Color(wrappedHex: 0xD4FF3F)
+    static let pink = Color(wrappedHex: 0xFF5AA8)
+    static let orange = Color(wrappedHex: 0xFF6B1A)
+    static let violet = Color(wrappedHex: 0x7B3BFF)
+    static let mint = Color(wrappedHex: 0x3EF0B0)
+    static let sun = Color(wrappedHex: 0xFFC629)
+}
 
-    static let blue = WrappedHue(dark: Color(wrappedHex: 0x409CFF), light: Color(wrappedHex: 0xB9D9FF), deep: Color(wrappedHex: 0x0058BD))
-    static let magenta = WrappedHue(dark: Color(wrappedHex: 0xFF6FD8), light: Color(wrappedHex: 0xFFC4EE), deep: Color(wrappedHex: 0xA61C77))
-    static let cyan = WrappedHue(dark: Color(wrappedHex: 0x5AC8FA), light: Color(wrappedHex: 0xB8ECFF), deep: Color(wrappedHex: 0x006A86))
-    static let green = WrappedHue(dark: Color(wrappedHex: 0x30D158), light: Color(wrappedHex: 0xBDF2C9), deep: Color(wrappedHex: 0x1A6E2F))
-    static let yellow = WrappedHue(dark: Color(wrappedHex: 0xFFD60A), light: Color(wrappedHex: 0xFFEDA0), deep: Color(wrappedHex: 0x7A5900))
-    static let red = WrappedHue(dark: Color(wrappedHex: 0xFF6961), light: Color(wrappedHex: 0xFFC9C4), deep: Color(wrappedHex: 0xB0231A))
+/// One card's light-mode look: its ground, the ink on it, and its pop color with the ink on that.
+struct WrappedLook {
+    var ground: Color
+    var groundInk: Color
+    var pop: Color
+    var popInk: Color
+    var nightGround = false
 }
 
 extension WrappedCard {
-    /// Each card's two hues: neighbours never share a lead hue.
-    var hues: (WrappedHue, WrappedHue) {
+    /// Neighbours never share a ground.
+    var look: WrappedLook {
+        let n = WrappedInk.night, p = WrappedInk.paper
         switch self {
-        case .intro: (.magenta, .blue)
-        case .fresh: (.cyan, .green)
-        case .agents: (.blue, .cyan)
-        case .turns: (.magenta, .red)
-        case .rhythm: (.yellow, .green)
-        case .busiestDay: (.red, .magenta)
-        case .streak: (.green, .cyan)
-        case .clock: (.blue, .magenta)
-        case .projects: (.yellow, .red)
-        case .harnesses: (.cyan, .blue)
-        case .models: (.magenta, .yellow)
-        case .pullRequests: (.green, .yellow)
-        case .firstChat: (.red, .blue)
-        case .setup: (.cyan, .magenta)
-        case .summary: (.magenta, .cyan)
+        case .intro: return WrappedLook(ground: WrappedInk.blue, groundInk: p, pop: WrappedInk.lime, popInk: n)
+        case .fresh: return WrappedLook(ground: WrappedInk.lime, groundInk: n, pop: WrappedInk.violet, popInk: p)
+        case .agents: return WrappedLook(ground: WrappedInk.lime, groundInk: n, pop: WrappedInk.blue, popInk: p)
+        case .turns: return WrappedLook(ground: WrappedInk.pink, groundInk: n, pop: WrappedInk.sun, popInk: n)
+        case .rhythm: return WrappedLook(ground: p, groundInk: n, pop: WrappedInk.orange, popInk: n)
+        case .busiestDay: return WrappedLook(ground: WrappedInk.orange, groundInk: n, pop: p, popInk: n)
+        case .streak: return WrappedLook(ground: WrappedInk.violet, groundInk: p, pop: WrappedInk.lime, popInk: n)
+        case .clock: return WrappedLook(ground: WrappedInk.mint, groundInk: n, pop: WrappedInk.pink, popInk: n)
+        case .projects: return WrappedLook(ground: WrappedInk.sun, groundInk: n, pop: WrappedInk.blue, popInk: p)
+        case .harnesses: return WrappedLook(ground: WrappedInk.blue, groundInk: p, pop: WrappedInk.pink, popInk: n)
+        case .models: return WrappedLook(ground: WrappedInk.pink, groundInk: n, pop: WrappedInk.lime, popInk: n)
+        case .pullRequests: return WrappedLook(ground: WrappedInk.violet, groundInk: p, pop: WrappedInk.sun, popInk: n)
+        case .firstChat: return WrappedLook(ground: p, groundInk: n, pop: WrappedInk.blue, popInk: p)
+        case .setup: return WrappedLook(ground: WrappedInk.orange, groundInk: n, pop: p, popInk: n)
+        case .summary: return WrappedLook(ground: n, groundInk: p, pop: WrappedInk.lime, popInk: n, nightGround: true)
+        }
+    }
+
+    /// Which arrangement of shapes sits behind the card.
+    var motif: WrappedMotif {
+        switch self {
+        case .intro, .summary: return .orbit
+        case .fresh, .pullRequests: return .stairs
+        case .agents, .harnesses: return .bigDisc
+        case .turns, .models: return .stripes
+        case .rhythm, .setup: return .corner
+        case .busiestDay, .projects: return .halfDisc
+        case .streak, .firstChat: return .pills
+        case .clock: return .ring
         }
     }
 }
@@ -72,121 +106,188 @@ extension Color {
     }
 }
 
-/// The card's ground: a slow mesh of its two hues over the base, still when Reduce Motion is on.
+enum WrappedMotif { case orbit, stairs, bigDisc, stripes, corner, halfDisc, pills, ring }
+
+/// The card's ground: one flat color and a few big solid shapes that swing in when the card shows and
+/// then drift slowly (still with Reduce Motion).
 struct WrappedBackground: View {
     let palette: WrappedPalette
+    var motif: WrappedMotif = .orbit
     let animated: Bool
-    @Environment(\.colorScheme) private var scheme
+    @State private var arrived = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if animated {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-                mesh(t: context.date.timeIntervalSinceReferenceDate)
+        GeometryReader { proxy in
+            ZStack {
+                palette.base
+                if animated && !reduceMotion {
+                    TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                        shapes(size: proxy.size, t: context.date.timeIntervalSinceReferenceDate)
+                    }
+                } else {
+                    shapes(size: proxy.size, t: 0)
+                }
             }
-        } else {
-            mesh(t: 0)
         }
-    }
-
-    private func mesh(t: Double) -> some View {
-        let s = Float(sin(t * 0.35)) * 0.12
-        let c = Float(cos(t * 0.27)) * 0.12
-        let glow = scheme == .dark ? 0.85 : 1.0
-        let a = palette.hues[0].opacity(glow)
-        let b = palette.hues[1].opacity(glow)
-        let base = palette.base
-        return MeshGradient(
-            width: 3, height: 3,
-            points: [
-                [0, 0], [0.5 + s, 0], [1, 0],
-                [0, 0.45 + c], [0.5 - c, 0.5 + s], [1, 0.55 - s],
-                [0, 1], [0.5 + c, 1], [1, 1],
-            ],
-            colors: [
-                a, base, b,
-                base, a.opacity(0.55), base,
-                b, base, a,
-            ])
-        .overlay(GrainOverlay(dark: scheme == .dark))
         .ignoresSafeArea()
-    }
-}
-
-/// A fine scanline texture: the terminal's own grain.
-private struct GrainOverlay: View {
-    let dark: Bool
-
-    var body: some View {
-        Canvas { context, size in
-            var y: CGFloat = 0
-            while y < size.height {
-                context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)),
-                             with: .color(dark ? .white.opacity(0.025) : .black.opacity(0.025)))
-                y += 3
-            }
-        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onAppear {
+            if animated && !reduceMotion {
+                withAnimation(.spring(duration: 0.9, bounce: 0.28)) { arrived = true }
+            } else {
+                arrived = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func shapes(size: CGSize, t: Double) -> some View {
+        let w = size.width, h = size.height
+        let drift = CGFloat(sin(t * 0.4)) * 10
+        let turn = Angle.degrees(sin(t * 0.25) * 4)
+        let away: CGFloat = arrived ? 0 : 1
+        switch motif {
+        case .orbit:
+            Circle().fill(palette.shape)
+                .frame(width: w * 1.1, height: w * 1.1)
+                .position(x: w * 0.95 + away * w, y: h * 0.12 + drift)
+            Circle().fill(palette.shapeAlt)
+                .frame(width: w * 0.42, height: w * 0.42)
+                .position(x: w * 0.08 - away * w, y: h * 0.86 - drift)
+        case .stairs:
+            ForEach(0..<4, id: \.self) { step in
+                RoundedRectangle(cornerRadius: 28, style: .continuous).fill(step.isMultiple(of: 2) ? palette.shape : palette.shapeAlt)
+                    .frame(width: w * (0.34 + 0.16 * CGFloat(step)), height: h * 0.075)
+                    .position(x: w - w * (0.17 + 0.08 * CGFloat(step)) + away * w, y: h * (0.66 + 0.085 * CGFloat(step)) + drift * 0.3)
+            }
+        case .bigDisc:
+            Circle().fill(palette.shape)
+                .frame(width: w * 1.25, height: w * 1.25)
+                .position(x: w * 0.78, y: h * 1.02 + away * h * 0.6 + drift)
+        case .stripes:
+            ForEach(0..<5, id: \.self) { band in
+                Capsule().fill(band.isMultiple(of: 2) ? palette.shape : palette.shapeAlt)
+                    .frame(width: w * 1.6, height: h * 0.05)
+                    .rotationEffect(.degrees(-24) + turn)
+                    .position(x: w * 0.75 + away * w * 1.4, y: h * (0.08 + 0.075 * CGFloat(band)) + drift)
+            }
+        case .corner:
+            RoundedRectangle(cornerRadius: 60, style: .continuous).fill(palette.shape)
+                .frame(width: w * 0.9, height: w * 0.9)
+                .rotationEffect(.degrees(18) + turn)
+                .position(x: w * 1.05 + away * w, y: h * 0.06 + drift)
+            Circle().fill(palette.shapeAlt)
+                .frame(width: w * 0.26, height: w * 0.26)
+                .position(x: w * 0.86, y: h * 0.93 + away * h * 0.3 - drift)
+        case .halfDisc:
+            Circle().fill(palette.shape)
+                .frame(width: w * 1.3, height: w * 1.3)
+                .position(x: w * 0.5, y: -w * 0.28 - away * w + drift)
+        case .pills:
+            ForEach(0..<3, id: \.self) { pill in
+                Capsule().fill(pill == 1 ? palette.shapeAlt : palette.shape)
+                    .frame(width: w * 0.22, height: h * (0.3 + 0.08 * CGFloat(pill)))
+                    .rotationEffect(.degrees(28) + turn)
+                    .position(x: w * (0.68 + 0.17 * CGFloat(pill)), y: h * (0.88 - 0.05 * CGFloat(pill)) + away * h * 0.6 + drift)
+            }
+        case .ring:
+            Circle().strokeBorder(palette.shape, lineWidth: w * 0.16)
+                .frame(width: w * 1.2, height: w * 1.2)
+                .rotationEffect(turn)
+                .position(x: w * 0.9 + away * w, y: h * 0.9 + drift)
+        }
     }
 }
 
-/// The terminal prompt eyebrow every card opens with: `❯ text`.
-struct WrappedEyebrow: View {
+/// A line of the card's sentence: big, heavy, wide.
+struct WrappedLine: View {
+    let text: String
+    let palette: WrappedPalette
+    var size: Font.TextStyle = .largeTitle
+    var color: Color?
+
+    var body: some View {
+        Text(text)
+            .font(.system(size).weight(.black).width(.expanded))
+            .foregroundStyle(color ?? palette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The small line under a card's sentence.
+struct WrappedAside: View {
     let text: String
     let palette: WrappedPalette
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(verbatim: "❯").foregroundStyle(palette.accent)
-            Text(text).foregroundStyle(palette.secondaryInk)
-        }
-        .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-        // A prompt line: it grows with the text size up to where it still reads as one command.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .accessibilityElement(children: .combine)
+        Text(text)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(palette.secondaryInk)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// A number that counts up from zero once its card shows (at once with Reduce Motion).
-struct WrappedCounter: View {
-    let value: Int
+/// A tilted solid block in the pop color: the persona, a quote, the one fact a card points at.
+struct WrappedSticker<Content: View>: View {
     let palette: WrappedPalette
-    var size: CGFloat = 112
-    var suffix: String?
-    @State private var shown = 0
-    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
+    var tilt: Double = -4
+    @ViewBuilder let content: Content
+    @State private var landed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(shown, format: .number)
-                .contentTransition(.numericText(value: Double(shown)))
-                .font(.system(size: min(size * scale, size * 1.6), weight: .black).width(.condensed))
-                .monospacedDigit()
-            if let suffix {
-                Text(suffix)
-                    .font(.system(.title, design: .default).weight(.heavy).width(.condensed))
+        content
+            .foregroundStyle(palette.onAccent)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
+            .background(palette.accent, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .rotationEffect(.degrees(landed ? tilt : tilt - 14))
+            .scaleEffect(landed ? 1 : 1.35)
+            .opacity(landed ? 1 : 0)
+            .onAppear {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.55, bounce: 0.45).delay(0.55)) { landed = true }
             }
-        }
-        .foregroundStyle(palette.ink)
-        .lineLimit(1)
-        .minimumScaleFactor(0.35)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(value, format: .number) + Text(suffix.map { " " + $0 } ?? ""))
-        .onAppear {
-            guard shown != value else { return }
-            if reduceMotion {
-                shown = value
-            } else {
-                withAnimation(.snappy(duration: 1.4).delay(0.25)) { shown = value }
-            }
-        }
     }
 }
 
-/// Fades and lifts its content in, `index` steps after the card shows.
+/// A giant number that counts up from zero once its card shows and lands with a small overshoot (at
+/// once with Reduce Motion).
+struct WrappedCounter: View {
+    let value: Int
+    let palette: WrappedPalette
+    var size: CGFloat = 168
+    var color: Color?
+    @State private var shown = 0
+    @State private var landed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Text(shown, format: .number)
+            .contentTransition(.numericText(value: Double(shown)))
+            .font(.system(size: size, weight: .black).width(.compressed))
+            .monospacedDigit()
+            .foregroundStyle(color ?? palette.accent)
+            .lineLimit(1)
+            .minimumScaleFactor(0.3)
+            .scaleEffect(landed || reduceMotion ? 1 : 0.6, anchor: .bottomLeading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(value, format: .number))
+            .onAppear {
+                guard shown != value else { return }
+                if reduceMotion {
+                    shown = value
+                    landed = true
+                } else {
+                    withAnimation(.spring(duration: 0.6, bounce: 0.5).delay(0.2)) { landed = true }
+                    withAnimation(.snappy(duration: 1.3).delay(0.25)) { shown = value }
+                }
+            }
+    }
+}
+
+/// Lifts its content in, `index` steps after the card shows.
 struct WrappedRise: ViewModifier {
     let index: Int
     @State private var shown = false
@@ -195,10 +296,9 @@ struct WrappedRise: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 18)
-            .blur(radius: shown || reduceMotion ? 0 : 6)
+            .offset(y: shown || reduceMotion ? 0 : 40)
             .onAppear {
-                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.7, bounce: 0.25).delay(0.12 * Double(index))) {
+                withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.6, bounce: 0.3).delay(0.1 * Double(index))) {
                     shown = true
                 }
             }

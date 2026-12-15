@@ -35,7 +35,7 @@ struct WrappedScreen: View {
     }
 }
 
-/// Reading the year: the command and what it reads, as a terminal would print it.
+/// Reading the year: big words and what it is reading right now.
 private struct WrappedLoadingView: View {
     let state: WrappedLoader.State
     let year: Int
@@ -46,30 +46,26 @@ private struct WrappedLoadingView: View {
     var body: some View {
         let palette = WrappedPalette.of(.intro, scheme: scheme)
         ZStack(alignment: .topTrailing) {
-            WrappedBackground(palette: palette, animated: !reduceMotion)
-            VStack(alignment: .leading, spacing: 10) {
+            WrappedBackground(palette: palette, motif: .orbit, animated: !reduceMotion)
+            VStack(alignment: .leading, spacing: 12) {
                 Spacer()
-                HStack(spacing: 8) {
-                    Text(verbatim: "❯").foregroundStyle(palette.accent)
-                    Text(verbatim: "cmux wrapped --year \(year)").foregroundStyle(palette.ink)
+                WrappedLine(text: wl("Unwrapping \(String(year))…"), palette: palette)
+                Group {
+                    if case .loading(let mac, let read) = state {
+                        Text(wl("Reading \(mac): \(read.formatted()) sessions"))
+                            .contentTransition(.numericText(value: Double(read)))
+                            .animation(.snappy, value: read)
+                    } else {
+                        Text(wl("Finding your Macs"))
+                    }
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                if case .loading(let mac, let read) = state {
-                    Text(wl("reading \(mac)… \(read.formatted()) sessions"))
-                        .foregroundStyle(palette.secondaryInk)
-                        .contentTransition(.numericText(value: Double(read)))
-                        .animation(.snappy, value: read)
-                } else {
-                    Text(wl("finding your Macs…")).foregroundStyle(palette.secondaryInk)
-                }
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(palette.secondaryInk)
                 CmuxSpinner()
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.ink)
                     .padding(.top, 8)
-                Spacer()
+                Spacer().frame(height: 60)
             }
-            .font(.system(.body, design: .monospaced).weight(.semibold))
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -88,21 +84,16 @@ private struct WrappedUnreachableView: View {
     var body: some View {
         let palette = WrappedPalette.of(.fresh, scheme: scheme)
         ZStack(alignment: .topTrailing) {
-            WrappedBackground(palette: palette, animated: false)
-            VStack(alignment: .leading, spacing: 18) {
+            WrappedBackground(palette: palette, motif: .stairs, animated: false)
+            VStack(alignment: .leading, spacing: 16) {
                 Spacer()
-                WrappedEyebrow(text: macs == 0 ? wl("no Macs yet") : wl("can't reach your Macs"), palette: palette)
-                Text(macs == 0 ? wl("Connect a Mac to unwrap your year.") : wl("Your year lives on your Macs."))
-                    .font(.system(.largeTitle).weight(.heavy).width(.condensed))
-                    .foregroundStyle(palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(macs == 0
-                     ? wl("Wrapped counts the agent sessions on your Macs. Pair one with this iPhone and come back.")
-                     : wl("Wrapped reads your agent sessions straight from your Macs, and none of them is reachable right now. Open cmux on a Mac and Wrapped picks it up."))
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(palette.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
+                WrappedLine(text: macs == 0 ? wl("Connect a Mac to unwrap your year.") : wl("Your year lives on your Macs."),
+                            palette: palette)
+                WrappedAside(text: macs == 0
+                             ? wl("Wrapped counts the agent sessions on your Macs. Pair one with this iPhone and come back.")
+                             : wl("None of them is reachable right now. Open cmux on a Mac and Wrapped picks it up."),
+                             palette: palette)
+                Spacer().frame(height: 60)
             }
             .padding(.horizontal, 28)
             .accessibilityElement(children: .contain)
@@ -121,10 +112,10 @@ struct WrappedCloseButton: View {
     var body: some View {
         Button(action: close) {
             Image(systemName: "xmark")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(palette.ink)
+                .font(.system(size: 15, weight: .black))
+                .foregroundStyle(palette.base)
                 .frame(width: 36, height: 36)
-                .background(.ultraThinMaterial, in: Circle())
+                .background(palette.ink, in: Circle())
         }
         .frame(minWidth: 44, minHeight: 44)
         .accessibilityLabel(Text(wl("Close")))
@@ -160,7 +151,7 @@ struct WrappedStory: View {
         let palette = WrappedPalette.of(card, scheme: scheme)
         GeometryReader { proxy in
             ZStack(alignment: .top) {
-                WrappedBackground(palette: palette, animated: !reduceMotion)
+                WrappedBackground(palette: palette, motif: card.motif, animated: !reduceMotion)
                     .id(card)
                     .transition(.opacity)
                 VStack(spacing: 0) {
@@ -175,7 +166,7 @@ struct WrappedStory: View {
                         }
                         .padding(.horizontal, 28)
                         .padding(.vertical, 24)
-                        .frame(maxWidth: 560, minHeight: proxy.size.height - 90, alignment: .leading)
+                        .frame(maxWidth: 560, minHeight: proxy.size.height - 90, alignment: .bottomLeading)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                         .id(card)
@@ -234,9 +225,6 @@ struct WrappedStory: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(wl("Card \(index + 1) of \(cards.count)")))
             HStack(spacing: 8) {
-                Text(verbatim: "cmux wrapped")
-                    .font(.system(.footnote, design: .monospaced).weight(.bold))
-                    .foregroundStyle(palette.secondaryInk)
                 Spacer()
                 if card != .summary {
                     Button {
@@ -244,10 +232,10 @@ struct WrappedStory: View {
                         pausedByButton ? pause() : resume()
                     } label: {
                         Image(systemName: pausedByButton ? "play.fill" : "pause.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(palette.ink)
+                            .font(.system(size: 13, weight: .black))
+                            .foregroundStyle(palette.base)
                             .frame(width: 36, height: 36)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(palette.ink, in: Circle())
                     }
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityLabel(Text(pausedByButton ? wl("Play") : wl("Pause")))
@@ -332,7 +320,7 @@ struct WrappedSummaryCard: View {
 
     var body: some View {
         VStack(alignment: .center, spacing: 18) {
-            WrappedEyebrow(text: wl("that's a wrap"), palette: palette)
+            WrappedLine(text: wl("That's a wrap."), palette: palette)
                 .frame(maxWidth: .infinity, alignment: .leading)
             WrappedShareCard(year: year, scheme: scheme)
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -352,8 +340,8 @@ struct WrappedSummaryCard: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 15)
-                            .foregroundStyle(palette.base)
-                            .background(palette.ink, in: Capsule())
+                            .foregroundStyle(palette.onAccent)
+                            .background(palette.accent, in: Capsule())
                     }
                     .accessibilityIdentifier("wrapped.share")
                 }
@@ -363,7 +351,7 @@ struct WrappedSummaryCard: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 15)
                         .foregroundStyle(palette.ink)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .background(Capsule().strokeBorder(palette.ink, lineWidth: 2.5))
                 }
                 .accessibilityIdentifier("wrapped.replay")
             }
