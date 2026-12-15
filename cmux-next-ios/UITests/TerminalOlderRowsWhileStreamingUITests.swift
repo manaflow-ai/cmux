@@ -11,6 +11,11 @@ import XCTest
 /// workspace tab hosts a terminal, and a real finger (XCUITest touches) pulls down at the top,
 /// flings up to the oldest row held and holds there while the rows arrive.
 ///
+/// Each answer of the fake Mac takes 90 ms, a relayed link's round trip: a fetch is four of them
+/// (the channel's terminal, the client's name, `identify`, the attach), so its replay lands about
+/// 360 ms after it was asked for, in the reader's next fling. At 25 ms every replay landed
+/// between two flings, on a page at rest, and none of the paths this test is for ran.
+///
 /// Prints one `OLDER_ROWS_BENCH` line of JSON. What fails the test: a frame in which the rows
 /// were being rebuilt with nothing over them, a reader who lost their place, a page mostly of
 /// background where the terminal has rows, the first row resting below the top bar, and a frame
@@ -25,7 +30,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "75",
-            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "9000", "-CmuxMobileFloodBenchLinkMs", "25",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "9000", "-CmuxMobileFloodBenchLinkMs", "90",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "30",
         ]
         app.launch()
