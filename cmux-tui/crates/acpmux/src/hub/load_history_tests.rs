@@ -436,4 +436,14 @@ fn unsettled_indexed_matches_reference_across_edge_cases() {
     }
     let turn = LoadedTurn { prompt: String::new(), updates };
     assert_eq!(super::load_history::unsettled(&turn), reference_unsettled(&turn));
+
+    // Sequential start -> complete pairs (K_max = 1, K_final = 0): exercises zero-tombstone empty fast path.
+    let mut sequential = Vec::with_capacity(400);
+    for i in 0..200 {
+        let id = format!("seq-{i}");
+        sequential.push(make("tool_call", &id, None));
+        sequential.push(make("tool_call_update", &id, Some("completed")));
+    }
+    let seq_turn = LoadedTurn { prompt: String::new(), updates: sequential };
+    assert!(super::load_history::unsettled(&seq_turn).is_empty());
 }

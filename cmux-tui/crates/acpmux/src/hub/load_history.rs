@@ -111,8 +111,8 @@ pub(super) fn turns(
 
 /// The tool calls of `turn` the replay left running or pending, in the order they started.
 pub(super) fn unsettled(turn: &LoadedTurn) -> Vec<String> {
-    let mut slots: Vec<Option<String>> = Vec::new();
-    let mut index_by_id: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut open: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut seq: usize = 0;
     for (_, msg) in &turn.updates {
         let Some(update) = update_of(msg) else { continue };
         let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { continue };
@@ -120,26 +120,25 @@ pub(super) fn unsettled(turn: &LoadedTurn) -> Vec<String> {
         let starts = update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call");
         match status {
             Some("completed" | "failed") => {
-                if let Some(slot) = index_by_id.remove(id) {
-                    slots[slot] = None;
-                }
+                open.remove(id);
             }
             // A call with no status is pending (ACP's default); an update with none changes none.
             None if !starts => {}
             _ => {
-                if !index_by_id.contains_key(id) {
-                    let slot = slots.len();
-                    slots.push(Some(id.to_owned()));
-                    index_by_id.insert(id, slot);
-                }
+                open.entry(id).or_insert_with(|| {
+                    let order = seq;
+                    seq += 1;
+                    order
+                });
             }
         }
     }
-    let mut open = Vec::with_capacity(index_by_id.len());
-    for id in slots.into_iter().flatten() {
-        open.push(id);
+    if open.is_empty() {
+        return Vec::new();
     }
-    open
+    let mut ordered: Vec<(&str, usize)> = open.into_iter().collect();
+    ordered.sort_unstable_by_key(|&(_, order)| order);
+    ordered.into_iter().map(|(id, _)| id.to_owned()).collect()
 }
 
 /// The records `turn` shows as, oldest first, `turn_started` first (as `native_history`'s
