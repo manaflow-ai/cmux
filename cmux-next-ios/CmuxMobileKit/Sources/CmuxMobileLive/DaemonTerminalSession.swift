@@ -59,6 +59,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public private(set) var surface: Int
     /// The Mac terminal's durable id (`terminal_id`, `term_…`), when known.
     public private(set) var terminalID: String?
+    /// Red proof only: the run is carried and not used.
+    public private(set) var generation: String?
     /// Made from what the phone kept of this tab (`KeptTerminals`), before its Mac's list was read
     /// in this run: the surface and the terminal id are a guess until the Mac confirms them. The
     /// first attach asks where the terminal is and goes on only when it is on this surface; any
@@ -380,10 +382,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         clock: any Clock<Duration> = ContinuousClock(),
         open: @escaping @Sendable () async throws -> DaemonClient,
         openInput: (@Sendable () async throws -> DaemonClient)? = nil,
-        fromKept: Bool = false
+        fromKept: Bool = false,
+        generation: String? = nil
     ) {
         self.surface = surface
         self.terminalID = terminalID
+        self.generation = generation
         self.fromKept = fromKept && terminalID != nil
         self.clock = clock
         instants = ClockInstants(clock)
@@ -736,10 +740,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     /// The Mac's list named this tab: `terminalID` is the terminal it shows there (nil: the list
     /// gives none). The end of ``fromKept``.
-    public func listed(terminalID listed: String?) {
+    public func listed(terminalID listed: String?, generation run: String? = nil) {
         guard fromKept else { return }
         fromKept = false
         terminalID = listed
+        generation = run
         guard waitsForList else { return }
         waitsForList = false
         log.notice("surface \(self.surface, privacy: .public): the list names the tab: attaching")
@@ -785,6 +790,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             return .exited(code: (data["exit"] as? [String: Any])?["code"] as? Int)
         }
         return data.keys.contains("surface") ? .notYet : .unknown
+    }
+
+    nonisolated static func placeRefused(_ error: String) -> Bool {
+        error.contains("attachment_generation_mismatch") || error.contains("attachment_terminal_mismatch")
     }
 
     /// The terminal is no longer on the Mac: say so and stop, never wait

@@ -79,6 +79,9 @@ public final class KeptTerminals: @unchecked Sendable {
         /// From what the phone kept, before the list: the session has the Mac confirm it
         /// (`DaemonTerminalSession.fromKept`).
         public var kept: Bool
+        /// The run of the Mac's daemon the list that gave `surface` is from (`DaemonTree.generation`);
+        /// nil for a kept place and for a list that names none (an older Mac).
+        public var generation: String? = nil
     }
 
     /// Where the tab `tabID` of a Mac is. With the Mac's list (`tree`), only what the list says:
@@ -87,7 +90,8 @@ public final class KeptTerminals: @unchecked Sendable {
     public func place(tabID: String, account: String, macID: String, tree: DaemonTree?) -> Place? {
         if let tree {
             guard let surface = tree.surfaces[tabID] else { return nil }
-            return Place(surface: surface, terminalID: tree.terminals[tabID].map { $0.resourceID ?? $0.id }, kept: false)
+            return Place(surface: surface, terminalID: tree.terminals[tabID].map { $0.resourceID ?? $0.id }, kept: false,
+                         generation: tree.generation)
         }
         guard let kept = entry(account: account, macID: macID, tabID: tabID),
               let surface = DaemonTree.surface(tabID: tabID) else { return nil }
@@ -109,11 +113,11 @@ public final class KeptTerminals: @unchecked Sendable {
         for (tabID, session) in sessions where session.fromKept {
             guard tree.surfaces[tabID] != nil, let listed = tree.terminals[tabID].map({ $0.resourceID ?? $0.id }) else {
                 forget(account: account, macID: macID, tabID: tabID)
-                if tree.surfaces[tabID] != nil { session.listed(terminalID: nil) }
+                if tree.surfaces[tabID] != nil { session.listed(terminalID: nil, generation: tree.generation) }
                 continue
             }
             note(account: account, macID: macID, tabID: tabID, terminalID: listed, directory: tree.directories[tabID])
-            session.listed(terminalID: listed)
+            session.listed(terminalID: listed, generation: tree.generation)
         }
     }
 

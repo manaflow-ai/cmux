@@ -573,6 +573,7 @@ public actor WorkspaceProjection {
         }
         current.revision = revision
         current.registryID = registryID
+        current.generation = envelope["generation"] as? String
         return Update(tree: current, changedWorkspaceIDs: changed, topology: topology)
     }
 

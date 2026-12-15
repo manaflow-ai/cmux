@@ -1275,7 +1275,7 @@ extension LiveCoordinator {
             let link = try await self.pairedLink(owner)
             let channel = try await link.openInputChannel(service: "daemon", args: [:])
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
-        }, fromKept: place.kept)
+        }, fromKept: place.kept, generation: place.generation)
         if place.kept {
             // The Mac did not confirm it: the next launch does not try it again.
             terminal.onKeptStale = { [weak self] in self?.keptTerminals.forget(account: account, macID: macID, tabID: tabID) }
