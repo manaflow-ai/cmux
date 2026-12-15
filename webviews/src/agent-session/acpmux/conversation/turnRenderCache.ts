@@ -16,6 +16,7 @@
 
 import type { MdBlock } from "./markdownModel";
 import type { RowHeight } from "./keptLayouts";
+import { keptPrefix } from "./prefixFlatMap";
 
 export const RENDER_CACHE_SCHEMA = "v1";
 const DB_NAME = "cmux.turnRenderCache.v1";
@@ -308,8 +309,47 @@ export class TurnRenderCache {
   /// `key`: the height key last built from it, for that kind, width, scale and look.
   private readonly hashes = new WeakMap<
     object,
-    { text: string; hash: string; kind?: string; width?: number; scale?: number; look?: string; key?: string }
+    {
+      text: string;
+      hash: string;
+      kind?: string;
+      width?: number;
+      scale?: number;
+      look?: string;
+      key?: string;
+      putMeasured?: RowHeight;
+      putHeight?: number;
+      putDrops?: number;
+      putWidth?: number;
+      putScale?: number;
+      putLook?: string;
+    }
   >();
+  /// Bounded O(1) cursor for incremental `putRowHeights` passes (WeakRef avoids retaining old snapshots).
+  private lastPut:
+    | {
+        rows: WeakRef<readonly CacheableRow[]>;
+        heights: WeakRef<WeakMap<object, RowHeight>>;
+        width: number;
+        scale: number;
+        lookKey: string;
+        drops: number;
+        settledPrefix: number;
+        lastTextIndex: number;
+      }
+    | undefined;
+  /// Bounded O(1) cursor for incremental `hydrateRows` passes (WeakRef avoids retaining old snapshots).
+  private lastHydrate:
+    | {
+        rows: WeakRef<readonly CacheableRow[]>;
+        rw: number;
+        rs: number;
+        lookKey: string;
+        variant: string;
+        drops: number;
+        settledPrefix: number;
+      }
+    | undefined;
   /// A row's disk keys, by row object, with the text, time, kind, width, scale and look they are for.
   /// `settled`: the `drops` count at which each key was in L1 or absent. No key left either since
   /// while the count is the same, so the row has nothing to ask.
@@ -492,11 +532,7 @@ export class TurnRenderCache {
     return undefined;
   }
 
-  /// Records a finished row's measured height in L1 and queues disk persistence.
-  putRowHeight(row: CacheableRow, width: number, scale: number, lookKey: string, height: RowHeight): void {
-    if (!isValidRowHeight(height)) return;
-    const key = this.rowKey(row, width, scale, lookKey);
-    if (!key) return;
+  private putRowHeightWithKey(key: string, height: RowHeight): void {
     const clean: RowHeight = {
       width: height.width,
       height: height.height,
@@ -509,7 +545,66 @@ export class TurnRenderCache {
     this.enqueueDisk(key, "row", bytes, clean);
   }
 
+  /// Records a finished row's measured height in L1 and queues disk persistence.
+  putRowHeight(row: CacheableRow, width: number, scale: number, lookKey: string, height: RowHeight): void {
+    if (!isValidRowHeight(height)) return;
+    const key = this.rowKey(row, width, scale, lookKey);
+    if (!key) return;
+    this.putRowHeightWithKey(key, height);
+  }
+
+  private putSingleRowHeight(
+    row: CacheableRow,
+    heights: WeakMap<object, RowHeight>,
+    width: number,
+    scale: number,
+    lookKey: string,
+  ): boolean {
+    if (row.streaming) return false;
+    if (!row.text) return true;
+    const measured = heights.get(row);
+    if (!measured || Math.abs(measured.width - width) > 0.5 || !isValidRowHeight(measured)) return false;
+    const cached = this.hashes.get(row);
+    if (
+      cached !== undefined &&
+      cached.putMeasured === measured &&
+      cached.putHeight === measured.height &&
+      cached.putDrops === this.drops &&
+      cached.putWidth === width &&
+      cached.putScale === scale &&
+      cached.putLook === lookKey &&
+      cached.text === row.text &&
+      cached.kind === row.kind
+    ) {
+      return true;
+    }
+    const key = this.rowKey(row, width, scale, lookKey);
+    if (!key) return false;
+    const existing = this.l1.get(key);
+    if (
+      !existing ||
+      existing.kind !== "row" ||
+      !isValidRowHeight(existing.payload) ||
+      Math.abs(existing.payload.height - measured.height) >= 0.5
+    ) {
+      this.putRowHeightWithKey(key, measured);
+    }
+    const entry = this.hashes.get(row);
+    if (entry !== undefined) {
+      entry.putMeasured = measured;
+      entry.putHeight = measured.height;
+      entry.putDrops = this.drops;
+      entry.putWidth = width;
+      entry.putScale = scale;
+      entry.putLook = lookKey;
+    }
+    return true;
+  }
+
   /// Batch-records settled heights for finished rows (skips rows already identical in L1).
+  /// On streaming/append commits where `rows` shares an immutable prefix with the prior commit
+  /// (`prefixFlatMap.ts`), jumps straight to the changed tail in O(1) while also re-checking the
+  /// last finished text row before the tail in case an appended footer changed its edge height.
   putRowHeights(
     rows: readonly CacheableRow[],
     heights: WeakMap<object, RowHeight>,
@@ -518,29 +613,74 @@ export class TurnRenderCache {
     lookKey: string,
   ): void {
     if (!this.backend || width <= 0) return;
-    for (const row of rows) {
-      if (row.streaming || !row.text) continue;
-      const measured = heights.get(row);
-      if (!measured || Math.abs(measured.width - width) > 0.5) continue;
-      const key = this.rowKey(row, width, scale, lookKey);
-      if (!key) continue;
-      const existing = this.l1.get(key);
-      if (
-        existing &&
-        existing.kind === "row" &&
-        isValidRowHeight(existing.payload) &&
-        Math.abs(existing.payload.height - measured.height) < 0.5
-      ) {
+    const dropsBefore = this.drops;
+    let start = 0;
+    let lastTextIndex = -1;
+    const prev = this.lastPut;
+    const prevRows = prev?.rows.deref();
+    if (
+      prev !== undefined &&
+      prevRows !== undefined &&
+      rows !== prevRows &&
+      prev.heights.deref() === heights &&
+      prev.width === width &&
+      prev.scale === scale &&
+      prev.lookKey === lookKey &&
+      prev.drops === dropsBefore &&
+      prev.settledPrefix > 0
+    ) {
+      const kept = keptPrefix(prevRows, rows);
+      const reusable = Math.min(kept, prev.settledPrefix);
+      if (reusable > 0) {
+        start = reusable;
+        lastTextIndex = prev.lastTextIndex < reusable ? prev.lastTextIndex : -1;
+        // A row appended or changed at `kept` can change the edge height of the last finished
+        // text row immediately preceding it (e.g. a footer arriving after a reply): re-check it.
+        if (lastTextIndex >= 0 && (kept < rows.length || kept < prevRows.length)) {
+          this.putSingleRowHeight(rows[lastTextIndex]!, heights, width, scale, lookKey);
+        }
+      }
+    }
+    let prefixSettling = true;
+    let settledPrefix = start;
+    for (let i = start; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (row.streaming) {
+        prefixSettling = false;
         continue;
       }
-      this.putRowHeight(row, width, scale, lookKey, measured);
+      if (!row.text) {
+        if (prefixSettling) settledPrefix = i + 1;
+        continue;
+      }
+      const ok = this.putSingleRowHeight(row, heights, width, scale, lookKey);
+      if (ok && prefixSettling) {
+        settledPrefix = i + 1;
+        lastTextIndex = i;
+      } else if (!ok) {
+        prefixSettling = false;
+      }
     }
+    this.lastPut =
+      this.drops === dropsBefore
+        ? {
+            rows: new WeakRef(rows),
+            heights: new WeakRef(heights),
+            width,
+            scale,
+            lookKey,
+            drops: this.drops,
+            settledPrefix,
+            lastTextIndex,
+          }
+        : undefined;
   }
 
   /// Hydrates L1 from disk in a single batched transaction for any finished rows (both their
   /// Markdown parses and their measured heights) not already warm in L1. Never throws.
-  /// Callers pass a chat's rows at each commit: a row's keys are built once, and a key the disk does
-  /// not have is asked once.
+  /// Callers pass a chat's rows at each commit: a row's keys are built once, a key the disk does
+  /// not have is asked once, and streaming/append commits sharing an immutable prefix skip the
+  /// settled prefix in O(1).
   async hydrateRows(
     rows: readonly (CacheableRow & { at?: number })[],
     width: number,
@@ -550,10 +690,37 @@ export class TurnRenderCache {
     if (!this.backend || rows.length === 0) return 0;
     const keys: string[] = [];
     // The width and scale as the row key rounds them.
-    const variant = `${Math.round(width * 2) / 2}:${Math.round(scale * 100) / 100}:${lookKey}`;
-    for (const row of rows) {
+    const rw = Math.round(width * 2) / 2;
+    const rs = Math.round(scale * 100) / 100;
+    const prev = this.lastHydrate;
+    const sameVariant = prev !== undefined && prev.rw === rw && prev.rs === rs && prev.lookKey === lookKey;
+    const variant = sameVariant ? prev.variant : `${rw}:${rs}:${lookKey}`;
+    const dropsBefore = this.drops;
+    let start = 0;
+    const prevRows = sameVariant ? prev.rows.deref() : undefined;
+    if (
+      prev !== undefined &&
+      prevRows !== undefined &&
+      rows !== prevRows &&
+      prev.drops === dropsBefore &&
+      prev.settledPrefix > 0
+    ) {
+      const kept = keptPrefix(prevRows, rows);
+      start = Math.min(kept, prev.settledPrefix);
+    }
+    let prefixSettling = true;
+    let settledPrefix = start;
+    for (let i = start; i < rows.length; i += 1) {
+      const row = rows[i]!;
       const text = row.text;
-      if (row.streaming || !text) continue;
+      if (row.streaming) {
+        prefixSettling = false;
+        continue;
+      }
+      if (!text) {
+        if (prefixSettling) settledPrefix = i + 1;
+        continue;
+      }
       let kept = this.rowKeys.get(row);
       if (!kept || kept.text !== text || kept.at !== row.at || kept.kind !== row.kind || kept.variant !== variant) {
         const of = [markdownCacheKey(text, row.at)];
@@ -562,7 +729,10 @@ export class TurnRenderCache {
         const rowKey = width > 0 ? this.rowKey(row, width, scale, lookKey) : undefined;
         if (rowKey) of.push(rowKey);
         this.rowKeys.set(row, (kept = { text, at: row.at, kind: row.kind, variant, keys: of }));
-      } else if (kept.settled === this.drops) continue;
+      } else if (kept.settled === this.drops) {
+        if (prefixSettling) settledPrefix = i + 1;
+        continue;
+      }
       let settled = true;
       for (const key of kept.keys) {
         if (this.l1.has(key) || this.absent.has(key)) continue;
@@ -571,8 +741,22 @@ export class TurnRenderCache {
         keys.push(key);
         this.inFlightHydrate.add(key);
       }
-      if (settled) kept.settled = this.drops;
+      if (settled) {
+        kept.settled = this.drops;
+        if (prefixSettling) settledPrefix = i + 1;
+      } else {
+        prefixSettling = false;
+      }
     }
+    this.lastHydrate = {
+      rows: new WeakRef(rows),
+      rw,
+      rs,
+      lookKey,
+      variant,
+      drops: this.drops,
+      settledPrefix,
+    };
     if (keys.length === 0) return 0;
     try {
       const records = await this.backend.getMany(keys);
@@ -621,6 +805,8 @@ export class TurnRenderCache {
     this.inFlightHydrate.clear();
     this.absent.clear();
     this.writtenInFlight.clear();
+    this.lastPut = undefined;
+    this.lastHydrate = undefined;
     this.drops += 1;
   }
 }

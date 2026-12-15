@@ -394,3 +394,25 @@ async fn a_chat_in_a_turn_awake_or_recent_stays() {
     let back = hub.session_get("s2").expect("rehydrated");
     assert_eq!(back.meta().name, "chat-2", "it comes back whole");
 }
+
+#[tokio::test]
+async fn held_batch_retries_only_untried_overflow_before_the_idle_period() {
+    let hub = hub_with(EVICT_AT_ONCE + 1);
+    hub.evicted.set_cap(None);
+    let clock = crate::clock::ManualClock::new();
+    hub.set_clock(clock.clone());
+    let after = std::time::Duration::from_secs(DEFAULT_EVICT_IDLE_SECS);
+    hub.evicted.set_after(Some(after));
+    clock.advance(after * 2);
+    let now = std::time::Duration::from_nanos(hub.clock_now());
+    let held = hub.session_handles();
+    assert_eq!(hub.evict_idle_chats(), 0);
+    assert_eq!(hub.next_evict_deadline(), Some(now + CAP_LOOK));
+    drop(held);
+    clock.advance(CAP_LOOK);
+    assert_eq!(hub.evict_idle_chats(), 1);
+    assert_eq!(hub.next_evict_deadline(), Some(now + after));
+    clock.advance(after - CAP_LOOK);
+    assert_eq!(hub.evict_idle_chats(), EVICT_AT_ONCE);
+    assert_eq!(hub.next_evict_deadline(), None);
+}

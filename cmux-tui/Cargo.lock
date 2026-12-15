@@ -1532,6 +1532,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-surface"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-app-workspace-creation"
 version = "0.1.0"
 dependencies = [
@@ -3640,6 +3644,7 @@ name = "cmux-terminal-projection"
 version = "0.1.0"
 dependencies = [
  "ghostty-vt",
+ "proptest",
  "unicode-segmentation",
  "unicode-width",
 ]
