@@ -375,3 +375,21 @@ test("uninstalled harness shows Not installed and Install even if signedOut cont
   expect(action(popup, /Install/)).toBeDefined();
   expect(action(popup, /^Log In$/)).toBeUndefined();
 });
+
+test("opening the model picker rechecks harness health when any harness is signed out", async () => {
+  let rechecks = 0;
+  const grok: Entry = { id: "grok", name: "Grok", models: [] };
+  const { open } = await mountPicker({
+    entries: [claude, grok],
+    signedOut: { grok: "grok login --device-auth" },
+    signIn: {
+      harnessAuth: { grok: "signedOut" },
+      recheckHealth: () => {
+        rechecks += 1;
+      },
+    },
+  });
+  expect(rechecks).toBe(0);
+  await open("Grok");
+  expect(rechecks).toBe(1);
+});

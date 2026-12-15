@@ -895,8 +895,19 @@ export function ComposerPickers({
     const entry = pickerCatalog?.harnesses.find(
       (candidate) => (candidate.acpmuxHarness ?? candidate.id) === pick.harness,
     );
+    // `harness.health` (including post-install `rescan: true`) is served by acpmux, not the native
+    // Swift host bridge; route it through `signIn.checkHealth` when present so a newly installed CLI
+    // triggers `reload_and_announce` instead of silently failing and timing out.
+    const setupNative = (method: string, params: Record<string, unknown> = {}) =>
+      method === "harness.health" && signIn?.checkHealth
+        ? signIn.checkHealth({
+            id: String(params.id ?? ""),
+            refresh: params.refresh === true,
+            rescan: params.rescan === true,
+          })
+        : postNative(method, params);
     startHarnessSetup(picked, {
-      native: postNative,
+      native: setupNative,
       ...(setupCwd ? { cwd: setupCwd } : {}),
       ...(install ? { install } : {}),
       ...(login ? { login } : {}),
@@ -1597,8 +1608,13 @@ export function ComposerPickers({
   // chip had a chevron but no menu). A Plan start keeps the inert chip: Plan is never an access row.
   // OpenCode's Build/Plan option stays in Options. Only a live local chat can change its policy.
   const openCodeCurrent =
-    !startsChat && !switching && !cloudAsking && onThisMac && summary?.sessionId &&
-    summary.harness === "opencode" && summary.openCodeAccess === true
+    !startsChat &&
+    !switching &&
+    !cloudAsking &&
+    onThisMac &&
+    summary?.sessionId &&
+    summary.harness === "opencode" &&
+    summary.openCodeAccess === true
       ? OPENCODE_ACCESS_ROWS.find((row) => openCodePolicy(row.id) === summary.enforcement?.policy)?.id
       : undefined;
   const accessModes = openCodeCurrent ? [...OPENCODE_ACCESS_ROWS] : cloudAsking ? [] : modes;
@@ -2042,7 +2058,8 @@ export function ComposerPickers({
               label={t(PICKER_LABELS.mode)}
               modes={accessModes.length > 0 ? accessModes : pendingAccessModes}
               current={
-                (openCodeCurrent ?? (cloudAsking ? undefined : planFace ? planFace.id : mode?.id)) ??
+                openCodeCurrent ??
+                (cloudAsking ? undefined : planFace ? planFace.id : mode?.id) ??
                 (pendingAccessModes.length > 0 || modeMissing ? shownStart?.modeId : undefined)
               }
               {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}

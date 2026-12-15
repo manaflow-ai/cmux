@@ -124,7 +124,10 @@ function newChat(catalog: Snapshot["catalog"]): Snapshot {
 
 /// A New Tab's composer on the fake host `answer`. `relist` swaps acpmux's harness list (its
 /// rescan after an install).
-async function mount(answer: (call: Call, relist: (next: Snapshot["catalog"]) => void) => unknown) {
+async function mount(
+  answer: (call: Call, relist: (next: Snapshot["catalog"]) => void) => unknown,
+  signInValue?: import("../src/agent-session/acpmux/signIn").SignIn,
+) {
   // The page loads the bundled catalog lazily (#82895); the rail's not-installed harnesses come from it.
   const { loadBundledModelCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
   await loadBundledModelCatalog();
@@ -132,6 +135,7 @@ async function mount(answer: (call: Call, relist: (next: Snapshot["catalog"]) =>
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
+  const { SignInContext } = await import("../src/agent-session/acpmux/signIn");
   const { setNativeHost } = await import("../src/agent-session/acpmux/native");
   const { useState } = await import("react");
   const calls: Call[] = [];
@@ -150,19 +154,22 @@ async function mount(answer: (call: Call, relist: (next: Snapshot["catalog"]) =>
     const snapshot = newChat(catalog);
     const picker = usePickerCatalog(snapshot.catalog, { harness: "claude" }, snapshot.sessions);
     return (
-      <ComposerPickers
-        snapshot={snapshot}
-        pickerCatalog={picker.catalog}
-        catalogRefresh={{ refresh: picker.refresh }}
-        onModel={() => undefined}
-        onMode={() => undefined}
-        onEffort={() => undefined}
-        onHarness={(harness, model) => switched.push({ harness, ...(model ? { model } : {}) })}
-        harnessesListed
-        startsChat
-        setupPollMs={5}
-        showPlan={false}
-      />
+      <SignInContext.Provider value={signInValue}>
+        <ComposerPickers
+          snapshot={snapshot}
+          pickerCatalog={picker.catalog}
+          catalogRefresh={{ refresh: picker.refresh }}
+          {...(signInValue ? { signIn: signInValue } : {})}
+          onModel={() => undefined}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+          onHarness={(harness, model) => switched.push({ harness, ...(model ? { model } : {}) })}
+          harnessesListed
+          startsChat
+          setupPollMs={5}
+          showPlan={false}
+        />
+      </SignInContext.Provider>
     );
   }
   root = createRoot(host);
@@ -323,4 +330,35 @@ test("a harness this Mac lacks reads Not installed in the footer, never Not sign
   await showTab("DeepSeek");
   const footer = menu()!.querySelector(".acpmux-cols-profile-name")?.textContent;
   expect(footer).toBe("Not installed");
+});
+
+test("post-install harness.health rescan routes through signIn.checkHealth, not raw postNative", async () => {
+  const healthCalls: { id: string; refresh?: boolean; rescan?: boolean }[] = [];
+  let onCheckHealth!: () => void;
+  const checked = new Promise<void>((resolve) => {
+    onCheckHealth = resolve;
+  });
+  const host = await mount(
+    (call) => {
+      if (call.method === "shell.run") return { id: "r1" };
+      if (call.method === "shell.read") return { output: "installed\n", next: 1, exit: { code: 0 } };
+      if (call.method === "harness.health") throw new Error("native host does not implement harness.health");
+      return {};
+    },
+    {
+      signedOut: {},
+      logIn: () => undefined,
+      checkHealth: async (params) => {
+        healthCalls.push(params);
+        onCheckHealth();
+        return { health: { id: params.id, auth: "signedIn" } };
+      },
+    },
+  );
+  await open();
+  await showTab("DeepSeek");
+  await click(actionRow("Install…")!);
+  await act(async () => await checked);
+  expect(healthCalls).toEqual([{ id: "deepseek", refresh: true, rescan: true }]);
+  expect(host.calls.filter((c) => c.method === "harness.health")).toEqual([]);
 });

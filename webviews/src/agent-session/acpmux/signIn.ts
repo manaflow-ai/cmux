@@ -1,4 +1,5 @@
 import { authBlocksSend, type ReadSessionAuth, type SessionAuth } from "./sessionAuth";
+import type { HarnessHealth } from "./harnessHealthNoticeModel";
 import { createContext, useContext } from "react";
 
 const SR2_OR_ROUTER = /(?:^|[-_])sr2(?:$|[-_])|\bsr2\b|^cmux$/i;
@@ -85,6 +86,9 @@ export type SignIn = {
   authPending?: boolean;
   recheckSession?(): void;
   recheckHealth?(): void;
+  /// Reads a harness's health from this Mac's acpmux (`_acpmux/harness/health`), with optional
+  /// `rescan` after an install so the daemon discovers newly installed CLIs on PATH.
+  checkHealth?(params: { id: string; refresh?: boolean; rescan?: boolean }): Promise<{ health?: HarnessHealth | null }>;
   /// Rechecks both session auth (clearing stale cached verdicts) and harness health / routes.
   recheckAuth?(): void;
   loginSession?(auth?: SessionAuth): void;
