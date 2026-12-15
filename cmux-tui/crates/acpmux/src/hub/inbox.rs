@@ -1479,8 +1479,20 @@ impl Hub {
         ids: &[String],
         result: super::queue::Answer,
     ) {
+        // A transport failure is only the cut turn's first result: its automatic continuation
+        // still owns the notice's answer. Keep the written notice and its waiters until that
+        // continuation finishes, otherwise the inbox reports the failure and drops the carried
+        // messages before the retry can answer them.
+        let continuation = result.is_err() && self.continuation_pending(session);
         let answered = {
             let mut inbox = session.inbox();
+            if continuation && inbox.written.iter().any(|id| id == notice_id) {
+                if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
+                    inbox.in_flight = None;
+                }
+                inbox.settled.notify_waiters();
+                return;
+            }
             if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
                 inbox.in_flight = None;
             }
@@ -1569,6 +1581,29 @@ impl Hub {
             self.append(session, "mux", "inbox_answered", msg);
         }
         self.inbox_review(session);
+    }
+
+    /// Settles an inbox notice after one of its automatic continuation attempts. The original
+    /// notice id is the continuation's `auto_resume` root prompt id, so attempts can keep the
+    /// same carried messages until the retry chain finally succeeds or ends.
+    pub(super) fn inbox_auto_resume_done(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        notice_id: &str,
+        result: super::queue::Answer,
+    ) {
+        if !notice_id.starts_with(NOTICE_ID_PREFIX) {
+            return;
+        }
+        let ids = session
+            .inbox()
+            .carrying
+            .iter()
+            .find(|carry| carry.notice == notice_id)
+            .map(|carry| carry.ids.clone());
+        if let Some(ids) = ids {
+            self.notice_done(session, notice_id, &ids, result);
+        }
     }
 
     /// A notice's own turn that a restart adopted ended (`hosts.rs` `recover_work`): the
