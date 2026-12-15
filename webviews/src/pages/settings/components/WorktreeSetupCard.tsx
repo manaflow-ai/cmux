@@ -97,7 +97,9 @@ export function WorktreeSetupCard() {
   const project = projects?.find((row) => row.path === path);
   // The project's saved recipe from the list: the fallback when the recipe read fails.
   const listed = useRef<WorktreeRecipe | undefined>(undefined);
-  listed.current = project?.saved;
+  useEffect(() => {
+    listed.current = project?.saved;
+  });
   // Only the latest read lands (a quick project switch answers out of order).
   const reads = useRef(0);
   const load = useCallback(
@@ -132,10 +134,10 @@ export function WorktreeSetupCard() {
   const dirty = !same(edited, stored);
   const locked = busy || !path || loaded !== path;
 
-  const save = async (worktree: WorktreeRecipe | null) => {
+  const save = (worktree: WorktreeRecipe | null) => {
     if (!path) return;
     setBusy(true);
-    try {
+    const execute = async () => {
       const failure = await store.saveWorktreeRecipe(path, worktree);
       if (failure) {
         setError(failure);
@@ -149,9 +151,8 @@ export function WorktreeSetupCard() {
         }),
       );
       await load(path);
-    } finally {
-      setBusy(false);
-    }
+    };
+    return execute().finally(() => setBusy(false));
   };
 
   const repository = recipe?.repository ?? {};

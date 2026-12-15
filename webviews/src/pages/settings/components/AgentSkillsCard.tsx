@@ -248,22 +248,22 @@ export function AgentSkillsCard() {
   const [filter, setFilter] = useState("");
   const refresh = useCallback(async () => {
     setState(await store.runAgentSkills({ action: "refresh" }));
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   const write = useCallback(
-    async (gesture: AgentSkillsRun): Promise<Shown | null> => {
+    (gesture: AgentSkillsRun): Promise<Shown | null> => {
       setBusy(true);
-      try {
-        const next = await store.runAgentSkills(gesture);
-        if (next) setState(next);
-        return next && next.enabled ? next : null;
-      } finally {
-        setBusy(false);
-      }
+      return store
+        .runAgentSkills(gesture)
+        .then((next) => {
+          if (next) setState(next);
+          return next && next.enabled ? next : null;
+        })
+        .finally(() => setBusy(false));
     },
-    [store],
+    [store, setState],
   );
   const run = useCallback(
     (gesture: AgentSkillsRun) => {

@@ -649,8 +649,9 @@ export function DeveloperTokensCard() {
   // with no state, or the bound, whichever comes first (Leo's NIGHTLY sat on "Checking" for good:
   // nothing caught a rejected or unanswered read, and a null state put the card back to Checking).
   // `quiet`: a read of its own keeps the error on screen until its answer lands.
+  const refreshRef = useRef<(quiet?: boolean) => Promise<void>>(async () => {});
   const refresh = useCallback(
-    async function read(quiet = false): Promise<void> {
+    (quiet = false): Promise<void> => {
       if (again.current) clearTimeout(again.current);
       again.current = null;
       const mine = ++reads.current;
@@ -661,32 +662,41 @@ export function DeveloperTokensCard() {
         // The read may still land (a slow platform): its answer replaces this line.
         setState(tokensReadFailure("timeout", "cmux didn’t answer in time."));
       }, tokensReadBound.ms);
-      let next: DeveloperTokensState;
-      try {
-        const reply = await store.runTokens({ action: "refresh" });
-        answered = true;
-        if (mine !== reads.current) return;
-        next = reply.state ?? tokensReadFailure("error", "");
-      } catch (error) {
-        answered = true;
-        if (mine !== reads.current) return;
-        next = tokensReadFailure("error", error instanceof Error && error.message ? error.message : "");
-      } finally {
-        clearTimeout(bound);
-      }
-      setState(next);
-      setNow(Date.now());
-      // Signed out or no CLI: reading again changes nothing until the person acts.
-      if (next.problem !== "failed" || isSignInError(next.listError)) {
-        failures.current = 0;
-        return;
-      }
-      const delay = Math.min(60_000, tokensReadBound.againMs * 2 ** failures.current) * (0.75 + Math.random() * 0.5);
-      failures.current += 1;
-      again.current = setTimeout(() => void read(true), delay);
+      return store
+        .runTokens({ action: "refresh" })
+        .then(
+          (reply) => {
+            answered = true;
+            if (mine !== reads.current) return null;
+            return reply.state ?? tokensReadFailure("error", "");
+          },
+          (error) => {
+            answered = true;
+            if (mine !== reads.current) return null;
+            return tokensReadFailure("error", error instanceof Error && error.message ? error.message : "");
+          },
+        )
+        .finally(() => clearTimeout(bound))
+        .then((next) => {
+          if (!next) return;
+          setState(next);
+          setNow(Date.now());
+          // Signed out or no CLI: reading again changes nothing until the person acts.
+          if (next.problem !== "failed" || isSignInError(next.listError)) {
+            failures.current = 0;
+            return;
+          }
+          const delay =
+            Math.min(60_000, tokensReadBound.againMs * 2 ** failures.current) * (0.75 + Math.random() * 0.5);
+          failures.current += 1;
+          again.current = setTimeout(() => void refreshRef.current(true), delay);
+        });
     },
-    [store],
+    [store, setState],
   );
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
   useEffect(() => {
     void refresh();
     return () => {
@@ -707,7 +717,7 @@ export function DeveloperTokensCard() {
       setNow(Date.now());
       return { ok: reply.ok, created: reply.created };
     },
-    [store],
+    [store, setState],
   );
   const listed = state && !state.problem ? state : null;
   const personal = listed?.tokens.filter((token) => token.owner === "me") ?? [];

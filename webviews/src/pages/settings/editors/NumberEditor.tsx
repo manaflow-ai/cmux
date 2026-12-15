@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useSettingsSelector, useStore } from "../context";
 import { effectiveNumber } from "../inheritance";
 import { text } from "../strings";
@@ -42,16 +42,15 @@ export function NumberEditor({ row, value, disabled, labelId }: EditorProps) {
       if (pending.current === null) setDrag(null);
     });
   };
-  const releaseRef = useRef(release);
-  releaseRef.current = release;
+  const onCommit = useEffectEvent(release);
   // The native `change` event fires once when a drag or a click on the track ends, wherever the
   // pointer is then; React's onChange is the per-step `input` event.
   useEffect(() => {
     const element = slider.current;
     if (!element) return;
-    const onCommit = () => releaseRef.current();
-    element.addEventListener("change", onCommit);
-    return () => element.removeEventListener("change", onCommit);
+    const handleCommit = () => onCommit();
+    element.addEventListener("change", handleCommit);
+    return () => element.removeEventListener("change", handleCommit);
   }, []);
   const inherited = drag === null && stored === null && known;
   return (
@@ -76,7 +75,7 @@ export function NumberEditor({ row, value, disabled, labelId }: EditorProps) {
         }}
         // No pointer capture (rangeRelease.ts): the native `change` above is the release wherever
         // the pointer is; these end it too.
-        {...rangeDrag({ end: release })}
+        {...rangeDrag({ end: onCommit })}
         onKeyUp={release}
       />
       <NumberField

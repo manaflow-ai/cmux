@@ -34,6 +34,10 @@ const planKeys: Record<string, string> = {
   "minimax-coding-plan": "minimax",
 };
 
+function assignRef<T>(ref: RefObject<T>, value: T): void {
+  ref.current = value;
+}
+
 export function ModelProviderPicker({
   open,
   setOpen,
@@ -56,7 +60,7 @@ export function ModelProviderPicker({
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const attach = useCallback(
     (node: HTMLButtonElement | null) => {
-      trigger.current = node;
+      assignRef(trigger, node);
       setAnchor(node);
     },
     [trigger],
@@ -269,9 +273,7 @@ function ProviderOptions({
                 </div>
                 <div
                   className={
-                    searching
-                      ? undefined
-                      : cx("models-picker-column-scroll", id === "keys" && "models-picker-grid")
+                    searching ? undefined : cx("models-picker-column-scroll", id === "keys" && "models-picker-grid")
                   }
                   role="presentation"
                 >

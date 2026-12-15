@@ -265,7 +265,7 @@ export function AgentHooksSection() {
         .then(setState)
         .finally(() => setBusy(false));
     },
-    [store],
+    [store, setState],
   );
   useEffect(() => {
     void run({ action: "refresh" });

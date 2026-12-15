@@ -25,7 +25,7 @@ export function ChiefsCard(_props: { focus?: string | null }) {
   const store = useStore();
   const router = useSettingsRouter();
   const host = useMemo(() => new ChiefHost(store.chiefCalls), [store]);
-  const strings = useMemo(settingsStrings, []);
+  const strings = useMemo(() => settingsStrings(), []);
   const [chiefs, setChiefs] = useState<HomeChief[] | undefined>();
   const [canCreate, setCanCreate] = useState(false);
   const [pictures, setPictures] = useState<ReadonlyMap<string, string>>(new Map());

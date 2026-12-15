@@ -14,12 +14,7 @@ import { Disclosure } from "../../../ui/Disclosure";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore, useSettingsSelector } from "../context";
-import {
-  BillingExtraMinutes,
-  BillingModelUsage,
-  BillingUsageDetails,
-  UsageRow,
-} from "./BillingInference";
+import { BillingExtraMinutes, BillingModelUsage, BillingUsageDetails, UsageRow } from "./BillingInference";
 import { hasUsageDetails } from "./billingUsage";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
@@ -64,15 +59,15 @@ export function BillingCard() {
     };
   }, [explicitlySignedOut, refetch]);
 
-  const openBilling = async () => {
+  const openBilling = () => {
     setBusy(true);
     setActionFailed(false);
-    try {
-      const reply = await store.runAction("billing.openPortal", {});
-      if (!reply.ok) setActionFailed(true);
-    } finally {
-      setBusy(false);
-    }
+    return store
+      .runAction("billing.openPortal", {})
+      .then((reply) => {
+        if (!reply.ok) setActionFailed(true);
+      })
+      .finally(() => setBusy(false));
   };
 
   return (
