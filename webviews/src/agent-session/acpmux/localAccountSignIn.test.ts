@@ -129,3 +129,33 @@ test("single-login harnesses can sign in before health loads without overriding 
   expect(loginFor([], [], "pi")).toBe("pi-acp --terminal-login");
   expect(loginFor([], [{ id: "custom" }], "custom")).toBeUndefined();
 });
+
+// Add account's Sign In for Factory Droid failed at once with "Sign in to Factory Droid (droid) in a
+// terminal, then check again.": acpmux's health row names no login for an ACP Registry agent, so no
+// command opened. Droid signs in through its own TUI; any other installed ACP harness through
+// acpmux's ACP sign-in.
+test("Factory Droid and any installed ACP Registry agent always have a terminal sign-in", () => {
+  const droid = { id: "factory-droid", family: "factory-droid", kind: "acp" };
+  expect(loginFor([{ id: "factory-droid", auth: "signedOut", login: null }], [droid], "factory-droid")).toBe("droid");
+  expect(loginFor([], [droid], "factory-droid")).toBe("droid");
+  expect(loginFor([], [], "factory-droid")).toBe("droid");
+  const registry = { id: "acme-agent", family: "acme-agent", kind: "acp" };
+  expect(loginFor([{ id: "acme-agent", login: null }], [registry], "acme-agent")).toBe("cmux harness login acme-agent");
+  // A command acpmux or the profile names still wins.
+  expect(loginFor([{ id: "acme-agent", login: "acme login" }], [registry], "acme-agent")).toBe("acme login");
+  expect(loginFor([], [{ ...registry, auth: { login: "acme auth" } }], "acme-agent")).toBe("acme auth");
+});
+
+test("the ACP sign-in fallback never names a harness that is not an installed ACP agent of its own", () => {
+  // Not installed: Install comes first.
+  expect(loginFor([], [{ id: "acme-agent", kind: "acp", notInstalled: true }], "acme-agent")).toBeUndefined();
+  // A terminal harness or a model router has no ACP sign-in.
+  expect(loginFor([], [{ id: "acme-term", kind: "terminal" }], "acme-term")).toBeUndefined();
+  expect(loginFor([], [{ id: "router", kind: "cmux-router" }], "router")).toBeUndefined();
+  // An endpoint, and a profile of another agent's family, need their own route.
+  expect(loginFor([], [{ id: "gateway", kind: "acp", endpoint: true }], "gateway")).toBeUndefined();
+  expect(loginFor([], [{ id: "claude-work", kind: "acp", family: "claude" }], "claude-work")).toBeUndefined();
+  // No catalog entry, or an id that is no plain word, names nothing.
+  expect(loginFor([], [], "acme-agent")).toBeUndefined();
+  expect(loginFor([], [{ id: "a b;rm", kind: "acp" }], "a b;rm")).toBeUndefined();
+});

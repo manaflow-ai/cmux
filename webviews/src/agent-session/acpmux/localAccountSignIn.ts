@@ -106,12 +106,25 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
 
 /// The login command acpmux names for `key` (a harness id, or a family whose harness the catalog
 /// has: "antigravity" is `agy`'s), from its harness health rows (`login`: the account home's own
-/// when it has one). Known CLI families can start while discovery is loading.
+/// when it has one). Known CLI families can start while discovery is loading. An installed ACP
+/// harness none of those name (an ACP Registry agent) signs in through its own ACP sign-in,
+/// `cmux harness login <id>`, as acpmux's own sign-in recovery says, never "no login".
 export function loginFor(
   rows: readonly unknown[],
-  catalog: readonly { id: string; family?: string; auth?: { login?: string } }[],
+  catalog: readonly {
+    id: string;
+    family?: string;
+    kind?: string;
+    notInstalled?: boolean;
+    endpoint?: boolean;
+    auth?: { login?: string };
+  }[],
   key: string,
 ): string | undefined {
+  return knownLoginFor(rows, catalog, key) ?? acpLoginFor(catalog, key);
+}
+
+function knownLoginFor(rows: readonly unknown[], catalog: Parameters<typeof loginFor>[1], key: string) {
   const ids = [key, ...catalog.filter((entry) => entry.id === key || entry.family === key).map((entry) => entry.id)];
   for (const id of ids) {
     const row = rows.find((candidate) => (candidate as { id?: unknown } | null)?.id === id) as
@@ -128,6 +141,17 @@ export function loginFor(
   const entry = catalog.find((candidate) => candidate.id === key);
   if (entry?.family && entry.family !== key) return undefined;
   return terminalLogins.get(key);
+}
+
+/// `cmux harness login <id>` for the installed ACP harness `key`, which acpmux signs in with that
+/// harness's own ACP sign-in method. Not for a profile of another agent's family (`claude-sr2`, an
+/// OpenCode provider alias): as above, it needs its own login route.
+function acpLoginFor(catalog: Parameters<typeof loginFor>[1], key: string): string | undefined {
+  const entry = catalog.find((candidate) => candidate.id === key);
+  if (!entry || entry.kind !== "acp" || entry.notInstalled || entry.endpoint) return undefined;
+  if (entry.family && entry.family !== key) return undefined;
+  // A plain id only: it goes into a shell command line.
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key) ? `cmux harness login ${key}` : undefined;
 }
 
 // Only known catalog ids may start a command before the daemon answers.
@@ -148,6 +172,10 @@ const terminalLogins = new Map([
   ["openclaw", "openclaw onboard"],
   ["hermes", "hermes model"],
   ["omp", "omp login"],
+  // Droid has no login subcommand: its own TUI signs in on first run (the ACP Registry's
+  // `factory-droid` runs `droid`).
+  ["factory-droid", "droid"],
+  ["droid", "droid"],
   ["muse", "muse login"],
   ["muse-code", "muse login"],
   ["deepseek", "dsh web --port 0"],
