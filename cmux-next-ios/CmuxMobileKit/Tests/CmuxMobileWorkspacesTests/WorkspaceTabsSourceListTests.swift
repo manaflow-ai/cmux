@@ -133,6 +133,24 @@ import SwiftUI
         #expect(abs(source.cardScale - 268.0 / 402) < 0.001)
     }
 
+    /// A screen's tabs read their chats from the screen's own directory: a chat replaced in another
+    /// directory (here `.shared`, as another screen or test's close or moved terminal does) rebuilds
+    /// none of them. It rebuilt every built agent tab once, so this suite's exact build counts
+    /// (`chatStoreAppearingRebuildsItsTab`, `titleChangesWaitForTheGridToRest`) read one more
+    /// build whenever another suite did that while they waited.
+    @Test func anotherDirectorysChatChangingRebuildsNoTab() async throws {
+        let store = AppStore.mock(tabMemory: .inMemory())
+        let source = Self.source(store)
+        let workspace = try #require(source.listedWorkspace)
+        #expect(workspace.tabs.contains { $0.kind == .agent })
+        let before = source.kitTabBuilds
+        let elsewhere = WorkspaceTab(id: "t-elsewhere-\(UUID().uuidString)", kind: .agent, title: "Elsewhere", harness: "claude")
+        _ = AgentSessionDirectory.shared.store(workspace: workspace, tab: elsewhere, macName: "")
+        AgentSessionDirectory.shared.invalidate(id: elsewhere.id, macID: workspace.macID)
+        for _ in 0..<5 { await Task.yield() }
+        #expect(source.kitTabBuilds == before)
+    }
+
     /// Review finding 1: an agent tab's title comes from its chat store; a
     /// store made after the tab was built (in a page or card body) rebuilds
     /// that tab once, after the update, so its title is not frozen.
