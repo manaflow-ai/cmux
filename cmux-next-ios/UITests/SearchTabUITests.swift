@@ -64,8 +64,11 @@ final class SearchTabUITests: XCTestCase {
         attach(app, "search-results-no-keyboard-\(name)")
 
         // Cancel ends the search: every row again.
-        let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 5) { cancel.tap() } else { field.clearAndType(""); app.typeText("\n") }
+        // iOS 26 draws Cancel as an ✕ beside the field (no "Cancel" title): the bar's button right of it.
+        let fieldFrame = app.searchFields.firstMatch.frame
+        let cancel = app.navigationBars.buttons.allElementsBoundByIndex.first { $0.frame.minX >= fieldFrame.maxX && abs($0.frame.midY - fieldFrame.midY) < 20 }
+        XCTAssertNotNil(cancel, "a Cancel (✕) beside the field\n\(app.debugDescription)")
+        cancel?.tap()
         XCTAssertTrue(app.buttons["workspace.row.ws-blog"].waitForExistence(timeout: 10), "every row after Cancel")
         XCTAssertTrue(bar.buttons["Workspaces"].isSelected, "still on Workspaces")
         sleep(1)
