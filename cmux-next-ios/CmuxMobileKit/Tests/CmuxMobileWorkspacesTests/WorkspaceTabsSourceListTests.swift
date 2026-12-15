@@ -247,6 +247,38 @@ import SwiftUI
         #expect(source.existingBrowser("t-web") != nil, "off the grid, a touch heading to the tab warms it")
     }
 
+    /// Safari's still tab frame for a web page of this iPhone's own (2026-12-14): held from the
+    /// page's first shrinking frame and on the grid, let go as a zoom heads back to the page,
+    /// held again when that zoom is turned back, and never left held off the grid.
+    @Test func theActiveWebPageIsHeldWhileTheGridShows() throws {
+        let store = AppStore.mock(tabMemory: .inMemory())
+        store.workspaces = store.workspaces.map { ws in
+            var ws = ws
+            if ws.id == "ws-cmux" {
+                ws.tabs.append(WorkspaceTab(id: "t-web", kind: .browser, title: "Docs", subtitle: "example.com", url: nil))
+            }
+            return ws
+        }
+        let source = Self.source(store)
+        source.activate("t-web")
+        let web = try #require(source.workspaceTab("t-web"))
+        let page = source.localBrowser(web)
+        #expect(source.ownWebPage(web) === page)
+        #expect(!page.holdsFrame)
+        source.overviewWillAppear()
+        #expect(page.holdsFrame, "held from the first shrinking frame")
+        source.overviewVisibilityChanged(true)
+        source.overviewLeavingChanged(true)
+        #expect(!page.holdsFrame, "live again as the zoom heads to the page")
+        source.overviewLeavingChanged(false)
+        #expect(page.holdsFrame, "turned back to the grid: held again")
+        source.overviewLeavingChanged(true)
+        source.overviewVisibilityChanged(false)
+        #expect(!page.holdsFrame)
+        source.overviewLeavingChanged(false)
+        #expect(!page.holdsFrame, "off the grid nothing is held")
+    }
+
     /// Round 2 (1): a card's copy changes only on `catchUp()` (the source's
     /// once-a-second follow while the grid rests), never per streamed change.
     @Test func cardFeedCopiesOnlyOnCatchUp() async throws {

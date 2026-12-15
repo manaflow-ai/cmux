@@ -1555,7 +1555,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // below is the held frame.
         freezeStreams(true)
         // A page opened on this iPhone takes its picture as it is held (`holdNativePage`).
-        if let tab = active, tab.kind == .browser, nativeBrowser(tab) == nil { browser(tab).takeSnapshot() }
+        if let tab = active, tab.kind == .browser, ownWebPage(tab) == nil { browser(tab).takeSnapshot() }
         if let tab = active, tab.kind == .simulator, let model = simulator(tab) { model.takeSnapshot() }
         if let tab = workspaceTab(id), tab.kind == .terminal { terminal.overviewWillAppear(active: tab) }
     }
@@ -1594,11 +1594,19 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The page opened on this iPhone that holds its frame while the grid shows.
     @ObservationIgnored private var heldNativePage: BrowserTabModel?
 
+    /// The tab's page when it is this iPhone's own web view and already made: a page the person
+    /// put on the iPhone, or a tab's local page while the Mac streams none. Never makes one.
+    func ownWebPage(_ tab: WorkspaceTab) -> BrowserTabModel? {
+        guard tab.kind == .browser else { return nil }
+        if let native = nativeBrowser(tab) { return native }
+        return streamModel(tab) == nil ? existingBrowser(tab.id) : nil
+    }
+
     /// The active tab's own web page holds the picture it shows (`BrowserTabModel.holdFrame`)
     /// from the page's first shrinking frame and through the grid. Before, it was the one page
     /// that stayed live as its card: a video kept playing inside the card on the grid.
     private func holdNativePage(_ hold: Bool) {
-        let page = hold ? activeTabID.flatMap(workspaceTab).flatMap { $0.kind == .browser ? nativeBrowser($0) : nil } : nil
+        let page = hold ? activeTabID.flatMap(workspaceTab).flatMap(ownWebPage) : nil
         if let held = heldNativePage, held !== page { held.holdFrame(false) }
         heldNativePage = page
         page?.holdFrame(true)

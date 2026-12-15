@@ -30,7 +30,7 @@ public final class BrowserTabModel: BrowserTabState {
     /// playing video or a page that scrolls itself does not move inside the card. Nil while the
     /// page is live, and until the picture asked for at the hold has come.
     public private(set) var heldFrame: UIImage?
-    @ObservationIgnored private var holdsFrame = false
+    @ObservationIgnored private(set) var holdsFrame = false
     /// The pages that show the web view (`SharedContentHomes`).
     @ObservationIgnored var pageHomes = SharedContentHomes<UIView>()
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
@@ -648,6 +648,24 @@ struct BrowserPage: UIViewRepresentable {
                     self.last = y
                 }
             }
+        }
+    }
+}
+
+/// The frame a web page holds while it is its card (`BrowserTabModel.holdFrame`), over the web
+/// view and drawn as the tab's card draws it, so the page turns into its card without a change.
+/// Safari keeps the page live for its first 80 to 130 ms and dissolves into the still in 60 to
+/// 80 ms; growing back, it is live again within 100 ms (iOS 27.2 simulator, 2026-12-14).
+struct HeldBrowserFrame: View {
+    let model: BrowserTabModel
+    var insets: EdgeInsets
+
+    var body: some View {
+        if model.heldFrame != nil {
+            BrowserCard(model: model, insets: insets)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity.animation(.easeOut(duration: 0.07)))
         }
     }
 }

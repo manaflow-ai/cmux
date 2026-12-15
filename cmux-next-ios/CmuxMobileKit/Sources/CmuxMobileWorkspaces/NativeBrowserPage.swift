@@ -26,17 +26,7 @@ struct NativeBrowserPage: View {
             BrowserPage(model: model, insets: insets, isZoomGestureActive: isZoomGestureActive, reportScroll: reportScroll)
                 .browserPageSideInsets(insets)
                 .accessibilityIdentifier("browser.native")
-            if model.heldFrame != nil {
-                // The held frame, drawn as the tab's card draws it: the page turns into its card
-                // without a change. Safari keeps the page live for its first 80 to 130 ms and
-                // dissolves into the still in 60 to 80 ms; back on the page it is live again
-                // within 100 ms (iOS 27.2 simulator, 2026-12-14).
-                BrowserCard(model: model, insets: insets)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .accessibilityIdentifier("browser.heldFrame")
-                    .transition(.opacity.animation(.easeOut(duration: 0.07)))
-            }
+            HeldBrowserFrame(model: model, insets: insets)
             if let problem = model.problem {
                 NativeBrowserProblem(problem: problem, macName: macName, canMirror: canMirror,
                                      retry: { model.reloadOrStop() }, mirror: mirror)
