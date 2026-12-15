@@ -9,6 +9,7 @@ fn args(sender: Option<&str>, host: Option<&str>, links: &[&str]) -> SendNotice 
         notice: true,
         severity: Some("fire".into()),
         title: Some("fast tier failed on 3 PRs".into()),
+        condition: None,
         sender: sender.map(str::to_owned),
         host: host.map(str::to_owned),
         links: links.iter().map(|l| (*l).to_owned()).collect(),
