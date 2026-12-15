@@ -99,6 +99,17 @@ final class ShellModel {
 
     /// The selected tab's item was tapped again: what is pushed on its stack closes, back to its
     /// root, as a tab bar's navigation stack does. A workspace open beside the list stays.
+    /// How many pages are pushed on a tab's stack (none on the wide split's Workspaces).
+    func depth(of tab: RootTab) -> Int {
+        switch tab {
+        case .chief: chiefPath.count
+        case .workspaces: workspacesSplit ? 0 : workspacesPath.count
+        case .feed: feedPath.count
+        case .settings: settingsPath.count
+        case .search: 0
+        }
+    }
+
     func popToRoot(of tab: RootTab) {
         switch tab {
         case .chief: if !chiefPath.isEmpty { chiefPath = NavigationPath() }

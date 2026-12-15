@@ -140,6 +140,7 @@ private struct ShellTabBar: UIViewControllerRepresentable {
             if shell.tab != tab { shell.tab = tab }
         }
         controller.reselected = { [shell] tab in shell.popToRoot(of: tab) }
+        controller.depth = { [shell] tab in shell.depth(of: tab) }
         controller.searchTapped = { [shell] in shell.openWorkspacesSearch() }
         controller.update(tabs: tabs, selected: selected, badges: badges)
     }
@@ -152,12 +153,16 @@ private struct ShellTabBar: UIViewControllerRepresentable {
 final class ShellTabBarController: UITabBarController, UITabBarControllerDelegate {
     /// The person picked another tab.
     var picked: @MainActor (RootTab) -> Void = { _ in }
-    /// The person tapped the selected tab again: its stack goes back to its root, as a tab bar's
-    /// navigation stack does.
+    /// The person tapped the selected tab again while a page was up on it: its stack goes back to
+    /// its root, as a tab bar's navigation stack does.
     var reselected: @MainActor (RootTab) -> Void = { _ in }
+    /// How many pages are pushed on a tab's stack.
+    var depth: @MainActor (RootTab) -> Int = { _ in 0 }
     var searchTapped: @MainActor () -> Void = {}
     private let page: @MainActor (RootTab) -> UIViewController
     private var made: [RootTab: UITab] = [:]
+    /// The selected tab's ``depth`` when the last touch came down on the bar.
+    private var depthAtPress: Int?
 
     init(page: @escaping @MainActor (RootTab) -> UIViewController) {
         self.page = page
@@ -170,6 +175,14 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tabBar.addGestureRecognizer(PressStart { [weak self] in
+            guard let self, let tab = self.selectedTab, let root = self.root(of: tab) else { return }
+            self.depthAtPress = self.depth(root)
+        })
+    }
 
     /// The bar's tabs in order, the selected one and the badges, as the shell has them now.
     func update(tabs shown: [RootTab], selected: RootTab, badges: [RootTab: Int]) {
@@ -206,7 +219,10 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
 
     func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
         guard root(of: tab) == .search else {
-            if tab === selectedTab, let root = root(of: tab) { reselected(root) }
+            // A reselect pops only what was up when the finger came down: a page that opened under
+            // the press (a link, a notification, the launch restore) stays (TabBarPressHideUITests).
+            if tab === selectedTab, let root = root(of: tab), (depthAtPress ?? depth(root)) > 0 { reselected(root) }
+            depthAtPress = nil
             return true
         }
         searchTapped()
@@ -216,6 +232,29 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
     func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
         if let root = root(of: selectedTab), root != .search { picked(root) }
     }
+}
+
+/// Sees a touch come down on the bar without taking it or delaying anything.
+private final class PressStart: UIGestureRecognizer {
+    private let began: @MainActor () -> Void
+
+    init(_ began: @escaping @MainActor () -> Void) {
+        self.began = began
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if (event.touches(for: self)?.count ?? 0) == touches.count { began() }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
 }
 
 /// The UI tests' tab bar probe (``TabBarProbe``) in a tab's content, outside
