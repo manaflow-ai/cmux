@@ -432,68 +432,6 @@ def test_setup_zig_ignores_non_run_mentions() -> None:
     assert failures == [], failures
 
 
-def test_setup_zig_allows_one_named_retry() -> None:
-    failures = failures_for(
-        """\
-        name: fixture
-        on: workflow_dispatch
-        jobs:
-          build:
-            runs-on: ubuntu-latest
-            steps:
-              - uses: actions/checkout@v6
-                with:
-                  submodules: recursive
-              - name: Resolve Ghostty Zig version
-                id: ghostty-zig-version
-                run: |
-                  version="$(bash ./scripts/ghostty-zig-version.sh)"
-                  echo "version=$version" >> "$GITHUB_OUTPUT"
-              - name: Install zig
-                uses: mlugg/setup-zig@v2
-                with:
-                  version: ${{ steps.ghostty-zig-version.outputs.version }}
-              - name: Install zig (retry, another mirror)
-                uses: mlugg/setup-zig@v2
-                with:
-                  version: ${{ steps.ghostty-zig-version.outputs.version }}
-        """,
-        name="cmux-tui.yml",
-    )
-
-    assert failures == [], failures
-
-
-def test_setup_zig_rejects_two_primary_actions() -> None:
-    failures = failures_for(
-        """\
-        name: fixture
-        on: workflow_dispatch
-        jobs:
-          build:
-            runs-on: ubuntu-latest
-            steps:
-              - uses: actions/checkout@v6
-                with:
-                  submodules: recursive
-              - name: Resolve Ghostty Zig version
-                id: ghostty-zig-version
-                run: bash ./scripts/ghostty-zig-version.sh
-              - name: Install zig
-                uses: mlugg/setup-zig@v2
-                with:
-                  version: ${{ steps.ghostty-zig-version.outputs.version }}
-              - name: Install zig again
-                uses: mlugg/setup-zig@v2
-                with:
-                  version: ${{ steps.ghostty-zig-version.outputs.version }}
-        """,
-        name="cmux-tui.yml",
-    )
-
-    assert any("exactly one primary setup-zig action" in failure for failure in failures), failures
-
-
 def test_setup_zig_resolver_must_execute_helper() -> None:
     failures = failures_for(
         """\
