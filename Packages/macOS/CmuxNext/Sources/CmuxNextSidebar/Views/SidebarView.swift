@@ -222,6 +222,11 @@ public final class SidebarView: NSView {
         get { list.inlineRename.onEnded }
         set { list.inlineRename.onEnded = newValue }
     }
+    /// The Add Machine row was pressed; the App routes it through the action registry.
+    public var onAddMachine: (() -> Void)? {
+        get { list.onAddMachine }
+        set { list.onAddMachine = newValue }
+    }
     /// The sidebar's chrome reveal changed (the window's title bar buttons follow).
     public var onChromeRevealChange: ((Bool) -> Void)?
     /// An optional view above the bottom card slot and the spaces dots (R114 slot; empty since the

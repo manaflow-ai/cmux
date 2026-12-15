@@ -116,11 +116,11 @@ nonisolated enum SidebarLayoutBytes {
                 fold(id)
             case let .listHeader(header):
                 u8(11)
-                u8(switch header {
-                case .projects: 0
-                case .recents: 1
-                case .addMachine: 2
-                })
+                switch header {
+                case .projects: u8(0)
+                case .recents: u8(1)
+                case .addMachine: u8(2)
+                }
             }
         }
 

@@ -1,0 +1,1 @@
+- 2026-12-15 (lane/rex-sidebar-parity-673, CMUX-673): Sidebar-Look: Leo, 2026-12-15: "Add Machine…". Add a native NEXT sidebar Add Machine row after machine content with a hover-only plus affordance and VoiceOver action; route activation through `machine.add`. Regression: `SidebarRecentsLayoutTests` covers filtering, no groups, no loose Recents rows, and multi-machine placement.
