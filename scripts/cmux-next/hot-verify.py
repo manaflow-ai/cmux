@@ -6,6 +6,7 @@
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
                        [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
+    hot-verify.py inspect --side NAME
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
 
@@ -4744,6 +4745,38 @@ def command_run(args) -> int:
         golden_held.close()
 
 
+def inspect_side(side: Side) -> dict:
+    """Observe a named child once; this is not a capture or input authorization."""
+    result = {"schema": 1, "side": side.name, "state": "unavailable"}
+    if sys.platform != "darwin":
+        result["state"] = "unsupported_platform"
+        return result
+    if not side.exists():
+        return result
+    pid = side.running_pid()
+    if pid is None:
+        result["state"] = "stopped"
+        return result
+    # Inspect only this copy's named endpoint, without the launch-time socket scan.
+    named = side.socket()
+    if not named or rpc(named, "system.identify", timeout=2).get("pid") != pid:
+        result["state"] = "waiting_for_control"
+        return result
+    # Observe a window using the same child-specific selector as the existing look.
+    # A window observation is neither a committed frame nor a grant to view or drive it.
+    wid = window_id(pid)
+    if side.running_pid() != pid:
+        result["state"] = "instance_changed"
+        return result
+    result["state"] = "window_observed" if wid is not None else "waiting_for_window"
+    return result
+
+
+def command_inspect(args) -> int:
+    print(json.dumps(inspect_side(Side(args.side))), flush=True)
+    return EXIT_LOOKED
+
+
 def command_extract(args) -> int:
     """The code a run swapped in, kept: the branch cmux-try/NAME at the commit it ran (the working tree as it was
     then) and a patch of the change (from its fork with the app's commit to that commit) under the cache, so both
@@ -4828,6 +4861,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default=str(ROOT))
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=command_golden)
+    p = sub.add_parser("inspect", help="read a named side copy's process, control and window readiness")
+    p.add_argument("--side", required=True)
+    p.set_defaults(func=command_inspect)
     p = sub.add_parser("extract")
     p.add_argument("--side", required=True)
     p.add_argument("--out")
