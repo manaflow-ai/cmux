@@ -2444,6 +2444,7 @@ jobs:
           python3 tests/test_ci_base_verdict_cadence.py
           python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
+          python3 tests/test_ci_live_code_seed_bounds_its_disk.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_compile_ts_runner_fits.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
