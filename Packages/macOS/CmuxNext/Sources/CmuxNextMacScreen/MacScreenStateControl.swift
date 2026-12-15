@@ -301,6 +301,7 @@ extension MacScreenPages {
         row["luma_variance"] = frames?.lumaVariance.map { .number(($0 * 10).rounded() / 10) } ?? .null
         // Frames macOS never put on the glass (no presented time): left out of the two above.
         row["unpresented_frames"] = frames.map { .number(Double($0.unpresented)) } ?? .null
+        row["misordered_frames"] = frames.map { .number(Double($0.misordered)) } ?? .null
         return .object(row)
     }
 

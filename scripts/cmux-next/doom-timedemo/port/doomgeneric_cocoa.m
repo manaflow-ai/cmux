@@ -154,6 +154,17 @@ static void pump_events(NSDate *until)
                                            inMode:NSDefaultRunLoopMode
                                           dequeue:YES]))
         {
+            // Keys posted to this process while it runs in the background (an app pane drives it so,
+            // CGEventPostToPid) find no key window to route keyDown to: hand them to the view here.
+            if ((ev.type == NSEventTypeKeyDown || ev.type == NSEventTypeKeyUp) && NSApp.keyWindow == nil && view)
+            {
+                if (ev.type == NSEventTypeKeyDown)
+                    [view keyDown:ev];
+                else
+                    [view keyUp:ev];
+                until = nil;
+                continue;
+            }
             [NSApp sendEvent:ev];
             until = nil;   // after the first event, drain without waiting
         }

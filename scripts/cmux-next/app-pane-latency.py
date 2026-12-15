@@ -168,7 +168,7 @@ def run_present(opts, app, scratch):
             if film:
                 film_stop(app)
             got = {k: (row or {}).get(k) for k in ("glass_ms", "present_ms", "frame_interval_ms", "decode_present_ms",
-                                                    "unpresented_frames", "frames_decoded", "fps")}
+                                                    "unpresented_frames", "misordered_frames", "frames_decoded", "fps")}
             got.update({"run": i, "presenter_answered": answer.get("presenter"), "film": film})
             log(f"present {presenter} run {i}: " + json.dumps(got))
             runs.append(got)

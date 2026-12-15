@@ -63,6 +63,9 @@ nonisolated struct MacScreenFrameTimings: Equatable, Sendable {
     /// Frames whose presented handler ran with no presented time from macOS (the window hidden or
     /// off screen): never on the glass, so left out of Present and Decode + Present.
     private(set) var unpresented = 0
+    /// Frames shown with a presented time before their decode (or no decode time): a clock that is not
+    /// the decoder's. Left out of Present, counted so a Present with no samples says why.
+    private(set) var misordered = 0
     /// The decoded picture's luma (Y plane) variance: of the first frame sampled, and of the newest one
     /// (sampled every ``lumaEvery`` frames). Zero is a flat picture (all black or one colour); a real
     /// screen reads well above it. The same measure `cmux-rd view` reports (`lumaVariance`).
@@ -103,7 +106,7 @@ nonisolated struct MacScreenFrameTimings: Equatable, Sendable {
     /// is counted in ``unpresented``: the handler's own time is not the glass.
     mutating func shown(_ times: RemoteViewerFrameTimes) {
         guard times.onGlass else { unpresented += 1; return }
-        guard times.decodedAtNanos > 0, times.decodedAtNanos <= times.presentedAtNanos else { return }
+        guard times.decodedAtNanos > 0, times.decodedAtNanos <= times.presentedAtNanos else { misordered += 1; return }
         glass.add(Double(times.presentedAtNanos - times.decodedAtNanos) / 1e6)
         // Decode + Present needs the host's release time; a replayed movie (`mac_screen.replay`) has none, and
         // its Present stage still counts.

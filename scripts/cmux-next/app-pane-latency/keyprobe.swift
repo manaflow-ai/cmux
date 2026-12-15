@@ -151,6 +151,16 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
     }
 }
 
+// A recording shows its menu bar item, an AppKit window: start and stop it on the main thread
+// (off it, NSStatusBarWindow raises).
+@available(macOS 15.0, *)
+@MainActor func startFilm(_ film: SCStream, _ output: SCRecordingOutput) async throws {
+    try film.addRecordingOutput(output)
+    try await film.startCapture()
+}
+
+@MainActor func stopFilm(_ film: SCStream) async { try? await film.stopCapture() }
+
 func post(_ options: Options, _ event: CGEvent?) {
     guard let event else { return }
     if let pid = options.postPid, !options.postHid { event.postToPid(pid) } else { event.post(tap: .cghidEventTap) }
@@ -218,8 +228,7 @@ func run(_ o: Options) async {
         filmConfig.showsCursor = false
         let film = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: filmConfig, delegate: nil)
         do {
-            try film.addRecordingOutput(output)
-            try await film.startCapture()
+            try await startFilm(film, output)
             recording = film
         } catch {
             FileHandle.standardError.write(Data("keyprobe: no film: \(error)\n".utf8))
@@ -300,7 +309,7 @@ func run(_ o: Options) async {
         if hit == nil { sleepMs(500) }
     }
     try? await stream.stopCapture()
-    if let film = recording as? SCStream { try? await film.stopCapture() }
+    if let film = recording as? SCStream { await stopFilm(film) }
     let sorted = samples.sorted()
     let object: [String: Any] = [
         "count": samples.count, "misses": misses,
