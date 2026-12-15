@@ -228,16 +228,12 @@ impl Hub {
             let mut verdict =
                 page_message.as_ref().and_then(|m| page_rule::judge(&inbox.folds, m, now));
             if let Some(message) = page_message.as_ref()
-                && let Some(ack) = inbox.acks.get(&page_rule::condition_key(message))
+                && let Some(ack) = inbox.acks.get(&page_rule::condition_key(message)).cloned()
             {
-                let same_causes = ack.causes == page_rule::causes(message);
-                let same_or_lower_severity = page_rule::severity_rank(message) <= ack.severity;
-                if same_causes && same_or_lower_severity && !message.fire {
-                    if inbox.acks.remove(&ack.condition).is_some() {
-                        cleared_ack = Some(ack.condition.clone());
-                    }
-                } else if same_causes && same_or_lower_severity {
-                    verdict = Some(page_rule::Verdict::Fold);
+                let (ack_verdict, clear) = page_rule::apply_ack(&ack, message, verdict);
+                verdict = ack_verdict;
+                if clear && inbox.acks.remove(&ack.condition).is_some() {
+                    cleared_ack = Some(ack.condition.clone());
                 }
             }
             let wakes_now = verdict.map_or(wakes_before_rule, |v| v == page_rule::Verdict::Page);

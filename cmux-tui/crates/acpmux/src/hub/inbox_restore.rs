@@ -603,6 +603,7 @@ impl Hub {
                 .find(|item| thread_matches(item, thread, allow_declared_fallback))
                 .map(|item| item.thread.clone())
                 .unwrap_or_else(|| thread.to_owned());
+            let acks = inbox.acks.clone();
             for item in inbox
                 .items
                 .iter_mut()
@@ -619,7 +620,7 @@ impl Hub {
                     "class": item.class, "kind": kind_of(item.class), "at": item.at,
                     "text": item.text, "read": item.read, "details": item.details,
                     "notice": item.tool_notice, "surgeHeld": item.surge_held,
-                    "ack": item_condition(item).and_then(|condition| inbox.acks.get(&condition))
+                    "ack": item_condition(item).and_then(|condition| acks.get(&condition))
                         .map(|a| json!({"by": a.actor, "at": a.at, "why": a.why})),
                 }));
                 if mark_read && !item.read {

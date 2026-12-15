@@ -50,6 +50,7 @@ pub(in crate::hub) enum Verdict {
 }
 
 /// What the rule reads of a message.
+#[derive(Clone, Copy)]
 pub(super) struct Message<'a> {
     pub(super) class: PromptClass,
     pub(super) from: &'a str,
@@ -243,7 +244,7 @@ pub(super) fn key_for(from: &str, title: Option<&str>, condition: Option<&str>) 
 }
 
 pub(super) fn causes_for(condition: Option<&str>, title: Option<&str>) -> Vec<String> {
-    condition
+    let mut causes: Vec<String> = condition
         .filter(|c| !c.trim().is_empty())
         .or(title)
         .unwrap_or_default()
@@ -251,7 +252,10 @@ pub(super) fn causes_for(condition: Option<&str>, title: Option<&str>) -> Vec<St
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(normalize_condition)
-        .collect()
+        .collect();
+    causes.sort_unstable();
+    causes.dedup();
+    causes
 }
 
 fn normalize_condition(condition: &str) -> String {
@@ -270,6 +274,27 @@ pub(super) fn severity_rank(m: &Message<'_>) -> u8 {
 /// Cause tokens let a sender grow an affected set and force a fresh page.
 pub(super) fn causes(m: &Message<'_>) -> Vec<String> {
     causes_for(m.condition, m.title)
+}
+
+/// Apply durable acknowledgement state to a notice's ordinary page verdict.
+///
+/// A non-fire notice is the clear edge for an acknowledged condition. A fire with the same
+/// affected causes and no severity increase stays folded. A changed cause set or raised severity
+/// keeps the ordinary verdict and pages again.
+pub(super) fn apply_ack(
+    ack: &InboxAck,
+    message: &Message<'_>,
+    verdict: Option<Verdict>,
+) -> (Option<Verdict>, bool) {
+    let same_causes = ack.causes == causes(message);
+    let same_or_lower_severity = severity_rank(message) <= ack.severity;
+    if same_causes && same_or_lower_severity && !message.fire {
+        (verdict, true)
+    } else if same_causes && same_or_lower_severity {
+        (Some(Verdict::Fold), false)
+    } else {
+        (verdict, false)
+    }
 }
 
 /// The verdict on `m` at `now` (Unix ms); `None` when it cannot be read: it wakes as before.
