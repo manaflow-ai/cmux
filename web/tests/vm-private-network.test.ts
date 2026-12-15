@@ -11,6 +11,8 @@ import {
   resolveOwnerNetwork,
   revokeVmAccessGrant,
   revokeVmTunnel,
+  teamNetworkCidr,
+  teamNetworkCidrCandidates,
   tunnelSlugForDevice,
 } from "../services/vms/privateNetwork";
 import {
@@ -358,6 +360,16 @@ describe("account slugs", () => {
   });
 });
 
+describe("team network CIDR allocation", () => {
+  test("returns every aligned pool slot in deterministic probe order", () => {
+    const candidates = teamNetworkCidrCandidates("team-1");
+    expect(candidates).toHaveLength(1024);
+    expect(new Set(candidates).size).toBe(1024);
+    expect(candidates[0]).toBe(teamNetworkCidr("team-1"));
+    expect(candidates.every((cidr) => /^10\.(12[89]|1[3-8][0-9]|19[01])\.(0|16|32|48|64|80|96|112|128|144|160|176|192|208|224|240)\.0\/20$/.test(cidr))).toBe(true);
+  });
+});
+
 describe("resolveOwnerNetwork", () => {
   test("directory timeout aborts the lookup signal", async () => {
     let signal: AbortSignal | undefined;
@@ -600,6 +612,7 @@ describe("resolveOwnerNetwork", () => {
     let upserts = 0;
     const repo = {
       ...testRepo({ network: networkRow() }),
+      claimTeamNetworkCidr: ({ candidates }: { candidates: readonly string[] }) => Effect.succeed(candidates[3]!),
       upsertNetwork: () => Effect.sync(() => {
         upserts += 1;
         return networkRow();
@@ -607,7 +620,7 @@ describe("resolveOwnerNetwork", () => {
     } as VmRepositoryShape;
     const gateway = {
       ...testGateway(),
-      ensureNetwork: (_provider: string, options: { slug: string; displayName?: string; membersRule?: boolean }) => {
+      ensureNetwork: (_provider: string, options: { slug: string; displayName?: string; cidr?: string; membersRule?: boolean }) => {
         ensureOptions = options;
         return Effect.succeed({ id: "vpc-created-team", slug: options.slug, cidr: TEAM_NETWORK.cidr, cidrV6: TEAM_NETWORK.cidrV6 });
       },
@@ -621,6 +634,7 @@ describe("resolveOwnerNetwork", () => {
     expect(ensureOptions).toEqual({
       slug: networkSlugForTeam("team-1"),
       displayName: networkSlugForTeam("team-1"),
+      cidr: teamNetworkCidrCandidates("team-1")[3],
       membersRule: false,
     });
     expect(upserts).toBe(0);

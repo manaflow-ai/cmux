@@ -147,10 +147,33 @@ export function userNetworkCidr(userId: string): string {
 }
 
 /**
+ * Production team networks use a separate /20 pool from user networks. The
+ * candidate order is deterministic per team, but every slot is probed so two
+ * teams that hash to the same preferred slot still receive distinct ranges.
+ */
+const TEAM_NETWORK_POOL_BASE = (10 << 24) + (128 << 16);
+const TEAM_NETWORK_POOL_SLOTS = 1024;
+
+/** Every production /20 candidate, starting at the team's preferred slot. */
+export function teamNetworkCidrCandidates(teamId: string): string[] {
+  const preferredSlot = Number.parseInt(accountHash("team-network-cidr", teamId).slice(0, 8), 16) % TEAM_NETWORK_POOL_SLOTS;
+  return Array.from({ length: TEAM_NETWORK_POOL_SLOTS }, (_, offset) => {
+    const base = TEAM_NETWORK_POOL_BASE + ((preferredSlot + offset) % TEAM_NETWORK_POOL_SLOTS) * USER_NETWORK_RANGE_SIZE;
+    return `${[24, 16, 8, 0].map((shift) => (base >>> shift) & 255).join(".")}/20`;
+  });
+}
+
+/** The deterministic first-choice production /20 for a team. */
+export function teamNetworkCidr(teamId: string): string {
+  return teamNetworkCidrCandidates(teamId)[0]!;
+}
+
+/**
  * The provider-side slug for a team's network. Hashed for the same reason as
  * the account slug. Because it is derived from the team id, the provider's
- * network list is the only record of team networks: finding one is a read by
- * this slug, and no cmux table tracks them or their tunnel attachments.
+ * network list remains the record of team network objects: finding one is a
+ * read by this slug, while the control plane separately reserves production
+ * CIDRs before creating a new object.
  */
 export function networkSlugForTeam(teamId: string, env: VmRuntimeEnv = process.env): string {
   return `${namespacedPrefix("team-net", env)}-${accountHash("team-network", teamId)}`;
@@ -208,6 +231,7 @@ type PrivateNetworkingGateway = PrivateNetworkGateway & {
 type PrivateNetworkRepo = {
   readonly findNetwork: NonNullable<VmRepositoryShape["findNetwork"]>;
   readonly upsertNetwork: NonNullable<VmRepositoryShape["upsertNetwork"]>;
+  readonly claimTeamNetworkCidr?: NonNullable<VmRepositoryShape["claimTeamNetworkCidr"]>;
 };
 
 type PrivateNetworkingRepo = PrivateNetworkRepo & {
@@ -256,17 +280,17 @@ function privateNetworkingGateway(gateway: VmProviderGatewayShape, provider: Pro
 }
 
 function privateNetworkRepo(repo: VmRepositoryShape): PrivateNetworkRepo | null {
-  const { findNetwork, upsertNetwork } = repo;
+  const { findNetwork, upsertNetwork, claimTeamNetworkCidr } = repo;
   if (!findNetwork || !upsertNetwork) return null;
-  return { findNetwork, upsertNetwork };
+  return { findNetwork, upsertNetwork, claimTeamNetworkCidr };
 }
 
 function privateNetworkingRepo(repo: VmRepositoryShape): PrivateNetworkingRepo | null {
   const network = privateNetworkRepo(repo);
   const { findTunnel, listUserTunnels, insertTunnel, updateTunnel, revokeTunnel } = repo;
   if (!network || !findTunnel || !listUserTunnels || !insertTunnel || !updateTunnel || !revokeTunnel) return null;
-  const { findNetwork, upsertNetwork } = network;
-  return { findNetwork, upsertNetwork, findTunnel, listUserTunnels, insertTunnel, updateTunnel, revokeTunnel };
+  const { findNetwork, upsertNetwork, claimTeamNetworkCidr } = network;
+  return { findNetwork, upsertNetwork, claimTeamNetworkCidr, findTunnel, listUserTunnels, insertTunnel, updateTunnel, revokeTunnel };
 }
 
 function privateAccessRepo(repo: VmRepositoryShape): PrivateAccessRepo | null {
@@ -367,7 +391,8 @@ function resolveTeamNetwork(input: {
   readonly providerCredential?: ProviderCredential;
   readonly providerMetadata?: Record<string, unknown>;
   readonly providers: PrivateNetworkGateway;
-}): Effect.Effect<TeamNetworkResolution, import("./errors").VmProviderOperationError> {
+  readonly repo: PrivateNetworkRepo;
+}): Effect.Effect<TeamNetworkResolution, VmDatabaseError | import("./errors").VmProviderOperationError> {
   return Effect.gen(function* () {
     if (!input.billingTeamId || input.billingTeamId === input.userId) return { network: null, fallbackReason: "solo_team" as const };
     const getNetwork = input.providers.getNetwork;
@@ -391,12 +416,24 @@ function resolveTeamNetwork(input: {
     if (result.memberIds.length <= 1) return { network: null, fallbackReason: "solo_team" as const };
     // No members-reach-each-other rule: each team VM admits the team network
     // itself, so tunnels reach team VMs but not each other's Macs.
-    // Team networks keep the platform's derived /24 until a collision-safe
-    // allocator exists (review on #63710): a hashed /20 pool can hand two
-    // teams one CIDR, and a member enrolled in both would route both.
+    let cidr: string | undefined;
+    if (vmNetworkNamespace() === null) {
+      // A live production composition must reserve the range before asking
+      // the provider to create the network. Older test compositions without
+      // the claim method fall back to the personal network rather than
+      // silently restoring the collision-prone hash-only allocator.
+      const claimTeamNetworkCidr = input.repo.claimTeamNetworkCidr;
+      if (!claimTeamNetworkCidr) return { network: null, fallbackReason: "no_capability" as const };
+      cidr = yield* claimTeamNetworkCidr({
+        teamId: input.billingTeamId,
+        provider: input.provider,
+        candidates: teamNetworkCidrCandidates(input.billingTeamId),
+      });
+    }
     const network = yield* input.providers.ensureNetwork(input.provider, {
       slug,
       displayName: slug,
+      ...(cidr ? { cidr } : {}),
       membersRule: false,
       providerCredential: input.providerCredential,
       providerProject: providerProject(input.providerMetadata),
@@ -433,7 +470,7 @@ export function resolveOwnerNetwork(input: {
     // falls back to the personal network would otherwise start this read only
     // after the directory and provider round trips finish.
     const [teamResolution, userRow] = yield* Effect.all(
-      [resolveTeamNetwork({ ...input, providers }), repo.findNetwork(input.userId, input.provider)],
+      [resolveTeamNetwork({ ...input, providers, repo }), repo.findNetwork(input.userId, input.provider)],
       { concurrency: 2 },
     );
     const span = trace.getActiveSpan();
