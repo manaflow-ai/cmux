@@ -179,5 +179,48 @@ class SelectTargets(unittest.TestCase):
         self.assertIn("      package_pypi: false\n", text)
 
 
+    def test_stalled_fat_runner_reroutes_to_started_label_in_cloud_health(self):
+        import datetime as dt
+        now = dt.datetime.now(dt.timezone.utc)
+        fresh = (now - dt.timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stale = (now - dt.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        health = json.dumps({
+            "checked": fresh,
+            "labels": {
+                "blacksmith-32vcpu-ubuntu-2404": "stalled",
+                "blacksmith-16vcpu-ubuntu-2404": "stalled",
+                "blacksmith-8vcpu-ubuntu-2404": "started",
+                "nscloud-ubuntu-24.04-amd64-32x64": "started",
+                "nscloud-ubuntu-24.04-amd64-16x32": "started",
+            },
+        })
+        # Stalled 32vcpu prefers healthy CI_OVERFLOW_LINUX_XL.
+        legs = matrix(TARGET_SET="macos", DARWIN_BUILDER="linux", PACKAGE_NPM="false", PACKAGE_PYPI="false",
+                      LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="blacksmith-32vcpu-ubuntu-2404",
+                      CI_CLOUD_LABEL_HEALTH=health, CI_OVERFLOW_LINUX_XL="nscloud-ubuntu-24.04-amd64-32x64")
+        self.assertEqual([l["runner"] for l in legs], ["nscloud-ubuntu-24.04-amd64-32x64"] * 2)
+        # Stalled 16vcpu without XL env still falls back to Namespace 32x64 from the chain.
+        legs = matrix(TARGET_SET="linux", PACKAGE_NPM="false", PACKAGE_PYPI="false",
+                      LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="blacksmith-16vcpu-ubuntu-2404",
+                      CI_CLOUD_LABEL_HEALTH=health)
+        self.assertEqual([l["runner"] for l in legs], ["nscloud-ubuntu-24.04-amd64-32x64"] * 2)
+        # Owned runner (absent from CI_CLOUD_LABEL_HEALTH) stays untouched.
+        legs = matrix(TARGET_SET="linux", PACKAGE_NPM="false", PACKAGE_PYPI="false",
+                      LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="cmux-owned-build-x64",
+                      CI_CLOUD_LABEL_HEALTH=health)
+        self.assertEqual([l["runner"] for l in legs], ["cmux-owned-build-x64"] * 2)
+        # Healthy started label stays untouched.
+        legs = matrix(TARGET_SET="linux", PACKAGE_NPM="false", PACKAGE_PYPI="false",
+                      LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="blacksmith-8vcpu-ubuntu-2404",
+                      CI_CLOUD_LABEL_HEALTH=health)
+        self.assertEqual([l["runner"] for l in legs], ["blacksmith-8vcpu-ubuntu-2404"] * 2)
+        # Stale probe never reroutes.
+        stale_health = json.dumps({"checked": stale, "labels": {"blacksmith-32vcpu-ubuntu-2404": "stalled", "nscloud-ubuntu-24.04-amd64-32x64": "started"}})
+        legs = matrix(TARGET_SET="linux", PACKAGE_NPM="false", PACKAGE_PYPI="false",
+                      LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="blacksmith-32vcpu-ubuntu-2404",
+                      CI_CLOUD_LABEL_HEALTH=stale_health)
+        self.assertEqual([l["runner"] for l in legs], ["blacksmith-32vcpu-ubuntu-2404"] * 2)
+
+
 if __name__ == "__main__":
     unittest.main()

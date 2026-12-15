@@ -16,6 +16,7 @@ the workflow input's default (DEFAULTS; tests/test_cmux_tui_select_targets.py ho
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import sys
@@ -39,6 +40,72 @@ DEFAULTS = {
 
 # The thin and nightly fat musl legs' label: a 24G+ slot on our own boxes (cmuxterm-hq pool.sh); see plan-build's comment.
 FAT_RUNNER = "cmux-owned-build-x64"
+
+# Cloud labels probed by CI_CLOUD_LABEL_HEALTH with at least 24 GiB RAM (the fat musl memory floor):
+# used only when the selected cloud runner is reported "stalled" in a fresh probe.
+HEALTH_MAX_AGE = dt.timedelta(minutes=30)
+FAT_CLOUD_FALLBACKS = (
+    "nscloud-ubuntu-24.04-amd64-32x64",
+    "nscloud-ubuntu-24.04-amd64-16x64",
+    "nscloud-ubuntu-24.04-amd64-16x32",
+    "blacksmith-32vcpu-ubuntu-2404",
+    "blacksmith-16vcpu-ubuntu-2404",
+    "blacksmith-8vcpu-ubuntu-2404",
+)
+
+
+def _parse_iso(raw: object) -> dt.datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=dt.timezone.utc)
+
+
+def resolve_healthy_cloud_runner(label: str, environ: Mapping[str, str], *, now: dt.datetime | None = None) -> str:
+    """Move a stalled cloud runner label to a live >=24 GiB label from fresh CI_CLOUD_LABEL_HEALTH.
+
+    RC run 49401538525 queued all four legs 75+ min on blacksmith-32vcpu-ubuntu-2404 (CMUX_TUI_FAT_RUNNER), and its
+    dispatched replacement 49415885267 queued on blacksmith-16vcpu-ubuntu-2404 (CI_OVERFLOW_LINUX_L), while
+    CI_CLOUD_LABEL_HEALTH already reported both sizes stalled and every Namespace size started. Owned labels are not
+    in CI_CLOUD_LABEL_HEALTH and stay untouched.
+    """
+    if not label:
+        return label
+    raw_health = (environ.get("CI_CLOUD_LABEL_HEALTH") or "").strip()
+    if not raw_health:
+        return label
+    try:
+        health = json.loads(raw_health)
+    except (ValueError, TypeError):
+        return label
+    if not isinstance(health, Mapping):
+        return label
+    checked = _parse_iso(health.get("checked"))
+    labels = health.get("labels")
+    if checked is None or not isinstance(labels, Mapping):
+        return label
+    current = now if now is not None else dt.datetime.now(dt.timezone.utc)
+    if not (dt.timedelta(minutes=-5) <= current - checked <= HEALTH_MAX_AGE):
+        return label
+    if labels.get(label) != "stalled":
+        return label
+    candidates = [
+        (environ.get("CI_OVERFLOW_LINUX_XL") or "").strip(),
+        (environ.get("CI_OVERFLOW_LINUX_L") or "").strip(),
+        *FAT_CLOUD_FALLBACKS,
+    ]
+    for candidate in candidates:
+        if candidate and candidate != label and labels.get(candidate) == "started":
+            print(
+                f"::warning title=cmux-tui stalled runner reroute::{label} is stalled in CI_CLOUD_LABEL_HEALTH "
+                f"(checked {health.get('checked')}); routing build legs to {candidate}",
+                file=sys.stderr,
+            )
+            return candidate
+    return label
 
 
 def linux_runners(env: Mapping[str, str]) -> tuple[str, str]:
@@ -64,6 +131,8 @@ def plan(environ: Mapping[str, str]) -> list[str]:
         env["LINUX_RUNNER"], env["LINUX_FAT_RUNNER"] = environ["LINUX_RUNNER"], environ.get("LINUX_FAT_RUNNER", "")
     else:
         env["LINUX_RUNNER"], env["LINUX_FAT_RUNNER"] = linux_runners({**environ, **env})
+    env["LINUX_FAT_RUNNER"] = resolve_healthy_cloud_runner(env["LINUX_FAT_RUNNER"], environ)
+    env["LINUX_RUNNER"] = resolve_healthy_cloud_runner(env["LINUX_RUNNER"], environ)
     out: list[str] = []
 
     targets = [
