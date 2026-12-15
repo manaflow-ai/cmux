@@ -32,8 +32,16 @@ struct ChatLongBody: View {
                 // One body whatever the level, its text swapped with no animation: two bodies cross-faded,
                 // and the one going drew over the rows below at its old size (verifier 001, P1). The
                 // transcript grows or shrinks the row (`toggleDisclosure`); the body never leaves it.
-                MarkdownView(markdown: shown.text, margin: 0)
-                    .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
+                Group {
+                    // Opened, a chunk of up to 8 KB: UIKit labels, so the tap measures attributed text,
+                    // not SwiftUI's (verifier 005: 80 ms tap frames). The preview stays SwiftUI.
+                    if level > 0, ChatNativeMarkdownBody.draws(shown.text) {
+                        ChatNativeMarkdownBody(text: shown.text)
+                    } else {
+                        MarkdownView(markdown: shown.text, margin: 0)
+                    }
+                }
+                .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
                 foldRow(level: level, shown: shown)
             }
             .clipped()

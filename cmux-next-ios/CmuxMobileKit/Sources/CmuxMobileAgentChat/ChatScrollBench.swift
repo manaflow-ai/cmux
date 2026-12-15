@@ -322,6 +322,8 @@ final class ChatScrollBench: NSObject {
         var cpuStart = 0.0, mainCpuStart = 0.0
         /// The tallest row drawn on screen in the step (a giant card or answer block shown whole).
         var tallestRowPt = 0.0
+        /// The tallest row's kind (`costKind`) and its text's bytes, to tell which row it is across builds.
+        var tallestRow = ""
         /// The `expand` pass: Show more and Show less taps, how far the tapped row's top moved on screen while its
         /// body opened or closed, how far a row above it did, and the most a body grew.
         var expandTaps = 0, expandTopDrift = 0.0, expandAboveDrift = 0.0, expandGrowPt = 0.0, expandDriftFrames = 0
@@ -867,6 +869,13 @@ final class ChatScrollBench: NSObject {
         return -900
     }
 
+    private func noteTallest(_ row: VisibleRow) {
+        guard Double(row.frame.height) > stats.tallestRowPt else { return }
+        stats.tallestRowPt = Double(row.frame.height)
+        let kind = port.list?.row(row.id)
+        stats.tallestRow = (kind?.costKind ?? "?") + " " + row.id.suffix(24)
+    }
+
     /// Before a Show more or Show less tap: whether it snaps, and the row below it as drawn now.
     private func watchSnap(_ id: String, _ row: VisibleRow, _ rows: [VisibleRow]) {
         expandSnaps = port.list?.row(id).map(Self.snapsFold) ?? false
@@ -945,7 +954,7 @@ final class ChatScrollBench: NSObject {
         let bandTop = port.headerBottom() - scrollView.frame.minY
         let bandBottom = port.stackTop() - scrollView.frame.minY
         let rows = visibleRows(scrollView, list).filter { $0.drawn && $0.frame.maxY - offset > bandTop && $0.frame.minY - offset < bandBottom }
-        for row in rows { stats.tallestRowPt = max(stats.tallestRowPt, Double(row.frame.height)) }
+        for row in rows { noteTallest(row) }
         if openPhase == .opening {
             if port.isPositioned(), !rows.isEmpty {
                 stats.openMs = (now - openAskedAt) * 1000
@@ -1025,7 +1034,7 @@ final class ChatScrollBench: NSObject {
         let bandTop = port.headerBottom() - scrollView.frame.minY
         let bandBottom = port.stackTop() - scrollView.frame.minY
         let rows = visibleRows(scrollView, list)
-        for row in rows where row.drawn { stats.tallestRowPt = max(stats.tallestRowPt, Double(row.frame.height)) }
+        for row in rows where row.drawn { noteTallest(row) }
         // Turns that came or went, and rows the list took in or let go (a page's rows go in a few frames after its turns).
         let counts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk, list.layout.items.count]
         let paged = counts != lastCounts
@@ -2001,6 +2010,7 @@ final class ChatScrollBench: NSObject {
         for (name, value) in stats.counts { counts[String(name.dropFirst(5))] = num(value, 1) }
         line["counts"] = counts
         line["tallestRowPt"] = num(stats.tallestRowPt, 0)
+        line["tallestRow"] = stats.tallestRow
         switch step.drive {
         case .expandScan:
             line["expand"] = ["taps": stats.expandTaps, "topDriftPt": num(stats.expandTopDrift, 1), "aboveDriftPt": num(stats.expandAboveDrift, 1),
