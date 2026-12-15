@@ -48,7 +48,7 @@ const ownPathPattern = /^\/(?:docs(?:\/.*)?|pricing)?$/u;
  * billing, downloads, sign-in) are not here, so /next/<them> redirects to the root page.
  */
 const sharedPathPattern =
-  /^\/(?:blog|community|assets|art|jobs|guides|compare|support|enterprise|wall-of-love|privacy-policy|terms-of-service|eula)(?:\/.*)?$/u;
+  /^\/(?:blog|community|download\/confirmation|assets|art|jobs|guides|compare|support|enterprise|wall-of-love|privacy-policy|terms-of-service|eula)(?:\/.*)?$/u;
 
 /** The URL prefix of classic cmux's home page after launch (cmux.com/classic). */
 export const classicEditionPrefix = "/classic";

@@ -123,6 +123,9 @@ describe("cmux NEXT copy of the site, after launch", () => {
 
   test("shared pages answer under /next with cmux NEXT's links", () => {
     expect(route("/next/community")).toEqual({ kind: "rewrite", pathname: "/en/community", locale: null, noindex: true });
+    expect(route("/next/download/confirmation")).toEqual({
+      kind: "rewrite", pathname: "/en/download/confirmation", locale: null, noindex: true,
+    });
     expect(route("/ja/next/blog/zen-of-cmux/")).toEqual({
       kind: "rewrite", pathname: "/ja/blog/zen-of-cmux", locale: "ja", noindex: true,
     });

@@ -3,6 +3,7 @@ import {
   CLASSIC_RELEASE_TAG,
   DOWNLOAD_URL,
   downloadConfirmationHref,
+  isDownloadConfirmationPath,
   macDownloadUrl,
   otherMacDownloadArches,
   parseMacDownloadArch,
@@ -49,11 +50,14 @@ describe("macOS architecture download URLs and confirmation params", () => {
       "/download/confirmation?dl=1&arch=universal",
     );
     expect(downloadConfirmationHref({ arch: "arm64", edition: "next" })).toBe(
-      "/download/confirmation?dl=1&edition=next",
+      "/next/download/confirmation?dl=1",
     );
     expect(downloadConfirmationHref({ arch: "x86_64", edition: "next" })).toBe(
-      "/download/confirmation?dl=1&arch=x86_64&edition=next",
+      "/next/download/confirmation?dl=1&arch=x86_64",
     );
+    expect(isDownloadConfirmationPath("/download/confirmation")).toBe(true);
+    expect(isDownloadConfirmationPath("/next/download/confirmation")).toBe(true);
+    expect(isDownloadConfirmationPath("/")).toBe(false);
 
     expect(parseMacDownloadArch(null)).toBe("arm64");
     expect(parseMacDownloadArch("invalid")).toBe("arm64");
