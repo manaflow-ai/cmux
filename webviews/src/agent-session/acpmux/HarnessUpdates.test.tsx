@@ -263,10 +263,10 @@ test("the chat's own offer leads, then the others; each Update runs its own upda
   expect(view.container.querySelector(".acpmux-harness-updates-title")?.getAttribute("title")).toBe(
     "New models often need the latest version.",
   );
-  // Skip This Version is the chat's own row's, and shows with the versions (Option held).
+  // Skip This Version shows for every row when Option is held, and every row has a dismiss control at rest.
   await holdOption(true);
   expect(view.rowOf("claude")!.querySelector(".acpmux-harness-update-skip")).not.toBeNull();
-  expect(view.rowOf("codex")!.querySelector(".acpmux-harness-update-skip")).toBeNull();
+  expect(view.rowOf("codex")!.querySelector(".acpmux-harness-update-skip")).not.toBeNull();
   await holdOption(false);
 
   await view.click(view.rowOf("claude")!.querySelector(".acpmux-harness-update-run"));
@@ -440,3 +440,91 @@ for (const version of [undefined, " ", "1.19.0"]) {
     expect(view.rowOf("opencode")?.getAttribute("data-phase")).toBe("failed");
   });
 }
+
+// Issue #84120: every update row (including non-own harnesses such as OpenClaw) has a visible
+// dismiss control at rest that persists per harness+version and returns only for a newer version.
+const openclaw = outdated("openclaw", "1.2.0", "1.2.3");
+
+test("dismissing a non-own update row (e.g. OpenClaw) persists per harness+version and returns for a newer version", async () => {
+  const view = await mount([openclaw, codex]);
+  const dismissOpenClaw = view.rowOf("openclaw")!.querySelector<HTMLButtonElement>("[data-harness-update-dismiss]");
+  expect(dismissOpenClaw).not.toBeNull();
+  expect(view.rowOf("codex")!.querySelector("[data-harness-update-dismiss]")).not.toBeNull();
+
+  await view.click(dismissOpenClaw);
+  expect(view.names()).toEqual(["codex"]);
+  expect(JSON.parse(localStorage.getItem(SKIPPED) ?? "{}")).toEqual({ openclaw: "1.2.3" });
+
+  // Same version stays dismissed on re-render.
+  await view.draw([openclaw, codex]);
+  expect(view.names()).toEqual(["codex"]);
+
+  // A newer version brings the row back.
+  await view.draw([outdated("openclaw", "1.2.0", "1.2.4"), codex]);
+  expect(view.names()).toEqual(["openclaw", "codex"]);
+});
+
+test("dismissing the last update row removes the footer; dismissing a shared binary hides all its profiles", async () => {
+  const view = await mount([openclaw]);
+  await view.click(view.rowOf("openclaw")!.querySelector("[data-harness-update-dismiss]"));
+  expect(view.container.querySelector("[data-harness-updates]")).toBeNull();
+
+  // Shared binary (claude + cmux): dismissing once hides both profiles for that version.
+  await view.draw([claudeAt("claude"), claudeAt("cmux"), codex]);
+  expect(view.names()).toEqual(["claude", "codex"]);
+  await view.click(view.rowOf("claude")!.querySelector("[data-harness-update-dismiss]"));
+  expect(view.names()).toEqual(["codex"]);
+  await view.draw([claudeAt("cmux"), claudeAt("claude"), codex]);
+  expect(view.names()).toEqual(["codex"]);
+});
+
+test("dismiss is disabled while updating, works on failed rows, and calls offer.skip for the chat's own row", async () => {
+  let ownSkipped = 0;
+  const offer: UpdateOffer = {
+    harness: "claude",
+    agent: "Claude Code",
+    version: "2.1.30",
+    latest: "2.1.34",
+    update: () => undefined,
+    updateWith: () => undefined,
+    skip: () => {
+      ownSkipped++;
+    },
+  };
+  const view = await mount([openclaw], offer);
+
+  // Own offer row has a visible dismiss control at rest.
+  const dismissOwn = view.rowOf("claude")!.querySelector<HTMLButtonElement>("[data-harness-update-dismiss]");
+  expect(dismissOwn).not.toBeNull();
+  await view.click(dismissOwn);
+  expect(ownSkipped).toBe(1);
+
+  // While updating, dismiss is disabled; once failed, dismiss hides the row and persists the skip.
+  await view.click(view.rowOf("openclaw")!.querySelector(".acpmux-harness-update-run"));
+  const dismissBusy = view.rowOf("openclaw")!.querySelector<HTMLButtonElement>("[data-harness-update-dismiss]");
+  expect(dismissBusy?.disabled).toBe(true);
+  await act(async () => view.calls[0]!.resolve({ ok: false, error: "npm error" }));
+  const dismissFailed = view.rowOf("openclaw")!.querySelector<HTMLButtonElement>("[data-harness-update-dismiss]");
+  expect(dismissFailed?.disabled).toBe(false);
+  await view.click(dismissFailed);
+  expect(view.names()).toEqual(["claude"]);
+  expect(JSON.parse(localStorage.getItem(SKIPPED) ?? "{}")).toEqual({ openclaw: "1.2.3" });
+});
+
+test("dismissing still hides a row when localStorage.setItem throws over an older skipped version", async () => {
+  const view = await mount([openclaw, codex]);
+  localStorage.setItem(SKIPPED, JSON.stringify({ openclaw: "1.2.2" }));
+  await view.draw([openclaw, codex]);
+  expect(view.names()).toEqual(["openclaw", "codex"]);
+
+  const originalSetItem = localStorage.setItem.bind(localStorage);
+  localStorage.setItem = () => {
+    throw new Error("QuotaExceededError");
+  };
+  try {
+    await view.click(view.rowOf("openclaw")!.querySelector("[data-harness-update-dismiss]"));
+    expect(view.names()).toEqual(["codex"]);
+  } finally {
+    localStorage.setItem = originalSetItem;
+  }
+});

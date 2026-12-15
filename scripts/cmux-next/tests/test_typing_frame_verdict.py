@@ -98,6 +98,39 @@ class SeedShort(unittest.TestCase):
         self.assertTrue(bench.seed_short({"requested": 100000, "rows": 0}))
 
 
+class LaunchProbe(unittest.TestCase):
+    def test_lazy_first_key_keeps_samples_from_repeated_launches_separate(self):
+        paths, measured = [], []
+
+        def rpc(method, *args, **kwargs):
+            if method == "debug.key":
+                # The app creates its probe on first use, after type_keys counted existing rows.
+                path = app.call_args.kwargs["env"]["CMUX_NEXT_TYPING_PROBE"]
+                paths.append(path)
+                with open(path, "w") as output:
+                    output.write(f"index,complete,commit_ms\n0,1,{len(paths)}\n")
+            return {}
+
+        def measure(phase, pid):
+            rows, _, _ = bench.type_keys(1, {}, "commit_ms")
+            measured.append([row["commit_ms"] for row in rows])
+
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(bench, "BenchApp") as app, \
+                mock.patch.multiple(bench, OUT=out, PROBE=os.path.join(out, "typing.csv"), rpc=rpc,
+                                    wait_until=mock.DEFAULT, results={"runs": []}, LOAD={}, app=None,
+                                    SESSION="light", SOCKET="", CONFIG="", LAUNCH_SWITCH=None, ROUND=0, ARM=None), \
+                mock.patch.multiple(bench.opts, surfaces="home", rounds=1, interval=0), \
+                mock.patch.dict(bench.SURFACES, {"home": measure}):
+            app.return_value.scratch = out
+            for _ in range(2):
+                bench.run_session("light", ["idle"], "blur-glassClear")
+
+            self.assertEqual(measured, [["1"], ["2"]])
+            self.assertEqual(paths[0], os.path.join(out, "typing.csv"))
+            self.assertNotEqual(paths[0], paths[1])
+            self.assertTrue(all(os.path.isfile(path) for path in paths))
+
+
 class KeyVerdicts(unittest.TestCase):
     """A surface whose keys the key router consumes measures nothing, and before key_verdicts said nothing about why:
     #45273's fleet run typed 80 keys into the chat and read 0 probe rows with no reason named (2026-11-23). What
