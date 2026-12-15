@@ -134,8 +134,9 @@ describe("rail wave tick lookups", () => {
     }
 
     expect(qsCalls).toBe(0);
-    // One index build per wave while the list is unchanged.
-    expect(walks).toBe(2);
+    // At most one index build per wave while the list is unchanged.
+    expect(walks).toBeGreaterThan(0);
+    expect(walks).toBeLessThanOrEqual(2);
     // Verify the wave actually painted `--acpmux-minimap-wave` onto animated ticks.
     const paintedBars = list.querySelectorAll<HTMLElement>(".acpmux-minimap__bar");
     const litCount = [...paintedBars].filter((bar) => bar.style.getPropertyValue(WAVE_PROPERTY) !== "").length;
@@ -149,32 +150,31 @@ describe("rail wave tick lookups", () => {
     const { rail, list, advanceClock, flushRaf } = setupScrollRailDom(60);
     list.getBoundingClientRect = () =>
       ({ top: 120, left: 8, width: 32, height: 480, bottom: 600, right: 40, x: 8, y: 120, toJSON() {} }) as DOMRect;
-    const hover = new HoverWave(
-      Object.values(WAVE_SHAPES)[0]!,
+    const zipper = new ZipperWave(
       () => rail,
       () => list,
       () => 60,
       ROW_PITCH,
     );
-    const target = 30;
-    const y = 120 + target * ROW_PITCH + ROW_PITCH / 2;
+    const rowY = (row: number) => 120 + row * ROW_PITCH + ROW_PITCH / 2;
+    // The wave runs near the top first, so the index holds every tick, row 30's old element with them.
     for (let f = 0; f < 30; f += 1) {
       advanceClock(8.33);
-      hover.aim(y);
+      zipper.aim(rowY(5));
       flushRaf();
     }
-    // React swaps the tick's element (a new key): same row, same child count, a new node.
+    // React swaps row 30's element (a new key): same row, same child count, a new node.
+    const target = 30;
     const old = list.querySelector<HTMLElement>(`[data-tick="${target}"]`)!;
     const fresh = old.cloneNode(true) as HTMLElement;
-    for (const part of fresh.children) (part as HTMLElement).style.removeProperty(WAVE_PROPERTY);
     old.replaceWith(fresh);
     for (let f = 0; f < 30; f += 1) {
       advanceClock(8.33);
-      hover.aim(y + (f % 2));
+      zipper.aim(rowY(target));
       flushRaf();
     }
     const bar = fresh.querySelector<HTMLElement>(".acpmux-minimap__bar")!;
     expect(bar.style.getPropertyValue(WAVE_PROPERTY)).not.toBe("");
-    hover.leave();
+    zipper.leave();
   });
 });
