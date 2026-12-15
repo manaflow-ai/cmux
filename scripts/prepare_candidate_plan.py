@@ -103,9 +103,28 @@ def inspect(c, read):
             verifier, tested = job(f"Verify final nightly DMG ({arch})", verify)
         uploaded, upload = signer, signed
         prefix = f"Artifact {name} successfully finalized. Artifact ID "
+        stem = f"{PREFIX[c['track']]}-{arch}"
+        filename = f"{stem}-{c['build']}.dmg"
         if one and not any(s.startswith(prefix) for s in signed):
             uploaded, upload = job("nightly-next-variant-from-r2")
-        require({s for s in upload if s.startswith(prefix)} == {prefix + str(pin["id"])}, "different upload")
+            for key, value in (("NIGHTLY_BUILD", c["build"]), ("CHANNEL_DMG_PREFIX", PREFIX[c["track"]])):
+                field = f"  {key}: "
+                require({s for s in upload if s.startswith(field)} == {field + value}, f"wrong R2 {key}")
+            marker = " from R2 matches the tested digest"
+            require([s.split(marker)[0] for s in upload if marker in s] ==
+                    [f"{filename} ({pin['dmg_sha256']})"], "different R2 download")
+        # Matrix jobs upload several artifacts. Bind the digest emitted by
+        # upload-artifact to its following finalization, not an unrelated ZIP.
+        uploads = []
+        digest = None
+        for line in upload:
+            if line.startswith("SHA256 digest of uploaded artifact is "):
+                digest = line.split()[-1]
+            elif line.startswith("Artifact ") and " successfully finalized. Artifact ID " in line:
+                if line.startswith(prefix):
+                    uploads.append((line[len(prefix):], digest))
+                digest = None
+        require(uploads == [(str(pin["id"]), pin["zip_sha256"])], "different upload")
         for log in (signed, tested):
             for key, value in (("NIGHTLY_VARIANT", arch), ("NIGHTLY_BUILD", c["build"]), ("TRACK", c["track"])):
                 field = f"  {key}: "
@@ -113,8 +132,6 @@ def inspect(c, read):
         for s in signed + tested + upload:
             if s.startswith(("  BUILD_SHA: ", "  SOURCE_SHA: ")):
                 require(s.split(": ", 1)[1] == c["source_sha"], "mixed sources")
-        stem = f"{PREFIX[c['track']]}-{arch}"
-        filename = f"{stem}-{c['build']}.dmg"
         tested_files = [s.split("  ", 1) for s in tested if re.fullmatch(r"[0-9a-f]{64}  .+\.dmg", s)]
         require([pin["dmg_sha256"], filename] in tested_files, "missing tested DMG")
         require(all(digest == pin["dmg_sha256"] for digest, name in tested_files
