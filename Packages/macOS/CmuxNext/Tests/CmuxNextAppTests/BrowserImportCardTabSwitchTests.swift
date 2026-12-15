@@ -93,7 +93,12 @@ import Testing
 
         tab.pane.show(tab.chrome)
         tab.pane.layoutSubtreeIfNeeded()
-        #expect(tab.shows(card), "its tab shows again, and so does the card")
+        #expect(tab.shows(card), """
+            its tab shows again, and so does the card: card window \(String(describing: card.window)) parent \(String(describing: card.window?.parent)), \
+            card hidden \(card.isHidden) in hidden \(card.isHiddenOrHasHiddenAncestor), superview \(String(describing: card.superview)), \
+            chrome window \(String(describing: tab.chrome.window)) hidden \(tab.chrome.isHiddenOrHasHiddenAncestor) superview \(String(describing: tab.chrome.superview)), \
+            content \(String(describing: tab.pane.content)), current card \(String(describing: tab.chrome.currentCookieImportCard)) same \(tab.chrome.currentCookieImportCard === card)
+            """)
         // Leo, 2026-11-08: "the import cookies from google chrome card flickers sometimes". A card
         // presented again moves its page to a new view, which draws a blank frame at full opacity.
         #expect(card.superview === clip, "it waited hidden in place: the same present, no blank frame")
