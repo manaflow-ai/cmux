@@ -50,6 +50,11 @@ case "${1:-}" in
     rm -rf "$dd"
     $seed record "$PWD" "$dd"
     CMUX_LIVE_CODE_SEED=0 CMUX_LIVE_CODE_DERIVED_DATA="$dd" ./scripts/live-code/build.sh "${CMUX_LIVE_CODE_SEED_OUT:-${TMPDIR:-/tmp}/cmux-live-code-seed-out}" "$tag" "$config"
+    # The build wrote an index store (Index.noindex), which the prune below drops: first make it the commit's Swift
+    # SCIP index in R2 (scripts/code-index/swift-scip.sh; no compile, a minute or two). Never fails the seed.
+    if [[ "${CMUX_CODE_INDEX_SWIFT:-1}" != 0 ]]; then
+      bash scripts/code-index/swift-scip.sh "$dd" "$rev" || echo "live-code seed: no Swift code index for $rev"
+    fi
     # The prune with a larger bound than compile admission's 12 GiB (seed_derived_data.py MAX_RAW_BYTES, a copy of
     # cmux-infra): the live code debug DerivedData is 17.4 GB after the prune against a 25 min cold build
     # (cmux38, 2026-12-08), so at 12 GiB it was never saved. CMUX_LIVE_CODE_SEED_MAX_GIB sets it (default 24).
