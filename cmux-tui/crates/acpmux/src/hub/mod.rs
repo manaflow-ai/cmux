@@ -593,6 +593,7 @@ mod usage_warnings_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod v1_source;
 mod verify;
+pub(crate) mod policy_access;
 pub(crate) mod views;
 pub mod vm_boundary;
 pub mod vm_host;
