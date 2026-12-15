@@ -9,6 +9,17 @@ import OSLog
 import SwiftUI
 import UIKit
 
+#if DEBUG
+/// Whether the transcript lists made in this task ignore memory warnings. A unit test that counts
+/// the turns its list holds sets it (`$ignoredInThisTest.withValue(true)`) around the making of
+/// its transcript: the full kit run has suites that post the system's warning on purpose
+/// (`AgentCardRasterMemoryTests`, `FeedWebLeaseTests`), and each one spilled every other suite's
+/// open list down to `AgentChatStore.pressureKeep` turns mid-test.
+enum ChatListMemoryPressure {
+    @TaskLocal static var ignoredInThisTest = false
+}
+#endif
+
 /// The transcript's one-column layout: each row's frame is its gap plus the sum of the
 /// heights above it. A row's height is known once its cell measured it, kept per
 /// (row id, content revision, disclosures, width, text size), and estimated until then. Visible rows
@@ -753,6 +764,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let collectionView: ChatTranscriptCollectionView
     let layout: ChatTranscriptLayout
     private(set) var store: AgentChatStore
+    #if DEBUG
+    /// `ChatListMemoryPressure.ignoredInThisTest` when this list was made.
+    private let ignoresMemoryPressure = ChatListMemoryPressure.ignoredInThisTest
+    #endif
     let surface: AgentChatSurface
     /// What the list shows: the store's turns, or a subagent's transcript.
     private(set) var source: ChatTranscriptSource
@@ -1632,6 +1647,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// A memory warning: every turn above the one the reader is on goes to disk.
     func relieveMemoryPressure() {
+        #if DEBUG
+        if ignoresMemoryPressure { return }
+        #endif
         guard source.pagesHistory else { return }
         if steady != nil, !surface.following {
             spillAroundReader(keeping: AgentChatStore.pressureKeep)

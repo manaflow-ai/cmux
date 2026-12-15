@@ -23,6 +23,8 @@ mod cancel_list_reply;
 mod cancel_owner;
 mod cancel_peer_link;
 mod cancel_request;
+#[cfg(unix)]
+mod cancel_trace;
 mod carrier_team;
 mod catalog_rpc;
 mod chats_activity;
