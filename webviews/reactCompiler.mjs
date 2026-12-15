@@ -17,6 +17,31 @@ import { viteCacheDir } from "./dev-server/viteCacheDir.mjs";
 
 export const REACT_COMPILER_TARGET = "19";
 
+/**
+ * CMUX_VITE_TRANSFORM_CACHE, the folder the React Compiler's output is kept in, or undefined for none:
+ * unset, empty or `off`. scripts/cmux-next/build-web-bundles.sh defaults it to a per-user folder.
+ */
+export function transformCacheDir(value = process.env.CMUX_VITE_TRANSFORM_CACHE) {
+  const dir = value?.trim();
+  return dir && dir !== "off" ? dir : undefined;
+}
+
+/**
+ * sha256 of the code that sets the compiler's options (this file, and `extra` files such as the esbuild
+ * plugin), so a cached output is never served after those options change. bun.lock in the keys covers
+ * the compiler's own version.
+ */
+export function transformCacheCodeDigest(...extra) {
+  const hash = crypto.createHash("sha256");
+  for (const file of [fileURLToPath(import.meta.url), ...extra]) {
+    try {
+      hash.update(fs.readFileSync(file));
+    } catch {}
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+}
+
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -65,13 +90,13 @@ export function reactWithCompiler(mode = reactCompilerMode()) {
  * 60 s and more with the shard's other files beside it, which put files that run in 30 s over
  * their 120 s limit and timed out their gallery warm-ups. The key is the module id (relative to webviews/), its
  * environment and type, the exact code handed to the pass and the lockfile, so a hit is the output
- * that pass would make. Unset (dev servers, bundles), nothing changes.
+ * that pass would make, and the code of this file. Unset or `off`, nothing changes.
  * @template T
  * @param {T} pending the plugin, or the promise of it
  * @param {string} [dir]
  * @returns {T}
  */
-function withTransformCache(pending, dir = process.env.CMUX_VITE_TRANSFORM_CACHE) {
+function withTransformCache(pending, dir = transformCacheDir()) {
   if (!dir) return pending;
   // `@rolldown/plugin-babel` returns its plugin as a promise, which Vite awaits.
   return /** @type {T} */ (Promise.resolve(pending).then((plugin) => cacheTransforms(plugin, dir)));
@@ -86,7 +111,8 @@ function cacheTransforms(plugin, dir) {
       .update(fs.readFileSync(path.join(webviews, "bun.lock")))
       .digest("hex");
   } catch {}
-  const salt = JSON.stringify([REACT_COMPILER_TARGET, lock]);
+  // This file's code is in the key: it sets the Babel options (include, exclude, presets).
+  const salt = JSON.stringify([REACT_COMPILER_TARGET, lock, transformCacheCodeDigest()]);
   const handler = plugin.transform.handler;
   plugin.transform.handler = async function (code, id, opts) {
     const key = crypto
