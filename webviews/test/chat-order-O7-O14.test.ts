@@ -242,8 +242,7 @@ test("O8c: a composited live line waits at its drawn top for the reply to clear"
   // TanStack places the next turn's live line with a transform. Its offsetTop stays zero.
   const line = p.draw(LIVE_THINKING, "thinking", 0, 22, "acpmux-row--enter");
   line.style.transform = "translateY(184.75px)";
-  const box = line.getBoundingClientRect();
-  line.getBoundingClientRect = () => ({ ...box, y: 184.75, top: 184.75, bottom: 206.75 });
+  line.getBoundingClientRect = () => new p.dom.window.DOMRect(0, 184.75, 100, line.offsetHeight);
   const fold = playTurnEnd(p.thread, capture, "chat")!;
   try {
     const mine = p.played.filter((e) => e.node === line);
