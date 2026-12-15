@@ -151,7 +151,9 @@ import Testing
             let store = AgentChatStore(source: source)
             for _ in 0..<200 { await Task.yield() }
             store.send(prompt: "fix the build")
-            for _ in 0..<4000 where store.turns.first?.id != "t1" { await Task.yield() }
+            // Awaits the Mac's record: a count of main-actor yields (4000) ran past the test's minute
+            // when every kit suite shared the main thread, each yield waiting behind their work.
+            try await waitUntil("\(reason): the Mac's record", within: .seconds(20)) { store.turns.first?.id == "t1" }
             #expect(mac.prompts.map(\.text) == ["fix the build"], "\(reason): sent once, on the next channel")
             #expect(store.turns.map(\.id) == ["t1"], "\(reason)")
             #expect(recovered == 1, "\(reason)")

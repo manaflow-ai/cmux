@@ -266,6 +266,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var shown: DaemonClient?
         /// Whether the conversation is on screen now, as its session last said.
         nonisolated let onScreen = OSAllocatedUnfairLock(initialState: false)
+        #if DEBUG
+        /// Tests: the messages this actor decoded, and how many of them on the main thread
+        /// (none: a page of the Mac's costs the main thread no decoding, whatever else runs on it).
+        nonisolated let decodeThreads = OSAllocatedUnfairLock(initialState: (all: 0, onMain: 0))
+        #endif
         private var settlingShown = false
         /// Changes the shown channel brought ahead of the kept one, by `rev`, until the order gives them.
         private var heldChanges: [UInt64: [String: Any]] = [:]
@@ -617,6 +622,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// `fromPage`: the object came from a history page, which may be older than an event this actor
         /// took while the page was on its way. `readsAttachments`: false for a page nobody draws.
         private func decode(_ object: [String: Any], fromPage: Bool = false, readsAttachments: Bool = true) -> ConversationMessage? {
+            #if DEBUG
+            let onMain = pthread_main_np() != 0
+            decodeThreads.withLock { $0.all += 1; if onMain { $0.onMain += 1 } }
+            #endif
             if readsAttachments { readAttachments(for: object, fromPage: fromPage) }
             let asked = ChiefQuestionFeed.questions(in: object)
             questionFeed.update(asked.questions, seq: asked.seq, messageID: object["id"] as? String)

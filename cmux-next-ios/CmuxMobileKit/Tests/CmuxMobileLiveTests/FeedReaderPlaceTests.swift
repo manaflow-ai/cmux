@@ -24,8 +24,13 @@ import UIKit
     }
 
     @MainActor final class Host {
-        let list = FeedListController(context: FeedRowContext(store: FeedStore(items: [])), swipe: FeedSwipeCoordinator(),
-                                      control: FeedListControl())
+        /// This host's keyboard: its list hears only the frames this test posts. On the default center it
+        /// heard every keyboard in the test process (the kit runs every suite at once: another suite's
+        /// field taking or leaving the keyboard, a terminal test's hidden frame), and a reply case settled
+        /// with the list's keyboard top at the screen's bottom (`keyboard 912`), its field 265 pt under
+        /// the keyboard the test raised.
+        let keyboardCenter: NotificationCenter
+        let list: FeedListController
         let window = UIWindow(frame: UIScreen.main.bounds)
         let ids: [String]
         /// The events as the store last gave them.
@@ -33,6 +38,10 @@ import UIKit
         var table: UITableView { list.collectionView! }
 
         init(_ items: [FeedItem]) {
+            let keyboard = NotificationCenter()
+            keyboardCenter = keyboard
+            list = FeedListController(context: FeedRowContext(store: FeedStore(items: [])), swipe: FeedSwipeCoordinator(),
+                                      control: FeedListControl(), keyboardNotifications: keyboard)
             ids = items.map(\.id)
             self.items = items
             window.rootViewController = FeedCollectionController(collection: list.makeView())
@@ -338,7 +347,7 @@ import UIKit
         defer { host.close() }
         await host.settle()
         host.list.setBottomRoom(68)
-        let keyboard = Self.raiseKeyboard()
+        let keyboard = Self.raiseKeyboard(host)
         await host.settle()
         let id = lines.atTheListsEnd ? host.ids.last! : Self.reply
         if lines.atTheListsEnd {
@@ -452,7 +461,7 @@ import UIKit
         let traced = Set(host.trace)
         host.list.rowToggleReply(id)
         host.window.endEditing(true)
-        let keyboard = Self.raiseKeyboard(duration: 0.25)
+        let keyboard = Self.raiseKeyboard(host, duration: 0.25)
         await host.settle()
         await Self.frames(3)
         let moves = host.trace.filter { !traced.contains($0) }
@@ -492,11 +501,12 @@ import UIKit
         return (row, bottom, after("keyboard").flatMap(Int.init))
     }
 
-    /// Posts a docked keyboard's frame (336 pt, no animation unless `duration`), as the keyboard does when it rises.
-    @discardableResult static func raiseKeyboard(duration: Double = 0) -> CGRect {
+    /// Posts a docked keyboard's frame (336 pt, no animation unless `duration`) to `host`'s list, as the keyboard
+    /// does when it rises.
+    @discardableResult static func raiseKeyboard(_ host: Host, duration: Double = 0) -> CGRect {
         let screen = UIScreen.main.bounds
         let keyboard = CGRect(x: 0, y: screen.maxY - 336, width: screen.width, height: 336)
-        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+        host.keyboardCenter.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
             UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboard),
             UIResponder.keyboardAnimationDurationUserInfoKey: duration,
             UIResponder.keyboardAnimationCurveUserInfoKey: 7,
@@ -526,7 +536,7 @@ import UIKit
         FeedRouting.shared.sendPrompt = { _, _ in .sent(chat) }
         await host.settle()
         host.list.setBottomRoom(68)
-        let keyboard = Self.raiseKeyboard()
+        let keyboard = Self.raiseKeyboard(host)
         await host.settle()
         let id = Self.reply
         host.list.rowToggleReply(id)
@@ -662,7 +672,7 @@ import UIKit
         await host.settle()
         if keyboard {
             host.list.setBottomRoom(68)
-            Self.raiseKeyboard()
+            Self.raiseKeyboard(host)
             await host.settle()
         }
         await host.place(Self.long, above: 0)
@@ -774,7 +784,7 @@ import UIKit
         defer { host.close() }
         await host.settle()
         host.list.setBottomRoom(68)
-        let keyboard = Self.raiseKeyboard()
+        let keyboard = Self.raiseKeyboard(host)
         let root = host.window.rootViewController!
         root.additionalSafeAreaInsets.bottom = keyboard.height - host.window.safeAreaInsets.bottom
         await host.settle(.milliseconds(100))
@@ -783,7 +793,7 @@ import UIKit
         root.additionalSafeAreaInsets.bottom = 0
         host.window.layoutIfNeeded()
         let screen = UIScreen.main.bounds
-        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+        host.keyboardCenter.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
             UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: CGRect(x: 0, y: screen.maxY, width: screen.width, height: keyboard.height)),
             UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
             UIResponder.keyboardAnimationCurveUserInfoKey: 7,
@@ -805,7 +815,7 @@ import UIKit
         host.list.setBottomRoom(68)
         let screen = UIScreen.main.bounds
         func keyboard(_ frame: CGRect) {
-            NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            host.keyboardCenter.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
                 UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: frame),
                 UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
                 UIResponder.keyboardAnimationCurveUserInfoKey: 7,

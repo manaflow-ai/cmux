@@ -398,7 +398,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var keyboardDock: MobileKeyboardDock!
     /// Keyboard notifications for `keyboardDock`; the controller lives as
     /// long as its tab, so it hears every one from its creation on.
-    private let keyboardTracker = MobileKeyboardFrameTracker()
+    private let keyboardTracker: MobileKeyboardFrameTracker
+    /// Where the keyboard's notifications come from: UIKit's (`.default`) in
+    /// the app. A test gives a center of its own, so a keyboard another test
+    /// in the process raises or posts never moves this page's rows.
+    let keyboardNotifications: NotificationCenter
     /// A drag that began while following the prompt with the keyboard up:
     /// a downward drag dismisses the keyboard and the content stays pinned
     /// to the composer, row for row (SPEC M6).
@@ -406,9 +410,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var dragPinsToComposer: Bool { dragPin.pinning }
     private var pinningDrag = false
 
-    init(model: TerminalModel, chrome: TerminalChrome = .standalone) {
+    init(model: TerminalModel, chrome: TerminalChrome = .standalone,
+         keyboardNotifications: NotificationCenter = .default) {
         self.model = model
         self.chrome = chrome
+        self.keyboardNotifications = keyboardNotifications
+        keyboardTracker = MobileKeyboardFrameTracker(notificationCenter: keyboardNotifications)
         super.init(nibName: nil, bundle: nil)
         model.controller = self
     }
@@ -826,7 +833,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         surface.onStickyChange = { [weak self] sticky in self?.model.sticky = sticky }
 
-        let center = NotificationCenter.default
+        let center = keyboardNotifications
         center.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboardDidShow(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)

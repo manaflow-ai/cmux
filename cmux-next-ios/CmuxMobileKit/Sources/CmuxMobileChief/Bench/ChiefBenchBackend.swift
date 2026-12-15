@@ -153,7 +153,7 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
                 try? await Task.sleep(for: .milliseconds(1_500 + slot * 170))
                 var turn = slot
                 while await engine.isOpen(connection) {
-                    await engine.stream(run: slot, words: config.pressureWords(turn: turn), wordsPerSecond: config.pressureWordsPerSecond)
+                    await engine.stream(run: slot, words: config.pressureWords(turn: turn), wordsPerSecond: config.pressureWordsPerSecond, on: connection)
                     turn += config.pressureStreams
                     try? await Task.sleep(for: .milliseconds(config.pressureRestMs))
                 }
@@ -163,8 +163,8 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
         Task { [engine] in
             while true {
                 try? await Task.sleep(for: .milliseconds(config.pressureBurstEveryMs))
-                guard await engine.isOpen(connection) else { return }
-                await engine.burst(config.pressureBurst)
+                // Checked again inside the engine: the connection can close between the two hops.
+                guard await engine.burst(config.pressureBurst, on: connection) else { return }
             }
         }
     }
@@ -327,17 +327,23 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
             continuation?.yield(.readState(ConversationReadState(lastReadSeq: read, unreadCount: 0, headSeq: head)))
         }
 
-        func burst(_ count: Int) {
+        /// `count` messages; with `connection`, only while it is open (false: it closed, and
+        /// nothing arrives).
+        @discardableResult
+        func burst(_ count: Int, on connection: Int? = nil) -> Bool {
+            if let connection, !isOpen(connection) { return false }
             for _ in 0..<max(0, count) {
                 head += 1
                 emit(message(seq: head))
             }
+            return true
         }
 
         /// One streamed reply: typing, the text so far every display frame, then the message
         /// under the run's own key (``ChiefSession/liveReplyMatches(_:message:)``), as the Mac's
-        /// Chief posts it.
-        func stream(run slot: Int, words: Int, wordsPerSecond: Int) async {
+        /// Chief posts it. With `connection`, a reply whose connection closed while it streamed
+        /// does not land: nothing arrives after a close.
+        func stream(run slot: Int, words: Int, wordsPerSecond: Int, on connection: Int? = nil) async {
             runCounter += 1
             let run = runCounter
             let runID = "bench-run-\(run)"
@@ -359,6 +365,10 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
                 shown = due
                 liveFeed.update(ChiefLive(key: key, step: "talk-1", text: all[..<shown].joined(separator: " "),
                                           activity: "Writing the reply", since: since))
+            }
+            if let connection, !isOpen(connection) {
+                if liveFeed.current?.key == key { liveFeed.update(nil) }
+                return
             }
             head += 1
             let reply = StreamedReply(run: run, words: all.count, sentAt: Date())

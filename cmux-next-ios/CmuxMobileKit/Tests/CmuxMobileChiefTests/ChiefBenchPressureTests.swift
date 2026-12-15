@@ -98,27 +98,28 @@ import Testing
         #expect(driven.primaryPlace == .cloud)
     }
 
-    @Test func pressureStreamsRepliesAndBurstsUntilTheConnectionCloses() async throws {
+    /// Awaits what arrives, with no wall-clock deadline: all suites share this process (and this
+    /// test the main thread), so a deadline counted from the start ran out under load while the
+    /// reply sat in the stream's buffer behind the bursts. A hang is the time limit's to catch.
+    @Test(.timeLimit(.minutes(1))) func pressureStreamsRepliesAndBurstsUntilTheConnectionCloses() async throws {
         let config = try #require(ChiefBenchConfig("history=40,streams=1,words=6,wps=4000,restMs=20,burst=3,burstEveryMs=50"))
         let backend = ChiefBenchBackend(config: config)
-        let events = backend.events()
+        var events = backend.events().makeAsyncIterator()
 
         // Messages past the seeded history: bursts (their seeded ids) and streamed replies.
         var burst = 0
         var replies = 0
-        let deadline = ContinuousClock.now + .seconds(20)
-        for await event in events {
+        while burst < 6 || replies < 1, let event = await events.next() {
             guard case let .message(message, _) = event, let seq = message.seq, seq > 40 else { continue }
             if message.clientMessageID?.contains("chief-reply") == true { replies += 1 } else { burst += 1 }
-            if burst >= 6, replies >= 1 { break }
-            if ContinuousClock.now > deadline { break }
         }
         #expect(burst >= 6)
         #expect(replies >= 1)
 
-        // Closed: nothing more arrives, so the conversation's end stays where it is.
+        // Closed: the stream ends (awaited, not slept for), and nothing more arrives after it, so
+        // the conversation's end stays where it is.
         backend.close()
-        try await Task.sleep(for: .milliseconds(300))
+        while await events.next() != nil {}
         let ended = await backend.head()
         try await Task.sleep(for: .milliseconds(400))
         #expect(await backend.head() == ended)

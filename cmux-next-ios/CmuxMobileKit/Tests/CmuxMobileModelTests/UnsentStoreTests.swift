@@ -139,7 +139,13 @@ import Testing
     @Test func signOutRemovesEveryAccounts() {
         let a = store(account: "a")
         a.keep(id: "m", key: "k", payload: Data(), media: [("a", bytes(10))])
-        store(account: "b").keep(id: "n", key: "k", payload: Data(), media: [])
+        // Account b is kept by another store, which writes on its own queue: it is on disk
+        // before the sign-out (unflushed, its write could land after the removal under load,
+        // and the test would measure that race instead of the sign-out).
+        let b = store(account: "b")
+        b.keep(id: "n", key: "k", payload: Data(), media: [])
+        b.flush()
+        #expect(store(account: "b").entries(for: "k").map(\.id) == ["n"])
         a.flush()
         a.removeAll()
         a.flush()

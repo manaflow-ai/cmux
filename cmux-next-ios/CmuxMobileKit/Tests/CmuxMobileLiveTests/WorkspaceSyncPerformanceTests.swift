@@ -11,9 +11,18 @@ import Testing
 /// Counts real requests and measures actual main-thread CPU, including the
 /// production WorkspaceSync and its AppStore publication. No networking,
 /// SwiftUI layout, Feed hydration or snapshot disk writes are measured.
+///
+/// It measures the main thread's CPU time and the run's wall time, so it runs only in a run of its own
+/// (`CMUX_KIT_MEASURED_ALONE=1`: the kit's macOS serial pass, "swift test (macOS, measured suites alone)" in
+/// cmux-next-ios-kit.yml; the file builds for macOS too). In the iOS simulator's main run, beside the kit's other
+/// `@MainActor` suites, the paced 2 s workload went past its minute (CI job 152496195136), and their work lands in
+/// its CPU line. What it asserts beyond its numbers (every event reaches the store) the replay suites assert in the
+/// main run.
 @MainActor
 @Suite(.serialized) struct WorkspaceSyncPerformanceTests {
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(1)),
+          .enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "measures main-thread CPU and wall time: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func streamingWorkspaceEvents() async throws {
         let agents = 32
         let ticks = 20

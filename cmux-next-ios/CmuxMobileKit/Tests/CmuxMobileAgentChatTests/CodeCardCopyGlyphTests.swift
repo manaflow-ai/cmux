@@ -53,12 +53,10 @@ import UIKit
         let checked = try #require(card.copyGlyphImage)
         #expect(checked !== rest, "the glyph turned into the checkmark")
         #expect(checked.symbolConfiguration == rest.symbolConfiguration, "the checkmark is the glyph's size")
-        // The glyph comes back after the 1.5 s hold; a loaded simulator can run the main actor late, so wait
-        // for it (up to 10 s) rather than a fixed 2 s.
-        let deadline = ContinuousClock.now + .seconds(10)
-        while card.copyGlyphImage === checked, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        // The glyph comes back after the 1.5 s hold. Await the morph itself: a wall-clock deadline (10 s
+        // here before) ran out first when the loaded simulator held the main actor past it (CI, 2026-12-15).
+        let reset = try #require(card.copyGlyphReset, "the copy started the morph back")
+        await reset.value
         #expect(card.copyGlyphImage !== checked, "the copy glyph came back")
         #expect(copy.accessibilityLabel == "Copy code")
     }

@@ -390,6 +390,13 @@ import UIKit
             .min { abs($0.convert($0.bounds, to: rig.window).midY - middle) < abs($1.convert($1.bounds, to: rig.window).midY - middle) },
             "no math body on screen holds a web view")
         let web = try #require(host.heldWebView)
+        // Whether the transcript moved within `WebMarkdownPlaces.rest` reads a clock this test moves, not the wall
+        // clock: on a loaded simulator the main thread ran the test more than 0.15 s after its last 2 pt step, and
+        // the transcript read as at rest before the height came (CI, 2026-12-15). Held still, it moves only on rest.
+        let scroller = try #require(host.scroller, "the math body is in no scroll view")
+        let clock = WebMarkdownPlaces.MotionClock()
+        WebMarkdownPlaces.shared.setMotionClock(clock, for: scroller)
+        defer { WebMarkdownPlaces.shared.setMotionClock(nil, for: scroller) }
         // The test is the page from here on: the real page's own reports are cut off, so only the height below
         // reaches the body. Before, the real page could post a height of its own for the same render mid-drag (its
         // layout settling on a busy simulator), and that one replaced the test's held height (pr pipeline / ios,
@@ -419,8 +426,13 @@ import UIKit
         for _ in 0 ..< 3 { await step() }
         #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in before it rested")
         #expect(given.isEmpty, "the body's owner was given a height while the transcript moved: \(given)")
-        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
-        await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
+        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`), on the next flush. Time runs
+        // on from here, two rests a frame, so the transcript rests however late the flush runs.
+        clock.now += WebMarkdownPlaces.rest * 2
+        await Self.wait(seconds: 30, in: rig.window) {
+            clock.now += WebMarkdownPlaces.rest * 2
+            return host.waitingHeight == nil
+        }
         #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
         #expect(given.count == 1 && given.first?.height == height, "the held height went in once: \(given)")
         #expect(given.first?.moving == false, "the held height went in while the transcript still read as moving")

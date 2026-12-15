@@ -29,6 +29,11 @@ import Testing
             return DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
+        // No retries after a failed attach: a Retry that did nothing would leave the silent link's
+        // attach to its 15 s deadline, and that attach then fails for good (`.failed`) instead of
+        // attaching after a backoff. "At once" is said by what happened, not by the wall clock,
+        // which a loaded runner stretched past a 5 s bound (6.1 s on the kit's shared process).
+        session.reattachBackoff = []
         var suspected = 0
         session.onLinkSuspect = { suspected += 1 }
         var states: [TerminalConnectionState] = []
@@ -39,11 +44,14 @@ import Testing
         #expect(!session.isAttached)
         #expect(states.last == .connecting(mac: nil))
 
-        let tapped = ContinuousClock.now
         session.retryNow()
-        try await waitUntil { session.isAttached }
-        #expect(session.isAttached, "Retry attached, on a link that answers")
-        #expect(ContinuousClock.now - tapped < .seconds(5), "at once, not after the silent link's 15 s deadline")
+        try await waitUntil("an attach or its failure") {
+            if session.isAttached { return true }
+            if case .failed = session.connectionState { return true }
+            return false
+        }
+        #expect(session.isAttached, "Retry attached at once, on a link that answers, not after the silent link's 15 s deadline")
+        #expect(!states.contains { if case .failed = $0 { true } else { false } }, "the silent link's attach was dropped by Retry, never timed out")
         #expect(opens.count == 2, "one new attach, on a channel of its own")
         #expect(suspected >= 1, "the link was asked to prove itself")
         #expect(daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count == 1)

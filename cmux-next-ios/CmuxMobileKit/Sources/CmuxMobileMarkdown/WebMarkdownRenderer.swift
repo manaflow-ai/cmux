@@ -1282,7 +1282,32 @@ final class WebMarkdownPlaces {
         guard let scroller else { return false }
         if scroller.isTracking || scroller.isDecelerating { return true }
         guard let track = tracks.first(where: { $0.scroller === scroller }) else { return false }
-        return CACurrentMediaTime() - track.lastMoved < Self.rest
+        return motionTime(scroller, CACurrentMediaTime()) - track.lastMoved < Self.rest
+    }
+
+    #if DEBUG
+    /// A clock a test reads one scroll view's motion from, in place of the wall clock: the test moves it, so whether
+    /// the scroll view moved within `rest` does not hang on how late a loaded main thread ran the test (CI,
+    /// 2026-12-15: three 2 pt steps, one frame each, read as at rest). Per scroll view, so the suites running beside
+    /// it keep the wall clock.
+    @MainActor final class MotionClock {
+        var now: CFTimeInterval
+        init(now: CFTimeInterval = CACurrentMediaTime()) { self.now = now }
+    }
+    private let motionClocks = NSMapTable<UIScrollView, MotionClock>.weakToStrongObjects()
+
+    /// `scroller`'s motion reads `clock` (nil: the wall clock again).
+    func setMotionClock(_ clock: MotionClock?, for scroller: UIScrollView) {
+        if let clock { motionClocks.setObject(clock, forKey: scroller) } else { motionClocks.removeObject(forKey: scroller) }
+    }
+    #endif
+
+    /// The time `scroller`'s motion is read in: `wall`, or a test's clock for it.
+    private func motionTime(_ scroller: UIScrollView, _ wall: CFTimeInterval) -> CFTimeInterval {
+        #if DEBUG
+        if let clock = motionClocks.object(forKey: scroller) { return clock.now }
+        #endif
+        return wall
     }
 
     /// `host`'s drawn height waits for its scroll view to rest.
@@ -1393,7 +1418,7 @@ final class WebMarkdownPlaces {
             // A following reader kept at the bottom as the content grew (or rows above changed and the place was
             // kept) is not the reader's motion.
             let kept = old.content.height != place.content.height && abs(old.belowBottom - place.belowBottom) < 1
-            if old.offset != place.offset, !kept { tracks[index].lastMoved = now }
+            if old.offset != place.offset, !kept { tracks[index].lastMoved = motionTime(scroller, now) }
             tracks[index].place = place
         }
         for index in loose.indices {
@@ -1591,7 +1616,8 @@ final class WebMarkdownPlaces {
         let now = CACurrentMediaTime()
         let rests = tracks.compactMap { track -> CFTimeInterval? in
             guard let scroller = track.scroller, isMoving(scroller) else { return nil }
-            return scroller.isTracking || scroller.isDecelerating ? now + Self.rest : track.lastMoved + Self.rest
+            return scroller.isTracking || scroller.isDecelerating
+                ? now + Self.rest : now + track.lastMoved + Self.rest - motionTime(scroller, now)
         }.min() ?? now + Self.rest
         DispatchQueue.main.asyncAfter(deadline: .now() + max(rests - now, 1.0 / 60) + 0.001) { [weak self] in
             MainActor.assumeIsolated {
