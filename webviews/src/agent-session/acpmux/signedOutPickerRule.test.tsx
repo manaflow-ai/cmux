@@ -434,17 +434,25 @@ test("a harness acpmux's health has not checked keeps No models yet: nothing say
   expect(popup.textContent).not.toContain("Sign in to use");
 });
 
-test("a harness acpmux is still probing says Checking, not a sign-in, while nothing says it is signed out", async () => {
-  const muse: Entry = {
-    id: "muse",
-    name: "Muse Code",
-    family: "muse",
-    kind: "acp",
-    models: placeholder,
-    checking: true,
-  };
-  const { open } = await mountPicker({ entries: [claude, muse], signIn: { harnessAuth: { muse: "unknown" } } });
-  const popup = await open("Muse Code");
+// "Checking…" hung for minutes on an agent that only a login could help: acpmux retries a probe
+// that times out while the agent waits for its sign-in. A retrying probe with no sign-in reads as
+// the sign-in; one for an agent health says is signed in still reads Checking.
+test("a probe acpmux is retrying for an agent with no sign-in shows the sign-in, never Checking", async () => {
+  const muse: Entry = { id: "muse", name: "Muse Code", family: "muse", models: placeholder, checking: true };
+  const { logins, open } = await mountPicker({ entries: [claude, muse], signIn: { harnessAuth: { muse: "unknown" } } });
+  const popup = await openTab(open, "Muse Code");
+  expect(popup.textContent).not.toContain("Checking");
+  expect(popup.textContent).toContain("Sign in to use Muse Code models");
+  const logIn = action(popup, /^Log In$/);
+  expect(logIn).toBeDefined();
+  await act(async () => logIn!.click());
+  expect(logins).toEqual([["muse", "muse login"]]);
+});
+
+test("a probe acpmux is retrying for a signed-in agent still says Checking", async () => {
+  const muse: Entry = { id: "muse", name: "Muse Code", family: "muse", models: placeholder, checking: true };
+  const { open } = await mountPicker({ entries: [claude, muse], signIn: { harnessAuth: { muse: "signedIn" } } });
+  const popup = await openTab(open, "Muse Code");
   expect(popup.textContent).toContain("Checking");
   expect(popup.textContent).not.toContain("Sign in to use");
 });
@@ -542,7 +550,7 @@ test("a launch setup of another harness's family still starts on a click", async
   expect(started).toEqual(["codex-acp"]);
 });
 
-test("signed-out muse-code shows Signed out and Log In, and empty unproven muse-code never claims CLI login", async () => {
+test("signed-out muse-code asks to sign in with Log In, and empty unproven muse-code never claims CLI login", async () => {
   const muse: Entry = {
     id: "muse-code",
     name: "Muse",
@@ -555,7 +563,7 @@ test("signed-out muse-code shows Signed out and Log In, and empty unproven muse-
     signIn: { harnessAuth: { "muse-code": "signedOut" } },
   });
   const popup = await open("Muse");
-  expect(popup.textContent).toContain("Signed out");
+  expect(popup.textContent).toContain("Sign in to use Muse models");
   expect(popup.textContent).not.toContain("No models yet");
   const btn = action(popup, /^Log In$/);
   expect(btn).toBeDefined();

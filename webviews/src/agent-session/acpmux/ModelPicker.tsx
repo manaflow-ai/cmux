@@ -838,12 +838,13 @@ export function ModelPicker(given: ModelPickerProps) {
       // Any installed harness that lists no model of its own, whose sign-in acpmux's health checked
       // and found none (no bound account route, no verified sign-in of the chat's), waits on its sign-in
       // (Muse Code, Factory Droid, …): its tab offers Log In, never "No models yet" over a "CLI login"
-      // no one signed in to. A probe still running (`checking`), a failed one (`unavailable`) and the
-      // Chief, which picks its own model, keep their own state.
+      // no one signed in to. A probe acpmux is retrying (`checking`) counts too: an agent waiting on
+      // its login often hangs until each try times out, so it read "Checking…" for minutes when only
+      // a sign-in could help; "Checking…" stays for one health says is signed in. A failed probe
+      // (`unavailable`) and the Chief, which picks its own model, keep their own state.
       if (
         !coveredByRoute &&
         !entry.unavailable &&
-        !entry.checking &&
         !picksOwnModel(entry.family) &&
         !signedInEvidence(entry) &&
         // Last: it reads the harness's models, which a closed picker never loads.
