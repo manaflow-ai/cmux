@@ -1286,7 +1286,7 @@ jobs:
         with:
           name: cmux-release-variant-${{ matrix.variant }}
           compression-level: 0
-          retention-days: 7  # retention-class: publish
+          retention-days: 1  # retention-class: handoff
           overwrite: true
           path: |
             release-handoff/*
