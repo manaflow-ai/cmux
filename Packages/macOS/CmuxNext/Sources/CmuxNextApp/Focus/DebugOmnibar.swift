@@ -87,7 +87,7 @@ enum DebugOmnibar {
     }
 
     /// `debug.omnibar_type`. Params: `text`, `commit` (default true),
-    /// `pane`, `window`. Focuses the omnibar, types `text` through its field
+    /// `pane`, `window`, `any_bar` (also a New Tab page's own bar). Focuses the omnibar, types `text` through its field
     /// editor and presses Return there (`AddressBarView.debugTypeAndCommit`):
     /// the path typed keys take once they reach the field, without
     /// activating the app or making the window key. Reports the omnibar
@@ -103,7 +103,7 @@ enum DebugOmnibar {
     #endif
 
     static func addressBar(_ params: [String: JSONValue], services: AppServices) -> AddressBarView? {
-        NewTabPage.activeOmnibar(in: paneController(params, services: services)) // a browser tab's, else the New Tab page's or a page's
+        params["any_bar"]?.boolValue == true ? NewTabPage.activeOmnibar(in: paneController(params, services: services)) : entry(params, services: services)?.chrome?.addressBar // `any_bar`: else the New Tab page's or a page's own bar
     }
 
     private static func entry(_ params: [String: JSONValue], services: AppServices) -> BrowserEntry? {

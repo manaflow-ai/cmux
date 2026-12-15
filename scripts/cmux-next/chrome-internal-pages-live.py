@@ -21,7 +21,7 @@ drives the person's paths through the debug socket only, then the agent path:
      `chrome://version/`;
   9. from cmux's History page: `chrome://downloads` leaves History for
      Chromium's `chrome://downloads/`;
- 10. a link from cmux's Bookmarks page (the page's own open call) to
+ 10. a link from cmux's Bookmarks page (a click, then the page's own open call) to
      `chrome://version/` leaves Bookmarks for Chromium's page;
  11. About cmux names the Chromium and Ghostty versions.
 
@@ -179,8 +179,9 @@ def new_tab_submit(text):
     rpc("debug.key", {"key": "return"})
 
 
-def type_in_omnibar(text, commit=True):
-    return rpc("debug.omnibar_type", {"text": text, "commit": commit}) or {}
+def type_in_omnibar(text, commit=True, any_bar=False):
+    """`any_bar`: the focused pane's bar even when it is no browser tab's (the New Tab page's own)."""
+    return rpc("debug.omnibar_type", {"text": text, "commit": commit, "any_bar": any_bar}) or {}
 
 
 def find_id(value, url_prefix):
@@ -317,7 +318,7 @@ try:
     # 7. The New Tab page's toolbar address bar (not its center field): a Chromium page, never a search.
     rpc("debug.new_tab", {"action": "open_and_type", "text": ""})
     quiet_wait(lambda: (rpc("debug.new_tab", {"action": "field"}) or {}).get("focused") or None, 30)
-    typed = type_in_omnibar("chrome://version")
+    typed = type_in_omnibar("chrome://version", any_bar=True)
     check(typed.get("typed") is True, f"the New Tab toolbar bar took the text: {typed}")
     url = wait_for(lambda: chromium_url() if (chromium_url() or "").startswith("chrome://version") else None,
                    "New Tab toolbar chrome://version", 60)
@@ -349,17 +350,20 @@ try:
     if bookmark and show_app_page("about:bookmarks", "the Bookmarks page"):
         wait_for(lambda: (lambda st: st if isinstance(st, dict) and st.get("painted") else None)(
             rpc("debug.page", {"page": "cmux.bookmarks"})), "the Bookmarks page painted", 30)
+        # The page opens only on a person's input (its gesture gate): a real click into the page first.
+        rpc("debug.mouse", {"pane": "focused"})
         opened = rpc("debug.page", {"page": "cmux.bookmarks", "action": "call", "op": "cmux.bookmarkPage.open",
                                     "params": {"bookmark": bookmark, "url": "chrome://version/", "disposition": "current"}})
         safe_print(f"bookmark open call: {opened}", flush=True)
+        check(not (isinstance(opened, dict) and opened.get("error")), f"the Bookmarks page's open call ran: {opened}")
         leaves_for("chrome://version/", "Bookmarks page link to chrome://version")
         painted_pane("the version pane after Bookmarks")
         snapshot("10-bookmarks-link-version")
 
     # 11. About cmux names its engines: Chromium (a Chromium tab ran above, so its full version) and Ghostty.
     rpc("action.run", {"action": "about", "origin": "script"})
-    texts = wait_for(lambda: (lambda r: r.get("texts") if isinstance(r, dict) and any(
-        t.startswith("Chromium ") for t in "\n".join(r.get("texts") or []).splitlines()) else None)(
+    texts = wait_for(lambda: (lambda r: r if isinstance(r, list) and any(  # debug.about_panel: the panel's texts
+        line.startswith("Chromium ") for line in "\n".join(map(str, r)).splitlines()) else None)(
         rpc("debug.about_panel")), "About cmux shows the Chromium version", 20) or []
     lines = "\n".join(texts).splitlines()
     chromium = next((line for line in lines if line.startswith("Chromium ")), "")

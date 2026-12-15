@@ -74,9 +74,9 @@ extension BrowserTab {
 }
 
 /// Pages that are no engine's page but whose address bar still opens Chromium's own pages
-/// (`chrome://version`, `chrome://downloads`): the New Tab page. Its commit opens a new tab,
-/// and the open rule (`BrowserOpenPlan`, cmux-window-rules `browser_open`) puts a Chromium
-/// internal page in a Chromium tab, so the bar must not search the address instead.
+/// (`chrome://version`, `chrome://downloads`, `view-source:`): the New Tab page. Its commit
+/// opens a new tab on the engine the address needs (`BrowserEngine.engine(for:)`: Chromium for
+/// these), so the bar must not search the address instead.
 public protocol BrowserChromiumPageOpening: AnyObject {}
 
 extension BrowserTab {
