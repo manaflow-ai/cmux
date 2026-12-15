@@ -563,6 +563,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Snapshots built whole, every section and row of the list (tests count them: a page that lands
     /// or a row that arrives changes the shown one in place).
     private(set) var fullSnapshots = 0
+    /// The snapshot the last apply showed and its sections' rows (``changing(_:from:to:)``).
+    private var shown: NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>?
+    private var shownKeys: [(key: PagedListSectionKey, ids: [CellID])] = []
     private var refreshAction: (() async -> Void)?
     /// Pull to refresh under the search drawer (`ListPullToRefresh` says why not `UIRefreshControl`).
     private var pullToRefresh: ListPullToRefresh?
@@ -1106,12 +1109,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         }
 
-        var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
-        fullSnapshots += 1
-        for (key, ids) in keys {
-            snapshot.appendSections([key])
-            snapshot.appendItems(ids, toSection: key)
-        }
         // A changed row was in the old `items`, so the last apply showed it.
         var reconfigure = changed
         if edgeChanged, edgeShown, newShowsEdge { reconfigure.append(.edge) }
@@ -1121,6 +1118,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // snapshot apply diffs every row of the list (about 6 ms a change under the sections stress
         // load) to tell it what it already knows.
         let contentOnly = loaded && !rowsChanged && !edgeChanged && !newerEdgeChanged
+        var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
+        if !contentOnly {
+            // A page that lands at an end, a row that arrives, a section that comes or goes, an edge
+            // that changes state: the shown snapshot changes where the sections did. A whole one of
+            // every section and row only when the sections changed order, or most of them changed.
+            if loaded, let shown, let changedInPlace = Self.changing(shown, from: shownKeys, to: keys) {
+                snapshot = changedInPlace
+            } else {
+                fullSnapshots += 1
+                for (key, ids) in keys {
+                    snapshot.appendSections([key])
+                    snapshot.appendItems(ids, toSection: key)
+                }
+            }
+            self.shown = nil
+        }
+        // What the list shows after the apply, without the rows to draw again (the next change starts
+        // from it, and would draw them again too).
+        let showing = snapshot
         if !contentOnly { snapshot.reconfigureItems(reconfigure) }
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
@@ -1144,6 +1160,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         } else {
             dataSource.apply(snapshot, animatingDifferences: false)
             stale.removeAll()
+            shown = showing
+            shownKeys = keys
         }
         keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
@@ -1211,6 +1229,69 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if rowsChanged { reportShift(used, trail: landingTrail) }
         queueReadAhead()
+    }
+
+    /// `snapshot` (showing `old`) changed to show `new`, where they differ: the sections the two
+    /// share at both ends stay as they are, and only those between change (a page that lands at the
+    /// older end, a row that arrives at the newest, a section that comes, goes or changes rows). Nil
+    /// when the sections that stay changed order, or the change spans most of the list: a whole
+    /// snapshot then.
+    private static func changing(_ snapshot: NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>,
+                                 from old: [(key: PagedListSectionKey, ids: [CellID])],
+                                 to new: [(key: PagedListSectionKey, ids: [CellID])]) -> NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>? {
+        let shared = min(old.count, new.count)
+        var head = 0
+        while head < shared, old[head].key == new[head].key, old[head].ids == new[head].ids { head += 1 }
+        var tail = 0
+        while tail < shared - head, old[old.count - 1 - tail].key == new[new.count - 1 - tail].key,
+              old[old.count - 1 - tail].ids == new[new.count - 1 - tail].ids { tail += 1 }
+        let oldMiddle = old[head ..< old.count - tail]
+        let newMiddle = new[head ..< new.count - tail]
+        var snapshot = snapshot
+        if oldMiddle.isEmpty, newMiddle.isEmpty { return snapshot }
+        guard oldMiddle.count + newMiddle.count <= max(16, (old.count + new.count) / 4) else { return nil }
+        var oldIDs: [PagedListSectionKey: [CellID]] = [:]
+        for section in oldMiddle { oldIDs[section.key] = section.ids }
+        let newKeys = Set(newMiddle.map(\.key))
+        // Sections in both keep their order (a section that moved: a whole snapshot).
+        guard oldMiddle.map(\.key).filter(newKeys.contains) == newMiddle.map(\.key).filter({ oldIDs[$0] != nil }) else { return nil }
+        var newIDs: [PagedListSectionKey: [CellID]] = [:]
+        for section in newMiddle { newIDs[section.key] = section.ids }
+        // Rows and sections that go first, so a row that moves to another section is in one at a time.
+        for section in oldMiddle {
+            guard let ids = newIDs[section.key] else {
+                snapshot.deleteSections([section.key])
+                continue
+            }
+            if !section.ids.isEmpty, !ids.starts(with: section.ids), !ids.reversed().starts(with: section.ids.reversed()) {
+                snapshot.deleteItems(section.ids)
+            }
+        }
+        // The first section that stays, before which a new first section goes.
+        var previous: PagedListSectionKey? = head > 0 ? new[head - 1].key : nil
+        let firstStaying = oldMiddle.first { newKeys.contains($0.key) }?.key ?? (tail > 0 ? old[old.count - tail].key : nil)
+        for section in newMiddle {
+            if let was = oldIDs[section.key] {
+                if was.isEmpty || section.ids.starts(with: was) {
+                    snapshot.appendItems(Array(section.ids.dropFirst(was.count)), toSection: section.key)
+                } else if section.ids.reversed().starts(with: was.reversed()) {
+                    snapshot.insertItems(Array(section.ids.dropLast(was.count)), beforeItem: was[0])
+                } else {
+                    snapshot.appendItems(section.ids, toSection: section.key)
+                }
+            } else {
+                if let previous {
+                    snapshot.insertSections([section.key], afterSection: previous)
+                } else if let firstStaying {
+                    snapshot.insertSections([section.key], beforeSection: firstStaying)
+                } else {
+                    snapshot.appendSections([section.key])
+                }
+                snapshot.appendItems(section.ids, toSection: section.key)
+            }
+            previous = section.key
+        }
+        return snapshot
     }
 
     /// Whether `.end` shows a row (an end label).
