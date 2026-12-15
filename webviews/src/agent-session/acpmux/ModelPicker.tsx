@@ -426,7 +426,7 @@ function launchName(brand: string, configured: string, id: string): string {
   const canonical = agentDisplayName(id);
   if (configured !== canonical && configured !== id) return configured;
   const suffix = launchSuffix(id);
-  if (suffix) return `${brand} (${suffix})`;
+  if (suffix && !brand.toLowerCase().endsWith(` ${suffix.toLowerCase()}`)) return `${brand} (${suffix})`;
   return configured === id && base ? brand : configured;
 }
 

@@ -350,8 +350,12 @@ class CmuxRoutes(unittest.TestCase):
 
     def test_each_other_kind_routes_or_fails_loudly_never_drops(self):
         files = ctf.tracked(ctf.ROOT)
-        for kind in ("swift", "rust", "go", "js"):
-            sample = [f for f in files if ctf.kind_of(f) == kind][:40]
+        samples = {kind: [] for kind in ("swift", "rust", "go", "js")}
+        for path in files:
+            sample = samples.get(ctf.kind_of(path))
+            if sample is not None and len(sample) < 40:
+                sample.append(path)
+        for kind, sample in samples.items():
             with self.subTest(kind):
                 self.assertTrue(sample, kind)
                 r = ctf.route(sample, ctf.ROOT, exists=lambda p: True)
