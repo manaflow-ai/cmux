@@ -20,6 +20,6 @@ public struct MacScreenAppWindow: Equatable, Sendable, Identifiable {
 
     /// `Title (W × H)` for the picker.
     var menuTitle: String {
-        String(format: L.t("macScreen.toolbar.appWindow", "%@ (%d × %d)"), title, Int(size.width), Int(size.height))
+        "\(title) (\(Int(size.width)) × \(Int(size.height)))"  // a title and a size: no words to translate
     }
 }
