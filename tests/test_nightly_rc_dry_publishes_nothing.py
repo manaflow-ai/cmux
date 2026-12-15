@@ -271,7 +271,7 @@ def decide_outputs(ref: str = REF, rc_dry: str = "") -> dict:
     return result
 
 
-def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
+def analyse(ref: str = REF, rc_dry: str = "", prepare_sha: str = ""):
     doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     jobs = doc["jobs"]
     trigger = doc.get("on", doc.get(True))
@@ -281,6 +281,11 @@ def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
         assert "rc_dry" in inputs, "nightly.yml has no rc_dry dispatch input"
         inputs["rc_dry"] = rc_dry
     decide = decide_outputs(ref, rc_dry)
+    if prepare_sha:
+        # Exercise the workflow independently of the CI overlay installed on this checkout.
+        inputs.update(rc_dry="prepare:" + prepare_sha, variants="all")
+        decide.update(rc_prepare_only="true", should_publish="false", no_publish="true", force="true",
+                      variants=json.dumps(["arm64", "x86_64", "universal"]), optional_variants="")
     off: dict[str, bool] = {}
 
     def make_lookup(job_name):
@@ -424,7 +429,9 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
     RC_DRY = "intel"
 
     def test_decide_step_passes_the_input(self) -> None:
-        self.assertEqual(str(decide_step_env().get("RC_DRY", "")).replace(" ", ""), "${{inputs.rc_dry}}")
+        expression = strip_expr(decide_step_env()["RC_DRY"])
+        for value, expected in (("intel", "intel"), ("", ""), ("prepare:" + "a" * 40, "")):
+            self.assertEqual(Evaluator({"inputs.rc_dry": value}.__getitem__).evaluate(expression), expected)
 
     def test_cmux_tui_artifacts_reads_the_input_wherever_it_reads_rc_dry_refs(self) -> None:
         # The dry run's cmux-tui tree must build x86_64 too: every rc-dry/ ref test there also takes rc_dry=intel.
@@ -477,12 +484,87 @@ class RcVersionBranchStillPublishes(unittest.TestCase):
                 self.assertEqual(out["environment"], "release")
 
 
+class RcPrepareOnly(unittest.TestCase):
+    pin = "a" * 40
+    ref = "refs/heads/rc/v2.0.0"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+
+    def step(self, job, step_id):
+        return next(step for step in self.jobs[job]["steps"] if step.get("id") == step_id)
+
+    def test_prepare_admission_and_resolved_commit(self):
+        admit = self.step("decide", "rc-prepare")
+        self.assertEqual(decide_step_env()["RC_PREPARE_SHA"], "${{ steps.rc-prepare.outputs.sha }}")
+        self.assertEqual(decide_step_env()["RC_VARIANTS"], "${{ inputs.variants }}")
+        env = dict(os.environ, GITHUB_SHA=self.pin, GITHUB_REF=self.ref, GITHUB_REPOSITORY="manaflow-ai/cmux",
+                   GITHUB_EVENT_NAME="workflow_dispatch")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "outputs"
+            for changes in ({}, {"rc_dry": "prepare:"}, {"rc_dry": "prepare:" + "b" * 40},
+                            {"variants": "auto"}, {"probe_mode": "github-token"}, {"fast": True},
+                            {"nightly_next_post_publish": "123"}, {"promote_nightly_next_sha": self.pin}):
+                inputs = {"rc_dry": "prepare:" + self.pin, "variants": "all", **changes}
+                result = subprocess.run(["bash", "-e", "-c", admit["run"]], capture_output=True,
+                                        env=dict(env, RC_INPUTS=json.dumps(inputs), GITHUB_OUTPUT=str(path)))
+                self.assertEqual(result.returncode == 0, not changes, changes)
+            self.assertEqual(path.read_text().strip(), "sha=" + self.pin)
+        verify = self.step("resolve-nightly-cmux-tui-client", "rc-source")
+        for actual in ("", "b" * 40, self.pin):
+            result = subprocess.run(["bash", "-e", "-c", verify["run"]], capture_output=True,
+                                    env=dict(env, BUILD_SHA=actual))
+            self.assertEqual(result.returncode == 0, actual == self.pin)
+
+    def test_old_helper_cannot_start_preparation_or_publish(self):
+        context = {"inputs.rc_dry": "prepare:" + self.pin, "steps.decide.outputs.should_publish": "true",
+                   "steps.decide.outputs.should_build": "true", "steps.decide.outputs.no_publish": "false"}
+        for key, expected in (("should_publish", "false"), ("no_publish", "true"), ("should_build", "false")):
+            condition = strip_expr(self.jobs["decide"]["outputs"][key])
+            self.assertEqual(Evaluator(lambda k: context.get(k, "")).evaluate(condition), expected, key)
+
+    def test_prepare_only_reaches_build_sign_verify_and_run_artifacts(self):
+        jobs, off, decision, lookup = analyse(self.ref, prepare_sha=self.pin)
+        allowed = {"runner-preflight", "nightly-handoff-gate", "decide", "resolve-nightly-ghostty-cli-helper",
+                   "build-nightly-ghostty-cli-helper", "build-nightly-inputs", "pick-nightly-build-runner",
+                   "build-nightly-app", "build-nightly-remote-daemon", "resolve-nightly-cmux-tui-client",
+                   "prepare-nightly-variant-primary", "prepare-nightly-variant", "pack-nightly-dmg-kit",
+                   "build-sign-notarize-nightly", "verify-signed-nightly", "verify-final-dmg-nightly",
+                   "await-nightly-tree-marker", "nightly-shipping-summary"}
+        self.assertEqual(set(jobs) - set(off), allowed)
+        required = {"notarize-nightly", "upload-nightly-variant-artifacts", "upload-tested-dmg-digests",
+                    "upload-signed-app-for-the-verify-job", "rc-source"}
+        for name in allowed:
+            for step in jobs[name].get("steps", []):
+                value = Evaluator(lookup(name)).evaluate(strip_expr(step.get("if", "true")))
+                if truthy(value) is False:
+                    continue
+                required.discard(step.get("id"))
+                self.assertNotRegex(step.get("name", ""), r"Sentry|Sparkle appcasts|Mint dispatch token|Prefetch the cmux-tui")
+                if step.get("name") == "Bundle the cmux-tui client":
+                    self.assertEqual(Evaluator(lookup(name)).evaluate(
+                        strip_expr(step["env"]["CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS"])), "0")
+                if step.get("uses", "").startswith("actions/upload-artifact@") and name in (
+                    "build-sign-notarize-nightly", "verify-signed-nightly", "verify-final-dmg-nightly"
+                ):
+                    settings = step["with"]
+                    self.assertIn("rc_artifact_suffix", settings["name"])
+                    if "overwrite" in settings:
+                        self.assertIs(Evaluator(lookup(name)).evaluate(strip_expr(settings["overwrite"])), False)
+        self.assertFalse(required)
+        suffix = self.jobs["decide"]["outputs"]["rc_artifact_suffix"]
+        for key in ("github.sha", "github.run_id", "github.run_attempt"):
+            self.assertIn(key, suffix)
+
+
 class RcRunnerDependencies(unittest.TestCase):
     def test_dry_run_vetoes_publication_even_when_the_decision_helper_allows_it(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         condition = strip_expr(jobs["decide"]["outputs"]["should_publish"])
         for dry, dry_output, unchanged, expected in (
             ("intel", "false", "false", "false"),
+            ("prepare:" + "a" * 40, "false", "false", "false"),
             ("", "true", "false", "false"),
             ("", "false", "true", "false"),
             ("", "false", "false", "true"),
@@ -505,7 +587,7 @@ class RcRunnerDependencies(unittest.TestCase):
                        "github.repository": "manaflow-ai/cmux", "inputs.verify_xcode_27_2": False,
                        "inputs.nightly_next_restore_notes": "", f"inputs.{option}": value,
                        "needs.decide.outputs.should_publish": "false"}
-            for dry in ("", "intel"):
+            for dry in ("", "intel", "prepare:" + "a" * 40):
                 with self.subTest(job=name, dry=dry):
                     context["inputs.rc_dry"] = dry
                     for job in (name, "runner-preflight", "decide"):
