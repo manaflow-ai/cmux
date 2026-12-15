@@ -46,6 +46,7 @@ import {
 } from "./subagentTranscriptModel";
 import { transcriptRunsLook } from "./transcriptRuns.experiment";
 import { cssEscape } from "../../../cssEscape";
+import { BottomPin } from "../../../ui/bottomPin";
 /// A tool call's output shown when opened, at most (the full output stays in the transcript).
 const OUTPUT_CHARS = 4000;
 /// How close to the bottom counts as at the bottom, in px.
@@ -153,7 +154,9 @@ export function SubagentTranscript({
   // below. carryRange moves each end of the window to the block that now holds its row, so the rows
   // the reader was on stay the ones mounted. A row is the same row by its id: a page that reuses ids
   // for other content reads as the same rows changing, as a streaming update does.
-  const atBottom = useRef(anchor === undefined);
+  // Whether the reader is at the bottom, which new rows keep them at: decided from each scroll
+  // event's scrollTop with the content's height read once a frame (ui/bottomPin.ts).
+  const [pin] = useState(() => new BottomPin(BOTTOM_SLACK, anchor === undefined));
   // While the mounted window moves (rows added above, rows unmounted above, older text merged into a
   // row): the row the reader is on and where its bottom edge sat in the view. Each render puts that
   // edge back where it was (a no-op once it is), so nothing the reader sees moves; with that row gone
@@ -163,7 +166,6 @@ export function SubagentTranscript({
   // Scrolled up, the row the reader is on and its edge, taken from their scrolling once a frame: the
   // place a replacement of the rows keeps (`replaced`), read from the rows drawn before it.
   const place = useRef<Hold | undefined>(undefined);
-  const placeFrame = useRef(0);
   // Rows removed: the window is taken again before the paint (the layout effect below), around the
   // reader's row when they were scrolled up.
   const [replaced, setReplaced] = useState(false);
@@ -193,6 +195,7 @@ export function SubagentTranscript({
       const target = anchor ? view.querySelector<HTMLElement>(`[data-row-id="${cssEscape(anchor)}"]`) : null;
       if (target) view.scrollTop = Math.max(0, target.offsetTop - view.clientHeight / 3);
       else view.scrollTop = view.scrollHeight;
+      pin.measure(view);
       return;
     }
     // The window moved: hold what the reader sees where it was.
@@ -201,7 +204,10 @@ export function SubagentTranscript({
       if (held.current.settled) held.current = undefined;
       return;
     }
-    if (atBottom.current && last === undefined) view.scrollTop = view.scrollHeight;
+    if (pin.pinned && last === undefined) {
+      view.scrollTop = view.scrollHeight;
+      pin.measure(view);
+    }
   });
 
   // The rows were replaced (a fresh page). Scrolled up, the row the reader is on stays in view when it
@@ -211,13 +217,13 @@ export function SubagentTranscript({
   useLayoutEffect(() => {
     if (!replaced) return;
     setReplaced(false);
-    const hold = atBottom.current ? undefined : place.current;
+    const hold = pin.pinned ? undefined : place.current;
     const unit = hold?.id === undefined ? undefined : unitHolding(units, hold.id);
     if (hold && unit !== undefined) held.current = { ...hold, settled: true };
     setRange(windowRange(units, unit));
   }, [replaced, units]);
 
-  useEffect(() => () => cancelAnimationFrame(placeFrame.current), []);
+  useEffect(() => () => pin.dispose(), [pin]);
 
   // Rows streaming in keep the mounted units bounded. Following the newest row, once a window's worth
   // has streamed in under the reader, the units above the newest window unmount (the top sentinel
@@ -225,7 +231,7 @@ export function SubagentTranscript({
   // the reader moves; the bottom sentinel mounts the rest as they scroll down.
   useLayoutEffect(() => {
     if (range.end !== undefined || units.length - range.start <= MOUNTED) return;
-    setRange(atBottom.current ? { start: units.length - WINDOW } : { start: range.start, end: range.start + MOUNTED });
+    setRange(pin.pinned ? { start: units.length - WINDOW } : { start: range.start, end: range.start + MOUNTED });
   }, [units.length, range]);
 
   // Scrolling up to the top sentinel mounts the window before it, holding the scroll; scrolling
@@ -288,11 +294,8 @@ export function SubagentTranscript({
       className="acpmux-bg__transcript"
       onScroll={(event) => {
         const view = event.currentTarget;
-        atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
-        if (atBottom.current || placeFrame.current !== 0) return;
-        placeFrame.current = requestAnimationFrame(() => {
-          placeFrame.current = 0;
-          place.current = capture(view, true);
+        pin.scrolled(view, () => {
+          if (!pin.pinned) place.current = capture(view, true);
         });
       }}
     >
