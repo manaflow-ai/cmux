@@ -44,17 +44,27 @@ export function artifactRuntimePlugin(options = {}) {
     },
   };
 }
+const VIRTUAL_ID_FILTER = /^virtual:cmux-artifact-runtime$/;
+// oxlint-disable-next-line no-control-regex -- Rollup marks virtual module ids with a leading NUL.
+const RESOLVED_VIRTUAL_ID_FILTER = /^\0virtual:cmux-artifact-runtime$/;
+
 export function artifactRuntimeVite(options = {}) {
   return {
     name: "artifact-runtime",
-    resolveId(source) {
-      if (source === id) return `\0${id}`;
+    resolveId: {
+      filter: { id: VIRTUAL_ID_FILTER },
+      handler(source) {
+        if (source === id) return `\0${id}`;
+      },
     },
-    async load(source) {
-      if (source === `\0${id}`) {
-        this.addWatchFile(entry);
-        return `export default ${JSON.stringify(await artifactRuntimeCode(options))}`;
-      }
+    load: {
+      filter: { id: RESOLVED_VIRTUAL_ID_FILTER },
+      async handler(source) {
+        if (source === `\0${id}`) {
+          this.addWatchFile(entry);
+          return `export default ${JSON.stringify(await artifactRuntimeCode(options))}`;
+        }
+      },
     },
   };
 }
