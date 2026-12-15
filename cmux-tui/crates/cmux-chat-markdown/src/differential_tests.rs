@@ -109,11 +109,11 @@ fn markdown() -> impl Strategy<Value = String> {
 
 /// Emphasis-heavy text: nested, unbalanced and adjacent `*`/`_`/`~` runs around words.
 fn emphasis() -> impl Strategy<Value = String> {
-    let run = (proptest::sample::select(&['*', '_', '~'][..]), 1usize..=7)
+    let run = (proptest::sample::select(vec!['*', '_', '~']), 1usize..=7)
         .prop_map(|(c, n)| std::iter::repeat_n(c, n).collect::<String>());
     let piece = prop_oneof![
         3 => run,
-        2 => proptest::sample::select(&["a", "b c", " ", "é", "x", ".", "\n", "`", "\\"][..])
+        2 => proptest::sample::select(vec!["a", "b c", " ", "é", "x", ".", "\n", "`", "\\"])
             .prop_map(str::to_owned),
     ];
     proptest::collection::vec(piece, 0..40).prop_map(|v| v.concat())
@@ -125,7 +125,7 @@ fn backticks() -> impl Strategy<Value = String> {
     let piece = prop_oneof![
         3 => (1usize..=4).prop_map(|n| "`".repeat(n)),
         1 => (60usize..=70).prop_map(|n| "`".repeat(n)),
-        2 => proptest::sample::select(&["a", " ", "\\", "\\`", "\n", "*", "<", "[", "](x)"][..])
+        2 => proptest::sample::select(vec!["a", " ", "\\", "\\`", "\n", "*", "<", "[", "](x)"])
             .prop_map(str::to_owned),
     ];
     proptest::collection::vec(piece, 0..40).prop_map(|v| v.concat())
@@ -134,10 +134,18 @@ fn backticks() -> impl Strategy<Value = String> {
 /// GFM tables: a header, a delimiter row with alignments, rows with code spans and pipes,
 /// sometimes after paragraph text.
 fn table() -> impl Strategy<Value = String> {
-    let cell = proptest::sample::select(
-        &["a", "*b*", "`c|d`", "\\|", " ", "", "**x**", "é", "[l](http://x.y)"][..],
-    );
-    let delim = proptest::sample::select(&["---", ":--", "--:", ":-:", "-", "--"][..]);
+    let cell = proptest::sample::select(vec![
+        "a",
+        "*b*",
+        "`c|d`",
+        "\\|",
+        " ",
+        "",
+        "**x**",
+        "é",
+        "[l](http://x.y)",
+    ]);
+    let delim = proptest::sample::select(vec!["---", ":--", "--:", ":-:", "-", "--"]);
     (
         proptest::collection::vec(cell.clone(), 1..4),
         proptest::collection::vec(delim, 1..4),
@@ -168,35 +176,33 @@ fn table() -> impl Strategy<Value = String> {
 /// Containers: quotes and lists with tabs and indents around fenced and indented code.
 fn containers() -> impl Strategy<Value = String> {
     let line = prop_oneof![
-        proptest::sample::select(
-            &[
-                "> a",
-                ">\tb",
-                "> > c",
-                ">",
-                "- a",
-                "-\tb",
-                "1. c",
-                "  - d",
-                "    code",
-                "\tcode",
-                " \tx",
-                "```",
-                "~~~ info",
-                "```a`b",
-                "# h",
-                "a",
-                "",
-                "  ",
-                "===",
-                "---",
-                "* * *",
-                "[r]: http://x.y \"t\"",
-                "[r]",
-                "> ```",
-                ">     q",
-            ][..]
-        )
+        proptest::sample::select(vec![
+            "> a",
+            ">\tb",
+            "> > c",
+            ">",
+            "- a",
+            "-\tb",
+            "1. c",
+            "  - d",
+            "    code",
+            "\tcode",
+            " \tx",
+            "```",
+            "~~~ info",
+            "```a`b",
+            "# h",
+            "a",
+            "",
+            "  ",
+            "===",
+            "---",
+            "* * *",
+            "[r]: http://x.y \"t\"",
+            "[r]",
+            "> ```",
+            ">     q",
+        ])
         .prop_map(str::to_owned),
         markdown(),
     ];
