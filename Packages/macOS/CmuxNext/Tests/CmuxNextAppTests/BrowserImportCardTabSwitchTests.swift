@@ -45,6 +45,7 @@ import Testing
             // The tab bar above the toolbar (the default): no header band, so a switch to a page
             // that has not painted holds the browser on screen (`PaneContentView.show`).
             pane.barOrder = .aboveToolbar
+            pane.browserPageStays = { _ in true } // its controller's answer while the tab's page is still on screen (its hide is owed)
             pane.frame = window.contentLayoutRect
             window.contentView = pane
             window.orderFrontRegardless()
@@ -79,6 +80,7 @@ import Testing
                 + "super \(card.map { String(describing: $0.superview) } ?? "nil") superHidden \(card?.superview?.isHidden ?? false) frame \(card?.frame ?? .zero) fit \(card?.fittingSize ?? .zero); "
                 + "chrome hidden \(chrome.isHidden) anc \(chrome.isHiddenOrHasHiddenAncestor) frame \(chrome.frame); "
                 + "page hidden \(page.isHidden) anc \(page.isHiddenOrHasHiddenAncestor) win \(page.window != nil) frame \(page.frame) inWin \(page.convert(page.bounds, to: nil)); "
+                + "alpha \(chrome.alphaValue) gated \(String(describing: (chrome as NSView as? PaneFirstPaintGated)?.awaitsFirstPaint)) subviews \(pane.contentHost.subviews.map { "\(type(of: $0)) h\($0.isHidden) a\($0.alphaValue)" }); "
                 + "shown visible \(shown.visible) cutouts \(shown.cutouts) clips \(clips); content \(String(describing: pane.content))"
         }
 
@@ -106,6 +108,8 @@ import Testing
         tab.pane.show(tab.chrome)
         tab.pane.layoutSubtreeIfNeeded()
         #expect(tab.shows(card), "its tab shows again, and so does the card: \(tab.why(card))")
+        tab.chrome.syncPageOverlays()
+        #expect(tab.shows(card), "DIAG after an explicit sync: \(tab.why(card))")
         // Leo, 2026-11-08: "the import cookies from google chrome card flickers sometimes". A card
         // presented again moves its page to a new view, which draws a blank frame at full opacity.
         #expect(card.superview === clip, "it waited hidden in place: the same present, no blank frame")
