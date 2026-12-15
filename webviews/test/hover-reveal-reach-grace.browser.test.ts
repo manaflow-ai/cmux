@@ -24,7 +24,7 @@
 // Rerun: cmux-ci test --setup playwright -- \
 //   'cd webviews && CMUX_BROWSER_TESTS=1 bun test test/hover-reveal-reach-grace.browser.test.ts'
 import { expect, test } from "bun:test";
-import { chromium, webkit, type BrowserType, type Locator, type Page } from "playwright";
+import { chromium, webkit, type BrowserType, type ElementHandle, type Locator, type Page } from "playwright";
 import { papercutPane, type PapercutStep } from "./support/papercutChat";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -161,7 +161,11 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               document.body.append(dot);
               addEventListener(
                 "mousemove",
-                (e) => Object.assign(dot.style, { left: `${e.clientX}px`, top: `${e.clientY}px` }),
+                (e) =>
+                  Object.assign(dot.style, {
+                    left: `${(e as MouseEvent).clientX}px`,
+                    top: `${(e as MouseEvent).clientY}px`,
+                  }),
                 true,
               );
               addEventListener("mousedown", () => (dot.style.transform = "scale(.6)"), true);
@@ -261,7 +265,7 @@ await requireBrowserLane("hover-reveal-reach-grace.browser.test.ts", async () =>
               if (!rowBox) continue;
               await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);
               await settle(page);
-              const controls = [];
+              const controls: ElementHandle<HTMLElement | SVGElement>[] = [];
               for (const handle of await row.locator(surface.controls).elementHandles()) {
                 const box = await handle.boundingBox();
                 if (box && box.width > 0 && box.height > 0) controls.push(handle);
