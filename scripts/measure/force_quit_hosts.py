@@ -40,11 +40,13 @@ q.PATHS = q.PATHS + ("forcequit",)
 _libc = ctypes.CDLL(None)
 
 
-def responsible_for(pid: int) -> int:
+def responsible_for(pid: int) -> int | None:
+    """The pid macOS attributes PID to; None where the lookup is missing or fails (not the same as "not the app")."""
     try:
-        return int(_libc.responsibility_get_pid_responsible_for_pid(ctypes.c_int(pid)))
+        got = int(_libc.responsibility_get_pid_responsible_for_pid(ctypes.c_int(pid)))
     except AttributeError:
-        return -1
+        return None
+    return got if got > 0 else None
 
 
 def command_of(pid: int) -> str:
@@ -77,10 +79,12 @@ def quit_app(app, path: str):
         return _quit_app(app, path)
     pid = app.process.pid
     pids = [p for p in smoke.own_pids(app.root) if p != pid]
-    attributed = [p for p in pids if responsible_for(p) == pid]
+    owners = {p: responsible_for(p) for p in pids}
+    own = responsible_for(pid)
     _attribution.clear()
-    _attribution.update(app_responsible_for_itself=responsible_for(pid) == pid,
-                        responsible_to_app=[f"{p} {command_of(p)}" for p in attributed],
+    _attribution.update(app_responsible_for_itself=None if own is None else own == pid,
+                        responsible_to_app=[f"{p} {command_of(p)}" for p, o in owners.items() if o == pid],
+                        responsible_unknown=[p for p, o in owners.items() if o is None],
                         own_processes=len(pids))
     asked = time.monotonic()
     script = (f'ObjC.import("AppKit"); var a = $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}); '
@@ -145,8 +149,7 @@ def record_start(self, name: str):
                 break
     if not line.startswith(b"READY"):
         q.log(f"video {name}: no recording ({line.decode(errors='replace').strip() or 'not ready'})")
-        if process.poll() is None:
-            process.send_signal(signal.SIGTERM)
+        Recorder(process, folder).finish()  # stopped and reaped: never left to overlap the next round's recording
         self._recorder = None
         return None
     self._recorder = recorder
@@ -159,22 +162,25 @@ _round = q.Gamut.round
 def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
     self._recorder = None
     _attribution.clear()
-    row = _round(self, path, state, update_bundle, staged)
+    row: dict = {}
+    try:
+        row = _round(self, path, state, update_bundle, staged)
+    finally:
+        # Also when the round raised: the recording is stopped and kept, never left running into the next run.
+        recorder, self._recorder = getattr(self, "_recorder", None), None
+        if recorder is not None:
+            video = recorder.finish()
+            if video and Path(video).exists():
+                kept = self.out / f"{path}-{state}{Path(video).suffix or '.mov'}"
+                shutil.move(video, kept)
+                shutil.rmtree(recorder.folder, ignore_errors=True)
+                row["video"] = kept.name
+            else:
+                row["video"] = f"none: {recorder.note}"
     row.update(_attribution)
-    recorder = getattr(self, "_recorder", None)
-    if recorder is not None:
-        video = recorder.finish()
-        name = f"{path}-{state}"
-        if video and Path(video).exists():
-            kept = self.out / f"{name}{Path(video).suffix or '.mov'}"
-            shutil.copyfile(video, kept)
-            row["video"] = kept.name
-        else:
-            row["video"] = f"none: {recorder.note}"
-        self._recorder = None
     print("FQH-ROUND " + q.json.dumps({k: row.get(k) for k in (
-        "path", "state", "app_responsible_for_itself", "responsible_to_app", "agent_pid_before",
-        "agent_alive_while_quit", "agent_alive_after", "video", "failures")}, default=str), flush=True)
+        "path", "state", "not_run", "quit_ms", "app_responsible_for_itself", "responsible_to_app",
+        "responsible_unknown", "agent_pid_before", "agent_alive_while_quit", "agent_alive_after", "video", "failures")}, default=str), flush=True)
     return row
 
 
