@@ -30,8 +30,9 @@ import UIKit
         let source = WorkspaceTabsSource(store: AppStore.mock(tabMemory: .inMemory([:])), workspaceID: "ws-cmux")
         source.opened()
         source.activate("t-docs")
-        source.warmAhead("t-docs")
-        let scroll = try #require(source.existingBrowser("t-docs")).webView.scrollView
+        // No Mac is linked: t-docs is this iPhone's own page, as its page view makes it.
+        let docs = try #require(source.workspaceTab("t-docs"))
+        let scroll = source.localBrowser(docs).webView.scrollView
         #expect(!source.contentCanZoomOut("t-docs"), "a page just loaded is at its smallest zoom")
         // A smallest zoom under the page's current one: the page can zoom out.
         scroll.minimumZoomScale = 0.5
