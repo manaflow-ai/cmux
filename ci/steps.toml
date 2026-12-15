@@ -54,6 +54,9 @@ bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3 bashlex==0.18
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
 # the iOS simulator runtimes the runner has (scripts/ci/ios_sim_udid.py picks an iPhone: the pinned runtime, else the newest).
 ios = '''
+# Keep Xcode's unified compilation cache bounded on every iOS step. The simulator and macOS kit legs share this
+# setup, so a newly added xcodebuild invocation cannot silently grow the runner's build volume.
+export COMPILATION_CACHE_LIMIT_SIZE=3221225472
 echo "DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"
 xcrun swift --version
 xcrun simctl list runtimes available
