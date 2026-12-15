@@ -3988,8 +3988,6 @@ function notedLiveShape(
   drawnOf: (shaped: AcpmuxRow[]) => AcpmuxRow[],
 ): AcpmuxRow[] {
   const shaped = shapeOf(turn);
-  const snapshot = shaped.slice();
-  let drawn: readonly AcpmuxRow[] | undefined;
   noteShape(user, turn.slice(), shaped, shapeOf, drawnOf);
   return shaped;
 }
@@ -4002,6 +4000,8 @@ function noteShape(
   shapeOf: (turn: AcpmuxRow[]) => AcpmuxRow[],
   drawnOf: (shaped: AcpmuxRow[]) => AcpmuxRow[],
 ): void {
+  const snapshot = shaped.slice();
+  let drawn: readonly AcpmuxRow[] | undefined;
   liveShape = {
     user,
     turn,
