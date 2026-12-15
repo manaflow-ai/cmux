@@ -258,29 +258,36 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
 });
 
 test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+  const { localAccountSignIn } = await import("./localAccountSignIn");
   const added: NewChatAccount[] = [];
-  const runs: AccountRunParams[] = [];
+  const calls: unknown[][] = [];
+  const opened: string[] = [];
   const terminal: string[] = [];
-  const signIn = {
-    run: async (params: AccountRunParams) => {
-      runs.push(params);
-      if (params.action === ACCOUNT_ACTIONS.start)
+  const googleUrl = "https://accounts.google.com/o/oauth2/auth";
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        calls.push(["start", ...args]);
         return {
-          ok: true as const,
-          value: {
-            signIn: {
-              account: "antigravity",
-              loginId: "login-g",
-              url: "https://accounts.google.com/o/oauth2/auth",
-              needsCode: true,
-              expiresAtMs: Date.now() + 60_000,
-              added: false,
-            },
-          },
+          account: "antigravity",
+          loginId: "login-g",
+          url: googleUrl,
+          needsCode: true,
+          expiresAtMs: Date.now() + 60_000,
+          added: false,
         };
-      return { ok: true as const, value: {} };
-    },
-  };
+      },
+      accountSignInFinish: async (...args) => {
+        calls.push(["finish", ...args]);
+        return { signedIn: true, account: "antigravity" };
+      },
+      accountSignInCancel: async (...args) => {
+        calls.push(["cancel", ...args]);
+        return {};
+      },
+    }),
+    openURL: (url) => opened.push(url),
+  });
   const dialog = await render("antigravity", added, [], undefined, {
     harnessName: "Antigravity",
     signIn,
@@ -289,7 +296,8 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
   expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
   await submit(dialog);
   await settleReact();
-  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
+  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(opened).toEqual([googleUrl]);
   expect(terminal).toEqual([]);
   expect(added).toEqual([]);
   expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
