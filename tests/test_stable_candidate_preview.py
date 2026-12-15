@@ -285,8 +285,25 @@ class CandidatePublish(unittest.TestCase):
         self.writes.append(key)
 
     def promote(self):
-        return self.publish.publish(self.env, self.f.inputs, github=self.github, store=self,
+        return self.publish.publish(self.env, [self.f.inputs], github=self.github, store=self,
                                     merge_feed=self.compose, new_crashes=self.crashes)
+
+    def test_independent_selection_requires_one_source_and_distinct_artifacts(self):
+        arm = self.f.inputs
+        intel = {**arm, "arch": "x86_64", "artifact_id": "78", "artifact_sha256": "1"*64, "dmg_sha256": "2"*64}
+        universal = {**arm, "arch": "universal", "artifact_id": "79", "artifact_sha256": "3"*64, "dmg_sha256": "4"*64}
+        for lanes in ([arm], [intel], [universal], [arm, intel], [intel, universal], [arm, intel, universal]):
+            self.assertEqual(self.publish.select(lanes), {c["arch"]: c for c in lanes})
+        for field in ("candidate_run", "candidate_attempt", "candidate_workflow_sha", "build", "source_sha"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.publish.select([arm, {**intel, field: "8"*len(arm[field])}])
+        for field in ("arch", "artifact_id", "artifact_sha256", "dmg_sha256"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.publish.select([arm, {**intel, field: arm[field]}])
+        with self.assertRaisesRegex(ValueError, "no Stable destination"):
+            self.publish.publish(self.env, [arm, intel, universal], github=self.fail, store=self,
+                                 merge_feed=self.fail, new_crashes=self.fail)
+        self.assertFalse(self.writes)
 
     def test_only_exact_bytes_and_feed_then_no_writes_on_retry(self):
         self.promote()

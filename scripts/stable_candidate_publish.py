@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from stable_candidate_preview import (
-    REPO, SOURCE, SPARKLE, STABLE, candidate_receipts, check, dmg_name, require, sha256, validate_bundle,
+    REPO, SOURCE, SPARKLE, STABLE, candidate_receipts, check, dmg_name, require, sha256, validate_bundle, validate_pins,
 )
 
 REF = "refs/heads/nightly-next"
@@ -33,12 +33,28 @@ PINS = {"candidate_run", "candidate_attempt", "candidate_workflow_sha", "source_
         "arch", "artifact_id", "artifact_sha256", "dmg_sha256"}
 
 
+def select(candidates):
+    """Validate the whole selection before touching the first destination."""
+    require(isinstance(candidates, list) and 1 <= len(candidates) <= 3, "expected one to three packages")
+    lanes = {}
+    for c in candidates:
+        require(isinstance(c, dict) and set(c) == PINS and all(type(v) is str for v in c.values()),
+                "expected only candidate pins")
+        validate_pins(c)
+        require(c["arch"] in {"arm64", "x86_64", "universal"}, "unknown architecture")
+        lanes[c["arch"]] = dict(c)
+    for field in ("candidate_run", "candidate_attempt", "candidate_workflow_sha", "build", "source_sha"):
+        require(len({c[field] for c in candidates}) == 1, f"mixed {field}")
+    for field in ("arch", "artifact_id", "artifact_sha256", "dmg_sha256"):
+        require(len({c[field] for c in candidates}) == len(candidates), f"reused {field}")
+    return lanes
+
+
 def verify_producer(env, c, github):
     check(env, GITHUB_REPOSITORY=REPO, GITHUB_EVENT_NAME="workflow_dispatch",
           GITHUB_REF=REF, GITHUB_REF_PROTECTED="true", GITHUB_WORKFLOW_SHA=env["GITHUB_SHA"],
           GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/stable-candidate-publish.yml@{REF}")
     require(re.fullmatch("[0-9a-f]{40}", env["GITHUB_SHA"]), "wrong workflow revision")
-    require(set(c) == PINS and all(type(v) is str for v in c.values()), "expected only candidate pins")
     run, artifact, jobs = candidate_receipts(c, lambda path: github("actions/" + path))
     check(run, status="completed")
     blob = json.loads(github(f"contents/{run['path']}?ref={run['head_sha']}"))
@@ -136,14 +152,18 @@ def feed_items(xml):
     return versions, items
 
 
-def publish(env, candidate, *, github, store, merge_feed, new_crashes):
+def publish(env, candidates, *, github, store, merge_feed, new_crashes):
     """github reads repo-relative GETs (text or a binary sink). Use trusted stable_next.merge_feed.
 
     store.create must be atomic write-once, store.replace must use the given SHA-256
     precondition. Both raise on conflict. Read errors must propagate. new_crashes
     evaluates the current Sentry release and returns the issues per deployment policy.
     """
-    c = dict(candidate)
+    lanes = select(candidates)
+    # Only this producer has both signed Stable launch receipts and an approved
+    # appcast. Never derive a new write destination from an input architecture.
+    require(set(lanes) == {"arm64"}, "no Stable destination for this selection")
+    c = lanes["arm64"]
     artifact, plan, crash = verify_producer(env, c, github)
     with tempfile.TemporaryDirectory() as tmp:
         xml, short, dmg, sidecar = stage(Path(tmp), c, github, artifact, plan)
@@ -161,7 +181,8 @@ def publish(env, candidate, *, github, store, merge_feed, new_crashes):
             data = merge_feed(xml, live.decode(), source=source).encode()
             merged, items = feed_items(data)
             require(merged == [build] + versions[:2], "wrong composed feed")
-        require([tag.text for tag in items[0].findall(SOURCE)] == [source] and
+        require([tag.text for tag in items[0].findall(SPARKLE + "shortVersionString")] == [short] and
+                [tag.text for tag in items[0].findall(SOURCE)] == [source] and
                 items[0].find("enclosure").attrib == ET.fromstring(xml).find("./channel/item/enclosure").attrib,
                 "different candidate at this build")
 

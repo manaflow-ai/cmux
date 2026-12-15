@@ -88,7 +88,11 @@ split, isolate signing and publishing permissions. A read-only workflow on
 
 Run `python3 -IB tests/test_stable_candidate_preview.py CandidatePublish`.
 It calls `scripts/stable_candidate_publish.py` with a synthetic object store.
-The helper accepts only the nine pins in `stable-candidate-preview.yml`.
+Pass `publish` a list of packages, each with only the nine pins in
+`stable-candidate-preview.yml`. Selection accepts any subset of ARM64, Intel
+and universal with distinct artifacts from one run, attempt, workflow revision,
+source and build. An unsupported destination stops the entire selection
+before any writes. Select ARM64 alone to publish that lane independently.
 It verifies the producer, both launch results, and the NEXT Sparkle signature
 on the pinned DMG. It checks the crash baseline against the current feed,
 checks both rollback ledgers and the canary, and asks for the current Sentry
@@ -112,3 +116,25 @@ conditional R2 writer. Supply only the existing publish credentials in the
 protected job. Object creation must be write-once, feed replacement must match
 the original SHA-256, and only a confirmed missing object may return `None`.
 Verify the public feed after the origin readback. No signing key is needed.
+
+## Public release handoffs
+
+A manual `release.yml` run uses the public `com.cmuxterm.app` identity and
+GitHub latest feed. On a branch, it also [embeds the branch name as the SSH
+daemon release tag](https://github.com/manaflow-ai/cmux/blob/7aca6513865c32dfd73d8fa9216af6e1c1355fb5/.github/workflows/release.yml#L868-L882)
+before signing. [Run 49676786085](https://github.com/manaflow-ai/cmux/actions/runs/49676786085)
+therefore targets `rc%2Fv2.0.0-latest` in the embedded download URLs. Changing
+an external appcast cannot retarget a signed Info.plist to `v2.0.0`. The tag
+also resolves to `09baa46f99f8`, while the run uses `7aca6513865c`.
+The manual job retains `cmux-release-variant-*` for one day. Only a tag push
+enters that revision's `publish-release` job.
+
+For a future public handoff, pin the intended version tag **before signing**
+and use it for both the daemon manifest and Sparkle URLs. A protected entry
+point could select the pinned packages above and route directly to the existing
+public release composer, asset uploader and finalizer under `release`. Resolve
+the target tag to the exact source before publishing. A tag event carrying
+a prepared selection must skip compilation entirely and fail on invalid
+receipts. Check monotonicity in enforce mode, reject an ARM-only CLI in a
+universal package and retain the primary lane's attested daemon assets even
+when selecting another lane. The NEXT Stable writer cannot publish public assets.

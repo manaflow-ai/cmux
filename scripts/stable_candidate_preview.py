@@ -50,13 +50,17 @@ def validate_receipts(env, c, read):
     return {name: int(job["id"]) for name, (job, _) in jobs.items()}
 
 
-def candidate_receipts(c, read):
-    """Check the producer independently of the caller's own dispatch policy."""
+def validate_pins(c):
     for field in ("candidate_run", "candidate_attempt", "build", "artifact_id"):
         require(re.fullmatch("[1-9][0-9]{0,18}", c[field]), f"invalid {field}")
     for field, length in (("candidate_workflow_sha", 40), ("source_sha", 40),
                           ("artifact_sha256", 64), ("dmg_sha256", 64)):
         require(len(c[field]) == length and re.fullmatch("[0-9a-f]+", c[field]), f"invalid {field}")
+
+
+def candidate_receipts(c, read):
+    """Check the producer independently of the caller's own dispatch policy."""
+    validate_pins(c)
     check(c, arch="arm64")
 
     run, attempt = int(c["candidate_run"]), int(c["candidate_attempt"])
