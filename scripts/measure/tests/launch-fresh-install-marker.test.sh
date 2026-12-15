@@ -15,7 +15,7 @@ root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/scripts/measure" "$root/scripts/ci/lib"
 cp "$here/launch-fresh-install.sh" "$here/launch-premain.sh" "$here/launch-fresh-install-prompts.py" "$root/scripts/measure/"
-cp "$here/../ci/startup_paths.py" "$root/scripts/ci/"
+cp "$here/../ci/startup_paths.py" "$here/../ci/ci_process_tree.py" "$root/scripts/ci/"
 echo 'cmux_signing_runtime_guard() { return 0; }' >"$root/scripts/ci/lib/signing-runtime-guard.sh"
 fail() { echo "launch-fresh-install marker: $*" >&2; exit 1; }
 
