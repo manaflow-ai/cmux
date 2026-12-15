@@ -159,7 +159,7 @@ export function GroupList({
                     <Phase1CustomRow key={entry.key} rowKey={entry.key} />
                   ) : (
                     <Fragment key={entry.row.key}>
-                      <SettingRow row={entry.row} focused={entry.row.key === focus} lazyEditor />
+                      <SettingRow row={entry.row} focused={entry.row.key === focus} />
                       {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                       {entry.row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
                       {/* Theme overrides in effect: scope overrides and a split app chrome theme. */}
@@ -175,7 +175,7 @@ export function GroupList({
               : // visible-only-ok: bounded settings section rows
                 rows.map((row) => (
                   <Fragment key={row.key}>
-                    <SettingRow row={row} focused={row.key === focus} lazyEditor />
+                    <SettingRow row={row} focused={row.key === focus} />
                     {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
                   </Fragment>

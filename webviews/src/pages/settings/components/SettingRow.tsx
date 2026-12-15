@@ -65,9 +65,8 @@ const SettingRowBody = memo(function SettingRowBody({
   lazyEditor = false,
 }: {
   row: SchemaRow;
-  /** A switch or menu draws its face (EditorFace.tsx) until the pointer enters the row or the row
-   * takes the focus; then its real editor. Search results and section rows both draw faces, so a
-   * category switch mounts no Base UI switch or menu until one is reached for. */
+  /** A search result: a switch or menu draws its face (EditorFace.tsx) until the pointer enters the
+   * row or the row takes the focus; then its real editor. */
   lazyEditor?: boolean;
   /** A search result: its key shows; the search's terms are marked in the title, summary and key
    * (Highlight, from the results' SearchMarks). */
