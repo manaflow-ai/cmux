@@ -14,7 +14,7 @@
 # it is built from git objects, not from anyone's working tree.
 #
 # A Mac that runs no test suites (build role submitter-only, Leo's Macs) uses no
-# git at all: it downloads the release bundle ci-fast-guards.yml publishes for a
+# git at all: it downloads the release bundle gh-merge-green-bundle.yml publishes for a
 # main commit that passed "CI fast guards" (release $RELEASE_TAG: release.json
 # and gh-merge-green.tar.gz), requires the archive's size and SHA-256 and every
 # file's SHA-256 from release.json, and unpacks it into a plain directory
@@ -54,7 +54,7 @@ CI_TESTS_CHECK="CI fast guards / CI fast guards"
 # this workflow passed is installed instead: one REST read, never paginated.
 CI_TESTS_WORKFLOW="ci-fast-guards.yml"
 CI_TESTS_REPO="manaflow-ai/cmux"
-# The release ci-fast-guards.yml's publish-bundle job keeps current (scripts/ci/gh_merge_green_bundle.py).
+# The release gh-merge-green-bundle.yml keeps current (scripts/ci/gh_merge_green_bundle.py).
 RELEASE_TAG="${GH_MERGE_GREEN_RELEASE_TAG:-gh-merge-green-bundle}"
 BUNDLE_TOOL="$(dirname -- "$SELF")/ci/gh_merge_green_bundle.py"
 BUNDLE_MANIFEST=".gh-merge-green-release.json"
