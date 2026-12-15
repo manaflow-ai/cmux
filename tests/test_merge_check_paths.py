@@ -634,7 +634,7 @@ class LocalCheckPathsReadTests(unittest.TestCase):
 
         def run(argv, **kwargs):
             calls.append((argv, kwargs.get("env")))
-            return subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
+            return gate.subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
 
         api = gate.Api("manaflow-ai/cmux")
         with mock.patch.object(gate.subprocess, "run", run):
