@@ -221,6 +221,20 @@ CLA_ACTION_PINNED_SUCCESSORS = [
     manaflow-ai/cla-github-action@699ae41df2aa47a9780c4e05b31bf3305b70a726
     b33bf5e31fd6e0b4c7524834e67c446319febad626461b8b4158a1c915d7a6f2
   ].freeze,
+  # The same comment-write-quota move from main's current cla.yml, the
+  # lanes-bot allowlist bytes (2026-12-14): main left ad54e909 before the entry
+  # above could land, and an all-signed PR still went red on the refused
+  # comment (cmux#83928 run 49433094347). Only the action pin changes, to
+  # 699ae41; signers and allowlist-ids stay byte for byte
+  # (tests/test_cla_guard_comment_quota_successor.py). Listed between the
+  # read-token and rate-limit-wait entries so the transition matrix keeps
+  # reading the first and the last.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    06d79e3aaa7c3eef2b76af46b02a9c6709fa4a60f662c1433f01a2bfcb2b94cb
+    manaflow-ai/cla-github-action@699ae41df2aa47a9780c4e05b31bf3305b70a726
+    619206ec3eb416257e647cd8c31933454d63b80ed512de31b23d5b6f9c03b9fb
+  ].freeze,
   # The rate-limit-wait successor (2026-11-25): action 3b78ca2 waits for
   # GitHub's retry-after or x-ratelimit-reset (capped at 420 s, inside the
   # 10 minute job) when GITHUB_TOKEN and every CLA_READ_TOKEN are spent,
@@ -434,7 +448,7 @@ EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "fd909445bf50d25bb545690a5fc793646e04a228e6598f3806b2a9569295c11d"
+EXPECTED_GUARD_SCRIPT_DIGEST = "d82779a480abb2ac1c53962a99655f46094c20f62077bbfa4b1703246483bc9c"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
