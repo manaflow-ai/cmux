@@ -1122,6 +1122,10 @@ path = "tests/test_ci_piece_swap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pool_build_path_scope.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pool_checkout_keyed_by_sparse.py"
 lane = "linux-guard"
 
