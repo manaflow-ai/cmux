@@ -418,6 +418,11 @@ pub(crate) struct AutoUltra {
     resends: u64,
     other_loss: bool,
     resend_onset: bool,
+    /// The hold as it stood before the resends not yet taken back or confirmed (`unproven`
+    /// of them): when the last loss was, and the clean count. Taken back, they give it back
+    /// ([`AutoUltra::spurious`]): a resend that was not a loss does not start the hold again.
+    before_resends: Option<(Option<Instant>, u64)>,
+    unproven: u64,
 }
 
 impl AutoUltra {
@@ -438,6 +443,8 @@ impl AutoUltra {
             resends: 0,
             other_loss: false,
             resend_onset: false,
+            before_resends: None,
+            unproven: 0,
         }
     }
 
@@ -452,9 +459,15 @@ impl AutoUltra {
         self.holds_after_reordering = reorders;
     }
 
-    /// `count` data datagrams left since the last call.
+    /// `count` data datagrams left since the last call. With nothing sent again they are as
+    /// clean as what arrives: a one-way upload hears only ACKs, a dozen a second when it is
+    /// slow, and by those alone [`CLEAN_DATAGRAMS`] took longer than the upload (measured:
+    /// repair on for all of an 80 s upload with nothing lost, which it had made slow). A loss
+    /// in the same pass ([`AutoUltra::observe`], called after) starts the count again.
     pub(crate) fn sent(&mut self, count: u64) {
-        let _ = count;
+        if self.on {
+            self.clean = self.clean.saturating_add(count);
+        }
     }
 
     /// The mode this side asks for now, and whether its network is metered.
@@ -490,6 +503,17 @@ impl AutoUltra {
             let onset = self.period.loss(now);
             if onset {
                 self.onset_unconfirmed = true;
+            }
+            if !self.on || (sample.gaps > 0 && !reorders) || sample.lost > 0 {
+                (self.before_resends, self.unproven) = (None, 0);
+            }
+            if (sample.gaps > 0 && !reorders) || sample.lost > 0 {
+                // A loss a resend cannot explain: the hold starts here whatever is taken back.
+            } else {
+                if self.unproven == 0 {
+                    self.before_resends = Some((self.last_loss, self.clean));
+                }
+                self.unproven += resent;
             }
             self.last_loss = Some(now);
             self.clean = 0;
@@ -541,6 +565,13 @@ impl AutoUltra {
             return false;
         }
         self.resends = self.resends.saturating_sub(count);
+        self.unproven = self.unproven.saturating_sub(count);
+        if self.unproven == 0
+            && let Some((last_loss, clean)) = self.before_resends.take()
+        {
+            // Every resend since was taken back: the hold is where the last real loss left it.
+            (self.last_loss, self.clean) = (last_loss, self.clean.saturating_add(clean));
+        }
         if self.on && self.resends == 0 && !self.other_loss {
             self.on = false;
             self.confirmed = false;

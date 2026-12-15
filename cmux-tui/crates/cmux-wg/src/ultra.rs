@@ -821,6 +821,8 @@ pub(crate) struct UltraUnderlay {
     group: Option<Group>,
     /// The pacer holds data it will release on its own clock ([`UltraUnderlay::hold_bulk`]).
     holding: bool,
+    /// Data datagrams sent since Auto last read them ([`UltraUnderlay::take_sent`]).
+    sent: u64,
     /// Repair bytes the bulk class may still send ([`UltraUnderlay::bulk_parities`]); under
     /// zero after a parity it was lent.
     bulk_credit: i64,
@@ -869,6 +871,7 @@ impl UltraUnderlay {
             unread: LossSample::default(),
             group: None,
             holding: false,
+            sent: 0,
             bulk_credit: 0,
             received: Kept::default(),
             pending: VecDeque::new(),
@@ -956,6 +959,9 @@ impl UltraUnderlay {
             _ => self.forward(datagram, priority),
         }
         UltraCounters::add(&self.counters.data_bytes, datagram.len() as u64);
+        if !is_idle_keepalive(datagram) {
+            self.sent += 1;
+        }
         if is_idle_keepalive(datagram) || !self.repairs(priority) {
             return;
         }
@@ -1137,6 +1143,11 @@ impl UltraUnderlay {
             self.close_group();
             self.metered = metered;
         }
+    }
+
+    /// Data datagrams sent since the last call (for Auto; keepalives are not data).
+    pub(crate) fn take_sent(&mut self) -> u64 {
+        std::mem::take(&mut self.sent)
     }
 
     /// Loss on the way in since the last call (for Auto).
