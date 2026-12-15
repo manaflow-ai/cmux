@@ -20,11 +20,11 @@ mod open_file_limit;
 #[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
-    DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path, wait_for_lock_release,
-    wait_for_lock_release_with_budget,
+    DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path,
+    wait_for_lock_release, wait_for_lock_release_with_budget,
 };
 #[cfg(unix)]
-pub(crate) use lock::{holder_cgroup, live_holder_pid};
+pub(crate) use lock::{holder_cgroup, live_holder_owner, live_holder_pid, LockOwner};
 mod running;
 pub use running::connect_running;
 mod snapshot_clear;
@@ -1853,7 +1853,7 @@ pub(crate) use lock::Exited;
 /// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
 /// exit: the lock freed, or that process gone with a successor holding the lock already
 /// (`lock::wait_for_exit_of`).
-pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
+pub(crate) async fn wait_for_exit_of(old: Option<LockOwner>) -> Exited {
     lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 
