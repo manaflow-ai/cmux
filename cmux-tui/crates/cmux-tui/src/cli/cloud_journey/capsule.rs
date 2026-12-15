@@ -74,7 +74,7 @@ pub(super) async fn capsule_steps(
             "capsule {} ({} files, {bytes} bytes; base {} of {})",
             capsule.id,
             files.len(),
-            crate::cli::repro::short_sha(&capsule.repo.base_sha),
+            &capsule.repo.base_sha[..12.min(capsule.repo.base_sha.len())],
             capsule.repo.url
         ),
     );
