@@ -784,7 +784,9 @@ export function ModelPicker(given: ModelPickerProps) {
       if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
         return entry.login ?? terminalLoginFor([], catalog, id);
       if (!entry.unavailable || (props.harnessFixed && entry.ids.includes(harness ?? ""))) return undefined;
+      // acpmux's own reading of the refusal (`probeSignIn`) first; these words for an older acpmux.
       if (
+        !entry.signInRefusal &&
         !/authentication required|not logged in|sign[ -]?in required|not signed in|login required/i.test(
           entry.unavailable,
         )
@@ -1145,7 +1147,20 @@ export function ModelPicker(given: ModelPickerProps) {
         : shownSections(selected, runsHere, lang).older.length,
     [modelsNeeded, searching, starredView, selected, listsModels, runsHere, lang],
   );
-  const refreshStatus = localRefreshStatus ?? catalogRefresh?.status ?? "idle";
+  // The host's own "fetching" ends as failed after the same bound as a press (Cursor, 2026-12-14:
+  // a daemon answer that never came read "Refreshing models" for good, and each catalog update
+  // cleared the press's own bounded failure). Only a change of the host's status starts it again.
+  const hostStatus = catalogRefresh?.status;
+  const hostBoundMs = catalogRefresh?.boundMs ?? CATALOG_REFRESH_BOUND_MS;
+  const [hostOverdue, setHostOverdue] = useState(false);
+  useEffect(() => {
+    setHostOverdue(false);
+    if (hostStatus !== "fetching") return;
+    const bound = setTimeout(() => setHostOverdue(true), hostBoundMs);
+    return () => clearTimeout(bound);
+  }, [hostStatus, hostBoundMs]);
+  const refreshStatus =
+    localRefreshStatus ?? (hostStatus === "fetching" && hostOverdue ? "error" : (hostStatus ?? "idle"));
   const refreshCatalog = useCallback(() => {
     if (!catalogRefresh || refreshStatus === "fetching") return;
     setLocalRefreshStatus("fetching");
@@ -2217,15 +2232,10 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   const chipFace = (
     <>
-      {/* The provider's logo left of the model's name (cmux#38053): Claude for Claude models, OpenAI
-          for Codex and GPT, each harness's own mark, in its brand colors as the model menu draws it. The
-          harness that runs it comes first when another brand makes the model (chipFace.ts `harness`).
-          The chip's right-click hides it (modelChipIcon.ts). */}
-      {showChipIcon && face.harness && (
-        <span className="acpmux-model-harness" data-chip-harness={agentBrand(face.harness) ?? face.harness}>
-          <AgentMark agent={face.harness} size={16} />
-        </span>
-      )}
+      {/* One logo left of the model's name (cmux#38053), in its brand colors as the model menu draws it:
+          the harness that runs the chat when another brand makes the model (OpenCode, Antigravity, Grok on
+          Opus), else the model's provider (chipFace.ts `modelFace`). The chip's right-click hides it
+          (modelChipIcon.ts). */}
       {showChipIcon && <AgentMark agent={chipHarness} size={16} />}
       <span
         className="acpmux-model-name"

@@ -24,9 +24,11 @@ const PER_MODEL_FAMILIES: [&str; 2] = ["opencode", "pi"];
 
 /// The longest the walk runs, inside the probe's own 50 s bound: about 60 selections a second
 /// were measured, so a few hundred models fit with room for a slow machine.
+// timeout: a bounded background walk; past it the probe keeps the levels read so far.
 const WALK_BUDGET: Duration = Duration::from_secs(20);
 
 /// The longest one selection waits for its answer.
+// timeout: one unanswered selection must not hold the whole walk; the model keeps no levels.
 const STEP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Whether `family` names a model's levels only once that model is selected.
@@ -39,6 +41,30 @@ pub(super) fn walks_models(family: &str) -> bool {
 /// 2026-12-13 live sweep found its 217 models with levels all shown without any).
 pub(super) fn probe_walks(name: &str, profile: &crate::config::HarnessProfile) -> bool {
     walks_models(&crate::config::base_agent(name, profile))
+}
+
+/// The probe's refusal for an agent of `family` whose `session/new` answer lists no model: oh-my-pi
+/// (omp 19.6.0) with no provider signed in answers with only its mode and thinking options, and
+/// its "use existing local credentials" method makes it look signed in (a Nightly read "No models
+/// yet" with nothing to press, 2026-12-14). Worded as a sign-in refusal (`probe_needs_person`), so
+/// the picker offers its Sign In (`omp login`). Only for omp: another agent may list its models
+/// later or not at all.
+pub(super) fn no_provider_refusal(family: &str, session_new: &Value) -> Option<String> {
+    if family != "omp" {
+        return None;
+    }
+    let options = session_new.get("configOptions").and_then(Value::as_array);
+    let has_model_option = options
+        .is_some_and(|o| o.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")));
+    let has_models = session_new
+        .get("models")
+        .and_then(|m| m.get("availableModels"))
+        .and_then(Value::as_array)
+        .is_some_and(|m| !m.is_empty());
+    (!has_model_option && !has_models).then(|| {
+        "Authentication required: oh-my-pi has no model provider signed in. Run `omp login`."
+            .to_owned()
+    })
 }
 
 /// The model ids `session/new` lists in its `model` option, except the one it runs now (its
