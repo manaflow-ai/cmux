@@ -6,8 +6,8 @@
 //!
 //! A second task, every `session_store::TICK`, measures what each loaded chat keeps in acpmux's
 //! own store (its event log and background output) against its store budget: a chat over it
-//! has its sealed log segments compressed, losslessly (`cold_segments_of`), and is told in its
-//! chat once, and again each time it doubles.
+//! has its sealed log segments compressed, losslessly (`cold_segments_of`), and is logged for
+//! daemon diagnostics rather than injected into the chat transcript.
 
 use super::*;
 use crate::session_disk::{self, Action, Sample};
@@ -18,9 +18,11 @@ use crate::session_store;
 const COMPRESS_ROUNDS: usize = 16;
 
 /// The notice's sender.
+#[cfg(target_os = "linux")]
 const SENDER: &str = "acpmux";
 
 /// The most notices one chat holds for its next prompt ([`hold`]); an older one goes first.
+#[cfg(any(target_os = "linux", test))]
 const HELD_MAX: usize = 4;
 
 /// Notices that ask nothing now (a budget passed with the disk not low, a store compressed, a
@@ -31,6 +33,7 @@ static HELD: std::sync::LazyLock<StdMutex<HashMap<String, Vec<String>>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// Holds `text` for chat `session_id`'s next prompt.
+#[cfg(any(target_os = "linux", test))]
 fn hold(session_id: &str, text: String) {
     let mut map = HELD.lock().unwrap_or_else(|e| e.into_inner());
     if map.len() > 1000 {
@@ -174,8 +177,7 @@ impl Hub {
                     format!(
                         "It used {used} of {} while the host's free disk fell under its floor. It \
                          resumes by itself once space is back; resume it now with `kill -CONT \
-                         -{g}`, or end it with `kill -TERM -{g}`. Rollback: \
-                         ACPMUX_SESSION_DISK_WATCH=0.",
+                         -{g}`, or end it with `kill -TERM -{g}`.",
                         gib(budget)
                     ),
                 )
@@ -198,6 +200,7 @@ impl Hub {
     /// A tool's notice in chat `session_id`: into a running turn at its next tool step, else a
     /// turn of its own when `wake`, as a background task's end goes (`bg_notify.rs`), or held for
     /// the chat's next prompt ([`hold`]).
+    #[cfg(target_os = "linux")]
     async fn session_budget_notice(
         self: &Arc<Self>,
         session_id: &str,
@@ -270,7 +273,7 @@ impl Hub {
                     .unwrap_or_default();
                 for (id, action) in actions {
                     if let session_store::Action::Warn { bytes } = action {
-                        hub.session_store_warn(&id, bytes).await;
+                        hub.session_store_warn(&id, bytes);
                     }
                 }
             }
@@ -351,29 +354,25 @@ impl Hub {
         saved
     }
 
-    /// Tells chat `id` it passed its store budget at `bytes`.
-    async fn session_store_warn(self: &Arc<Self>, id: &str, bytes: u64) {
+    /// Logs when chat `id` passed its store budget at `bytes`.
+    ///
+    /// Store compression is daemon housekeeping, so it stays in daemon logs and `daemon status`
+    /// (`sessionBudgets.store`) rather than injecting a warning card into the chat transcript or
+    /// agent prompt.
+    fn session_store_warn(&self, id: &str, bytes: u64) {
         let (budget, compress) = {
             let watch = session_store::shared().lock().unwrap_or_else(|e| e.into_inner());
             (watch.budget, watch.compress)
         };
-        let mib = |b: u64| format!("{:.0} MiB", b as f64 / (1u64 << 20) as f64);
-        let title = format!("Chat store budget passed: {} of {}", mib(bytes), mib(budget));
-        let kept = if compress {
-            "Its older log segments are being compressed (lossless: every line stays readable, \
-             nothing is deleted)."
-        } else {
-            "Compression is off (ACPMUX_SESSION_STORE_COMPRESS=0), so nothing was changed."
-        };
-        let body = format!(
-            "This chat's event log and background task output in acpmux's store hold {}. {kept} \
-             Large tool outputs and long-running commands grow it most; start a new chat for new \
-             work. Rollback: ACPMUX_SESSION_STORE_MB=0.",
-            mib(bytes)
+        tracing::warn!(
+            session = %id,
+            bytes,
+            budget,
+            compress,
+            "chat store budget passed ({:.0} MiB of {:.0} MiB)",
+            bytes as f64 / (1u64 << 20) as f64,
+            budget as f64 / (1u64 << 20) as f64,
         );
-        tracing::warn!(session = %id, bytes, budget, "{title}");
-        // Nothing to do now: the compression runs by itself.
-        self.session_budget_notice(id, &title, &body, false).await;
     }
 }
 
