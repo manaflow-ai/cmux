@@ -2559,7 +2559,7 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
           "$live_code_list_path" >>"$RELOAD_LOG" 2>&1; then
         echo "==> live code: linked again in place"
       else
-        echo "==> live code: the link alone failed; building again"
+        ( trap '' PIPE; echo "==> live code: the link alone failed; building again" ) || true
         # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
         # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
         # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside

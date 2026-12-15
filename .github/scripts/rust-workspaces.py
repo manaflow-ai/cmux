@@ -61,6 +61,10 @@ import tomllib
 
 
 LIST = ".github/rust-workspaces.toml"
+# cargo-fuzz workspaces: cmux-tui/crates/<crate>/fuzz has a [workspace] of its own and builds only on nightly with
+# cargo-fuzz. .github/workflows/fuzz-pr.yml and fuzz-sanitizer-nightly.yml run every one (scripts/fuzz/fuzzctl.py
+# finds them), so a new fuzz dir needs no entry in LIST.
+FUZZ_ROOT = re.compile(r"^cmux-tui/crates/[^/]+/fuzz$")
 # A change to these plans every workspace.
 EVERYTHING = frozenset({
     LIST,
@@ -334,7 +338,7 @@ def check(repo: Path) -> list[str]:
     for root in sorted({r for r in listed if listed.count(r) > 1}):
         problems.append(f"{root} is listed more than once")
     actual = tree.roots()
-    for root in sorted(actual - set(listed)):
+    for root in sorted(r for r in actual - set(listed) if not FUZZ_ROOT.match(r)):
         problems.append(f"{root} is a Cargo workspace with no entry in {LIST}: add one with run = true, "
                         "covered_by = \"<workflow>\" or skip = \"<why>\"")
     for entry in entries:
