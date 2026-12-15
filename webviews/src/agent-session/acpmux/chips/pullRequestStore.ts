@@ -45,6 +45,8 @@ const listeners = new Set<() => void>();
 const linkListeners = new Map<string, Set<() => void>>();
 /// Bumped by every answer the store takes, so a reader of many links can keep its snapshot until one changes.
 let version = 0;
+/// Incremented on reset so stale in-flight replies from an earlier epoch never pollute the store.
+let generation = 0;
 
 function changed(urls: readonly string[]) {
   version += 1;
@@ -102,38 +104,55 @@ function readFromOf(
   return typeof readFrom === "number" ? { readFrom } : {};
 }
 
+function touchLru(url: string) {
+  const existing = answers.get(url);
+  if (existing === undefined) return;
+  answers.delete(url);
+  answers.set(url, existing);
+}
+
 function ask(url: string, cached = false) {
+  if (!cached) touchLru(url);
   if (asking.has(url)) {
     if (!cached) readAfter.add(url);
     return;
   }
   // A read that starts now covers any read a card was waiting to make.
   if (!cached) readAfter.delete(url);
+  const requestGeneration = generation;
   asking.add(url);
   let settled = false;
   let evicted: string | undefined;
   void callChipHost("pr.inspect", cached ? { url, cached: true } : { url })
     .then((reply) => {
+      if (requestGeneration !== generation) return;
       const value = (reply ?? {}) as {
         pullRequest?: LinkedPullRequest | null;
         fetchedAt?: unknown;
         readFrom?: unknown;
         reading?: unknown;
       };
+      const previous = answers.get(url);
+      // Never let a slower, out-of-order response overwrite a fresher cached answer.
+      if (typeof value.fetchedAt === "number" && previous?.fetchedAt != null && value.fetchedAt < previous.fetchedAt) {
+        return;
+      }
       const pullRequest = value.pullRequest ?? null;
       const answer: PullRequestAnswer = {
         // The host never sends a worse answer than it had; keep ours when it sends none at all.
         pullRequest:
-          pullRequest && typeof pullRequest.number === "number" ? pullRequest : (answers.get(url)?.pullRequest ?? null),
-        fetchedAt: typeof value.fetchedAt === "number" ? value.fetchedAt : answers.get(url)?.fetchedAt,
+          pullRequest && typeof pullRequest.number === "number" ? pullRequest : (previous?.pullRequest ?? null),
+        fetchedAt: typeof value.fetchedAt === "number" ? value.fetchedAt : previous?.fetchedAt,
         // When that answer's read began goes with the answer: a reply with no new one keeps ours.
-        ...readFromOf(value, answers.get(url)),
+        ...readFromOf(value, previous),
         reading: value.reading === true,
         // Cache-only until a full ask answers: a later cache poll never reopens a settled answer.
-        ...(cached && (answers.get(url)?.cacheOnly ?? !answers.has(url)) ? { cacheOnly: true } : {}),
+        ...(cached && (previous?.cacheOnly ?? !answers.has(url)) ? { cacheOnly: true } : {}),
       };
-      if (same(answers.get(url), answer)) return;
-      if (!answers.has(url) && answers.size >= MAX_KEPT) {
+      if (same(previous, answer)) return;
+      if (answers.has(url)) {
+        answers.delete(url);
+      } else if (answers.size >= MAX_KEPT) {
         evicted = answers.keys().next().value!;
         answers.delete(evicted);
       }
@@ -141,6 +160,7 @@ function ask(url: string, cached = false) {
       settled = true;
     })
     .finally(() => {
+      if (requestGeneration !== generation) return;
       asking.delete(url);
       if (settled) changed(evicted === undefined ? [url] : [url, evicted]);
       if (readAfter.delete(url)) ask(url);
@@ -197,6 +217,7 @@ export function usePullRequestAnswer(given: string | undefined, open: boolean): 
 
 /** Tests start from nothing. */
 export function resetPullRequestStore(): void {
+  generation += 1;
   const urls = [...answers.keys()];
   answers.clear();
   asking.clear();
