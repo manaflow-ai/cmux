@@ -178,8 +178,10 @@ final class InlineTaskComposerUITests: XCTestCase {
 
             attach.tap()
             XCTAssertTrue(app.buttons["Photos & Videos"].waitForExistence(timeout: 5), "the attach menu offers photos and videos\n\(app.debugDescription)")
-            XCTAssertTrue(app.buttons["Camera"].exists, "the camera (off on a simulator, which has none)")
-            XCTAssertTrue(app.buttons["Files"].exists, "and files")
+            // By id: off on a simulator (no camera), its label also carries "No camera on this device".
+            XCTAssertTrue(app.buttons.matching(identifier: "workspaces.inlineComposer.attach.camera").firstMatch.exists,
+                          "the camera\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons.matching(identifier: "workspaces.inlineComposer.attach.files").firstMatch.exists, "and files")
             settle()
             shoot(app, "\(mode)-12-attach-menu")
             // Dismissing the menu leaves the composer open.
