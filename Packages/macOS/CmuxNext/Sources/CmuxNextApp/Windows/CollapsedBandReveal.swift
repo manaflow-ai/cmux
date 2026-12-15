@@ -74,10 +74,17 @@ final class CollapsedBandReveal {
         self.width = width
     }
 
-    /// The open share on screen: 0 closed, 1 open, in between while it animates.
+    /// The open share on screen: 0 closed, 1 open, in between while it animates. A settled open (the driver at the
+    /// width the open went to, within the point a pixel-aligned frame rounds off) is wholly open even when the band's
+    /// width moved since (its glyphs measured at their first draw, a density change), so the open band never rests a
+    /// fraction faded and short of its Forward button.
     var presence: CGFloat {
-        min(1, max(0, driver.frame.width / max(1, fullWidth())))
+        if isOpen, let openWidth, abs(driver.frame.width - openWidth) < 1 { return 1 }
+        return min(1, max(0, driver.frame.width / max(1, fullWidth())))
     }
+
+    /// The width the last open went to; nil while closed or closing.
+    private var openWidth: CGFloat?
 
     func setEngaged(_ value: Bool) {
         guard engaged != value else { return }
@@ -111,6 +118,7 @@ final class CollapsedBandReveal {
         }
         let full = fullWidth()
         guard let width else { return }
+        openWidth = full
         lastChangeAnimated = animates
         guard lastChangeAnimated else { width.constant = full; return }
         // Start from what shows (a sidebar that is still sliding out), so the band never dips.
@@ -123,6 +131,7 @@ final class CollapsedBandReveal {
 
     private func close() {
         isOpen = false
+        openWidth = nil
         releaseHold()
         guard let width else { return }
         lastChangeAnimated = animates
