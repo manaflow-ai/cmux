@@ -7,6 +7,7 @@ import {
   settleScroll,
   stopScroll,
 } from "../src/agent-session/acpmux/threadMinimap/scrollMotion";
+import { MOTION_MS } from "../src/motion/scale.generated";
 import { writeScrollTop } from "../src/agent-session/acpmux/conversation/scrollController";
 
 test("120Hz wheel glide caches clientHeight, retargets in place, and avoids per-frame scrollTop reads", () => {
@@ -251,7 +252,7 @@ test("reducedMotion caches --agent-motion-in via motionToken across repeated que
       removeEventListener() {},
     })) as unknown as typeof globalThis.matchMedia;
 
-    win.document.documentElement.style.setProperty("--agent-motion-in", "120ms");
+    win.document.documentElement.style.setProperty("--agent-motion-in", `${MOTION_MS.micro}ms`);
     for (let i = 0; i < 100; i += 1) expect(reducedMotion()).toBe(false);
     expect(computedCalls).toBe(1);
 
