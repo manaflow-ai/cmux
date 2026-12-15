@@ -15,7 +15,17 @@ top N is not counted that minute (raise LM_GROWTH_TOP to count more).
 from __future__ import annotations
 
 import json
+import math
 import sys
+
+
+def _number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def rows(lines):
@@ -26,7 +36,9 @@ def rows(lines):
             row = json.loads(line[len("LM-GROWTH "):])
         except ValueError:
             continue
-        if isinstance(row.get("minute"), int) and row["minute"] > 0 and "cpu_pct" in row:
+        if (isinstance(row, dict) and isinstance(row.get("minute"), int)
+                and not isinstance(row["minute"], bool) and row["minute"] > 0
+                and _number(row.get("cpu_pct"))):
             yield row
 
 
@@ -49,23 +61,37 @@ def incomplete_reasons(lines, expected_minutes=None):
             # lines. Expected-minute validation below still rejects any
             # missing sample.
             continue
+        if not isinstance(row, dict):
+            continue
         minute = row.get("minute")
-        if not isinstance(minute, int) or minute < 0:
+        error = row.get("error")
+        if not isinstance(minute, int) or isinstance(minute, bool):
+            if error:
+                reasons.append(f"terminal error without minute: {error}")
+            else:
+                reasons.append(f"invalid minute: {minute!r}")
             continue
-        if row.get("error"):
-            reasons.append(f"minute {minute}: {row['error']}")
+        out_of_range = minute < 0 or (expected_minutes is not None and minute > expected_minutes)
+        if out_of_range:
+            upper = expected_minutes if expected_minutes is not None else "infinity"
+            reasons.append(f"minute {minute}: out of range (expected 0..{upper})")
+        if error:
+            reasons.append(f"minute {minute}: {error}")
             continue
-        if minute == 0:
-            continue
-        if "cpu_pct" not in row:
-            reasons.append(f"minute {minute}: missing cpu_pct")
+        if out_of_range:
             continue
         if minute in seen:
             reasons.append(f"minute {minute}: duplicate sample")
             continue
+        if "cpu_pct" in row and not _number(row["cpu_pct"]):
+            reasons.append(f"minute {minute}: nonnumeric cpu_pct")
+            continue
+        if minute > 0 and "cpu_pct" not in row:
+            reasons.append(f"minute {minute}: missing cpu_pct")
+            continue
         seen.add(minute)
     if expected_minutes is not None:
-        missing = [str(minute) for minute in range(1, expected_minutes + 1) if minute not in seen]
+        missing = [str(minute) for minute in range(expected_minutes + 1) if minute not in seen]
         if missing:
             reasons.append("missing minutes: " + ", ".join(missing))
     return reasons

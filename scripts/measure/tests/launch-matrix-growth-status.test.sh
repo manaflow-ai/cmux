@@ -10,4 +10,13 @@ growth_status_ok 0 0 0 0
 ! growth_status_ok 0 1 0 0
 ! growth_status_ok 0 0 1 0
 ! growth_status_ok 0 0 0 1
+
+out="$(mktemp -d "${TMPDIR:-/tmp}/launch-matrix-growth-status.XXXXXX")"
+printf 'old run\n' >"$out/growth.log"
+growth_log_prepare "$out/growth.log"
+test ! -s "$out/growth.log"
+archive=("$out"/growth.log.previous.*)
+test -f "${archive[0]}"
+test "$(cat "${archive[0]}")" = 'old run'
+
 echo "launch-matrix growth status: ok"
