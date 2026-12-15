@@ -612,7 +612,7 @@ describe("resolveOwnerNetwork", () => {
     let upserts = 0;
     const repo = {
       ...testRepo({ network: networkRow() }),
-      claimTeamNetworkCidr: ({ candidates }: { candidates: readonly string[] }) => Effect.succeed(candidates[0]!),
+      claimTeamNetworkCidr: ({ candidates }: { candidates: readonly string[] }) => Effect.succeed(candidates[3]!),
       upsertNetwork: () => Effect.sync(() => {
         upserts += 1;
         return networkRow();
@@ -634,7 +634,7 @@ describe("resolveOwnerNetwork", () => {
     expect(ensureOptions).toEqual({
       slug: networkSlugForTeam("team-1"),
       displayName: networkSlugForTeam("team-1"),
-      cidr: teamNetworkCidr("team-1"),
+      cidr: teamNetworkCidrCandidates("team-1")[3],
       membersRule: false,
     });
     expect(upserts).toBe(0);

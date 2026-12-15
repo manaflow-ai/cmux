@@ -171,8 +171,9 @@ export function teamNetworkCidr(teamId: string): string {
 /**
  * The provider-side slug for a team's network. Hashed for the same reason as
  * the account slug. Because it is derived from the team id, the provider's
- * network list is the only record of team networks: finding one is a read by
- * this slug, and no cmux table tracks them or their tunnel attachments.
+ * network list remains the record of team network objects: finding one is a
+ * read by this slug, while the control plane separately reserves production
+ * CIDRs before creating a new object.
  */
 export function networkSlugForTeam(teamId: string, env: VmRuntimeEnv = process.env): string {
   return `${namespacedPrefix("team-net", env)}-${accountHash("team-network", teamId)}`;
