@@ -235,6 +235,19 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
         expect(
           await page.evaluate(() => Boolean(document.querySelector(".acpmux-scroll .cv-annotation-toolbar"))),
         ).toBe(true);
+        // Hovering the reply row beneath must not paint over or steal pointer clicks from Add to chat.
+        const box = await page.locator(".cv-annotation-toolbar__button").boundingBox();
+        expect(box).not.toBeNull();
+        const cx = box!.x + box!.width / 2;
+        const cy = box!.y + box!.height / 2;
+        await page.mouse.move(cx, cy);
+        const topHit = await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y)[0]?.className ?? "", {
+          x: cx,
+          y: cy,
+        });
+        expect(topHit).toContain("cv-annotation-toolbar__button");
+        await page.mouse.click(cx, cy);
+        await page.waitForSelector(".cv-annotation-editor");
         await page.close();
       } finally {
         await pane.close();

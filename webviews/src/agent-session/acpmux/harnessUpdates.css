@@ -63,6 +63,7 @@
 .acpmux-harness-update[data-phase="failed"] .acpmux-harness-update-name { color: var(--agent-danger, var(--agent-text)); }
 .acpmux-harness-updates-all,
 .acpmux-harness-update-skip,
+.acpmux-harness-update-dismiss,
 .acpmux-harness-update-run {
   flex: none;
   display: inline-grid;
@@ -76,11 +77,16 @@
   font: inherit;
   cursor: default;
 }
+.acpmux-harness-update-dismiss {
+  width: var(--ds-control-icon);
+  padding: 0;
+}
 .acpmux-harness-update-run { min-width: 56px; color: var(--agent-text); }
 /* A row's Update and Skip This Version are quiet; the default button (Update all, or the one row's
    Update) is the footer's one filled button, in the theme's accent. */
 .acpmux-harness-update-run:hover:not(:disabled),
-.acpmux-harness-update-skip:hover { background: var(--acpmux-menu-hover); color: var(--agent-text); }
+.acpmux-harness-update-dismiss:hover:not(:disabled),
+.acpmux-harness-update-skip:hover:not(:disabled) { background: var(--acpmux-menu-hover); color: var(--agent-text); }
 .acpmux-harness-updates [data-default] {
   background: var(--agent-accent);
   color: var(--agent-accent-text, var(--agent-page-bg));
