@@ -118,6 +118,43 @@ class GateTests(unittest.TestCase):
                                              {"panes": [r"panes\..*\.frame"]}, ["panes"]), [])
 
 
+class HostClassGateTests(unittest.TestCase):
+    """The gate may run on any fleet Mac: a stable-next run sat queued for an M4 Pro (the only class with
+    a stored baseline) that never came free (run 49593699655). p95s still compare only within a class."""
+
+    def _finish(self, cls, baseline, p95):
+        rows = {"idle.app.app_cpu_pct": (None if p95 is None else p95 / 2, p95)}
+        budgets = {"rows": {}, "expected": {"idle": ["idle\\..*\\.app_cpu_pct"]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            if baseline is not None:
+                with open(os.path.join(tmp, f"{cls}.json"), "w") as f:
+                    json.dump({"host_class": cls, "p95": baseline}, f)
+            opts = pb.argparse.Namespace(out=tmp, profile=False, baseline=None, tag="t", json=os.path.join(tmp, "r.json"),
+                                         raw="", write_baseline=None, gate=True)
+            with patch.object(pb, "BASELINE_DIR", tmp), patch.object(pb, "host_class", return_value=cls), \
+                    patch.object(pb, "display_refresh_ms", return_value=None), \
+                    patch("sys.stdout", new_callable=__import__("io").StringIO):
+                with self.assertRaises(SystemExit) as done:
+                    pb.finish(opts, budgets, ["idle"], {}, rows)
+                report = json.load(open(opts.json))
+        return done.exception.code, report
+
+    def test_a_class_with_no_baseline_passes_a_complete_run(self):
+        code, report = self._finish("apple-m6-macos27", None, 9.0)
+        self.assertEqual([], report["incomplete"])
+        self.assertEqual(0, code)
+
+    def test_a_class_with_no_baseline_still_fails_a_missing_row(self):
+        code, report = self._finish("apple-m6-macos27", None, None)
+        self.assertEqual(1, code)
+        self.assertTrue(report["incomplete"])
+
+    def test_a_regression_against_the_same_class_still_fails(self):
+        code, report = self._finish("apple-m6-macos27", {"idle.app.app_cpu_pct": 5.0}, 9.0)
+        self.assertEqual(1, code)
+        self.assertEqual(["idle.app.app_cpu_pct"], [r["name"] for r in report["regressed"]])
+
+
 class MappingTests(unittest.TestCase):
     def test_stat_shapes(self):
         self.assertEqual(pb.p50_p95({"p50": 3, "p95": 7}), (3, 7))
