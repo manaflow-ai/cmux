@@ -1095,16 +1095,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         }
 
+        // The same sections in the same order (rows that land, change or leave inside them): only the
+        // sections whose rows changed go to the data source, each as its own section snapshot, so an
+        // update costs the sections it touches rather than every row of the list.
+        let sameSections = loaded && applied.count == keys.count && zip(applied, keys).allSatisfy { $0.key == $1.key }
         var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
-        for (key, ids) in keys {
-            snapshot.appendSections([key])
-            snapshot.appendItems(ids, toSection: key)
+        if !sameSections {
+            for (key, ids) in keys {
+                snapshot.appendSections([key])
+                snapshot.appendItems(ids, toSection: key)
+            }
         }
         // A changed row was in the old `items`, so the last apply showed it.
         var reconfigure = changed
         if edgeChanged, edgeShown, newShowsEdge { reconfigure.append(.edge) }
         if newerEdgeChanged, newerEdgeShown, newShowsNewerEdge { reconfigure.append(.newerEdge) }
-        snapshot.reconfigureItems(reconfigure)
+        if !sameSections { snapshot.reconfigureItems(reconfigure) }
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
         // the list's own: the layout pass doesn't pin them first.
@@ -1122,7 +1128,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // No diff animation: a page lands out of view, or under a reader who stays put; rows that
         // arrive at the newest end slide in on the list's spring below.
         keptStarts = nil
-        dataSource.apply(snapshot, animatingDifferences: false)
+        if sameSections {
+            for (old, new) in zip(applied, keys) where old.ids != new.ids {
+                var section = NSDiffableDataSourceSectionSnapshot<CellID>()
+                section.append(new.ids)
+                dataSource.apply(section, to: new.key, animatingDifferences: false)
+            }
+            // The rows that changed draw their new value in place (no identifier changed).
+            let paths = reconfigure.compactMap { dataSource.indexPath(for: $0) }
+            if !paths.isEmpty { collectionView.reconfigureItems(at: paths) }
+        } else {
+            dataSource.apply(snapshot, animatingDifferences: false)
+        }
+        applied = keys
         keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
@@ -1193,6 +1211,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// Whether `.end` shows a row (an end label).
     var edgeHasEndView = false
+
+    /// The sections and cells the data source was last given (``update(sections:edge:newerEdge:)``).
+    private var applied: [(key: PagedListSectionKey, ids: [CellID])] = []
 
     /// What the last update was given (``update(sections:edge:newerEdge:)`` skips the same again).
     private struct UpdateInput: Equatable {
