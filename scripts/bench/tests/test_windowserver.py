@@ -296,8 +296,8 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                     self.assertIn(sha, (output / arm / "build.log").read_text())
                     report = json.loads((output / arm / "report.json").read_text())
                     self.assertEqual(report["app"], receipt["app"])
-                    command, _ = _harness.scenario_command("typing", report["app"], output, 20, 5, 40)
-                    self.assertEqual(tag_of(command[command.index("--app") + 1]), f"ws887{arm}")
+                    scenario_cmd, _ = _harness.scenario_command("typing", report["app"], output, 20, 5, 40)
+                    self.assertEqual(tag_of(scenario_cmd[scenario_cmd.index("--app") + 1]), f"ws887{arm}")
 
     def test_registered(self) -> None:
         self.assertIs(load_all()["windowserver"], BENCH)
