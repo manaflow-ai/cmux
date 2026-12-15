@@ -2893,6 +2893,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         #endif
         place(atRow: placesFromReport ? scrollbar.offset : top)
+        // Jump to bottom from far up waits for this frame: the page moves to it in the same
+        // transaction (moved on the next display tick, the reader's rows were blank for a frame).
+        glide?.framePlaced()
         if followAwaitsPresent { applyScroll() }
         // A reader's rows are placed first (V2-3), and the held frame goes
         // only once the frame just placed covers the rows the page shows
@@ -3415,6 +3418,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let animator = BottomGlide(
             scrollView: scrollView,
             bottom: { [weak self] in self?.maxOffsetY ?? 0 },
+            reach: { [weak self] in self?.frameReach ?? .greatestFiniteMagnitude },
             maxDistance: viewport * BottomGlide.maxViewports,
             covered: { [weak self] y in self?.targetCovered(y) ?? true },
             prepare: { [weak self] y in self?.updateViewport(visibleMinY: y) })
@@ -3439,6 +3443,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         sizingLog.notice("scroll: jump to bottom, glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(self.maxOffsetY), privacy: .public)")
         #endif
+    }
+
+    /// The lowest offset whose rows the frame on screen shows down to the composer (content y).
+    /// While output streams, rows are parsed a display frame or more before the frame that draws
+    /// them is presented, so the document's end is below it (`BottomGlide`).
+    private var frameReach: CGFloat {
+        surface.frame.maxY - (scrollView.bounds.height - scrollView.contentInset.bottom)
     }
 
     /// Stops Jump to bottom's glide where it is. The caller sets the state;
@@ -4565,101 +4576,6 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
 
 final class TerminalScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
-}
-
-/// Jump to bottom's scroll (CMUX-10): from the page's offset to the live
-/// bottom over `duration`, ease-out, re-reading the bottom every frame so
-/// output that arrives meanwhile is where it lands. Farther than
-/// `maxDistance`, it first waits (up to `waitFrames`) for the frame that draws
-/// the rows `maxDistance` above the bottom, moves there, then glides.
-@MainActor
-final class BottomGlide {
-    /// The farthest glide, in viewports; a longer scroll starts this far up.
-    static let maxViewports: CGFloat = 1.5
-    static let duration: CFTimeInterval = 0.32
-    static let waitFrames = 8
-
-    private weak var scrollView: UIScrollView?
-    private let bottom: () -> CGFloat
-    private let covered: (CGFloat) -> Bool
-    private let prepare: (CGFloat) -> Void
-    private let maxDistance: CGFloat
-    private var from: CGFloat = 0
-    private var startTime: CFTimeInterval = 0
-    private var waitingFor: CGFloat?
-    private var waited = 0
-    private var link: CADisplayLink?
-    var onEnd: (() -> Void)?
-
-    init(scrollView: UIScrollView, bottom: @escaping () -> CGFloat, maxDistance: CGFloat,
-         covered: @escaping (CGFloat) -> Bool, prepare: @escaping (CGFloat) -> Void) {
-        self.scrollView = scrollView
-        self.bottom = bottom
-        self.maxDistance = maxDistance
-        self.covered = covered
-        self.prepare = prepare
-    }
-
-    func start() {
-        guard let scrollView else { return finish() }
-        let current = scrollView.contentOffset.y
-        let end = bottom()
-        if end - current > maxDistance {
-            let entry = end - maxDistance
-            waitingFor = entry
-            prepare(entry)
-        } else {
-            from = current
-        }
-        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
-        link.preferredFrameRateRange = .terminal
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-
-    /// The offset whose rows the glide waits to be drawn before it moves.
-    var pendingEntry: CGFloat? { waitingFor }
-
-    /// Stopped by a drag, typing or another scroll: no `onEnd`.
-    func cancel() {
-        link?.invalidate()
-        link = nil
-        onEnd = nil
-    }
-
-    private func finish() {
-        link?.invalidate()
-        link = nil
-        let end = onEnd
-        onEnd = nil
-        end?()
-    }
-
-    /// Ease-out cubic: fast off the mark, settling onto the bottom.
-    static func progress(elapsed: CFTimeInterval, duration: CFTimeInterval) -> CGFloat {
-        let t = CGFloat(min(max(elapsed / duration, 0), 1))
-        return 1 - pow(1 - t, 3)
-    }
-
-    @objc private func step(_ link: CADisplayLink) {
-        guard let scrollView else { return finish() }
-        if let entry = waitingFor {
-            guard covered(entry) || waited >= Self.waitFrames else {
-                waited += 1
-                return
-            }
-            waitingFor = nil
-            scrollView.contentOffset.y = entry
-            from = entry
-            startTime = link.targetTimestamp
-            return
-        }
-        if startTime == 0 { startTime = link.timestamp }
-        let p = Self.progress(elapsed: link.targetTimestamp - startTime, duration: Self.duration)
-        let end = bottom()
-        scrollView.contentOffset.y = from + (end - from) * p
-        if p >= 1 { finish() }
-    }
 }
 
 /// Decelerates like UIScrollView (rate 0.998 per millisecond) on the display link.
