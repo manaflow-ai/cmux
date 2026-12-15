@@ -146,10 +146,37 @@
   border: 1px solid var(--cmux-border-subtle, color-mix(in srgb, currentColor 16%, transparent));
 }
 
-.qbr-before-empty {
-  font-size: var(--ds-font-xs, 12px);
-  font-style: italic;
-  color: var(--cv-text-dim, color-mix(in srgb, currentColor 55%, transparent));
+.qbr-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2, 8px);
+  padding: var(--ds-space-2, 8px) var(--ds-space-3, 12px);
+  border-top: 1px solid var(--cmux-border-subtle, color-mix(in srgb, currentColor 14%, transparent));
+  background: color-mix(in srgb, var(--cmux-surface-2, currentColor) 6%, transparent);
+}
+
+.qbr-composer-meta {
+  font-size: var(--ds-font-2xs, 11px);
+  color: var(--cv-text-dim, color-mix(in srgb, currentColor 65%, transparent));
+}
+
+.qbr-composer-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid var(--cmux-border-subtle, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: var(--ds-radius-md, 6px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--ds-font-sm, 14px);
+  padding: var(--ds-space-2, 8px);
+}
+
+.qbr-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ds-space-2, 8px);
 }
 
 .qbr-reply {

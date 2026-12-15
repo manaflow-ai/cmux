@@ -4,7 +4,6 @@
 // mid-turn steer handoff), and Before (#82219 legacy left-aligned Queued strip).
 import { useEffect, useMemo, useState } from "react";
 import { withAnnotations } from "../../agent-session/acpmux/annotations/annotationModel";
-import { setAttachmentView } from "../../agent-session/acpmux/composerSettings";
 import { ROW_ICON } from "../../agent-session/acpmux/conversation/messageActionsModel";
 import { PendingActionsRow } from "../../agent-session/acpmux/conversation/PendingSteer";
 import { PresentationContext } from "../../agent-session/acpmux/conversation/presentationContextModel";
@@ -16,43 +15,24 @@ import { Button } from "../../ui/Button";
 import { KeyHint } from "../../ui/KeyHint";
 import { Tooltip } from "../../ui/Tooltip";
 import { installPaneStrings } from "../frame/paneStrings";
+import { paintShot, useAttachmentView } from "./sentMedia";
 
 export type ReplayMode = "pr-82619" | "pr-82709" | "before-82219";
-type ItemState = "queued" | "sending" | "sent" | "steered" | "deleted";
+type ItemState = "queued" | "editing" | "sending" | "sent" | "steered" | "deleted";
 
 export type QueuedBubblesReplayProps = {
   initialMode: ReplayMode;
 };
 
-// Realistic miniature macOS screenshot SVG so the inline thumbnail renders crisply with no placeholder box.
-const SAMPLE_SCREENSHOT_SVG =
-  "data:image/svg+xml," +
-  encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="380" height="104" viewBox="0 0 380 104">
-      <defs>
-        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#222536"/>
-          <stop offset="100%" stop-color="#191b28"/>
-        </linearGradient>
-      </defs>
-      <rect width="380" height="104" rx="10" fill="url(#bg)"/>
-      <rect x="0.75" y="0.75" width="378.5" height="102.5" rx="9.25" fill="none" stroke="#ffffff" stroke-opacity="0.14"/>
-      <text x="16" y="28" fill="#8b92a8" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-size="11.5">Queued</text>
-      <text x="272" y="28" fill="#9aa2bc" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-size="11">↳ Stop &amp; send ⌘↩</text>
-      <text x="16" y="54" fill="#e6eaf5" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-size="13" font-weight="500">but ok do you think we can ACTUALLY get the working</text>
-      <text x="16" y="74" fill="#e6eaf5" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-size="13" font-weight="500">features/dictations from those other providers?</text>
-      <rect x="16" y="84" width="128" height="6" rx="3" fill="#ffffff" fill-opacity="0.14"/>
-    </svg>`,
-  );
+const SCREENSHOT_SHOT = { width: 760, height: 208, hue: 230 } as const;
+const DEFAULT_Q1_TEXT = "it should just look like this";
 
-const ANNOTATION_PROMPT = withAnnotations("", [
-  {
-    id: "ann-q-1",
-    text: "All 42 tests pass.",
-    annotation: "Double check the timeout branch too",
-    source: { messageId: "assistant-1", startOffset: 0, endOffset: 18 },
-  },
-]);
+const ANNOTATION_ITEM = {
+  id: "ann-q-1",
+  text: "All 42 tests pass.",
+  annotation: "Double check the timeout branch too",
+  source: { messageId: "assistant-1", startOffset: 0, endOffset: 18 },
+};
 
 const BASE_TIME = 1_760_000_000_000;
 
@@ -64,57 +44,12 @@ const USER_1_ROW: AcpmuxRow = {
   text: "Check the cache and run the suite",
 };
 
-const QUEUED_IMAGE_ROW: AcpmuxRow = {
-  id: "queued-prompt-q1",
-  version: 1,
-  at: BASE_TIME + 4_000,
-  kind: "user",
-  text: "it should just look like this",
-  promptId: "q1",
-  queued: "q1",
-  untyped: true,
-  images: [
-    {
-      id: "qbr-img-1",
-      mimeType: "image/svg+xml",
-      name: "screenshot.png",
-      width: 380,
-      height: 104,
-      src: SAMPLE_SCREENSHOT_SVG,
-    },
-  ],
-  inlineParts: [
-    {
-      kind: "image",
-      id: "qbr-img-1",
-      mimeType: "image/svg+xml",
-      name: "screenshot.png",
-      width: 380,
-      height: 104,
-      src: SAMPLE_SCREENSHOT_SVG,
-      placed: true,
-    },
-    { kind: "text", text: " it should just look like this" },
-  ],
-};
-
-const QUEUED_ANN_ROW: AcpmuxRow = {
-  id: "queued-prompt-q2",
-  version: 1,
-  at: BASE_TIME + 6_000,
-  kind: "user",
-  text: ANNOTATION_PROMPT,
-  promptId: "q2",
-  queued: "q2",
-  untyped: true,
-};
-
 function modeNote(mode: ReplayMode): string {
   if (mode === "pr-82709") {
     return "Antigravity running sleep 6 && echo OK; mid-turn prompts steer without cancelling.";
   }
   if (mode === "before-82219") {
-    return "Legacy #82219 look: left-aligned Queued header, detached thumbnail, and blank annotation row.";
+    return "Legacy #82219 look: left-aligned Queued rows with thumbnail underneath and blank annotation row.";
   }
   return "Hover a bubble for Copy / Edit / Delete, click the annotation chip, or click Stop & send.";
 }
@@ -124,21 +59,27 @@ export function QueuedBubblesReplay({ initialMode }: QueuedBubblesReplayProps) {
 }
 
 function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
-  const [ready, setReady] = useState(false);
+  const attachmentReady = useAttachmentView("inline");
+  const [stringsReady, setStringsReady] = useState(false);
   const [mode, setMode] = useState<ReplayMode>(initialMode);
   const [elapsed, setElapsed] = useState(4);
   const [phase, setPhase] = useState<"working" | "stopping" | "done">("working");
   const [toolStatus, setToolStatus] = useState<"running" | "cancelled" | "completed">("running");
   const [q1, setQ1] = useState<ItemState>("queued");
   const [q2, setQ2] = useState<ItemState>("queued");
+  const [q1Text, setQ1Text] = useState(DEFAULT_Q1_TEXT);
+  const [q2Request, setQ2Request] = useState("");
+  const [editing, setEditing] = useState<"q1" | "q2" | null>(null);
+  const [draft, setDraft] = useState("");
   const [reply, setReply] = useState("");
   const [note, setNote] = useState(() => modeNote(initialMode));
   const [runSeq, setRunSeq] = useState(0);
 
+  const screenshotUrl = useMemo(() => paintShot(SCREENSHOT_SHOT), []);
+
   useEffect(() => {
     document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";
-    setAttachmentView("inline");
-    void installPaneStrings().finally(() => setReady(true));
+    void installPaneStrings().finally(() => setStringsReady(true));
   }, []);
 
   const replay = (nextMode: ReplayMode) => {
@@ -148,6 +89,10 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
     setToolStatus("running");
     setQ1("queued");
     setQ2("queued");
+    setQ1Text(DEFAULT_Q1_TEXT);
+    setQ2Request("");
+    setEditing(null);
+    setDraft("");
     setReply("");
     setNote(modeNote(nextMode));
     setRunSeq((n) => n + 1);
@@ -207,14 +152,102 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
     }, 1050);
   };
 
-  const turnActions = useMemo<TurnActions>(
+  const startEdit = (which: "q1" | "q2") => {
+    if (editing === "q1") setQ1("queued");
+    if (editing === "q2") setQ2("queued");
+    if (which === "q1") {
+      setQ1("editing");
+      setDraft(q1Text);
+    } else {
+      setQ2("editing");
+      setDraft(q2Request);
+    }
+    setEditing(which);
+    setNote(`Restored ${which} into composer for editing.`);
+  };
+
+  const commitEdit = () => {
+    if (!editing) return;
+    if (editing === "q1") {
+      setQ1Text(draft.trim() || DEFAULT_Q1_TEXT);
+      setQ1("queued");
+    } else {
+      setQ2Request(draft.trim());
+      setQ2("queued");
+    }
+    setNote(`Re-queued updated ${editing} prompt.`);
+    setEditing(null);
+    setDraft("");
+  };
+
+  const cancelEdit = () => {
+    if (!editing) return;
+    if (editing === "q1") setQ1("queued");
+    if (editing === "q2") setQ2("queued");
+    setNote(`Kept ${editing} in the queue unchanged.`);
+    setEditing(null);
+    setDraft("");
+  };
+
+  const queuedImageRow = useMemo<AcpmuxRow>(
     () => ({
-      promptImage: (id: string) => Promise.resolve(id === "qbr-img-1" ? SAMPLE_SCREENSHOT_SVG : undefined),
+      id: "queued-prompt-q1",
+      version: 1,
+      at: BASE_TIME + 4_000,
+      kind: "user",
+      text: q1Text,
+      promptId: "q1",
+      queued: "q1",
+      untyped: true,
+      images: [
+        {
+          id: "qbr-img-1",
+          mimeType: "image/png",
+          name: "screenshot.png",
+          width: SCREENSHOT_SHOT.width,
+          height: SCREENSHOT_SHOT.height,
+          src: screenshotUrl,
+        },
+      ],
+      inlineParts: [
+        {
+          kind: "image",
+          id: "qbr-img-1",
+          mimeType: "image/png",
+          name: "screenshot.png",
+          width: SCREENSHOT_SHOT.width,
+          height: SCREENSHOT_SHOT.height,
+          src: screenshotUrl,
+          placed: true,
+        },
+        { kind: "text", text: ` ${q1Text}` },
+      ],
     }),
-    [],
+    [q1Text, screenshotUrl],
   );
 
-  // Only the newest queued bubble shows Stop & send (matching PendingSteer so Stop & send never repeats twice).
+  const queuedAnnRow = useMemo<AcpmuxRow>(
+    () => ({
+      id: "queued-prompt-q2",
+      version: 1,
+      at: BASE_TIME + 6_000,
+      kind: "user",
+      text: withAnnotations(q2Request, [ANNOTATION_ITEM]),
+      promptId: "q2",
+      queued: "q2",
+      untyped: true,
+    }),
+    [q2Request],
+  );
+
+  const turnActions = useMemo<TurnActions>(
+    () => ({
+      promptImage: (id: string) => Promise.resolve(id === "qbr-img-1" ? screenshotUrl : undefined),
+    }),
+    [screenshotUrl],
+  );
+
+  // Only the newest visible queued bubble shows Stop & send (matching PendingSteer so Stop & send never repeats twice).
   const activeStopSendTarget: "q1" | "q2" | null =
     q2 === "queued" || q2 === "sending" ? "q2" : q1 === "queued" || q1 === "sending" ? "q1" : null;
 
@@ -242,7 +275,7 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
                 className="cv-user__take-back cv-iconbtn cv-iconbtn--compact"
                 disabled={busy}
                 aria-label="Edit"
-                onClick={() => setNote(`Edit clicked on ${which} (restores into composer).`)}
+                onClick={() => startEdit(which)}
               >
                 <Icon name="action.edit" size={ROW_ICON} />
               </Button>
@@ -286,7 +319,7 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
     );
   };
 
-  if (!ready) return null;
+  if (!attachmentReady || !stringsReady) return null;
 
   return (
     <PresentationContext.Provider value="transcript">
@@ -360,33 +393,32 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
               <div className="qbr-before-list">
                 <div className="qbr-before-item">
                   <div className="qbr-before-head">Queued</div>
-                  <div className="qbr-before-text">it should just look like this</div>
-                  <img className="qbr-before-thumb" src={SAMPLE_SCREENSHOT_SVG} alt="screenshot" />
+                  <div className="qbr-before-text">{q1Text}</div>
+                  <img className="qbr-before-thumb" src={screenshotUrl} alt="screenshot.png" />
                 </div>
-                <div className="qbr-before-item">
+                <div className="qbr-before-item" data-legacy-blank-annotation="true">
                   <div className="qbr-before-head">Queued</div>
-                  <div className="qbr-before-empty">(blank row — annotation-only prompt text was hidden)</div>
                 </div>
               </div>
             ) : (
               <ol className="acpmux-transcript-queue qbr-queue">
-                {q1 !== "deleted" && (
+                {q1 !== "deleted" && q1 !== "editing" && (
                   <li className="acpmux-queued" data-prompt-id="q1">
                     <div className="cv-user" data-queued-prompt-id="q1">
                       <UserBubble
-                        row={QUEUED_IMAGE_ROW}
-                        text={QUEUED_IMAGE_ROW.text ?? ""}
-                        pending={() => renderQueuedFooter("q1", q1, "it should just look like this")}
+                        row={queuedImageRow}
+                        text={queuedImageRow.text ?? ""}
+                        pending={() => renderQueuedFooter("q1", q1, q1Text)}
                       />
                     </div>
                   </li>
                 )}
-                {q2 !== "deleted" && (
+                {q2 !== "deleted" && q2 !== "editing" && (
                   <li className="acpmux-queued" data-prompt-id="q2">
                     <div className="cv-user" data-queued-prompt-id="q2">
                       <UserBubble
-                        row={QUEUED_ANN_ROW}
-                        text={QUEUED_ANN_ROW.text ?? ""}
+                        row={queuedAnnRow}
+                        text={queuedAnnRow.text ?? ""}
                         pending={() => renderQueuedFooter("q2", q2)}
                       />
                     </div>
@@ -397,6 +429,33 @@ function QueuedBubblesReplayStage({ initialMode }: QueuedBubblesReplayProps) {
 
             {reply && <div className="qbr-reply">{reply}</div>}
           </div>
+
+          {editing && (
+            <div className="qbr-composer" data-editing-prompt={editing}>
+              <div className="qbr-composer-meta">
+                <span>
+                  {editing === "q1"
+                    ? "Restored to composer (with screenshot.png attached)"
+                    : "Restored to composer (with 1 annotation attached)"}
+                </span>
+              </div>
+              <textarea
+                className="qbr-composer-input"
+                rows={2}
+                value={draft}
+                placeholder={editing === "q2" ? "Optional note with your annotation…" : "Edit queued prompt…"}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+              <div className="qbr-composer-actions">
+                <button type="button" className="qbr-reset" onClick={cancelEdit}>
+                  Cancel
+                </button>
+                <button type="button" className="qbr-tab is-active" onClick={commitEdit}>
+                  Queue edited prompt
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="qbr-status">
             {elapsed}s · {note}
