@@ -1,5 +1,6 @@
 import CmuxNextCompat
 public import Foundation
+import CmuxNextSettings
 import CmuxNextWakeups
 import os
 
@@ -86,6 +87,9 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Which documents the kept senders are of: a commit or a renderer's end starts a new one, and an
     /// ask that answers after that keeps nothing (a new renderer may number its contexts again).
     private var senderEpoch = 0
+    /// A child frame's navigation invalidates the sender cache, but the main page still
+    /// needs the rest of its reply. Only replacing that page ends an in-flight transfer.
+    private var documentEpoch = 0
 
     /// - Parameters:
     ///   - page: The Chromium page.
@@ -155,7 +159,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// Runtime-disable event gap without keeping the expensive Runtime domain enabled.
     public func documentCommitted(resendInputReadiness: Bool = false) {
         rendererGone = false
-        forgetSenders()
+        documentReplaced()
         let calls = Self.commitCalls(runtimeEnabled: runtimeEnabled)
         runtimeEnabled = false
         switchRuntime(calls) { [weak self] in
@@ -169,17 +173,13 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// the binding comes with the commit.
     public func rendererEnded() {
         rendererGone = true
-        forgetSenders()
-    }
-
-    /// DevTools events after which a context number may name another document's context.
-    nonisolated static func endsContexts(_ method: String?) -> Bool {
-        method == "Page.frameNavigated" || method == "Runtime.executionContextsCleared" || method == "Runtime.executionContextDestroyed"
+        documentReplaced()
     }
 
     /// A document of the page was replaced or ended, whether or not it is one the page keeps (an
     /// `about:` commit, one the navigation policy sends back): no kept sender outlives it.
     public func documentReplaced() {
+        documentEpoch += 1
         forgetSenders()
     }
 
@@ -322,7 +322,12 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         // A frame's new document, or contexts cleared (a cross-process swap), in the same ordered stream
         // as the binding calls: no call after it is answered with a sender kept from before it, whatever
         // number its context reuses (a new renderer numbers its contexts again).
-        if Self.endsContexts(head.method) { documentReplaced() }
+        if head.method == "Runtime.executionContextsCleared" {
+            documentReplaced()
+        } else if Self.endsContexts(head.method) {
+            // PageWebView calls documentReplaced for a main-frame commit.
+            forgetSenders()
+        }
         guard head.method == "Runtime.bindingCalled", head.contains(Self.bindingName) else { return false }
         if inbox == nil { startReading() }
         if case .dropped = inbox?.yield(json) { logger.error("page host binding call dropped: \(Self.maximumWaitingCalls) wait for their parse") }
@@ -353,23 +358,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         }
     }
 
-    /// A binding call, parsed off the caller's actor.
-    private nonisolated enum ParsedCall {
-        case call(ChromiumPageHostWire.Message, context: Int)
-        case refused
-        /// Another binding's call, or no binding call at all.
-        case other
-    }
-
-    /// The parse makes its result and keeps no reference to it, so the result is `sending`.
-    @concurrent
-    private nonisolated static func parse(_ json: String) async -> sending ParsedCall {
-        guard let call = ChromiumPageHostWire.BindingCall(event: json), call.name == bindingName else { return .other }
-        guard call.payload.utf8.count <= maximumPayloadBytes,
-              let message = ChromiumPageHostWire.Message(payload: call.payload) else { return .refused }
-        return .call(message, context: call.contextID)
-    }
-
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
         guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
@@ -392,10 +380,20 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         }
         guard let handler, let seq = message.seq else { return }
         noteReached()
+        let epoch = documentEpoch
         let reply = await handler(request)
+        let large = reply as? ChromiumPageReply
+        defer { large?.gate?.open() }
         guard self.handler != nil else { return }
-        let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: reply)
-        _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
+        if let value = large?.value ?? reply.flatMap({ JSONValue(foundation: $0) }), !value.fits(PageScriptPipeline.inlineBudget) {
+            let id = message.json?["id"]?.doubleValue.flatMap(PageRouter.wireID) ?? 0
+            await ChromiumPageReply.send(value, seq: seq, id: id, context: context, page: page) {
+                self.handler != nil && self.documentEpoch == epoch
+            }
+        } else {
+            let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: reply)
+            _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
+        }
         answered += 1
     }
 

@@ -31,9 +31,15 @@ backup="$out/TitleRoll.swift.orig"
 # 2026-12-13: Xcode's own planning (SWBBuildService 39 s and xcodebuild 14 s of CPU a startup_loop round) is the
 # top cost now; these arms test it. An item that starts with '-' is an xcodebuild option
 # (CMUX_RELOAD_XCODEBUILD_FLAGS), any other a build setting.
-default_arms="base=;resolvedonly=-onlyUsePackageVersionsFromResolvedFile,-disableAutomaticPackageResolution,-skipPackageUpdates;noexplicit=SWIFT_ENABLE_EXPLICIT_MODULES=NO;noexplicitall=SWIFT_ENABLE_EXPLICIT_MODULES=NO,CLANG_ENABLE_EXPLICIT_MODULES=NO"
+# 2026-12-15: reload.sh's Debug builds already turn explicit modules off (base below); a one-line private edit in
+# CmuxNextDesign still cost ~200 s. Arms: testability off (Debug's ENABLE_TESTABILITY=YES puts internal decls in
+# every swiftmodule, so a private edit may change what each importer of CmuxNextDesign sees and recompile them), and
+# explicit modules back on, the setting before reload.sh dropped it. Each build prints which targets re-ran
+# SwiftCompile (cascade.py tasks) and seconds per module from its activity log (cascade.py times).
+default_arms="base=;notest=ENABLE_TESTABILITY=NO;explicit=SWIFT_ENABLE_EXPLICIT_MODULES=YES,CLANG_ENABLE_EXPLICIT_MODULES=YES"
 arms="${DLC_LINK_ARMS:-$default_arms}"
-dd="$out/DerivedData"
+# Beside OUT, not in it: `cmux-ci run --artifact OUT` tars OUT's regular files, and a DerivedData is tens of GB.
+dd="$(dirname "$out")/$(basename "$out")-DerivedData"
 
 restore() {
   if [[ -f "$backup" ]]; then cp "$backup" "$edited" && rm -f "$backup"; fi
@@ -53,6 +59,7 @@ build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
   for word in $2; do
     if [[ "$word" == -* ]]; then flags+="${flags:+ }$word"; else settings+="${settings:+ }$word"; fi
   done
+  : >"$log.start"
   t0=$(/usr/bin/python3 -c 'import time; print(time.time())')
   CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" CMUX_RELOAD_XCODEBUILD_FLAGS="$flags" \
     scripts/reload.sh --tag dlc-link --build-only --no-global-cli-links --derived-data "$dd" >"$log" 2>&1
@@ -67,6 +74,14 @@ build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
   echo "debug_link: $arm $label rc=$rc $(/usr/bin/python3 -c "print(round($t1 - $t0, 1))") s"
   # The split on stdout too: run as the step's own script, it reaches the step log even when no artifact comes back.
   /usr/bin/python3 -I "$here/debug_link/report.py" --categories "$out/debug_link-$arm-$label.xcodebuild.log" || true
+  /usr/bin/python3 -I "$here/debug_link/cascade.py" tasks "$out/debug_link-$arm-$label.xcodebuild.log" || true
+  local alog
+  alog="$(ls -t "$dd"/Logs/Build/*.xcactivitylog 2>/dev/null | head -1)"
+  if [[ -n "$alog" && "$alog" -nt "$log.start" ]]; then
+    cp "$alog" "$out/debug_link-$arm-$label.xcactivitylog"
+    /usr/bin/python3 -I "$here/debug_link/cascade.py" times "$alog" 12 || true
+  fi
+  rm -f "$log.start"
   return "$rc"
 }
 

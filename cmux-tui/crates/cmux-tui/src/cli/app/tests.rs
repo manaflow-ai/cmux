@@ -2606,3 +2606,18 @@ fn apps_install_tells_a_terminal_it_waits_for_the_person() {
     let list = run_action("apps reload", &[], ActionName::Cli).expect("apps reload parses");
     assert_eq!(person_wait_notice("apps reload", &list, true), None);
 }
+
+#[test]
+fn a_close_without_an_outcome_reads_whether_the_tab_is_gone() {
+    use super::close_outcome::{AfterClose, classify, closes_a_tab};
+    assert!(closes_a_tab("browser.page.close", &serde_json::json!({"tab": "tab_1"})));
+    assert!(!closes_a_tab("browser.page.close", &serde_json::json!({})));
+    assert!(!closes_a_tab("browser.page.navigate", &serde_json::json!({"tab": "tab_1"})));
+    assert_eq!(classify(&Ok(Ok(serde_json::json!({"tab": "tab_1"})))), AfterClose::Open);
+    assert_eq!(classify(&Ok(Err(serde_json::json!({"code": "not_found"})))), AfterClose::Closed);
+    assert_eq!(classify(&Ok(Err(serde_json::json!({"code": "timeout"})))), AfterClose::Unknown);
+    assert_eq!(
+        classify(&Err(serde_json::json!({"code": "transport.failed"}))),
+        AfterClose::Unknown
+    );
+}

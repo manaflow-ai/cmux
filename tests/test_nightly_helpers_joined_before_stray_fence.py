@@ -15,7 +15,10 @@ both leave nothing running past the step.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -96,6 +99,35 @@ def unjoined_at_fences(job: dict) -> list[tuple[int, str, set[str]]]:
 
 
 class HelpersJoinedBeforeStrayFenceTests(unittest.TestCase):
+    def test_shadow_wait_reaps_a_stalled_client_before_the_next_fence(self):
+        # Run 49525869914 timed out the whole action. Its tracked wait client was still
+        # alive at the pre-Sparkle fence despite the client having a five-second deadline.
+        action = yaml.safe_load((ROOT / ".github/actions/nightly-sign-shadow/action.yml").read_text())
+        compare = next(step["run"] for step in action["runs"]["steps"] if "LIVE_APP" in step.get("env", {}))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "signer-shadow.json").write_text('{"id":"fixture"}')
+            client = root / "client"
+            client.write_text("""#!/usr/bin/env python3
+import os, signal, sys, time
+from pathlib import Path
+assert sys.argv[1:5] == ["wait", "fixture", "--deadline", "1s"]
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path(os.environ["RUNNER_TEMP"], "pid").write_text(str(os.getpid()))
+time.sleep(5)
+sys.exit(1)
+""")
+            client.chmod(0o755)
+            summary = root / "summary"
+            env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=directory, LIVE_APP=directory,
+                       GITHUB_STEP_SUMMARY=str(summary), CMUX_CI_CLIENT=str(client), DEADLINE="1s")
+            result = subprocess.run(["bash", "-c", compare], cwd=ROOT, env=env, timeout=10,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("not finished", summary.read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "pid").read_text()), 0)
+
     def test_no_helper_runs_into_a_stray_process_fence(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         fenced = [name for name, job in jobs.items() if FENCE in str(job.get("steps"))]
