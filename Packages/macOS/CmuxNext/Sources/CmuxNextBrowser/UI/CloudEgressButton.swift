@@ -60,6 +60,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
     var onChoose: ((BrowserEgressSwitch.Choice) -> Void)?
     /// Shows `menu` under the button; tests replace it (a real menu runs its own tracking loop).
     var popUpMenu: (NSMenu, NSView) -> Void = { menu, view in
+        if GlassMenu.popUp(menu, from: view, preferred: .below) { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: view, gap: PopupPlacement.defaultGap), in: view)
     }
 

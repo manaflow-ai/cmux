@@ -34,7 +34,7 @@ public final class GlassMenuSeparatorView: NSView {
 
     public override func draw(_ dirtyRect: NSRect) {
         let inset = fullBleed ? 0 : (MenuMetrics.separatorInset - rowInset)
-        let line = Metrics.lineWidth(explicitLineWidth ?? (1 / max(window?.backingScaleFactor ?? 2, 1)))
+        let line = Metrics.lineWidth(explicitLineWidth ?? 1)
         guard line > 0, inkShare > 0 else { return }
         performWithTheme {
             let ink = Palette.separator

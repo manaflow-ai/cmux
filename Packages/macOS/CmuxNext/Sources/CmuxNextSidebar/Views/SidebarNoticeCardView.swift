@@ -222,7 +222,7 @@ final class SidebarNoticeCardView: NSView {
             onDismiss?(id)
             return
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: closeButton.frame.minX, y: closeButton.frame.maxY + 2), in: content)
+        GlassMenu.popUpOrFallback(menu, from: closeButton, preferred: .below, trailing: true) { menu.popUp(positioning: nil, at: NSPoint(x: closeButton.frame.minX, y: closeButton.frame.maxY + 2), in: content) }
     }
 
     private func addItems(_ actions: ArraySlice<SidebarNoticeCard.Action>, to menu: NSMenu) {

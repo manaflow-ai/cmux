@@ -61,6 +61,7 @@ enum HomePlusMenu {
     /// Opens `menu` with its bottom-left corner just above `anchor` (AppKit moves it below when
     /// there is no room above).
     static func popUp(_ menu: NSMenu, above anchor: NSView) {
+        if GlassMenu.popUp(menu, from: anchor, preferred: .above) { return }
         let gap = PopupPlacement.defaultGap
         let bounds = anchor.bounds
         let height = menu.size.height

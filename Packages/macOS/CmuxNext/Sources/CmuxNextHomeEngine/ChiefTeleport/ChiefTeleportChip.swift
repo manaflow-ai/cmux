@@ -203,6 +203,7 @@ public final class ChiefTeleportChip: NSView {
     /// Pops the Teleport menu up under the chip.
     public func openMenu() {
         let menu = menuBuilder.makeMenu()
+        if GlassMenu.popUp(menu, from: self, preferred: .below) { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self), in: self)
     }
 

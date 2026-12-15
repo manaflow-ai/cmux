@@ -243,6 +243,8 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
 
     private func openProfileMenu(from row: NSView) {
         guard let menu = browserProfileMenu?() else { return }
+        let anchor = NSRect(x: profileValue.frame.minX - 8, y: row.bounds.minY, width: row.bounds.maxX - (profileValue.frame.minX - 8), height: row.bounds.height)
+        if GlassMenu.popUp(menu, at: anchor, in: row, preferred: .below) { return }
         menu.popUp(positioning: nil, at: NSPoint(x: profileValue.frame.minX - 8, y: row.bounds.maxY + 4), in: row)
     }
 

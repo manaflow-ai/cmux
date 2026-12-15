@@ -13,24 +13,14 @@ enum MenuIdentityHeader {
     /// The rows that remove a color: each becomes the No Color swatch.
     static let clearActions: Set<ActionID> = ["palette.resetWorkspaceColor", "workspaceGroup.clearColor", "space.clearColor"]
 
-    /// Puts the header at the top of `menu`. `rename` is the menu's rename action: given a `name`, its
-    /// row leaves the menu for the field; with no `name` (a multi-row selection) the row stays and the
-    /// header shows only the swatches. The color choices are the rows of the submenu whose rows each
-    /// set a group color; for the group menu `current` names the ringed one, for the workspace menu
-    /// the row whose state is on. `noColor`: the group has no color (`GroupTint.none`), so No Color
-    /// is ringed; a workspace menu rings it when no color row is on. A menu with neither, or `drawn` (a GlassMenu: no row views), is left as it is.
+    /// Installs the rename field and color swatches at the top of `menu` (when applicable).
     static func install(in menu: NSMenu, registry: ActionRegistry, target: ActionTargetRef, name: String?, rename: ActionID,
                         current: GroupColor? = nil, noColor: Bool = false, drawn: Bool = DesignSettings.shared.sidebarDrawnMenus) {
-        // A rename that can't run on this target (no daemon support yet) keeps its disabled row, not a dead field.
-        // The field always sends a name, so ask whether a rename with this name can run: a pinned
-        // workspace's tile has no list row for the inline rename, yet renames by name.
         let named = name.map { ["name": ActionValue.string($0)] } ?? [:]
         let renames = ActionTargetReasons.canPerform(rename, invocation: ActionInvocation(target: target, arguments: named), in: registry)
         let renameIndex = name == nil || !renames ? nil : menu.items.firstIndex { ActionRegistry.menuRun(of: $0)?.id == rename }
-        let colorIndex = menu.items.firstIndex { item in
-            (item.submenu?.items.filter { color(of: $0) != nil }.count ?? 0) >= 2
-        }
-        guard !drawn, renameIndex != nil || colorIndex != nil else { return }
+        let colorIndex = menu.items.firstIndex { ($0.submenu?.items.filter { color(of: $0) != nil }.count ?? 0) >= 2 }
+        guard renameIndex != nil || colorIndex != nil else { return }
         let colorMenu = colorIndex.flatMap { menu.items[$0].submenu }, colorTitle = colorIndex.map { menu.items[$0].title }, choices = colorMenu?.items.filter { color(of: $0) != nil } ?? []
         // The clear row, wherever the menu keeps it (the color submenu, or a folder), only beside swatches.
         let clear = colorMenu.map { takeClearRow(from: $0) ?? takeClearRow(from: menu) } ?? nil

@@ -264,10 +264,14 @@ final class ExtensionsMenuController {
         MainRunLoopBlock.perform { [weak self, weak view] in
             guard let self, let view, view.window != nil else { return }
             self.presentedContextMenu = menu
+            let finish: @MainActor () -> Void = { [weak self, weak view] in
+                self?.presentedContextMenu = nil
+                (view as? ExtensionsMenuHoverButton)?.refreshHover()
+                (view?.superview as? ExtensionsMenuItemView)?.refreshHover()
+            }
+            if GlassMenu.popUp(menu, from: view, preferred: .below, onClose: finish) { return }
             menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: view, gap: 0), in: view)
-            self.presentedContextMenu = nil
-            (view as? ExtensionsMenuHoverButton)?.refreshHover()
-            (view.superview as? ExtensionsMenuItemView)?.refreshHover()
+            finish()
         }
     }
 
@@ -340,7 +344,7 @@ final class ExtensionsMenuController {
     func choose(_ operation: String, extension id: String?) -> Bool {
         if let menu = presentedContextMenu, let id,
            let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "\(ExtensionsMenu.moreIdentifier(id)).\(operation)" }) {
-            menu.cancelTracking()
+            GlassMenu.cancelTracking(menu)
             menu.performActionForItem(at: index)
             return true
         }
@@ -366,7 +370,7 @@ final class ExtensionsMenuController {
 
     /// Closes the open context menu, else the bubble.
     func dismiss() {
-        if let menu = presentedContextMenu { menu.cancelTracking() } else { close() }
+        if let menu = presentedContextMenu { GlassMenu.cancelTracking(menu) } else { close() }
     }
 }
 

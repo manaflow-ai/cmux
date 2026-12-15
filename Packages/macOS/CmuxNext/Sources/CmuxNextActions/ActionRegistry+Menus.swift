@@ -41,7 +41,7 @@ extension ActionRegistry {
         for item in menu.items {
             if let payload = item.representedObject as? ActionMenuPayload, payload.id == action {
                 payload.targetMachineID = machineID
-                if let title = self.action(for: action)?.targetTitle?(payload.invocation(in: self)) { item.title = title }
+                if let title = self.action(for: action)?.targetTitle?(payload.invocation(in: self)) { item.retitlePreservingAttributes(title) }
             }
             if let submenu = item.submenu { scopeMenuAction(submenu, action: action, toMachine: machineID) }
         }
@@ -146,5 +146,20 @@ final class ActionMenuTarget: NSObject, NSMenuItemValidation {
         if let payload = item.representedObject as? ActionMenuPayload { return payload }
         if let raw = item.representedObject as? String { return ActionMenuPayload(id: ActionID(rawValue: raw), target: nil) }
         return nil
+    }
+}
+
+extension NSMenuItem {
+    func applyDestructiveTitleStyle() {
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: NSColor.systemRed, .font: NSFont.menuFont(ofSize: 0),
+        ])
+    }
+
+    func retitlePreservingAttributes(_ newTitle: String) {
+        title = newTitle
+        if let attributed = attributedTitle, attributed.length > 0 {
+            attributedTitle = NSAttributedString(string: newTitle, attributes: attributed.attributes(at: 0, effectiveRange: nil))
+        }
     }
 }

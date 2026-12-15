@@ -1254,9 +1254,8 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
             menuItem.isEnabled = item.disabled != true
             menu.addItem(menuItem)
         }
-        menu.delegate = self
-        isMenuOpen = true
-        menu.popUp(positioning: nil, at: NSPoint(x: bounds.maxX - 2, y: bounds.minY), in: self)
+        menu.delegate = self; isMenuOpen = true
+        GlassMenu.popUpOrFallback(menu, from: self, preferred: .below, trailing: true, onClose: { [weak self] in self?.isMenuOpen = false; self?.ink.flush() }) { menu.popUp(positioning: nil, at: NSPoint(x: bounds.maxX - 2, y: bounds.minY), in: self) }
     }
 
     func menuDidClose(_ menu: NSMenu) {

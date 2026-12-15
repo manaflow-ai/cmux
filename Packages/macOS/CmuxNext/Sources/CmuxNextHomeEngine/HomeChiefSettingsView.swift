@@ -389,7 +389,7 @@ public final class HomeChiefSettingsView: NSView {
             item.target = self
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: avatarButton), in: avatarButton)
+        GlassMenu.popUpOrFallback(menu, from: avatarButton, preferred: .below) { menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: avatarButton), in: avatarButton) }
     }
 
     @objc func choosePicture() {

@@ -175,6 +175,7 @@ public final class BrowserFitFrameView: NSView {
         add(Strings.actualSize, .zoom(0), to: menu)
         menu.addItem(.separator())
         add(Strings.turnOff, .fit(nil), to: menu)
+        if GlassMenu.popUp(menu, from: choose, preferred: .above) { return }
         // Upward: the bar is at the bottom of the pane.
         let gap = PopupPlacement.defaultGap
         let y = choose.isFlipped ? choose.bounds.minY - gap - menu.size.height : choose.bounds.maxY + gap + menu.size.height
