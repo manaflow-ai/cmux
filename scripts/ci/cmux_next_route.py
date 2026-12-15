@@ -494,6 +494,8 @@ ISOLATED_PRIORITY_SUITES = frozenset((
 # `.*(A|B|...)\.`, sat 1500 s in Configuration.TestFilter.apply before any test ran, and the broad
 # pass's matching `--skip` stalled the same way), so a diff that wide gets no priority shard.
 MAX_PRIORITY_SUITES = 40
+# The fleet step takes its env under 1024 bytes (2026-12-06-pr-swift-suites.md); the filter keeps to this.
+MAX_PRIORITY_FILTER_BYTES = 1000
 
 
 def web_fast(path: str) -> bool:
@@ -686,6 +688,8 @@ class Route:
     # Suites named by changed Swift files get a first, narrow invocation so a
     # later broad target run cannot hide the PR's own signal.
     priority_suites: set[str] = field(default_factory=set)
+    # The priority suites that are there for using a changed type, not for a changed file of their name.
+    dependent_suites: set[str] = field(default_factory=set)
     swift_canary_targets: set[str] = field(default_factory=set)
     reasons: list[str] = field(default_factory=list)
     # Every changed file is web or daemon Rust a running app takes live, or a file no app tier reads
@@ -916,6 +920,153 @@ class FastTierScope:
     targets: frozenset[str] | None
     # The package directories its swift entries build (`swift build --build-tests --package-path`).
     packages: frozenset[str]
+
+
+# A top-level type a Swift file declares or extends: `public final class Name`, `@MainActor struct Name`,
+# `extension Name`. Column 0 only, so a nested `struct Harness` names nothing on its own.
+TOP_LEVEL_TYPE = re.compile(
+    r"^(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)\n]*\))?\s+)*"
+    r"(?:(?:public|package|internal|fileprivate|private|open|final|indirect|nonisolated|distributed)\s+)*"
+    r"(class|struct|enum|actor|protocol|extension)\s+([A-Z][A-Za-z0-9_]*)", re.M)
+
+
+def top_level_types(text: str) -> tuple[set[str], set[str]]:
+    """The top-level types a Swift source declares, and those it extends."""
+    declared: set[str] = set()
+    extended: set[str] = set()
+    for kind, name in TOP_LEVEL_TYPE.findall(text):
+        (extended if kind == "extension" else declared).add(name)
+    return declared, extended - declared
+
+
+def _swift_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def package_declares(root: Path, names: set[str]) -> set[str]:
+    """The `names` a CmuxNext source or test declares as a top-level type (one git grep). An extension of a
+    system type (`extension NSView`) names no package type, and every suite would match it."""
+    if not names:
+        return set()
+    pattern = r"^(@[^ ]+ +)*((public|package|internal|fileprivate|private|open|final|indirect|nonisolated) +)*" \
+              r"(class|struct|enum|actor|protocol) +(" + "|".join(sorted(names)) + r")\b"
+    try:
+        found = subprocess.run(["git", "-C", str(root), "grep", "-h", "-o", "-E", pattern, "--", f"{PACKAGE}*.swift"],
+                               capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {match.group(1) for line in found.stdout.splitlines()
+            if (match := re.search(r"([A-Z][A-Za-z0-9_]*)$", line.strip())) and match.group(1) in names}
+
+
+def file_suites(path: Path, declared: set[str]) -> set[str]:
+    """The swift-testing or XCTest suites a test file holds: its top-level types named `...Tests`, else its stem."""
+    suites = {name for name in declared if name.endswith("Tests")}
+    if not suites and path.stem.endswith("Tests") and SUITE_NAME.fullmatch(path.stem):
+        suites = {path.stem}
+    return suites - ISOLATED_PRIORITY_SUITES
+
+
+# A member a changed Swift file declares one level in (`    func installClicked(`, `    static var shared`).
+MEMBER = re.compile(
+    r"^    (?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)\n]*\))?\s+)*"
+    r"(?:(?:public|package|internal|fileprivate|private|open|final|static|class|nonisolated|override|mutating|lazy"
+    r"|weak|dynamic|convenience|required)\s+)*(?:func|var|let)\s+([a-zA-Z_][A-Za-z0-9_]*)", re.M)
+# A member counts only when at most this many test files call it (`.installClicked`: 9 files; `.perform`: 509),
+# and only with a name this long, so `send` or `card` ranks nothing.
+RARE_MEMBER_FILES = 12
+MIN_MEMBER_NAME = 5
+
+
+def dependent_suites(root: Path, graph: dict, changed: list[str], tests: set[str]) -> list[str]:
+    """The suites of the selected test targets that use what a changed CmuxNext Swift file declares, nearest first.
+
+    A test file is near when it calls a member the changed file declares that few test files call
+    (`h.updater.installClicked()` in the UpdateClick suites, cmux#77305), or names a top-level type the changed file
+    declares, or extends when the package declares it. Then, one hop, the suites that name a type one of those type
+    users declares: a shared harness (`typealias Base = UpdateStagedYieldsToNewerTests`). A file the diff deletes names
+    nothing here; the test-target compile sees what still uses it."""
+    seeds: set[str] = set()
+    extended: set[str] = set()
+    members: set[str] = set()
+    for name in changed:
+        if not name.startswith(PACKAGE) or not name.endswith(".swift"):
+            continue
+        source = _swift_text(root / name)
+        if source is None:
+            continue
+        own, extends = top_level_types(source)
+        seeds |= own
+        extended |= extends
+        members |= {member for member in MEMBER.findall(source) if len(member) >= MIN_MEMBER_NAME}
+    seeds |= package_declares(root, extended - seeds)
+    if not seeds and not members:
+        return []
+    files: list[tuple[Path, str, set[str]]] = []
+    for target in sorted(tests):
+        directory = graph["targets"].get(target, {}).get("path")
+        if not directory or graph["targets"][target]["kind"] != "test":
+            continue
+        for source in sorted((root / directory).rglob("*.swift")):
+            body = _swift_text(source)
+            if body is not None:
+                files.append((source, body, top_level_types(body)[0]))
+
+    def words(names: set[str]) -> re.Pattern[str] | None:
+        return re.compile(r"\b(" + "|".join(sorted(names, key=len, reverse=True)) + r")\b") if names else None
+
+    type_word = words(seeds)
+    member_call = re.compile(r"\.(" + "|".join(sorted(members, key=len, reverse=True)) + r")\b") if members else None
+    calls = {source: set(member_call.findall(body)) if member_call else set() for source, body, _ in files}
+    callers: dict[str, int] = {}
+    for found in calls.values():
+        for member in found:
+            callers[member] = callers.get(member, 0) + 1
+    rare = {member for member, count in callers.items() if count <= RARE_MEMBER_FILES}
+    direct: list[tuple[int, Path, set[str]]] = []
+    harness: set[str] = set()
+    for source, body, declared in files:
+        types = (set(type_word.findall(body)) - declared) if type_word else set()
+        called = calls[source] & rare
+        if types or called:
+            direct.append((3 * len(called) + len(types), source, declared))
+        if types:
+            harness |= declared
+    harness -= seeds
+    near = {source for _, source, _ in direct}
+    second: list[tuple[int, Path, set[str]]] = []
+    harness_word = words(harness)
+    if harness_word:
+        for source, body, declared in files:
+            if source not in near and (hits := set(harness_word.findall(body)) - declared):
+                second.append((len(hits), source, declared))
+    ordered: list[str] = []
+    for _, source, declared in (sorted(direct, key=lambda row: (-row[0], str(row[1])))
+                                + sorted(second, key=lambda row: (-row[0], str(row[1])))):
+        for suite in sorted(file_suites(source, declared)):
+            if suite not in ordered:
+                ordered.append(suite)
+    return ordered
+
+
+def capped_suites(first: list[str], then: list[str]) -> tuple[list[str], list[str]]:
+    """`first` and then `then`, cut at MAX_PRIORITY_SUITES names and MAX_PRIORITY_FILTER_BYTES of filter."""
+    kept: list[str] = []
+    left: list[str] = []
+    size = len(".*()\\.")
+    for suite in first + then:
+        if suite in kept or suite in left:
+            continue
+        cost = len(suite) + (1 if kept else 0)
+        if len(kept) < MAX_PRIORITY_SUITES and size + cost <= MAX_PRIORITY_FILTER_BYTES:
+            kept.append(suite)
+            size += cost
+        else:
+            left.append(suite)
+    return kept, left
 
 
 def suite_targets(root: Path, graph: dict, suite: str) -> set[str]:
@@ -1456,10 +1607,6 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     graph = load_graph(root)
     tests = {name for name, target in graph["targets"].items() if target["kind"] == "test"}
     result.priority_suites = priority_suites(root, graph, changed)
-    if len(result.priority_suites) > MAX_PRIORITY_SUITES:
-        result.reasons.append(f"{len(result.priority_suites)} changed Swift suites: no priority shard"
-                              f" (over {MAX_PRIORITY_SUITES}, its filter stalls swift-testing)")
-        result.priority_suites = set()
     read = lambda path: any(matches(path, r) for name in tests for r in graph["targets"][name].get("reads", []))  # noqa: E731
     # The fast tiers: a web nit or a CI change lands in minutes. ci-web's bundle --check stands in for
     # the app compile; actionlint, the CI tests and the routing replay check CI changes. A file a Mac
@@ -1605,6 +1752,20 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     for name in tests:
         if name in changed_targets or closure(graph, {name}) & changed_targets:
             result.tests.add(name)
+    # A pull request into feat-cmux-next runs only this shard (2026-12-06-pr-swift-suites.md), so it holds the
+    # changed suites and then the suites that use a changed type, within the filter's bounds; a wide diff keeps
+    # a capped shard rather than none (2026-12-06-pr-swift-suites.md, its 2026-12-14 section).
+    own = sorted(result.priority_suites)
+    dependents = dependent_suites(root, graph, changed, result.tests) if result.tests and not result.all_tests else []
+    kept, left = capped_suites(own, dependents)
+    result.priority_suites = set(kept)
+    result.dependent_suites = set(kept) - set(own)
+    if result.dependent_suites:
+        result.reasons.append(f"{len(result.dependent_suites)} Swift suites use a type this change declares or extends")
+    if left:
+        result.reasons.append(f"{len(left)} Swift suites left out of the priority shard (over {MAX_PRIORITY_SUITES}"
+                              f" names or {MAX_PRIORITY_FILTER_BYTES} bytes, its filter stalls swift-testing): "
+                              + ", ".join(left[:20]) + (" ..." if len(left) > 20 else ""))
     if changed_targets & daemon_closure or changed_targets & set(DAEMON_DIRECT_TARGETS):
         result.daemon = True
         result.reasons.append(
