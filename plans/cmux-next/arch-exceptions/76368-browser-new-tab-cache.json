@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-14",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "BrowserNewTabPage.answers is the bounded, lock-protected process-wide cache required to answer repeated New Tab URL checks once per address. The cache is intentionally shared by main-actor and nonisolated callers, and the exact merge review confirmed that it preserves the base branch's URL and canonical fast paths while retaining the PR's once-per-address behavior.",
+  "author": "codex lane",
+  "owner": "cmux maintainers",
+  "receipt": "Review (codex independent reviewer): SHIP at b858598edf4b084ef1aac6cd80b6accd917dd81e",
+  "expiry": "2027-01-13"
+}

@@ -378,11 +378,7 @@ impl Run {
             // or a shell of the app's session, so the caller route applies.
             .env("CMUX_TUI_SOCKET", &daemon_socket)
             .env_remove("CMUX_MUX_SOCKET")
-            .env_remove("CMUX_TUI_TERMINAL_ID")
-            // Not an agent session: its tab would also join the agent's tab group.
-            .env_remove("CMUX_AGENT_SESSION")
-            .env_remove("ACPMUX_SESSION_ID")
-            .env_remove("ACPMUX_SESSION_NAME");
+            .env_remove("CMUX_TUI_TERMINAL_ID");
         if let Some(terminal) = caller_terminal {
             command.env("CMUX_TUI_TERMINAL_ID", terminal);
         }

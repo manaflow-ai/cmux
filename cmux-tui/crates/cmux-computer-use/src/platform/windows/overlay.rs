@@ -8,7 +8,7 @@
 //! not honor that everywhere (a live run on Windows Server 2022 with the
 //! basic display adapter still showed it in a display shot), so display
 //! screenshots may contain it. One cursor per machine: it follows the
-//! latest session.
+//! last session that pointed at a location and expires when that owner is idle.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,10 +35,12 @@ use windows::core::{BOOL, w};
 
 use super::pure;
 use crate::cursor::{CMUX_BLUE, CursorEvent, CursorSink, OUTLINE};
+use crate::cursor_draw::{Draw, LINGER, pointer_point};
 use crate::desktop::Point;
 
 const GLIDE: Duration = Duration::from_millis(220);
 const FRAME_MS: u32 = 16;
+const IDLE_CHECK_MS: u32 = 250;
 const TIMER_ID: usize = 1;
 const WAKE: u32 = WM_APP + 1;
 /// Arrow units per 96-dpi pixel: about a 22 px tall arrow at 100%.
@@ -169,6 +171,48 @@ fn dpi_at(p: (f64, f64)) -> u32 {
     x.max(48)
 }
 
+/// The visible pointer's owner and its last event. A read or key event may
+/// refresh its own cursor, but never acquire one or move a different agent's.
+#[derive(Default)]
+struct Activity {
+    owner: Option<(String, Instant)>,
+}
+
+impl Activity {
+    fn event(&mut self, event: &CursorEvent, now: Instant) -> Draw {
+        if matches!(event, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }) {
+            if self.owner.as_ref().is_some_and(|(owner, _)| owner == event.session()) {
+                self.owner = None;
+                return Draw::Hide;
+            }
+            return Draw::Nothing;
+        }
+        if let Some(at) = pointer_point(event) {
+            self.owner = Some((event.session().to_string(), now));
+            return Draw::Glide(at);
+        }
+        if let Some((owner, last)) = self.owner.as_mut()
+            && owner.as_str() == event.session()
+        {
+            *last = now;
+        }
+        Draw::Nothing
+    }
+
+    fn expire(&mut self, now: Instant) -> bool {
+        if self.owner.as_ref().is_some_and(|(_, last)| now.saturating_duration_since(*last) >= LINGER)
+        {
+            self.owner = None;
+            return true;
+        }
+        false
+    }
+}
+
+fn tick_interval(animating: bool) -> u32 {
+    if animating { FRAME_MS } else { IDLE_CHECK_MS }
+}
+
 struct Cursor {
     hwnd: HWND,
     sprite: Option<Sprite>,
@@ -177,7 +221,8 @@ struct Cursor {
     to: (f64, f64),
     started: Instant,
     visible: bool,
-    session: String,
+    activity: Activity,
+    timer_ms: Option<u32>,
 }
 
 impl Cursor {
@@ -215,15 +260,26 @@ impl Cursor {
         self.pos = Some(p);
     }
 
+    fn set_timer(&mut self, interval_ms: u32) {
+        if self.timer_ms != Some(interval_ms) {
+            // SAFETY: this UI thread owns the window and timer. Replacing the
+            // same timer ID changes its interval without adding another timer.
+            let id = unsafe { SetTimer(Some(self.hwnd), TIMER_ID, interval_ms, None) };
+            if id != 0 {
+                self.timer_ms = Some(interval_ms);
+            }
+        }
+    }
+
     fn show(&mut self) {
         if !self.visible {
-            // SAFETY: plain calls on our own window.
+            // SAFETY: plain call on our own non-activating window.
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                SetTimer(Some(self.hwnd), TIMER_ID, FRAME_MS, None);
             }
             self.visible = true;
         }
+        self.set_timer(tick_interval(true));
         // Stay above windows that became topmost since.
         // SAFETY: as above.
         let _ = unsafe {
@@ -248,6 +304,8 @@ impl Cursor {
             }
             self.visible = false;
         }
+        self.timer_ms = None;
+        self.pos = None;
     }
 
     fn glide_to(&mut self, at: Point) {
@@ -267,44 +325,38 @@ impl Cursor {
     }
 
     fn handle(&mut self, event: CursorEvent) {
-        if matches!(event, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }) {
-            if event.session() == self.session || self.session.is_empty() {
-                self.hide();
-            }
-            return;
+        let now = Instant::now();
+        // Clear expired owners even while the wake-message queue stays busy.
+        if self.activity.expire(now) {
+            self.hide();
         }
-        self.session = event.session().to_string();
-        let at = match &event {
-            CursorEvent::Move { at, .. }
-            | CursorEvent::Click { at, .. }
-            | CursorEvent::Scroll { at, .. }
-            | CursorEvent::Drag { to: at, .. } => Some(*at),
-            CursorEvent::Typing { at, .. }
-            | CursorEvent::Keys { at, .. }
-            | CursorEvent::Look { at, .. }
-            | CursorEvent::Paused { at, .. }
-            | CursorEvent::Refused { at, .. } => *at,
-            CursorEvent::Hide { .. } => None,
-        };
-        match at {
-            Some(p) => {
-                self.glide_to(p);
+        match self.activity.event(&event, now) {
+            Draw::Glide(at) => {
+                self.glide_to(at);
                 self.show();
             }
-            // Typing or looking with no point keeps a shown cursor up.
-            None if self.pos.is_some() && self.visible => self.show(),
-            None => {}
+            Draw::Hide => self.hide(),
+            Draw::Nothing => {}
         }
     }
 
     fn tick(&mut self) {
         let now = Instant::now();
-        let t = now.duration_since(self.started).as_secs_f64() / GLIDE.as_secs_f64();
+        if self.activity.expire(now) {
+            self.hide();
+            return;
+        }
+        // A queued WM_TIMER can arrive after KillTimer.
+        if !self.visible {
+            return;
+        }
+        let t = now.saturating_duration_since(self.started).as_secs_f64() / GLIDE.as_secs_f64();
         if t < 1.0 {
             self.draw(pure::glide(self.from, self.to, t));
         } else if self.pos != Some(self.to) {
             self.draw(self.to);
         }
+        self.set_timer(tick_interval(t < 1.0 || self.pos != Some(self.to)));
     }
 }
 
@@ -349,7 +401,8 @@ fn run(shared: Arc<Shared>) {
             to: (0.0, 0.0),
             started: now,
             visible: false,
-            session: String::new(),
+            activity: Activity::default(),
+            timer_ms: None,
         };
         let drain = |cursor: &mut Cursor| {
             let events: Vec<CursorEvent> =
@@ -375,3 +428,6 @@ fn run(shared: Arc<Shared>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

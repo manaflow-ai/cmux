@@ -10,18 +10,45 @@ import QuartzCore
 /// host sends), the range of its pixel format, and the layer colour-matched
 /// from its primaries (sRGB, Display P3). Every call runs on `queue`, a serial
 /// render queue off the main thread; `nextDrawable` may wait there for one of
-/// the two drawables, never on the main thread.
+/// the three drawables, never on the main thread.
 nonisolated final class MetalYUVRenderer: @unchecked Sendable {
-    // @unchecked: every mutable member (texture cache, the layer's drawable
-    // size and colour space, `primaries`) is touched only on `queue`; the rest
-    // is immutable after init.
+    // @unchecked: every mutable member (texture cache, reused render pass descriptor,
+    // cached layer size/colour state, cached YUV conversion constants) is touched
+    // only on `queue`; the rest is immutable after init.
     let queue = DispatchQueue(label: "cmux.remote-view.render", qos: .userInteractive)
     private let layer: CAMetalLayer
     let commandQueue: any MTLCommandQueue
     private let pipeline: any MTLRenderPipelineState
     private let textureCache: CVMetalTextureCache
-    /// The primaries the layer's colour space was set for (nil: not set yet).
-    private var primaries: String?
+    private let renderPass: MTLRenderPassDescriptor
+    /// Cached colour primaries enum applied to `layer.colorspace` (nil before first frame).
+    private var primariesKind: PrimariesKind?
+    /// Cached drawable size written to `layer.drawableSize` (avoids per-frame Core Animation layer read).
+    private var lastDrawableSize: CGSize = .zero
+    /// Cached reported frame size so `MetalFramePresenter` only hops to `MainActor` on size changes.
+    private var lastReportedSize: CGSize = .zero
+    /// Cached YCbCr-to-RGB shader constants for `(pixelFormat, matrixKind)`.
+    private var cachedConversion: (format: OSType, matrix: MatrixKind, constants: SIMD8<Float>)?
+
+    private enum PrimariesKind: Equatable {
+        case sRGB
+        case displayP3
+        case bt2020
+
+        var colorSpaceName: CFString {
+            switch self {
+            case .sRGB: CGColorSpace.sRGB
+            case .displayP3: CGColorSpace.displayP3
+            case .bt2020: CGColorSpace.itur_2020_sRGBGamma
+            }
+        }
+    }
+
+    private enum MatrixKind: Equatable {
+        case bt601
+        case bt709
+        case bt2020
+    }
 
     init?(layer: CAMetalLayer) {
         guard let device = layer.device ?? MTLCreateSystemDefaultDevice(),
@@ -30,34 +57,40 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
         var cache: CVMetalTextureCache?
         guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess,
               let cache else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
         layer.device = device
         self.layer = layer
         self.commandQueue = commandQueue
         self.pipeline = pipeline
         textureCache = cache
+        renderPass = pass
     }
 
-    /// Draws `frame` and presents it at the next refresh. Returns false when
-    /// the frame could not be drawn (no drawable within the layer's timeout,
-    /// or a plane that does not map to a texture).
-    func render(_ frame: RemoteDecodedFrame) -> Bool {
+    /// Draws `frame` and presents it at the next refresh. Returns whether it drew, plus the new
+    /// pixel size only when the frame size changed from the last presented frame.
+    func renderFrame(_ frame: RemoteDecodedFrame) -> (rendered: Bool, changedSize: CGSize?) {
         let buffer = frame.pixelBuffer
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-        let framePrimaries = Self.attachment(buffer, kCVImageBufferColorPrimariesKey) ?? ""
-        if layer.drawableSize != size || primaries != framePrimaries {
+        let framePrimaries = Self.primariesKind(for: buffer)
+        if lastDrawableSize != size || primariesKind != framePrimaries {
             // An explicit transaction: this thread has no run loop to commit an implicit one.
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer.drawableSize = size
-            if primaries != framePrimaries {
-                primaries = framePrimaries
-                layer.colorspace = CGColorSpace(name: Self.colorSpaceName(primaries: framePrimaries))
+            if lastDrawableSize != size {
+                lastDrawableSize = size
+                layer.drawableSize = size
+            }
+            if primariesKind != framePrimaries {
+                primariesKind = framePrimaries
+                layer.colorspace = CGColorSpace(name: framePrimaries.colorSpaceName)
             }
             CATransaction.commit()
         }
         guard let drawable = layer.nextDrawable(),
               let commands = commandQueue.makeCommandBuffer(),
-              encodeDraw(buffer, into: drawable.texture, commands: commands) else { return false }
+              encodeDraw(buffer, into: drawable.texture, commands: commands) else { return (false, nil) }
         if let onPresented = frame.onPresented {
             // The viewer's Present stage: when the picture reached the glass (host time in
             // seconds, the `DispatchTime` uptime base), in microseconds. macOS reports 0 for a
@@ -70,7 +103,18 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
         }
         commands.present(drawable)
         commands.commit()
-        return true
+        if size != lastReportedSize {
+            lastReportedSize = size
+            return (true, size)
+        }
+        return (true, nil)
+    }
+
+    /// Draws `frame` and presents it at the next refresh. Returns false when
+    /// the frame could not be drawn (no drawable within the layer's timeout,
+    /// or a plane that does not map to a texture).
+    func render(_ frame: RemoteDecodedFrame) -> Bool {
+        renderFrame(frame).rendered
     }
 
     /// Encodes the YUV to RGB draw of `buffer` into `target` (BGRA8, the buffer's size) on
@@ -80,14 +124,12 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
         guard CVPixelBufferGetPlaneCount(buffer) == 2,
               let luma = texture(buffer, plane: 0, format: .r8Unorm),
               let chroma = texture(buffer, plane: 1, format: .rg8Unorm) else { return false }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass),
+        renderPass.colorAttachments[0].texture = target
+        defer { renderPass.colorAttachments[0].texture = nil }
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: renderPass),
               let lumaTexture = CVMetalTextureGetTexture(luma),
               let chromaTexture = CVMetalTextureGetTexture(chroma) else { return false }
-        var conversion = Self.conversion(for: buffer)
+        var conversion = conversionConstants(for: buffer)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(lumaTexture, index: 0)
         encoder.setFragmentTexture(chromaTexture, index: 1)
@@ -100,15 +142,32 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
         return true
     }
 
+    /// Cached shader constants for `buffer`: avoids per-frame `CFString -> String` bridging and
+    /// floating-point recomputation when format and matrix are unchanged across 120 Hz frames.
+    private func conversionConstants(for buffer: CVPixelBuffer) -> SIMD8<Float> {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let matrix = Self.matrixKind(for: buffer)
+        if let cached = cachedConversion, cached.format == format, cached.matrix == matrix {
+            return cached.constants
+        }
+        let constants = Self.conversion(fullRange: format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, matrix: matrix)
+        cachedConversion = (format, matrix, constants)
+        return constants
+    }
+
     /// The shader's YCbCr to RGB constants for `buffer`: luma offset and scale, chroma scale,
     /// then Cr to R, Cb to G, Cr to G and Cb to B (`rv_fragment`'s `k`).
     static func conversion(for buffer: CVPixelBuffer) -> SIMD8<Float> {
         let fullRange = CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-        let matrix = attachment(buffer, kCVImageBufferYCbCrMatrixKey)
-        let (kr, kb): (Float, Float) =
-            if matrix == kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String { (0.2126, 0.0722) }
-            else if matrix == kCVImageBufferYCbCrMatrix_ITU_R_2020 as String { (0.2627, 0.0593) }
-            else { (0.299, 0.114) }
+        return conversion(fullRange: fullRange, matrix: matrixKind(for: buffer))
+    }
+
+    private static func conversion(fullRange: Bool, matrix: MatrixKind) -> SIMD8<Float> {
+        let (kr, kb): (Float, Float) = switch matrix {
+        case .bt709: (0.2126, 0.0722)
+        case .bt2020: (0.2627, 0.0593)
+        case .bt601: (0.299, 0.114)
+        }
         let kg = 1 - kr - kb
         return SIMD8(
             fullRange ? 0 : 16 / 255, fullRange ? 1 : 255 / 219, fullRange ? 1 : 255 / 224,
@@ -121,6 +180,20 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
         if primaries == kCVImageBufferColorPrimaries_P3_D65 as String { CGColorSpace.displayP3 }
         else if primaries == kCVImageBufferColorPrimaries_ITU_R_2020 as String { CGColorSpace.itur_2020_sRGBGamma }
         else { CGColorSpace.sRGB }
+    }
+
+    private static func primariesKind(for buffer: CVPixelBuffer) -> PrimariesKind {
+        guard let raw = CVBufferCopyAttachment(buffer, kCVImageBufferColorPrimariesKey, nil) else { return .sRGB }
+        if CFEqual(raw, kCVImageBufferColorPrimaries_P3_D65) { return .displayP3 }
+        if CFEqual(raw, kCVImageBufferColorPrimaries_ITU_R_2020) { return .bt2020 }
+        return .sRGB
+    }
+
+    private static func matrixKind(for buffer: CVPixelBuffer) -> MatrixKind {
+        guard let raw = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nil) else { return .bt601 }
+        if CFEqual(raw, kCVImageBufferYCbCrMatrix_ITU_R_709_2) { return .bt709 }
+        if CFEqual(raw, kCVImageBufferYCbCrMatrix_ITU_R_2020) { return .bt2020 }
+        return .bt601
     }
 
     static func attachment(_ buffer: CVPixelBuffer, _ key: CFString) -> String? {
@@ -177,16 +250,19 @@ nonisolated final class MetalYUVRenderer: @unchecked Sendable {
     """
 }
 
-/// Keeps the cache textures alive until the command buffer completes.
+/// Keeps the two cache textures alive until the command buffer completes (inline slots: no heap Array).
 private nonisolated final class RetainedTextures: @unchecked Sendable {
     // @unchecked: written once at init, cleared once by the completion handler.
-    private var textures: [CVMetalTexture]
+    private var luma: CVMetalTexture?
+    private var chroma: CVMetalTexture?
 
     init(luma: CVMetalTexture, chroma: CVMetalTexture) {
-        textures = [luma, chroma]
+        self.luma = luma
+        self.chroma = chroma
     }
 
     func release() {
-        textures.removeAll()
+        luma = nil
+        chroma = nil
     }
 }

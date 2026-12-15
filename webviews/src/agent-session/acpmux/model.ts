@@ -1725,6 +1725,9 @@ export type AcpmuxSnapshot = {
     /** `unavailable` is a confirmed chat-start refusal (sign-in, auth: `probeErrorConfirmed`): no
      * stored catalog turns it into checking; only acpmux's answer clears it. */
     refusalConfirmed?: true;
+    /** `unavailable` is the agent's own sign-in, which its login clears (`probeSignIn`,
+     * recovery::probe_wants_sign_in): the picker offers that login, whatever the refusal's words. */
+    signInRefusal?: true;
     /** acpmux is retrying a failed model probe (`probeChecking`, hub/probe_retry.rs): unknown, never
      * unavailable. The picker says Checking… */
     checking?: true;

@@ -62,8 +62,12 @@ export interface BrowserImportLabels {
   ) => {
     text: string;
     tooltip: string | null;
+    /** false: the row finished with nothing to show (no success mark). */
+    ok?: boolean;
   };
   summaryLine: () => string;
+  /** The finished summary carries a warning (some profiles failed, or data was not read). */
+  summaryWarns?: () => boolean;
   targetLabel?: string;
   targetNew?: string;
   importFromBrowserAria: (browserName: string, profileName?: string | null) => string;
@@ -414,12 +418,14 @@ export function BrowserImportView({
                           )}
                         </span>
                         <div className="bi-row-copy">
-                          <div className="bi-row-title">{row.browserName}</div>
+                          <div className="bi-row-title">
+                            {row.profileName ? `${row.browserName} · ${row.profileName}` : row.browserName}
+                          </div>
                           {detail.tooltip ? (
                             <Tooltip label={detail.tooltip}>
                               <div
                                 className="bi-row-detail"
-                                data-ok={rowState === "done" || undefined}
+                                data-ok={(rowState === "done" && detail.ok !== false) || undefined}
                                 data-access={needsFDA || undefined}
                                 data-error={rowState === "failed" || undefined}
                               >
@@ -429,7 +435,7 @@ export function BrowserImportView({
                           ) : (
                             <div
                               className="bi-row-detail"
-                              data-ok={rowState === "done" || undefined}
+                              data-ok={(rowState === "done" && detail.ok !== false) || undefined}
                               data-access={needsFDA || undefined}
                               data-error={rowState === "failed" || undefined}
                             >
@@ -472,7 +478,7 @@ export function BrowserImportView({
                           >
                             {labels.openSystemSettings}
                           </Button>
-                        ) : rowState === "done" ? (
+                        ) : rowState === "done" && detail.ok !== false ? (
                           <span className="bi-status-ok">✓ {labels.done}</span>
                         ) : rowState === "importing" || rowState === "waiting" ? (
                           <span className="bi-row-progress">
@@ -566,7 +572,7 @@ export function BrowserImportView({
           {isFinished && summaryText && (
             <output
               className="bi-summary"
-              data-warn={importer?.summary?.someFailed ? "true" : undefined}
+              data-warn={labels.summaryWarns?.() || importer?.summary?.someFailed ? "true" : undefined}
               aria-live="polite"
             >
               {summaryText}

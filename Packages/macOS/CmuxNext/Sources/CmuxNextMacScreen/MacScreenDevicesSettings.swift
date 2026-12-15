@@ -54,6 +54,7 @@ public final class MacScreenDevicesSettings {
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var auditWatch: Task<Void, Never>?
     @ObservationIgnored var cachedLabels: (bundlePath: String, value: Labels)?
+    @ObservationIgnored var ffiCache = MacScreenDevicesSettingsCache()
 
     public init(pages: MacScreenPages) {
         box = pages.hubBox
@@ -271,8 +272,10 @@ public final class MacScreenDevicesSettings {
         case .finding: labels.noOthers = L.t("macScreen.home.devicesLoading", "Loading your devices…")
         case let .failed(reason, detail): labels.noOthers = reason.words(detail: detail)
         }
+        let bundlePath = Bundle.localizedModule.bundlePath
         let names = store.deviceNames.merging(hub.devices.map { ($0.id, $0.name) }) { _, listed in listed }
-        let this = hub.thisDevice.map { device(for: $0, hub: hub, me: me) }
+        var nextDeviceRows = ffiCache.beginDevicePass(capacity: (hub.thisDevice == nil ? 0 : 1) + others.count)
+        let this = hub.thisDevice.map { device(for: $0, hub: hub, me: me, bundlePath: bundlePath, retainingIn: &nextDeviceRows) }
         let sharing = hub.thisDevice.map { _ in
             State.Sharing(on: hubHost.isSharing, busy: hubHost.busy, permissions: [
                 .init(id: "screenRecording", title: L.t("macScreen.home.screenRecording", "Screen Recording"),
@@ -284,13 +287,14 @@ public final class MacScreenDevicesSettings {
             ], agentsMayShare: hub.agentsMayShare)
         }
         let relays = hub.relays.sorted { ($0.priority, $0.name) < ($1.priority, $1.name) }.map { relay in
-            State.Relay(id: relay.id, name: relay.name, urls: relay.urls, mode: relay.authMode.rawValue, modeText: Self.modeText(relay.authMode),
-                        enabled: relay.enabled, priority: relay.priority, hasSecret: hub.relaySecret(relay.id) != nil,
-                        checking: checking.contains(relay.id), check: checks[relay.id])
+            State.Relay(id: relay.id, name: relay.name, urls: relay.urls, mode: relay.authMode.rawValue, modeText: ffiCache.modeText(relay.authMode, bundlePath: bundlePath),
+                        enabled: relay.enabled, priority: relay.priority, hasSecret: hub.relaySecret(relay.id) != nil, checking: checking.contains(relay.id), check: checks[relay.id])
         }
+        let otherDevices = others.map { device(for: $0, hub: hub, me: me, bundlePath: bundlePath, retainingIn: &nextDeviceRows) }
+        ffiCache.finishDevicePass(nextDeviceRows)
         return State(available: true, status: quietStatus(hub), signIn: nil, error: error ?? hubHost.lastError, labels: labels,
-                     thisDevice: this, others: others.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
-                     relays: relays, history: Self.historyRows(hub.audit, names: names))
+                     thisDevice: this, others: otherDevices, sharing: sharing, relays: relays,
+                     history: ffiCache.historyRows(hub.audit, names: names, bundlePath: bundlePath))
     }
 
     /// ``status(_:)`` with the hub link's redial held back (Leo, 2026-11-14: "i also want all our
@@ -338,26 +342,21 @@ public final class MacScreenDevicesSettings {
         }
     }
 
-    private func device(for device: HubDevice, hub: DeviceHub, me: String) -> State.Device {
+    private func device(for device: HubDevice, hub: DeviceHub, me: String, bundlePath: String,
+                        retainingIn nextCache: inout MacScreenDevicesSettingsCache.DevicePass) -> State.Device {
         let isMe = device.id == me
-        let row = MacScreenRules.rdDevices("rd_devices_device_row", [
-            "platform": device.platform?.rawValue as Any, "online": device.online, "this_device": isMe, "name": device.name,
-            "seen": (!isMe && !device.online ? device.lastSeenAt?.formatted(.relative(presentation: .named)) : nil) as Any,
-        ], as: Wire.Device.self)
-        let confirm = row?.remove ?? [:]
-        return State.Device(
-            id: device.id, name: device.name, platform: row?.platform.string ?? "",
-            fingerprint: device.fingerprint.map(DeviceIdentity.displayFingerprint), fingerprintFull: device.fingerprint, online: isMe || device.online,
-            presence: row?.presence.string ?? "", thisDevice: isMe, sharesText: device.macScreenShared ? L.t("devices.shares", "Shares Mac Screen") : nil,
-            access: isMe ? nil : hub.scope(host: me, viewer: device.id).rawValue,
-            screenAction: row?.screen.map { .init(kind: $0.kind, title: $0.title.string, disabled: $0.disabled) },
-            removeConfirm: .init(title: confirm["title"]?.string ?? "", body: confirm["body"]?.string ?? "", confirm: confirm["confirm"]?.string ?? ""),
-            kind: device.kind ?? (device.platform == .ios ? "iphone" : nil))
+        let resolved = ffiCache.deviceRow(for: device, isMe: isMe, bundlePath: bundlePath, retainingIn: &nextCache)
+        return State.Device(id: device.id, name: device.name, platform: resolved.platform,
+                            fingerprint: device.fingerprint.map(DeviceIdentity.displayFingerprint), fingerprintFull: device.fingerprint, online: isMe || device.online,
+                            presence: resolved.presence, thisDevice: isMe, sharesText: device.macScreenShared ? L.t("devices.shares", "Shares Mac Screen") : nil,
+                            access: isMe ? nil : hub.scope(host: me, viewer: device.id).rawValue,
+                            screenAction: resolved.screenAction, removeConfirm: resolved.removeConfirm,
+                            kind: device.kind ?? (device.platform == .ios ? "iphone" : nil))
     }
 
     /// The `rd_devices_*` answers this card reads: a device row (its words, screen button and Remove
     /// confirmation), a History row, a relay draft's check and a Check Relay result.
-    private nonisolated enum Wire {
+    nonisolated enum Wire {
         struct Screen: Decodable { var kind: String, title: RdWords, disabled: Bool }
         struct Device: Decodable { var platform: RdWords, presence: RdWords, screen: Screen?, remove: [String: RdWords] }
         struct Row: Decodable { var id, event, tone, duration: String; var event_text, device, host, scope, detail: RdWords }
