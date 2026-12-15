@@ -18,6 +18,7 @@ import {
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
   setChatLoadPhase,
+  removeSnapshotLoadCue,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -142,6 +143,19 @@ export function chatSnapshotTimes():
   };
 }
 
+const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
+
+function snapshotLoadHoldMs(doc: Document): number {
+  const href = doc.defaultView?.location.href;
+  if (!href) return 0;
+  try {
+    const value = Number(new URL(href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY));
+    return Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /// This page's writes: how many, and what the host said to the last (`{kept}`), for the report.
 /// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
 /// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose
@@ -190,17 +204,21 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   stopCoverWait = undefined;
   const host = doc.querySelector(SNAPSHOT_HOST_TAG);
   const root = doc.getElementById("root");
-  const holdMs = snapshotLoadHoldMs(doc);
   const view = doc.defaultView;
+  const holdMs = snapshotLoadHoldMs(doc);
   if (host && view && holdMs > 0 && !host.hasAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE)) {
     host.setAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE, "");
     view.setTimeout(() => removeChatSnapshot(doc, held), holdMs);
     return true;
   }
   if (root) root.style.removeProperty("opacity");
-  if (!host) return false;
-  if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
+  if (!host) {
+    removeSnapshotLoadCue(doc);
+    return false;
+  }
+  if (host.shadowRoot && root && view) noteSwap(host.shadowRoot, root, view, held);
   host.remove();
+  removeSnapshotLoadCue(doc);
   setChatLoadPhase(doc, "loaded");
   handOverSkeleton(doc);
   const value = shown();

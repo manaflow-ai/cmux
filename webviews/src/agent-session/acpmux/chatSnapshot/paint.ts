@@ -24,6 +24,9 @@ import {
   CHROME_ONLY_RULE,
   fitsChromeOnly,
   SNAPSHOT_CHROME_ONLY_ATTRIBUTE,
+  SNAPSHOT_LOAD_CUE_ATTRIBUTE,
+  SNAPSHOT_LOAD_CUE_STYLE_ATTRIBUTE,
+  removeSnapshotLoadCue,
   setChatLoadPhase,
 } from "./shared";
 import { copyPrompt, drawSkeleton } from "./skeleton";
@@ -40,7 +43,51 @@ const STILL =
 const BASE =
   `${SNAPSHOT_HTML_TAG},${SNAPSHOT_BODY_TAG}{display:block;background:transparent!important}` +
   `${SNAPSHOT_HTML_TAG}{width:100%;height:100%;overflow:hidden}`;
+const SNAPSHOT_LOAD_CUE_CSS =
+  `html[data-chat-load="loading"] ${SNAPSHOT_HOST_TAG}{filter:brightness(.94)}` +
+  `[${SNAPSHOT_LOAD_CUE_ATTRIBUTE}]{position:fixed;inset:0 0 auto;height:22px;display:block;opacity:0;` +
+  `pointer-events:none;z-index:calc(var(--layer-debug,1000) + 1);color:var(--cmux-accent,currentColor);` +
+  `transition:opacity 140ms ease}` +
+  `html[data-chat-load="loading"] [${SNAPSHOT_LOAD_CUE_ATTRIBUTE}]{opacity:1}` +
+  `[${SNAPSHOT_LOAD_CUE_ATTRIBUTE}]::before{content:"";position:absolute;top:0;left:0;width:34%;height:2px;` +
+  `background:currentColor;opacity:.8}` +
+  `[${SNAPSHOT_LOAD_CUE_ATTRIBUTE}] .cv-spinner{position:absolute;top:4px;right:10px;width:16px;height:16px}` +
+  `@media (prefers-reduced-motion:reduce){[${SNAPSHOT_LOAD_CUE_ATTRIBUTE}]{transition:none}}`;
 
+function appendSnapshotLoadCue(doc: Document): void {
+  if (doc.querySelector(`[${SNAPSHOT_LOAD_CUE_ATTRIBUTE}]`)) return;
+  const style = doc.createElement("style");
+  style.setAttribute(SNAPSHOT_LOAD_CUE_STYLE_ATTRIBUTE, "");
+  style.textContent = SNAPSHOT_LOAD_CUE_CSS;
+  (doc.head ?? doc.body).appendChild(style);
+
+  const cue = doc.createElement("div");
+  cue.setAttribute(SNAPSHOT_LOAD_CUE_ATTRIBUTE, "");
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "cv-spinner");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("data-spinner-look", "track");
+  const track = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
+  track.setAttribute("class", "cv-spinner__track");
+  track.setAttribute("cx", "8");
+  track.setAttribute("cy", "8");
+  track.setAttribute("r", "5.75");
+  track.setAttribute("stroke", "currentColor");
+  track.setAttribute("stroke-width", "1.25");
+  const arc = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  arc.setAttribute("class", "cv-spinner__arc");
+  arc.setAttribute("d", "M8 2.25A5.75 5.75 0 1 1 2.25 8");
+  arc.setAttribute("stroke", "currentColor");
+  arc.setAttribute("stroke-width", "1.25");
+  arc.setAttribute("stroke-linecap", "round");
+  svg.append(track, arc);
+  cue.appendChild(svg);
+  doc.body.appendChild(cue);
+}
 function rewrite(rules: CSSRuleList): void {
   for (const rule of Array.from(rules)) {
     const style = rule as CSSStyleRule;
@@ -258,6 +305,7 @@ export function paintSnapshot(
   const failed = () => {
     if (!host.isConnected) return;
     host.remove();
+    removeSnapshotLoadCue(doc);
     globals[SNAPSHOT_MISS_GLOBAL] = "the copy's sheet did not load";
   };
   const loaded = () => {
@@ -265,6 +313,7 @@ export function paintSnapshot(
     if (--loading > 0 || !host.isConnected) return;
     if (events.wanted && !events.wanted()) {
       host.remove();
+      removeSnapshotLoadCue(doc);
       globals[SNAPSHOT_MISS_GLOBAL] = "late: the page drew the chat first";
       return;
     }
@@ -277,6 +326,7 @@ export function paintSnapshot(
     const prompt = copyPrompt(body);
     if (prompt) drawSkeleton(doc, body, prompt);
     globals[SNAPSHOT_SHOWN_GLOBAL] = { at: view.performance.now(), ...(chromeOnly ? { chromeOnly: true } : {}) };
+    appendSnapshotLoadCue(doc);
     setChatLoadPhase(doc, "loading");
     view.performance.mark?.("cmux-chat:snapshot-paint");
     events.shown?.();
