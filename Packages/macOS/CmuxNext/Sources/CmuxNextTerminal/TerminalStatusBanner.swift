@@ -38,10 +38,9 @@ final class TerminalStatusBanner: NSView {
     var onClose: (@MainActor () -> Void)?
     /// Whether it shows the in-between mark instead of its words.
     private(set) var showsMark = false
-    /// The mark's side, the size of a tab's loading mark.
-    static let markSide: CGFloat = 14
-    /// The mark's opacity: present, never louder than the terminal under it.
-    static let markOpacity: CGFloat = 0.4
+    /// The mark's side: every pane's loading mark (``PaneLoadingMark``), so a restoring terminal
+    /// and an agent chat beside it show the same mark.
+    static var markSide: CGFloat { PaneLoadingMark.side }
 
     init() {
         super.init(frame: .zero)
@@ -160,7 +159,7 @@ final class TerminalStatusBanner: NSView {
         guard mark == nil else { return }
         let made = StatusIndicatorView.spinner()
         made.translatesAutoresizingMaskIntoConstraints = false
-        made.alphaValue = Self.markOpacity
+        PaneLoadingMark.style(made)
         made.setAccessibilityElement(false)
         addSubview(made)
         let pad: CGFloat = 4

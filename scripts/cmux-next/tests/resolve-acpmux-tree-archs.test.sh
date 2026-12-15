@@ -80,12 +80,13 @@ publish() {
   printf '{"commit":"%s","binaries":{%s}}\n' "$sha" "$binaries" > "$TMP/cdn/$sha/manifest.json"
   rm -rf "$src/cmux-tui/target"
 }
-# reload.sh's call, from a developer Mac that never runs Cargo.
+# reload.sh's call, from a developer Mac that never runs Cargo. The Mac is named: on a Linux runner
+# fetch-acpmux would otherwise ask for the host's musl target (#83335).
 resolve() {
   (cd "$src" && env -u GITHUB_ACTIONS -u CI -u CI_JOB_DIR -u CMUX_FLEET_BUILD_TAG -u NX_JOB_ID -u NX_APP -u ARCHS \
     PATH="$TMP/bin:$PATH" REAL_CURL="$real_curl" TEST_CDN_ROOT="$TMP/cdn" \
     CMUX_TUI_PIN_BASE=https://cdn.test/cmux-tui CMUX_TUI_TREE_KEY="$key" CMUX_TUI_TREE_POLL_SECONDS=1 \
-    CMUX_NEXT_ACPMUX_ARCHS="$1" bash scripts/cmux-next/resolve-acpmux.sh --repo "$src" 2>"$TMP/err")
+    CMUX_TUI_TREE_TARGET=aarch64-apple-darwin CMUX_NEXT_ACPMUX_ARCHS="$1" bash scripts/cmux-next/resolve-acpmux.sh --repo "$src" 2>"$TMP/err")
 }
 
 # A native-architecture build: the fetched arm64 companion.
