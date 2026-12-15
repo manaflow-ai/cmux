@@ -949,6 +949,7 @@ export function paneSnapshotEffect({
     },
     rowCount: () => rowsRef.current.length,
     rowIds: () => rowsRef.current.map((row) => row.id),
+    placeTranscript: (rowId) => placeTranscript.current?.(rowId) ?? false,
     sessionId: () => directClient.current?.selectedSession,
     toast: (text) => notices.transient(text),
     automation: {
@@ -2631,6 +2632,21 @@ export function paneSnapshotEffect({
           );
         },
         "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
+        // Post-install health + rescan for in-place picker installs (ComposerPickers -> harnessSetup.ts):
+        // the native host has no `harness.health` handler; this Mac's acpmux answers it directly.
+        "harness.health": async ({ id, refresh, rescan }) => {
+          const snap = trustRouteSnapshot.current;
+          const local =
+            !snap?.summary?.peer &&
+            snap?.summary?.hostKind !== "cloud" &&
+            (snap?.sessionId !== undefined || !client.newChatPeer());
+          if (!local) return {};
+          const row = await client.harnessHealth(String(id ?? ""), {
+            refresh: refresh === true,
+            rescan: rescan === true,
+          });
+          return { health: row ?? null };
+        },
         // Accept or Dismiss on a memory offer's facts (conversation/MemoryOfferCard.tsx).
         "chat.memory.resolve": async ({ offerId, accept, dismiss }) =>
           client.resolveMemory(

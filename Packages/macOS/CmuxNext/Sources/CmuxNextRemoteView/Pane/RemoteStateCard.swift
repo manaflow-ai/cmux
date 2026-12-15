@@ -171,14 +171,11 @@ final class RemoteStateCard: NSView {
         }
     }
 
-    /// The themed spinner in the card's scope; it stills itself when loops are off (Reduce Motion).
+    /// The themed spinner in the card's scope: every pane's loading mark (``PaneLoadingMark``), so a
+    /// connecting remote pane loads like the terminal and agent chat beside it. It stills itself when
+    /// loops are off (Reduce Motion).
     private static func spinner() -> NSView {
-        let indicator = StatusIndicatorView.spinner()
-        indicator.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            indicator.widthAnchor.constraint(equalToConstant: 26),
-            indicator.heightAnchor.constraint(equalToConstant: 26),
-        ])
+        let indicator = PaneLoadingMark.make()
         indicator.spin(true)
         return indicator
     }

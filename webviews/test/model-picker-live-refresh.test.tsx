@@ -316,6 +316,86 @@ test("opening the picker re-reads a fresh incomplete Grok catalog without forcin
   expect(reads).toBe(1);
 });
 
+// Muse Code's tab read "No models yet" while acpmux already had its six models: the catalog was read
+// before Muse's probe answered, and only Grok's incomplete list was read again on open.
+for (const [id, name, model] of [
+  ["muse", "Muse Code", "muse-wonder-1.0"],
+  ["muse-code", "Muse Code", "muse-spark-1.3"],
+  ["acme-agent", "Acme", "acme-1"],
+] as const)
+  test(`opening the picker re-reads ${id}'s list read before its probe answered`, async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { QueryClientProvider } = await import("@tanstack/react-query");
+    const { createPaneQueryClient, harnessCatalogKey, useHarnessCatalog, useRefreshOnPickerOpen } =
+      await import("../src/agent-session/acpmux/catalog");
+    const queryClient = createPaneQueryClient();
+    const row = { id, name, family: id, models: [{ id: "default", name: "default (agent's choice)" }] };
+    queryClient.setQueryData(harnessCatalogKey(3), [row]);
+    let reads = 0;
+    const client = {
+      harnesses: async () => {
+        reads++;
+        return [{ ...row, models: [{ id: model }] }];
+      },
+    };
+    function Pane() {
+      const rows = useHarnessCatalog({ id: 3, client }, []);
+      useRefreshOnPickerOpen(true);
+      return <span>{rows[0]?.models[0]?.id}</span>;
+    }
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <QueryClientProvider client={queryClient}>
+          <Pane />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(host.textContent).toBe(model);
+    expect(reads).toBe(1);
+  });
+
+test("opening the picker does not re-read for a refused probe or the Chief, which lists no model", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, harnessCatalogKey, useHarnessCatalog, useRefreshOnPickerOpen } =
+    await import("../src/agent-session/acpmux/catalog");
+  const queryClient = createPaneQueryClient();
+  const rows = [
+    { id: "chief", name: "Chief", family: "chief", models: [{ id: "default" }] },
+    { id: "qwen-code", name: "Qwen Code", models: [{ id: "default" }], unavailable: "Authentication required" },
+    { id: "muse-terminal", name: "Muse Code", models: [], pickable: false },
+  ];
+  queryClient.setQueryData(harnessCatalogKey(4), rows);
+  let reads = 0;
+  const client = {
+    harnesses: async () => {
+      reads++;
+      return rows;
+    },
+  };
+  function Pane() {
+    useHarnessCatalog({ id: 4, client }, []);
+    useRefreshOnPickerOpen(true);
+    return null;
+  }
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    ),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(reads).toBe(0);
+});
+
 // Kiro and OpenRouter sat on "Checking…" with only Refresh (2026-12-13): a catalog read or a
 // Refresh models that never answers must end, so the picker shows the harness's own state and
 // Refresh can be pressed again.
@@ -383,4 +463,37 @@ test("Refresh models that never answers ends as failed and can be pressed again"
   expect(refresh().getAttribute("data-refresh-status")).toBe("error");
   await act(async () => refresh().click());
   expect(asked).toBe(2);
+});
+
+// Cursor signed out on the person's Nightly (2026-12-14): its tab read "Refreshing models" and
+// never ended. The composer's own refresh state (ComposerChips) waited on a daemon answer with no
+// bound, and each catalog update during it cleared the picker's bounded failure, so the host's
+// "fetching" stood again. A refresh that outlasts its bound reads failed, whoever started it.
+test("a host refresh that never ends reads failed after its bound, through later catalog updates", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  root = createRoot(host);
+  const render = (date: string) =>
+    root!.render(
+      <ModelPicker
+        catalog={[{ id: "openrouter", name: "OpenRouter", models: [] }]}
+        harness="openrouter"
+        label="OpenRouter"
+        efforts={[]}
+        recents={[]}
+        onLand={() => undefined}
+        onEffort={() => undefined}
+        catalogRefresh={{ status: "fetching", date, boundMs: 20, refresh: () => new Promise(() => undefined) }}
+      />,
+    );
+  await act(async () => render("2026-12-14T10:00:00Z"));
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  const refresh = () => dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Refresh models"]')!;
+  expect(refresh().getAttribute("data-refresh-status")).toBe("fetching");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
+  expect(refresh().disabled).toBe(false);
+  // A catalog update arrives while the host still says fetching: the failure stands.
+  await act(async () => render("2026-12-14T10:00:05Z"));
+  expect(refresh().getAttribute("data-refresh-status")).toBe("error");
 });

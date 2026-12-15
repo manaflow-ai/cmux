@@ -42,6 +42,20 @@ class ReaderTests(unittest.TestCase):
                 with self.assertRaisesRegex(mcp.McpError, "server exited"):
                     client.request("status", timeout=0.1)
 
+    def test_boolean_id_cannot_answer_integer_request(self):
+        for bogus in (b'{"id": true, "result": "unrelated"}',
+                      b'{"id": true, "error": {"code": -32603}}'):
+            with self.subTest(bogus=bogus):
+                client = client_for(io.BytesIO(bogus + b'\n{"id": 1, "result": 42}\n'))
+                client._read()
+                self.assertEqual(client.request("status", timeout=0.1), 42)
+
+    def test_boolean_only_response_does_not_report_success(self):
+        client = client_for(io.BytesIO(b'{"id": true, "result": {"ready": true}}\n'))
+        client._read()
+        with self.assertRaisesRegex(mcp.McpError, "server exited"):
+            client.request("status", timeout=0.1)
+
     def test_read_error_preserves_response_and_reports_terminal_failure(self):
         client = client_for(BrokenStream())
         client._read()

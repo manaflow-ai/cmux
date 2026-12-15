@@ -125,3 +125,7 @@ fn same_values(values: &[&str], ids: &[&str]) -> bool {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "permission_modes_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "permission_modes_standin_tests.rs"]
+mod standin_tests;

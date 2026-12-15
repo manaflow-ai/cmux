@@ -110,7 +110,9 @@ export function useFoldMotion<E extends HTMLElement>(
   const back = useRef<ScrollBack | undefined>(undefined);
   const [held, setHeld] = useState(false);
   const measureClosed = useRef(closedHeight);
-  measureClosed.current = closedHeight;
+  useLayoutEffect(() => {
+    measureClosed.current = closedHeight;
+  });
 
   const toggle = (next: boolean, apply: (next: boolean) => void) => {
     const box = ref.current;

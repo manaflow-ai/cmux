@@ -331,3 +331,15 @@ class RcInputsLocalSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeferDuplicateDmgVerify(unittest.TestCase):
+    def test_notarize_steps_with_verify_final_dmg_defer_mounted_verify(self) -> None:
+        jobs = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
+        for job_name in ("nightly-next-one", "build-sign-notarize-nightly"):
+            with self.subTest(job=job_name):
+                step = next(
+                    s for s in jobs[job_name]["steps"] if s.get("name") == "Notarize app ticket through final DMG"
+                )
+                self.assertEqual(step.get("env", {}).get("CMUX_DEFER_LAUNCH_SMOKES"), "true")
+                self.assertEqual(step.get("env", {}).get("CMUX_DEFER_DMG_VERIFY"), "true")
