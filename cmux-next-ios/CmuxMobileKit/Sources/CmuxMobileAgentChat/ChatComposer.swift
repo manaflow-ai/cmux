@@ -1312,6 +1312,7 @@ struct AttachmentThumb: View {
             .accessibilityLabel(Text(attachment.kind == .image ? "Image, \(attachment.name)" : attachment.name))
             .accessibilityAddTraits(open == nil ? [] : .isButton)
             .accessibilityHint(open == nil ? "" : "Opens a preview")
+            .attachmentUploadAccessibility(upload, cancel: cancel, retry: retry)
             .accessibilityIdentifier("attachment.thumb")
             if let remove {
                 Button(action: remove) {

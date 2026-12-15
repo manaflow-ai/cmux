@@ -99,10 +99,14 @@ final class UploadProgressUITests: XCTestCase {
 
         let send = app.buttons[surface == .gui ? "agentChat.composer.send" : "terminal.composer.send"]
         let thumbs = app.descendants(matching: .any).matching(identifier: surface == .gui ? "attachment.thumb" : "terminal.attachment")
-        // SwiftUI reports these as a pop-up button to the modern automation type and a button to the
-        // legacy one: matched by identifier whatever their type.
-        let cancel = app.descendants(matching: .any).matching(identifier: "attachment.upload.cancel")
-        let retry = app.descendants(matching: .any).matching(identifier: "attachment.upload.retry")
+        // Each chip is one element whose value is its upload's phase; Cancel and Retry are the ring
+        // drawn on it (and its VoiceOver actions).
+        let uploading = thumbs.matching(NSPredicate(format: "value BEGINSWITH 'Uploading' OR value BEGINSWITH 'Waiting'"))
+        let stopped = thumbs.matching(NSPredicate(format: "value BEGINSWITH 'Upload failed' OR value == 'Upload cancelled'"))
+        let cancel = uploading
+        let retry = stopped
+        // The composer's own chips have a remove badge; the sent message's thumbnails do not.
+        let removeBadges = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove'"))
         XCTAssertTrue(thumbs.firstMatch.waitForExistence(timeout: 40), "\(id): the attachments\n\(app.debugDescription)")
         XCTAssertTrue(send.waitForExistence(timeout: 10), "\(id): the send button")
 
@@ -119,12 +123,12 @@ final class UploadProgressUITests: XCTestCase {
             XCTAssertEqual(thumbs.firstMatch.frame.size.height, strip.size.height, accuracy: 0.5, "\(id): nor change its height")
         }
         if item.cancelRetry {
-            cancel.firstMatch.tap()
+            tapRing(cancel.firstMatch)
             XCTAssertTrue(retry.firstMatch.waitForExistence(timeout: 5), "\(id): a cancelled upload offers Retry")
             Thread.sleep(forTimeInterval: 0.5)
             shot(app, id, "3-cancelled")
             XCTAssertFalse(send.isEnabled, "\(id): a cancelled attachment holds Send")
-            retry.firstMatch.tap()
+            tapRing(retry.firstMatch)
             XCTAssertTrue(cancel.firstMatch.waitForExistence(timeout: 5), "\(id): Retry uploads it again")
             Thread.sleep(forTimeInterval: 0.8)
             shot(app, id, "4-retrying")
@@ -134,7 +138,7 @@ final class UploadProgressUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             shot(app, id, "3-failed")
             XCTAssertFalse(send.isEnabled, "\(id): a failed attachment holds Send")
-            retry.firstMatch.tap()
+            tapRing(retry.firstMatch)
             XCTAssertTrue(cancel.firstMatch.waitForExistence(timeout: 5), "\(id): Retry uploads it again")
             Thread.sleep(forTimeInterval: 0.8)
             shot(app, id, "4-retrying")
@@ -146,12 +150,20 @@ final class UploadProgressUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.1)
         shot(app, id, "5-settling")
         Thread.sleep(forTimeInterval: 1.2)
-        XCTAssertFalse(cancel.firstMatch.exists, "\(id): no ring once every upload landed")
+        XCTAssertFalse(cancel.firstMatch.exists || stopped.firstMatch.exists, "\(id): no ring once every upload landed")
         shot(app, id, "6-done")
         send.tap()
         Thread.sleep(forTimeInterval: 1.5)
         shot(app, id, "7-sent")
-        XCTAssertFalse(thumbs.firstMatch.exists, "\(id): the attachments went with the message")
+        XCTAssertEqual(removeBadges.count, 0, "\(id): the attachments went with the message")
+    }
+
+    /// Taps the ring where it is drawn: the middle of a 56 pt thumbnail, or a file chip's icon.
+    @MainActor
+    private func tapRing(_ chip: XCUIElement) {
+        let frame = chip.frame
+        let x = frame.width <= 60 ? frame.width / 2 : 28
+        chip.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: frame.height / 2)).tap()
     }
 
     /// A text attachment whose timestamp marks where the case starts or ends in the run's video.

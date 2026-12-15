@@ -397,6 +397,9 @@ struct AttachmentStrip: View {
                         .onTapGesture { model.previewAttachment(attachment.id) }
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint("Opens a preview")
+                        .attachmentUploadAccessibility(model.uploads.phase(attachment.id.uuidString),
+                                                       cancel: { model.cancelUpload(attachment.id) },
+                                                       retry: { model.retryUpload(attachment.id) })
                         .accessibilityIdentifier("terminal.attachment")
                         .overlay(alignment: .topTrailing) {
                             Button {

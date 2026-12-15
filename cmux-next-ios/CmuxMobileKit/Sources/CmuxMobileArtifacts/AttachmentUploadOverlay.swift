@@ -56,12 +56,14 @@ public struct AttachmentUploadModifier: ViewModifier {
                     }
                     .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
                     .transition(.opacity)
+                    // The chip is one element for VoiceOver: it says the phase and offers Cancel
+                    // and Retry as actions (``attachmentUploadAccessibility``), so this drawn
+                    // control stays out of the tree.
+                    .accessibilityHidden(true)
                 }
             }
             .animation(reduceMotion ? .linear(duration: 0.15) : .cmuxMobileSnappy, value: covered)
             .onChange(of: phase, initial: true) { old, new in phaseChanged(from: old, to: new) }
-            .accessibilityValue(Self.accessibilityValue(phase))
-            .accessibilityIdentifier(Self.identifier(phase))
     }
 
     @ViewBuilder private var control: some View {
@@ -78,8 +80,7 @@ public struct AttachmentUploadModifier: ViewModifier {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("Cancel upload"))
-            .accessibilityIdentifier("attachment.upload.cancel")
+
         case .failed?, .cancelled?:
             Button(action: retry) {
                 Image(systemName: phase == .cancelled ? "arrow.clockwise" : "exclamationmark.arrow.circlepath")
@@ -91,9 +92,6 @@ public struct AttachmentUploadModifier: ViewModifier {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("Retry upload"))
-            .accessibilityHint(Self.failureMessage(phase).map { Text($0) } ?? Text(""))
-            .accessibilityIdentifier("attachment.upload.retry")
             .transition(.opacity)
         case .done?:
             ZStack {
@@ -150,25 +148,14 @@ public struct AttachmentUploadModifier: ViewModifier {
         return message
     }
 
-    static func accessibilityValue(_ phase: AttachmentUploadPhase?) -> Text {
+    /// The chip's accessibility value: its upload's phase (UI tests read it too).
+    static func accessibilityValueString(_ phase: AttachmentUploadPhase?) -> String {
         switch phase {
-        case .waiting?: Text("Waiting to upload")
-        case .uploading?:
-            Text("Uploading, \(Int(((phase?.fraction ?? 0) * 100).rounded())) percent")
-        case .failed(let message)?: Text("Upload failed: \(message)")
-        case .cancelled?: Text("Upload cancelled")
-        case .done?, nil: Text("")
-        }
-    }
-
-    static func identifier(_ phase: AttachmentUploadPhase?) -> String {
-        switch phase {
-        case .waiting?: "attachment.upload.waiting"
-        case .uploading?: "attachment.upload.uploading"
-        case .failed?: "attachment.upload.failed"
-        case .cancelled?: "attachment.upload.cancelled"
-        case .done?: "attachment.upload.done"
-        case nil: "attachment.upload.none"
+        case .waiting?: String(localized: "Waiting to upload")
+        case .uploading?: String(localized: "Uploading, \(Int(((phase?.fraction ?? 0) * 100).rounded())) percent")
+        case .failed(let message)?: String(localized: "Upload failed: \(message)")
+        case .cancelled?: String(localized: "Upload cancelled")
+        case .done?, nil: ""
         }
     }
 }
@@ -204,6 +191,22 @@ struct UploadRing: View {
 }
 
 extension View {
+    /// A composer attachment chip's upload for VoiceOver and UI tests, set on the chip's one
+    /// accessibility element: its value says the phase, and Cancel upload or Retry upload are its
+    /// actions while they apply.
+    public func attachmentUploadAccessibility(_ phase: AttachmentUploadPhase?, cancel: @escaping () -> Void,
+                                              retry: @escaping () -> Void) -> some View {
+        accessibilityValue(Text(AttachmentUploadModifier.accessibilityValueString(phase)))
+            .accessibilityActions {
+                if phase?.isActive == true {
+                    Button(String(localized: "Cancel upload"), action: cancel)
+                }
+                if phase == .cancelled || AttachmentUploadModifier.failureMessage(phase) != nil {
+                    Button(String(localized: "Retry upload"), action: retry)
+                }
+            }
+    }
+
     /// ``AttachmentUploadModifier`` over this thumbnail.
     public func attachmentUpload(_ phase: AttachmentUploadPhase?, cornerRadius: CGFloat = 12, blursContent: Bool = true,
                                  cancel: @escaping () -> Void, retry: @escaping () -> Void) -> some View {
