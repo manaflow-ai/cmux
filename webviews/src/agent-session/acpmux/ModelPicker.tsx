@@ -761,8 +761,14 @@ export function ModelPicker(given: ModelPickerProps) {
       pickerState(entry) === undefined &&
       !entry.folder &&
       ((entry.id === "vercel-ai-gateway" && entry.notInstalled) ||
-        (entry.id === "openrouter" && !!entry.unavailable?.includes("Connect OpenRouter in Models"))),
-    [pickerState],
+        (entry.id === "openrouter" &&
+          !entry.notInstalled &&
+          (Boolean(entry.unavailable?.includes("Connect OpenRouter in Models")) ||
+            entry.signInRefusal === true ||
+            (signedOut !== undefined && Object.hasOwn(signedOut, "openrouter")) ||
+            signInCtx?.harnessAuth?.openrouter === "signedOut" ||
+            signInCtx?.harnessAuth?.openrouter === "expired"))),
+    [pickerState, signedOut, signInCtx?.harnessAuth],
   );
   const missingHere = useCallback(
     (entry: HarnessChoice) =>
@@ -776,25 +782,49 @@ export function ModelPicker(given: ModelPickerProps) {
   /// The local login command; Cloud readiness replaces local install and sign-in when known.
   const loginFor = useCallback(
     (entry: HarnessChoice) => {
-      if (pickerState(entry) !== undefined || entry.notInstalled) return undefined;
+      if (pickerState(entry) !== undefined || entry.notInstalled || entry.accountName) return undefined;
       const id = entry.acpmuxHarness ?? entry.id;
-      if (signedOut?.[id]) return signedOut[id];
+      const fallback = () => entry.login ?? terminalLoginFor([], catalog, id) ?? "";
+      for (const candidate of [id, ...entry.ids]) {
+        if (signedOut && Object.hasOwn(signedOut, candidate)) {
+          return signedOut[candidate] || fallback();
+        }
+      }
+      const coveredByRoute = Boolean(
+        signInCtx?.activeFamilyRoutes?.has(id) || (entry.family && signInCtx?.activeFamilyRoutes?.has(entry.family)),
+      );
+      const fixedOwn = Boolean(props.harnessFixed && entry.ids.includes(harness ?? ""));
+      if (!coveredByRoute && !fixedOwn && signInCtx?.harnessAuth) {
+        const health = [id, ...entry.ids]
+          .map((candidate) => signInCtx.harnessAuth?.[candidate])
+          .find((state) => state === "signedOut" || state === "expired");
+        if (health) return fallback();
+      }
       // OpenCode can start without a Copilot account. Its unrelated free
       // models are not evidence of a connected Copilot provider.
       if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
-        return entry.login ?? terminalLoginFor([], catalog, id);
-      if (!entry.unavailable || (props.harnessFixed && entry.ids.includes(harness ?? ""))) return undefined;
+        return fallback();
+      if (fixedOwn) return undefined;
+      if (entry.signInRefusal) return fallback();
+      if (!entry.unavailable) return undefined;
       // acpmux's own reading of the refusal (`probeSignIn`) first; these words for an older acpmux.
       if (
-        !entry.signInRefusal &&
         !/authentication required|not logged in|sign[ -]?in required|not signed in|login required/i.test(
           entry.unavailable,
         )
       )
         return undefined;
-      return entry.login ?? terminalLoginFor([], catalog, id);
+      return fallback();
     },
-    [pickerState, signedOut, catalog, props.harnessFixed, harness],
+    [
+      pickerState,
+      signedOut,
+      signInCtx?.harnessAuth,
+      signInCtx?.activeFamilyRoutes,
+      catalog,
+      props.harnessFixed,
+      harness,
+    ],
   );
   const needsSetup = useCallback(
     (entry: HarnessChoice) =>
@@ -1042,8 +1072,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const selected = starredView
     ? undefined
     : (harnesses.find((entry) => entry.ids.includes(selectedHarness ?? "")) ?? current);
-  const selectedSetup =
-    selected && !cloudServed ? props.setups?.[selected.acpmuxHarness ?? selected.id] : undefined;
+  const selectedSetup = selected && !cloudServed ? props.setups?.[selected.acpmuxHarness ?? selected.id] : undefined;
   const fastLocked = Boolean(
     (selected && cloudDisconnected(selected)) || (currentEntry && cloudDisconnected(currentEntry)),
   );
@@ -2119,10 +2148,12 @@ export function ModelPicker(given: ModelPickerProps) {
   const chipTitle = rowChip?.title ?? chipLabel;
   const sessionAuthText = authText(props.sessionAuth, t);
   const sessionAuthChip = authChipText(props.sessionAuth, t);
+  const activeChipEntry = heldEntry ?? current;
   const activeChipHarness = held?.harness ?? current?.acpmuxHarness ?? current?.id ?? harness;
   const activeChipFamily =
     heldEntry?.family ?? current?.family ?? (activeChipHarness ? agentKey(activeChipHarness) : undefined);
-  const activeChipAccountName = (heldEntry ?? current)?.accountName;
+  const activeChipAccountName = activeChipEntry?.accountName;
+  const activeChipNotInstalled = activeChipEntry?.notInstalled === true;
   const chipHasActiveRoute = Boolean(
     (activeChipFamily && signInCtx?.activeFamilyRoutes?.has(activeChipFamily)) ||
     (activeChipHarness && signInCtx?.activeFamilyRoutes?.has(activeChipHarness)),
@@ -2132,11 +2163,14 @@ export function ModelPicker(given: ModelPickerProps) {
     !activeChipHarness ||
     props.sessionAuth.harness === activeChipHarness ||
     (!!activeChipFamily && props.sessionAuth.harness === activeChipFamily);
-  const chipSessionAuthBlocked = sessionAuthMatchesChip && authBlocksSend(props.sessionAuth);
+  const chipSessionAuthBlocked = !activeChipNotInstalled && sessionAuthMatchesChip && authBlocksSend(props.sessionAuth);
+  const chipSessionReady =
+    sessionAuthMatchesChip && (props.sessionAuth?.state === "ready" || Boolean(props.sessionAuth?.routeId));
   const chipHealthUnsigned =
     !cloudServed &&
     !switchingTo &&
     !activeChipAccountName &&
+    !activeChipNotInstalled &&
     isHarnessUnsigned(
       activeChipHarness,
       sessionAuthMatchesChip ? props.sessionAuth : undefined,
@@ -2149,14 +2183,23 @@ export function ModelPicker(given: ModelPickerProps) {
         local: true,
       },
     );
-  const authBlockedChip = chipSessionAuthBlocked || chipHealthUnsigned;
+  const chipEntrySignedOut =
+    !cloudServed &&
+    !switchingTo &&
+    !activeChipAccountName &&
+    !activeChipNotInstalled &&
+    !chipHasActiveRoute &&
+    !chipSessionReady &&
+    !quick?.signIn &&
+    Boolean(activeChipEntry && (connectProvider(activeChipEntry) || loginFor(activeChipEntry) !== undefined));
+  const authBlockedChip = chipSessionAuthBlocked || chipHealthUnsigned || chipEntrySignedOut;
   const authChipLabel = (() => {
     if (chipSessionAuthBlocked && props.sessionAuth) {
       return authParty(props.sessionAuth, t).kind === "login"
         ? t("harnesses.signIn")
         : (sessionAuthChip ?? t("harnesses.signIn"));
     }
-    if (chipHealthUnsigned) return t("harnesses.signIn");
+    if (chipHealthUnsigned || chipEntrySignedOut) return t("harnesses.signIn");
     return sessionAuthMatchesChip ? sessionAuthChip : undefined;
   })();
   const enableProfile = (entry: HarnessChoice) => {
@@ -2358,7 +2401,9 @@ export function ModelPicker(given: ModelPickerProps) {
                       },
                     }
                   : {}),
-                ...(!cloudServed && update && updateText ? { update: { text: updateText, run: update.update } } : {}),
+                ...(!cloudServed && update && updateText
+                  ? { update: { text: updateText, run: update.update, skip: update.skip } }
+                  : {}),
                 ...(!cloudServed && updates ? { updates } : {}),
                 // This harness's top models, including the running one; a signed-out harness lists none.
                 models:
@@ -2747,7 +2792,12 @@ export function ModelPicker(given: ModelPickerProps) {
                       )}
                     </span>
                     {selectedSetup.actions.map((action) => (
-                      <button key={action.label} type="button" className="acpmux-cols-update-action" onClick={action.run}>
+                      <button
+                        key={action.label}
+                        type="button"
+                        className="acpmux-cols-update-action"
+                        onClick={action.run}
+                      >
                         {action.label}
                       </button>
                     ))}
@@ -2769,7 +2819,11 @@ export function ModelPicker(given: ModelPickerProps) {
                           install();
                         }}
                       >
-                        <span className="acpmux-menu-label flex-1 truncate">{selected.id === "vercel-ai-gateway" ? t("permission.external.openSettings") : t("harnesses.install")}</span>
+                        <span className="acpmux-menu-label flex-1 truncate">
+                          {selected.id === "vercel-ai-gateway"
+                            ? t("permission.external.openSettings")
+                            : t("harnesses.install")}
+                        </span>
                       </Button>
                     )}
                   </>
@@ -2825,7 +2879,10 @@ export function ModelPicker(given: ModelPickerProps) {
                       </div>
                     )}
                   </>
-                ) : selected && !searching && !starredView && (blockedProbe(selected) || (selected.checking && !selected.models.length)) ? (
+                ) : selected &&
+                  !searching &&
+                  !starredView &&
+                  (blockedProbe(selected) || (selected.checking && !selected.models.length)) ? (
                   <>
                     <div className={emptyNote}>{selected.checking ? statusTexts.checking : unavailableText}</div>
                     {catalogRefresh && (

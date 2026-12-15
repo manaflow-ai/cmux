@@ -9,6 +9,8 @@ extension ImmersiveOnboardingHostImpl {
         let logPrep: (String) -> Void = { label in
             let ms = Int(round((CFAbsoluteTimeGetCurrent() - prepStart) * 1000))
             prepTrace.append("\(label)=\(ms)ms")
+        }
+        let flushPrepLog: () -> Void = {
             let line = prepTrace.joined(separator: " ") + "\n"
             Task {
                 await ImmersiveDemoContent.writeTempText(line, toPath: "/tmp/cmux-onboarding-prep.log")
@@ -99,6 +101,7 @@ extension ImmersiveOnboardingHostImpl {
                     guard !Task.isCancelled, !isClosingForExit else { return }
                     splashPreStaged = true
                     logPrep("cacheHit")
+                    flushPrepLog()
                     pendingWarmupWorkspaces = (
                         apiID: workspaceIDByName["checkout-api"],
                         docsID: workspaceIDByName["docs-site"]
@@ -131,25 +134,6 @@ extension ImmersiveOnboardingHostImpl {
         }
         ensureSidebarVisible()
         logPrep("wsCreated")
-
-        let apiStarted = startQuietOptimisticWorkspace(
-            name: "checkout-api",
-            storeKey: "checkout-api",
-            withAgentChat: true,
-            opensNewTabPage: false,
-            belowWorkspaceID: showcaseID
-        )
-        apiConfirmTask = apiStarted.confirmTask
-        let docsStarted = startQuietOptimisticWorkspace(
-            name: "docs-site",
-            storeKey: "docs-site",
-            withAgentChat: false,
-            opensNewTabPage: true,
-            belowWorkspaceID: apiStarted.id
-        )
-        docsConfirmTask = docsStarted.confirmTask
-        let apiID: String? = apiStarted.id
-        let docsID: String? = docsStarted.id
 
         Task { [weak self] in
             guard let self, !self.isClosingForExit, self.workspaceIDByName["webapp-bg"] == showcaseID else { return }
@@ -332,12 +316,20 @@ extension ImmersiveOnboardingHostImpl {
             guard !Task.isCancelled, !isClosingForExit else { return }
         }
 
+        // Stage sidebar sibling rows only after `webapp` finishes booting its chat, browser, and PTY panes.
+        let apiStarted = startQuietOptimisticWorkspace(name: "checkout-api", storeKey: "checkout-api", withAgentChat: true, opensNewTabPage: false, belowWorkspaceID: showcaseID)
+        apiConfirmTask = apiStarted.confirmTask
+        let docsStarted = startQuietOptimisticWorkspace(name: "docs-site", storeKey: "docs-site", withAgentChat: false, opensNewTabPage: true, belowWorkspaceID: apiStarted.id)
+        docsConfirmTask = docsStarted.confirmTask
+        applyTourSidebarFilter()
+
         splashSetSidebarVisible(true, animated: false)
         await OnboardingClock.pause(milliseconds: 20)
         guard !Task.isCancelled, !isClosingForExit else { return }
         splashPreStaged = true
         logPrep("allReady")
-        pendingWarmupWorkspaces = (apiID: apiID, docsID: docsID)
+        flushPrepLog()
+        pendingWarmupWorkspaces = (apiID: apiStarted.id, docsID: docsStarted.id)
     }
 
     public func startPostSplashBackgroundWarmup() {
