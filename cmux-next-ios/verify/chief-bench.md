@@ -109,7 +109,7 @@ in the same second was not the app's main thread (the render server, or the syst
 
 2026-12-14: Aziz's recording of his own Chief on a 120 Hz iPhone held the display 50 to 67 ms every
 0.3 s while he flung into older messages. `ChiefBenchLongHistoryUITests` did not reproduce it on a
-simulator: with pages of 50 long messages landing 250 ms apart, no frame of `long-walk-older` used
+simulator: with pages of 50 long messages landing 0.45 to 0.7 s apart, no frame of `long-walk-older` used
 more than 5.6 ms of main thread (a landing's own update: 2.2 ms at most), and of the phases with
 landings only one frame passed 8.3 ms, at the phase's start. The cause is not known; the recording
 above from his phone is what says.
@@ -142,10 +142,10 @@ newest message) and `pressure-reading` (a reader holding still in history, judge
 
 `ChiefBenchLongHistoryUITests` reads up a long working conversation (`bodies=long`, pages 250 ms away
 as over a link): `long-fling-older` (real flings: long bubbles shown for the first time),
-`long-walk-older` (a reader faster than the pages, two screens a display frame: 15 pages land one after
-the other under a moving transcript), `long-walk-newer` (back down over rows in memory), `long-rest`, and
-after a relaunch `long-walk-kept` (up again: the first pages come from the phone's history, a display
-frame apart, the rest from the server). Read its page landings with the trace: a frame whose `msgs`
+`long-walk-older` (a reader faster than the pages, two screens a display frame: 15 pages land under a
+moving transcript, each 250 ms after it is asked for, about 0.7 s apart), `long-walk-newer` (back down over rows in memory), `long-rest`, and
+after a relaunch `long-walk-kept` (up again: 20 pages about 0.45 s apart, the first ones from the phone's
+history, some a display frame after the one before). Read its page landings with the trace: a frame whose `msgs`
 grew is a landing.
 
 `ChiefBenchTopTapUITests` taps the status bar, twice a launch: from the newest message, and from where
