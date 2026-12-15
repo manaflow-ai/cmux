@@ -1343,9 +1343,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
             walk(window)
             var lines: [String] = []
-            for v in dirty {
+            // Deepest first: each `layoutIfNeeded` lays out the dirty chain above that view and all below it.
+            for v in dirty.reversed() {
                 let s0 = CACurrentMediaTime()
-                v.layer.layoutSublayers()
+                v.layoutIfNeeded()
                 let ms = (CACurrentMediaTime() - s0) * 1000
                 var depth = 0
                 var up = v.superview
