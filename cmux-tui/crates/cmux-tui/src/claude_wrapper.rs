@@ -90,9 +90,12 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
             command.env_remove(key);
         }
     });
-    if let Some(tty) = crate::agent_terminal_identity::agent_tty() {
-        command.env(crate::agent_terminal_identity::AGENT_TTY_ENV, tty);
-    }
+    // Never an outer agent's terminal: a nested agent's hooks name its own
+    // or none.
+    match crate::agent_terminal_identity::agent_tty() {
+        Some(tty) => command.env(crate::agent_terminal_identity::AGENT_TTY_ENV, tty),
+        None => command.env_remove(crate::agent_terminal_identity::AGENT_TTY_ENV),
+    };
     // The autocompact the person's agent chats start with, over a launcher's draw (`sr2 claude`);
     // the person's own choice wins (`acpmux::terminal_autocompact`).
     let args = &with_chat_autocompact(args);

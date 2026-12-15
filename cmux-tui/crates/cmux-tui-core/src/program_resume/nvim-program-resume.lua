@@ -97,7 +97,9 @@ local function send(body)
     pcall(vim.api.nvim_ui_send, report)
     return
   end
-  if pcall(vim.api.nvim_chan_send, vim.v.stderr, report) then
+  if (uv.guess_handle and uv.guess_handle(2) == "tty")
+    and pcall(vim.api.nvim_chan_send, vim.v.stderr, report)
+  then
     return
   end
   local tty = io.open("/dev/tty", "w")
