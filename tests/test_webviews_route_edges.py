@@ -101,6 +101,28 @@ class RouteEdgesTests(unittest.TestCase):
         self.assertIn("CI_WEBVIEWS_GALLERY_EDGES=0", sel.route_status())
 
 
+class UntrackedFalsePositiveTests(unittest.TestCase):
+    """2026-12-15 review: githubRefsStore.ts and harnessRows.ts held 1,400+ tests always-run on text no module runs."""
+
+    def untracked(self, text: str, app: bool = True) -> bool:
+        return wa.outside_doc(wa.UNTRACKED, text, app)
+
+    def test_a_name_ending_in_import_is_no_dynamic_import(self) -> None:
+        self.assertFalse(self.untracked("wasm!.gr_import(ptr, len);\n"))
+        self.assertFalse(self.untracked("  gr_import(ptr: number, len: number): void;\n"))
+        self.assertTrue(self.untracked("const m = await import(name);\n"))
+        self.assertTrue(self.untracked("const m = (import(name));\n"))
+
+    def test_require_inside_a_template_literal_in_app_code_is_data(self) -> None:
+        line = '  `node -e "process.exit(require(process.argv[1]).ok ? 0 : 1)" "$x"`,\n'
+        self.assertFalse(self.untracked(line))
+        # The same text outside webviews/src/ still counts, and an interpolation is code.
+        self.assertTrue(self.untracked(line, app=False))
+        self.assertTrue(self.untracked("  `${require(name)}`,\n"))
+        # A template that closed before the call: code.
+        self.assertTrue(self.untracked("const a = `x`; const m = require(name);\n"))
+
+
 class SummaryTests(unittest.TestCase):
     def test_summary_shouts_when_off(self) -> None:
         text = wps.summary("sampled", [1], 24, "2 touched tests, all in shard 1",

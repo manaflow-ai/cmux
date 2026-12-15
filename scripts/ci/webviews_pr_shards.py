@@ -131,7 +131,10 @@ def read_beyond_imports(selector: "wa.Selector", f: str) -> tuple[str, set[str]]
                 and (f in selector.closure(source) or rel in selector.text[source]):
             return f"{f} is loaded by the build input {source}", set()
     reached = set().union(*(selector.closure(t) for t in selector.graph.tests))
-    reads = set().union(*(selector.closure(t) for t in selector.always)) if selector.always else set()
+    # The route-mapped browser tests (selector.gallery) left the always-run set but still reach the reviewed harness,
+    # which reads files: their modules may read a script by name as before.
+    readers_of = selector.always | set(getattr(selector, "gallery", {}))
+    reads = set().union(*(selector.closure(t) for t in readers_of)) if readers_of else set()
     quoted = re.compile(r"[\"'`]" + re.escape(name) + r"[\"'`]")
     readers: set[str] = set()
     for source in sorted(reached - importers - {f}):

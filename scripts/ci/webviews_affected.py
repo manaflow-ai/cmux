@@ -108,9 +108,11 @@ UNTRACKED = re.compile(
     # cannot read (a gap before the paren, comments, or a computed path) taints it.
     r"|\brequire(?=\s|/)" + JS_GAP + r"\("
     r"|\brequire\((?!\s*[\"'])\s*(?=[\w$({\[/`])"
-    r"|import" + JS_GAP + r"\((?!\s*[\"'`])\s*(?=[\w$({\[/])"
-    r"|import" + JS_GAP + r"\(" + JS_GAP + r"`[^`]*\$\{"
-    r"|(from\s+|import\(\s*)[\"']cmux:|Bun\.spawn")
+    # (?<![\w$.]): a name ending in "import" (githubRefsStore.ts's wasm `gr_import(ptr, len)`) or a method
+    # `.import(` is no dynamic import.
+    r"|(?<![\w$.])import" + JS_GAP + r"\((?!\s*[\"'`])\s*(?=[\w$({\[/])"
+    r"|(?<![\w$.])import" + JS_GAP + r"\(" + JS_GAP + r"`[^`]*\$\{"
+    r"|(from\s+|(?<![\w$.])import\(\s*)[\"']cmux:|Bun\.spawn")
 UNTRACKED_OUTSIDE_SRC = re.compile(r"readFile|readdir|createServer\(|requireBrowserLane|spawnSync|execSync|execFile")
 TEMPLATE_IMPORT = re.compile(r"import\(\s*`(\.{1,2}/[^`$?]+)")
 # An asset imported with a query (`./fixture.md?raw`, `./clip.webp?url`): an edge to the asset itself.
@@ -157,7 +159,9 @@ GALLERY_ROOTS = (GALLERY_CONFIG, WEB + "src/gallery/frame/main.ts", WEB + "scrip
 # Files outside webviews/ the gallery server reads (galleryHost.ts, goldenLooks.ts, firstPartyPreviews.ts, plugins'
 # fs.allow): themes, the Swift design tunables and web theme, the pane build script, the fixture index and the
 # schemas it serves, first-party previews, example looks. The fixture index's roots are added at run time.
-GALLERY_OUTSIDE = re.compile(r"^(Resources/|Packages/macOS/CmuxNext/Sources/CmuxNextDesign/|schemas/|examples/looks/"
+# examples/, not examples/looks/ alone: goldenLooks.ts's discoverLooks (CMUX_GOLDEN_EVERY_LOOK=1) walks every setup
+# folder and themes/*.json under examples/ (2026-12-15 review).
+GALLERY_OUTSIDE = re.compile(r"^(Resources/|Packages/macOS/CmuxNext/Sources/CmuxNextDesign/|schemas/|examples/"
                              r"|first-party-apps/[^/]+/preview/|scripts/cmux-next/build-agent-pane-web\.sh$)")
 # The reviewed harness: every module in GALLERY_ROOTS' closures, galleryFrame.ts's and requireBrowserLane.ts's that
 # reads files, spawns or imports what no graph follows. Their reads are the zone above (webviews/ non-graph files,
@@ -171,42 +175,56 @@ GALLERY_HARNESS = {
     "webviews/dev-server/editorHost.ts": "775ebfb6949361f9783d5b9a66c2bc6ca3c3951a448cfb7e087cbe15cf1c1e39",
     "webviews/dev-server/firstPartyPreviews.ts": "a03b66effef3f17a9a6266ceaf7f447fe08c5e3d99366c0ff34d3cd8dd8b60f5",
     "webviews/dev-server/galleryHost.ts": "76c2f1a4d2628a31c29490ba256f20ac457f10e460f59c5d881092f0edad9778",
-    "webviews/dev-server/galleryLive.ts": "416f427f016a38ed2a58a7d05cea0dc4496d9a21d749912dfa7f7bdea45748cd",
-    "webviews/dev-server/goldenLooks.ts": "042104cbaebef90fc8578375b604ff9d18996176be7b64d8525963007f115aa6",
+    "webviews/dev-server/galleryLive.ts": "130f2358b4e065859ee7ee19dbeb972569ea892a3f5b0b84b04a065ce0e58f18",
+    "webviews/dev-server/goldenLooks.ts": "cdd18cba08fc067145e6255ac8cddf3d15cd5de1658a99fd704a4900ac42865b",
     "webviews/dev-server/markdownHost.ts": "0f089dd4131797750e5f12d6e7db4a82361c9c6403eff6afc43a88135c58f9e1",
-    "webviews/dev-server/perfLint.ts": "8fb5e8907322ad2a74bb06a02805df730b295fc8a5f1969823e82a80118a2230",
-    "webviews/dev-server/plugins.ts": "bdb2657673982829b79b8ff73be9f2552fec1fb0e6dd971256c5b903e8ab562c",
+    "webviews/dev-server/perfLint.ts": "62dce7b6e024b42d4d61d9f95c2af97c6a51ee90193dc43f7516117eb55f9334",
+    "webviews/dev-server/plugins.ts": "b0a1c69fb06ecda697afd461c1fd832184e495a6910952243a2603ad539dbf65",
     "webviews/dev-server/viewerEmptyHost.ts": "00d07085fc72ae42a23409117789a397b23e18fd51fa7884dc7c520f07b5a772",
-    "webviews/reactCompiler.mjs": "cf69080f14637c1d71ef8defe0b2373072c85ac554eb0e766f628783a396f38d",
-    "webviews/scripts/agent-pane/artifactRuntimePlugin.mjs": "3d0b42f53ce581e23083ffeacbdfcce6850563096dacf272e029265abc5e6302",
-    "webviews/scripts/agent-pane/frameSites.mjs": "c9bf51c01da0196c88d0044e5ae06f82eece1a17ba911d3e259ca0479ce4e913",
+    "webviews/reactCompiler.mjs": "62280df97fd477cd94bdae1d259d12335d7a9141e6e476a320abeb8b914d112e",
+    "webviews/scripts/agent-pane/artifactRuntimePlugin.mjs": "5dcaa3c9f59db0efd461ac65f010ddec81ce0cf59174a7dae9c1477bf3be490d",
+    "webviews/scripts/agent-pane/frameSites.mjs": "b5def726639c45a07a1fa8216fe2eb276d946c4f09fba4b1d5a638fb90e70b0d",
     "webviews/scripts/agent-pane/jsonParsePlugin.mjs": "42cfa8b6f0fb61a98a49ccbb3644c20e7ca7fc75964578d19a0033ade435086e",
     "webviews/scripts/agent-pane/katexStylePlugin.mjs": "ac55c5b747f9baa4db25e2a23d4407d336c390499f7f93bdff7c2e453540f9c2",
-    "webviews/scripts/agent-pane/reactCompilerPlugin.mjs": "a293c15161984bf6d32a14b865b9859ce46a85fac68c5f20ee93763af21a508d",
+    "webviews/scripts/agent-pane/reactCompilerPlugin.mjs": "7534e372f8829375769913fc84f68121f24cabba1a490a1105f1a61458674a1a",
     "webviews/scripts/agent-pane/tailwindCompile.mjs": "6a78ccc7e85c6c923c353687765af998adafc94dd5482b0d5b32e8f1c9342d08",
-    "webviews/scripts/pages/gen-design-scale.mjs": "de97c6b6ac0deea3933079cb7ef1e6ac601ea24cb11f28f187bab4c47c3bb2ee",
+    "webviews/scripts/pages/gen-design-scale.mjs": "51d0bde7bee22792c8c5f3150ba96a135a865a60700735de2d3c52dc19605f5c",
     "webviews/scripts/bundle-metafile.mjs": "831962bec2e77c7b0fd92c3a058e4513d3c995b0e6d82981ce8c52389cda4840",
-    "webviews/scripts/gallery/entries.ts": "43ae4eb980d25a0745ebc95a70c23a99a51dc464a8c910c8ca350f7ff7be58ea",
-    "webviews/scripts/packed-shiki-data.mjs": "334a89d6ac88c7f2b7704aa80687ff946329d408b029042ba61278932d41e88b",
+    "webviews/scripts/gallery/entries.ts": "a7ea7d019c485de493fc343e7466c694fee866f9f34147a83fe2b93d5cbcc95c",
+    "webviews/scripts/packed-shiki-data.mjs": "064d7ca377084e62d12be842a7933a432477b92ea64cf8dc3423a97161b9c9d0",
     "webviews/src/diff-viewer/importHunks.ts": "734e4b333f6d11f9c6cfbe52b890712ddb5a8527aa763fbe01d13a72066cee44",
     "webviews/src/gallery/entryStore.ts": "c04482199aa91b40359f5b88c25d4c1e7e23cfecc26e8c1530aade0ff8777842",
-    "webviews/src/gallery/frame/liveErrors.ts": "f553033653f2ca9e6a7a1277e9351452001f70bc55a91861d8c1bc16ea50b5bc",
-    "webviews/src/gallery/registry.ts": "26564ec915a72c5f3eb1d00766c1c6d42354ae922bb0ee1b73ccb535e4744ff4",
-    "webviews/src/pages/editor/main.tsx": "fcf6a290b299f6c48b38fcedfbcc551c5c0186362ea671df603ab9b40d8982f3",
-    "webviews/src/pages/editor/view.ts": "6c142785fe0b2f042a1739163e636962cdc6846700f06b56b15f5785ca8556f9",
-    "webviews/test/support/galleryFrame.ts": "1f9eb44639c07f42cd34050c8a02454537c52be5152f778904f8a9ed7d0ab3c0",
-    "webviews/test/support/requireBrowserLane.ts": "150ec45c9b3aeb1e9781442bbfc85f44ec5ff65e06babe0c429da4efe94a3890",
+    "webviews/src/gallery/frame/liveErrors.ts": "77aa8acc2c3d19242d94060cea81932a266a1d0ea1f847e5d9230666a7cdbb47",
+    "webviews/src/gallery/registry.ts": "d271a4d80a5f2ae592db403d4743170303da9969b132e63547743209384c7d6e",
+    "webviews/src/pages/editor/main.tsx": "16d06893a07e72f1126d921a2ff859529beb633411c38958f5fcbd93b66433ca",
+    "webviews/src/pages/editor/view.ts": "6a96f8417dd59e9914cfb7ce2c07db2ad35fe137f06f12541ddf4b8b60113a3b",
+    "webviews/test/support/galleryFrame.ts": "5465b1e75cfe8b888c092a46ee813114519487e3b39b75d5848f0a41d32dae39",
+    "webviews/test/support/requireBrowserLane.ts": "8196048b132d85e4dcb72e8478e21c538c2cb9b0d22b19dba544d4e4fb94fa20",
     "webviews/test/support/systemChrome.ts": "0507f6cb924086aa87d15a541c3bec4387e0ecddf70544e6d2505e3d56b9961b",
-    "webviews/vite.config.acpmux-pane.mjs": "b693a61ac81f7bdd2a2fd23c7852d1fab11cfaf18fcee75f9a7eae21b0f345c3",
-    "webviews/vite.config.settings-page.mjs": "2f522df32899cae1068eef1085ad3309fdeebf08cf9b38d35875c67d74f8b077",
+    "webviews/vite.config.acpmux-pane.mjs": "a45b0ee7dab741321f5c2bdb3ad9a64a416f9bf94b5c7b0791809ed1765f9ef4",
+    "webviews/vite.config.settings-page.mjs": "8769fda05d90d1778c3311e4a6643cfa12739884e630f61179f6f098bdc9915b",
     "webviews/scripts/agent-pane/paneLocales.mjs": "9cc8c34c48d1da374160cf266a19134cd32f67c593e0a803753fa6d356202093",
-    "webviews/scripts/pages/split-strings.mjs": "58c8e95e8abcc440e30a36fdb4ab44da20cc203a4c7f5f2a6dd20b063930de5b",
+    "webviews/scripts/pages/split-strings.mjs": "8fef007f1a374f29237c9aa7d4ddd5ad71767ae3934c37cd6bc3e8412b47de8e",
     # GALLERY_ROOTS' closure modules the graph cannot follow: bundle.mjs reads only its own outputs (outfile and
     # its chunks/); frameOwners.ts's dynamic import is chunks/frame-sites.js beside the document (none in the gallery);
     # customizeLooks.ts's import.meta.glob reads examples/looks/*/cmux-setup.json (GALLERY_OUTSIDE).
-    "webviews/scripts/agent-pane/bundle.mjs": "87c755f96e7e58d80ee81bfe5a047b26f2b3de221f7e7795cc2497fc9e506f6a",
+    "webviews/scripts/agent-pane/bundle.mjs": "4a6831c3817eb8b3a9698d0dc726e3c74a677aa8ee93c16efe363847e38ba088",
     "webviews/src/agent-session/acpmux/frameOwners.ts": "99c31528e5b7e676cb9aee8e069cd77f8cee5feb8af52119801287a48cd6c37e",
     "webviews/src/pages/settings/customizeLooks.ts": "a363b52647f381cb53ced55783fddd32e0e82716bdcdaaae2f0926efaeed2cfa",
+    # Reviewed 2026-12-15 (plugins.ts's dev-server plugins, bundle.mjs's esbuild plugins): each reads only what the
+    # served page already loads or the bundle writes, never a path a test's change picks.
+    #   - deferDirRescan.ts defers chokidar's folder re-reads after a save; reads nothing itself.
+    #   - fastSaveWatch.ts: one recursive fs.watch of the root, stat of the saved file, re-emitted as Vite's event.
+    #   - hotSwapTiming.ts: the saved file's mtime and a timing log it appends under the dev state folder.
+    #   - tailwindOnNewClasses.ts: reads stylesheets (webviews non-code files: the gallery zone) and their @imports.
+    #   - classicScript.mjs: reads the bundle's own outputs and the modules esbuild loads (args.path), writes outputs.
+    #   - packedShikiPlugin.mjs: reads the module esbuild loads (args.path), as packed-shiki-data.mjs's Vite half.
+    "webviews/dev-server/deferDirRescan.ts": "dc546dd67d8b52806ac2d690026b77811219a611b80b401a35d4f917d0029baa",
+    "webviews/dev-server/fastSaveWatch.ts": "c29ad4e192139e94bb77128743bd93b4e31a9baef227c53d3ea605719d43e696",
+    "webviews/dev-server/hotSwapTiming.ts": "081888035356b9609f43484b572001e4dd0ec8f7ac82983fe0f5fdc962c20b2a",
+    "webviews/dev-server/tailwindOnNewClasses.ts": "5904f82bba10fbd55f2678aa4d5a9836801d75f26806eb2f88b94e70560e4bac",
+    "webviews/scripts/agent-pane/classicScript.mjs": "7b9e8d741bbe68d8092c7902bd0ea803d05071a670d5080cc648ef3070666996",
+    "webviews/scripts/agent-pane/packedShikiPlugin.mjs": "d7a2144b0652d1e067415671cb609063bedb7f688832f55d17b790e60a7cb15e",
 }
 # galleryFrame.ts's own test for the file that defines an entry id (galleryEntryPath).
 GALLERY_ID_LINE = re.compile(r'^\s*id:\s*"([^"\n]+)",?\s*$', re.M)
@@ -272,7 +290,7 @@ class Selector:
             for source in importers:
                 self.imports.setdefault(source, set()).add(target)
         self._closures: dict[str, set[str]] = {}
-        untracked = {f for f, text in self.text.items() if outside_doc(UNTRACKED, text)
+        untracked = {f for f, text in self.text.items() if outside_doc(UNTRACKED, text, f.startswith(WEB + "src/"))
                      or (not f.startswith(WEB + "src/") or f in self.graph.tests) and UNTRACKED_OUTSIDE_SRC.search(text)}
         reviewed = {f for f, digest in RUNTIME_LOADS.items() if NARROW and f in self.text
                     and hashlib.sha256((root / f).read_bytes()).hexdigest() == digest}
@@ -614,9 +632,11 @@ DOC_COMMENT = re.compile(r"^[ \t]*/\*\*[\s\S]*?\*/", re.M)
 LINE_COMMENT = re.compile(r"^[ \t]*//[^\n]*", re.M)
 
 
-def outside_doc(pattern: re.Pattern[str], text: str) -> bool:
+def outside_doc(pattern: re.Pattern[str], text: str, app: bool = False) -> bool:
     """Whether pattern matches text somewhere other than inside a line-opening doc or line comment (always, unless
-    narrow)."""
+    narrow). In app code (APP: a file under webviews/src/) a match inside a template literal's text on its line is
+    data too: harnessRows.ts builds a shell command whose `node -e "... require(process.argv[1]) ..."` no module
+    runs."""
     if not NARROW:
         return bool(pattern.search(text))
     matches = list(pattern.finditer(text))
@@ -624,7 +644,17 @@ def outside_doc(pattern: re.Pattern[str], text: str) -> bool:
         return False
     docs = [m.span() for m in DOC_COMMENT.finditer(text)] if "/**" in text else []
     docs += [m.span() for m in LINE_COMMENT.finditer(text)] if "//" in text else []
-    return any(not any(a <= m.start() < b for a, b in docs) for m in matches)
+    return any(not any(a <= m.start() < b for a, b in docs) and not (app and in_template_text(text, m.start()))
+               for m in matches)
+
+
+def in_template_text(text: str, at: int) -> bool:
+    """Whether AT lies in a template literal's text that opened earlier on the same line: an odd count of backticks
+    before it on the line, and no `${` since the last one (an interpolation is code). A template that spans lines
+    reads as code (more is always-run, never less)."""
+    line = text[text.rfind("\n", 0, at) + 1:at]
+    ticks = len(re.findall(r"(?<!\\)`", line))
+    return ticks % 2 == 1 and "${" not in line[line.rfind("`"):]
 
 
 def call_args(text: str, name: str) -> list[str]:
