@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 import CmuxConversationCore
-import CmuxMobileModel
+import CmuxMobileArtifacts
+import CmuxMobileTransport
 import Foundation
 import ImageIO
 
@@ -11,26 +12,34 @@ import ImageIO
 /// asked, and tapbacks on messages that thank or praise it. The real Chief
 /// is `ChiefDaemonBackend` (cmux-tui `conversation-*` over the link); both
 /// sit behind `ConversationBackend`, so the screen does not change.
-public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @unchecked Sendable {
+public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoBackend, ChiefLiveSource, ChiefFailureSource, @unchecked Sendable {
     public typealias Sleep = @Sendable (Duration) async -> Void
     let engine: Engine
     public let liveFeed = ChiefLiveFeed()
+    /// Chief's failed replies: `-cmux-mobile-chief-fail-next-reply` fails the first one, as the
+    /// Mac's brain posts a failed turn (ChiefFailureToastUITests).
+    public let failureLog = ChiefFailureLog()
+    /// The conversation every mock Chief opens: its session's id once it has opened, and the Mac
+    /// Chief's row in New Message's demo (``MacHomeFeed/seedNewMessageRows(macID:macChief:moreChiefs:)``).
+    public static let conversationID = "conv_chief_local"
 
-    /// `sleep` paces Chief (pass a no-op in tests); `now` stamps the seeded transcript, and
-    /// ``MockClock`` the messages after it (a fixed instant for the App Review gate's stills).
+    /// `sleep` paces Chief (pass a no-op in tests); `now` stamps messages.
     /// `quiet`: a new conversation with people (New Message's demo) — no seeded transcript,
     /// no question and no replies; a sent message is delivered and read.
-    public init(identity: ChiefIdentity = .standard, now: Date = MockClock.now(),
+    public init(identity: ChiefIdentity = .standard, now: Date = Date(),
                 sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }, quiet: Bool = false) {
         let showsLiveDemo = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-live")
-        engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet)
+        engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet,
+                        linkDrill: quiet ? nil : LinkDrill(arguments: ProcessInfo.processInfo.arguments),
+                        failsNextReply: !quiet && ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-fail-next-reply"),
+                        failureLog: failureLog)
         self.sleep = sleep
         if !showsLiveDemo, !quiet {
             questionFeed.update([ChiefMockScript.question], seq: ChiefMockScript.questionSeq)
         }
         // Opt-in synthetic live state for before/after simulator captures.
         if showsLiveDemo {
-            liveFeed.update(ChiefLive(key: "conv_chief_local\u{0}\(identity.chiefID)\u{0}demo-run", step: "demo-reply",
+            liveFeed.update(ChiefLive(key: "\(ChiefMockBackend.conversationID)\u{0}\(identity.chiefID)\u{0}demo-run", step: "demo-reply",
                 text: String(repeating: "Checking the sample project and writing up the results.\n", count: 800)
                     + "The checks passed. The reply keeps its newest words in view.",
                 activity: "Checking the sample project"))
@@ -38,6 +47,16 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     }
 
     let sleep: Sleep
+
+    /// The engine the mock Chief reports (``ChiefSession/aiProviders``): the harness a launch names
+    /// (`-cmuxMobile.chief.mockHarness codex`), else Claude Code, Chief's default; `none`: no report,
+    /// as before the phone read a Mac's engine. ChiefAIConsentProviderUITests films the question per engine.
+    static var engineReport: ChiefEngineReport? {
+        let harness = UserDefaults.standard.string(forKey: "cmuxMobile.chief.mockHarness") ?? "claude"
+        guard harness != "none" else { return nil }
+        return ChiefEngineReport(engine: .init(harness: harness))
+    }
+
     /// The seeded transcript's last message asks to allow a command.
     public let questionFeed = ChiefQuestionFeed()
 
@@ -57,7 +76,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     }
 
     public func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
-        await engine.send(draft)
+        try await engine.sendOverLink(draft)
     }
 
     public func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage {
@@ -65,11 +84,11 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     }
 
     public func edit(messageID: String, text: String) async throws -> ConversationMessage {
-        try await engine.update(messageID) { $0.text = text; $0.editedAt = MockClock.now(); $0.editCount += 1 }
+        try await engine.update(messageID) { $0.text = text; $0.editedAt = Date(); $0.editCount += 1 }
     }
 
     public func unsend(messageID: String) async throws -> ConversationMessage {
-        try await engine.update(messageID) { $0.text = ""; $0.unsentAt = MockClock.now(); $0.reactions = [] }
+        try await engine.update(messageID) { $0.text = ""; $0.unsentAt = Date(); $0.reactions = [] }
     }
 
     public func setTyping(_ isTyping: Bool) async {}
@@ -91,6 +110,12 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         await engine.upload(ConversationAttachment(id: "", kind: .file, width: 0, height: 0, url: nil, localData: data, file: info))
     }
 
+    /// Keeps the video with its poster and length, as the Mac's owner does.
+    public func uploadVideoAttachment(_ data: Data, info: ConversationFileInfo, video: ConversationVideoInfo) async throws -> ConversationAttachment {
+        await engine.upload(ConversationAttachment(id: "", kind: .video, width: video.width, height: video.height, url: nil,
+                                                   localData: data, file: info, video: video))
+    }
+
     public func close() {
         liveFeed.update(nil)
         Task { await engine.close() }
@@ -101,10 +126,32 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         await engine.updateListState(change)
     }
 
+    /// The link to the Mac dropping under the first send, then coming back (cmux-next-ios T23,
+    /// Aziz on 5G: "sometimes Chief messages I send on iOS end up not delivered, then get sent a few
+    /// seconds later or get sent on second attempt"). `-cmux-mobile-chief-link-drop lost` drops the
+    /// message with the link; `landed` has the Mac take it while the answer is lost. The send fails as
+    /// the dead link's does (`reply_timeout`), every send meanwhile finds the link `closed`, and after
+    /// `-cmux-mobile-chief-link-back SECONDS` (8 by default) the link is back, `lagged`, as a new link's
+    /// hello is. ChiefSendLinkDropUITests films it.
+    struct LinkDrill: Sendable {
+        enum Drop: String, Sendable { case lost, landed }
+        var drop: Drop
+        var back: Duration
+
+        init?(arguments: [String]) {
+            guard let flag = arguments.firstIndex(of: "-cmux-mobile-chief-link-drop"), flag + 1 < arguments.count,
+                  let drop = Drop(rawValue: arguments[flag + 1]) else { return nil }
+            self.drop = drop
+            let seconds = arguments.firstIndex(of: "-cmux-mobile-chief-link-back")
+                .flatMap { $0 + 1 < arguments.count ? Double(arguments[$0 + 1]) : nil } ?? 8
+            back = .milliseconds(Int(seconds * 1000))
+        }
+    }
+
     actor Engine {
         let identity: ChiefIdentity
         let sleep: Sleep
-        let conversationID = "conv_chief_local"
+        let conversationID = ChiefMockBackend.conversationID
         private var messages: [ConversationMessage] = []
         private var eventSeq = 0
         private var continuation: AsyncStream<ConversationBackendEvent>.Continuation?
@@ -122,10 +169,22 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         /// No transcript and no replies (``ChiefMockBackend/init(identity:now:sleep:quiet:)``).
         let quiet: Bool
 
-        init(identity: ChiefIdentity, now: Date, sleep: @escaping Sleep, showsLiveDemo: Bool = false, quiet: Bool = false) {
+        /// Armed until the first send (``LinkDrill``).
+        private var linkDrill: LinkDrill?
+        /// The drill's link is down: sends find it closed.
+        private var linkDown = false
+        /// The next reply ends in a failed turn instead (``ChiefMockBackend/failureLog``).
+        private var failsNextReply: Bool
+        private let failureLog: ChiefFailureLog
+
+        init(identity: ChiefIdentity, now: Date, sleep: @escaping Sleep, showsLiveDemo: Bool = false, quiet: Bool = false,
+             linkDrill: LinkDrill? = nil, failsNextReply: Bool = false, failureLog: ChiefFailureLog = ChiefFailureLog()) {
             self.identity = identity
+            self.failsNextReply = failsNextReply
+            self.failureLog = failureLog
             self.sleep = sleep
             self.quiet = quiet
+            self.linkDrill = linkDrill
             // A completed Chief reply would suppress the live bubble when the
             // first history page lands. This scene starts with an unanswered
             // synthetic prompt so both revisions show the long live reply.
@@ -149,7 +208,19 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             continuation = nil
         }
 
-        func history(beforeSeq: Int?, limit: Int) -> ConversationHistoryPage {
+        /// Whether `-cmux-mobile-chief-mac-video` added its lines yet.
+        private var addedMacVideo = false
+
+        func history(beforeSeq: Int?, limit: Int) async -> ConversationHistoryPage {
+            // `-cmux-mobile-chief-mac-video`: Chief sends a recording of the Mac's on a line of its own, through the
+            // real wire (ChiefWire.message) with the recording read as the link reads it; with
+            // `-cmux-mobile-chief-mac-video-before`, not read (a phone without the reader: a plain link).
+            let arguments = ProcessInfo.processInfo.arguments
+            if beforeSeq == nil, !addedMacVideo, arguments.contains("-cmux-mobile-chief-mac-video") {
+                addedMacVideo = true
+                messages += await ChiefMockScript.macVideo(identity: identity, after: headSeq,
+                                                           reads: !arguments.contains("-cmux-mobile-chief-mac-video-before"))
+            }
             let eligible = messages.filter { message in beforeSeq.map { (message.seq ?? 0) < $0 } ?? true }
             let page = Array(eligible.suffix(limit))
             return ConversationHistoryPage(messages: page, hasMore: eligible.count > page.count)
@@ -171,7 +242,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         func upload(_ attachment: ConversationAttachment) -> ConversationAttachment {
             let stored = ConversationAttachment(
                 id: "att_local_\(uploads.count + 1)", kind: attachment.kind, width: attachment.width, height: attachment.height,
-                url: nil, localData: attachment.localData, audio: attachment.audio, file: attachment.file
+                url: nil, localData: attachment.localData, audio: attachment.audio, file: attachment.file, video: attachment.video
             )
             uploads[stored.id] = stored
             return stored
@@ -179,24 +250,54 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
 
         func send(_ draft: ConversationOutgoingDraft) -> ConversationMessage {
             if let existing = messages.first(where: { $0.clientMessageID == draft.clientMessageID }) { return existing }
+            let message = take(draft)
+            emit(message)
+            Task { await self.respond(to: message) }
+            return message
+        }
+
+        /// The message as Chief keeps it (its seq), with no event and no answer yet.
+        private func take(_ draft: ConversationOutgoingDraft) -> ConversationMessage {
             let seq = headSeq + 1
             let message = ConversationMessage(
                 id: "msg_local_\(seq)", seq: seq, clientMessageID: draft.clientMessageID, senderID: identity.meID,
-                sentAt: MockClock.now(), text: draft.text, replyToID: draft.replyToID,
+                sentAt: Date(), text: draft.text, replyToID: draft.replyToID,
                 attachments: draft.attachmentIDs.compactMap { uploads[$0] }, delivery: .delivered,
                 mentions: draft.mentions, textRuns: draft.textRuns, effect: draft.effect
             )
             store(message)
-            emit(message)
-            Task { await self.respond(to: message) }
             return message
+        }
+
+        /// ``send(_:)`` over the drill's link (``LinkDrill``): the first send drops it.
+        func sendOverLink(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
+            if linkDown { throw LinkError(code: "closed", message: "the link to the Mac closed") }
+            guard let drill = linkDrill else { return send(draft) }
+            linkDrill = nil
+            linkDown = true
+            continuation?.yield(.disconnected(reason: "The link to the Mac dropped"))
+            let landed = drill.drop == .landed && !messages.contains { $0.clientMessageID == draft.clientMessageID }
+                ? take(draft) : nil
+            Task { await self.linkBack(after: drill.back, answering: landed) }
+            // The dead link's answer never comes: its reply deadline ends the send (drill pace).
+            await sleep(.milliseconds(1500))
+            throw LinkError(code: "reply_timeout", message: "drill: the dropped link never sent its reply")
+        }
+
+        /// The drill's link is back, as a new link's hello: events were missed (`lagged`).
+        private func linkBack(after delay: Duration, answering landed: ConversationMessage?) async {
+            await sleep(delay)
+            linkDown = false
+            continuation?.yield(.connected(info: identity.info(id: conversationID), meID: identity.meID, lagged: true))
+            continuation?.yield(.readState(ConversationReadState(lastReadSeq: headSeq, unreadCount: 0, headSeq: headSeq)))
+            if let landed { await respond(to: landed) }
         }
 
         /// Read receipt, typing, then the reply (and a tapback when earned).
         func respond(to message: ConversationMessage) async {
             await sleep(.milliseconds(700))
             guard var read = messages.first(where: { $0.id == message.id }) else { return }
-            read.delivery = .read(MockClock.now())
+            read.delivery = .read(Date())
             store(read)
             emit(read)
             guard !quiet else { return }
@@ -211,19 +312,35 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             }
             await sleep(.milliseconds(400))
             continuation?.yield(.typing(participantID: identity.chiefID, isTyping: true))
-            let reply = message.text.isEmpty && !message.attachments.isEmpty
+            let reply = !message.videoAttachments.isEmpty
+                ? ChiefMockScript.videoReply(message.videoAttachments, photos: message.attachments.filter { $0.kind == .image }.count)
+                : message.text.isEmpty && !message.attachments.isEmpty
                 ? ChiefMockScript.photoReply(count: message.attachments.count)
                 : ChiefMockScript.reply(to: message.text, index: replyIndex)
             replyIndex += 1
-            // Typing time grows with the reply, as a person's would.
-            await sleep(.milliseconds(min(2600, 900 + reply.count * 12)))
+            // Typing time grows with the reply, as a person's would. `CMUX_MOBILE_CHIEF_TYPING_SECONDS`
+            // holds it longer for a recording of the typing bubble (recording pace, not synchronization).
+            let typing = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHIEF_TYPING_SECONDS"].flatMap(Double.init)
+            await sleep(typing.map { .seconds($0) } ?? .milliseconds(min(2600, 900 + reply.count * 12)))
             let seq = headSeq + 1
+            if failsNextReply {
+                // The turn failed, as the brain posts it: the phone shows the plain sentence and keeps the detail.
+                failsNextReply = false
+                let failure = ChiefTurnFailure(kind: .other, reply: "", detail: "the agent stopped before it answered")
+                failureLog.record(failure, messageID: "msg_local_\(seq)")
+                let failed = ConversationMessage(id: "msg_local_\(seq)", seq: seq, clientMessageID: "chief-\(seq)",
+                                                 senderID: identity.chiefID, sentAt: Date(), text: failure.displayText)
+                store(failed)
+                emit(failed)
+                continuation?.yield(.typing(participantID: identity.chiefID, isTyping: false))
+                return
+            }
             // Markdown links and tables as the real Chief's arrive (``ChiefWire``).
             let linked = ConversationMarkdownLinks.extract(reply)
             let tabled = ConversationMarkdownTables.extract(linked.text, links: linked.links)
             let answer = ConversationMessage(
                 id: "msg_local_\(seq)", seq: seq, clientMessageID: "chief-\(seq)", senderID: identity.chiefID,
-                sentAt: MockClock.now(), text: tabled.text, textRuns: tabled.runs, links: tabled.links, tables: tabled.tables
+                sentAt: Date(), text: tabled.text, textRuns: tabled.runs, links: tabled.links, tables: tabled.tables
             )
             store(answer)
             emit(answer)
@@ -254,7 +371,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             let seq = headSeq + 1
             let message = ConversationMessage(
                 id: "msg_local_\(seq)", seq: seq, clientMessageID: "chief-\(seq)", senderID: identity.chiefID,
-                sentAt: MockClock.now(), text: text
+                sentAt: Date(), text: text
             )
             store(message)
             emit(message)
@@ -315,10 +432,19 @@ struct ChiefMockScript {
                       multiSelect: false, allowsOther: false)])
 
     static func history(identity: ChiefIdentity, now: Date) -> [ConversationMessage] {
-        let lines: [(me: Bool, minutesAgo: Double, text: String)] = [
-            (false, 26 * 60, "Morning. Overnight: Codex finished the pricing page fix on cmux.com (**14 tests pass**), and the fleet build for feat-cmux-next-ios is **green**."),
+        // `-cmux-mobile-chief-long-history`: 40 older lines first, so the transcript scrolls well
+        // past a screen with the keyboard down (ChatBottomPinUITests reads it mid-history).
+        let older: [(me: Bool, minutesAgo: Double, text: String)] = ProcessInfo.processInfo.arguments
+            .contains("-cmux-mobile-chief-long-history") ? (0..<40).map { index -> (me: Bool, minutesAgo: Double, text: String) in
+                let me = index % 3 == 1
+                let text = me ? "Earlier note \(index + 1): what's next on the list?"
+                    : "Earlier update \(index + 1): the build queue moved on and the checks for that branch are still running."
+                return (me, Double(30 * 60 + (40 - index) * 7), text)
+            } : []
+        let lines: [(me: Bool, minutesAgo: Double, text: String)] = older + [
+            (false, 26 * 60, "Morning. Overnight: Codex finished the docs page fix on cmux.com (**14 tests pass**), and the fleet build for feat-cmux-next-ios is **green**."),
             (true, 26 * 60 - 2, "nice. anything waiting on me?"),
-            (false, 26 * 60 - 3, "One thing: Claude in cmux wants to know which transport to default to on cellular. I left it in your Feed."),
+            (false, 26 * 60 - 3, "One thing: Claude in cmux wants to know which transport to default to on cellular. It's waiting for your answer in that session."),
             (true, 95, "Can you start a Claude session on the cmux-next-ios workspace to build the workspaces tab?"),
             (false, 94, "Started Claude in cmux-next-ios on cmux mini 2 with your note as the first prompt. I'll tell you when it needs you."),
             (false, 41, "Claude finished the TabsKit integration. It opened 3 files and ran the build: **BUILD SUCCEEDED**."),
@@ -331,20 +457,23 @@ struct ChiefMockScript {
         var messages: [ConversationMessage] = []
         for (index, line) in lines.enumerated() {
             let seq = index + 1
+            // The seeded lines keep their ids and numbers with older lines before them.
+            let number = seq - older.count
+            let id = number > 0 ? "msg_local_\(number)" : "msg_local_older_\(seq)"
             // Chief's Markdown as the wire draws it (ChiefWire.message): bold runs, stars removed.
             let shown = line.me ? ChiefMarkdownBold.Rendered(text: line.text, runs: [], links: [], mentions: []) : ChiefMarkdownBold.render(line.text)
             var message = ConversationMessage(
-                id: "msg_local_\(seq)", seq: seq, clientMessageID: "seed-\(seq)",
+                id: id, seq: seq, clientMessageID: "seed-\(seq)",
                 senderID: line.me ? identity.meID : identity.chiefID,
                 sentAt: now.addingTimeInterval(-line.minutesAgo * 60), text: shown.text,
                 delivery: line.me ? .read(nil) : nil,
                 textRuns: shown.runs
             )
             // Chief answers the request inline (an incoming reply quoting an outgoing message).
-            if seq == 5 { message.replyToID = "msg_local_4" }
+            if number == 5 { message.replyToID = "msg_local_4" }
             // And the user answers one of Chief's inline (an outgoing reply quoting Chief).
-            if seq == 7 { message.replyToID = "msg_local_6" }
-            if seq == 6 {
+            if number == 7 { message.replyToID = "msg_local_6" }
+            if number == 6 {
                 message.reactions = [ConversationReactionMark(participantID: identity.meID, reaction: .heart)]
             }
             messages.append(message)
@@ -355,7 +484,77 @@ struct ChiefMockScript {
         if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-markdown-quote") {
             messages += markdownQuote(identity: identity, now: now, after: messages.count)
         }
+        // `-cmux-mobile-chief-shapes`: Aziz's I27 transcript shapes through the real wire: a photo I sent
+        // (its bytes as the Cloud backend now downloads them; with `-cmux-mobile-chief-shapes-nobytes`, none,
+        // as the old Cloud backend left every photo), my x.com link with a question, Chief's long answer,
+        // its "Still can't answer" notes and a table, and my reply to one of them.
+        if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-shapes") {
+            let bytes = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-shapes-nobytes") ? nil : shapesPhoto()
+            messages += shapes(identity: identity, now: now, after: messages.count, photo: bytes)
+        }
         return messages
+    }
+
+    static let shapesPhotoHash = String(repeating: "5a", count: 32)
+
+    /// The `-cmux-mobile-chief-shapes` scene (I27): every message kind of Aziz's empty-bubble screenshot
+    /// and swipe-to-reply recording, after the seeded `count`. Ids `msg_local_<count+1>`...
+    static func shapes(identity: ChiefIdentity, now: Date, after count: Int, photo: Data?) -> [ConversationMessage] {
+        let wire = ChiefWire(identity: identity)
+        let photoPart: [String: Any] = [
+            "type": "attachment", "hash": shapesPhotoHash, "name": "IMG_4210.png", "mime_type": "image/png",
+            "byte_count": photo?.count ?? 812_000, "width": 1179, "height": 2556,
+        ]
+        // `replyTo`: -1 names a parent this phone never loaded (Chief threads a failed turn's
+        // note under the message it answers); an offset names an earlier row of this scene.
+        let parts: [(me: Bool, secondsAgo: Double, parts: [[String: Any]], replyTo: Int?, unsent: Bool)] = [
+            (false, 600, [["type": "text", "text": "Status of the 3 fixes:\n- Group collapse: #73211 is open, unmerged.\n- Tab switch lag: its terminal is gone too, and there's no PR.\n- Archived row dim: #73230 is open and the agent is still running checks.\n\nReply `restart lag` to relaunch the tab-lag agent."]], nil, false),
+            (true, 540, [photoPart], nil, false),
+            (true, 530, [["type": "text", "text": "https://x.com/eastdakota/status/2128329678633287903 is this something we personally need to act on?"]], nil, false),
+            (false, 520, [["type": "text", "text": "Still can't answer \u{201C}is this something we personally need to act on?\u{201D} (2 in a row). Install Claude Code from the Set Up card above, then send again."]], -1, false),
+            (true, 400, [["type": "text", "text": "can i reserve mac minis for a day?"]], nil, false),
+            (false, 390, [["type": "text", "text": "Still can't answer (7 in a row). Install Claude Code from the Set Up card above, then send again."]], 4, false),
+            (false, 300, [["type": "text", "text": "Here are the minis:\n\n| Mini | Holder | Until |\n| --- | --- | --- |\n| cmux-7 | free | |\n| cmux-8 | Aziz | 18:00 |"]], nil, false),
+            (true, 200, [["type": "text", "text": "never mind"]], nil, true),
+        ]
+        let formatter = ISO8601DateFormatter()
+        let bytes = photo.map { [shapesPhotoHash: $0] } ?? [:]
+        return parts.enumerated().compactMap { offset, line in
+            let seq = count + offset + 1
+            var object: [String: Any] = [
+                "id": "msg_local_\(seq)", "seq": seq, "client_msg_id": "seed-\(seq)",
+                "author": line.me ? identity.meID : identity.chiefID,
+                "created_at": formatter.string(from: now.addingTimeInterval(-line.secondsAgo)),
+                "parts": line.parts, "reactions": [],
+            ]
+            if let replyTo = line.replyTo {
+                object["reply_to"] = ["message_id": replyTo < 0 ? "msg_not_loaded" : "msg_local_\(count + replyTo + 1)", "part_index": 0]
+            }
+            if line.unsent { object["retracted_at"] = formatter.string(from: now.addingTimeInterval(-line.secondsAgo + 30)) }
+            return wire.message(object, peerReadSeq: line.me ? seq : 0, bytes: bytes)
+        }
+    }
+
+    /// A phone-screenshot-shaped PNG (393 x 852 px, a gradient with bars), made here so the mock needs no asset.
+    static func shapesPhoto() -> Data? {
+        let width = 393, height = 852
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        for row in 0..<height {
+            let t = CGFloat(row) / CGFloat(height)
+            context.setFillColor(red: 0.12 + 0.2 * t, green: 0.18 + 0.1 * t, blue: 0.35 + 0.4 * t, alpha: 1)
+            context.fill(CGRect(x: 0, y: row, width: width, height: 1))
+        }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.85)
+        for bar in 0..<6 {
+            context.fill(CGRect(x: 32, y: 120 + bar * 90, width: bar % 2 == 0 ? 300 : 220, height: 28))
+        }
+        guard let image = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     /// The `-cmux-mobile-chief-markdown-quote` scene: three messages after the seeded `count`, the last my reply.
@@ -388,6 +587,34 @@ struct ChiefMockScript {
         }
     }
 
+    /// My ask and Chief's reply with its screen recording (``ChiefLocalVideo``), after seq `count`.
+    static func macVideo(identity: ChiefIdentity, after count: Int, reads: Bool) async -> [ConversationMessage] {
+        let wire = ChiefWire(identity: identity)
+        let path = "/tmp/cmux-record/sidebar-fix.mp4"
+        var movies: [String: ChiefMacMovie] = [:]
+        #if os(iOS)
+        if reads, let url = try? await MockArtifactSource.recordingURL(), let movie = await ChiefMacMovie.read(url) {
+            movies[path] = movie
+        }
+        #endif
+        let now = Date()
+        let lines: [(me: Bool, secondsAgo: Double, text: String)] = [
+            (true, 50, "can you send me a recording of the sidebar fix?"),
+            (false, 20, "Recorded it on the Mac:\n![the sidebar fix](\(path))"),
+        ]
+        let formatter = ISO8601DateFormatter()
+        return lines.enumerated().compactMap { offset, line in
+            let seq = count + offset + 1
+            let object: [String: Any] = [
+                "id": "msg_local_\(seq)", "seq": seq, "client_msg_id": "seed-\(seq)",
+                "author": line.me ? identity.meID : identity.chiefID,
+                "created_at": formatter.string(from: now.addingTimeInterval(-line.secondsAgo)),
+                "parts": [["type": "text", "text": line.text]], "reactions": [],
+            ]
+            return wire.message(object, peerReadSeq: line.me ? seq : 0, movies: movies)
+        }
+    }
+
     static func tapback(for text: String) -> ConversationReaction? {
         let lower = text.lowercased()
         if lower.contains("thank") || lower.contains("love") { return .heart }
@@ -400,6 +627,22 @@ struct ChiefMockScript {
         count == 1
             ? "Got the photo. Want me to hand it to an agent, or keep it with this thread?"
             : "Got the \(count) photos. Want me to hand them to an agent, or keep them with this thread?"
+    }
+
+    /// The demo Chief's answer to videos: what it received of each (name, length, size, poster), so
+    /// a run shows the video arrived whole, as the real Chief reads one from the Mac's owner.
+    static func videoReply(_ videos: [ConversationAttachment], photos: Int) -> String {
+        let lines = videos.map { video -> String in
+            let info = video.video
+            let name = video.file?.name ?? "video"
+            let size = video.file.map { ByteCountFormatter.string(fromByteCount: $0.byteCount, countStyle: .file) } ?? ""
+            let frame = (info?.width ?? 0) > 0 ? ", \(info?.width ?? 0)×\(info?.height ?? 0)" : ""
+            let poster = info?.poster == nil ? "" : ", poster frame included"
+            return "\(name): \(info?.clock ?? "0:00")\(frame), \(size)\(poster)"
+        }
+        let head = videos.count == 1 ? "Got the video" : "Got the \(videos.count) videos"
+        let extra = photos == 0 ? "" : photos == 1 ? " and the photo" : " and the \(photos) photos"
+        return "\(head)\(extra).\n" + lines.joined(separator: "\n")
     }
 
     static func reply(to text: String, index: Int) -> String {

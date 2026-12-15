@@ -34,7 +34,7 @@ class PublicationGuardTests(unittest.TestCase):
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "COUNTER": str(counter)}
             script = guard_script().replace("time.sleep(10 * (attempt + 1))", "pass").replace("timeout=240", f"timeout={timeout}")
             result = subprocess.run([sys.executable, "-I", "-c", script, "o/r", "nightly", SHA, "5"],
-                                    capture_output=True, text=True, env=env)
+                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             self.runs = int(counter.read_text()) if counter.exists() else 0
             return result
 

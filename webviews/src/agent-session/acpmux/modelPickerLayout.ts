@@ -8,12 +8,21 @@ import type { SetupPick } from "./harnessSetup";
 import type { PickerProfile } from "./pickerProfiles";
 import type { SessionAuth } from "./sessionAuth";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
+import type { SearchWords } from "./modelQuery";
 
 /// From ComposerPickers. Picks go through `onLand` (model, then effort once the agent reports it) and `onEffort`.
 export type ModelPickerProps = {
   /// `top`: the harness's own model-menu order; other models fold under More models.
   /// `notInstalled`: a catalog harness missing here; it lists, but its models cannot start.
-  catalog: (AcpmuxSnapshot["catalog"][number] & { top?: readonly string[]; notInstalled?: true })[];
+  /// `mark`: the brand an entry's tab and account corner draw when it is not its id's (a Cloud v2 chat's entry is
+  /// the bridge harness under its agent's mark, cloudV2.ts `cloudV2PickerEntries`).
+  catalog: (AcpmuxSnapshot["catalog"][number] & {
+    top?: readonly string[];
+    notInstalled?: true;
+    mark?: string;
+    /// What the entry's models run on when that is no login of the harness's ("Included with your plan").
+    accountName?: string;
+  })[];
   harness?: string;
   model?: string;
   /** The model the chip names before the session reports one (harness default or last pick); the menu checks it and its level as running. */
@@ -38,6 +47,9 @@ export type ModelPickerProps = {
   effort?: string;
   /// The viewer's recent combos, newest first (any harness; the picker keeps this harness's).
   recents: Combo[];
+  /// The delivered catalog's search words (modelQuery.ts `SearchWords`): other spellings of efforts and
+  /// modes, and models' other names, added to the built-in ones.
+  searchWords?: SearchWords;
   onLand(model: string, effort?: string): void;
   onEffort(value: string): void;
   fastMode?: {
@@ -67,7 +79,9 @@ export type ModelPickerProps = {
   addAgentLabel?: string;
   /// A pick of a model whose harness needs setup here (not installed or signed out): the composer installs, signs in, then starts the chat (harnessSetup.ts). With it, search finds those models too; without it their rows are inert and the tab offers Install… or Log In.
   onSetUpPick?(pick: SetupRequest): void;
-  setup?: QuickSetup;
+  /// Each harness being set up (harnessSetup.ts), keyed by acpmux harness id: its progress shows
+  /// under its own tab only, so another tab shows its own state while it installs.
+  setups?: Readonly<Record<string, QuickSetup>>;
   /// The chat has started, so its harness is fixed, as in Claude Code (Leo 2026-10-19): the menu lists `harness`'s models only, with search and More models, no rail, Starred tab or Add harness…. A New Tab or a chat with no message yet leaves it unset.
   harnessFixed?: boolean;
   /// With `harnessFixed`, a started chat can fork to another harness (Leo 2026-10-22: "need to be
@@ -107,7 +121,14 @@ export type CatalogRefreshState = {
   status?: "idle" | "fetching" | "updated" | "error";
   date?: string;
   refresh(): void | Promise<void>;
+  /** How long a Refresh models may run before the button reads failed and can be pressed again
+   *  (default `CATALOG_REFRESH_BOUND_MS`). */
+  boundMs?: number;
 };
+
+/** Refresh models re-probes every agent (each probe is bounded at 60 s by acpmux, after its
+ *  start waits): an answer later than this reads as failed, so Refresh is never stuck disabled. */
+export const CATALOG_REFRESH_BOUND_MS = 120_000;
 
 /// Fallback until the anchor measures its room; once measured, the picker uses all available height.
 const MODEL_PICKER_INITIAL_HEIGHT = 480;

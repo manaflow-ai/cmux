@@ -16,6 +16,9 @@ import Foundation
 /// `update` from a snapshot, an insert, a removal, a move) is followed by
 /// `insert` of the changed record (or `remove`), in the same turn.
 @MainActor struct StoreIndex {
+    /// The owning ``DaemonStore``'s identity, used to stamp tab models with their direct owner.
+    /// It survives index rebuilds and never participates in Observation.
+    var ownerStoreID: ObjectIdentifier?
     private(set) var tabsBySurface: [SurfaceID: TabModel] = [:]
     private(set) var tabsByID: [String: TabModel] = [:]
     private(set) var tabsByTerminal: [TerminalID: TabModel] = [:]
@@ -50,6 +53,10 @@ import Foundation
     /// time a workspace is keyed under a key it did not hold, or dropped from one. Kept by ``rebuild(_:)``.
     private(set) var workspaceKeyWaits = IDWaitCells<WorkspaceKey>()
     private(set) var tabGroupsByID: [TabGroupID: TabGroupModel] = [:]
+    /// The cells of the lookups of one tab (StoreIndex+TabWaits.swift). Kept by ``rebuild(_:)``.
+    var tabWaits = IDWaitCells<TabLookup>()
+    /// What each tab lookup a reader holds answered before the first change of it since the last publish.
+    var tabLookupsBefore: [TabLookup: TabPlace] = [:]
     /// Indexed tabs the intent overlay shows (``isOverlayTab(id:surface:)``).
     private(set) var provisionalTabCount = 0
     /// An order-free digest of which tab sits in which pane, and which panes there are (XOR of one
@@ -140,12 +147,23 @@ import Foundation
     /// Indexes `workspaces` only (snapshot apply; the one O(tree) write).
     mutating func rebuild(_ workspaces: [WorkspaceModel]) {
         let counted = indexedRecords
+        let owner = ownerStoreID
         let waits = workspaceResourceWaits
         let keyedBefore: [ResourceID: WorkspaceModel] = workspacesByResource
         let keyWaits = workspaceKeyWaits
         let keysBefore: [WorkspaceKey: WorkspaceModel] = workspacesByKey
         let takenPanes = takenPaneMembership
-        self = StoreIndex() // its own new cells, which no wait reads: the inserts below touch none of `waits`
+        // Every tab lookup a reader holds: its answer before the rebuild, compared at the publish.
+        for lookup in tabWaits.ids { noteTabLookup(lookup) }
+        let (tabCells, tabsBefore) = (tabWaits, tabLookupsBefore)
+        // `self = StoreIndex(...)` below drops records that the new snapshot no longer lists;
+        // clear their owner before the entries disappear so an old model cannot route through
+        // a stale store identity after a close or reconnect.
+        for entry in entries.values {
+            if let tab = entry.record as? TabModel, tab.storeOwnerID == owner { tab.storeOwnerID = nil }
+        }
+        self = StoreIndex(ownerStoreID: owner) // its own new cells, which no wait reads: the inserts below touch none of `waits`
+        (tabWaits, tabLookupsBefore) = (tabCells, tabsBefore)
         indexedRecords = counted
         takenPaneMembership = takenPanes // the same panes indexed again are no pane list change
         for workspace in workspaces { insert(workspace) }
@@ -239,6 +257,10 @@ import Foundation
     }
 
     private mutating func remove(id: ObjectIdentifier) {
+        // Before the entry goes: a tab lookup's answer names the pane that holds the tab, which the entry knows.
+        if case .tab(let surface, let tab, let terminal, let resource, let terminalResource, _)? = entries[id]?.keys {
+            noteTabLookups(surface: surface, id: tab, terminal: terminal, resource: resource, terminalResource: terminalResource)
+        }
         guard let entry = entries.removeValue(forKey: id) else { return }
         tabMembership ^= entry.membership
         paneMembership ^= entry.paneMembership
@@ -252,6 +274,7 @@ import Foundation
         let parentID = parent.map(ObjectIdentifier.init)
         var entry = Entry(record: record, keys: keys, parent: parentID)
         if let tab = record as? TabModel {
+            tab.storeOwnerID = ownerStoreID
             entry.membership = Self.membership(tab, (parent as? PaneModel)?.handle)
             tabMembership ^= entry.membership
         } else if let pane = record as? PaneModel {
@@ -294,6 +317,7 @@ import Foundation
             for group in groups { tabGroupsByID[group.id] = group }
         case .tab(let surface, let id, let terminal, let resource, let terminalResource, let agentSession):
             guard let tab = record as? TabModel else { return }
+            noteTabLookups(surface: surface, id: id, terminal: terminal, resource: resource, terminalResource: terminalResource)
             if let agentSession { recordsByAgentSession[agentSession, default: []].append(ObjectIdentifier(tab)) }
             tabsBySurface[surface] = tab
             recordsBySurface[surface, default: []].append(ObjectIdentifier(tab))
@@ -334,6 +358,7 @@ import Foundation
             }
             for group in groups { Self.drop(group.id, from: &tabGroupsByID, if: group) }
         case .tab(let surface, let id, let terminal, let resource, let terminalResource, let agentSession):
+            noteTabLookups(surface: surface, id: id, terminal: terminal, resource: resource, terminalResource: terminalResource)
             if let agentSession {
                 recordsByAgentSession[agentSession]?.removeAll { $0 == ObjectIdentifier(record) }
                 if recordsByAgentSession[agentSession]?.isEmpty == true { recordsByAgentSession[agentSession] = nil }
@@ -345,6 +370,7 @@ import Foundation
             if tabsBySurface[surface] == nil, let other = recordsBySurface[surface]?.first, let entry = entries[other],
                case .tab(_, let otherID, let terminal, let resource, let terminalResource, _) = entry.keys,
                let tab = entry.record as? TabModel {
+                noteTabLookups(surface: surface, id: otherID, terminal: terminal, resource: resource, terminalResource: terminalResource)
                 tabsBySurface[surface] = tab
                 if tabsByID[otherID] == nil { tabsByID[otherID] = tab }
                 if let terminal, tabsByTerminal[terminal] == nil { tabsByTerminal[terminal] = tab }
@@ -358,6 +384,9 @@ import Foundation
                 Self.drop(terminalResource, from: &tabsByTerminalResource, if: record)
                 recordsByTerminalResource[terminalResource]?.removeAll { $0 == ObjectIdentifier(record) }
                 if recordsByTerminalResource[terminalResource]?.isEmpty == true { recordsByTerminalResource[terminalResource] = nil }
+            }
+            if let tab = record as? TabModel, tab.storeOwnerID == ownerStoreID {
+                tab.storeOwnerID = nil
             }
             if Self.isOverlayTab(id: id, surface: surface) { provisionalTabCount -= 1 }
         }

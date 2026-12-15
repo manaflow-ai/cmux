@@ -215,7 +215,14 @@ export function runMockModels(state: ModelsState, run: ModelsRun): ModelsState {
       return personal({ connections: connections.filter((c) => c.id !== run.id) });
     }
     case "connectChatGPT":
-      return { ...state, chatgpt: { attempt: "attempt-mock", error: null } };
+      return {
+        ...state,
+        chatgpt: {
+          attempt: "attempt-mock",
+          error: null,
+          ...(run.id ? { target: run.id } : {}),
+        },
+      };
     case "cancelChatGPT":
       return { ...state, chatgpt: { attempt: null, error: null } };
     case "connectChatGPTDevice":

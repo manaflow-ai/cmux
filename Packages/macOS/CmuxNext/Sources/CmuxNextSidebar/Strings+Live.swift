@@ -13,7 +13,7 @@ extension Strings {
         return state + "\n" + count
     }
 
-    static var liveNobody: String { String(localized: "sidebar.live.menu.none", defaultValue: "No one else is live", bundle: .localizedModule) }
+    static var liveNobody: String { String(localized: "sidebar.live.menu.none", defaultValue: "No One Else Is Live", bundle: .localizedModule) }
     static var liveTurnOff: String { String(localized: "sidebar.live.menu.turnOff", defaultValue: "Turn Live Off", bundle: .localizedModule) }
     static var liveTurnOn: String { String(localized: "sidebar.live.menu.turnOn", defaultValue: "Turn Live On", bundle: .localizedModule) }
     static var liveAgents: String { String(localized: "sidebar.live.menu.agents", defaultValue: "Agents", bundle: .localizedModule) }

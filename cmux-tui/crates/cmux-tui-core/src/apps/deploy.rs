@@ -356,13 +356,17 @@ impl Deployments {
 }
 
 /// `cmux.apps.install` params (the page's `grant_optional` and an optional deploy).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct InstallParams {
     pub app: String,
     pub idempotency_key: String,
     #[serde(default)]
     pub grant_optional: Option<bool>,
+    /// The consent card's `scopes_digest` (`apps.catalog.get`): the install refuses when the
+    /// app's scopes changed since (mirror `Reject::ScopesChanged`).
+    #[serde(default)]
+    pub scopes_digest: Option<String>,
     #[serde(default)]
     pub deploy: Option<DeployRequest>,
 }

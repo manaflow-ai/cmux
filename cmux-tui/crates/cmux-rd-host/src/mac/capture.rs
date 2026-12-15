@@ -658,12 +658,36 @@ fn start_stream(stream: Id) -> Res<()> {
 // messages (stop, release); the session owns the capture on one thread.
 unsafe impl Send for Capture {}
 
-/// Fit to [`MAX_SIZE`]/`max_width`, aspect kept, even (4:2:0).
+/// Fit to [`MAX_SIZE`]/`max_width`, aspect kept, even (4:2:0); halved when
+/// `CMUX_RD_CAPTURE_HALF=1` (off by default, see [`capture_half_asked`]).
 pub(super) fn fit(width: u32, height: u32, max_width: Option<u32>) -> (u32, u32) {
+    fit_scaled(width, height, max_width, capture_half())
+}
+
+/// [`fit`] with the half-size choice passed in. Half size is asked of ScreenCaptureKit itself
+/// (the stream's width and height), so the GPU scales on capture and the encoder takes the
+/// smaller surface with no CPU rescale; the pointer maps through size / bounds as with
+/// `max_width`, and the viewer scales the picture to its view.
+fn fit_scaled(width: u32, height: u32, max_width: Option<u32>, half: bool) -> (u32, u32) {
     let limit = max_width.map_or(MAX_SIZE.0, |w| f64::from(w).min(MAX_SIZE.0));
-    let scale = (limit / f64::from(width)).min(MAX_SIZE.1 / f64::from(height)).min(1.0);
+    let mut scale = (limit / f64::from(width)).min(MAX_SIZE.1 / f64::from(height)).min(1.0);
+    if half {
+        scale = scale.min(0.5);
+    }
     let even = |value: f64| (value.round() as u32) & !1;
-    (even(f64::from(width) * scale), even(f64::from(height) * scale))
+    let size = (even(f64::from(width) * scale), even(f64::from(height) * scale));
+    (size.0.max(2), size.1.max(2))
+}
+
+/// Whether `CMUX_RD_CAPTURE_HALF` asks for half-size capture (`1` only; off by default).
+fn capture_half_asked(env: Option<&std::ffi::OsStr>) -> bool {
+    env.is_some_and(|v| v == "1")
+}
+
+/// [`capture_half_asked`] read once per process, so every size this process picks agrees.
+fn capture_half() -> bool {
+    static HALF: OnceLock<bool> = OnceLock::new();
+    *HALF.get_or_init(|| capture_half_asked(std::env::var_os("CMUX_RD_CAPTURE_HALF").as_deref()))
 }
 
 /// Dirty rectangles arrive in display points; the stream is in pixels.
@@ -988,7 +1012,7 @@ pub fn expected_size(which: &str, max_width: Option<u32>) -> Option<(u32, u32)> 
     })
 }
 
-/// `main` (menu bar), left-to-right index, or `id:<n>` CGDirectDisplayID (virtual).
+/// `main` (menu bar), an index, `id:<n>` (else main) or `only:<n>` (else an error): display_pick.rs.
 fn pick(displays: &[(Id, u32)], which: &str) -> Res<(Id, u32)> {
     if displays.is_empty() {
         return Err(crate::permissions::no_display_here().into());

@@ -10,13 +10,18 @@ passed; a job that passes records its own.
 The key covers:
 
 - what the job reads:
-  - every job here: the commit's full tree hash (`git rev-parse <rev>^{tree}`),
+  - most jobs here: the commit's full tree hash (`git rev-parse <rev>^{tree}`),
     so a pass is reused only on an identical tree (a rerun, or a re-push of the
-    same tree). Any base move changes the key. swift-test, release-compile and
-    generated-files keyed an explicit input list until version 4; a list that
-    misses an input reuses a pass for a change that was never built, so they
-    key the whole tree too (`whole_tree`). Their lists stay: `--list-inputs`
-    prints them and the DEV and nightly product closures read release-compile's.
+    same tree). Any base move changes the key. swift-test and generated-files
+    keyed an explicit input list until version 4; a list that misses an input
+    reuses a pass for a change that was never built, so they key the whole tree
+    too (`whole_tree`). Their lists stay: `--list-inputs` prints them.
+  - release-compile: the product closure (below), the same paths the DEV and
+    nightly app reuse key: every tree entry outside PRODUCT_EXCLUDES, so an
+    unclassified path is an input (fail closed) and a commit that changes only
+    docs, tests or other workflows reuses the compile that built the same app
+    sources. Its own list stays an input inside an excluded directory
+    (product_keeps). Each entry's object id is that subtree's content hash.
     The list is derived from the router (scripts/ci/cmux_next_route.py), the CI
     target graph's `reads` (Packages/macOS/CmuxNext/ci-target-graph.json), the
     web bundles' inputs (scripts/cmux-next/web-bundle-key.py) and the scripts
@@ -67,6 +72,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cmux_next_route as route  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 VERSION = 4  # 2 keyed only full trees in actions/cache; 3 keyed input lists. No key of either may match.
 WORKFLOW = ".github/workflows/cmux-next.yml"
@@ -80,7 +86,7 @@ OPTIONAL = ("image",)
 MAC_COMMON = (
     "Packages", "vendor", ".xcode-version", ".gitmodules", "ghostty", "ghostty-next",
     WORKFLOW, ".github/actions", "scripts/cmux-next", "scripts/select-ci-xcode.sh",
-    "scripts/ci/xcode-pins.txt", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py",
+    "scripts/ci/xcode-pins.txt", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py", "scripts/ci/select_package_tests.py",
     "scripts/ci/reset-stale-submodules.sh", "scripts/ci/owned_spm_scratch.py",
     "scripts/ci/e2e_warm_derived_data.py", "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     "scripts/ci/swiftpm_build_metrics.py", "scripts/ci/build_metrics.py",
@@ -117,6 +123,8 @@ SWIFT_TEST = (
     "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
     # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.
     "scripts/ci/job_deadline.sh",
+    # The Swift test wrapper and shards use these to bound processes and verify execution.
+    "scripts/ci/run_with_timeout.py", "scripts/ci/require_swift_test_execution.py", "scripts/ci/ci_process_tree.py",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.
@@ -147,6 +155,9 @@ PRODUCT_EXCLUDES = (
     # The classic iOS app. Not cmux-next-ios, web or backend: the app bundles files from each
     # (build-mobile-host.sh, the model catalog, bundle-cli-resources.sh's cloud catalogs).
     "ios",
+    # The repository's front pages (README.md and its translations): no build phase, script or
+    # crate reads one (THIRD_PARTY_LICENSES.md, which the app bundles, stays an input).
+    "README.md", "README.*.md",
 )
 
 
@@ -170,6 +181,15 @@ def product_may_exclude_below(path: str) -> bool:
 NIGHTLY_PRODUCT_FLAGS = (
     "track", "channel", "bundle_id", "app_name", "url_scheme", "entitlements", "icon_name", "variants",
     "compile_archs", "import_variant", "swift_import_flags", "empty_browser_sources", "password_readers_out",
+)
+
+# Identity-neutral compile flags for the arm64 cmux.app slice shared between nightly-next and rc
+# (scripts/ci/nightly_arm64_product_reuse.py). Bundle ID, app name, URL scheme, entitlements, and
+# app icon are applied during packaging/signing (inject-nightly-identities.sh), and CMUX_BLOCKING_CHECKS
+# is compiled identically into both tracks and runtime-gated on CFBundleIdentifier.
+NIGHTLY_ARM64_PRODUCT_FLAGS = (
+    "compile_track", "compile_archs", "import_variant", "swift_import_flags",
+    "empty_browser_sources", "password_readers_out",
 )
 
 
@@ -205,14 +225,14 @@ JOBS = {
         "cmux-tui/rust-toolchain.toml", "scripts/verify-app-bundle-licenses.sh",
         # Says why the compile runs on a Mac (the build fleet gave no verdict).
         "scripts/ci/fleet_fallback.py",
-    ), whole_tree=True),
+    ), product=True),
     "cmux-tui-artifacts": Job(
         required=(),
         flags=("daemon_tests", "include_windows", "macos_runner"),
         inputs=(
             "cmux-tui",
             ".github/workflows/cmux-tui-build-package.yml",
-            "scripts/ci/job_input_fingerprint.py", "scripts/ci/job_reuse.py", "scripts/ci/cmux_next_route.py",
+            "scripts/ci/job_input_fingerprint.py", "scripts/ci/job_reuse.py", "scripts/ci/cmux_next_route.py", "scripts/ci/cmux_next_rust_inputs.py",
             "scripts/ci", "scripts/cmux-next", "scripts/install-zig-ci.sh", "scripts/ghostty-zig-version.sh",
             "scripts/cmux-next/cmux-tui-tree-inputs.txt",
         ),
@@ -233,6 +253,14 @@ JOBS = {
     "nightly-release-product": Job(("xcode", "sdk", "arch", "recipe", "tui_tree", "macos", "macos_build"),
                                    NIGHTLY_PRODUCT_FLAGS, product=True,
                                    workflow=".github/workflows/nightly.yml"),
+    # Identity-neutral unsigned arm64 cmux.app shared from nightly-next to rc/* (packaging-only RC
+    # reuse, scripts/ci/nightly_arm64_product_reuse.py): omits packaging-only identity fields (bundle_id,
+    # app_name, icon_name, entitlements, url_scheme, channel, variants) and host macOS patch build so an
+    # RC xl-builder running the same Xcode + SDK reuses nightly-next's compiled arm64 slice and compiles
+    # only x86_64.
+    "nightly-arm64-product": Job(("xcode", "sdk", "arch", "recipe"),
+                                 NIGHTLY_ARM64_PRODUCT_FLAGS, product=True,
+                                 workflow=".github/workflows/nightly.yml"),
     # The Nightly's Release compile of the app on a pull request (scripts/ci/nightly_pr_build.py): the
     # product closure and the arch. The fleet job pins its own Xcode (scripts/ci/xcode-pins.txt, in the
     # closure), so the runner's toolchain is not part of it.
@@ -257,7 +285,7 @@ class Unresolved(Exception):
 
 
 def git(root: str, *args: str) -> str:
-    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=True,
+    return run_bounded(["git", "-C", root, *args], capture_output=True, text=True, check=True,
                           timeout=120).stdout.strip()
 
 
@@ -329,6 +357,16 @@ def project_files(root: str, rev: str) -> set[str]:
     return {normalize(path) for path in re.findall(r'path = "?([^";]+)"?; sourceTree = SOURCE_ROOT;', text)}
 
 
+def product_keeps(root: str, rev: str) -> set[str]:
+    """The paths another input list names, kept as nightly product inputs even inside an excluded tree:
+    the Release compile's list, the web bundles' inputs, the bundled release notes, the bundled
+    cmux-tui tree's inputs and the files the Xcode project names. app_input_digest.py keeps the same
+    set, so the two keys cannot disagree on a listed path."""
+    keeps = set(input_paths(root, rev, "release-compile")) | {normalize(path) for path in web_bundle_inputs()}
+    keeps |= {normalize(path) for path in route.BUNDLE_INPUTS} | tui_tree_inputs(root, rev) | project_files(root, rev)
+    return {path for path in keeps if path}
+
+
 def product_inputs(root: str, rev: str) -> dict[str, str]:
     """`mode type oid` of every top-most tree entry outside PRODUCT_EXCLUDES.
 
@@ -336,13 +374,11 @@ def product_inputs(root: str, rev: str) -> dict[str, str]:
     Release compile's list and the web bundles' inputs: this workflow, .github/actions, docs/mdm,
     tests/fixtures/classic-to-next, web/data/model-catalog). Outside one a listed directory is
     still split, so Packages' test targets never count."""
-    listing = subprocess.run(["git", "-C", root, "ls-tree", "-r", "-t", "--full-tree", rev],
+    listing = run_bounded(["git", "-C", root, "ls-tree", "-r", "-t", "--full-tree", rev],
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
-    keeps = set(input_paths(root, rev, "release-compile")) | {normalize(path) for path in web_bundle_inputs()}
-    keeps |= {normalize(path) for path in route.BUNDLE_INPUTS} | tui_tree_inputs(root, rev) | project_files(root, rev)
-    keeps = {path for path in keeps if path}
+    keeps = product_keeps(root, rev)
     found: dict[str, str] = {}
     done = None  # a directory recorded or dropped whole: skip what the listing shows under it
     for line in listing.stdout.splitlines():
@@ -383,7 +419,7 @@ def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
     step = table.steps.get(spec.routed)
     if step is None or not step.inputs:
         raise Unresolved(f"ci/steps.toml at {rev} has no {spec.routed} step inputs")
-    listing = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--full-tree", rev],
+    listing = run_bounded(["git", "-C", root, "ls-tree", "-r", "--full-tree", rev],
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
@@ -410,7 +446,7 @@ def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
 
 def object_ids(root: str, rev: str, paths: list[str]) -> dict[str, str]:
     """`mode type oid` of each path at `rev` (submodule gitlinks included), or '-' when absent."""
-    listing = subprocess.run(["git", "-C", root, "ls-tree", "--full-tree", rev, "--", *paths],
+    listing = run_bounded(["git", "-C", root, "ls-tree", "--full-tree", rev, "--", *paths],
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")

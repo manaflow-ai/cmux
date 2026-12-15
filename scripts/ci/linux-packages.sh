@@ -14,6 +14,7 @@
 # This needs no archive key: the packages are delivery for `install-static.sh --system`, verified through
 # the Ed25519-signed release file. The signed apt and yum repositories (linux-archive-publish.sh) take these
 # same files, and stay gated on the OpenPGP archive key. Reads R2_ENDPOINT and the AWS_* R2 credentials.
+# bash32-parse: skip (linux-release-sign.sh runs it on Linux; declare -A)
 set -euo pipefail
 payload=$1 built=$2 work=$3
 root=$(cd "$(dirname "$0")/../.." && pwd)

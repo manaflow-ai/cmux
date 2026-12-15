@@ -166,3 +166,15 @@ fn an_empty_or_other_hold_value_holds_nothing() {
     run(home.path(), &ring_with(&key_pair(), 9, json!({HOLD_FLAG: true})), &trust(&pair));
     assert_eq!(hold(home.path(), RING, NOW), None);
 }
+
+#[test]
+fn corrupt_ratchet_in_home_refuses_config_ring() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("pq-ratchet.json"), b"not valid json").unwrap();
+    let pair = key_pair();
+    let outcome = run(home.path(), &ring_file(&pair, 3, false), &trust(&pair));
+    assert!(
+        matches!(outcome, RingOutcome::Refused(_)),
+        "a corrupt <home>/pq-ratchet.json must fail closed instead of accepting classical-only: {outcome:?}"
+    );
+}

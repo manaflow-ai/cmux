@@ -67,7 +67,8 @@
 #                       Prints IDLE-AB home <arm> <round> ... and IDLE-AB home median <metric> base ... head ...
 # The harness (bench_memory.py and its macos_libs.py, thread_wakes.py, tag_teardown.py, the test agent) is this script's checkout's,
 # copied before the arms are checked out, so a base that predates it runs the same harness.
-# Each arm is built in this checkout (its warm DerivedData, so the second arm builds incrementally), the
+# Each arm is built in this checkout, in its own DerivedData (arm-derived-data.sh: a stale precompiled module of the
+# other arm failed the head build), the
 # checkout is put back at this script's commit at the end, and the tagged apps, their daemons and every
 # temporary folder are removed on exit, also on a cancel (TERM). Prints:
 #   IDLE-AB run <arm> <round> chats <N> kind <K> wakeups_per_s <w> cpu_pct <c>
@@ -101,6 +102,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 here="$PWD"
 own_sha="$(git rev-parse HEAD)"
+. "$here/scripts/measure/arm-derived-data.sh"  # before an arm is checked out: a base may predate it
 base="" head="" rounds=5 chats="0,1,10" measure=60 trace=10 kinds="app,cef-gpu" cells="" unfocused=300 settings_open=0 chats_given=false home=0
 relaunch=0 app_env=() vmmap=1 chief_steady=60 chief_up=0 dmg="" peer=""
 for arg in "$@"; do
@@ -260,7 +262,7 @@ build_arm() {  # build_arm ARM SHA: checks the commit out here and builds its ta
   RUNNER_TEMP="$scratch" GITHUB_PATH="$scratch/bun-path-$arm" ./scripts/cmux-next/private-bun.sh || return 3
   local bun_path
   bun_path="$(tail -n 1 "$scratch/bun-path-$arm")"
-  CMUX_DEV_BACKEND_MODE=local PATH="$bun_path:$PATH" \
+  CMUX_DERIVED_DATA="$(measure_arm_derived_data "$arm")" CMUX_DEV_BACKEND_MODE=local PATH="$bun_path:$PATH" \
     ./scripts/reload.sh --tag "idleab-$arm" --config bench --no-global-cli-links 2>&1 | tee "$log" | grep -E '^(==>|error:|App path)' || true
   local app
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$log" | tail -n 1)"
@@ -308,7 +310,7 @@ else
 fi
 disk built
 
-IFS=, read -r -a chat_counts <<< "$chats"
+IFS=, read -r -a chat_counts < <(printf '%s\n' "$chats")
 agent_counts=""
 terminal=false
 for n in "${chat_counts[@]}"; do
@@ -318,7 +320,7 @@ done
 cell_list=()
 if [ -n "$cells" ]; then
   # cells= is in the place of chats=: each launch is one cell.
-  IFS=, read -r -a cell_list <<< "$cells"
+  IFS=, read -r -a cell_list < <(printf '%s\n' "$cells")
   terminal=false agent_counts=""
 fi
 attribute=(--attribute --attribute-kinds "$kinds" --attribute-trace "$trace")
@@ -357,7 +359,7 @@ run_arm() {  # run_arm ARM ROUND
   local cell k=0 n size motion extra
   for cell in ${cell_list[@]+"${cell_list[@]}"}; do
     k=$((k + 1))
-    IFS=: read -r n size motion <<< "$cell"
+    IFS=: read -r n size motion < <(printf '%s\n' "$cell")
     extra=(--child-time --diff-unfocused-measure "$unfocused")
     [ "$size" != none ] && extra+=(--diff-tab "$size")
     [ "$motion" = scroll ] && extra+=(--diff-scroll)

@@ -3,7 +3,7 @@ package import Darwin
 #else
 package import Glibc
 #endif
-import Foundation
+package import Foundation
 #if canImport(os)
 import os
 #endif
@@ -130,8 +130,10 @@ package struct OpenDescriptors: Sendable, Equatable {
     }
 
     /// ``noteBudget(_:gate:)`` on the shared utility queue, never the caller's thread: each child launch
-    /// calls this, so a leak shows up in the log the moment it passes the bound.
-    package static func noteBudgetSoon() {
+    /// calls this, so a leak shows up in the log the moment it passes the bound. `launching`: the child
+    /// about to start, counted in ``ChildLaunches`` (`children.launches`, the perf gate's idle row).
+    package static func noteBudgetSoon(launching process: Process? = nil) {
+        if let process { ChildLaunches.shared.note(process) }
         DispatchQueue.global(qos: .utility).async { noteBudget() }
     }
 }

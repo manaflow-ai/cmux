@@ -19,6 +19,9 @@ passes when
      covers Home, the tab has no selection: the mark
      first_run.history_import_shown stands in, so this path proves the frame
      and that the page opened, not Home's first-run view behind it.
+     A fresh launch now opens the first agent chat in its own workspace
+     (#48416) and writes no such mark: an agent chat tab selected on a
+     visible window's stage passes with the frame mark too.
 
 The app keeps its defaults in the account's preferences whatever HOME says
 (cfprefsd), so the run holds a per-bundle lock, sets the domain aside
@@ -49,6 +52,8 @@ by session, not the home's (DaemonLauncher.swift runtimeBase): "connected" count
 launch's app copy (app_daemons), else the read is not judged and is no pass. With its own daemon connected,
 the bundled CLI reads Computer Use status. An off mode or a reason that points to cmux Remote fails that arm.
 A worker that lacks a macOS permission can answer from a fresh home.
+With both arms the empty home also reports whether the bundled CLI creates a new tab ID after sync.
+This observation has no vote in the verdict. The existing crash checks and the seeded arm still run.
 
 --dmg copies the app out of the DMG (mounted read-only, detached at once);
 --app copies it too. Every process the run starts runs from its private root
@@ -71,6 +76,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import plistlib
@@ -86,6 +92,11 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+try:
+    from ci_process_tree import run_bounded  # noqa: E402
+except ModuleNotFoundError:  # a fleet capture can stage just this validator (copy_app): then subprocess.run's bound
+    run_bounded = subprocess.run
 
 PASS, FAIL, USAGE, CANNOT_RUN = 0, 1, 2, 3
 # A caller that drives the rendered app further (scripts/ci/stable_next_ui_journey.py) sets this to
@@ -94,6 +105,42 @@ PASS, FAIL, USAGE, CANNOT_RUN = 0, 1, 2, 3
 AFTER_RENDER = None
 # A caller's preparation of the fresh home before the app starts: prepare(env) (None for the nightly smoke).
 PREPARE_HOME = None
+# A caller's extra launch arguments for the first arm's app (scripts/ci/stable_next_ui_journey.py passes
+# -CMUXPageProfiler YES: a launch argument reaches UserDefaults' argument domain, so nothing is written).
+LAUNCH_ARGS: list = []
+# The app starts as its own macOS responsible process, as a Finder, Dock or `open` launch does. A runner's job tree is
+# attributed to the launcher it runs under (the Developer Tools launcher, devtools-responsible), and a plain spawn hands
+# the app that attribution. On a Mac whose system policy state went stale for that launcher (only a reboot clears it),
+# NSApplication's first read of a bundle property then waits in the kernel for seconds on every launch, inside the
+# window this smoke times, and a person's launch never pays it. So each launch goes through this exec-in-place step:
+# posix_spawn with POSIX_SPAWN_SETEXEC and responsibility disclaimed, so the pid the run watches is the app's own and
+# its descriptors (the launch marks pipe) stay as they were. Where the call is missing it execs plainly, as before.
+SELF_RESPONSIBLE_EXEC = """
+import ctypes, os, sys
+argv = sys.argv[1:]
+try:
+    c = ctypes.CDLL(None, use_errno=True)
+    a = ctypes.c_void_p()
+    c.posix_spawnattr_init(ctypes.byref(a))
+    c.posix_spawnattr_setflags(ctypes.byref(a), ctypes.c_short(0x40))
+    if c.responsibility_spawnattrs_setdisclaim(ctypes.byref(a), 1) == 0:
+        v = (ctypes.c_char_p * (len(argv) + 1))(*[os.fsencode(x) for x in argv], None)
+        e = [os.fsencode(k) + b"=" + os.fsencode(x) for k, x in os.environ.items()]
+        n = (ctypes.c_char_p * (len(e) + 1))(*e, None)
+        rc = c.posix_spawn(ctypes.byref(ctypes.c_int()), os.fsencode(argv[0]), None, ctypes.byref(a), v, n)
+        print(f"self-responsible launch failed ({os.strerror(rc)}); starting it plainly", file=sys.stderr)
+except (AttributeError, OSError) as error:
+    print(f"self-responsible launch unavailable ({error}); starting it plainly", file=sys.stderr)
+os.execv(argv[0], argv)
+"""
+
+
+def self_responsible(argv: list) -> list:
+    """ARGV as a launch that makes the app its own responsible process on macOS (SELF_RESPONSIBLE_EXEC); unchanged
+    elsewhere."""
+    if sys.platform != "darwin":
+        return list(argv)
+    return [sys.executable, "-I", "-S", "-c", SELF_RESPONSIBLE_EXEC, *argv]
 # A caller whose ready state is not Home (scripts/cmux-next/idle_cpu.py: any visible window) sets this to
 # ready(snapshot) -> bool; it replaces only the Home-tab check, never the first_window_frame_committed mark.
 # None (the nightly smoke): home_rendered, Home's tab selected or covered by the first-run page.
@@ -254,7 +301,7 @@ def gui_session_problem() -> str | None:
     if sys.platform != "darwin" or os.environ.get("CMUX_FRESH_SMOKE_SKIP_SESSION_CHECK") == "1":
         return None
     try:
-        name = subprocess.run(["launchctl", "managername"], capture_output=True, text=True, timeout=10).stdout.strip()
+        name = run_bounded(["launchctl", "managername"], capture_output=True, text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return "launchctl managername did not answer"
     return None if name == "Aqua" else f"this process is in a {name or 'unknown'} session, not Aqua (no GUI)"
@@ -315,8 +362,17 @@ def stopped_by_live_copy(bundle_id: str, status: int | None, elapsed: float, cra
 def copy_app(source: Path, root: Path) -> Path:
     dest = root / "app" / source.name
     dest.parent.mkdir(exist_ok=True)
+    # Fleet captures can stage just this validator. Use the clone fast path
+    # when its sibling ships with it and the regular copy in either layout.
+    script_dir = Path(__file__).resolve().parent
+    if (script_dir / "apfs_clone.py").is_file():
+        sys.path.insert(0, str(script_dir))
+        import apfs_clone
+
+        if apfs_clone.clone_directory(source, dest):
+            return dest
     if shutil.which("ditto"):
-        subprocess.run(["ditto", str(source), str(dest)], check=True, timeout=600)
+        run_bounded(["ditto", str(source), str(dest)], check=True, timeout=600)
     else:
         shutil.copytree(source, dest, symlinks=True)
     return dest
@@ -326,7 +382,7 @@ def copy_app_from_dmg(dmg: Path, root: Path) -> Path:
     mount = root / "mnt"
     mount.mkdir()
     try:
-        subprocess.run(["hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", str(mount)],
+        run_bounded(["hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", str(mount)],
                        check=True, stdout=subprocess.DEVNULL, timeout=300)
         apps = sorted(mount.glob("*.app"))
         if not apps:
@@ -358,7 +414,7 @@ def forget_apps(root: Path) -> list[str]:
             if os.path.islink(bundle):  # never take back, through a link, an app the run did not make
                 continue
             try:
-                if subprocess.run([LSREGISTER, "-u", bundle], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                if run_bounded([LSREGISTER, "-u", bundle], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   timeout=60).returncode == 0:
                     forgotten.append(bundle)
             except (OSError, subprocess.SubprocessError):
@@ -372,7 +428,7 @@ def detach(mount: Path) -> None:
         return
     for args in (["hdiutil", "detach", str(mount)], ["hdiutil", "detach", "-force", str(mount)]):
         try:
-            if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120).returncode == 0:
+            if run_bounded(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120).returncode == 0:
                 return
         except (OSError, subprocess.SubprocessError):
             pass
@@ -389,6 +445,23 @@ UPDATER_OFF_VARIABLE = "CMUX_DISABLE_AUTO_UPDATE"
 # writes launch_shell.* and the board's saved-image row (app_warm_launch_stub_visible_idle_median_ms) fills beside the
 # relaunch-to-Home row, which then times the launch a person gets, stage 0 included.
 LAUNCH_SHELL_VARIABLE = "CMUX_NEXT_LAUNCH_SHELL"
+
+
+# A bench arm's own app variables (scripts/measure/beachball-long-chat.sh arm-env=): CMUX_FRESH_HOME_ARM_ENV="K=V+K=V"
+# names them, and only the names here may reach the app; every other runner variable stays out, as below.
+ARM_ENV_VARIABLE = "CMUX_FRESH_HOME_ARM_ENV"
+ARM_ENV_ALLOWED = frozenset({"CMUX_NEXT_LARGE_CHAT_RENDERERS"})
+
+
+def arm_env(text: str | None) -> dict[str, str]:
+    """TEXT's K=V+K=V pairs; ValueError for a name outside ARM_ENV_ALLOWED or an item with no '='."""
+    pairs: dict[str, str] = {}
+    for item in filter(None, (text or "").split("+")):
+        name, sep, value = item.partition("=")
+        if not sep or name not in ARM_ENV_ALLOWED:
+            raise ValueError(f"arm env {item!r}: only {sorted(ARM_ENV_ALLOWED)} may reach the app, as NAME=VALUE")
+        pairs[name] = value
+    return pairs
 
 
 def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False,
@@ -419,6 +492,7 @@ def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = Fals
         env[UPDATER_OFF_VARIABLE] = "1"
     if launch_shell:
         env[LAUNCH_SHELL_VARIABLE] = "1"
+    env.update(arm_env(os.environ.get(ARM_ENV_VARIABLE)))
     return env
 
 
@@ -476,7 +550,7 @@ class DefaultsAside:
         self.lock = None
 
     def defaults(self, *args: str) -> int:
-        return subprocess.run([self.tool, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        return run_bounded([self.tool, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               timeout=60).returncode
 
     def holds_keys(self) -> bool:
@@ -569,7 +643,7 @@ def defaults_before(bundle_id: str) -> dict:
     if not tool:
         return {}
     try:
-        done = subprocess.run([tool, "export", bundle_id, "-"], capture_output=True, timeout=60)
+        done = run_bounded([tool, "export", bundle_id, "-"], capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
         return {"error": f"defaults export: {error}"}
     if done.returncode != 0:
@@ -604,7 +678,31 @@ def snapshot(socket_path: Path, timeout: float = 5.0, request: int = 1) -> dict 
     except (OSError, ValueError):
         return None
     result = reply.get("result")
-    return result if isinstance(result, dict) else None
+    if not isinstance(result, dict):
+        return None
+    docks = control_call(socket_path, "docks.state", timeout, request + 1)
+    if isinstance(docks, dict):
+        result["window_docks"] = docks.get("window_docks") or []
+    return result
+
+
+def control_call(socket_path: Path, method: str, timeout: float, request: int) -> object:
+    """One control-socket call's result, None while it does not answer or answers an error."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(socket_path))
+            sock.sendall(json.dumps({"id": request, "method": method, "params": {}}).encode() + b"\n")
+            buffer = b""
+            while b"\n" not in buffer:
+                chunk = sock.recv(1 << 20)
+                if not chunk:
+                    return None
+                buffer += chunk
+        reply = json.loads(buffer.split(b"\n", 1)[0])
+    except (OSError, ValueError):
+        return None
+    return reply.get("result") if isinstance(reply, dict) else None
 
 
 def app_daemons(app: Path) -> tuple[list[str], list[str]]:
@@ -643,12 +741,106 @@ def daemon_at_end(socket_path: Path, app: Path) -> list[dict]:
     return reads
 
 
+def new_tab_sync(socket_path: Path, deadline: float) -> tuple[str, dict | None]:
+    """Probe the read barrier that refused New Tab on build 4905109572501 (ControlRouter+Barrier.swift).
+    One read only. Never log the snapshot or the error's cause. A slow or lost reply is inconclusive."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(max(0, deadline - time.monotonic()))
+            sock.connect(str(socket_path))
+            sock.settimeout(max(0, deadline - time.monotonic()))
+            sock.sendall(b'{"id":5,"method":"snapshot.get","params":{"after":"sync"}}\n')
+            line = bytearray()
+            while len(line) < 1 << 20:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return "unknown", None
+                sock.settimeout(left)
+                chunk = sock.recv(65536)
+                if not chunk:
+                    return "unknown", None
+                line.extend(chunk)
+                if b"\n" in chunk:
+                    break
+            else:
+                return "unknown", None
+        reply = json.loads(line.partition(b"\n")[0])
+    except (OSError, ValueError, RecursionError):
+        return "unknown", None
+    if time.monotonic() >= deadline or not isinstance(reply, dict) or reply.get("id") != 5:
+        return "unknown", None
+    result, error = reply.get("result"), reply.get("error")
+    if reply.get("ok") is True and isinstance(result, dict) and result.get("sequence") is not None:
+        return "ready", result
+    if isinstance(error, dict) and error.get("code") == "unavailable":
+        data = error.get("data")
+        if isinstance(data, dict) and data.get("not_run") is True:
+            return "not_run", None
+    return "unknown", None
+
+
+def tab_ids(result: dict | None) -> set[str] | None:
+    """Compare complete tab lists only. A missing baseline could make an existing tab look new."""
+    if result is None:
+        return None
+    try:
+        topology = result["topology"]
+        if topology["daemon_state"] != "connected" or topology.get("daemon_failure"):
+            return None
+        nodes = [topology]
+        for field in ("workspaces", "screens", "panes", "tabs"):
+            if any(not isinstance(node[field], list) for node in nodes):
+                return None
+            nodes = [child for node in nodes for child in node[field]]
+        ids = {tab["id"] for tab in nodes}
+    except (KeyError, TypeError):
+        return None
+    if ids and len(ids) == len(nodes) and all(isinstance(key, str) and key.strip() for key in ids):
+        return ids
+    return None
+
+
+def new_tab_action(app: Path, socket_path: Path, env: dict[str, str], baseline: dict | None) -> str:
+    """One signed canary action in this launch's private home. No new launch or retry.
+    The command and confirming barrier share three seconds, plus process cleanup on timeout.
+    Neither CLI output nor tab IDs leave this probe. Only a fresh ID proves creation."""
+    before = tab_ids(baseline)
+    if not before or run_bounded is subprocess.run:  # standalone captures lack process-tree cleanup
+        return "unknown"
+    cli = app / "Contents" / "Resources" / "bin" / "cmux"
+    budget = 3
+    deadline = time.monotonic() + budget
+    try:
+        done = run_bounded([str(cli), "--app-socket", str(socket_path), "--json", "tab", "new-page"],
+                           cwd=env["HOME"], env={**env, "CMUX_SOCKET_PATH": str(socket_path)},
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=budget)
+    except subprocess.TimeoutExpired:
+        # The app might already have taken the action. Never retry it or judge the build on a slow host.
+        log("New Tab CLI timed out, creation unknown")
+        return "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if time.monotonic() >= deadline:
+        log("New Tab CLI exceeded the probe budget, creation unknown")
+        return "unknown"
+    if done.returncode:
+        return "action_failed" if done.returncode > 0 else "unknown"
+    _, result = new_tab_sync(socket_path, deadline)
+    after = tab_ids(result)
+    if time.monotonic() >= deadline:
+        log("New Tab confirmation timed out, creation unknown")
+        return "unknown"
+    if not after:
+        return "unknown"
+    return "created" if after - before else "no_new_id"
+
+
 def computer_use_at_end(app: Path, env: dict[str, str]) -> dict:
     """The bundled CLI reaches its own daemon by bundle identity. Keep only its status fields in the report."""
     cli = app / "Contents" / "Resources" / "bin" / "cmux"
     try:
         # Its caller retries for 30 s and a final worker endpoint request can take another 10 s.
-        done = subprocess.run([str(cli), "computer-use", "status", "--json"], env=env, cwd=env["HOME"],
+        done = run_bounded([str(cli), "computer-use", "status", "--json"], env=env, cwd=env["HOME"],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
         reply = json.loads(done.stderr if done.returncode else done.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
@@ -700,13 +892,27 @@ def visible_windows(snap: dict | None) -> int:
     return sum(1 for window in windows if isinstance(window, dict) and window.get("visible"))
 
 
-def home_tab(snap: dict | None) -> dict | None:
-    """Home's page tab, selected in a pane of a workspace a visible window shows; None otherwise."""
+def shown_workspaces(snap: dict | None) -> set:
+    """Workspaces a visible window shows: its stage's, and each of its unhidden edge docks' (`docks.state`
+    `window_docks`, which `snapshot()` folds in). Home is the store's home workspace docked at the window's
+    left edge (HomeService.ensureHomeWorkspace, then windowHomes.ensureDocks), so it is never a window's
+    `workspace`: a fresh install revealed Home in about 4 s while a stage-only check missed it for 150 s."""
     topology = (snap or {}).get("topology") or {}
-    shown = {window.get("workspace") for window in topology.get("windows") or []
-             if isinstance(window, dict) and window.get("visible")}
+    visible = [window for window in topology.get("windows") or [] if isinstance(window, dict) and window.get("visible")]
+    shown = {window.get("workspace") for window in visible}
+    windows = {window.get(field) for window in visible for field in ("id", "key")} - {None}
+    for dock in (snap or {}).get("window_docks") or []:
+        if isinstance(dock, dict) and not dock.get("hidden") and dock.get("window") in windows:
+            shown.add(dock.get("workspace"))
+    return shown - {None}
+
+
+def home_tab(snap: dict | None) -> dict | None:
+    """Home's page tab, selected in a pane of a workspace a visible window shows (stage or dock); None otherwise."""
+    topology = (snap or {}).get("topology") or {}
+    shown = shown_workspaces(snap)
     for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
             continue
         for screen in workspace.get("screens") or []:
             for pane in (screen or {}).get("panes") or []:
@@ -723,10 +929,9 @@ def first_run_home_tab(snap: dict | None) -> dict | None:
     its first-run page is what covers Home.
     """
     topology = (snap or {}).get("topology") or {}
-    shown = {window.get("workspace") for window in topology.get("windows") or []
-             if isinstance(window, dict) and window.get("visible")}
+    shown = shown_workspaces(snap)
     for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
             continue
         for screen in workspace.get("screens") or []:
             for pane in (screen or {}).get("panes") or []:
@@ -738,11 +943,34 @@ def first_run_home_tab(snap: dict | None) -> dict | None:
     return None
 
 
+def first_chat_tab(snap: dict | None) -> dict | None:
+    """An agent chat tab selected on a visible window's stage; None otherwise.
+
+    A fresh launch opens the first agent chat in its own workspace (OnboardingService.openFirstChat, #48416), so
+    the window shows that chat, not Home, and the app writes no first-run mark: every such launch failed as
+    "Home did not render ... first_run.history_import_shown missing" with the chat up.
+    """
+    topology = (snap or {}).get("topology") or {}
+    staged = {window.get("workspace") for window in topology.get("windows") or []
+              if isinstance(window, dict) and window.get("visible")} - {None}
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & staged:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                for tab in (pane or {}).get("tabs") or []:
+                    if isinstance(tab, dict) and tab.get("kind") == "agent" and tab.get("id") == pane.get("selected_tab"):
+                        return tab
+    return None
+
+
 def home_rendered(snap: dict | None, marks: dict[str, float]) -> bool:
-    """A visible window committed a frame showing Home, or the first-run page the app opened over Home."""
+    """A visible window committed a frame showing Home, the first-run page the app opened over Home, or the first
+    agent chat the app opens on a fresh launch."""
     if RENDER_MARK not in marks:
         return False
-    return bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+    return (bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+            or bool(first_chat_tab(snap)))
 
 
 def host_load() -> float | None:
@@ -985,7 +1213,7 @@ def not_of_launch(path: Path, pid: int, app: Path, earlier: frozenset[int], star
 def user_processes() -> list[tuple[int, str]]:
     """(pid, command line) of this user's other processes."""
     try:
-        out = subprocess.run(["ps", "-ww", "-o", "pid=", "-o", "args=", "-U", str(os.getuid())],
+        out = run_bounded(["ps", "-ww", "-o", "pid=", "-o", "args=", "-U", str(os.getuid())],
                              capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -1020,7 +1248,7 @@ def terminal_host_pids(root: Path) -> list[int]:
             continue
         try:
             # Only this pid: BSD ps adds selections together, so `-p PID -U UID` would list every process of the user.
-            lines = subprocess.run(["ps", "-ww", "-o", "uid=,args=", "-p", str(pid)],
+            lines = run_bounded(["ps", "-ww", "-o", "uid=,args=", "-p", str(pid)],
                                    capture_output=True, text=True, timeout=30).stdout.splitlines()
         except (OSError, subprocess.SubprocessError):
             continue
@@ -1155,7 +1383,7 @@ def system_log_errors(pid: int, since: float, limit: int = 40) -> list[str]:
         return []
     start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since))
     try:
-        out = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", start, "--predicate",
+        out = run_bounded(["/usr/bin/log", "show", "--style", "compact", "--start", start, "--predicate",
                               f"processID == {int(pid)} AND (messageType == error OR messageType == fault)"],
                              capture_output=True, text=True, timeout=90).stdout
     except (OSError, subprocess.SubprocessError):
@@ -1165,12 +1393,43 @@ def system_log_errors(pid: int, since: float, limit: int = 40) -> list[str]:
     return (keyed or lines)[:limit]
 
 
-def screenshot(out: Path) -> str | None:
+# The capture gate the measure scripts share (scripts/measure/unattended_capture.py). A checkout without it is treated
+# as unattended: the smoke's CI jobs check out only the scripts they name (a scheduled run uses main's workflow and
+# its list), and none of them is watched; the shot is only a diagnostic, and a prompt left on a screen nobody answers
+# costs more than its loss.
+UNATTENDED_CAPTURE = Path(__file__).resolve().parents[1] / "measure" / "unattended_capture.py"
+
+
+def screenshot_refusal(gate: Path = UNATTENDED_CAPTURE) -> str | None:
+    """Why this run takes no screenshot, or None when it may. `screencapture` here runs as a child of the job (the
+    runner's bash is its responsible process), so on a screen nobody watches macOS shows '"bash" is requesting to
+    bypass the system private window picker' (Allow / Open System Settings only) and leaves it up for days: on
+    2026-11-30 and 2026-12-01 the nightly launch smoke's shot left one on two shared Macs, and every later run there
+    met it. A person's run (no CI or fleet env, or CMUX_CAPTURE_ATTENDED=1) shoots as before."""
+    try:
+        spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, AttributeError):
+        return f"no capture gate at {gate} (a sparse checkout): not shot, as on any screen nobody watches"
+    except Exception as error:  # a broken gate never fails a good launch, and never shoots
+        return f"the capture gate at {gate} did not load ({type(error).__name__}): not shot"
+    try:
+        return module.capture_refusal()
+    except Exception as error:
+        return f"the capture gate failed ({type(error).__name__}): not shot"
+
+
+def screenshot(out: Path, refusal: Callable[[], str | None] = screenshot_refusal) -> str | None:
     if shutil.which("screencapture") is None:
+        return None
+    refused = refusal()
+    if refused:
+        print(f"fresh-home smoke: no screenshot: {refused}", file=sys.stderr)
         return None
     path = out / "fresh-home.png"
     try:
-        ok = subprocess.run(["screencapture", "-x", str(path)], stdout=subprocess.DEVNULL,
+        ok = run_bounded(["screencapture", "-x", str(path)], stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, timeout=20).returncode == 0
     except (OSError, subprocess.SubprocessError):
         ok = False
@@ -1197,13 +1456,14 @@ def wait_for_marks(marks_fd: int | None, seconds: float) -> None:
 
 def watch(process: subprocess.Popen, marks_fd: int, marks_path: Path, socket_path: Path,
           seconds: float, startup_timeout: float, seed: dict | None = None, scan_wait: float = 0.0,
-          daemon: bool = False, env: dict[str, str] | None = None) -> dict:
+          daemon_app: Path | None = None, env: dict[str, str] | None = None) -> dict:
     """Until SECONDS have passed with Home rendered (or STARTUP_TIMEOUT without it), or the app exits.
 
     SEED (the seeded arm): the callers' READY does not apply, and once Home rendered the watch also goes on until
     the app's cookie sync saved its baseline of the seeded store, at most SCAN_WAIT seconds after launch.
 
-    DAEMON: with Home rendered and the app up, daemon_at_end; not with a caller's READY, which is not Home.
+    DAEMON_APP is the exact app copy to check once Home renders and the app is up, without a caller's READY.
+    Popen.args[0] still names Python after self_responsible execs the app on macOS.
 
     `host` in what it returns: the count of CPUs and the host's load at the launch and when Home rendered, so that
     a reader can tell a slow launch on a loaded host from a slow app. It changes no verdict."""
@@ -1250,15 +1510,15 @@ def watch(process: subprocess.Popen, marks_fd: int, marks_path: Path, socket_pat
                     break
             # Until Home: a new mark ends the wait at once. After it the marks are only kept.
             wait_for_marks(None if marks_ended or rendered_at is not None else marks_fd, WATCH_TICK)
-    reads, app = None, Path(process.args[0]).parents[2]  # the launch's app copy
-    computer_use = None
-    if daemon and status is None and rendered_at is not None and ready is None:
-        reads = daemon_at_end(socket_path, app)
+    reads = computer_use = down = None
+    if daemon_app is not None and status is None and rendered_at is not None and ready is None:
+        reads = daemon_at_end(socket_path, daemon_app)
         if env is not None and reads[-1]["state"] == "connected" and reads[-1].get("of_launch", True):
-            computer_use = computer_use_at_end(app, env)
+            computer_use = computer_use_at_end(daemon_app, env)
         status = process.poll()
+        down = daemon_down(reads, daemon_app)
     seen = {"snapshot": snap, "rendered_at": rendered_at, "exit": status, "daemon": reads,
-            "daemon_down": daemon_down(reads, app), "computer_use": computer_use,
+            "daemon_down": down, "computer_use": computer_use,
             "seconds_up": round(time.monotonic() - started, 1), "host": host}
     if seed is not None:
         seen["cookie_sync"] = {**seed, "scanned_at": scanned_at, "scanned_hosts": (scan or {}).get("hosts")}
@@ -1393,8 +1653,8 @@ def launch_seeded(args: argparse.Namespace, root: Path, launch: dict, arm: dict,
                 arm["live_copies"] = live_copies(bundle_id)
                 launched_wall = time.time() - 1
                 with open(sub / "app.log", "wb") as app_log:
-                    process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable),
-                                                "-ApplePersistenceIgnoreState", "YES"],
+                    process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
+                                                                 "-ApplePersistenceIgnoreState", "YES"]),
                                                env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                                stderr=subprocess.STDOUT, pass_fds=(marks_write,),
                                                start_new_session=True)
@@ -1405,7 +1665,8 @@ def launch_seeded(args: argparse.Namespace, root: Path, launch: dict, arm: dict,
                 startup = min(max(args.seeded_seconds, args.startup_timeout), SEEDED_STARTUP_LIMIT)
                 scan_wait = float(os.environ.get("CMUX_FRESH_SMOKE_SEEDED_SCAN_WAIT_SECONDS", SEEDED_SCAN_WAIT))
                 seen.update(watch(process, marks_read, marks_path, socket_path, args.seeded_seconds, startup,
-                                  seed=seed, scan_wait=max(args.seeded_seconds, scan_wait), daemon=args.daemon, env=env))
+                                  seed=seed, scan_wait=max(args.seeded_seconds, scan_wait),
+                                  daemon_app=app if args.daemon else None, env=env))
             finally:
                 stop_child(process)
                 stop(own_pids(root))
@@ -1543,8 +1804,8 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
                 env = fresh_env(root, socket_path, marks_write, launch_shell=True)
                 log(f"==> warm launch {i} of {args.warm}: the same HOME={env['HOME']}, {args.warm_seconds:.0f}s")
                 with open(root / f"app-warm{i}.log", "wb") as app_log:
-                    process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable),
-                                                "-ApplePersistenceIgnoreState", "YES"],
+                    process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
+                                                                 "-ApplePersistenceIgnoreState", "YES"]),
                                                env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                                stderr=subprocess.STDOUT, pass_fds=(marks_write,),
                                                start_new_session=True)
@@ -1614,14 +1875,15 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         report["live_copies"] = live_copies(bundle_id)
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
-            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"],
+            process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
+                                                         "-ApplePersistenceIgnoreState", "YES", *LAUNCH_ARGS]),
                                        env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                        stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
         report["pid"] = process.pid
         os.close(marks_write)
         try:
             seen = watch(process, marks_read, marks_path, socket_path, args.seconds,
-                         max(args.seconds, args.startup_timeout), daemon=args.daemon, env=env)
+                         max(args.seconds, args.startup_timeout), daemon_app=app if args.daemon else None, env=env)
         finally:
             os.close(marks_read)
         report.update(seen)
@@ -1638,6 +1900,17 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         journey_failures = []
         if AFTER_RENDER is not None and seen["exit"] is None and seen["rendered_at"] is not None:
             journey_failures = list(AFTER_RENDER(process, socket_path, env, app, out, report) or [])
+        # The pre-publication smoke owns a fresh home and checks whose daemon connected. A socket
+        # from another launch tells us nothing about this DMG. Keep this observation out of the verdict.
+        reads = seen.get("daemon")
+        if (args.daemon and SEEDED in args.arms and seen["exit"] is None and not seen["daemon_down"]
+                and reads and reads[-1]["state"] == "connected" and reads[-1].get("of_launch", True)):
+            report["empty_home_sync"], baseline = new_tab_sync(socket_path, time.monotonic() + 1)
+            log(f"New Tab sync: {report['empty_home_sync']}")
+            if report["empty_home_sync"] == "ready" and not args.warm and AFTER_RENDER is None and PREPARE_HOME is None:
+                started = time.monotonic()
+                report["empty_home_new_tab"] = new_tab_action(app, socket_path, env, baseline)
+                log(f"New Tab action: {report['empty_home_new_tab']} ({time.monotonic() - started:.3f}s, report only)")
         stop_child(process)
         stop(own_pids(root))
         if args.warm and seen["exit"] is None and seen["rendered_at"] is not None and not journey_failures:

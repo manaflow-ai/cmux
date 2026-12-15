@@ -7,7 +7,7 @@ Above `needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, buil
 
     # The build jobs too: the record says whether any of them failed (push_clean).
 
-Above `runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64`:
+Above `runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly`:
 
     # The one-job JIT VM (published-in's), not the mini or a PR-shared Linux runner: the job holds App keys (wake-nightly-next-tick's).
 

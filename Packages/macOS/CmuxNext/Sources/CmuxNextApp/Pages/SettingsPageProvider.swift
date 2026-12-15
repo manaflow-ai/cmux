@@ -43,8 +43,7 @@ final class SettingsPageProvider: PageProvider {
     var devicesState: (@MainActor () -> JSONValue)?
     /// Settings > Accounts > Cloud Environments (``CloudEnvironmentsSettings``).
     var environments: CloudEnvironmentsSettings?
-    /// Settings > Cloud > Compute (``CloudAllotmentPage``): only the read; `cmux.settings.cloud.allotment.set` stays unknown here.
-    var allotment: CloudAllotmentPage?
+    var allotment: CloudAllotmentPage?, cloudPlan: (@MainActor () -> JSONValue)?
     var devicesRun: (@MainActor (JSONValue) async throws -> JSONValue)?
     /// Settings > Privacy > Shared Links (``SettingsSharedLinks``): this Mac's chat shares, and Revoke.
     var sharesList: (@MainActor () async throws -> JSONValue)?
@@ -148,7 +147,7 @@ final class SettingsPageProvider: PageProvider {
         }
     }
 
-    private func requirePersonsGesture(_ c: PageCallContext) throws { guard c.page == PageDescriptor.settings.id, c.userGesture, let event = c.gestureEvent, personBacksGesture?(event) == true, wideningGate.claimGesture(event) else { throw Self.personOnly } } // The person's own HID-backed click or key here, spent once.
+    func requirePersonsGesture(_ c: PageCallContext) throws { guard c.page == PageDescriptor.settings.id, c.userGesture, let event = c.gestureEvent, personBacksGesture?(event) == true, wideningGate.claimGesture(event) else { throw Self.personOnly } } // The person's own HID-backed click or key here, spent once.
 
     /// A host the App wires in (nil in tests without an app), or the page's `cmux.page.unavailable`.
     private static func host<Host>(_ host: Host?, _ name: String) throws -> Host {
@@ -229,6 +228,7 @@ final class SettingsPageProvider: PageProvider {
         case "cmux.settings.environments.state": return try await Self.host(environments, "environments").pageState()
         case "cmux.settings.environments.run": return try await Self.host(environments, "environments").runPage(params)
         case "cmux.settings.cloud.allotment.get": return try await Self.host(allotment, "allotment").read()
+        case "cmux.settings.cloud.plan.get": return try Self.host(cloudPlan, "cloud plan")()
         case "cmux.settings.devices.state": return try Self.host(devicesState, "devices")()
         case "cmux.settings.shares.list": return try await Self.host(sharesList, "shares")()
         case "cmux.settings.shares.revoke":

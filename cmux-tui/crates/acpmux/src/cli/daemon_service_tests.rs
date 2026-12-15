@@ -76,9 +76,9 @@ impl Machine for Fake {
         let argv = if program == "sh" {
             let script = args.last().copied().unwrap_or_default();
             self.scripts.borrow_mut().push(script.to_owned());
-            if script == crate::cli::host_enroll::guarded_install_script() {
+            if script == crate::host_enroll::guarded_install_script() {
                 TIMER.to_owned()
-            } else if script == crate::cli::host_enroll::update_probe_script() {
+            } else if script == crate::host_enroll::update_probe_script() {
                 PROBE.to_owned()
             } else {
                 "sh -c SCRIPT".to_owned()
@@ -178,6 +178,61 @@ fn linux_writes_enables_and_starts_the_unit() {
             "systemctl --user start acpmux.service",
         ]
     );
+}
+
+#[test]
+fn a_restart_with_no_unit_installs_it_and_hands_the_daemon_over() {
+    let mut m = Fake::new(true)
+        .answer("systemctl --user is-enabled acpmux.service", Some((4, "not-found\n", "")))
+        .answer("systemctl --user is-active --quiet acpmux.service", Some((3, "", "")));
+    m.running = true;
+    let report = adopt_into_unit(&m, true).expect("installed").unwrap();
+    assert_eq!(report.state, State::Running);
+    assert!(unit_path(&m.home()).exists());
+    let calls = m.calls();
+    let shutdown = calls.iter().position(|c| c == "acpmux daemon shutdown").expect("shutdown");
+    let start = calls.iter().position(|c| c == "systemctl --user start acpmux.service").unwrap();
+    assert!(shutdown < start, "{calls:?}");
+    // An older systemd says it on stderr.
+    let mut old = Fake::new(true).answer(
+        "systemctl --user is-enabled acpmux.service",
+        Some((
+            1,
+            "",
+            "Failed to get unit file state for acpmux.service: No such file or directory",
+        )),
+    );
+    old.running = true;
+    assert!(adopt_into_unit(&old, true).is_some());
+}
+
+#[test]
+fn a_restart_leaves_a_masked_or_known_unit_and_other_homes_alone() {
+    for word in ["masked\n", "masked-runtime\n", "disabled\n", "enabled\n"] {
+        let answer = Some((1, word, ""));
+        let mut m = Fake::new(true).answer("systemctl --user is-enabled acpmux.service", answer);
+        m.running = true;
+        assert!(adopt_into_unit(&m, true).is_none(), "{word}");
+        assert!(!m.called("systemctl --user enable"), "{word}");
+    }
+    let mut m = Fake::new(true)
+        .answer("systemctl --user is-enabled acpmux.service", Some((4, "not-found\n", "")));
+    m.running = true;
+    assert!(adopt_into_unit(&m, false).is_none(), "a non-default home");
+    m.running = false;
+    assert!(adopt_into_unit(&m, true).is_none(), "no daemon to hand over");
+    let mut mac = Fake::new(false);
+    mac.running = true;
+    assert!(adopt_into_unit(&mac, true).is_none());
+    // A unit file already in place (a masked one is a /dev/null symlink there) is never rewritten.
+    let mut placed = Fake::new(true)
+        .answer("systemctl --user is-enabled acpmux.service", Some((4, "not-found\n", "")));
+    placed.running = true;
+    let path = unit_path(&placed.home());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "").unwrap();
+    assert!(adopt_into_unit(&placed, true).is_none());
+    assert!(placed.calls().is_empty(), "{:?}", placed.calls());
 }
 
 #[test]
@@ -294,10 +349,7 @@ fn linux_install_ends_with_the_update_timer_and_a_rerun_is_the_same() {
     assert_eq!(&calls[start + 1..], [TIMER, PROBE], "the timer once the service runs, then read");
     assert_eq!(
         *m.scripts.borrow(),
-        [
-            crate::cli::host_enroll::guarded_install_script(),
-            crate::cli::host_enroll::update_probe_script()
-        ],
+        [crate::host_enroll::guarded_install_script(), crate::host_enroll::update_probe_script()],
         "machine enroll --fix's own install"
     );
     assert!(m.scripts.borrow()[0].contains(&hosts::install_script()), "setup's unit text");

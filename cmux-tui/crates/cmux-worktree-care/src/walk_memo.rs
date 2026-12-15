@@ -13,6 +13,10 @@
 //!   the times of its folder, index, HEAD, reflog and its branch's refs)
 //!   moves or their time to live ends.
 //!
+//! - a folder's newest change as a cache family listed it (`/tmp`'s entries,
+//!   per-child folders), walked again when the folder's own time moves, its
+//!   time to live ends while the walk budget lasts, or it was never walked.
+//!
 //! Both only describe: before a pass acts on a worktree it reads its facts
 //! afresh (`inventory::rescan` bypasses the memo) and decides again.
 //!
@@ -45,6 +49,17 @@ struct Memo {
     sizes: HashMap<String, SizeEntry>,
     #[serde(default)]
     facts: HashMap<String, FactsEntry>,
+    #[serde(default)]
+    activity: HashMap<String, ActivityEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ActivityEntry {
+    at: u64,
+    seen: u64,
+    /// The folder's own modified time when it was walked.
+    mtime: Option<u64>,
+    newest: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +115,14 @@ pub struct Cost {
     /// Worktrees whose facts were read with git / answered from the memo.
     pub facts_read: u64,
     pub facts_reused: u64,
+    /// Listed folders whose newest change was walked / answered from the memo.
+    #[serde(default)]
+    pub activity_walked: u64,
+    #[serde(default)]
+    pub activity_reused: u64,
+    /// Entries stat'ed by those activity walks.
+    #[serde(default)]
+    pub activity_stats: u64,
 }
 
 impl Cost {
@@ -111,6 +134,9 @@ impl Cost {
         sizes_reused: 0,
         facts_read: 0,
         facts_reused: 0,
+        activity_walked: 0,
+        activity_reused: 0,
+        activity_stats: 0,
     };
 }
 
@@ -159,6 +185,7 @@ pub fn close(now: u64) -> Result<(), String> {
     let fresh = |seen: u64| now.saturating_sub(seen) < FORGET_MS;
     open.memo.sizes.retain(|_, e| fresh(e.seen));
     open.memo.facts.retain(|_, e| fresh(e.seen));
+    open.memo.activity.retain(|_, e| fresh(e.seen));
     let bytes = serde_json::to_vec(&open.memo).map_err(|e| e.to_string())?;
     let path = open.dir.join(FILE);
     let tmp = open.dir.join(format!("{FILE}.{}.tmp", std::process::id()));
@@ -238,6 +265,47 @@ pub(crate) fn sizes(
         }
     });
     sizes
+}
+
+/// `walk()`'s answer for `path` (its newest change, and the entries it
+/// stat'ed), from the memo while it stands: the folder's own time unchanged
+/// and walked within its time to live, or older but the walk budget spent.
+/// A folder never walked, or whose own time moved, is always walked.
+pub(crate) fn activity(
+    path: &Path,
+    mtime: Option<u64>,
+    now: u64,
+    walk: impl FnOnce() -> (Option<u64>, u64),
+) -> Option<u64> {
+    let key = path.display().to_string();
+    let reused = with(|open| {
+        let open = open.as_mut()?;
+        let entry = open.memo.activity.get_mut(&key)?;
+        if mtime.is_none() || entry.mtime != mtime {
+            return None;
+        }
+        let due = now.saturating_sub(entry.at) >= ttl(&key);
+        if due && open.budget > 0 {
+            return None;
+        }
+        entry.seen = now;
+        Some(entry.newest)
+    });
+    if let Some(newest) = reused {
+        count(|c| c.activity_reused += 1);
+        return newest;
+    }
+    let (newest, spent) = walk();
+    count(|c| {
+        c.activity_walked += 1;
+        c.activity_stats += spent;
+    });
+    with(|open| {
+        let Some(open) = open.as_mut() else { return };
+        open.budget = open.budget.saturating_sub(spent);
+        open.memo.activity.insert(key, ActivityEntry { at: now, seen: now, mtime, newest });
+    });
+    newest
 }
 
 /// The facts last read at `path`, while `sig` still matches and they stand.

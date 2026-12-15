@@ -30,7 +30,11 @@ struct CloudSignInEnrollCallerTests {
             guard let auth else { return .none }
             return CloudSignInEnroll.signedInPerson(restoring: false, completingSignIn: auth.completingSignIn,
                                                     signedIn: auth.userID != nil, userID: auth.userID)
-        }, accessToken: { token?() ?? auth.map { $0.token } ?? "access" }, hub: "https://hub.example", buildTag: nil,
+        }, accessToken: {
+            // A test's own mint answers alone: its nil is a failed mint, never the default token.
+            if let token { return token() }
+            return auth.map { $0.token } ?? "access"
+        }, hub: "https://hub.example", buildTag: nil,
         recordLeave: { userId, at in
             acpmux.recorded.append(userId)
             acpmux.signedOutAt.append(at)

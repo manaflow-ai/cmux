@@ -74,6 +74,8 @@ async fn it_mints_a_ticket_subscribes_on_welcome_and_prints_each_frame() {
         let post = ticket(&listener, r#"{"ticket":"tk1"}"#).await;
         let (socket, _) = listener.accept().await.unwrap();
         let mut seen = (String::new(), String::new());
+        // tungstenite's handshake Callback fixes this Result type, so its Err cannot be boxed here.
+        #[allow(clippy::result_large_err)]
         let callback = |request: &Request, mut response: Response| {
             let header = |name: &str| {
                 request
@@ -92,7 +94,17 @@ async fn it_mints_a_ticket_subscribes_on_welcome_and_prints_each_frame() {
         let mut ws = tokio_tungstenite::accept_hdr_async(socket, callback).await.unwrap();
         ws.send(Message::Text(r#"{"t":"welcome"}"#.into())).await.unwrap();
         let subscribe = ws.next().await.unwrap().unwrap();
-        ws.send(Message::Text(r#"{"t":"snapshot","stream":"cloud:team_1"}"#.into())).await.unwrap();
+        ws.send(Message::Ping(b"keepalive".as_slice().into())).await.unwrap();
+        let pong = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(pong, Message::Pong(b"keepalive".as_slice().into()));
+        ws.send(Message::Binary(br#"{"t":"snapshot","stream":"cloud:team_1"}"#.as_slice().into()))
+            .await
+            .unwrap();
+        ws.send(Message::Text("[]".into())).await.unwrap();
         ws.send(Message::Text("not json".into())).await.unwrap();
         ws.send(Message::Text(r#"{"t":"ephemeral","event":"cloud.spare.ready"}"#.into()))
             .await
@@ -108,7 +120,7 @@ async fn it_mints_a_ticket_subscribes_on_welcome_and_prints_each_frame() {
     });
     let mut lines = Vec::new();
     let last = watch(&input(&format!("http://{address}"), Some("team_1")), &mut |line: &Value| {
-        lines.push(line.clone())
+        lines.push(line.clone());
     })
     .await;
     assert_eq!(

@@ -320,43 +320,6 @@ fn place_lines(
     }
 }
 
-/// A line of icon-only items: row-height squares, no gap unless the section
-/// sets one, wrapped when they do not fit. Leading lines put the first glyph
-/// on the rows' glyph column.
-fn place_icon_line(
-    section: &Section,
-    column: f64,
-    (x, y): (f64, f64),
-    width: f64,
-    icon_widths: &HashMap<String, f64>,
-    m: &Metrics,
-) -> Flow {
-    let side = m.row_height;
-    let gap = gap_of(section).unwrap_or(0.0);
-    let align = align_of(section);
-    let shift = if align == Alignment::Leading { 0f64.max(column - side / 2.0) } else { 0.0 };
-    let icon = |item: &Item| icon_widths.get(&item.id).copied().unwrap_or(side);
-    let widest = section
-        .items
-        .iter()
-        .map(icon)
-        .fold(None, |widest: Option<f64>, w| Some(widest.map_or(w, |v| v.max(w))));
-    let widest = widest.unwrap_or(side);
-    let per_line = 1.max(int((width - shift + gap) / (widest + gap)));
-    let tile = |item: &Item| RowKind::Tile { item: item.id.clone(), section: section.id.clone() };
-    let lines = Lines { gap, align, line_height: side, full_line: None };
-    let mut flow = lay(
-        &chunk(&section.items, per_line),
-        &tile,
-        &icon,
-        (x + shift, y),
-        0f64.max(width - shift),
-        lines,
-    );
-    flow.fixed_gap = Some(gap);
-    flow
-}
-
 /// Equal tiles in `columns` (none: as many as fit at the minimum tile width).
 /// Fitted columns (or fill) stretch the tiles to the width; fixed columns
 /// keep the tile size and place every line by the leftover of a full line,
@@ -571,7 +534,7 @@ impl RegionLayout {
 }
 
 /// `CGRect.contains`: the min edges in, the max edges out.
-fn contains(frame: &Rect, x: f64, y: f64) -> bool {
+pub(crate) fn contains(frame: &Rect, x: f64, y: f64) -> bool {
     frame.width != 0.0
         && frame.height != 0.0
         && x >= frame.min_x()
@@ -735,15 +698,14 @@ pub fn make(band: &Band) -> RegionLayout {
                     if index > 0 {
                         y += m.row_gap;
                     }
-                    result.rows.push(Row {
-                        kind: RowKind::Item { item: item.id.clone(), section: section.id.clone() },
-                        frame: Rect {
-                            x,
-                            y,
-                            width: 0f64.max(inner_width - trim),
-                            height: m.row_height,
-                        },
-                    });
+                    result.rows.push(list_row(
+                        section,
+                        item,
+                        x,
+                        y,
+                        0f64.max(inner_width - trim),
+                        m,
+                    ));
                     y += m.row_height;
                 }
                 let count = section.items.len() as i64;
@@ -785,7 +747,7 @@ pub struct Drop {
     pub frame: Rect,
 }
 
-fn union(a: Rect, b: &Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: &Rect) -> Rect {
     let (x0, y0) = (a.min_x().min(b.min_x()), a.min_y().min(b.min_y()));
     let x1 = (a.min_x() + a.width.abs()).max(b.min_x() + b.width.abs());
     let y1 = a.max_y().max(b.max_y());
@@ -995,6 +957,10 @@ pub fn band_heights(p: &BandHeights) -> Heights {
         below: b.max(p.below_capped.min(p.band_floor)),
     }
 }
+
+#[path = "sidebar_region_icon_rows.rs"]
+mod icon_rows;
+use icon_rows::{list_row, place_icon_line};
 
 #[cfg(test)]
 #[path = "sidebar_region_layout_tests.rs"]

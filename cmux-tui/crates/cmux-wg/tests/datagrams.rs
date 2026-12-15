@@ -7,7 +7,7 @@ use std::time::Duration;
 use cmux_transport::{PathKind, ProbeOutcome, SelectorConfig};
 use cmux_wg::testing::sim::{LinkProfile, SimNet, SimSocket, SocketProfile};
 use cmux_wg::testing::{ConfigPair, config_pair};
-use cmux_wg::{Multipath, Priority, SocketPath, WgError, WgNet};
+use cmux_wg::{DatagramDrops, Multipath, Priority, SocketPath, WgError, WgNet};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
@@ -74,10 +74,15 @@ async fn a_datagram_round_trips_and_misdirected_ones_are_refused_or_dropped() {
 /// A bulk upload fills a 20,000 datagram/s bottleneck. Media datagrams
 /// leave before the upload's queued segments, so they wait only for what
 /// is already in the bottleneck's queue, not behind the upload's window.
-/// They start once the upload is past slow start (2 MiB in): the 64-packet
-/// queue holds 3.2 ms, under the delay window's target, so a doubling start
-/// overflows it once whatever the controller, and a datagram sent into that
-/// overflow is lost, which is not what this measures.
+/// They start once the upload is past slow start (2 MiB in).
+///
+/// The 64-packet queue holds 3.2 ms, under the delay window's target, so
+/// the upload overflows it again and again, and the queue drops whatever
+/// arrives while it is full, a datagram of ours included. That loss is the
+/// link's, not the tunnel's, and not what this measures: a frame the
+/// bottleneck dropped is sent again and the frame that arrives is timed.
+/// The tunnel itself may drop none ([`WgNet::datagram_drops`]), and a frame
+/// may only be missing if the bottleneck dropped something meanwhile.
 #[tokio::test(start_paused = true)]
 async fn a_media_datagram_overtakes_a_bulk_upload() {
     let sim = SimNet::new();
@@ -92,13 +97,10 @@ async fn a_media_datagram_overtakes_a_bulk_upload() {
     let mut upload = client.connect(SocketAddr::new(configs.server_v4, 4100)).await.unwrap();
     let mut accepted = listener.accept().await.unwrap();
     let (progress_tx, mut progress) = watch::channel(0usize);
-    tokio::spawn(async move {
+    // The upload runs until the test ends, however long the frames take.
+    let uploading = tokio::spawn(async move {
         let chunk = vec![1u8; 64 * 1024];
-        for _ in 0..128 {
-            if upload.write_all(&chunk).await.is_err() {
-                break;
-            }
-        }
+        while upload.write_all(&chunk).await.is_ok() {}
     });
     tokio::spawn(async move {
         let mut buffer = vec![0u8; 64 * 1024];
@@ -109,18 +111,38 @@ async fn a_media_datagram_overtakes_a_bulk_upload() {
         }
     });
     progress.wait_for(|total| *total >= 2 * 1024 * 1024).await.unwrap();
+    let uploaded_before = *progress.borrow();
 
     let peer = SocketAddr::new(configs.server_v6, MEDIA_PORT);
     let mut worst = Duration::ZERO;
+    let mut lost_to_the_bottleneck = 0;
     for class in [Priority::Media, Priority::Bulk] {
         let mut slowest = Duration::ZERO;
         for frame in 0..10u8 {
-            let sent = Instant::now();
-            ours.send_to(&[frame], peer, class).await.unwrap();
-            let (payload, _) =
-                timeout(Duration::from_secs(5), theirs.recv_from()).await.unwrap().unwrap();
-            assert_eq!(payload, [frame]);
-            slowest = slowest.max(sent.elapsed());
+            let took = loop {
+                let dropped_before = sim.dropped();
+                let sent = Instant::now();
+                ours.send_to(&[frame], peer, class).await.unwrap();
+                match timeout(Duration::from_secs(1), theirs.recv_from()).await {
+                    Ok(received) => {
+                        let (payload, _) = received.unwrap();
+                        assert_eq!(payload, [frame]);
+                        break sent.elapsed();
+                    }
+                    Err(_) => {
+                        assert!(
+                            sim.dropped() > dropped_before,
+                            "{class:?} frame {frame} is missing, yet the bottleneck dropped nothing"
+                        );
+                        lost_to_the_bottleneck += 1;
+                        assert!(
+                            lost_to_the_bottleneck <= 10,
+                            "the bottleneck dropped {lost_to_the_bottleneck} of our frames"
+                        );
+                    }
+                }
+            };
+            slowest = slowest.max(took);
         }
         eprintln!(
             "{class:?} datagram during the upload: slowest {slowest:?} (one way {ONE_WAY:?})"
@@ -129,7 +151,12 @@ async fn a_media_datagram_overtakes_a_bulk_upload() {
             worst = slowest;
         }
     }
-    assert!(*progress.borrow() < 8 * 1024 * 1024, "the upload was still running");
+    eprintln!("frames the bottleneck dropped and the test sent again: {lost_to_the_bottleneck}");
+    assert!(!uploading.is_finished(), "the upload was still running");
+    assert!(*progress.borrow() > uploaded_before, "and still moving data");
+    for (end, drops) in [("client", client.datagram_drops()), ("server", server.datagram_drops())] {
+        assert_eq!(drops, DatagramDrops::default(), "the {end}'s tunnel dropped a datagram");
+    }
     // One way, plus what the bottleneck already queued (at most 64 packets
     // of 50 us), plus one packet time.
     assert!(worst <= ONE_WAY + Duration::from_millis(5), "media waited {worst:?}");

@@ -9,6 +9,7 @@ import unittest, zipfile
 from unittest import mock
 import importlib.util  # noqa: E402
 import os  # noqa: E402
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # tests/git_fixture_env.py turns off git's background maintenance in temp repos.
 _git_fixture_env = importlib.util.spec_from_file_location(
@@ -19,6 +20,9 @@ git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
 _git_fixture_env.loader.exec_module(git_fixture_env)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The bench workers come from a fixture fleet registry (perf-cron.py bench_workers), never from the module.
+os.environ["FLEET_REGISTRY"] = os.path.join(HERE, "fixtures", "perf-cron-fleet-registry.json")
+os.environ.pop("PERF_CRON_BENCH_WORKERS", None)
 spec = importlib.util.spec_from_file_location("perf_cron", os.path.join(HERE, "..", "perf-cron.py"))
 cron = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cron)

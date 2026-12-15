@@ -13,8 +13,6 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift": 2,
    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ProjectPalette.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ClickTraceControl.swift": 1,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/NewTabChoiceMemory.swift": 2,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudFrontedChats.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/AppControl+Input.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TerminalHostDelegate.swift": 1,
@@ -22,11 +20,7 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFEngine+PageProfile.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFMediaBridge.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFPageRendererGC.swift": 1,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserTab+DesignMode.swift": 3,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineChanges.swift": 2,
    "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift": 3,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/PersonalGateway.swift": 1,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift": 15,
    "Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentResponder+Nightly.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LayoutCache.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tooltip/TooltipContentView.swift": 1,
@@ -35,7 +29,6 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefComputerRoute+MachineInput.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient+Act.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift": 2,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/MoveToAutoCloudImport.swift": 2,
    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageInputReadiness.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptPipeline.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextScreenshots/ScreenshotsModel.swift": 1,
@@ -43,7 +36,7 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession+CommentAnchor.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/InstalledBuildRelaunch.swift": 1
   },
-  "total": 62
+  "total": 36
  },
  "perf-gate-ok": {
   "check": "the perf gate",
@@ -51,8 +44,8 @@
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/TextWeightProbe.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/NSWindow+FirstFrame.swift": 1,
    "Packages/macOS/CmuxNext/Sources/CmuxNextDictation/VoiceRoom/VoiceRoomScreenReader.swift": 1,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/ScreenContentView+SnapshotOpen.swift": 1,
-   "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DensityOverlay/DensityOverlayCapture.swift": 1
+   "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/DensityOverlay/DensityOverlayCapture.swift": 1,
+   "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarSpacePaging.swift": 1
   },
   "total": 5
  },
@@ -67,8 +60,9 @@
  "whole-list-ok": {
   "check": "webviews/scripts whole-list-rows check",
   "files": {
-   "webviews/src/agent-session/acpmux/conversation/WhoElseCard.tsx": 2
+   "webviews/src/agent-session/acpmux/conversation/WhoElseCard.tsx": 2,
+   "webviews/src/agent-session/acpmux/permissions/Panel.tsx": 2
   },
-  "total": 2
+  "total": 4
  }
 }

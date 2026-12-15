@@ -23,98 +23,27 @@ nonisolated extension SidebarLayout {
 
     /// `folding`, in place: no copy of the rows when this layout is the only holder of them. False (unchanged) when
     /// the fold cannot be spliced.
+    ///
+    /// The rule is Rust's (`sidebar_layout_fold`, rule `fold`), run on the rows the layout's handle holds
+    /// (`SidebarLayoutChange`): the group, its members and its section's subgroups cross, the member rows it draws
+    /// come back, and the handle keeps following this layout (a fold seeds nothing again).
     mutating func fold(_ group: SidebarGroup, collapsed: Bool, in section: SidebarSection, metrics base: SidebarLayoutMetrics,
                        options o: SidebarLayoutOptions) -> Bool {
-        guard o.filterMatches == nil, o.gap == nil, gapY == nil, o.excludedGroup == nil, o.excludedItem == nil,
-              !o.grouping.isGrouped, !o.hidesWorkspaces,
-              let headerIndex = position(of: .group(group.id)) else { return false }
-        // The chat history's blocks sit at places the full layout leaves (`pinnedChatsY`, `earlierChatsY`); a splice
-        // moves the rows but not those places, so with history shown the list is laid out again.
-        guard pinnedChatsY == nil, earlierChatsY == nil else { return false }
-        // A nested group or a group holding subgroups (remote-groups-DESIGN.md slice 2): its block holds other groups'
-        // rows, so the full layout places them.
-        // A group holding workspaces marked Done draws them behind its "Done (N)" row (`foldingDone`): laid out again.
-        // So does one holding archived workspaces (its "Archived (N)" row), and one longer than the row limit (its
-        // "Show N more" row).
-        // So does one whose members nest under each other (the session tree's lineage: `treeRows` orders them).
-        guard group.parent == nil, !(o.foldsDone && group.workspaces.contains { $0.taskStatus == .done }),
-              !group.workspaces.contains(where: { o.settled.contains($0.id) }),
-              !(o.foldsArchived && group.workspaces.contains(where: \.isArchived)),
-              !(o.archiveSection && (group.isArchived || group.workspaces.contains(where: \.isArchived))),
-              !(o.sinksArchived && group.workspaces.contains(where: \.isArchived)),
-              !(o.sessionTree.map { tree in group.workspaces.contains { tree.parents[$0.id] != nil } } ?? false),
-              o.rowLimit == 0 || group.members.count <= o.rowLimit + 1,
-              !section.nodes.contains(where: { if case let .group(child) = $0 { child.parent == group.id } else { false } }) else { return false }
+        // Archived workspaces sinking to their group's end (`sinksArchived`, #66391) are placed by the full layout.
+        guard !(o.sinksArchived && group.workspaces.contains(where: \.isArchived)), position(of: .group(group.id)) != nil else { return false }
         let m = base.resolved(for: o)
-        let header = rows[headerIndex]
-        guard header.section == section.id else { return false }
-        // The group's block: its header and the member rows right after it.
-        var end = headerIndex + 1
-        while end < rows.count, rows[end].group == group.id, !rows[end].key.isGroupHeader { end += 1 }
-        let oldEnd = Self.blockEnd(header: header, last: end > headerIndex + 1 ? rows[end - 1] : nil, metrics: m)
-
-        let shown = group.workspaces.filter { !o.excludedWorkspaces.contains($0.id) }
-        let shownIDs = Set(shown.map(\.id))
-        let members = group.members.filter { member in
-            switch member {
-            case let .workspace(ws): shownIDs.contains(ws.id)
-            case .item: true
-            }
+        // The section as the rule reads it: this group and the groups nested under it (`has_subgroups`).
+        var listed = section
+        listed.nodes = section.nodes.filter {
+            if case let .group(g) = $0 { g.id == group.id || g.parent == group.id } else { false }
         }
-        guard members.count == header.childCount else { return false } // the members changed too: a structural change
-        // A group of one member named as the group draws that member's row in the header's place
-        // (`SidebarLayout+SoleMember`), not a header over member rows: laid out again.
-        guard Self.soleMember(group, members, hasSubgroups: false, options: o) == nil else { return false }
-        let machineLabel = Self.machineLabel(section, options: o)
-        let parent = header.siblingIndex
-        var built: [SidebarRow] = []
-        var y = header.maxY + m.rowSpacing
-        // Members sit one level in from their header (`make`).
-        let memberDepth = group.depth + 1
-        func workspaceRow(_ ws: SidebarWorkspace, at childIndex: Int, last: Bool) {
-            let content = o.rowContent(ws, machine: machineLabel)
-            let h = m.height(for: content)
-            built.append(SidebarRow(
-                key: .workspace(ws.id), y: y, height: h, section: section.id,
-                group: group.id, siblingIndex: childIndex, parentIndex: parent,
-                isLastInGroup: last, isCollapsed: false, childCount: 0,
-                groupColor: group.color, content: content
-            ))
-            built[built.count - 1].depth = memberDepth
-            y += h + m.rowSpacing
+        let label = SidebarLayout.machineLabel(section, options: o)
+        let op = SidebarLayoutChange.Fold(group: .init(group, machine: label, metrics: m, options: o), collapsed: collapsed,
+                                          section: .init(listed, metrics: m, options: o), active: o.activeWorkspaceID?.rawValue)
+        let members = Dictionary(group.workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1 + group.workspaces.count, to: &self) { id in
+            members[id].map { o.rowContent($0, machine: label) }
         }
-        if collapsed {
-            // The selected workspace, and one selected here before, stay visible members (`make`).
-            let kept = members.indices.compactMap { i -> (Int, SidebarWorkspace)? in
-                guard case let .workspace(member) = members[i], o.shown(inCollapsed: group.id).contains(member.id) else { return nil }
-                return shown.first(where: { $0.id == member.id }).map { (i, $0) }
-            }
-            for (n, (childIndex, ws)) in kept.enumerated() { workspaceRow(ws, at: childIndex, last: n == kept.count - 1) }
-        } else {
-            for (childIndex, member) in members.enumerated() {
-                switch member {
-                case let .workspace(ws):
-                    workspaceRow(ws, at: childIndex, last: childIndex == members.count - 1)
-                case let .item(item):
-                    let content = WorkspaceRowContent()
-                    let h = m.height(for: content)
-                    built.append(SidebarRow(
-                        key: .item(item.id), y: y, height: h, section: section.id,
-                        group: group.id, siblingIndex: childIndex, parentIndex: parent,
-                        isLastInGroup: childIndex == members.count - 1,
-                        isCollapsed: false, childCount: 0, groupColor: group.color, content: content
-                    ))
-                    built[built.count - 1].depth = memberDepth
-                    y += h + m.rowSpacing
-                }
-            }
-        }
-        let newEnd = Self.blockEnd(header: header, last: built.last, metrics: m)
-        var folded = header
-        folded.isCollapsed = collapsed
-        setRow(folded, at: headerIndex)
-        replaceRows((headerIndex + 1)..<end, with: built, shiftingFollowingBy: newEnd - oldEnd)
-        return true
     }
 
     /// The rows of `keys` (and of group `id`'s block and its section header), as a small layout: what a fold's
@@ -134,12 +63,6 @@ nonisolated extension SidebarLayout {
         var layout = SidebarLayout(rows: positions.sorted().map { rows[$0] }, totalHeight: totalHeight, gapY: nil, gapHeight: 0, gapShift: 0)
         layout.rowSpacing = rowSpacing
         return layout
-    }
-
-    /// Where the list goes on after a group's block (`make`): one row spacing under its last row, open or
-    /// folded (no padding under a group, Leo 2026-10-21).
-    private static func blockEnd(header: SidebarRow, last: SidebarRow?, metrics m: SidebarLayoutMetrics) -> CGFloat {
-        (last ?? header).maxY + m.rowSpacing
     }
 }
 

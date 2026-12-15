@@ -73,7 +73,24 @@ pub(super) fn usable_vms(listed: &Value) -> Result<Vec<&Value>, Value> {
 /// one of the person's others (the user, 2026-11-29: "never reuse any machines"): an old paused one
 /// may run an image the carrier refuses, and its resume alone takes about a minute. The list is still
 /// read so a signed-out or not-yet-loaded app is refused, never answered with a new VM.
-pub(super) fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
+/// With AutoCloud on (`cloud.autoCloud`, default off), the person's agent VM instead, the one their
+/// provider login is on, paused too (the start resumes it), never a second while one is being made
+/// (`auto_place::agent_vm_for_cloud`).
+pub(super) fn cloud_vm(listed: &Value, auto_cloud: bool) -> Result<Machine, Value> {
     usable_vms(listed)?;
-    Ok(Machine::New)
+    if !auto_cloud {
+        return Ok(Machine::New);
+    }
+    super::auto_place::agent_vm_for_cloud(listed).ok_or_else(|| {
+        retryable(refusal(
+            "chat_target.vm_starting",
+            "your Cloud VM is still being made".to_owned(),
+            "run this command again once `cmux vm ls` lists it",
+            json!({}),
+        ))
+    })
 }
+
+#[cfg(test)]
+#[path = "cloud_vm_tests.rs"]
+mod tests;

@@ -4893,6 +4893,18 @@
             ],
             "description": "The cursor of the last reply the client applied. When the daemon still holds every change past it, the result is delta: true with only the changed workspace entries (changed, keyed by id) and the ids that went away (removed); otherwise the whole tree. Both carry the epoch and seq to send next. Takes precedence over known, limit and after.",
             "x-capability": "workspace-list-delta-v1"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/types/daemon.ListWorkspacesSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired.",
+            "x-capability": "list-workspaces-snapshot-v1"
           }
         },
         "type": "object"
@@ -8267,6 +8279,16 @@
           "screen": {
             "$ref": "#/types/daemon.Id"
           },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workspace": {
             "$ref": "#/types/daemon.Id"
           }
@@ -11501,14 +11523,6 @@
       "service": "tabs"
     },
     {
-      "capability": "try-pr-v1",
-      "description": "Try a pull request's build.",
-      "kind": "request",
-      "name": "link/try-pr",
-      "params": true,
-      "service": "try-pr"
-    },
-    {
       "description": "A file from the phone to the Mac.",
       "kind": "request",
       "name": "link/upload",
@@ -12440,6 +12454,13 @@
             "null"
           ]
         },
+        "cursor": {
+          "description": "With `turns`: the window before the one whose reply gave this cursor (opaque).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "inOrder": {
           "description": "True: answered in order, after every line already queued to this connection, as an attach\nis. A pane's stall check sets it: it compares the newest record with what the stream has\ndelivered, so an answer ahead of the records queued before it reads a healthy stream as\nstalled (`server/outbound.rs` `reply_lane`). Default false: a tool call's read goes ahead.",
           "type": [
@@ -12497,6 +12518,15 @@
             "string",
             "null"
           ]
+        },
+        "turns": {
+          "description": "A window of the chat's newest turns (1 to 200): the records from the prompt that opened\nthe `turns`-th newest turn on, read without walking the rest of the log\n(`Hub::turn_window`). `limit` and `maxBytes` still bound it. Cannot combine with\n`sinceSeen`, `afterSeq`, `beforeSeq` or `promptIndex`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12511,6 +12541,13 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "cursor": {
+          "description": "With `turns`: the cursor of the window before this one; null when this one reaches the\nlog's start. Sent back as `cursor` with `turns`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "events": {
           "items": {
@@ -12534,6 +12571,15 @@
         },
         "seenSeq": {
           "description": "The cutover used by sinceSeen, null on a first visit. Absent from ordinary pages.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "turns": {
+          "description": "With `turns`: how many turns the window starts at (fewer than asked: the chat has no more).",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -14198,6 +14244,10 @@
         "enforcement": {
           "$ref": "#/types/acpmux.Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -15188,6 +15238,10 @@
         },
         "enforcement": {
           "$ref": "#/types/acpmux.Enforcement"
+        },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
         },
         "eventCount": {
           "format": "uint64",
@@ -18481,6 +18535,7 @@
       ],
       "type": "object"
     },
+    "daemon.ListWorkspacesSnapshot": true,
     "daemon.LivePane": {
       "additionalProperties": false,
       "properties": {
@@ -23283,6 +23338,11 @@
           "type": "array",
           "x-capability": "workspace-list-delta-v1"
         },
+        "page_tree_revision": {
+          "description": "With snapshot: the tree_revision the daemon had when it copied the tree for the snapshot; every page of one snapshot carries the same one.",
+          "type": "string",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
         "pane_revision": {
           "format": "uint64",
           "minimum": 0,
@@ -23309,11 +23369,31 @@
           "type": "integer",
           "x-capability": "workspace-list-delta-v1"
         },
+        "since_stale": {
+          "description": "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision.",
+          "type": "boolean",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
+        "snapshot": {
+          "description": "With snapshot on a limit page: the id of the snapshot the page was cut from; send it with after on the next page.",
+          "type": "string",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
+        "snapshot_expired": {
+          "description": "True when a page named a snapshot the connection does not hold (expired, replaced or done): workspaces is empty; read again from the first page.",
+          "type": "boolean",
+          "x-capability": "list-workspaces-snapshot-v1"
+        },
         "terminal_revision": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer",
           "x-since": 9
+        },
+        "too_large": {
+          "description": "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages.",
+          "type": "boolean",
+          "x-capability": "list-workspaces-snapshot-v1"
         },
         "total": {
           "description": "With limit: the number of workspaces in the session.",

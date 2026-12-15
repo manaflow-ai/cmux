@@ -40,5 +40,5 @@
   "appearance.background": "dore-empyrean",
   "appearance.backgroundBlur": "glass",
   "appearance.backgroundOpacity": 0.7,
-  "appearance.chromeStyle": "panes"
+  "appearance.chromeStyle": "flat"
 }

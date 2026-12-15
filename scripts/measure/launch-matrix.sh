@@ -138,7 +138,7 @@ lm_main() {
   if [[ -n "$seed" ]]; then seed_state "$state_dir" "$seed"; return $?; fi
 
   trap 'sweep_prompts Cancel exit; marker_remove; rm -rf "$LM_SOCK_DIR"' EXIT
-  local list scenario rep rc=0; IFS=, read -r -a list <<<"$scenarios"
+  local list scenario rep rc=0; IFS=, read -r -a list < <(printf '%s\n' "$scenarios")
   for scenario in "${list[@]}"; do
     if [[ "$scenario" == first-install || "$scenario" == update ]] && ((SYSTEM)); then
       echo "LM-SKIP $NAME $scenario: a system app on the sealed volume has no copy to install or update"
@@ -244,7 +244,8 @@ prime() {
 
 # record SCENARIO REP JSON EXTRA_JSON: the run with its context, to stdout and runs.jsonl.
 record() {
-  local json
+  local json extra="${4-}"
+  [[ -n "$extra" ]] || extra='{}'
   json="$(python3 -I -c '
 import json, sys
 r = json.loads(sys.argv[3]); r.update(json.loads(sys.argv[4] or "{}"))
@@ -252,7 +253,7 @@ r.update(app_name=sys.argv[5], scenario=sys.argv[1], rep=int(sys.argv[2]), load=
 others = [int(p) for p in sys.argv[8].split()]
 if others:  # a copy of the app this run did not start was up (on a shared Mac, Safari): the row says so
     r["other_instance_pids"] = others
-print(json.dumps(r, sort_keys=True))' "$1" "$2" "$3" "${4:-{\}}" "$NAME" "$(load1)" "$KIND" "${LM_OTHERS:-}")"
+print(json.dumps(r, sort_keys=True))' "$1" "$2" "$3" "$extra" "$NAME" "$(load1)" "$KIND" "${LM_OTHERS:-}")"
   echo "LM-RUN $json"
   echo "$json" >>"$OUT/runs.jsonl"
 }

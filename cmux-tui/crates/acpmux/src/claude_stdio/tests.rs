@@ -831,6 +831,38 @@ fn the_translator_starts_in_the_mode_the_process_runs_in() {
     assert_eq!(spawn_mode(&skips, "bypassPermissions"), "bypassPermissions");
 }
 
+/// A chat nothing chose a mode for (a pooled spare, a fresh cold start) on a profile that passes
+/// `--dangerously-skip-permissions` starts in Bypass permissions: acpmux sets no start mode over
+/// that pin, and spawned with `--permission-mode auto` a `claude-sr2` chat ran in Auto while the
+/// composer named Bypass permissions. Any other profile starts in Claude Code's own Auto, and a
+/// `--permission-mode` the argv pins still wins.
+#[test]
+fn an_unchosen_mode_is_the_profiles_skip_flag_else_claude_codes_own() {
+    let profile = |argv: Value| -> crate::config::HarnessProfile {
+        serde_json::from_value(json!({"kind": "claude-stdio", "argv": argv})).unwrap()
+    };
+    let skips = profile(json!(["claude-sr2", "--dangerously-skip-permissions"]));
+    assert_eq!(unchosen_mode(&skips), "bypassPermissions");
+    let plan = spawn_plan(&skips, None, false, Some("fresh"), None, unchosen_mode(&skips), None);
+    let at = plan.args.iter().position(|a| a == "--permission-mode").expect("a mode");
+    assert_eq!(plan.args[at + 1], "bypassPermissions", "{:?}", plan.args);
+    assert_eq!(spawn_mode(&skips, unchosen_mode(&skips)), "bypassPermissions");
+
+    for open in [
+        profile(json!(["claude"])),
+        profile(json!(["claude", "--allow-dangerously-skip-permissions"])),
+    ] {
+        assert_eq!(unchosen_mode(&open), OWN_MODE, "{:?}", open.argv);
+    }
+    let pinned = profile(json!([
+        "claude",
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "default"
+    ]));
+    assert_eq!(spawn_mode(&pinned, unchosen_mode(&pinned)), "default");
+}
+
 /// A Stop hook that blocks the stop: Claude Code writes its reason as a synthetic user line
 /// (`Stop hook feedback:\n<reason>`). It becomes one `stop_hook_feedback` update with the reason;
 /// a subagent's own, or a synthetic line with another head, is none.
@@ -900,4 +932,30 @@ async fn a_warm_is_one_idle_side_question_and_refused_in_a_turn() {
         t.outbound(&busy).await,
         Outbound::Reply(Message::Response { error: Some(_), .. })
     ));
+}
+
+/// Claude Code's `init` names the release it runs without the `[1m]` the chat asked for
+/// (`claude-fable-5-2` for `claude-fable-5-2[1m]`): the session keeps its 1M window, so its
+/// model option names the model the chat and the picker's live list name.
+#[tokio::test]
+async fn init_keeps_the_one_million_window_the_session_asked_for() {
+    assert_eq!(init_model("claude-fable-5-2[1m]", "claude-fable-5-2"), "claude-fable-5-2[1m]");
+    assert_eq!(
+        init_model("claude-fable-5-2[1m]", "claude-fable-5-2-20261109"),
+        "claude-fable-5-2-20261109[1m]"
+    );
+    assert_eq!(init_model("opus[1m]", "claude-opus-5-5"), "claude-opus-5-5[1m]");
+    assert_eq!(init_model("opus[1m]", "claude-opus-5-5[1m]"), "claude-opus-5-5[1m]");
+    assert_eq!(init_model("claude-fable-5-2[1m]", "claude-haiku-5-5"), "claude-haiku-5-5");
+    assert_eq!(init_model("opus", "claude-opus-5-5"), "claude-opus-5-5");
+    assert_eq!(init_model("claude-sonnet-5-5", "claude-sonnet-5-5"), "claude-sonnet-5-5");
+
+    let t = Translator::new("acp-1".into(), "default", "claude-fable-5-2[1m]", "default");
+    let _ = t
+        .inbound(&json!({"type": "system", "subtype": "init", "session_id": "claude-1",
+            "model": "claude-fable-5-2"}))
+        .await;
+    assert_eq!(*t.model.lock().await, "claude-fable-5-2[1m]");
+    let options = t.config_options_value().await;
+    assert_eq!(options[0]["currentValue"], "claude-fable-5-2[1m]");
 }

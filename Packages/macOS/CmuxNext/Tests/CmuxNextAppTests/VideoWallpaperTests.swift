@@ -11,7 +11,7 @@ import CmuxNextWakeupsTestSupport
 /// downloaded aerial loops muted behind the window, plays only while someone can see it and the
 /// Mac can afford it, and every window showing one file shares one decoder. Apple's files are
 /// read where macOS keeps them; a fake `Desktop Pictures` folder stands in for the Mac's.
-@MainActor @Suite(.serialized, .closesItsWindows) struct VideoWallpaperTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct VideoWallpaperTests {
     /// Clips already encoded in this test process, by frame count and extension.
     private static var encoded: [String: URL] = [:]
 

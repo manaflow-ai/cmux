@@ -20,7 +20,7 @@
   "appearance.inactiveWindowDim": 0.03,
 
   // Chrome: cards with a one-point stroke, a subtle tone in the title area.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.titleAreaContrast": 0.6,

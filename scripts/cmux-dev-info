@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Fast (<50ms) inspector for local cmux dev builds (reads Contents/Resources/cmux-build-manifest.json
+# with Info.plist fallback). With no arguments, lists all dev builds; with an .app path, inspects it.
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 "$SCRIPT_DIR/cmux-dev-manifest.py" "$@"

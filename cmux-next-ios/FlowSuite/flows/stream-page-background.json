@@ -1,0 +1,17 @@
+{
+  "id": "stream-page-background",
+  "title": "A web page streamed from the Mac scrolls under its hero image and a sticky dark header (light and dark pages, a light and a dark phone): the screen above it under the top bar and status bar, below and beside it, and the top bar's own light or dark stay one color, the page's own background as the Mac reads it from the page; a theme switch on the page moves it once with a short cross-fade; a Mac that does not send the background is read once per page load, never per frame",
+  "source": ["regression:stream-page-background", "aziz:2026-12-07"],
+  "kit": ["CmuxMobileBrowserStreamTests/PageBackgroundTests", "CmuxMobileBrowserStreamTests/TopColorTests"],
+  "ui": ["StreamPageBackgroundUITests", "TopScrollEdgeUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/BrowserVideoDecoder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/RemoteBrowserWire.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BrowserEventsDemoTransport.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "cmux-next-ios/UITests/StreamPageBackgroundUITests.swift"
+  ]
+}

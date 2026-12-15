@@ -3,6 +3,14 @@
 use super::*;
 use crate::mux::resource_content::collect_screen_split_ids;
 
+/// Runs once, at the next committed workspace delta of session `.0`'s mux, after its commit
+/// and before its event, with the registry lock still held: a test reads the committed rows
+/// there, as a stream on its own reader can. By session: tests share the process.
+#[cfg(test)]
+type CommittedHook = (String, Box<dyn FnOnce() + Send>);
+#[cfg(test)]
+static COMMITTED_BEFORE_EMIT_FOR_TEST: Mutex<Option<CommittedHook>> = Mutex::new(None);
+
 impl Mux {
     /// The revision of what `list-workspaces` shows (`list-workspaces-known-v1`,
     /// mux/tree_revision.rs). Read it before reading the tree.
@@ -200,6 +208,27 @@ impl Mux {
         }
     }
 
+    /// Tells subscribers that the selection moved in the workspace that holds `pane`: its active
+    /// screen, a screen's active pane, a pane's active tab, or the focused workspace. One
+    /// `selection-changed` carries all of them for that workspace, so a client that reads
+    /// selection deltas applies it with no snapshot; every other subscriber hears
+    /// `tree-changed`, as before. A pane no workspace holds any more sends `tree-changed`.
+    pub(super) fn emit_selection_changed_for_pane(&self, pane: PaneId) {
+        let workspace = self.with_state(|state| {
+            state.screen_of(pane).and_then(|(wi, _)| state.workspaces.get(wi)).map(|ws| ws.id)
+        });
+        self.emit_selection_changed_in(workspace);
+    }
+
+    /// [`Self::emit_selection_changed_for_pane`] for a workspace already known; `None` (it is
+    /// gone) sends `tree-changed`.
+    pub(super) fn emit_selection_changed_in(&self, workspace: Option<WorkspaceId>) {
+        match workspace {
+            Some(workspace) => self.emit(MuxEvent::TreeSelectionChanged(Some(workspace))),
+            None => self.emit(MuxEvent::TreeChanged),
+        }
+    }
+
     pub(super) fn emit_tree_delta(&self, delta: TreeDelta, selection_resync: bool) {
         #[cfg(test)]
         if let Some(revision) = delta.workspace_revision
@@ -216,6 +245,16 @@ impl Mux {
         }
     }
 
+    /// Set the hook [`COMMITTED_BEFORE_EMIT_FOR_TEST`] runs for this mux.
+    #[cfg(test)]
+    pub(crate) fn set_workspace_committed_hook_for_test(
+        &self,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        *COMMITTED_BEFORE_EMIT_FOR_TEST.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((self.session.clone(), Box::new(hook)));
+    }
+
     pub(super) fn emit_committed_workspace_delta(
         &self,
         registry: &WorkspaceRegistry,
@@ -223,6 +262,14 @@ impl Mux {
         selection_resync: bool,
     ) {
         debug_assert!(delta.workspace_revision.is_some());
+        #[cfg(test)]
+        if let Some((_, hook)) = COMMITTED_BEFORE_EMIT_FOR_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|(session, _)| *session == self.session)
+        {
+            hook();
+        }
         // One read per delta, here, instead of one per subscriber in
         // `tree_delta_json`. A failed read leaves the fields out, as before.
         delta.mutation = delta

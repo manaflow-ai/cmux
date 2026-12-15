@@ -86,14 +86,14 @@ import Testing
     }
 }
 
-private final class LiveReplyBackend: ConversationBackend, Sendable {
+final class LiveReplyBackend: ConversationBackend, Sendable {
     let stream: AsyncStream<ConversationBackendEvent>
     let continuation: AsyncStream<ConversationBackendEvent>.Continuation
     private let unavailable = ChiefOfflineBackend()
 
-    init() {
+    init(conversationID: String = "conversation-1") {
         (stream, continuation) = AsyncStream.makeStream()
-        continuation.yield(.connected(info: ChiefIdentity.standard.info(id: "conversation-1"), meID: "user_local", lagged: false))
+        continuation.yield(.connected(info: ChiefIdentity.standard.info(id: conversationID), meID: "user_local", lagged: false))
     }
 
     func events() -> AsyncStream<ConversationBackendEvent> { stream }

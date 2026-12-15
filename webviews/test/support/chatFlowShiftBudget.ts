@@ -23,7 +23,7 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
   compaction: { stray: 1, composer: 1, cls: 0.01 },
   "compaction-steer": { stray: 1, composer: 1, cls: 0.01 },
   background: { stray: 1, composer: 1, cls: 0.01 },
-  // Typing while a reply streams (Leo, 2026-11-28: "especially the fucking correctness of the fucking
+  // Typing while a reply streams (Leo, 2026-11-28: "especially the correctness of the
   // layout shifts"): the draft wraps, takes Shift-Return lines and is cleared, and the composer grows up
   // from a bottom that stays put while the rows above follow as one.
   typing: { stray: 1, composer: 1, cls: 0.01 },
@@ -66,6 +66,8 @@ export type StepReport = {
   composer: number;
   /** Chromium's layout-shift entries over the step (no recent input), summed; null in WebKit. */
   cls: number | null;
+  /** The boxes Chromium's layout-shift entries named over the step, largest first: what a CLS fix moves. */
+  clsBy?: string[];
 };
 
 /** Every way `report` breaks `budget`, one line each (empty: inside the budget). */

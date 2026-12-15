@@ -43,6 +43,8 @@ export interface Binding {
    * keeps its keys everywhere else (Overwrite leaves it).
    */
   takesAll?: boolean;
+  /** Optional category provided by the host or fixtures. */
+  category?: string;
 }
 
 export interface BindingListResult {

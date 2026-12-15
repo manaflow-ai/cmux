@@ -64,3 +64,34 @@ mod deadline_defaults_tests {
         }
     }
 }
+
+/// `acpmux send --fanout-ok` (`server/script_fanout.rs`): a script's one text to the fleet on
+/// purpose, carried as `_meta.acpmux.fanoutOk`; off unless asked.
+mod fanout_ok_tests {
+    use crate::cli::command::{Cli, Command};
+    use crate::output::PromptId;
+    use clap::Parser;
+
+    fn parsed(args: &[&str]) -> bool {
+        match Cli::try_parse_from(args).unwrap().command {
+            Some(Command::Send { fanout_ok, .. }) => fanout_ok,
+            _ => panic!("expected send command"),
+        }
+    }
+
+    #[test]
+    fn the_flag_parses_and_is_off_by_default() {
+        assert!(parsed(&["acpmux", "send", "s", "hi", "--fanout-ok"]));
+        assert!(!parsed(&["acpmux", "send", "s", "hi"]));
+    }
+
+    #[test]
+    fn the_flag_reaches_the_request() {
+        let mut id = PromptId::new(None);
+        let off = id.params("s", "hi", false, None);
+        assert_eq!(off.pointer("/_meta/acpmux/fanoutOk"), None);
+        id.fanout_ok = true;
+        let on = id.params("s", "hi", false, None);
+        assert!(crate::server::script_fanout::fanout_ok(&on));
+    }
+}

@@ -10,7 +10,7 @@ import Testing
 ///
 /// The unzoom shows as any change does: the first display frame after the key has every pane at its place as its
 /// model. In that frame the pane that had the screen starts its move from the screen's size, above the others, and
-/// its last frame shows in its host at the size it had, so the room that the moving clip still has shows what the
+/// its last frame shows in its clip at the size it had, so the room that the moving clip still has shows what the
 /// pane showed there. The frame that ends the motion takes the last frame away. A second act in the motion takes it
 /// away in the frame that shows that act. A pane that gives no last frame unzooms in one frame, as with the motion
 /// off.
@@ -70,9 +70,10 @@ extension PaneCommitMotionTests {
         return Unzooming(zoom: zoom, host: host, picture: picture, whole: whole, shown: shown, hole: hole)
     }
 
-    /// The views that show a pane's last frame on `screen` now.
+    /// The views that show a pane's last frame on `screen` now: in a pane's host, or in its clip.
     static func lastFrames(on screen: ScreenContentView) -> [NSView] {
-        screen.subviews.flatMap(\.subviews).filter { $0.identifier?.rawValue == PaneCommitMotion.lastFrameName }
+        screen.subviews.flatMap { view in view.subviews + ((view as? PaneHostView)?.clipView.subviews ?? []) }
+            .filter { $0.identifier?.rawValue == PaneCommitMotion.lastFrameName }
     }
 
     /// The first frame after the unzoom key has the grid as its model. The pane that had the screen has a move from
@@ -104,8 +105,13 @@ extension PaneCommitMotionTests {
         #expect(unzoom.picture.asked.count == 1, "the motion asked for the last frame \(unzoom.picture.asked.count) times")
         #expect(was.width > small.width + 1 && was.height > small.height + 1, "the motion asked for the last frame after the content heard its new size: \(was)")
         let last = try #require(Self.lastFrames(on: screen).first, "the frame that begins the unzoom's move shows no last frame")
-        #expect(Self.lastFrames(on: screen).count == 1 && last.superview === host, "the last frame is not one view in its pane's host")
-        #expect(last.layer?.contents != nil && (last.layer?.animationKeys() ?? []).isEmpty, "the last frame has no picture, or an animation scales or moves it")
+        #expect(Self.lastFrames(on: screen).count == 1 && last.superview === host.clipView,
+                "the last frame is not one view in its pane's clip: the clip's inset and corners do not cut it")
+        let lastLayer = try #require(last.layer)
+        let lastMove = Self.move(of: lastLayer)
+        #expect(lastLayer.contents != nil && !lastMove.moves && lastMove.issues.isEmpty, "the last frame has no picture, or an animation scales or moves it")
+        #expect(Set(lastLayer.animationKeys() ?? []) == [PaneCommitMotion.endOpacityKey],
+                "the last frame should carry only the render-server end opacity step: \(lastLayer.animationKeys() ?? [])")
 
         let dim = try #require(Dim.dim(harness), "the frame that shows the unzoom shows no dim over the other panes")
         let parts = (dim.layer.sublayers ?? []).map { Self.move(of: $0) }
@@ -120,8 +126,9 @@ extension PaneCommitMotionTests {
 
         var ticks = 0
         while Self.inFlight(screen), ticks < Commit.frames {
-            #expect(Self.lastFrames(on: screen).first === last && Commit.near(last.frame, unzoom.shown),
-                    "frame \(ticks + 1) of the motion does not show the last frame where the pane showed it: \(last.frame), \(unzoom.shown)")
+            let shownAt = last.superview.map { host.convert(last.frame, from: $0) } ?? last.frame
+            #expect(Self.lastFrames(on: screen).first === last && Commit.near(shownAt, unzoom.shown),
+                    "frame \(ticks + 1) of the motion does not show the last frame where the pane showed it: \(shownAt), \(unzoom.shown)")
             #expect(zoom.grid.isShown(by: Commit.shown(screen)), "frame \(ticks + 1) of the motion shows another layout than the grid")
             _ = harness.root.advanceFrame(Self.dt)
             ticks += 1

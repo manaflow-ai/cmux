@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
-import CmuxNextPages
+public import CmuxNextPages
 import CmuxNextWakeups
 
 /// Content that draws nothing until its document paints (an agent page is
@@ -13,6 +13,8 @@ public protocol PaneFirstPaintGated: AnyObject {
     var neverPainted: Bool { get }
     /// Runs `body` once the content has painted (now if it has).
     func whenFirstPainted(_ body: @escaping () -> Void)
+    /// Optional tighter hold deadline for this content (nil uses ``PanePaintHold/limit``).
+    var paintHoldLimit: Duration? { get }
     /// A hold's short limit passed before it painted: it shows the picture it keeps of itself (a chat's or New Tab page's
     /// last frame) under it until it paints, and says true. False: it has none (a brand-new chat), and the hold keeps
     /// what it showed for it, as long as before (``PanePaintHold/limit``), rather than show a clear or empty frame.
@@ -21,6 +23,7 @@ public protocol PaneFirstPaintGated: AnyObject {
 
 extension PaneFirstPaintGated {
     public var neverPainted: Bool { awaitsFirstPaint }
+    public var paintHoldLimit: Duration? { nil }
     public func standInUntilPainted() -> Bool { false }
 }
 
@@ -38,6 +41,17 @@ public protocol PanePaintHoldUnseen: AnyObject {
     func endDrawingUnseen()
 }
 
+/// A page tab's view: its page's placement draws it out of sight for a hold (``PageUnseenPlacement``).
+@MainActor
+public protocol PanePaintHoldPagePlacing: PanePaintHoldUnseen {
+    var pagePlacement: PageUnseenPlacement { get }
+}
+
+extension PanePaintHoldPagePlacing {
+    public func drawUnseenForPaintHold() -> Bool { pagePlacement.drawUnseen() }
+    public func endDrawingUnseen() { pagePlacement.endUnseen() }
+}
+
 /// The outgoing view a container (a pane, or the window's content area
 /// under a top page) keeps on screen while the incoming one, above it and
 /// invisible, has not painted.
@@ -52,9 +66,9 @@ public final class PanePaintHold {
         .nanoseconds(Int64(count) * 1_000_000_000 / Int64(max(1, framesPerSecond)))
     }
 
-    /// How often `view`'s screen draws: its window's screen, else the main one, else 60 Hz.
+    /// How often `view`'s screen draws: its window's screen, else the key window's, else the first screen's, else 60 Hz.
     public static func framesPerSecond(of view: NSView) -> Int {
-        let rate = view.window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
+        let rate = view.window?.screen?.maximumFramesPerSecond ?? WindowlessScreen { $0.maximumFramesPerSecond }.value ?? 60
         return rate > 0 ? rate : 60
     }
 
@@ -81,6 +95,14 @@ public final class PanePaintHold {
     private var afterEnd: [() -> Void] = []
     /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
     private var unseen: (() -> Void)?
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// Bench and DEBUG builds: takes one line per hold's begin and end (a pane's hold writes them to the app's input
+    /// journal, `debug.journal`), so a run says how long each hold kept the view before it and whether it ended with
+    /// the incoming view's paint. Nil: nothing is built or kept.
+    private let journal: (@MainActor (String) -> Void)?
+    /// The hold under way: when it began and what its begin line said of it.
+    private var journalled: (began: ContinuousClock.Instant, what: String)?
+    #endif
 
     /// The incoming view that drew out of sight is back in place.
     private func showUnseen() {
@@ -102,9 +124,13 @@ public final class PanePaintHold {
     /// `frames`: a hold ends after that many frames of its host's screen (two for the window's workspace swap: 33 ms at
     /// 60 Hz, 17 ms at 120 Hz) when every page still waiting in the incoming view then shows its picture
     /// (``PaneFirstPaintGated/standInUntilPainted()``); one without a picture keeps it to ``limit``. Nil: ``limit``.
-    public init(owner: String, frames: Int? = nil) {
+    /// `journal`: bench and DEBUG builds give it one line per hold's begin and end; other builds never call it.
+    public init(owner: String, frames: Int? = nil, journal: (@MainActor (String) -> Void)? = nil) {
         self.owner = owner
         self.frames = frames
+        #if DEBUG || CMUX_BENCH_HOOKS
+        self.journal = journal
+        #endif
         deadline = DemandTimer(owner: owner)
     }
 
@@ -149,14 +175,17 @@ public final class PanePaintHold {
         PageWebView.syncChromiumVisibility(in: incoming)
         #if DEBUG || CMUX_BENCH_HOOKS
         ChatOpenTrace.shared.mark(.holdBegin, view: incoming)
+        journalBegin(incoming, gated)
         #endif
         gated.whenFirstPainted { [weak self] in self?.end(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
         // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
-        let first = firstLimit(in: host)
+        let cap = gated.paintHoldLimit ?? Self.limit
+        let first = min(cap, firstLimit(in: host))
+        let rest = cap > first ? cap - first : .zero
         deadline.schedule(after: first) { @MainActor [weak self] in
-            self?.firstLimitPassed(token, rest: Self.limit - first)
+            self?.firstLimitPassed(token, rest: rest)
         }
     }
 
@@ -173,7 +202,7 @@ public final class PanePaintHold {
     /// Whether every page still waiting in `view` shows a picture of itself now (asking each that never painted,
     /// ``PaneFirstPaintGated/standInUntilPainted()``); `view` itself when it holds no such page (a pane's incoming tab).
     /// A chat that drew before and waits to draw at a new size has no picture at that size (Leo 2026-10-20: "we
-    /// shouldn't be having these wild-ass layout shifts"): false.
+    /// shouldn't be having these wild layout shifts"): false.
     static func standsIn(_ view: NSView) -> Bool {
         var pages: [any PaneFirstPaintGated] = [], resized = false
         let clips = !view.bounds.isEmpty
@@ -193,6 +222,10 @@ public final class PanePaintHold {
 
     /// The view this hold keeps on screen, while it holds.
     public var kept: NSView? { holding ? outgoing : nil }
+    /// Retires any visible `eligible` subview in `host` other than `content` and `kept` (prevents dead text overlap).
+    public func retireOrphans(in host: NSView, keeping content: NSView?, eligible: (NSView) -> Bool, retire: (NSView) -> Void) {
+        for subview in host.subviews where !subview.isHidden && eligible(subview) && subview !== content && subview !== kept { retire(subview) }
+    }
 
     /// Runs `body` when `view`, which this hold keeps on screen, stops showing (the incoming view showed); false when
     /// this hold keeps no such view and the caller goes on now. A kept workspace closed meanwhile is torn down then,
@@ -200,6 +233,17 @@ public final class PanePaintHold {
     public func afterHold(of view: NSView, _ body: @escaping () -> Void) -> Bool {
         guard kept === view else { return false }
         afterEnd.append(body)
+        return true
+    }
+
+    /// Defers `body` until the kept view stops showing, or until the incoming view paints when this hold has no kept view.
+    /// The window's attention ring uses this so a cold workspace cannot release onto an empty content frame.
+    @discardableResult
+    public func releaseAfterHoldOrFirstPaint(of view: NSView & PaneFirstPaintGated, _ body: @escaping () -> Void) -> Bool {
+        if let kept, kept !== view {
+            return afterHold(of: kept, body)
+        }
+        view.whenFirstPainted(body)
         return true
     }
 
@@ -219,6 +263,9 @@ public final class PanePaintHold {
             incoming.alphaValue = 1
             PageWebView.syncChromiumVisibility(in: incoming)
         }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        journalEnd("handoff", incoming: incoming)
+        #endif
         outgoing = nil
         incoming = nil
     }
@@ -231,6 +278,28 @@ public final class PanePaintHold {
         guard holding, (incoming as? AgentPaneView)?.model.opensOnSubagent == true else { return false }
         end()
         return true
+    }
+
+    /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
+    ///
+    /// The incoming view can live on in another container: Cmd-N's stand-in pane holds its New Tab page until it
+    /// paints, the daemon's pane takes the page over in the same window while the hold still has it clear, and the
+    /// stand-in's teardown cancels the hold a frame later. Chromium heard "hidden" while the view was clear, and an
+    /// alpha change tells a child window nothing: the new workspace showed its address row over an empty pane, with
+    /// no composer, until a workspace switch. So the cancel tells Chromium again, as ``end(_:)`` and
+    /// ``handOff(remove:)`` do.
+    public func cancel() {
+        token &+= 1; holding = false; deadline.cancel()
+        release = nil; ended = nil; afterEnd = []
+        releasePlace(); showUnseen()
+        #if DEBUG || CMUX_BENCH_HOOKS
+        journalEnd("cancel", incoming: incoming)
+        #endif
+        if let incoming {
+            incoming.alphaValue = 1
+            PageWebView.syncChromiumVisibility(in: incoming)
+        }
+        outgoing = nil; incoming = nil
     }
 
     /// Ends the hold (only hold `token`, when given): the outgoing view goes
@@ -260,10 +329,42 @@ public final class PanePaintHold {
         CATransaction.commit()
         #if DEBUG || CMUX_BENCH_HOOKS
         if let incoming { ChatOpenTrace.shared.mark(.holdEnd, view: incoming) }
+        journalEnd("end", incoming: incoming)
         #endif
         outgoing = nil
         incoming = nil
     }
+
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// `paint-hold begin owner=… view=… never_painted=0|1 unseen=0|1`: `unseen` says the incoming view draws out of sight
+    /// for the hold (``PanePaintHoldUnseen``); 0 for a page that stays in place, where Chromium draws no frame of it.
+    private func journalBegin(_ incoming: NSView, _ gated: any PaneFirstPaintGated) {
+        guard let journal else { return }
+        let what = "owner=\(owner) view=\(type(of: incoming)) never_painted=\(gated.neverPainted ? 1 : 0) unseen=\(unseen == nil ? 0 : 1)"
+        journalled = (ContinuousClock.now, what)
+        journal("paint-hold begin \(what)")
+    }
+
+    /// `paint-hold end|handoff|cancel … ms=N painted=0|1`: how long the hold kept the view before it, and whether the
+    /// incoming view had painted when it went (0: the limit, or a newer swap, ended it first). A hold that ended
+    /// before the paint writes `paint-hold late-paint … ms_after_end=N` when the view paints: how long the pane showed
+    /// a view that had drawn nothing.
+    private func journalEnd(_ how: String, incoming: NSView?) {
+        guard let journalled else { return }
+        self.journalled = nil
+        guard let journal else { return }
+        let gated = incoming as? any PaneFirstPaintGated, painted = gated?.awaitsFirstPaint == false
+        journal("paint-hold \(how) \(journalled.what) ms=\(Self.milliseconds(since: journalled.began)) painted=\(painted ? 1 : 0)")
+        guard how == "end", !painted, let gated else { return }
+        let ended = ContinuousClock.now, what = journalled.what
+        gated.whenFirstPainted { journal("paint-hold late-paint \(what) ms_after_end=\(PanePaintHold.milliseconds(since: ended))") }
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let passed = (ContinuousClock.now - start).components
+        return Int(passed.seconds) * 1_000 + Int(passed.attoseconds / 1_000_000_000_000_000)
+    }
+    #endif
 
     /// The host takes the incoming view's frame at once: the whole pane for a chat whose tools share the tab row, the
     /// area under the strip for a New Tab page, a terminal or a browser. An outgoing view sized with it moved by the
@@ -301,7 +402,7 @@ public final class PanePaintHold {
 }
 
 extension AgentPaneView: WorkspacePageRedrawing {
-    public var hasDrawnFrame: Bool { model.hasPainted }
+    public var hasDrawnFrame: Bool { model.hasPainted || (model.newTab != nil && model.hasBootPainted) }
     public func whenRedrawn(_ body: @escaping () -> Void) { redraw.when(self, body) }
 }
 
@@ -313,13 +414,13 @@ public struct DrawnPages {
 
     public init(in root: NSView) {
         var found: [any WorkspacePageRedrawing] = []
+        let clips = !root.bounds.isEmpty
         func visit(_ view: NSView) {
             for child in view.subviews where !child.isHidden {
-                guard let page = child as? any WorkspacePageRedrawing else {
-                    visit(child)
-                    continue
-                }
-                if page.hasDrawnFrame, child.convert(child.bounds, to: root).intersects(root.bounds) { found.append(page) }
+                if let pending = (child as? any RevealPendingHosting)?.pendingRevealView,
+                   let page = pending as? any WorkspacePageRedrawing, page.hasDrawnFrame || page.needsRevealRedraw { found.append(page) }
+                guard let page = child as? any WorkspacePageRedrawing else { visit(child); continue }
+                if page.hasDrawnFrame || page.needsRevealRedraw, !clips || child.convert(child.bounds, to: root).intersects(root.bounds) { found.append(page) }
             }
         }
         visit(root)
@@ -355,11 +456,11 @@ extension NSView {
 
 extension AgentPaneView {
     /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``); a redraw at a new size is not this.
-    public var neverPainted: Bool { !model.hasPainted }
+    public var neverPainted: Bool { !model.hasPainted && !(model.newTab != nil && model.hasBootPainted) }
     /// A hold's short limit passed before it painted: its pane draws its picture under it (``drawsLastPage``), true when
     /// one shows. False for a chat with none (a brand-new one): the hold keeps what it showed for it.
     public func standInUntilPainted() -> Bool {
-        model.hasPainted || drawsLastPage?() == true
+        model.hasPainted || (model.newTab != nil && model.hasBootPainted) || drawsLastPage?() == true
     }
 }
 

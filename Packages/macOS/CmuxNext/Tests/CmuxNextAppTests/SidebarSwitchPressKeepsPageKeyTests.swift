@@ -27,7 +27,7 @@ import Testing
 /// Test windows are never key, so the app's key state comes in through the window's press router
 /// (`WindowPressRouter.appKeyState`), its key requests are counted (`makeKey`), and the focus model's reports of the
 /// list as the first responder are counted from its observer. No assertion holds a time.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct SidebarSwitchPressKeepsPageKeyTests {
     @MainActor final class Rig {
         let bench: SpaceSwitchBench

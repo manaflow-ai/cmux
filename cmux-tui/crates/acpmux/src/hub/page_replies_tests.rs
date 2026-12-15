@@ -55,3 +55,19 @@ fn a_page_with_an_ask_in_it_is_never_kept() {
     );
     assert!(!keepable(&[asked]));
 }
+
+#[tokio::test]
+async fn repeated_page_reads_wait_for_the_same_slot() {
+    let replies = PageReplies::default();
+    let held = replies.read_slot("same event page").await.unwrap();
+    let mut queued = std::pin::pin!(replies.read_slot("same event page"));
+    assert!(
+        std::future::poll_fn(|cx| {
+            use std::future::Future;
+            std::task::Poll::Ready(queued.as_mut().poll(cx).is_pending())
+        })
+        .await
+    );
+    drop(held);
+    assert!(queued.await.is_some());
+}

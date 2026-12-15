@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The NIGHTLY's opt-in live code variant (Leo's design, 2026-11-04: "The opt-in injectable nightly"), made by
-# nightly.yml's build-live-code-variant and sign-live-code-variant after a nightly-next build reaches the feed. The default nightly does not change: the variant is
+# nightly.yml's build-live-code-variant, prepare-, sign- and publish-live-code-variant after a nightly-next build reaches the feed. The default nightly does not change: the variant is
 # a copy of that build's own signed app with only the executable and the package resource bundles replaced by the
 # same commit's live code build (scripts/cmux-next/swap-binary.sh build --live-code: -Onone CmuxNext, its exports
 # interposable, linked -no_fixup_chains), then re-sealed with the team identity, hardened runtime and the nightly's
@@ -16,16 +16,24 @@
 #                                                         in (APP_OUT ending in / is a directory: the app keeps its
 #                                                         own name in it); prints the nightly's entitlements file
 #                                                         path. Runs no bundle code.
-#   live-code-variant.sh prepare PREFIX BUILD ARTIFACT  (sign-live-code-variant, no secret) the published nightly DMG
+#   live-code-variant.sh prepare PREFIX BUILD ARTIFACT  (no secret) the published nightly DMG
 #                                                         grafted with ARTIFACT/overlay.tar.gz into ./variant, the app
 #                                                         keeping its name (cmux NIGHTLY.app); writes
 #                                                         VARIANT_APP, VARIANT_ENTITLEMENTS and the names to GITHUB_ENV
+#   live-code-variant.sh pack PREFIX BUILD ARTIFACT OUT  (prepare-live-code-variant, pool Mac, no secret) prepare,
+#                                                         then ./variant (the app and its entitlements) as the tar OUT
+#                                                         for the signer; writes app=<name> to GITHUB_OUTPUT
+#   live-code-variant.sh unpack-sign TAR PREFIX BUILD     (sign-live-code-variant) TAR into ./variant, sign as below,
+#                                                         and VARIANT_APP, VARIANT_ENTITLEMENTS and the names to
+#                                                         GITHUB_ENV for the notarize step
 #   live-code-variant.sh sign APP ENTITLEMENTS            (signing keychain open, APPLE_SIGNING_IDENTITY) frameworks
 #                                                         the overlay added, then the main bundle (main-only)
 #   live-code-variant.sh names PREFIX BUILD               the published names, as KEY=VALUE lines for GITHUB_ENV
 #   live-code-variant.sh publish BUILD COMMIT DMG MODULES RUN_URL
 #                                                         (the nightly-next R2 keys) uploads DMG and MODULES write-once,
-#                                                         then live-code-<commit>.json naming both (sizes, SHA-256s)
+#                                                         then live-code-<commit>.json naming both (sizes, SHA-256s).
+#                                                         With LIVE_CODE_MODULES_UPLOADED=true, upload-live-code-modules
+#                                                         already put MODULES up beside Apple's wait: only DMG goes up
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 die() { echo "live-code-variant: $*" >&2; exit 1; }
@@ -94,6 +102,27 @@ case "$cmd" in
     { echo "VARIANT_APP=$app"; echo "VARIANT_ENTITLEMENTS=$ents"
       bash "$0" names "$prefix" "$build"; } >> "${GITHUB_ENV:?}"
     ;;
+  pack)
+    prefix="${1:?PREFIX}" build="${2:?BUILD}" art="${3:?ARTIFACT}" out="${4:?OUT}"
+    GITHUB_ENV=/dev/null bash "$0" prepare "$prefix" "$build" "$art"
+    app="$(find "$PWD/variant" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
+    mkdir -p "$(dirname "$out")"
+    # tar keeps the bundle's symlinks and modes; the signer re-seals exactly this tree.
+    tar -C "$PWD/variant" -czf "$out" .
+    echo "app=$(basename "$app")" >> "${GITHUB_OUTPUT:?}"
+    ;;
+  unpack-sign)
+    tarball="${1:?TAR}" prefix="${2:?PREFIX}" build="${3:?BUILD}"
+    [[ ! -e "$PWD/variant" ]] || die "$PWD/variant exists"
+    mkdir "$PWD/variant" && tar -C "$PWD/variant" -xzf "$tarball"
+    app="$(find "$PWD/variant" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
+    [[ -n "$app" && "$app" != *$'\n'* ]] || die "$tarball holds not exactly one app"
+    ents="$PWD/variant/nightly.entitlements"
+    [[ -s "$ents" ]] || die "$tarball holds no nightly.entitlements"
+    bash "$0" sign "$app" "$ents"
+    { echo "VARIANT_APP=$app"; echo "VARIANT_ENTITLEMENTS=$ents"
+      bash "$0" names "$prefix" "$build"; } >> "${GITHUB_ENV:?}"
+    ;;
   sign)
     app="${1:?APP}" ents="${2:?ENTITLEMENTS}"
     [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] || die "no APPLE_SIGNING_IDENTITY"
@@ -121,7 +150,11 @@ case "$cmd" in
     build="${1:?BUILD}" commit="${2:?COMMIT}" dmg="${3:?DMG}" modules="${4:?MODULES}" run_url="${5:?RUN_URL}"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "COMMIT must be a full 40-hex sha, not '$commit'"
     r2=("$root/scripts/ci/publish-nightly-next-r2.py" upload)
-    python3 "${r2[@]}" --file "$dmg" --file "$modules"
+    if [[ "${LIVE_CODE_MODULES_UPLOADED:-}" == true ]]; then
+      python3 "${r2[@]}" --file "$dmg"
+    else
+      python3 "${r2[@]}" --file "$dmg" --file "$modules"
+    fi
     record="$(dirname "$dmg")/live-code-$commit.json"
     python3 -I - "$build" "$commit" "$run_url" "${NIGHTLY_NEXT_FEED_BASE:?}" "$dmg" "$modules" > "$record" <<'PY'
 import hashlib, json, os, sys

@@ -25,6 +25,17 @@ struct MobileBuildTypeTests {
         #expect(!resolved.usesInternalBuildVocabulary)
     }
 
+    /// cmux β is a public beta (a TestFlight public link): the public reads it,
+    /// so it is not a team lane like the old `dev.cmux.app.beta`.
+    @Test func publicBetaBundleResolvesToProd() {
+        let resolved = MobileBuildType.resolve(
+            isDebugBuild: false,
+            bundleIdentifier: "com.cmux.app.beta"
+        )
+        #expect(resolved == .prod)
+        #expect(!resolved.usesInternalBuildVocabulary)
+    }
+
     @Test func unknownReleaseBundleFailsClosedToNeutralVocabulary() {
         let resolved = MobileBuildType.resolve(
             isDebugBuild: false,

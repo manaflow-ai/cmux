@@ -193,9 +193,10 @@ def main(argv: list[str] | None = None, crates: Callable[[Path, str], str] = cra
     parser.add_argument("--cache", type=Path, default=Path(os.environ.get("CMUX_NOTICES_CACHE", Path.home() / ".cache/cmux-notices")))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    cache = args.cache.expanduser().resolve()
     try:
-        args.cache.mkdir(parents=True, exist_ok=True)
-        text = compose(crates(args.cache, source_tag()), load_inputs())
+        cache.mkdir(parents=True, exist_ok=True)
+        text = compose(crates(cache, source_tag()), load_inputs())
     except (NoticeError, OSError, KeyError, ValueError) as error:
         print(f"linux_release_notices: error: {error}", file=sys.stderr)
         return 1

@@ -24,6 +24,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             && conn.peer_row_batches.load(Ordering::SeqCst)
             && conn.watch_all.load(Ordering::SeqCst)
             && !view::a_link(conn)
+            && !conn.leaves_out_row()
         {
             let mut params = ev.record.msg.clone();
             params.set("peer", json!(remote.peer));
@@ -60,8 +61,12 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
     // another unlogged row change (`row_notice`). Not a logged record, so nothing but this
     // notice goes out for it.
     if ev.record.dir == crate::hub::COLD_CHANGED {
-        held_rows::flush(hub, conn);
         let attached = conn.sub_opts(&ev.session_id).is_some();
+        if !attached && conn.leaves_out_row() {
+            session_patch::forget(conn, &ev.session_id);
+            return;
+        }
+        held_rows::flush(hub, conn);
         if (attached || conn.watch_all.load(Ordering::SeqCst))
             && let Ok(s) = hub.resolve(&ev.session_id)
         {
@@ -75,7 +80,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             }
             let notice = json!({"sessionId": ev.session_id, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.read_meta(|m| m.last_seq), "listSeq": ev.list_seq});
             // A patch names the row it builds on, so it is never replaced in the queue.
-            if session_patch::send_row(conn, &ev.session_id, full, &session, notice) {
+            if session_patch::send_row(conn, &ev.session_id, full, attached, &session, notice) {
                 return;
             }
             let msg = Message::notification(
@@ -83,7 +88,8 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 json!({"sessionId": ev.session_id, "session": session, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.read_meta(|m| m.last_seq), "listSeq": ev.list_seq}),
             );
             // An attached chat's row stays among its updates; a watcher's is its latest state.
-            let row = if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
+            let row =
+                if attached { outbound::Row::Attached } else { outbound::Row::Latest(row_key()) };
             conn.send_row(&msg, row);
         }
         return;
@@ -299,6 +305,27 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                 {
                     return;
                 }
+                // A purge names the row that went, nothing more, as this daemon's own purges do
+                // (below): the whole row went to every watcher with each one, about 4.6 KB, 600 a
+                // minute on a Mac linked to 124 machines (2026-11-30), and every client reads only
+                // its id. The row's id, its qualified id and its peer: what a client keys it by.
+                if rec.kind == "purged" {
+                    session_patch::forget(conn, &qualified);
+                    let session = json!({"sessionId": sid, "qualifiedSessionId": qualified, "peer": remote.peer});
+                    let row = if attached {
+                        outbound::Row::Attached
+                    } else {
+                        outbound::Row::Latest(row_key())
+                    };
+                    conn.send_row(
+                        &Message::notification(
+                            method::MUX_SESSION_CHANGED,
+                            json!({"sessionId": sid, "qualifiedSessionId": qualified, "session": session, "kind": rec.kind, "recordKind": rec.kind, "seq": rec.seq, "peer": remote.peer, "listSeq": ev.list_seq}),
+                        ),
+                        row,
+                    );
+                    return;
+                }
                 let lean = conn.omit_time_breakdown.load(Ordering::SeqCst);
                 let session = ev
                     .row
@@ -313,16 +340,18 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                         Some(session)
                     })
                     .unwrap_or_default();
-                if rec.kind == "purged" {
-                    session_patch::forget(conn, &qualified);
-                } else if session.is_object() {
+                if session.is_object() {
                     let notice = json!({"sessionId": sid, "qualifiedSessionId": qualified, "kind": rec.kind, "recordKind": rec.kind, "seq": rec.seq, "peer": remote.peer, "listSeq": ev.list_seq});
-                    if session_patch::send_row(conn, &qualified, tools, &session, notice) {
+                    if session_patch::send_row(conn, &qualified, tools, attached, &session, notice)
+                    {
                         return;
                     }
                 }
-                let row =
-                    if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
+                let row = if attached {
+                    outbound::Row::Attached
+                } else {
+                    outbound::Row::Latest(row_key())
+                };
                 conn.send_row(
                     &Message::notification(
                         method::MUX_SESSION_CHANGED,
@@ -416,9 +445,12 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         });
         if let Some(summary) = summary {
             let notice = json!({"sessionId": ev.session_id, "kind": kind, "recordKind": rec.kind, "seq": rec.seq, "listSeq": ev.list_seq});
-            if !session_patch::send_row(conn, &ev.session_id, full, &summary, notice) {
-                let row =
-                    if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
+            if !session_patch::send_row(conn, &ev.session_id, full, attached, &summary, notice) {
+                let row = if attached {
+                    outbound::Row::Attached
+                } else {
+                    outbound::Row::Latest(row_key())
+                };
                 conn.send_row(
                     &Message::notification(
                         method::MUX_SESSION_CHANGED,
@@ -438,3 +470,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         ask_pending();
     }
 }
+
+#[cfg(test)]
+#[path = "remote_purge_row_tests.rs"]
+mod remote_purge_row_tests;

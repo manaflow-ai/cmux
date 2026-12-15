@@ -11,9 +11,7 @@ import { HEADER_SYMBOLS } from "./headerSymbols";
 import type { HeaderQuickTool } from "./headerQuickTools";
 import type { HeaderPullRequest } from "./headerState";
 import type { PullRequestOps, HeaderOperationAction } from "./pullRequestOps";
-import type { WorktreeOps } from "./worktreeOps";
 import { pullRequestStatus, checkPresentation } from "./pullRequestOps";
-import type { HeaderWorktree } from "./worktreePillModel";
 import { intl } from "../../../ui/intl";
 
 export const NATIVE_MAX_TOOLS = 16;
@@ -39,6 +37,9 @@ export interface NativeRowTool {
   /// The glass toolbar experiment asks the host to draw this native control on its chrome glass.
   /// Omitted when the experiment is off so the default payload remains unchanged.
   glass?: boolean;
+  /// This page draws what the button opens (nativeRowPopup.ts): the host sends the button's frame instead of
+  /// drawing `menu` as its own menu. Set for every tool with a click menu; right-click menus stay the host's.
+  popup?: boolean;
 }
 export interface NativeRowMenuItem {
   id: string;
@@ -68,7 +69,6 @@ export interface NativeRowNeedsYou {
   onFailure?: (item: NeedsYouItem, action: "answer" | "ask", error: unknown) => void;
 }
 export interface NativeRowExtras {
-  worktree?: { value: HeaderWorktree; ops: WorktreeOps };
   pullRequest?: { value: HeaderPullRequest; ops: PullRequestOps };
   needsYou?: NativeRowNeedsYou;
 }
@@ -232,37 +232,6 @@ function addMessages(menu: NativeRowMenuItem[], prefix: string, messages: string
   messages.forEach((message, index) =>
     menu.push({ id: `${prefix}.message:${index}`, label: menuLabel(message), enabled: false }),
   );
-}
-function worktreeBinding(
-  extra: NonNullable<NativeRowExtras["worktree"]>,
-  t: Translate,
-  key: NativeMenuKey,
-): RowToolBinding {
-  const { value, ops } = extra;
-  const identity = key(ops.identity || "worktree");
-  const menu: NativeRowMenuItem[] = [],
-    runs = new Map<string, () => void>();
-  // Like the DOM popover, a new chat still opens the worktree facts before mutations are available.
-  const detail = value.base
-    ? t("header.worktreeFrom", { main: value.mainRoot, base: value.base })
-    : t("header.worktreeOf", { main: value.mainRoot });
-  addMessages(menu, "worktree.facts", [value.branch, detail]);
-  addAction(menu, runs, `worktree.apply:${identity}`, ops.apply);
-  addAction(menu, runs, `worktree.${ops.keep ? "removeAnyway" : "remove"}:${identity}`, ops.remove);
-  addAction(menu, runs, `worktree.keep:${identity}`, ops.keep);
-  addMessages(menu, "worktree", ops.messages);
-  return {
-    tool: {
-      id: "worktree",
-      symbol: HEADER_SYMBOLS["git.worktree"]!,
-      label: boundedNativeText(value.branch, "Worktree"),
-      text: nativeVisibleText(value.branch, "Worktree"),
-      enabled: true,
-      toggled: false,
-      menu,
-    },
-    runMenu: (id) => runs.get(id)?.(),
-  };
 }
 function pullRequestBinding(
   extra: NonNullable<NativeRowExtras["pullRequest"]>,
@@ -440,7 +409,6 @@ export function nativeRowToolBindings(
 ): RowToolBinding[] {
   const key = menuKeys();
   const bindings: RowToolBinding[] = [
-    ...(extras?.worktree ? [worktreeBinding(extras.worktree, t, key)] : []),
     ...(extras?.pullRequest ? [pullRequestBinding(extras.pullRequest, t, key)] : []),
     ...(panel
       ? [

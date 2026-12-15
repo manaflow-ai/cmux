@@ -237,32 +237,36 @@ function TailnetVMCard({ machines }: { machines: Array<{ id: string; title: stri
       <div className="rows">
         {!selected && (
           <div className="row" data-tailnet-vm-connect-row="">
-            <div className="row-label">
-              <div className="row-title">{t("settingsPage.tailnet.connect")}</div>
-              <div className="row-help">{t("settingsPage.tailnet.connectHelp")}</div>
-            </div>
-            <div className="accounts-buttons">
-              <Button className="button" data-tailnet-vm-connect="" onClick={() => setConnecting(true)}>
-                {t("settingsPage.tailnet.connect")}
-              </Button>
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title">{t("settingsPage.tailnet.connect")}</div>
+                <div className="row-help">{t("settingsPage.tailnet.connectHelp")}</div>
+              </div>
+              <div className="row-control accounts-buttons">
+                <Button className="button" data-tailnet-vm-connect="" onClick={() => setConnecting(true)}>
+                  {t("settingsPage.tailnet.connect")}
+                </Button>
+              </div>
             </div>
           </div>
         )}
         <div className="row">
-          <div className="row-label">
-            <div className="row-title">{selected?.node?.dnsName ?? t("settingsPage.tailnet.cloudTitle")}</div>
-            <div className="row-help">{selected ? tailnetFacts(selected) : t("settingsPage.tailnet.cloudHelp")}</div>
-          </div>
-          <div className="accounts-buttons">
-            {selected ? (
-              <Button className="button" data-tailnet-vm-leave="" onClick={() => void leave()}>
-                {t("settingsPage.tailnet.leave")}
-              </Button>
-            ) : (
-              <Button className="button" data-tailnet-vm-join="" onClick={() => setOpen(true)}>
-                {t("settingsPage.tailnet.join")}
-              </Button>
-            )}
+          <div className="row-main">
+            <div className="row-label">
+              <div className="row-title">{selected?.node?.dnsName ?? t("settingsPage.tailnet.cloudTitle")}</div>
+              <div className="row-help">{selected ? tailnetFacts(selected) : t("settingsPage.tailnet.cloudHelp")}</div>
+            </div>
+            <div className="row-control accounts-buttons">
+              {selected ? (
+                <Button className="button" data-tailnet-vm-leave="" onClick={() => void leave()}>
+                  {t("settingsPage.tailnet.leave")}
+                </Button>
+              ) : (
+                <Button className="button" data-tailnet-vm-join="" onClick={() => setOpen(true)}>
+                  {t("settingsPage.tailnet.join")}
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </div>

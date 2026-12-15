@@ -29,7 +29,8 @@ pub struct LinkService {
 pub struct Inputs<'a> {
     pub sdk: &'a Value,
     pub acpmux: &'a Value,
-    /// Daemon commands a phone may send (hostd `policy::ALLOWED_COMMANDS`).
+    /// Daemon commands the contract describes: the ones the phone app uses. Since T45 hostd
+    /// forwards every daemon command a phone sends (`policy.rs` refuses only identity commands).
     pub daemon_commands: &'a BTreeSet<&'a str>,
     /// Commands hostd answers itself (no daemon schema), with their request schemas.
     pub host_commands: &'a [(&'a str, Value)],
@@ -75,7 +76,7 @@ pub fn build(inputs: &Inputs<'_>) -> Result<Value, Vec<String>> {
         }
         let Some(command) = commands.and_then(|c| c.get(*name)) else {
             problems.push(format!(
-                "daemon command {name} is allowed for a phone (hostd policy.rs ALLOWED_COMMANDS) but has no schema in cmux-tui/spec/sdk-schema.json"
+                "daemon command {name} is in the phone contract but has no schema in cmux-tui/spec/sdk-schema.json"
             ));
             continue;
         };

@@ -118,6 +118,14 @@ impl RemoteCapability {
             Self::GitHostTokensV1 => {
                 &["method:replace-git-host-token", "method:response/git-host-token-replaced"]
             }
+            Self::ApiDescribeV1 => &[
+                "method:api-list",
+                "method:api-describe",
+                "method:api-llms",
+                "method:response/api-list",
+                "method:response/api-description",
+                "method:response/api-llms",
+            ],
             // Behavior only: the daemon answers the existing reads from its replica.
             Self::PausedReadsV1 | Self::Unknown(_) => &[],
         }

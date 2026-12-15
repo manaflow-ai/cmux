@@ -1043,7 +1043,7 @@ impl Supervisor {
             app: update.install_app,
             idempotency_key: p.idempotency_key,
             grant_optional: p.grant_optional,
-            deploy: None,
+            ..InstallParams::default()
         };
         self.store_install_deploy(client, install, origin)
     }

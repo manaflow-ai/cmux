@@ -228,13 +228,23 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
         if case .custom = kind { true } else { false }
     }
 
+    /// A document section of the top region (Pinned): a band above the list. The rows after it follow its last row by
+    /// the row spacing whatever that row is (`SidebarLayout.make`); a section of another region keeps its section gap.
+    public var isTopBand: Bool {
+        if case let .custom(custom) = kind { custom.region == .top } else { false }
+    }
+
     public var machine: SidebarMachine? {
         if case let .machine(machine) = kind { return machine }
         return nil
     }
 
     /// Every workspace in this section, in visual order.
-    public var workspaces: [SidebarWorkspace] { nodes.flatMap(\.workspaces) }
+    public var workspaces: [SidebarWorkspace] {
+        // A single group already holds the complete workspace array.
+        if nodes.count == 1 { return nodes[0].workspaces }
+        return nodes.flatMap(\.workspaces)
+    }
 
     /// The ids of `among` that `sections` list: one walk of the rows, no set of every listed workspace (the sidebar
     /// pass asks only about its pending rows' ids).
@@ -244,8 +254,16 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
         for section in sections {
             for node in section.nodes {
                 switch node {
-                case let .workspace(ws): if among.contains(ws.id.rawValue) { listed.insert(ws.id.rawValue) }
-                case let .group(group): for ws in group.workspaces where among.contains(ws.id.rawValue) { listed.insert(ws.id.rawValue) }
+                case let .workspace(ws):
+                    if among.contains(ws.id.rawValue) {
+                        listed.insert(ws.id.rawValue)
+                        if listed.count == among.count { return listed }
+                    }
+                case let .group(group):
+                    for ws in group.workspaces where among.contains(ws.id.rawValue) {
+                        listed.insert(ws.id.rawValue)
+                        if listed.count == among.count { return listed }
+                    }
                 case .item: break
                 }
             }

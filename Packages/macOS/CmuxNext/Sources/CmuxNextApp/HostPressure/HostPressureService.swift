@@ -147,7 +147,7 @@ final class HostPressureService {
         monitoredVerdict = nil
         noteLevel()
         let (monitor, previous) = (monitor, lifecycle)
-        // task-owner: one hop to stop the monitor, after the previous hop; it ends when its source and timer are cancelled
+        // task-owner: one hop to stop the monitor, after the previous hop; it ends when its source is cancelled
         lifecycle = Task {
             await previous?.value
             await monitor.stop()

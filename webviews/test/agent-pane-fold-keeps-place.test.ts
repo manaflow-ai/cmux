@@ -1,6 +1,6 @@
 // l10n-allow-file: the gallery fixture supplies the transcript's messages.
 // Opening and closing a line in the transcript keeps the reader's place (Leo, ask-a736047107: "AND
-// IT'S SO FUCKING AWKWARD TO SEE THEM THERE AT THE BOTTOM SINCE WHEN I EXPAND THEM IT JUMPS ME DOWN
+// it's so awkward to see them there at the bottom since when I expand them it jumps me down
 // AND WHEN I COLLAPSE IT JUMPS ME UP"): the line clicked stays on its pixel while its panel opens
 // under it, and again while it closes, at the transcript's end too, where the browser used to
 // clamp the offset and bring every row down by what closed in one frame (foldAnchor.ts

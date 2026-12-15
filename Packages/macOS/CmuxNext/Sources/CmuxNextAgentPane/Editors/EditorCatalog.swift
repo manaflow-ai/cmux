@@ -18,7 +18,7 @@ public import CmuxNextWindowRules
     public func applicationURL(bundleID: String) -> URL? { workspace.urlForApplication(withBundleIdentifier: bundleID) }
 
     public func open(_ urls: [URL], withApplicationAt app: URL) {
-        workspace.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        workspace.openInBackground(urls, withApplicationAt: app)
     }
 }
 

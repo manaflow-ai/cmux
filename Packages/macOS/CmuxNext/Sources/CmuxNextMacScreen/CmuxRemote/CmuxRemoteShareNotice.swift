@@ -7,7 +7,7 @@ import CmuxNextSettings
 /// (`macScreen.shareWithoutAsking`). The person did not click anything, so the window
 /// says who did, quietly: a toast on the window's overlay, never a sheet, never an
 /// activation, never a key-window change. Leo, 2026-11-16: "just go figure out a less
-/// obtrusive [way] to do that screen sharing shit".
+/// obtrusive [way] to do that screen sharing stuff".
 enum CmuxRemoteShareCaller: String, Equatable {
     /// An agent: its chat's CLI or cmux MCP server, or a Chief turn.
     case agent

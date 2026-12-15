@@ -6,7 +6,7 @@ import CmuxTheme
 import Foundation
 import Testing
 
-/// Stills of every tab hover card in `TabHoverCardGallery` (Leo, ask-41ab071a20: "this hover preview is a bit shit"),
+/// Stills of every tab hover card in `TabHoverCardGallery` (Leo, ask-41ab071a20: "this hover preview is a bit stuff"),
 /// the real card on the real hover glass, dark and light: among them the three chat cards (working shows its prompt,
 /// idle its last reply, needs input the permission it asks for). Written under `tab-hover-cards/`, bundled to
 /// `tab-hover-cards.tar` for `cmux-ci run --artifact`.

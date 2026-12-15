@@ -123,7 +123,7 @@ pub(crate) fn create(home: &Path, hostname: &str) -> Result<LocalKey> {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
     }
-    let comment = format!("cmux@{}", crate::cli::hosts::short_name(hostname));
+    let comment = format!("cmux@{}", crate::hosts::short_name(hostname));
     let out = Command::new("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-C", &comment, "-f"])
         .arg(&key)

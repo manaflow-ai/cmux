@@ -4,7 +4,7 @@
 //! a later enroll replaces, and a start with a leave pending holds until the leave, as does
 //! every enroll or leave asked meanwhile.
 use super::BoxFuture;
-use crate::cli::cloud_join::{EnrollOutcome, LeaveOutcome};
+use crate::cloud_join::{EnrollOutcome, LeaveOutcome};
 use crate::config::{Config, StoreMode};
 use crate::mesh_http::MeshRelayConfig;
 use crate::rpc::{Message, method};
@@ -592,4 +592,33 @@ async fn the_leaves_cleanup_stops_a_running_hub_carrier() {
     })
     .await
     .expect("the carrier's registration ends");
+}
+
+/// `host join --apply`: a join written while the daemon ran starts its relay live, with no
+/// restart; asked again it keeps the running relay (nothing stops); with no join on disk it
+/// starts nothing and says so, so the caller's restart path decides.
+#[tokio::test]
+async fn a_join_written_while_the_daemon_runs_is_taken_live() {
+    let hub = memory_hub();
+    let (relay, _seen) = recording_hub().await;
+    let disk: Disk = Arc::new(Mutex::new(None));
+    assert_eq!(super::apply_join_on_disk(&hub, read(&disk)).await, (false, "off"));
+    assert!(!relay_runs(&hub).await);
+
+    *disk.lock().unwrap() = Some(relay.clone());
+    assert_eq!(super::apply_join_on_disk(&hub, read(&disk)).await, (true, "started"));
+    assert!(relay_runs(&hub).await);
+    assert_eq!(hub.config.read().await.mesh_relay.as_ref(), Some(&relay));
+    assert!(hub.mesh.get().is_some(), "sends go through the join's hub");
+
+    assert_eq!(super::apply_join_on_disk(&hub, read(&disk)).await, (true, "running"));
+    assert!(relay_runs(&hub).await, "a second ask keeps the relay it started");
+}
+
+/// The CLI and the Cloud's guest exec ask as a local client that did not prove the person: the
+/// apply answers them (it starts only what config.json's join names); with no join, nothing.
+#[tokio::test]
+async fn join_apply_answers_a_local_client_and_starts_nothing_without_a_join() {
+    let reply = refused(method::MUX_MACHINE_JOIN_APPLY, json!({})).await;
+    assert_eq!(reply["result"]["applied"], false, "{reply}");
 }

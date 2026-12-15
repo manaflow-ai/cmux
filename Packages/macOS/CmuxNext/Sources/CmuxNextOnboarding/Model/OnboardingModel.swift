@@ -25,6 +25,12 @@ public final class OnboardingModel {
     public let agents: AgentsStepModel
     public let makeItYours: MakeItYoursStepModel
     @ObservationIgnored public let services: any OnboardingServices
+    /// The route every step's hand-off to another app, panel or permission alert takes: the steps
+    /// call through services and sources wrapped by it (`OnboardingHandoffServices`).
+    @ObservationIgnored public let handoff = OnboardingHandoffRouter()
+    /// The Cloud and Pricing Wall screens' way to cmux.com (sign-in, a plan's checkout, the billing page):
+    /// the services wrapped by ``handoff``, so the browser opens over the stage, never behind it.
+    @ObservationIgnored public let account: any OnboardingServices
     /// Make cmux Yours' split, read once so a walk's start and end go to the same log.
     @ObservationIgnored private let walkSplit: (any IntroWalkSplitSource)?
     /// Set once the window ended, so a second close does not report twice.
@@ -43,9 +49,11 @@ public final class OnboardingModel {
         self.services = services
         self.step = step
         walkSplit = step == .makeItYours ? services.introWalkSplit : nil
-        importer = ImportStepModel(services: services)
-        computerUse = ComputerUseStepModel(source: services.computerUsePermissions, clock: clock)
-        agents = AgentsStepModel(source: services.agentSignIns)
+        let routed = OnboardingHandoffServices(services, router: handoff)
+        account = routed
+        importer = ImportStepModel(services: routed)
+        computerUse = ComputerUseStepModel(source: routed.computerUsePermissions, clock: clock)
+        agents = AgentsStepModel(source: routed.agentSignIns)
         makeItYours = MakeItYoursStepModel(source: choices ?? services.firstRunChoices)
         // The done view's time is up: the window closes as Done.
         computerUse.onFinished = { [weak self] in self?.finish(completed: true) }

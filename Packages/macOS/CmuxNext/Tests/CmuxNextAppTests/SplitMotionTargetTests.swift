@@ -8,17 +8,26 @@ import GhosttyNextKit
 import Testing
 
 /// Where a terminal's text shows when a split or a close resizes its pane. Such a change is one commit
-/// (`ScreenContentView+SnapFrame`): its own turn shows the layout before it, the first frame tick shows the layout after
-/// it, each pane at its rest and each terminal at its pane's new size, and nothing moves after that tick. In that frame
-/// the text is on the edge Ghostty keeps it on when its grid changes (`PageList.resizeWithoutReflow`):
+/// (`ScreenContentView+SnapFrame`): its own turn shows the layout before it, one frame tick shows the layout after it
+/// whole, each pane at its rest and each terminal at its pane's new size, and nothing moves after that tick.
+///
+/// The change shows at the first frame tick, or one tick later when a resized terminal's frame at its new size is not
+/// drawn yet; never a mix. Ghostty's renderer draws that frame on its own thread, and the change waits for it for at most
+/// ``waitBound`` frame ticks (`TerminalHostView.commitReportTicks`). A tick at which it waits shows the layout before the
+/// change whole (no pane host moved, a closed pane still shown, the prompt in its place) and asks for the next frame. The
+/// ticks of this rig follow each other with no run-loop turn between them, so the renderer has usually not drawn by the
+/// first tick and the change waits; each case holds for both orders.
+///
+/// In the frame that shows the change the text is on the edge Ghostty keeps it on when its grid changes
+/// (`PageList.resizeWithoutReflow`):
 /// - more rows: Ghostty pulls scrollback down only when the cursor is on the last row, so a prompt on the last row stays
 ///   on the pane's bottom edge; otherwise the new rows are blank ones under the text, which keeps its top;
 /// - fewer rows: Ghostty trims the blank rows under the cursor first and moves only the rest into the history, so a
 ///   prompt on the last row of a full screen stays on the bottom edge, and a short output keeps its top.
 ///
 /// Each case reads the pane host's edges and the prompt row from the view tree at rest before the change, in the
-/// change's own turn, after the first frame tick (a 120 Hz tick of the frame owner), after each of the 3 ticks that
-/// follow, and after the commit's work (``Commit``).
+/// change's own turn, after each frame tick at which the change waits, after the frame tick that shows it (a 120 Hz
+/// tick of the frame owner), after each of the 3 ticks that follow, and after the commit's work (``Commit``).
 @MainActor
 @Suite(.serialized, .closesItsWindows)
 struct SplitMotionTargetTests {
@@ -183,7 +192,10 @@ struct SplitMotionTargetTests {
         let before: Place
         /// In the change's own turn, after its layout pass.
         let turn: Place
-        /// After the first frame tick.
+        /// The frame ticks at which the change waited for a resized terminal's frame before it showed, each of them
+        /// showing the layout before the change whole: at most ``SplitMotionTargetTests/waitBound``.
+        let waited: Int
+        /// After the frame tick that showed the change: the first one, or the one after the ticks it ``waited``.
         let first: Place
         /// After each of the 3 frame ticks that follow, then after the commit's work and one more layout pass.
         let later: [Place]
@@ -197,7 +209,7 @@ struct SplitMotionTargetTests {
         var promptSlack: CGFloat { abs(leftover.after - leftover.before) + Place.slack }
         /// The change's own turn shows the pane and its prompt where they were.
         var turnShowsTheLayoutBefore: Bool { turn.isNear(before) }
-        /// The first frame tick showed the pane and its prompt at their rest: nothing moved after it.
+        /// The frame tick that showed the change showed the pane and its prompt at their rest: nothing moved after it.
         var firstFrameIsTheRest: Bool { later.allSatisfy { $0.isNear(first) } }
         /// The prompt keeps its place under the pane's top edge: the text keeps its top.
         var promptKeepsTop: Bool { abs((first.top - first.prompt) - (before.top - before.prompt)) <= promptSlack }
@@ -205,12 +217,19 @@ struct SplitMotionTargetTests {
         var promptKeepsBottom: Bool { abs((first.prompt - first.bottom) - (before.prompt - before.bottom)) <= promptSlack }
     }
 
-    /// Makes `change` and records `pane` around it (``Commit``): at rest before it, in its own turn, after the first frame
-    /// tick and, with `settles`, after each of the 3 ticks that follow and after the commit's work and one more layout
-    /// pass. `closing`: the pane the change closes. ``Commit/breaks`` names every part of the commit's contract that the
-    /// view tree broke: a pane host that moved in the change's own turn, a closed pane hidden before the change showed or
-    /// shown after it, a screen in motion, a frame tick that asks for more frames, a pane host off its rest rect after
-    /// the first tick.
+    /// The frame ticks a change may wait before it shows. A resized terminal's frame of its new size is drawn on
+    /// Ghostty's renderer thread; the change waits for it at its first frame tick and shows at the next one in any case
+    /// (`TerminalHostView.commitReportTicks` counts the tick that shows it). The product's own constant, so a build that
+    /// waits for no terminal has a bound of 0 and must show every change at its first tick.
+    static var waitBound: Int { max(0, TerminalHostView.commitReportTicks - 1) }
+
+    /// Makes `change` and records `pane` around it (``Commit``): at rest before it, in its own turn, after the frame tick
+    /// that shows it and, with `settles`, after each of the 3 ticks that follow and after the commit's work and one more
+    /// layout pass. `closing`: the pane the change closes. ``Commit/breaks`` names every part of the commit's contract
+    /// that the view tree broke: a pane host that moved in the change's own turn, a closed pane hidden before the change
+    /// showed or shown after it, a screen in motion, a frame tick that asks for more frames without showing the layout
+    /// before the change whole or after ``waitBound`` such ticks, a pane host off its rest rect after the tick that shows
+    /// the change.
     static func commit(_ pane: PaneID, _ rig: Rig, closing: PaneID? = nil, settles: Bool = true,
                        _ change: () throws -> Void) throws -> Commit {
         let screen = try rig.screen
@@ -230,23 +249,38 @@ struct SplitMotionTargetTests {
         if closed?.isHidden == true { breaks.append("the change's own turn hid the closed pane") }
         if screen.hasMotion { breaks.append("the change put the screen in motion") }
 
-        // The first frame tick: every pane host of the new layout is at its rest rect, and the closed pane is hidden.
-        if rig.frame() { breaks.append("the first frame tick asks for more frames") }
+        // The frame ticks at which the change waits for a resized terminal's frame, at most `waitBound`. A waiting tick
+        // asks for the next frame and shows the layout before the change whole: no pane host moved, the closed pane
+        // still shows, the pane's prompt is in its place. A tick that asks for more frames and shows anything else, or
+        // that comes after the bound, is no waiting tick: it is read as the tick that shows the change, and breaks below.
+        var waited = 0
+        var moving = rig.frame()
+        while moving, waited < Self.waitBound {
+            let shownNow = try Self.place(pane, rig)
+            guard shownNow.isNear(before), closed?.isHidden != true, hosts.allSatisfy({ $0.host.frame == $0.frame }) else { break }
+            waited += 1
+            moving = rig.frame()
+        }
+
+        // The frame tick that shows the change: it asks for no other frame, every pane host of the new layout is at its
+        // rest rect, and the closed pane is hidden.
+        let shows = waited == 0 ? "the first frame tick" : "frame tick \(waited + 1)"
+        if moving { breaks.append("\(shows) asks for more frames") }
         let first = try Self.place(pane, rig)
         for id in screen.paneFrames.keys {
             guard let host = rig.root.context.hosts[id], let rest = screen.displayedFrame(of: id) else {
-                breaks.append("\(id.rawValue) has no host after the first frame tick")
+                breaks.append("\(id.rawValue) has no host after \(shows)")
                 continue
             }
-            if host.frame != rest { breaks.append("the first frame tick left \(id.rawValue)'s host at \(host.frame), not at its rest \(rest)") }
+            if host.frame != rest { breaks.append("\(shows) left \(id.rawValue)'s host at \(host.frame), not at its rest \(rest)") }
         }
-        if closed?.isHidden == false { breaks.append("the closed pane still shows after the first frame tick") }
+        if closed?.isHidden == false { breaks.append("the closed pane still shows after \(shows)") }
 
         // Nothing moves after it.
         var later: [Place] = []
         if settles {
             for tick in 2...4 {
-                if rig.frame() { breaks.append("frame tick \(tick) still moves something") }
+                if rig.frame() { breaks.append("frame tick \(waited + tick) still moves something") }
                 later.append(try Self.place(pane, rig))
             }
             rig.commit()
@@ -254,11 +288,14 @@ struct SplitMotionTargetTests {
         }
         if screen.hasMotion { breaks.append("the screen is in motion after the change showed") }
         let leftoverAfter = try Self.leftover(pane, rig)
-        return Commit(before: before, turn: turn, first: first, later: later, leftover: (leftoverBefore, leftoverAfter), breaks: breaks)
+        return Commit(before: before, turn: turn, waited: waited, first: first, later: later,
+                      leftover: (leftoverBefore, leftoverAfter), breaks: breaks)
     }
 
-    /// The commit's contract, the same for every case: the change's own turn shows the layout before it, the first frame
-    /// tick shows the layout after it with the pane and its prompt at their rest, and nothing moves after that tick.
+    /// The commit's contract, the same for every case: the change's own turn shows the layout before it, each frame tick
+    /// at which it waits shows that layout still whole, the frame tick that shows it (the first one, or the one after at
+    /// most ``waitBound`` waiting ticks) shows the layout after it with the pane and its prompt at their rest, and nothing
+    /// moves after that tick.
     static func expectOneFrame(_ commit: Commit) {
         #expect(commit.breaks.isEmpty, "\(commit.breaks.count) parts of the commit broke: \(commit.breaks.prefix(4))")
         #expect(commit.turnShowsTheLayoutBefore, "the change's own turn moved the pane or its prompt: \(commit.before) -> \(commit.turn)")
@@ -315,7 +352,7 @@ struct SplitMotionTargetTests {
     }
 
     static func report(_ name: String, _ commit: Commit) {
-        print("layout-commit: \(name): before \(commit.before), own turn \(commit.turn), first tick \(commit.first), "
-            + "rest \(commit.later.last ?? commit.first)")
+        print("layout-commit: \(name): before \(commit.before), own turn \(commit.turn), waited \(commit.waited) of "
+            + "\(Self.waitBound), shown at tick \(commit.waited + 1) \(commit.first), rest \(commit.later.last ?? commit.first)")
     }
 }

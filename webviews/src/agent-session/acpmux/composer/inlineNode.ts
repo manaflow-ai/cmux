@@ -38,7 +38,7 @@ export const INLINE_REMOVE = "inlineRemove";
 export type InlineViews = {
   add(id: string, dom: HTMLElement): void;
   remove(id: string, dom: HTMLElement): void;
-  /// Whether the nodes are hidden: in Settings' strip view (the default) the strip alone shows the
+  /// Whether the nodes are hidden: in Settings' strip view (not the default) the strip alone shows the
   /// attachments, so keys skip nodes (`hiddenDelete`) and no text edit removes one (`keepHidden`).
   hidden?(): boolean;
 };

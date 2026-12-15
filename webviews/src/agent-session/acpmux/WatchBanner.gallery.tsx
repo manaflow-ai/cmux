@@ -22,5 +22,9 @@ export default componentEntry<Props>({
     },
     codex: { props: { family: "codex", onTakeOver, onContinue }, note: "Codex: Take Over, or New Chat Here" },
     "take-over-only": { props: { family: "claude", onTakeOver } },
+    held: {
+      props: { family: "antigravity", held: true, onTakeOver },
+      note: "Antigravity, handed to a terminal: Switch to Chat takes the conversation back",
+    },
   },
 });

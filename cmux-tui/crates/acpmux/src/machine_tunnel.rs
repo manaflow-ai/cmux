@@ -57,7 +57,7 @@ impl Machine {
     /// This box's join record, for the app's platform origin `params.platformOrigin`; refused
     /// `not_joined` when there is none (or it is another box's copy, or revoked).
     pub(crate) fn joined(params: &Value) -> Result<Self, RpcError> {
-        let record = crate::cli::cloud_join::machine_credential()
+        let record = crate::cloud_join::machine_credential()
             .map_err(|_| RpcError::internal("this Mac's join record could not be read"))?
             .filter(|record| !record.revoked && record.machine_id.starts_with("machine_"))
             .ok_or_else(|| {
@@ -78,9 +78,9 @@ impl Machine {
         trusted: &str,
     ) -> Result<Self, RpcError> {
         let untrusted = |message: &str| refusal("machine.origin_untrusted", message);
-        let trusted = crate::cli::cloud_join::hub_origin(trusted)
+        let trusted = crate::cloud_join::hub_origin(trusted)
             .map_err(|_| untrusted("the app named no usable cmux platform origin"))?;
-        let joined = crate::cli::cloud_join::hub_origin(joined_origin).ok();
+        let joined = crate::cloud_join::hub_origin(joined_origin).ok();
         if joined.as_deref() != Some(trusted.as_str()) {
             return Err(untrusted(
                 "this Mac's join record names another platform than the app's; add this Mac again",
@@ -261,13 +261,13 @@ pub(crate) async fn rekey(
     // Before a candidate is written or sent: the lock is held from here to the rename, so no
     // adoption begins in between (`promote_pending_held` asks again under it).
     let depends = holder
-        .with_lock(|lock| Ok(crate::cli::mesh_node_key::adoption_depends_held(state_dir, lock)))
+        .with_lock(|lock| Ok(crate::mesh_node_key::adoption_depends_held(state_dir, lock)))
         .map_err(|_| unwritten())?;
     if depends {
         return Err(adopted());
     }
     let private = match holder
-        .with_lock(|lock| crate::cli::mesh_node_key::read_pending_held(state_dir, lock))
+        .with_lock(|lock| crate::mesh_node_key::read_pending_held(state_dir, lock))
         .map_err(|_| unwritten())?
     {
         Some(pending) => pending,
@@ -277,7 +277,7 @@ pub(crate) async fn rekey(
                 .map_err(|_| RpcError::internal("no randomness for a new WireGuard key"))?;
             holder
                 .with_lock(|lock| {
-                    crate::cli::mesh_node_key::write_pending_held(state_dir, lock, &private)
+                    crate::mesh_node_key::write_pending_held(state_dir, lock, &private)
                 })
                 .map_err(|_| unwritten())?;
             private
@@ -286,8 +286,7 @@ pub(crate) async fn rekey(
     let public = base64::engine::general_purpose::STANDARD
         .encode(PublicKey::from(&StaticSecret::from(*private)).to_bytes());
     let drop_pending = || {
-        let _ =
-            holder.with_lock(|lock| crate::cli::mesh_node_key::drop_pending_held(state_dir, lock));
+        let _ = holder.with_lock(|lock| crate::mesh_node_key::drop_pending_held(state_dir, lock));
     };
     let path = format!("/v1/machines/credentials/{}/wg-key", machine.id);
     let indeterminate = |message: &str| {
@@ -331,9 +330,8 @@ pub(crate) async fn rekey(
     }
     // The pending key over the key file; with this daemon's transport, every other user of the
     // node key (the hub carrier) takes it in the same step (`Transport::put_key`).
-    let mut write = || {
-        holder.with_lock(|lock| crate::cli::mesh_node_key::promote_pending_held(state_dir, lock))
-    };
+    let mut write =
+        || holder.with_lock(|lock| crate::mesh_node_key::promote_pending_held(state_dir, lock));
     let promoted = match &holder {
         Holder::Transport(transport) => transport.put_key(&private, &mut write),
         Holder::Lock(_) => write(),
@@ -385,7 +383,7 @@ fn refuse_stranding(state_dir: &Path, stranded: &[String]) -> Result<(), RpcErro
 
 /// The refusal of a rekey while the cmux link's adoption depends on this machine's node key.
 fn adopted() -> RpcError {
-    let code = crate::cli::mesh_node_key::ADOPTED;
+    let code = crate::mesh_node_key::ADOPTED;
     RpcError::new(
         -32000,
         "the cmux link serves this Mac's WireGuard key, and the Macs paired with it know it by \
@@ -434,7 +432,7 @@ async fn post(
     token: &str,
     body: Option<Value>,
 ) -> Result<Value, RpcError> {
-    let client = crate::cli::cloud_join::http_client()
+    let client = crate::cloud_join::http_client()
         .map_err(|_| RpcError::internal("the platform client could not be built"))?;
     let mut request = client.post(format!("{}{path}", machine.origin)).bearer_auth(token);
     if !machine.team.is_empty() {

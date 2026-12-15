@@ -12,12 +12,12 @@ struct DebugShortcutHintControl {
               let hints = controller.shortcutHints else {
             return .object(["error": .string("no active window hint monitor")])
         }
-        // "cmd", "ctrl", "opt", "shift" joined by "+" (for example "ctrl+opt"), or "release".
+        // "cmd", "ctrl", "opt", "shift" joined by "+" (for example "ctrl+opt"), or "release"; `force` skips the key-window wait.
         let names: [String: NSEvent.ModifierFlags] = ["cmd": .command, "ctrl": .control, "opt": .option, "shift": .shift, "release": []]
         let parts = (params["modifier"]?.stringValue ?? "").split(separator: "+").map { names[String($0)] }
         guard !parts.isEmpty, !parts.contains(nil), parts.count == 1 || !parts.contains(where: { $0?.isEmpty == true }) else { return .object(["error": .string("modifier must be cmd, ctrl, opt, shift joined by +, or release")]) }
         let flags = parts.reduce(into: NSEvent.ModifierFlags()) { $0.formUnion($1 ?? []) }
-        let ready = await hints.debugHold(flags)
+        let ready = params["force"]?.boolValue == true ? hints.debugShow(flags.isEmpty ? nil : flags) : await hints.debugHold(flags)
         let shown = hints.shownHints.map { JSONValue.object(["text": .string($0.text), "target": $0.target.map(JSONValue.string) ?? .null]) }
         return .object(["ready": .bool(ready), "released": .bool(flags.isEmpty), "hints": .array(shown),
                         "source": .string("modifier held via debug event injection")])
