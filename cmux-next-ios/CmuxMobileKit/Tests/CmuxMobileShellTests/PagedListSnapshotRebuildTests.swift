@@ -36,6 +36,11 @@ import UIKit
             window.makeKeyAndVisible()
         }
 
+        /// Lets two display frames run: an update a frame held back shows.
+        func nextFrame() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+        }
+
         /// The rows' sections the list shows, top to bottom, with their rows.
         func shown() -> [[Int]] {
             var sections: [[Int]] = []
@@ -71,10 +76,12 @@ import UIKit
         var newestFirst = Array((1000 - 30 ..< 1000).reversed())
         func topToBottom() -> [Int] { direction == .up ? newestFirst.reversed() : newestFirst }
         host.controller.update(items: topToBottom().map { Row(id: $0) }, edge: .more)
+        host.nextFrame()
         for page in 1 ... 10 {
             let oldest = newestFirst.last!
             newestFirst += (oldest - 30 ..< oldest).reversed()
             host.controller.update(items: topToBottom().map { Row(id: $0) }, edge: page == 10 ? .end : .more)
+            host.nextFrame()
             #expect(host.shown() == [topToBottom()])
         }
         #expect(host.controller.fullSnapshots <= 1, "\(host.controller.fullSnapshots) whole snapshots for 10 pages")
@@ -88,14 +95,18 @@ import UIKit
         var ids = Array(970 ..< 1000)
         var newest = 1000
         host.controller.update(sections: Self.grouped(ids), edge: .more)
+        host.nextFrame()
         for _ in 1 ... 10 {
             host.controller.update(sections: Self.grouped(ids), edge: .loading)
+            host.nextFrame()
             let oldest = ids[0]
             ids.insert(contentsOf: oldest - 30 ..< oldest, at: 0)
             host.controller.update(sections: Self.grouped(ids), edge: .more)
+            host.nextFrame()
             ids.append(newest)
             newest += 1
             host.controller.update(sections: Self.grouped(ids), edge: .more)
+            host.nextFrame()
             #expect(host.shown() == Self.grouped(ids).map { $0.items.map(\.id) })
         }
         #expect(host.controller.fullSnapshots <= 1, "\(host.controller.fullSnapshots) whole snapshots for 10 pages and 10 arrivals")
@@ -132,9 +143,31 @@ import UIKit
                 var seen = Set<String>()
                 given = given.filter { seen.insert($0.id).inserted }
                 host.controller.update(sections: given, edge: edges[step % edges.count], newerEdge: step % 5 == 0 ? .more : .end)
+                host.nextFrame()
                 #expect(host.shown() == given.map { $0.items.map(\.id) }.filter { !$0.isEmpty }, "step \(step), \(direction)")
             }
         }
+    }
+
+    /// Ten updates inside one display frame, each with a row more at the newest end (the stress
+    /// source's ticks, and SwiftUI handing the list its sections again between them): one snapshot
+    /// reaches the data source that frame, and the last update shows on the next, never one diff and
+    /// layout of the whole list per update.
+    @Test func updatesInsideOneFrameApplyOnce() {
+        let host = Host(direction: .up)
+        defer { host.window.isHidden = true }
+        var ids = Array(0 ..< 30)
+        host.controller.update(sections: Self.grouped(ids), edge: .more)
+        host.nextFrame()
+        let before = host.controller.applies
+        for _ in 0 ..< 10 {
+            ids.append(ids.last! + 1)
+            host.controller.update(sections: Self.grouped(ids), edge: .more)
+        }
+        #expect(host.controller.applies - before == 1, "\(host.controller.applies - before) applies for 10 updates in one frame")
+        host.nextFrame()
+        #expect(host.shown() == Self.grouped(ids).map { $0.items.map(\.id) }, "the frame after did not show the last update")
+        #expect(host.controller.applies - before == 2, "\(host.controller.applies - before) applies: the held-back update showed more than once")
     }
 }
 #endif
