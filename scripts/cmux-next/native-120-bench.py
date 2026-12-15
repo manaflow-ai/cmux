@@ -43,7 +43,7 @@ from bench_launch import socket_candidates, wait_for_socket  # noqa: E402
 from state_wait import wait_stable, wait_until  # noqa: E402
 
 NEXT_DIR = "cmux-next" if sys.platform == "darwin" else "cmux"
-PHASES = ["scroll-sidebar", "scroll-tabs", "scroll-chat", "scroll-palette", "scroll-popup", "window-resize", "divider-drag"]
+PHASES = ["scroll-sidebar", "scroll-tabs", "scroll-chat", "scroll-palette", "scroll-popup", "window-resize", "window-resize-toast", "divider-drag"]
 FRAME_120 = 1000 / 120
 
 parser = argparse.ArgumentParser()
@@ -212,7 +212,7 @@ def drag(kind):
     """Out and back: the window corner (window-resize) or the first divider (divider-drag), one event per 120 Hz frame."""
     layer = ((rpc("debug.layers") or {}).get("windows") or [{}])[0]
     frame = layer.get("frame") or [0, 0, START[2], START[3]]
-    if kind == "window-resize":
+    if kind.startswith("window-resize"):
         x0, y0, dx, dy = frame[2] - 1, frame[3] - 1, 300, 150
     else:
         hover = rpc("debug.mouse", {"divider": "first", "action": "hover"}) or {}
@@ -278,6 +278,10 @@ def run_phase(phase, sampled=False):
             if close:
                 close()
             return {"phase": phase, "error": error}
+        settle()
+    if phase == "window-resize-toast":  # the same resize with a toast shown: its stack follows the window every frame
+        rpc("debug.toast", {"show": {"id": "native-120", "message": "Measuring a resize with a toast shown", "seconds": 120}})
+        close = lambda: rpc("debug.toast", {"close": "native-120"})
         settle()
     rpc("debug.hangs", {"clear": True})
     rpc("debug.layout_counters", {"tracking_areas": "start", "reset": True})
