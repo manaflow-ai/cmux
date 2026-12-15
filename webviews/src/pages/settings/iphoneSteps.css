@@ -76,3 +76,10 @@
 .iphone-step[data-state="todo"] {
   opacity: 0.6;
 }
+
+/* The status line while Allow Bluetooth's answer is read: a small spinner before the line. */
+.iphone-status-line {
+  display: flex;
+  gap: var(--ds-space-2);
+  align-items: center;
+}

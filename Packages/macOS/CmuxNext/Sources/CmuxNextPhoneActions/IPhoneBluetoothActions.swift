@@ -21,7 +21,7 @@ public struct IPhoneBluetoothActions {
         }
         registry.bindEffect("phone.allowBluetooth", effect: { [weak phones] _ in
             requestBluetooth()
-            phones?.refreshBluetoothStatus(force: true)
+            phones?.readAllowedBluetooth()
             return .done
         })
     }

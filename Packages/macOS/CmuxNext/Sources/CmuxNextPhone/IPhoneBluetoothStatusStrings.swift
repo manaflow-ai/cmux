@@ -9,6 +9,7 @@ public struct IPhoneBluetoothStatusStrings {
         case .trust: return t("phone.status.trust", "Plug in your iPhone, unlock it and tap Trust.")
         case .macBluetoothOff: return t("phone.status.macBluetoothOff", "Turn on Bluetooth on this Mac.")
         case .allowBluetooth: return t("phone.status.allowBluetooth", "Allow cmux to use Bluetooth.")
+        case .allowingBluetooth: return t("phone.status.allowingBluetooth", "Checking Bluetooth permission…")
         case .pair:
             return String(format: t("phone.status.pair", "On your iPhone, open Settings > Bluetooth and tap “%@”, then Pair."), macName)
         case .developerMode:

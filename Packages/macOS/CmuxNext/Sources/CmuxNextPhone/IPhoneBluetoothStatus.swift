@@ -21,6 +21,10 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
         case macBluetoothOff
         /// cmux may not use Bluetooth yet (the one permission, with a button).
         case allowBluetooth
+        /// Allow Bluetooth was clicked and its answer is being read (the macOS prompt, then a fresh status read, a
+        /// few seconds): the line says so and shows progress instead of the button (owner 2026-12-15: three silent
+        /// seconds before the checkmark).
+        case allowingBluetooth
         /// One Pair tap on the iPhone.
         case pair
         /// Developer Mode is off on the iPhone: screenshots and app launches over the cable need it.
@@ -53,6 +57,15 @@ public struct IPhoneBluetoothStatus: Sendable, Hashable {
 
     /// The button the line offers: only Allow Bluetooth, which runs `phone.allowBluetooth`.
     public var offersAllowBluetooth: Bool { next == .allowBluetooth }
+
+    /// Whether cmux is working on the step right now (the line shows progress, no button).
+    public var isBusy: Bool { next == .allowingBluetooth }
+
+    /// The same status while Allow Bluetooth's answer is read; unchanged when Allow Bluetooth isn't the step.
+    public var allowing: IPhoneBluetoothStatus {
+        guard next == .allowBluetooth else { return self }
+        return IPhoneBluetoothStatus(phone: phone, phoneName: phoneName, next: .allowingBluetooth, macName: macName)
+    }
 
     /// What the status is read from.
     public struct Facts: Sendable, Hashable {

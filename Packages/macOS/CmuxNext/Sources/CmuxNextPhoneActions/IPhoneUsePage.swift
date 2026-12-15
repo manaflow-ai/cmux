@@ -28,7 +28,8 @@ public struct IPhoneUsePage {
                 "status": statusJSON(phones.bluetoothStatus)]
     }
 
-    /// `{phone_name, line, ready, allow_bluetooth, steps: [{id, state, title, detail}]}`, or null before the first read.
+    /// `{phone_name, line, ready, allow_bluetooth, busy, steps: [{id, state, title, detail}]}`, or null before the first read.
+    /// `busy`: cmux is reading Allow Bluetooth's answer (the row shows progress).
     /// `state` is done, current, todo or unknown (AssistiveTouch, which cmux can't read).
     public static func statusJSON(_ status: IPhoneBluetoothStatus?) -> JSONValue {
         guard let status else { return .null }
@@ -37,6 +38,7 @@ public struct IPhoneUsePage {
              "detail": .string(row.detail)]
         }
         return ["phone_name": status.phoneName.map(JSONValue.string) ?? .null, "line": .string(status.line),
-                "ready": .bool(status.isReady), "allow_bluetooth": .bool(status.offersAllowBluetooth), "steps": .array(steps)]
+                "ready": .bool(status.isReady), "allow_bluetooth": .bool(status.offersAllowBluetooth), "busy": .bool(status.isBusy),
+                "steps": .array(steps)]
     }
 }

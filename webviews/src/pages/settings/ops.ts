@@ -527,6 +527,8 @@ export type IPhoneUseStatus = {
   line: string;
   ready: boolean;
   allow_bluetooth: boolean;
+  /** cmux is reading Allow Bluetooth's answer (a few seconds): the row shows progress; absent from an older app. */
+  busy?: boolean;
   /** The whole setup as a checklist, in order (host-localized); absent from an older app. */
   steps?: IPhoneUseStep[];
 };

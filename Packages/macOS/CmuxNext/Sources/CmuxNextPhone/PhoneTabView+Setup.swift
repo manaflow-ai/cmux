@@ -45,7 +45,8 @@ final class PhoneSetupLink {
         close.widthAnchor.constraint(equalToConstant: 18).isActive = true
     }
 
-    /// Shows `status`'s line, with Allow Bluetooth only when that is the step.
+    /// Shows `status`'s line ("Checking Bluetooth permission…" while Allow Bluetooth's answer is read), with Allow
+    /// Bluetooth only when that is the step.
     func show(_ status: IPhoneBluetoothStatus) {
         label.stringValue = status.line
         button.isHidden = !status.offersAllowBluetooth

@@ -4,10 +4,12 @@
 // the saved iPhone approvals from the host lists' `iphone_use`, live through
 // cmux.settings.host.changed, each with Forget, which runs the app action `phone.approval.forget`.
 // The Bluetooth status row shows the connected iPhone and its one next step (or Ready), with Allow
-// Bluetooth (the app action `phone.allowBluetooth`) when that is the step, and under it the whole setup as a
+// Bluetooth (the app action `phone.allowBluetooth`) when that is the step (then progress while its answer is read,
+// `busy`), and under it the whole setup as a
 // checklist (owner 2026-12-14: one line alone left people unsure what comes next): each step done, now, still to
 // come, or one cmux can't read (AssistiveTouch). Still no window and no wizard; no permission rows here.
 import { useId } from "react";
+import { Spinner } from "../../../agent-session/acpmux/conversation/Spinner";
 import { Button } from "../../../ui/Button";
 import { useRowState, useSettingsState, useStore } from "../context";
 import type { IPhoneUseApproval, IPhoneUseStatus, IPhoneUseStep } from "../ops";
@@ -169,7 +171,8 @@ function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | unde
           <div className="row-title" id={labelId}>
             {status.phone_name ?? t("settingsWindow.iphoneUse.status.none")}
           </div>
-          <div className="row-help" data-iphone-status-line="">
+          <div className="row-help iphone-status-line" data-iphone-status-line="" aria-busy={status.busy || undefined}>
+            {status.busy && <Spinner size={12} loading className="iphone-status-spinner" />}
             {status.line}
           </div>
         </div>

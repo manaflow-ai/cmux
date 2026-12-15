@@ -1521,6 +1521,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextPhone",
                 "CmuxNextPhoneActions",
+                "CmuxNextSettings",
+                "CmuxNextWakeups",
             ],
             resources: [.copy("Fixtures")],
             swiftSettings: daemonSwiftSettings

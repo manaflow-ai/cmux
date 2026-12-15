@@ -40,6 +40,8 @@ public final class PhoneService {
     public var statusLineDismissed: Set<PhoneDeviceID> = []
     @ObservationIgnored private var statusReadAt: ContinuousClock.Instant?
     @ObservationIgnored private var statusRead: Task<Void, Never>?
+    /// A forced read asked for while another ran: it runs when that one ends, so its answer isn't lost.
+    @ObservationIgnored private var statusRereadQueued = false
 
     /// - Parameters:
     ///   - recordings: folder for recordings (build-scoped, from the App).
@@ -68,13 +70,24 @@ public final class PhoneService {
     /// Reads the Bluetooth status again unless it was read in the last few seconds (`force`: now). Lists phones (which
     /// asks each real phone's drivers), asks the phone over the cable whether it trusts this Mac, apart from
     /// Bluetooth, so a phone shows by name even while Bluetooth can't be used, and reads this Mac's Bluetooth.
+    /// A forced read while another runs waits for it, then runs (its facts may predate what changed).
     public func refreshBluetoothStatus(force: Bool = false) {
-        guard let reader = statusReader, statusRead == nil else { return }
+        guard let reader = statusReader else { return }
+        if statusRead != nil {
+            if force { statusRereadQueued = true }
+            return
+        }
         if !force, let at = statusReadAt, at.duration(to: .now) < IPhoneBluetoothStatusReader.fresh { return }
         statusReadAt = .now
         statusRead = Task { [weak self] in
             guard let self else { return }
-            defer { statusRead = nil }
+            defer {
+                statusRead = nil
+                if statusRereadQueued {
+                    statusRereadQueued = false
+                    refreshBluetoothStatus(force: true)
+                }
+            }
             _ = try? await reload()
             let phone = Self.statusPhone(devices)
             var facts = IPhoneBluetoothStatus.Facts(phone: phone, macName: await reader.macName())
@@ -86,8 +99,15 @@ public final class PhoneService {
             }
             facts.macBluetoothOn = await IPhoneBluetoothStatus.macBluetoothOn(on: reader.work)
             let status = IPhoneBluetoothStatus.make(facts)
-            if status != bluetoothStatus { bluetoothStatus = status }
+            // A read queued behind this one has newer facts: this one's answer (from before a click) would flicker.
+            if !statusRereadQueued, status != bluetoothStatus { bluetoothStatus = status }
         }
+    }
+
+    /// Allow Bluetooth was clicked: the line shows progress at once (no button) until a fresh read answers.
+    public func readAllowedBluetooth() {
+        if let status = bluetoothStatus, status.allowing != status { bluetoothStatus = status.allowing }
+        refreshBluetoothStatus(force: true)
     }
 
     /// The real iPhone the Bluetooth status is about: one on the cable first (Bluetooth needs the cable to see the

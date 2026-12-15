@@ -1700,6 +1700,18 @@ Object.assign(variants, {
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
     note: "cmux may not use Bluetooth yet: Allow Bluetooth asks macOS once.",
   }),
+  "iphone-use-status-allowing-bluetooth": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: "Aziz's iPhone", line: "Checking Bluetooth permission…", ready: false, allow_bluetooth: false, busy: true, steps: iphoneSteps(2) },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "Allow Bluetooth was clicked: progress while its answer is read (a few seconds), no button.",
+  }),
   "iphone-use-status-pair": variant("iphoneUse", {
     host: {
       ...host,

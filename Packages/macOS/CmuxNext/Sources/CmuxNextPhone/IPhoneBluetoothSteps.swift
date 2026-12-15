@@ -34,7 +34,7 @@ extension IPhoneBluetoothStatus {
         switch next {
         case .connectPhone, .trust: return 0
         case .macBluetoothOff: return 1
-        case .allowBluetooth, .unavailable: return 2
+        case .allowBluetooth, .allowingBluetooth, .unavailable: return 2
         case .pair: return 3
         case .developerMode: return 4
         case .checking: return nil

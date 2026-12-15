@@ -150,6 +150,38 @@ test("the Bluetooth status shows the iPhone and its one next step, with Allow Bl
   page.unmount();
 });
 
+test("while Allow Bluetooth's answer is read the line says so with progress, and no button", async () => {
+  const page = await renderPage({ path: PATH });
+  await settle();
+  const status = (line: string, allow: boolean, busy?: boolean) => ({
+    ...saved,
+    status: { phone_name: "Aziz's iPhone", line, ready: false, allow_bluetooth: allow, busy },
+  });
+  await act(async () =>
+    page.provider.setHost({ ...page.provider.host, iphone_use: status("Allow cmux to use Bluetooth.", true) }),
+  );
+  await settle();
+  let line = card(page.container)!.querySelector<HTMLElement>("[data-iphone-status-line]")!;
+  expect(line.getAttribute("aria-busy")).toBeNull();
+  expect(line.querySelector(".iphone-status-spinner")).toBeNull();
+  await act(async () =>
+    page.provider.setHost({ ...page.provider.host, iphone_use: status("Checking Bluetooth permission…", false, true) }),
+  );
+  await settle();
+  line = card(page.container)!.querySelector<HTMLElement>("[data-iphone-status-line]")!;
+  expect(line.textContent).toContain("Checking Bluetooth permission…");
+  expect(line.getAttribute("aria-busy")).toBe("true");
+  expect(line.querySelector(".iphone-status-spinner")).not.toBeNull();
+  expect(card(page.container)!.querySelector("[data-iphone-allow-bluetooth]")).toBeNull();
+  // The answer arrives: the next step, no progress.
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone_use: status("Pair.", false, false) }));
+  await settle();
+  line = card(page.container)!.querySelector<HTMLElement>("[data-iphone-status-line]")!;
+  expect(line.textContent).toBe("Pair.");
+  expect(line.querySelector(".iphone-status-spinner")).toBeNull();
+  page.unmount();
+});
+
 test("the setup checklist shows every step, marks the one to do now, and hides how-to lines of finished steps", async () => {
   const page = await renderPage({ path: PATH });
   await settle();
