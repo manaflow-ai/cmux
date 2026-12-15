@@ -216,6 +216,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case sandboxState(wait: Bool)
     /// `cloudMachine.list|mcpServers`: the account's Cloud state/plan/team/MCP servers (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
+    /// `cloud.hybrid.keepCount`: the Rust-owned Keep Running count for Session Info.
+    case cloudHybridKeepCount(AgentPaneCloudHybridKeepCountRequest)
     /// `cloud.repo.*`: Cloud repository actions forwarded over the owning daemon connection (``AgentPaneCloudRepositoryRequest``).
     case cloudRepository(AgentPaneCloudRepositoryRequest)
     /// The new chat folder picker's GitHub section (``AgentPaneGitHubRequest``, ``AgentPaneModel/gitHub``).

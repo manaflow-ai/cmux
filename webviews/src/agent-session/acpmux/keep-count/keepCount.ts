@@ -39,6 +39,83 @@ export type KeepCount = {
 
 export type KeepLine = { key: StringKey; values?: StringValues };
 
+const KEEP_PLANS = new Set<KeepPlan>(["trial", "intro", "plus", "pro", "agents20", "max"]);
+
+function objectOf(value: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const object = value as Record<string, unknown>;
+  const actual = Object.keys(object);
+  return actual.length === keys.length && actual.every((key) => keys.includes(key)) ? object : undefined;
+}
+
+function nonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function nullableNonNegativeInteger(value: unknown): value is number | null {
+  return value === null || nonNegativeInteger(value);
+}
+
+function nextOf(value: unknown): KeepNext | undefined {
+  const object = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  if (!object || typeof object.do !== "string") return undefined;
+  switch (object.do) {
+    case "startsTrial": {
+      const next = objectOf(object, ["do", "slots", "hours"]);
+      return next && nonNegativeInteger(next.slots) && nonNegativeInteger(next.hours)
+        ? { do: "startsTrial", slots: next.slots, hours: next.hours }
+        : undefined;
+    }
+    case "keeps": {
+      const next = objectOf(object, ["do", "after"]);
+      return next && nonNegativeInteger(next.after) ? { do: "keeps", after: next.after } : undefined;
+    }
+    case "full":
+      return objectOf(object, ["do"]) ? { do: "full" } : undefined;
+    case "hoursUsedUp":
+      return objectOf(object, ["do"]) ? { do: "hoursUsedUp" } : undefined;
+    case "frees": {
+      const next = objectOf(object, ["do", "after"]);
+      return next && nonNegativeInteger(next.after) ? { do: "frees", after: next.after } : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/// Strictly accepts the JSON shape produced by `cloud_hybrid_keep_count`; invalid native replies
+/// stay on the legacy slots row rather than making the switch claim a count it cannot trust.
+export function keepCountOf(value: unknown): KeepCount | undefined {
+  const object = objectOf(value, ["plan", "kept", "slots", "hoursUsed", "hours", "window", "hoursLow", "next"]);
+  if (!object) return undefined;
+  const plan = object.plan === null || (typeof object.plan === "string" && KEEP_PLANS.has(object.plan as KeepPlan))
+    ? (object.plan as KeepPlan | null)
+    : undefined;
+  const window = object.window === null || object.window === "week" || object.window === "month" ? object.window : undefined;
+  const next = nextOf(object.next);
+  if (
+    plan === undefined ||
+    !nonNegativeInteger(object.kept) ||
+    !nonNegativeInteger(object.slots) ||
+    !nullableNonNegativeInteger(object.hoursUsed) ||
+    !nullableNonNegativeInteger(object.hours) ||
+    window === undefined ||
+    typeof object.hoursLow !== "boolean" ||
+    !next
+  )
+    return undefined;
+  return {
+    plan,
+    kept: object.kept,
+    slots: object.slots,
+    hoursUsed: object.hoursUsed,
+    hours: object.hours,
+    window,
+    hoursLow: object.hoursLow,
+    next,
+  };
+}
+
 /// "2 of 3 kept running", or nothing with no plan (the next line says what turning it on starts).
 export function countLine(count: KeepCount): KeepLine | undefined {
   if (count.plan === null) return undefined;
