@@ -13,6 +13,26 @@ import Testing
         var reason: UpdateRelaunchMoment.Interruption? = .notIdle
     }
 
+    /// Waits until the 1 s recheck sleeps on the clock. It sleeps beside the hold's 600 s bound, and
+    /// ``ManualClock/waitForSleeper(within:)`` returns on the bound alone, so an advance made then could
+    /// land before the recheck sleeps and wake nothing.
+    static func recheckArmed(_ clock: ManualClock) async {
+        let soon = clock.now.advanced(by: UpdateRelaunchMomentHold.recheckInterval)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !clock.sleeperDeadlines.contains(where: { $0 <= soon }), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    /// Fires one recheck and waits until it ran (the hold reads `reason`).
+    static func recheck(_ clock: ManualClock, _ hold: UpdateRelaunchMomentHold,
+                        until reason: UpdateRelaunchMoment.Interruption) async {
+        await recheckArmed(clock)
+        clock.advance(by: UpdateRelaunchMomentHold.recheckInterval)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while hold.state?.reason != reason, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+
     @Test func theGateHoldsUntilItClears() async throws {
         let clock = ManualClock()
         let gate = Gate()
@@ -24,20 +44,18 @@ import Testing
 
         // Away long enough, but the agents' state is unread: still held, with the new reason.
         gate.reason = .unknown
-        try await clock.waitForSleeper()
-        clock.advance(by: UpdateRelaunchMomentHold.recheckInterval)
-        try await clock.waitForSleeper()
+        await Self.recheck(clock, hold, until: .unknown)
         #expect(installs == 0)
         #expect(hold.state?.reason == .unknown)
 
         // Read now; a draft is unsent.
         gate.reason = .unsentDraft
-        clock.advance(by: UpdateRelaunchMomentHold.recheckInterval)
-        try await clock.waitForSleeper()
+        await Self.recheck(clock, hold, until: .unsentDraft)
         #expect(installs == 0)
         #expect(hold.state?.reason == .unsentDraft)
 
         gate.reason = nil
+        await Self.recheckArmed(clock)
         clock.advance(by: UpdateRelaunchMomentHold.recheckInterval)
         for _ in 0..<1_000 where installs == 0 { await Task.yield() }
         #expect(installs == 1)
