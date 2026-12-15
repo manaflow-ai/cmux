@@ -523,8 +523,7 @@ fn change(env: &Env, agent: Agent, install: bool, dry_run: bool) -> (Value, Opti
     match found.state {
         State::NotInstalled => return refuse(out, format!("{} is not on this Mac", agent.name())),
         State::Foreign | State::Unreadable => {
-            let why = found.detail.clone().unwrap_or_default();
-            return refuse(out, why);
+            return refuse(out, found.detail.unwrap_or_default());
         }
         State::Connected if install => {
             out["detail"] = json!("Already connected.");

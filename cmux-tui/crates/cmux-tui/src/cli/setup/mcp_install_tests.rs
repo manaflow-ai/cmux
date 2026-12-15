@@ -288,9 +288,8 @@ fn entries_with_the_persons_settings_are_never_replaced() {
         (
             Agent::OpenCode,
             ".config/opencode/opencode.json",
-            format!(
-                r#"{{"mcp": {{"cmux": {{"type": "local", "command": ["/old/cmux", "mcp", "serve"], "enabled": false}}}}}}"#
-            ),
+            r#"{"mcp": {"cmux": {"type": "local", "command": ["/old/cmux", "mcp", "serve"], "enabled": false}}}"#
+                .to_string(),
         ),
     ];
     for (agent, rel, text) in &cases {
