@@ -2824,7 +2824,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         viewportTracker.request(top)
         probeCount("viewport-request")
-        measured("viewport-request") { surface.scroll(toRow: top) }
+        // The rows at the end are asked for as the end. `maxTop` is the page's count of a
+        // frame or more ago while output streams, so as a row it was above Ghostty's own
+        // active area by then and got pinned: a page on its way to the bottom (Jump to
+        // bottom's glide, a fling down) drew a frame of the end, then one pinned some rows
+        // above it, and again, each one moving the surface back up under the page
+        // (verify/terminal-scroll-flood.md: one blank frame per Jump to bottom).
+        measured("viewport-request") {
+            if top >= maxTop, maxTop > 0 { surface.scrollToNewestRows() } else { surface.scroll(toRow: top) }
+        }
     }
 
     /// A frame was presented: put the surface where its rows belong, in the
