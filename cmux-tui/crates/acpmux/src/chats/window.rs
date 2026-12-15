@@ -303,7 +303,7 @@ impl<'a> RankView<'a> {
             && subtitle
             && key == Some(self.session_id)
             && entry.keywords.len() == 1 + usize::from(self.cwd.is_some())
-            && entry.keywords[0] == self.harness
+            && entry.keywords.first().map(String::as_str) == Some(self.harness)
             && entry.keywords.get(1).map(String::as_str) == self.cwd
     }
 }
@@ -611,7 +611,7 @@ fn ranked_rows(
         }
         // The candidates are in the index's order: newest first.
         for (i, chat) in candidates.iter().enumerate() {
-            if titled[i] {
+            if titled.get(i).copied().unwrap_or(false) {
                 continue;
             }
             write_key(&mut key, chat.entry.harness.id(), &chat.entry.session_id);
