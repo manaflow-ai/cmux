@@ -29,7 +29,7 @@ name: git mirror bundle
 # Repository variable NEXT_BLOBS_EVERY_PUSH=off turns that job off.
 on:
   push:
-    branches: [feat-cmux-next]
+    branches: [feat-cmux-next, main]
   workflow_dispatch:
 
 permissions: {}
@@ -257,6 +257,49 @@ jobs:
         run: |
           set -euo pipefail
           f="$RUNNER_TEMP/cmux-next-blobs.pack"
+          url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$f")"
+          status="$(printf 'user = "%s:%s"\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" \
+            | curl --config - --silent --show-error --retry 3 --retry-delay 2 \
+                --connect-timeout 15 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
+                -H "x-amz-content-sha256: UNSIGNED-PAYLOAD" -H "content-type: application/octet-stream" -H "cache-control: no-cache" \
+                -o /dev/null -w '%{http_code}' -T "$f" "$url")"
+          [[ "$status" == 200 ]] || { echo "::error::upload of $(basename "$f") failed (HTTP $status)"; exit 1; }
+          echo "published $CI_CACHE_R2_PUBLIC_URL/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$f") for ${GITHUB_SHA:0:12}"
+
+  main-blobs:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' }}
+    name: Republish main's tip blob pack
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    timeout-minutes: 15
+    environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Pack main's tip blobs
+        run: |
+          set -euo pipefail
+          repo="$RUNNER_TEMP/main-tip.git"
+          git init --quiet --bare "$repo"
+          started=$SECONDS
+          # Depth 1 brings exactly main's current tree: no history, no other branch.
+          git -C "$repo" -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            fetch --quiet --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+            "+$GITHUB_SHA:refs/heads/main"
+          echo "fetched main's tip in $((SECONDS - started)) s"
+          started=$SECONDS
+          git -C "$repo" ls-tree -r --format='%(objecttype) %(objectname) %(path)' refs/heads/main \
+            | awk '$1 == "blob" { print substr($0, 6) }' \
+            | git -C "$repo" pack-objects --quiet --stdout > "$RUNNER_TEMP/cmux-main-blobs.pack"
+          echo "main tip blob pack in $((SECONDS - started)) s: $(du -m "$RUNNER_TEMP/cmux-main-blobs.pack" | cut -f1) MB"
+
+      - name: Publish it
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/cmux-main-blobs.pack"
           url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$f")"
           status="$(printf 'user = "%s:%s"\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" \
             | curl --config - --silent --show-error --retry 3 --retry-delay 2 \
