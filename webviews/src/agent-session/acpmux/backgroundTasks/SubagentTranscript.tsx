@@ -154,8 +154,8 @@ export function SubagentTranscript({
   // below. carryRange moves each end of the window to the block that now holds its row, so the rows
   // the reader was on stay the ones mounted. A row is the same row by its id: a page that reuses ids
   // for other content reads as the same rows changing, as a streaming update does.
-  // Whether the reader is at the bottom, which new rows keep them at: decided from each scroll
-  // event's scrollTop with the content's height read once a frame (ui/bottomPin.ts).
+  // Whether the reader is at the bottom, which new rows keep them at: a scroll is decided at the
+  // next commit or frame, with no layout read in the scroll event (ui/bottomPin.ts).
   const [pin] = useState(() => new BottomPin(BOTTOM_SLACK, anchor === undefined));
   // While the mounted window moves (rows added above, rows unmounted above, older text merged into a
   // row): the row the reader is on and where its bottom edge sat in the view. Each render puts that
@@ -189,13 +189,19 @@ export function SubagentTranscript({
   useLayoutEffect(() => {
     const view = scroller.current;
     if (!view) return;
+    // A scroll since the last frame is judged against the rows it scrolled over, not this commit's;
+    // the range read at the end is the one the next scroll is judged against.
+    const pinned = pin.pinnedAt(view);
+    follow(view, pinned);
+    pin.measure(view);
+  });
+  function follow(view: HTMLElement, pinned: boolean) {
     if (!placed.current) {
       if (units.length === 0) return;
       placed.current = true;
       const target = anchor ? view.querySelector<HTMLElement>(`[data-row-id="${cssEscape(anchor)}"]`) : null;
       if (target) view.scrollTop = Math.max(0, target.offsetTop - view.clientHeight / 3);
       else view.scrollTop = view.scrollHeight;
-      pin.measure(view);
       return;
     }
     // The window moved: hold what the reader sees where it was.
@@ -204,11 +210,8 @@ export function SubagentTranscript({
       if (held.current.settled) held.current = undefined;
       return;
     }
-    if (pin.pinned && last === undefined) {
-      view.scrollTop = view.scrollHeight;
-      pin.measure(view);
-    }
-  });
+    if (pinned && last === undefined) view.scrollTop = view.scrollHeight;
+  }
 
   // The rows were replaced (a fresh page). Scrolled up, the row the reader is on stays in view when it
   // is among the new rows: the window is taken around it and its edge held, never the newest window,

@@ -1,23 +1,21 @@
 /// Whether a scroller sits at its bottom (a log or transcript that follows new rows while the reader
-/// is there), kept with no layout read in its scroll handler.
+/// is there), with no layout read in its scroll handler.
 ///
-/// A scroll event decides at once from `scrollTop` against the scroll range (`scrollHeight -
-/// clientHeight`) last read, and asks for one read of the range in the coming animation frame, however
-/// many scroll events came first; the frame decides again from what it read. Reading scrollHeight in
-/// the scroll event itself forced a layout of everything dirty on the page once per event: with rows
-/// streaming in, every scroll frame laid the content out twice.
+/// A scroll event reads nothing: in Chromium even `scrollTop` lays out whatever is dirty, so a scroll
+/// handler that read it (or scrollHeight, clientHeight) laid the page out in the frame's scroll step,
+/// and again after the frame callbacks wrote. The scroll is decided at the first of:
+/// - the owner's next commit (`pinnedAt`, in a layout effect, where it reads layout anyway): against the
+///   scroll range (`scrollHeight - clientHeight`) read before that commit. A row the commit appended
+///   between the scroll and the frame does not count against the reader: pinned, the owner follows
+///   it to the new bottom; scrolled up, it does not yank them back down;
+/// - the coming animation frame: against the range read there, with no commit since the scroll.
 ///
-/// Why the event decides too, not only the frame: a row the owner commits between the scroll and the
-/// frame is placed by the event's answer. Pinned, the owner scrolls to the new bottom in its commit
-/// (and calls `measure`), so the frame reads the reader still at the bottom; scrolled up, nothing yanks
-/// them back down. A read deferred to the frame alone answered the commit with the answer from before
-/// the scroll.
-///
-/// `measure` reads the range now: call it where the owner already lays the content out (right after
-/// it scrolls to the bottom or places the first rows), so the range is current at the next scroll.
+/// `measure` reads the range now: the owner calls it at the end of its commits (after it follows the
+/// bottom), so the range a later scroll is judged against is the content the reader scrolled over.
 export class BottomPin {
-  pinned: boolean;
+  private pinnedNow: boolean;
   private range: number | undefined;
+  private undecided = false;
   private frame = 0;
   private afterFrame: (() => void) | undefined;
 
@@ -26,17 +24,29 @@ export class BottomPin {
     private readonly slack: number,
     pinned = true,
   ) {
-    this.pinned = pinned;
+    this.pinnedNow = pinned;
+  }
+
+  /// The last answer decided, with no read: a scroll since then is not in it.
+  get pinned(): boolean {
+    return this.pinnedNow;
+  }
+
+  /// The answer with any scroll since the last one decided; reads layout only when one is undecided.
+  /// Call it where the owner reads layout anyway (a layout effect), before `measure`.
+  pinnedAt(node: HTMLElement): boolean {
+    if (this.undecided) this.decide(node);
+    return this.pinnedNow;
   }
 
   measure(node: HTMLElement): void {
     this.range = node.scrollHeight - node.clientHeight;
   }
 
-  /// A scroll event on `node`. `afterFrame` runs once in the frame after the range is read (the latest
-  /// one given wins), where the owner can do its own reads.
+  /// A scroll event on `node`: no read. `afterFrame` runs once in the coming frame, after the answer
+  /// is decided (the latest one given wins), where the owner can do its own reads.
   scrolled(node: HTMLElement, afterFrame?: () => void): void {
-    if (this.range !== undefined) this.pinned = this.range - node.scrollTop <= this.slack;
+    this.undecided = true;
     this.afterFrame = afterFrame;
     if (typeof requestAnimationFrame !== "function") {
       this.settle(node);
@@ -55,9 +65,17 @@ export class BottomPin {
     this.afterFrame = undefined;
   }
 
+  private decide(node: HTMLElement): void {
+    if (this.range === undefined) this.measure(node);
+    this.pinnedNow = (this.range ?? 0) - node.scrollTop <= this.slack;
+    this.undecided = false;
+  }
+
   private settle(node: HTMLElement): void {
-    this.measure(node);
-    this.pinned = (this.range ?? 0) - node.scrollTop <= this.slack;
+    if (this.undecided) {
+      this.measure(node);
+      this.decide(node);
+    } else this.measure(node);
     const after = this.afterFrame;
     this.afterFrame = undefined;
     after?.();

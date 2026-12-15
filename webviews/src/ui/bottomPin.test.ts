@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { BottomPin } from "./bottomPin";
 
-/// A scroller whose layout reads are counted: scrollHeight and clientHeight are what a scroll handler
-/// must not read.
+/// A scroller whose layout reads are counted: in Chromium scrollTop, scrollHeight and clientHeight
+/// each lay out whatever is dirty, and a scroll handler must read none of them.
 function scroller(scrollHeight: number, clientHeight: number) {
   const box = { scrollHeight, clientHeight, scrollTop: 0, reads: 0 };
   const node = {
@@ -15,6 +15,7 @@ function scroller(scrollHeight: number, clientHeight: number) {
       return box.clientHeight;
     },
     get scrollTop() {
+      box.reads++;
       return box.scrollTop;
     },
   } as unknown as HTMLElement;
@@ -42,6 +43,19 @@ const runFrame = () => {
   for (const frame of now) frame();
 };
 
+/// The owner's commit, as SubagentTranscript and the worktree setup log do it in a layout effect: a
+/// row streams in; pinned, it follows the row to the new bottom; then it measures.
+function commit(
+  box: { scrollHeight: number; clientHeight: number; scrollTop: number },
+  node: HTMLElement,
+  pin: BottomPin,
+  grow: number,
+) {
+  box.scrollHeight += grow;
+  if (pin.pinnedAt(node)) box.scrollTop = box.scrollHeight - box.clientHeight;
+  pin.measure(node);
+}
+
 describe("BottomPin", () => {
   test("a scroll event reads no layout; the frame reads it once for many events", () => {
     const { box, node } = scroller(1000, 200);
@@ -53,50 +67,53 @@ describe("BottomPin", () => {
       pin.scrolled(node);
     }
     expect(box.reads).toBe(0);
-    expect(pin.pinned).toBe(false);
     runFrame();
-    expect(box.reads).toBe(2);
+    expect(box.reads).toBe(3);
     expect(pin.pinned).toBe(false);
   });
 
   test("content appended between the scroll and the frame keeps the pin", () => {
     const { box, node } = scroller(1000, 200);
     const pin = new BottomPin(8);
-    // The owner's commit: a row streams in and, pinned, it follows it (as SubagentTranscript and the
-    // worktree setup log do in their layout effects).
-    const append = (grow: number) => {
-      box.scrollHeight += grow;
-      if (pin.pinned) {
-        box.scrollTop = box.scrollHeight - box.clientHeight;
-        pin.measure(node);
-      }
-    };
     pin.measure(node);
     box.scrollTop = 796; // a nudge that stays at the bottom
     pin.scrolled(node);
-    expect(pin.pinned).toBe(true);
-    append(400); // before the frame
+    commit(box, node, pin, 400); // before the frame
+    expect(box.scrollTop).toBe(1200);
     runFrame();
     expect(pin.pinned).toBe(true);
-    expect(box.scrollTop).toBe(1200);
-    append(400);
+    commit(box, node, pin, 400);
     expect(box.scrollTop).toBe(1600);
   });
 
-  test("scrolling up leaves the bottom at once: a row committed before the frame does not yank back", () => {
+  test("a scroll up is not undone by a row committed before the frame", () => {
     const { box, node } = scroller(1000, 200);
     const pin = new BottomPin(8);
     pin.measure(node);
     box.scrollTop = 500;
     pin.scrolled(node);
-    expect(pin.pinned).toBe(false);
-    box.scrollHeight = 1400; // the owner's commit sees pinned false and leaves scrollTop alone
+    commit(box, node, pin, 400);
+    expect(box.scrollTop).toBe(500);
     runFrame();
     expect(pin.pinned).toBe(false);
-    expect(box.scrollTop).toBe(500);
   });
 
-  test("content that shrank under the reader reads as the bottom in the frame", () => {
+  test("with no commit before the frame, the frame decides", () => {
+    const { box, node } = scroller(1000, 200);
+    const pin = new BottomPin(8);
+    pin.measure(node);
+    box.scrollTop = 500;
+    pin.scrolled(node);
+    expect(pin.pinned).toBe(true); // undecided until the frame
+    runFrame();
+    expect(pin.pinned).toBe(false);
+    box.scrollTop = 800;
+    pin.scrolled(node);
+    runFrame();
+    expect(pin.pinned).toBe(true);
+  });
+
+  test("content that shrank under the reader reads as the bottom", () => {
     const { box, node } = scroller(1000, 200);
     const pin = new BottomPin(8, false);
     pin.measure(node);
@@ -107,44 +124,18 @@ describe("BottomPin", () => {
     expect(pin.pinned).toBe(true);
   });
 
-  test("near a bottom that grew unmeasured, the frame takes the pin away", () => {
+  test("where the old bottom was, under rows that grew in since, is not the bottom", () => {
     const { box, node } = scroller(1000, 200);
     const pin = new BottomPin(8, false);
     pin.measure(node);
-    box.scrollHeight = 1400; // rows mounted below with no measure
-    box.scrollTop = 796; // where the old bottom was
+    box.scrollHeight = 1400; // rows mounted below with no commit of the owner's
+    box.scrollTop = 796;
     pin.scrolled(node);
     runFrame();
     expect(pin.pinned).toBe(false);
   });
 
-  test("scrolling back down to a bottom that grew unmeasured pins", () => {
-    const { box, node } = scroller(1000, 200);
-    const pin = new BottomPin(8);
-    pin.measure(node);
-    box.scrollTop = 300;
-    pin.scrolled(node);
-    runFrame();
-    expect(pin.pinned).toBe(false);
-    box.scrollHeight = 1400;
-    box.scrollTop = 1200;
-    pin.scrolled(node);
-    expect(pin.pinned).toBe(true);
-    runFrame();
-    expect(pin.pinned).toBe(true);
-  });
-
-  test("with no range measured yet, the frame decides", () => {
-    const { box, node } = scroller(1000, 200);
-    const pin = new BottomPin(8);
-    box.scrollTop = 100;
-    pin.scrolled(node);
-    expect(pin.pinned).toBe(true);
-    runFrame();
-    expect(pin.pinned).toBe(false);
-  });
-
-  test("afterFrame runs once in the frame, after the read", () => {
+  test("afterFrame runs once in the frame, after the answer", () => {
     const { box, node } = scroller(1000, 200);
     const pin = new BottomPin(8);
     pin.measure(node);

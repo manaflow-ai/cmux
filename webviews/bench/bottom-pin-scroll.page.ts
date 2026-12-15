@@ -73,12 +73,10 @@ window.runBottomPin = (arm, frames) =>
     // beside it streams; the reader scrolls (a nudge that stays at the bottom, or up).
     const task = () => {
       panel.append(row(frame));
-      if (pinned()) {
-        panel.scrollTop = panel.scrollHeight;
-        if (arm === "pin") pin.measure(panel);
-      }
+      if (arm === "read" ? atBottom : pin.pinnedAt(panel)) panel.scrollTop = panel.scrollHeight;
+      if (arm === "pin") pin.measure(panel);
       const up = Math.floor(frame / 40) % 2 === 1;
-      panel.scrollTop -= up ? 12 : 4;
+      panel.scrollTop -= up ? 40 : 4;
       chat.append(row(frame));
       requestAnimationFrame(otherView);
     };
