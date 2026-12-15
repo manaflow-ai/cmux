@@ -610,8 +610,11 @@ fn notice_key(notice: &Value) -> Option<String> {
 }
 
 pub(super) fn item_condition(item: &Item) -> Option<String> {
-    let notice = item.tool_notice.as_ref().or_else(|| crate::notice_read::read(&item.text))?;
-    notice_key(notice)
+    if let Some(notice) = item.tool_notice.as_ref() {
+        return notice_key(notice);
+    }
+    let notice = crate::notice_read::read(&item.text)?;
+    notice_key(&notice)
 }
 
 /// Whether a prompt's provenance is a notice's.
@@ -1832,7 +1835,7 @@ impl Hub {
 
     /// Acknowledge the condition represented by a thread or prompt id for this session.
     pub fn inbox_ack(
-        &self,
+        self: &Arc<Self>,
         session: &Session,
         target: &str,
         why: Option<&str>,
@@ -1847,7 +1850,7 @@ impl Hub {
                 .ok_or_else(|| {
                     RpcError::invalid_params("inbox.ack_target: no matching prompt or thread")
                 })?;
-            let notice = item.tool_notice.as_ref().or_else(|| crate::notice_read::read(&item.text));
+            let notice = item.tool_notice.clone().or_else(|| crate::notice_read::read(&item.text));
             let Some(notice) = notice else {
                 return Err(RpcError::invalid_params(
                     "inbox.ack_notice: target has no condition notice",

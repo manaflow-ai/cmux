@@ -50,6 +50,7 @@ pub(in crate::hub) enum Verdict {
 }
 
 /// What the rule reads of a message.
+#[derive(Clone, Copy)]
 pub(super) struct Message<'a> {
     pub(super) class: PromptClass,
     pub(super) from: &'a str,

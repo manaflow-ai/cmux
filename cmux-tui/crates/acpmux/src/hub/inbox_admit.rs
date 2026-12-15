@@ -228,9 +228,9 @@ impl Hub {
             let mut verdict =
                 page_message.as_ref().and_then(|m| page_rule::judge(&inbox.folds, m, now));
             if let Some(message) = page_message.as_ref()
-                && let Some(ack) = inbox.acks.get(&page_rule::condition_key(message))
+                && let Some(ack) = inbox.acks.get(&page_rule::condition_key(message)).cloned()
             {
-                let (ack_verdict, clear) = page_rule::apply_ack(ack, message, verdict);
+                let (ack_verdict, clear) = page_rule::apply_ack(&ack, message, verdict);
                 verdict = ack_verdict;
                 if clear && inbox.acks.remove(&ack.condition).is_some() {
                     cleared_ack = Some(ack.condition.clone());
