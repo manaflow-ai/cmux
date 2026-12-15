@@ -360,7 +360,8 @@ def test_tree_request_proves_branch_ancestry_with_local_git_history() -> None:
     assert "ref: ${{ github.ref }}" in job
     assert "fetch-depth: 0" in job
     assert "filter: blob:none" in job
-    assert "sparse-checkout: scripts/ci" in job
+    # .github/actions/ci-infra-lay rides along once the job lays ci-stable itself (RFD 0284).
+    assert "sparse-checkout: scripts/ci" in job or 'sparse-checkout: "scripts/ci\\n.github/actions/ci-infra-lay"' in job
     assert 'git merge-base --is-ancestor "$COMMIT" "$TIP"' in check
     assert 'git checkout --quiet --detach "$COMMIT"' in check
     assert "compare/$COMMIT...$TIP" not in check

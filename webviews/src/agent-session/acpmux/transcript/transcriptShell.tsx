@@ -50,7 +50,7 @@ export type TranscriptShellDeps = {
   onAnchor: ((anchor: ScrollAnchor | null) => void) | undefined;
   t: ReturnType<typeof useT>;
   onScroll: (event: React.UIEvent<HTMLDivElement>) => void;
-  onWheel: (event: React.WheelEvent<HTMLDivElement>) => void;
+  onWheel?: (event: React.WheelEvent<HTMLDivElement>) => void;
   /** Initial scroll position is pending (shadcn MessageScroller data-pending-scroll). */
   pendingScroll?: boolean;
   renderScroll: { top: number };

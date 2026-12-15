@@ -604,6 +604,25 @@ pub fn home(scratch: &Path) -> PathBuf {
     scratch.join("home")
 }
 
+/// The folder a test's chats run in when its scratch folder is also its daemon's `ACPMUX_HOME`:
+/// `<scratch>-chat`, beside that home and never in it. `acpmux new` refuses a current folder in
+/// acpmux's own state folder (`cli/session_folder.rs` `implicit_cwd`, #68193), so a chat folder
+/// under the scratch (`<scratch>/p`, `<scratch>/work`) failed each such test's first `new`. Only
+/// the path; [`make_chat_folder`] makes it.
+pub fn chat_folder(scratch: impl AsRef<Path>) -> PathBuf {
+    let scratch = scratch.as_ref();
+    let name = scratch.file_name().expect("a scratch folder has a name").to_string_lossy();
+    scratch.with_file_name(format!("{name}-chat"))
+}
+
+/// Makes `scratch` and its [`chat_folder`], as `create_dir_all(<scratch>/p)` made both.
+pub fn make_chat_folder(scratch: impl AsRef<Path>) {
+    let scratch = scratch.as_ref();
+    std::fs::create_dir_all(scratch).unwrap_or_else(|e| panic!("{}: {e}", scratch.display()));
+    let chat = chat_folder(scratch);
+    std::fs::create_dir_all(&chat).unwrap_or_else(|e| panic!("{}: {e}", chat.display()));
+}
+
 #[cfg(unix)]
 fn platform_vars(home: &Path, tools: &[&str]) -> Vec<(String, String)> {
     vec![
@@ -707,4 +726,14 @@ fn host_tool(name: &str) -> PathBuf {
             std::fs::canonicalize(&exe).unwrap_or(exe)
         })
         .clone()
+}
+
+/// The acpmux home of this test process: the hermetic HOME's `.acpmux`, the same for every file.
+/// `acpmux::config::set_home_override` is process-wide and only its first call counts, so in a
+/// test binary that runs many files (`stand_in_tests/main.rs`) a file that named its own home
+/// read and wrote a folder the process did not use. Every file asks here instead.
+pub fn process_home() -> PathBuf {
+    let account = PathBuf::from(std::env::var_os("HOME").expect("the hermetic HOME"));
+    acpmux::config::set_home_override(acpmux::config::default_home_in(&account));
+    acpmux::config::home()
 }

@@ -11,6 +11,32 @@ use super::Scope;
 
 /// Tries of one file get before a pull stops at it (250 ms, 500 ms, 1 s between).
 const GET_TRIES: u32 = 4;
+/// Paths one batch call may name (the store refuses more).
+pub const BATCH_PATHS: usize = 512;
+
+/// What a batch read got: each file's bytes, and the paths the store has no file for
+/// (deleted since, or never written).
+#[derive(Debug, Default)]
+pub struct Batch {
+    pub files: Vec<(String, Vec<u8>)>,
+    pub missing: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct BatchFile {
+    path: String,
+    bytes: String,
+}
+
+#[derive(Deserialize)]
+struct BatchBody {
+    #[serde(default)]
+    files: Vec<BatchFile>,
+    #[serde(default)]
+    missing: Vec<String>,
+    #[serde(default)]
+    more: Vec<String>,
+}
 
 /// One file's row in the tree and in a watch push.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +234,58 @@ impl Client {
             }
         }
         self.get(scope, path).await
+    }
+
+    /// Many files in one call each (`POST .../batch`), following the store's `more` until every
+    /// path is answered: a new host's first pull of tens of thousands of files is a few hundred
+    /// calls, not one get per file. `None`: the store has no batch route (one from before it).
+    pub async fn batch(&self, scope: Scope, paths: &[String]) -> Result<Option<Batch>> {
+        use base64::Engine as _;
+        let mut got = Batch::default();
+        let mut queue: Vec<String> = paths.to_vec();
+        while !queue.is_empty() {
+            let take = queue.len().min(BATCH_PATHS);
+            let ask: Vec<String> = queue.drain(..take).collect();
+            let mut tries = 0;
+            let body = loop {
+                tries += 1;
+                match self.batch_once(scope, &ask).await {
+                    Ok(body) => break body,
+                    Err(e) if tries >= GET_TRIES => return Err(e),
+                    Err(_) => tokio::time::sleep(Duration::from_millis(250 << (tries - 1))).await,
+                }
+            };
+            let Some(body) = body else { return Ok(None) };
+            if body.files.is_empty() && body.missing.is_empty() && body.more.len() >= ask.len() {
+                bail!("memory batch: the store answered none of {} paths", ask.len());
+            }
+            for f in body.files {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(f.bytes.as_bytes())
+                    .with_context(|| format!("memory batch: {} bytes", f.path))?;
+                got.files.push((f.path, bytes));
+            }
+            got.missing.extend(body.missing);
+            let mut more = body.more;
+            more.append(&mut queue);
+            queue = more;
+        }
+        Ok(Some(got))
+    }
+
+    async fn batch_once(&self, scope: Scope, paths: &[String]) -> Result<Option<BatchBody>> {
+        let response = self
+            .request(reqwest::Method::POST, self.url(scope, "batch", "")?)
+            .json(&serde_json::json!({ "paths": paths }))
+            .timeout(Duration::from_secs(120))
+            .send()
+            .await
+            .context("memory batch")?;
+        match response.status() {
+            s if s.is_success() => Ok(Some(response.json().await.context("memory batch body")?)),
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED => Ok(None),
+            s => bail!("memory batch: {s} {}", error_code(response).await.code),
+        }
     }
 
     /// Store `bytes` at `path` when the store's version is `if_match` (0: when it has none).

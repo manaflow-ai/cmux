@@ -18,9 +18,9 @@ import {
   BillingExtraMinutes,
   BillingModelUsage,
   BillingUsageDetails,
-  hasUsageDetails,
   UsageRow,
 } from "./BillingInference";
+import { hasUsageDetails } from "./billingUsage";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";

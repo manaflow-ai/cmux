@@ -90,7 +90,7 @@ impl Mux {
     pub(crate) fn resume_classic_terminal(
         &self,
         workspace: &str,
-        id: crate::SurfaceId,
+        id: SurfaceId,
         agent: &cmux_classic_import::model::Agent,
     ) {
         if self.surface_workspace_key(id).as_deref() != Some(workspace) {
@@ -584,7 +584,7 @@ fn owner_stop_in(text: &str, now_ms: u64) -> Option<String> {
     let line = text
         .lines()
         .rev()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .find(|line| line["event"] == "daemon_signal")?;
     let at_ms = line["at_ms"].as_u64()?;
     if at_ms > now_ms || now_ms - at_ms > OWNER_STOP_WINDOW_MS {

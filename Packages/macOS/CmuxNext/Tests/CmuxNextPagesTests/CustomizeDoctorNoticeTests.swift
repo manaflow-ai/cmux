@@ -15,14 +15,15 @@ import Testing
     }
 
     func makeNotice(_ runs: Runs, shown: @escaping @MainActor (String) -> Void) -> CustomizeDoctorNotice {
-        CustomizeDoctorNotice(cli: { URL(fileURLWithPath: "/bin/cmux") },
-                              settingsFile: { URL(fileURLWithPath: "/tmp/cmux-next.json") },
-                              runCLI: { _, arguments, environment in
-                                  runs.arguments.append(arguments)
-                                  runs.configFiles.append(environment["CMUX_NEXT_CONFIG_FILE"])
-                                  return runs.answer
-                              },
-                              untilWindow: {}, present: shown)
+        let runCLI: SettingsCustomizeLibrary.Runner = { _, arguments, environment in
+            runs.arguments.append(arguments)
+            runs.configFiles.append(environment["CMUX_NEXT_CONFIG_FILE"])
+            return runs.answer
+        }
+        return CustomizeDoctorNotice(cli: { URL(fileURLWithPath: "/bin/cmux") },
+                                     settingsFile: { URL(fileURLWithPath: "/tmp/cmux-next.json") },
+                                     runCLI: runCLI,
+                                     untilWindow: {}, present: shown)
     }
 
     /// Off by default (Leo 2026-11-25: "make it stop showing the customization not applied/reviewd
@@ -112,12 +113,13 @@ import Testing
         let runs = Runs()
         runs.answer = Self.answer(nil)
         let loads = DuringRunLoads()
+        let runCLI: SettingsCustomizeLibrary.Runner = { _, arguments, _ in
+            runs.arguments.append(arguments)
+            if runs.arguments.count == 1 { await loads.arrive(3) }
+            return runs.answer
+        }
         let notice = CustomizeDoctorNotice(cli: { URL(fileURLWithPath: "/bin/cmux") }, settingsFile: { nil },
-                                           runCLI: { _, arguments, _ in
-                                               runs.arguments.append(arguments)
-                                               if runs.arguments.count == 1 { await loads.arrive(3) }
-                                               return runs.answer
-                                           },
+                                           runCLI: runCLI,
                                            untilWindow: {}, present: { _ in })
         loads.notice = notice
         notice.isOn = { true }

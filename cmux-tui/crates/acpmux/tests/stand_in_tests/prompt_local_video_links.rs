@@ -62,10 +62,9 @@ impl Client {
 async fn a_prompt_linking_two_large_local_videos_is_accepted_at_once() {
     let _ = &crate::HERMETIC;
     let scratch = daemon_env::Scratch::new("acpmux-video-links");
-    let home = scratch.to_path_buf();
-    acpmux::config::set_home_override(home.clone());
+    let home = crate::daemon_env::process_home();
     // Two sparse recordings: 500 MB each, no disk used, a read of either is slow.
-    let movies = home.join("Movies");
+    let movies = scratch.join("Movies");
     std::fs::create_dir_all(&movies).unwrap();
     let mut links = Vec::new();
     for n in 1..=2 {

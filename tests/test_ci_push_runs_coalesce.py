@@ -102,6 +102,32 @@ class PushRunsCoalesce(unittest.TestCase):
                     jg = str(conc.get("group") if isinstance(conc, dict) else conc or "")
                     self.assertNotIn(f"{stem}-run-", jg, job_name)
 
+    def test_base_linux_pushes_take_turns_in_ten_lanes(self):
+        # cmux-next base linux takes 62 to 87 min on a red base (its alone steps run on red, then the failed steps once
+        # more). With one push group, a base verdict landed once per run: 2026-12-12 runs 48991046578, 48998441955 and
+        # 49005353888 ended 16:38, 17:43 and 18:50Z, and the 55 push runs between them were replaced while pending.
+        # Two lanes (2026-12-12) still left gaps of up to 56 min on 2026-12-13. Ten lanes by the run number's last digit
+        # keep a lane free at each 20-minute base-coalesce window (tests/test_ci_base_verdict_cadence.py).
+        doc = load("cmux-next-base-linux.yml")
+        groups = [group_of(doc, run_number=str(n), run_id=str(1000 + n)) for n in range(1, 21)]
+        self.assertEqual(len(set(groups)), 10, groups)
+        self.assertEqual(groups[:10], groups[10:], "run numbers with one last digit share a lane")
+        for group in groups:
+            self.assertTrue(group.startswith("cmux-next-base-linux-run-push-"), group)
+            self.assertIn("feat-cmux-next", group)
+        legs = doc["jobs"]["linux"]
+        leg = legs["concurrency"]
+        self.assertIs(leg.get("cancel-in-progress"), False, "a started leg always finishes")
+        shard = str(leg["group"]).replace("${{ matrix.key }}", "linux-1of4")
+
+        def leg_group(run_number: str) -> str:
+            return str(cmux_next_expr.evaluate(shard, {"github.event_name": "push", "github.ref_name": "feat-cmux-next",
+                                                       "github.run_number": run_number}))
+        self.assertNotEqual(leg_group("7"), leg_group("8"), "each lane's legs hold their own group")
+        self.assertEqual(leg_group("7"), leg_group("17"))
+        self.assertEqual(leg_group("10"), leg_group("20"))
+        self.assertEqual(len({leg_group(str(n)) for n in range(1, 21)}), 10)
+
     def test_workflows_that_see_every_push_stay_per_push(self):
         self.assertFalse(set(COALESCED) & set(NEVER))
         for name, why in NEVER.items():

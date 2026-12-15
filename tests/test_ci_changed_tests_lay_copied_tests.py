@@ -21,8 +21,10 @@ This guard refuses:
   workspace: a pull request's own scripts/ci or staged/ must not decide), or whose sparse checkout leaves staged/ out;
 - a job that runs changed tests (changed_test_files.py --run) with no "Lay ci-stable copied tests" step after its last
   checkout and its last scripts/ci lay;
-- such a job with no rerun step (run_attempt) after that lay that fetches ci-infra/stable with staged/, runs the fetched
-  staged_tests.py keep against the checkout's own commit, and restores tests/ before it lays.
+- such a job with no step after that lay that fetches ci-infra/stable with staged/, runs the fetched
+  staged_tests.py keep against the checkout's own commit, and restores tests/ before it lays, on every attempt: a lay
+  gated on github.run_attempt tests cmux's in-tree copies on attempt 1 and ci-stable's on a rerun, so a test of a
+  script cmux-infra owns flips between attempts (2026-12-13, cmux#82209: red on attempt 1, green on the rerun).
 """
 from __future__ import annotations
 
@@ -37,7 +39,7 @@ import yaml  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 LAY_SCRIPTS = "Lay ci-stable scripts/ci (RFD 0284)"
 LAY_TESTS = "Lay ci-stable copied tests (RFD 0284)"
-RERUN = "A rerun lays ci-infra/stable as it is now (RFD 0284)"
+RERUN = "Lay ci-infra/stable on every attempt (RFD 0284)"
 EXEMPT_WORKFLOWS = {"changed-tests.yml"}
 
 
@@ -90,7 +92,7 @@ def keep_misses(doc: dict) -> list[str]:
 
 
 def rerun_misses(doc: dict, wf: str) -> list[str]:
-    """Jobs that run changed tests with no rerun re-resolve between the last copied-tests lay and the run."""
+    """Jobs that run changed tests with no every-attempt ci-stable lay between the last copied-tests lay and the run."""
     out = []
     for name, job in (doc.get("jobs") or {}).items():
         steps = job.get("steps") or []
@@ -102,12 +104,12 @@ def rerun_misses(doc: dict, wf: str) -> list[str]:
         ok = False
         for s in after:
             text = str(s.get("run", ""))
-            if ("run_attempt" in str(s.get("if", "")) and "ci-infra/stable" in text and "/staged/" in text
+            if ("run_attempt" not in str(s.get("if", "")) and "ci-infra/stable" in text and "/staged/" in text
                     and '"$d/scripts/ci/staged_tests.py" keep' in text and '--git-dir "$GITHUB_WORKSPACE"' in text
                     and "git checkout -q HEAD -- tests" in text and 'd="$RUNNER_TEMP/' in text):
                 ok = True
         if not ok:
-            out.append(f"{wf} {name}: a rerun (gh run rerun --failed) lays attempt 1's overlay: no '{RERUN}' step")
+            out.append(f"{wf} {name}: an attempt runs changed tests without laying ci-infra/stable: no ungated '{RERUN}' step")
     return out
 
 
@@ -144,7 +146,7 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
     def test_the_overlay_keeps_a_commit_test_cmux_infra_staged(self) -> None:
         self.assertEqual(keep_misses(load(WORKFLOWS / "ci-infra-overlay.yml")), [])
 
-    def test_a_rerun_re_resolves_the_overlay(self) -> None:
+    def test_every_attempt_lays_ci_stable(self) -> None:
         misses = []
         for wf in sorted(WORKFLOWS.glob("*.yml")):
             misses += rerun_misses(load(wf), wf.name)
@@ -189,13 +191,13 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
         self.assertEqual(len(keep_misses({"jobs": {"f": {"steps": [fetch, own, up_s, up_t]}}})), 1)
         no_staged = {"id": "fetch", "run": "git sparse-checkout set --no-cone /scripts/ci/ /tests/"}
         self.assertEqual(len(keep_misses({"jobs": {"f": {"steps": [no_staged, keep, up_s, up_t]}}})), 1)
-        rerun = {"name": RERUN, "if": "${{ github.run_attempt != '1' }}", "run": (
-            'd="$RUNNER_TEMP/ci-infra-rerun"\ngit -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/\n'
+        rerun = {"name": RERUN, "run": (
+            'd="$RUNNER_TEMP/ci-infra-stable"\ngit -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/\n'
             'git -C "$d" fetch origin ci-infra/stable\npython3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" '
             '--git-sha HEAD --git-dir "$GITHUB_WORKSPACE"\ngit checkout -q HEAD -- tests\ncp -a "$d/tests/." tests/')}
         self.assertEqual(rerun_misses({"jobs": {"j": {"steps": [checkout, lay_s, lay_t, rerun, run]}}}, "w"), [])
         for bad in ([checkout, lay_s, lay_t, run], [checkout, lay_s, rerun, lay_t, run],
-                    [checkout, lay_s, lay_t, dict(rerun, **{"if": "always()"}), run],
+                    [checkout, lay_s, lay_t, dict(rerun, **{"if": "${{ github.run_attempt != '1' }}"}), run],
                     [checkout, lay_s, lay_t, dict(rerun, run=rerun["run"].replace("git checkout -q HEAD -- tests", "")), run]):
             self.assertEqual(len(rerun_misses({"jobs": {"j": {"steps": bad}}}, "w")), 1, bad)
 
