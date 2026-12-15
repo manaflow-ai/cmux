@@ -837,7 +837,6 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       },
   );
   // Composer going away: a chip still being made has nowhere to land, so it stops and whatever `make` answers later is dropped (its source too).
-  // Any stand-in sent ahead of an in-flight upload must also settle and signal cancellation so direct.ts never stays wedged on aheadTail.
   useEffect(
     () => () => {
       for (const [id, stop] of making.current) {
@@ -845,15 +844,6 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         stop?.();
       }
       making.current.clear();
-      if (ahead.current.size > 0) {
-        const message = live.current.t("upload.notCompleted");
-        for (const [id, resolve] of ahead.current) {
-          sources.current.delete(id);
-          resolve({ error: message });
-        }
-        ahead.current.clear();
-        for (const changed of cancellationListeners.current) changed();
-      }
     },
     [],
   );
