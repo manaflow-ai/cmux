@@ -11,6 +11,8 @@ waits in a concurrency group of its own.
 from __future__ import annotations
 
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,6 +35,66 @@ class RcIntelDryRunMovesNoRef(unittest.TestCase):
         body = "\n".join(str(s.get("run", "")) for s in spec.get("steps") or [])
         branch = str((spec.get("env") or {}).get("BRANCH", ""))
         return body if "${{" in branch or not branch else body.replace('"$BRANCH"', branch)
+
+    def verdict(self, conclusion: str, jobs: str = "", *, unavailable: bool = False):
+        step = next(s for s in self.doc["jobs"]["verdict"]["steps"] if "CONCLUSION" in s.get("env", {}))
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary"
+            summary.touch()
+            # Run only the verdict shell, with a fake jobs API and no inherited credentials.
+            script = """gh() {
+                echo "read jobs" >&2
+                printf '%s' "$JOBS"
+                return "$API_STATUS"
+            }
+            """ + step["run"]
+            result = subprocess.run(
+                ["bash", "-c", script],
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "GITHUB_REPOSITORY": "example/repo",
+                    "GITHUB_STEP_SUMMARY": str(summary),
+                    "RUN_ID": "123",
+                    "RUN_URL": "https://example.org/runs/123",
+                    "HEAD_BRANCH": "feat-cmux-next",
+                    "WORKFLOW_NAME": "RC Intel dry run",
+                    "CONCLUSION": conclusion,
+                    "JOBS": jobs,
+                    "API_STATUS": "1" if unavailable else "0",
+                },
+                capture_output=True, text=True, check=False,
+            )
+            return result, summary.read_text(encoding="utf-8")
+
+    def test_success_and_cancellation_need_no_jobs_api(self) -> None:
+        for conclusion, status in (("success", 0), ("cancelled", 1)):
+            with self.subTest(conclusion=conclusion):
+                result, summary = self.verdict(conclusion, unavailable=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertNotIn("read jobs", result.stderr)
+                self.assertIn(conclusion, summary)
+                if status:
+                    self.assertIn("::error", result.stdout)
+
+    def test_failed_jobs_read_keeps_the_source_failure_and_discards_partial_results(self) -> None:
+        result, summary = self.verdict(
+            "failure", "build / build mac\tfailure\nbuild-darwin-fallback / build mac\tsuccess\n",
+            unavailable=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        for output in (result.stdout, summary):
+            self.assertIn("https://example.org/runs/123", output)
+            self.assertIn("failure", output)
+        self.assertIn("::error", result.stdout)
+        self.assertNotIn("recovered", result.stdout)
+
+    def test_only_complete_fallback_recovery_can_clear_a_failure(self) -> None:
+        jobs = "build / build mac\tfailure\nbuild-darwin-fallback / build mac\tsuccess\n"
+        recovered, _ = self.verdict("failure", jobs)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        failed, summary = self.verdict("failure", jobs + "daemon tests\tfailure\n")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("daemon tests", summary)
 
     def test_dispatch_moves_no_ref(self) -> None:
         job = self.doc["jobs"]["dispatch"]
