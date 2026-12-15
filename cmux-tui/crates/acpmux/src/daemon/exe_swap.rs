@@ -258,10 +258,9 @@ pub(crate) const INSTALL_GONE_EXIT: Duration = Duration::from_secs(300);
 /// How often a gone install folder is looked at again while it stays gone.
 const INSTALL_GONE_LOOK: Duration = Duration::from_secs(15);
 
-/// [`INSTALL_GONE_EXIT`], shortened by a debug build's `ACPMUX_TEST_INSTALL_GONE_EXIT_MS` (the
+/// [`INSTALL_GONE_EXIT`], shortened by `ACPMUX_TEST_INSTALL_GONE_EXIT_MS` in every build (the
 /// daemon lifecycle test).
 fn install_gone_exit() -> Duration {
-    #[cfg(debug_assertions)]
     if let Some(ms) =
         std::env::var("ACPMUX_TEST_INSTALL_GONE_EXIT_MS").ok().and_then(|v| v.parse().ok())
     {
