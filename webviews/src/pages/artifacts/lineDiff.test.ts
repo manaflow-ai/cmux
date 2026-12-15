@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lineHunks, type DiffHunk } from "./lineDiff";
+import { lineDiffWork, lineHunks, type DiffHunk } from "./lineDiff";
 
 type Line = { text: string; noNewline: boolean };
 
@@ -143,5 +143,73 @@ describe("artifacts lineDiff (linear-space Myers)", () => {
       expect(changed[0]!.type).toBe("del");
       expect(changed[1]!.type).toBe("add");
     }
+  });
+});
+
+describe("artifacts lineDiff work budget", () => {
+  const numbered = (count: number, tag: string) =>
+    Array.from({ length: count }, (_, i) => `export const item_${i} = ${tag}(${i});`);
+  const text = (lines: readonly string[]) => `${lines.join("\n")}\n`;
+  const rewrite = (count: number) => [text(numbered(count, "v")), text(numbered(count, "w"))] as const;
+  const everyFifth = (count: number) => {
+    const before = numbered(count, "v");
+    return [text(before), text(before.map((line, i) => (i % 5 === 0 ? `changed ${i}` : line)))] as const;
+  };
+  const scattered = (count: number, edits: number) => {
+    const before = numbered(count, "v");
+    const after = [...before];
+    const rand = mulberry32(2);
+    for (let e = 0; e < edits; e += 1) {
+      const at = Math.floor(rand() * count);
+      after[at] = `changed_${e}_${at}`;
+    }
+    return [text(before), text(after)] as const;
+  };
+
+  // Each of these took 200-300 ms in an unbounded Myers search; the old LCS table fell back to
+  // remove/add at once. Steps are counted, not timed, so the bound holds on any machine.
+  test.each([
+    ["20k-line full rewrite", rewrite(20_000)],
+    ["100k-line full rewrite", rewrite(100_000)],
+    ["50k lines, every fifth changed", everyFifth(50_000)],
+    ["50k lines, 3,000 scattered edits", scattered(50_000, 3_000)],
+  ])("%s stays within the fixed search budget", (_name, [before, after]) => {
+    const lineCount = before.split("\n").length + after.split("\n").length;
+    const work = lineDiffWork(before, after);
+    expect(work.search).toBeLessThanOrEqual(20_000);
+    expect(work.walk).toBeLessThanOrEqual(20_000 + 2 * lineCount);
+    // Past 4M cells the old table showed remove/add at once; the fallback table must not run here.
+    expect(work.cells).toBe(0);
+    const aSplit = splitLines(before);
+    const bSplit = splitLines(after);
+    const rebuilt = reconstruct(aSplit, lineHunks(before, after, Number.POSITIVE_INFINITY));
+    expect(rebuilt.before).toEqual(aSplit);
+    expect(rebuilt.after).toEqual(bSplit);
+  });
+
+  test("a dense diff that exhausts the search budget is still minimal through the bounded LCS table", () => {
+    const rand = mulberry32(0xd1ff);
+    const alphabet = ["alpha", "beta", "gamma", "delta", "epsilon"];
+    const before = Array.from({ length: 1_500 }, () => alphabet[Math.floor(rand() * alphabet.length)]!);
+    const after = Array.from({ length: 1_500 }, () => alphabet[Math.floor(rand() * alphabet.length)]!);
+    const work = lineDiffWork(text(before), text(after));
+    expect(work.search).toBeGreaterThanOrEqual(20_000);
+    // Never more table than the old O(N*M) LCS allotted to the same input.
+    expect(work.cells).toBeGreaterThan(0);
+    expect(work.cells).toBeLessThanOrEqual(1_500 * 1_500);
+    const hunks = lineHunks(text(before), text(after), Number.POSITIVE_INFINITY);
+    const edits = hunks.flat().filter((item) => item.type !== "context").length;
+    expect(edits).toBe(exactMinEditDistance(splitLines(text(before)), splitLines(text(after))));
+  });
+
+  test("sparse edits far apart in a 100k-line file stay minimal within the budget", () => {
+    const before = numbered(100_000, "v");
+    const after = [...before];
+    after[5] = "first";
+    after[99_990] = "last";
+    const hunks = lineHunks(text(before), text(after));
+    expect(hunks.map((hunk) => hunk.filter((item) => item.type !== "context").length)).toEqual([2, 2]);
+    const work = lineDiffWork(text(before), text(after));
+    expect(work.search).toBeLessThan(100);
   });
 });
