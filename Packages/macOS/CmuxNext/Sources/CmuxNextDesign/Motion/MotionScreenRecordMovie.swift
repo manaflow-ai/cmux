@@ -1,4 +1,3 @@
-#if DEBUG || CMUX_BENCH_HOOKS
 import AVFoundation
 import CoreMedia
 import Foundation
@@ -9,7 +8,9 @@ import Foundation
 nonisolated extension ScreenRecording {
     /// A movie writer for frames of `width` x `height` at `url`, writing, its session started at time zero, with its
     /// one video input (real time) and that input's pixel buffer adaptor: HEVC at `bitsPerSecond`, or ProRes 4444.
-    static func movieWriter(url: URL, width: Int, height: Int, prores: Bool, bitsPerSecond: Int) throws
+    /// `timescale`: the track's (a recording on a fixed clock, `fps`), else AVFoundation's.
+    static func movieWriter(url: URL, width: Int, height: Int, prores: Bool, bitsPerSecond: Int,
+                            timescale: Int32? = nil) throws
         -> (writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor) {
         var settings: [String: Any] = [AVVideoWidthKey: width, AVVideoHeightKey: height]
         if prores {
@@ -32,6 +33,7 @@ nonisolated extension ScreenRecording {
         writer.movieFragmentInterval = CMTime(value: 1, timescale: 2)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = true
+        if let timescale { input.mediaTimeScale = CMTimeScale(timescale) }
         guard writer.canAdd(input) else { throw Failure(description: "movie writer refused the input (\(width)x\(height))") }
         writer.add(input)
         // The adaptor must exist before startWriting: AVFoundation raises an Objective-C exception for an adaptor
@@ -44,4 +46,3 @@ nonisolated extension ScreenRecording {
         return (writer, input, adaptor)
     }
 }
-#endif

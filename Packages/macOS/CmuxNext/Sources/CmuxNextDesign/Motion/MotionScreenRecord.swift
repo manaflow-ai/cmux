@@ -1,5 +1,4 @@
-#if DEBUG || CMUX_BENCH_HOOKS
-import AppKit
+public import AppKit
 import AVFoundation
 import CmuxNextCompat
 import CmuxNextWakeups
@@ -7,7 +6,8 @@ import CoreMedia
 import CoreVideo
 import ScreenCaptureKit
 
-/// `debug.motion` `record_*` (DEBUG and `CMUX_BENCH_HOOKS` builds): every frame the window server composites
+/// `debug.motion` `record_*` (DEBUG and `CMUX_BENCH_HOOKS` builds) and `window.record` (every build, release NIGHTLY
+/// included: the ui-proof look's 120 Hz video, scripts/cmux-next/hot-verify.py): every frame the window server composites
 /// for one of this app's windows, at the display's rate, as a movie, so motion is judged from what a person sees
 /// (the resize-videos kit, handoff resize-videos/KIT.md). ScreenCaptureKit with `SCShareableContent.currentProcess`
 /// (macOS 14.4 and later): an app may capture its own windows without the Screen Recording grant. Unlike
@@ -17,7 +17,7 @@ import ScreenCaptureKit
 /// After `record_`:
 /// - `start` {`path` (the movie, .mov), `window` (an index into `windows`, default 0, as `trace_start`),
 ///   `codec` (`hevc`, the default, or `prores`: ProRes 4444), `mbps` (the HEVC bit rate, default 300),
-///   `seconds` (default 30, at most 120: the recording ends by itself then), `rows` and `columns` (device-pixel
+///   `seconds` (default 30, at most 600: the recording ends by itself then), `rows` and `columns` (device-pixel
 ///   rows and columns of the frame kept exact for every frame; default a quarter, half and three quarters of the
 ///   window), `filter` (`display`, the default, or `window`)}. Replies at once; the capture starts on the next
 ///   turns: `read` says `capturing` once it runs, or `error`. The frame starts at the window's top-left corner and
@@ -27,6 +27,16 @@ import ScreenCaptureKit
 ///   `window`: `SCContentFilter(desktopIndependentWindow:)`, transparent past the window. On the minis (macOS 26/27,
 ///   2026-11-02, probe rounds on cmux24 and cmux22) a window filter on cmux's main window gave frames only when a
 ///   page child window changed, none for terminal output, a split or a workspace switch.
+///   `windows`: `listed` (the default for `debug.motion`) or `app` (the default for `window.record`). `listed`
+///   films the windows the app had when the capture started; `app` films every window of this app that shows on
+///   that screen, made before or after the start: its menus, popovers and tooltips too
+///   (`SCContentFilter(display:including:exceptingWindows:)` with this app). `fps` (default 240, 1-240): the most
+///   frames a second ScreenCaptureKit gives (`minimumFrameInterval`); the display's refresh rate caps it. An `fps`
+///   under 240 also puts the movie on that clock: its track's timescale is `fps` and each frame's time is rounded to
+///   a tick of it (a frame on a tick already filmed is left out of the movie, `same_tick`), so a reader of the movie
+///   (ffprobe's r_frame_rate) reads `fps`.
+///   Only this process's own windows are ever filmed (`SCShareableContent.currentProcess`), and only on a call to
+///   the control socket; macOS shows its capture indicator while it runs.
 /// - `stop`: ends the capture; the files are written on the recording's queue: `read` says `written` once they are.
 ///   The movie is fragmented (one fragment each 0.5 s): a recording that is never stopped, or a copy taken before
 ///   `written`, plays up to its last fragment.
@@ -36,12 +46,18 @@ import ScreenCaptureKit
 ///   header line, then for each complete frame its host time as a little-endian Float64 and each kept row, then
 ///   each kept column, as BGRA).
 /// - `read`: the counts of the running recording, else of the last one.
-final class MotionScreenRecord {
+public final class MotionScreenRecord {
     private var recording: ScreenRecording?
     private var last: ScreenRecording?
     private var lastError: String?
+    /// `windows` when a start names none: `listed` (`debug.motion`) or `app` (`window.record`).
+    private let defaultWindows: String
 
-    func handle(_ action: String, _ params: [String: Any], windows: [NSWindow]) -> [String: Any] {
+    public init(defaultWindows: String = "listed") {
+        self.defaultWindows = defaultWindows
+    }
+
+    public func handle(_ action: String, _ params: [String: Any], windows: [NSWindow]) -> [String: Any] {
         switch action {
         case "start":
             return start(params, windows: windows)
@@ -85,12 +101,16 @@ final class MotionScreenRecord {
             let asked = (params[key] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue }
             return (asked ?? [extent / 4, extent / 2, extent * 3 / 4]).map { min(max($0, 0), limit - 1) }
         }
+        let fps = Int32(min(240, max(1, (params["fps"] as? NSNumber)?.intValue ?? 240)))
+        let grid: Int32? = fps < 240 ? fps : nil
+        let wholeApp = (params["windows"] as? String ?? defaultWindows) == "app"
         let options = ScreenRecording.Options(
             url: URL(fileURLWithPath: path), width: width, height: height, prores: params["codec"] as? String == "prores",
             bitsPerSecond: Int(min(2_000, max(1, (params["mbps"] as? NSNumber)?.doubleValue ?? 300)) * 1_000_000),
             rows: lines("rows", windowHeight, height), columns: lines("columns", windowWidth, width),
-            seconds: min(120, max(0.5, (params["seconds"] as? NSNumber)?.doubleValue ?? 30)), scale: Double(scale),
-            display: useDisplay ? display.map { CGDirectDisplayID($0) } : nil, sourceRect: source)
+            seconds: min(600, max(0.5, (params["seconds"] as? NSNumber)?.doubleValue ?? 30)), scale: Double(scale),
+            display: useDisplay ? display.map { CGDirectDisplayID($0) } : nil, sourceRect: source, fps: fps,
+            grid: grid, wholeApp: wholeApp)
         // The main thread only reads the window's facts above. The folder, ScreenCaptureKit's content list, the
         // stream and the writer are made off it (`ScreenRecording.start`): starting a recording must not stall the
         // app it films (the first version spent 48-72 ms of one main-thread turn here, STATUS 4500).
@@ -112,6 +132,7 @@ final class MotionScreenRecord {
         return ["starting": true, "path": path, "width": width, "height": height, "scale": Double(scale),
                 "window": window.windowNumber, "rows": options.rows, "columns": options.columns,
                 "filter": useDisplay ? "display" : "window", "display": display.map { Int($0) } ?? -1,
+                "fps": Int(fps), "windows": useDisplay && wholeApp ? "app" : "listed",
                 "source_rect": [source.minX, source.minY, source.width, source.height]]
     }
 }
@@ -137,6 +158,12 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         let display: CGDirectDisplayID?
         /// The part of the screen recorded, in points from its top-left (the window's top-left onward).
         let sourceRect: CGRect
+        /// The most frames a second asked of ScreenCaptureKit (the display's rate caps it).
+        var fps: Int32 = 240
+        /// The movie's clock (its track timescale; frame times rounded to its ticks), or nil: host time to the µs.
+        var grid: Int32?
+        /// The display filter takes this whole app (windows made after the start too: menus), not the window list.
+        var wholeApp = false
     }
 
     nonisolated struct Failure: Error, CustomStringConvertible {
@@ -167,6 +194,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         var callbacks = 0
         /// Complete frames with no scan record (past ``maxScanBytes``).
         var scanDropped = 0
+        /// Complete frames left out of the movie because their time rounded to a tick already filmed (`grid`).
+        var sameTick = 0
         /// Why the movie writer or a side file failed, if one did.
         var writeError: String?
         /// Why ScreenCaptureKit's stop failed (it did not answer within ``callLimit``), if it did.
@@ -183,6 +212,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    /// The last movie tick filmed on `grid`'s clock (touched on `queue` only).
+    private var lastTick: Int64 = -1
     /// The scan file's bytes, written whole at the end (no file handle stays open while frames come), at most
     /// ``maxScanBytes``: frames past it keep their movie frame and their frames.json entry but no scan record.
     private var scan = Data()
@@ -232,8 +263,16 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
             // The display filter shows each listed window whenever it is on that display.
             // Never a window only the person may see (CaptureExcludedWindows: the join consent ask).
             let excluded = CaptureExcludedWindows().windowIDs
-            let own = content.value.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
-            filter = SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
+            let app = options.wholeApp ? content.value.applications.first(where: { $0.processID == getpid() }) : nil
+            if let app {
+                // The app, not a list: a menu, popover or tooltip window made after the start is filmed too (a
+                // context menu is a window of this process that exists only while it is open).
+                filter = SCContentFilter(display: display, including: [app],
+                                         exceptingWindows: content.value.windows.filter { excluded.contains($0.windowID) })
+            } else {
+                let own = content.value.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
+                filter = SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
+            }
         } else {
             filter = SCContentFilter(desktopIndependentWindow: target)
         }
@@ -260,8 +299,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         configuration.width = options.width
         configuration.height = options.height
         if options.display != nil { configuration.sourceRect = options.sourceRect }
-        // Faster than any display: ScreenCaptureKit then gives every composited frame.
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 240)
+        // 240 (the default) is faster than any display: ScreenCaptureKit then gives every composited frame.
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: options.fps)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.showsCursor = false
@@ -330,7 +369,9 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
                 "path": options.url.path, "frames": state.frames.count, "complete": state.complete, "idle": state.idle,
                 "encoder_not_ready": state.notReady, "first_t": state.frames.first?.time ?? 0,
                 "last_t": state.frames.last?.time ?? 0, "stopped_by": state.stoppedBy ?? "", "callbacks": state.callbacks,
-                "filter": options.display == nil ? "window" : "display", "scan_dropped": state.scanDropped,
+                "filter": options.display == nil ? "window" : "display", "fps": Int(options.fps),
+                "windows": options.wholeApp ? "app" : "listed", "scan_dropped": state.scanDropped,
+                "same_tick": state.sameTick,
                 "write_error": state.writeError ?? "", "stop_error": state.stopError ?? ""]
     }
 
@@ -357,14 +398,22 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         guard let start else { return }
         if start.isFirst { openWriter(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)) }
         var appended = false
-        if let input, let adaptor, input.isReadyForMoreMediaData {
-            appended = adaptor.append(buffer, withPresentationTime: CMTime(seconds: time - start.first, preferredTimescale: 1_000_000))
+        var presentation = CMTime(seconds: time - start.first, preferredTimescale: 1_000_000)
+        var sameTick = false
+        if let grid = options.grid {
+            let tick = Int64(((time - start.first) * Double(grid)).rounded())
+            sameTick = tick <= lastTick
+            presentation = CMTime(value: tick, timescale: grid)
+        }
+        if !sameTick, let input, let adaptor, input.isReadyForMoreMediaData {
+            appended = adaptor.append(buffer, withPresentationTime: presentation)
+            if appended { lastTick = presentation.value }
         }
         writeScanlines(buffer, time: time)
         state.withLock { state in
             state.frames.append(Frame(time: time, status: "complete", inMovie: appended))
             state.complete += 1
-            if !appended { state.notReady += 1 }
+            if sameTick { state.sameTick += 1 } else if !appended { state.notReady += 1 }
         }
     }
 
@@ -372,7 +421,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     private func openWriter(width: Int, height: Int) {
         do {
             let movie = try Self.movieWriter(url: options.url, width: width, height: height, prores: options.prores,
-                                             bitsPerSecond: options.bitsPerSecond)
+                                             bitsPerSecond: options.bitsPerSecond, timescale: options.grid)
             writer = movie.writer
             input = movie.input
             adaptor = movie.adaptor
@@ -462,4 +511,3 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         }
     }
 }
-#endif
