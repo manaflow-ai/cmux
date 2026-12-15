@@ -91,19 +91,21 @@ fn longest_increasing(sequence: &[usize]) -> HashSet<usize> {
     let mut tails: Vec<usize> = Vec::new();
     let mut previous: Vec<Option<usize>> = vec![None; sequence.len()];
     for (at, value) in sequence.iter().enumerate() {
-        let length = tails.partition_point(|tail| sequence[*tail] < *value);
-        previous[at] = length.checked_sub(1).map(|before| tails[before]);
-        if length == tails.len() {
-            tails.push(at);
-        } else {
-            tails[length] = at;
+        let length =
+            tails.partition_point(|tail| sequence.get(*tail).is_some_and(|tail| tail < value));
+        if let Some(slot) = previous.get_mut(at) {
+            *slot = length.checked_sub(1).and_then(|before| tails.get(before).copied());
+        }
+        match tails.get_mut(length) {
+            Some(tail) => *tail = at,
+            None => tails.push(at),
         }
     }
     let mut kept = HashSet::with_capacity(tails.len());
     let mut next = tails.last().copied();
     while let Some(at) = next {
         kept.insert(at);
-        next = previous[at];
+        next = previous.get(at).copied().flatten();
     }
     kept
 }
@@ -122,21 +124,23 @@ pub fn changes(before: &[Value], after: &[Value]) -> Option<Value> {
     let mut old_places = Vec::new();
     for (index, row) in after.iter().enumerate() {
         let Some(old) = was.get(&key(row)?) else { continue };
-        if body(&before[*old])? != body(row)? {
+        if body(before.get(*old)?)? != body(row)? {
             return None;
         }
         stayed_at.push(index);
         old_places.push(*old);
     }
-    let in_place: HashSet<usize> =
-        longest_increasing(&old_places).into_iter().map(|at| stayed_at[at]).collect();
+    let in_place: HashSet<usize> = longest_increasing(&old_places)
+        .into_iter()
+        .filter_map(|at| stayed_at.get(at).copied())
+        .collect();
     let mut placed = Vec::new();
     for (index, row) in after.iter().enumerate() {
         if in_place.contains(&index) {
             continue;
         }
         let before_it = match index.checked_sub(1) {
-            Some(previous) => key_json(key(&after[previous])?),
+            Some(previous) => key_json(key(after.get(previous)?)?),
             None => Value::Null,
         };
         placed.push(json!({"after": before_it, "row": Value::Object(body(row)?)}));
