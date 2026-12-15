@@ -102,7 +102,7 @@ public struct AgentChatPreview: View {
 
     private var rows: some View {
         let rows = model.tail(of: store, turns: turns)
-        return PreviewRows(rows: rows, context: model.context(store))
+        return PreviewRows(rows: rows, context: model.context(store), store: ObjectIdentifier(store))
             .padding(.bottom, ChatTranscriptBuilder.trailingGap(after: rows.last))
     }
 }
@@ -114,13 +114,15 @@ public struct AgentChatPreview: View {
 private struct PreviewRows: View {
     let rows: [ChatRow]
     let context: ChatRowContext
+    /// The chat the rows are of: what `PreviewRowProbe` reports them under.
+    let store: ObjectIdentifier
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         PreviewColumn(rows: rows, category: UIContentSizeCategory(textSize), wrapCode: CmuxMobilePreferences.wrapCode()) {
             ForEach(rows) { row in
                 ChatRowView(row: row, context: context)
-                    .modifier(PreviewRowProbe(id: row.id))
+                    .modifier(PreviewRowProbe(id: row.id, store: store))
             }
         }
     }
@@ -192,16 +194,21 @@ struct ChatTextSize: ViewModifier {
 
 /// Tests: each preview row's frame in window space (`AgentCardOpenGeometryTests` compares it with
 /// the live transcript's row at the same page size). Nothing is attached while no probe is set.
+/// A row is reported under its chat (the store's identity): the hook is one for the process, and
+/// suites that run beside each other lay out previews whose row ids are the same (`u-t1`,
+/// `session-start`); a reader that took every preview's rows read another suite's card (CI run
+/// 49511984880: the live card's prompt 43 pt, then 504 pt tall, where the card drew it 139.67 pt).
 struct PreviewRowProbe: ViewModifier {
     let id: String
+    let store: ObjectIdentifier
     #if DEBUG
-    @MainActor static var report: (@MainActor (String, CGRect) -> Void)?
+    @MainActor static var report: (@MainActor (_ store: ObjectIdentifier, _ id: String, _ frame: CGRect) -> Void)?
     #endif
 
     func body(content: Content) -> some View {
         #if DEBUG
         if let report = Self.report {
-            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { report(id, $0) }
+            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { [store, id] in report(store, id, $0) }
         } else {
             content
         }

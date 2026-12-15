@@ -469,7 +469,7 @@ struct MockDialer: MacLinkDialer {
         var handed: (any MacLink)?
         controller.onLink = { handed = $0 }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         #expect(controller.phase.isConnected)
         #expect(handed != nil)
     }
@@ -480,9 +480,9 @@ struct MockDialer: MacLinkDialer {
         let controller = LinkController(transport: .webRTC, relayOnly: true, dialer: dialer, accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         controller.send(.relayOnly(false))
-        for _ in 0..<200 where !(controller.phase.isConnected && seen.values.count == 2) { await Task.yield() }
+        try await waitUntil("the relay-only redial") { controller.phase.isConnected && seen.values.count == 2 }
         #expect(seen.values == [true, false])
     }
 
@@ -495,7 +495,7 @@ struct MockDialer: MacLinkDialer {
         let controller = LinkController(transport: .wireGuard, dialer: dialer, accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         let url = URL(string: "https://x")!
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
@@ -510,7 +510,7 @@ struct MockDialer: MacLinkDialer {
         let controller = LinkController(transport: .webRTC, dialer: MockDialer(fail: true), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 { if case .waiting = controller.phase { break }; await Task.yield() }
+        try await waitUntil("the dial to wait") { if case .waiting = controller.phase { true } else { false } }
         guard case .waiting(.webRTC, 2, let reason, _) = controller.phase else {
             Issue.record("expected waiting, got \(controller.phase)")
             return
@@ -718,7 +718,7 @@ struct MockDialer: MacLinkDialer {
         var titles: [String] = []
         sync.onTree = { titles.append($0.workspaces.first?.title ?? "") }
         await sync.bind(try await link.openChannel(service: "daemon", args: [:]), macID: "mac", owner: MockMacLink())
-        for _ in 0..<500 where titles.last != "second" { await Task.yield() }
+        try await waitUntil("the relist") { titles.last == "second" }
         #expect(titles.first == "first")
         #expect(titles.last == "second")
         #expect(sync.identity != nil || true)
@@ -842,7 +842,7 @@ private struct LinkOf: MacLinkDialer {
             if let link { preparedAtHandover = controller.takePrepared(for: link) }
         }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<5000 where preparedAtHandover == nil { await Task.yield() }
+        try await waitUntil("the handover") { preparedAtHandover != nil }
         #expect(calls.count == 1)
         #expect(preparedAtHandover as? String == "ready-m")
         #expect(controller.takePrepared(for: mock) == nil)
@@ -856,7 +856,7 @@ private struct LinkOf: MacLinkDialer {
         var phaseAtHandover: LinkMachine.Phase?
         controller.onLink = { if $0 != nil { phaseAtHandover = controller.phase } }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<5000 where phaseAtHandover == nil { await Task.yield() }
+        try await waitUntil("the handover") { phaseAtHandover != nil }
         #expect(phaseAtHandover?.isConnected == true)
     }
 }
@@ -905,7 +905,7 @@ private struct LinkOf: MacLinkDialer {
         let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await waitUntil("the link") { controller.phase.isConnected }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         sync.onTree = { store.replaceWorkspaces(macID: "m", with: $0.workspaces) }
         await sync.bind(try await Self.daemon(refuse: refuse, seen: log).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
@@ -1091,7 +1091,7 @@ final class Counter: @unchecked Sendable {
         #expect(hub.sessions["s1"]?.harness == "fake")
         let summary = AgentSessionSummary(id: "s7", name: "Fix", harness: "fake", agentName: "Fake", cwd: "/tmp/w", workspaceTitle: "w", macName: "mini")
         let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: summary))
-        for _ in 0..<500 where store.turns.first?.answerMarkdown != "live" { await Task.yield() }
+        try await waitUntil("the live answer") { store.turns.first?.answerMarkdown == "live" }
         #expect(store.turns.count == 1)
         #expect(store.turns.first?.prompt == "ask: rm")
         #expect(store.pendingPermission?.request.id == "perm")
@@ -1100,13 +1100,13 @@ final class Counter: @unchecked Sendable {
         // An allow is refused for a remote connection: the chat shows why, the ask stays open.
         let request = try #require(store.pendingPermission?.request)
         store.respond(to: request, option: request.options[0])
-        for _ in 0..<500 where store.clientError == nil { await Task.yield() }
+        try await waitUntil("the Mac's refusal") { store.clientError != nil }
         #expect(store.clientError?.contains("approve on the Mac") == true)
         #expect(store.pendingPermission != nil)
 
         // A deny reaches the Mac; the decision record resolves the card.
         store.respond(to: request, option: request.options[1])
-        for _ in 0..<500 where store.pendingPermission != nil { await Task.yield() }
+        try await waitUntil("the ask to close") { store.pendingPermission == nil }
         #expect(store.pendingPermission == nil)
     }
 
@@ -1127,11 +1127,12 @@ final class Counter: @unchecked Sendable {
         #expect(item.needsYou)
         guard case .permission(let permission) = item.kind else { Issue.record("not a permission"); return }
         feedStore.respond(item.id, option: permission.options[0])
-        for _ in 0..<500 where feedStore.items.first?.error == nil { await Task.yield() }
+        try await waitUntil("the Mac's refusal") { feedStore.items.first?.error != nil }
         #expect(feedStore.items.first?.needsYou == true)
         #expect(feedStore.items.first?.error?.contains("approve on the Mac") == true)
+        // Sent once the Allow is settled (the Mac's refusal above): a Deny while the Allow is
+        // still sending is dropped (`FeedStore.respond`), and a Deny shows at once.
         feedStore.respond(item.id, option: permission.options[1])
-        for _ in 0..<100 { await Task.yield() }
         #expect(feedStore.items.first?.resolution == "Denied")
         #expect(feedStore.items.first?.error == nil)
     }
@@ -1157,13 +1158,13 @@ final class Counter: @unchecked Sendable {
         #expect(feed.waitingFor == ["s1": .question])
         let first = try #require(question.items.first?.options.first)
         feedStore.answer(item.id, answer: AgentQuestionAnswer(selections: [question.items[0].id: .init(optionIDs: [first.id])]))
-        for _ in 0..<500 where feedStore.items.first?.error == nil { await Task.yield() }
+        try await waitUntil("the Mac's refusal") { feedStore.items.first?.error != nil }
         #expect(feedStore.items.first?.needsYou == true)
 
         feedStore.decline(item.id)
         #expect(feedStore.items.first?.resolution == "Declined")
         #expect(feedStore.items.first?.needsYou == false)
-        for _ in 0..<500 where !log.contains("respond:reject_once") { await Task.yield() }
+        try await waitUntil("the reject to reach the Mac") { log.contains("respond:reject_once") }
         #expect(log.contains("respond:reject_once"))
         #expect(feedStore.items.first?.error == nil)
     }
@@ -1195,7 +1196,7 @@ final class ScriptedSource: AgentSessionSource {
             question,
             .permissionDecision(permissionId: "p2", optionId: "reject_once"),
         ]))
-        for _ in 0..<200 where store.turns.first?.items.count != 1 || store.pendingQuestion != nil { await Task.yield() }
+        try await waitUntil("the question to resolve") { store.turns.first?.items.count == 1 && store.pendingQuestion == nil }
         guard case .question(let resolved)? = store.turns.first?.items.first else { Issue.record("no question"); return }
         #expect(resolved.state == .cancelled)
     }

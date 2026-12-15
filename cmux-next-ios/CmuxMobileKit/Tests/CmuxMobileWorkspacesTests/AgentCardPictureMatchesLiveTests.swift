@@ -296,10 +296,15 @@ import UIKit
 
     @Test(arguments: Case.allCases, [ColorScheme.light, .dark])
     func everyRowOfTheCardsPictureDrawsAsItDoesLive(_ scenario: Case, _ colorScheme: ColorScheme) async throws {
+        // The setting is the process's (UserDefaults.standard): other suites' views observe it
+        // (`@AppStorage` in a code card and a tool row), so it is written only for the cases that
+        // need it changed, and put back only then.
         let defaults = UserDefaults.standard
+        let wrap = scenario == .wrappedCode || scenario == .wrappedDiff
         let wrapBefore = defaults.object(forKey: CmuxMobilePreferences.Key.wrapCode)
-        defaults.set(scenario == .wrappedCode || scenario == .wrappedDiff, forKey: CmuxMobilePreferences.Key.wrapCode)
-        defer { defaults.set(wrapBefore, forKey: CmuxMobilePreferences.Key.wrapCode) }
+        let changesWrap = CmuxMobilePreferences.wrapCode(defaults) != wrap
+        if changesWrap { defaults.set(wrap, forKey: CmuxMobilePreferences.Key.wrapCode) }
+        defer { if changesWrap { defaults.set(wrapBefore, forKey: CmuxMobilePreferences.Key.wrapCode) } }
 
         let store = AgentChatStore(source: Source())
         store.nextFrame = nil
@@ -313,7 +318,9 @@ import UIKit
         window.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         var origin = CGPoint.zero
         var frames: [String: CGRect] = [:]
-        PreviewRowProbe.report = { id, frame in frames[id] = frame }
+        // Only this case's chat: suites beside this one lay out previews with the same row ids.
+        let chat = ObjectIdentifier(store)
+        PreviewRowProbe.report = { from, id, frame in if from == chat { frames[id] = frame } }
         defer { PreviewRowProbe.report = nil }
         let host = UIHostingController(rootView: LiveCard(store: store, turns: turns, colorScheme: colorScheme) { origin = $0 })
         window.rootViewController = host
@@ -367,7 +374,7 @@ import UIKit
                                                  topInset: Self.topInset, bottomInset: Self.bottomInset, scale: scale, layoutScale: screen)
             try #require(key.isDrawable)
             var pictureFrames: [String: CGRect] = [:]
-            PreviewRowProbe.report = { id, frame in pictureFrames[id] = frame }
+            PreviewRowProbe.report = { from, id, frame in if from == chat { pictureFrames[id] = frame } }
             let drawn = AgentCardRasterizer.render(feed, key)
             PreviewRowProbe.report = nil
             let picture = try #require(drawn)
