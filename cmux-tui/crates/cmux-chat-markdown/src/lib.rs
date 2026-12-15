@@ -24,6 +24,7 @@ mod chars;
 pub mod encode;
 pub mod ffi;
 mod inline;
+mod inline_fast;
 
 use std::collections::HashMap;
 
