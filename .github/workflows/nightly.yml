@@ -2636,7 +2636,7 @@ jobs:
           overwrite: true
           retention-days: 1  # retention-class: handoff
       - name: Upload signing inputs (retry)
-        if: "!cancelled() && steps.signing-inputs.outcome == 'success' && steps.upload-signing-inputs.outcome == 'failure'"
+        if: "!cancelled() && steps.upload-signing-inputs.outcome == 'failure' && (steps.signing-inputs.outcome == 'success')"
         uses: *a-upload
         with:
           name: nightly-signing-inputs-${{ github.sha }}
