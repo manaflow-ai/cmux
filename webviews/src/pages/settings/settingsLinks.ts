@@ -110,7 +110,8 @@ function resolveFocus(focus: string, category: string | null, pathSection: strin
   if (home) return { section: home.category, focus, card: null, target: rowTarget(focus), required: false };
   const focusCard = CARD_FOCUS[focus];
   const cardAt = focusCard ? cardHome(focusCard, category) : null;
-  if (focusCard && cardAt) return { section: cardAt, focus, card: focusCard, target: cardTarget(focusCard), required: false };
+  if (focusCard && cardAt)
+    return { section: cardAt, focus, card: focusCard, target: cardTarget(focusCard), required: false };
   const customSection = phase1CustomRowSection(focus);
   if (customSection) return { section: customSection, focus, card: null, target: rowTarget(focus), required: false };
   if (focus.startsWith("card.")) {

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.foreign.fix" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove or rename that entry in the file, then select Refresh."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "احذف هذا الإدخال من الملف أو أعد تسميته، ثم اختر تحديث."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uklonite ili preimenujte taj unos u datoteci, zatim odaberite Osvježi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern eller omdøb posten i filen, og vælg derefter Opdater."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entferne oder benenne diesen Eintrag in der Datei um und wähle dann „Aktualisieren“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina o cambia el nombre de esa entrada en el archivo y luego elige Actualizar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimez ou renommez cette entrée dans le fichier, puis choisissez Actualiser."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi o rinomina quella voce nel file, poi scegli Aggiorna."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル内のそのエントリを削除するか名前を変更してから、「再読み込み」を選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "លុប ឬប្ដូរឈ្មោះធាតុនោះក្នុងឯកសារ រួចជ្រើសរើស ផ្ទុកឡើងវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일에서 해당 항목을 삭제하거나 이름을 바꾼 다음 새로 고침을 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fjern eller gi nytt navn til oppføringen i filen, og velg deretter Oppdater."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usuń lub zmień nazwę tego wpisu w pliku, a potem wybierz Odśwież."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remova ou renomeie essa entrada no arquivo e depois escolha Atualizar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалите или переименуйте эту запись в файле, затем выберите «Обновить»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลบหรือเปลี่ยนชื่อรายการนั้นในไฟล์ แล้วเลือก รีเฟรช"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyadaki o girdiyi kaldırın ya da yeniden adlandırın, sonra Yenile’yi seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видаліть або перейменуйте цей запис у файлі, потім виберіть «Оновити»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa hoặc đổi tên mục đó trong tệp, rồi chọn Làm mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在文件中删除或重命名该条目，然后选择“刷新”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在檔案中移除或重新命名該項目，然後選擇「重新整理」。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

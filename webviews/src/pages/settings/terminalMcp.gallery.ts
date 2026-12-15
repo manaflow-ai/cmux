@@ -143,7 +143,7 @@ export default componentEntry<Props>({
             mockMcpRow("gemini", "unreadable"),
             mockMcpRow("opencode", "notInstalled"),
           ],
-          { errors: { codex: "codex: a cmux entry cmux did not write is in the way" } },
+          { errors: { codex: "a cmux entry cmux did not write is in the way" } },
         ),
       },
     },

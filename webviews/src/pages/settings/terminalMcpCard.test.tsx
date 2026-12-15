@@ -58,9 +58,7 @@ test("Connect… shows the diff first and installs only on the panel's Connect, 
   expect(panel.textContent).toContain("~/.codex/config.toml");
   const added = [...panel.querySelectorAll<HTMLElement>('[data-diff="add"]')].map((line) => line.textContent);
   expect(added).toContain("+[mcp_servers.cmux]\n");
-  expect(panel.querySelector("[data-terminal-mcp-backup]")!.textContent).toContain(
-    "~/.codex/config.toml.cmux-backup",
-  );
+  expect(panel.querySelector("[data-terminal-mcp-backup]")!.textContent).toContain("~/.codex/config.toml.cmux-backup");
   // Still nothing written: the row is as it was.
   expect(rows(element)).toContain("codex:absent");
   await press(panel, '[data-terminal-mcp-action="confirm"]');
@@ -104,18 +102,15 @@ test("Connect All previews every file in one panel, then installs them together"
   const element = card(page.container);
   await press(element, '[data-terminal-mcp-action="connectAll"]');
   const panel = element.querySelector<HTMLElement>('[data-terminal-mcp-confirm="all"]')!;
-  expect([...panel.querySelectorAll<HTMLElement>("[data-terminal-mcp-all-item]")].map((item) => item.dataset.terminalMcpAllItem)).toEqual(
-    ["codex", "opencode", "gemini"],
-  );
+  expect(
+    [...panel.querySelectorAll<HTMLElement>("[data-terminal-mcp-all-item]")].map(
+      (item) => item.dataset.terminalMcpAllItem,
+    ),
+  ).toEqual(["codex", "opencode", "gemini"]);
   expect(page.provider.terminalMcpRuns.every((run) => run.action === "preview")).toBe(true);
   await press(panel, '[data-terminal-mcp-action="confirm"]');
   expect(page.provider.terminalMcpRuns).toContainEqual({ action: "install", ids: ["codex", "opencode", "gemini"] });
-  expect(rows(element)).toEqual([
-    "claude-code:connected",
-    "codex:connected",
-    "opencode:connected",
-    "gemini:connected",
-  ]);
+  expect(rows(element)).toEqual(["claude-code:connected", "codex:connected", "opencode:connected", "gemini:connected"]);
   page.unmount();
 });
 
@@ -153,14 +148,18 @@ test("a cmux entry cmux did not write, or a file it cannot read, offers no Conne
   });
   await settle();
   const element = card(page.container);
-  expect(actions(element, "codex")).toEqual(["copy"]);
-  expect(actions(element, "gemini")).toEqual(["copy"]);
+  expect(actions(element, "codex")).toEqual([]);
+  expect(actions(element, "gemini")).toEqual([]);
   expect(element.querySelector('[data-terminal-mcp-action="connectAll"]')).toBeNull();
   const codex = element.querySelector<HTMLElement>('[data-terminal-mcp="codex"]')!;
   expect(codex.querySelector("[data-terminal-mcp-why]")!.textContent).toContain("Another server named cmux");
-  expect(codex.querySelector("[data-terminal-mcp-manual]")!.textContent).toBe("cmux mcp install codex");
-  await press(codex, '[data-terminal-mcp-action="copy"]');
-  expect(page.provider.clipboard).toBe("cmux mcp install codex");
+  // A blocked row says how to clear the way, never a command that would refuse.
+  expect(codex.querySelector("[data-terminal-mcp-fix]")!.textContent).toContain("Remove or rename that entry");
+  expect(codex.textContent).not.toContain("cmux mcp install codex");
+  const gemini = element.querySelector<HTMLElement>('[data-terminal-mcp="gemini"]')!;
+  expect(gemini.querySelector("[data-terminal-mcp-fix]")!.textContent).toContain("Fix the file");
+  // Neither row is connectable, so the footer example is the generic placeholder.
+  expect(element.querySelector("[data-terminal-mcp-verify-example]")!.textContent).toBe("cmux mcp verify AGENT");
   expect(page.provider.terminalMcpRuns).toEqual([]);
   page.unmount();
 });

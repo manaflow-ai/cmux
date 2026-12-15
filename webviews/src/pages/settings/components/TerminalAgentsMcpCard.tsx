@@ -200,7 +200,17 @@ function ConfirmActions({
 }
 
 /** Connect…'s panel under its row. */
-function ConfirmOne({ state, ui, on, id }: { state: TerminalMcpState; ui: TerminalMcpUi; on: TerminalMcpHandlers; id: string }) {
+function ConfirmOne({
+  state,
+  ui,
+  on,
+  id,
+}: {
+  state: TerminalMcpState;
+  ui: TerminalMcpUi;
+  on: TerminalMcpHandlers;
+  id: string;
+}) {
   const preparing = ui.preparing === id && !state.previews[id];
   return (
     <div className="terminal-mcp-confirm" data-terminal-mcp-confirm={id}>
@@ -239,9 +249,7 @@ function ConfirmAll({
   return (
     <div className="terminal-mcp-confirm" data-terminal-mcp-confirm="all">
       <div className="row-help terminal-mcp-wrap">{t("settingsWindow.terminalMcp.all.title")}</div>
-      {ui.preparing === "all" && (
-        <div className="row-help">{t("settingsWindow.terminalMcp.preview.loading")}</div>
-      )}
+      {ui.preparing === "all" && <div className="row-help">{t("settingsWindow.terminalMcp.preview.loading")}</div>}
       {/* visible-only-ok: at most the six terminal agents cmux knows. */}
       {rows.map((row, index) => (
         <details key={row.id} className="terminal-mcp-all-item" open={index === 0} data-terminal-mcp-all-item={row.id}>
@@ -301,13 +309,7 @@ function badge(row: McpAgentRow): { label: string; tone: "ok" | "quiet" | "warn"
 
 function CopyButton({ text, ui, on }: { text: string; ui: TerminalMcpUi; on: TerminalMcpHandlers }) {
   return (
-    <Button
-      type="button"
-      size="sm"
-      className="button"
-      data-terminal-mcp-action="copy"
-      onClick={() => on.onCopy(text)}
-    >
+    <Button type="button" size="sm" className="button" data-terminal-mcp-action="copy" onClick={() => on.onCopy(text)}>
       {ui.copied === text ? t("settingsWindow.terminalMcp.copied") : t("settingsWindow.terminalMcp.copy")}
     </Button>
   );
@@ -386,7 +388,6 @@ function AgentRow({
               </Button>
             </>
           )}
-          {blocked(row) && <CopyButton text={row.command} ui={ui} on={on} />}
         </div>
       </div>
       {blocked(row) && (
@@ -395,10 +396,9 @@ function AgentRow({
             {t(`settingsWindow.terminalMcp.${row.state}.help`)}
           </div>
           {row.detail && <div className="row-help terminal-mcp-wrap selectable font-mono">{row.detail}</div>}
-          <div className="row-help terminal-mcp-wrap">{t("settingsWindow.terminalMcp.manual.help")}</div>
-          <code className="terminal-mcp-code font-mono selectable" data-terminal-mcp-manual="">
-            {row.command}
-          </code>
+          <div className="row-help terminal-mcp-wrap" data-terminal-mcp-fix={row.state}>
+            {t(`settingsWindow.terminalMcp.${row.state}.fix`)}
+          </div>
         </div>
       )}
       {state.errors[row.id] && !(ui.confirm?.kind === "all") && (
@@ -474,6 +474,8 @@ function Unlocks() {
 
 function Footer({ state, ui, on }: { state: TerminalMcpState | null; ui: TerminalMcpUi; on: TerminalMcpHandlers }) {
   const manual = state?.manual || "cmux mcp install";
+  // The check example names an agent this Mac has; a generic placeholder when none is found.
+  const example = state?.agents.find((row) => row.state === "connected" || connectable(row))?.id ?? "AGENT";
   return (
     <div className="terminal-mcp-footer" data-terminal-mcp-footer="">
       <div className="row-title">{t("settingsWindow.terminalMcp.footer.title")}</div>
@@ -487,7 +489,7 @@ function Footer({ state, ui, on }: { state: TerminalMcpState | null; ui: Termina
       <div className="row-help terminal-mcp-wrap">
         {t("settingsWindow.terminalMcp.footer.check")} <code className="font-mono selectable">cmux mcp status</code>
         {" · "}
-        <code className="font-mono selectable">cmux mcp verify codex</code>
+        <code className="font-mono selectable" data-terminal-mcp-verify-example="">cmux mcp verify {example}</code>
       </div>
     </div>
   );
@@ -572,7 +574,19 @@ function Rows({
   );
 }
 
-function Step({ n, id, title, done, children }: { n: number; id: string; title: string; done: boolean; children: ReactNode }) {
+function Step({
+  n,
+  id,
+  title,
+  done,
+  children,
+}: {
+  n: number;
+  id: string;
+  title: string;
+  done: boolean;
+  children: ReactNode;
+}) {
   return (
     <li className="terminal-mcp-step" data-terminal-mcp-step={id} data-done={done ? "true" : "false"}>
       <span className="terminal-mcp-step-num" aria-hidden="true">

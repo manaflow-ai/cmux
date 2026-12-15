@@ -215,7 +215,7 @@ fn ping(command: &Path, vars: &[(String, String)]) -> Result<(), String> {
         .status_within(PING);
     match status {
         Ok(status) if status.success() => Ok(()),
-        Ok(_) => Err("cmux is not running (open cmux, then test again)".into()),
+        Ok(_) => Err("cmux is not running".into()),
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
             Err(format!("cmux did not answer in {}s", PING.as_secs()))
         }

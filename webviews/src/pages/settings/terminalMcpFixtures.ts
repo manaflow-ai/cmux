@@ -203,7 +203,7 @@ export const MOCK_MCP_CHECK_NO_APP: McpCheck = {
   tools: 2,
   app: false,
   ms: 340,
-  error: "cmux is not running (no socket at ~/Library/Application Support/cmux/cmux.sock)",
+  error: "cmux is not running",
 };
 
 /** The card's state with these rows (nothing previewed, tested or refused). */
@@ -278,8 +278,8 @@ export function runMockTerminalMcp(
           delete previews[agent.id];
           return mockMcpInstalled(agent);
         }
-        if (agent.state === "foreign") errors[agent.id] = `${agent.id}: a cmux entry cmux did not write is in the way`;
-        if (agent.state === "unreadable") errors[agent.id] = `${agent.id}: ${agent.detail ?? "config unreadable"}`;
+        if (agent.state === "foreign") errors[agent.id] = "a cmux entry cmux did not write is in the way";
+        if (agent.state === "unreadable") errors[agent.id] = agent.detail ?? "config unreadable";
         return agent;
       });
       return { ...state, agents, previews, errors, busy: null };
@@ -289,7 +289,14 @@ export function runMockTerminalMcp(
       delete checks[run.id];
       const agents = state.agents.map((agent) =>
         agent.id === run.id && (agent.state === "connected" || agent.state === "outdated")
-          ? { ...agent, state: "absent" as const, changed: true, detail: null, preview: null, backup: `${agent.config}.cmux-backup` }
+          ? {
+              ...agent,
+              state: "absent" as const,
+              changed: true,
+              detail: null,
+              preview: null,
+              backup: `${agent.config}.cmux-backup`,
+            }
           : agent,
       );
       return { ...state, agents, checks, errors, busy: null };
