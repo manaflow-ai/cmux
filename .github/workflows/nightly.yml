@@ -1225,8 +1225,20 @@ jobs:
       rc_xl_builder: ${{ steps.rc-xl.outputs.xl_builder }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - &pub-tooling-from-mirror
+        name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
       - name: Checkout the runner picker at the workflow commit
-        if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
+        if: (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         timeout-minutes: 20
         with: &publish-tooling-scripts-ci
@@ -1576,7 +1588,7 @@ jobs:
       - *bring-mirror-checkout-action
       - name: Check out the build ref from the host's git mirror
         id: mirror
-        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
+        if: *mirror-action-ready
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -4731,17 +4743,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
-      - &pub-tooling-from-mirror
-        name: Checkout publication tooling at the workflow commit (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ github.sha }}
-          path: .publish-tooling
-          sparse: scripts
+      - *pub-tooling-from-mirror
       - name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -5254,7 +5256,10 @@ jobs:
       attempt: ${{ github.run_attempt }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - *pub-tooling-from-mirror
       - name: Checkout pick tooling at the workflow commit
+        if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with: *publish-tooling-scripts-ci
       - name: Take a CI pool token over the routing App (pick-spare-token)
@@ -5992,24 +5997,6 @@ jobs:
         run: bash scripts/ci/nightly-steps/prepare-thin-bundle.sh
       - *verify-shipped-libintl-has-its
       - *verify-nightly-binary-archs
-      - name: Package unsigned app for signer shadow
-        if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
-        run: bash scripts/ci/nightly-steps/prepare-package-app.sh
-      - name: Record unsigned app digest for signer shadow
-        if: *same-if-40
-        env:
-          PREPARED_APP_ARTIFACT: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          NIGHTLY_SHOULD_PUBLISH: "true"
-        run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
-      - name: Sign a copy on the fleet's sign workers (shadow)
-        if: *same-if-40
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: ./.github/actions/nightly-sign-shadow
-        with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          ref: ${{ github.sha }}
-          mode: start
       - &join-bash32-parse
         name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
@@ -6025,13 +6012,6 @@ jobs:
       - name: Install build deps
         if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
-      - name: Finish signer shadow upload before secrets
-        if: *same-if-40
-        continue-on-error: true
-        timeout-minutes: 6
-        uses: ./.github/actions/nightly-sign-shadow
-        with:
-          mode: join
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
@@ -6041,6 +6021,27 @@ jobs:
       - *x57
       - *x58
       - *x59
+      # The shadow signs what x64 signs: the app after the channel identity (x58) and the SSH manifest (x59), so
+      # its bundle id, helper names and server helper match the live app's. Inline (sync), so no process remains
+      # when the cert enters at x61.
+      - name: Package unsigned app for signer shadow
+        if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        run: mkdir -p prepared-app-handoff && tar -C "$(dirname "$CHANNEL_APP_PATH")" -czf prepared-app-handoff/cmux-prepared-app.tar.gz "$(basename "$CHANNEL_APP_PATH")"
+      - name: Record unsigned app digest for signer shadow
+        if: *same-if-40
+        env:
+          PREPARED_APP_ARTIFACT: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
+          NIGHTLY_SHOULD_PUBLISH: "true"
+        run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
+      - name: Sign a copy on the fleet's sign workers (shadow)
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          ref: ${{ github.sha }}
+          mode: sync
       - name: Probe the cmux NEXT App ID and profile (read-only)
         if: needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
         continue-on-error: true
@@ -6096,6 +6097,7 @@ jobs:
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
+          CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
