@@ -45,6 +45,7 @@
     "field:_meta.acpmux#host",
     "field:_meta.acpmux#ifNameTaken",
     "field:_meta.acpmux#inlineParts",
+    "field:_meta.acpmux#linkWaitMs",
     "field:_meta.acpmux#localAppToken",
     "field:_meta.acpmux#machine",
     "field:_meta.acpmux#mcpServers",
