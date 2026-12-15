@@ -76,7 +76,9 @@ measure_app_at_commit() {
   local sub
   for sub in ghostty ghostty-next; do
     grep -q "path = $sub\$" "$tree/.gitmodules" 2>/dev/null || continue
-    git -C "$tree" submodule update --init --depth 1 "$sub" >&2 || return 1
+    # Use the harness's retry helper even when the requested revision predates it.
+    python3 "$root/scripts/ci/git_fetch_retry.py" --repo "$tree" --timeout 600 --stop-on-refusal -- \
+      git -C "$tree" submodule update --init --depth 1 -- "$sub" >&2 || return 1
   done
   if [[ ! -f "$tree/GhosttyKit.xcframework/Info.plist" && -x "$tree/scripts/download-prebuilt-ghosttykit.sh" ]]; then
     if [[ -z "${GHOSTTYKIT_ARCHIVE_CACHE_DIR:-}" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then

@@ -265,13 +265,32 @@ class WindowServerTest(unittest.TestCase):
             root = Path(tmp)
             app, output = root / "existing app.app", root / "output"
             app.mkdir()
-            (root / "scripts").mkdir()
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/git_fetch_retry.py").write_bytes((BENCH_DIR.parent / "ci/git_fetch_retry.py").read_bytes())
             for name, source in {
                 "git": '''#!/bin/sh
+while [ "$1" = -c ]; do shift 2; done
 case "$*" in
     "rev-parse --show-toplevel") echo "$FAKE_ROOT" ;;
     "rev-parse HEAD") echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
-    "submodule update --init --depth 1 ghostty ghostty-next") mkdir ghostty ghostty-next ;;
+    "submodule update --init --depth 1 "*)
+        shift 5
+        if [ "$1" = -- ]; then shift; fi
+        for sub in "$@"; do
+            echo "$sub" >> attempts
+            if [ "$sub" = ghostty ]; then mkdir -p "$sub"; continue; fi
+            test "$sub" = ghostty-next || exit 2
+            case "$FAILURE" in
+                refused) echo "fatal: not our ref" >&2; exit 128 ;;
+                dropped) echo "fatal: early EOF" >&2; exit 128 ;;
+            esac
+            if [ ! -e interrupted ]; then
+                touch interrupted
+                echo "fatal: early EOF" >&2
+                exit 128
+            fi
+            mkdir -p "$sub"
+        done ;;
     *) exit 1 ;;
 esac
 ''',
@@ -282,13 +301,20 @@ mkdir "$app"
 echo "App path:"
 echo "  $app"
 ''',
-                "python3": '#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_ROOT/args"\nprintf "{}" > "$FAKE_ROOT/output/report.json"\n',
+                "python3": '''#!/bin/sh
+case "$1" in
+    *git_fetch_retry.py) retry="$1"; shift; exec "$REAL_PYTHON" "$retry" --backoff 0 "$@" ;;
+esac
+printf "%s\\n" "$@" > "$FAKE_ROOT/args"
+printf "{}" > "$FAKE_ROOT/output/report.json"
+''',
             }.items():
                 path = root / name
                 path.write_text(source)
                 path.chmod(0o755)
             command = ["bash", str(wrapper), f"--app={app}", f"--out={output}"]
-            env = {**os.environ, "FAKE_ROOT": tmp, "PATH": tmp + os.pathsep + os.environ["PATH"]}
+            env = {**os.environ, "FAKE_ROOT": tmp, "REAL_PYTHON": sys.executable, "FAILURE": "",
+                   "PATH": tmp + os.pathsep + os.environ["PATH"]}
             rejected = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(rejected.returncode, 2)
             accepted = subprocess.run(command + ["--app-source-sha=" + "a" * 40, "--vdisplay=120"],
@@ -299,8 +325,19 @@ echo "  $app"
             self.assertEqual(args[args.index("--app-source-sha") + 1], "a" * 40)
             self.assertEqual(args[args.index("--vdisplay") + 1], "120")
             self.assertFalse((root / "ghostty-next").exists())
-            built = subprocess.run(["bash", str(wrapper), f"--out={output}"], env=env, capture_output=True, text=True)
+            attempts = root / "attempts"
+            self.assertFalse(attempts.exists())
+            build = ["bash", str(wrapper), f"--out={output}"]
+            for failure, tries in (("refused", 1), ("dropped", 3)):
+                with self.subTest(failure=failure):
+                    failed = subprocess.run(build, env={**env, "FAILURE": failure}, capture_output=True, text=True)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertEqual(attempts.read_text().splitlines(), ["ghostty"] + ["ghostty-next"] * tries)
+                    self.assertFalse((root / "cmux DEV windowserver887.app").exists())
+                    attempts.write_text("")
+            built = subprocess.run(build, env=env, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
+            self.assertEqual(attempts.read_text().splitlines(), ["ghostty", "ghostty-next", "ghostty-next"])
             args = (root / "args").read_text().splitlines()
             self.assertEqual(tag_of(args[args.index("--app") + 1]), "windowserver887")
             self.assertEqual(args[args.index("--vdisplay") + 1], "0")
