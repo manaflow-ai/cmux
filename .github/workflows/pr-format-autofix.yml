@@ -36,16 +36,16 @@ on:
       - "Native/OptChat/**/*.rs"
       - "webviews/**"
       - ".github/workflows/pr-format-autofix.yml"
-  push:
-    branches: [feat-cmux-next]
-    paths:
-      - ".github/workflows/pr-format-autofix.yml"
 
 permissions: {}
 
 concurrency:
-  group: pr-format-autofix-${{ github.event.pull_request.number || inputs.pr || github.ref }}
+  group: pr-format-autofix-${{ github.event.pull_request.number || inputs.pr || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'autofix' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   format:
@@ -67,6 +67,18 @@ jobs:
       already_autofix: ${{ steps.meta.outputs.already_autofix }}
       has_patch: ${{ steps.run.outputs.has_patch }}
     steps:
+      - name: Checkout trusted formatter script from base branch
+        timeout-minutes: 3
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: base
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/cmux-next/pr_format_autofix.py
+          sparse-checkout-cone-mode: false
+
       - name: Resolve pull request metadata
         id: meta
         env:
@@ -74,43 +86,38 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_INPUT: ${{ inputs.pr }}
           PR_EVENT: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_STATE: ${{ github.event.pull_request.state }}
         run: |
           set -euo pipefail
-          pr="${PR_EVENT:-$PR_INPUT}"
-          [[ "$pr" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a numeric pull request number"; exit 2; }
-          IFS=$'\t' read -r base_ref base_sha head_ref head_sha head_repo state < <(
-            timeout 30 gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" \
-              --jq '[.base.ref, .base.sha, .head.ref, .head.sha, (.head.repo.full_name // ""), .state] | @tsv'
-          )
-          if [ "$state" != "open" ]; then
-            echo "::notice::PR #$pr is $state; skipping format autofix."
-            echo "pr=$pr" >> "$GITHUB_OUTPUT"
-            echo "already_autofix=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$PR_STATE" != "open" ]; then
+              echo "pr=$PR_EVENT" >> "$GITHUB_OUTPUT"
+              echo "already_autofix=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            same_repo=false
+            [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ] && same_repo=true
+            {
+              echo "pr=$PR_EVENT"
+              echo "base_ref=$PR_BASE_REF"
+              echo "base_sha=$PR_BASE_SHA"
+              echo "head_ref=$PR_HEAD_REF"
+              echo "head_sha=$PR_HEAD_SHA"
+              echo "same_repo=$same_repo"
+              echo "already_autofix=false"
+            } >> "$GITHUB_OUTPUT"
+          else
+            [[ "$PR_INPUT" =~ ^[0-9]+$ ]] || { echo "::error::inputs.pr must be a numeric pull request number"; exit 2; }
+            python3 -I base/scripts/cmux-next/pr_format_autofix.py resolve \
+              --repo-slug "$GITHUB_REPOSITORY" \
+              --pr "$PR_INPUT" \
+              --github-output "$GITHUB_OUTPUT"
           fi
-          same_repo=false
-          [ "$head_repo" = "$GITHUB_REPOSITORY" ] && same_repo=true
-          {
-            echo "pr=$pr"
-            echo "base_ref=$base_ref"
-            echo "base_sha=$base_sha"
-            echo "head_ref=$head_ref"
-            echo "head_sha=$head_sha"
-            echo "same_repo=$same_repo"
-            echo "already_autofix=false"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Checkout trusted formatter script from base branch
-        if: ${{ steps.meta.outputs.already_autofix != 'true' }}
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ steps.meta.outputs.base_sha }}
-          path: base
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: |
-            scripts/cmux-next/pr_format_autofix.py
-          sparse-checkout-cone-mode: false
 
       - name: Checkout PR head read-only
         if: ${{ steps.meta.outputs.already_autofix != 'true' }}
@@ -215,6 +222,7 @@ jobs:
       checks: write
     steps:
       - name: Checkout trusted verifier from base branch
+        timeout-minutes: 3
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.format.outputs.base_sha }}
@@ -226,6 +234,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Checkout PR head commit
+        timeout-minutes: 3
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.format.outputs.head_sha }}
@@ -251,8 +260,10 @@ jobs:
           set -euo pipefail
           test "$(git -C head rev-parse HEAD)" = "$HEAD_SHA"
           # Re-derive PR changed files from GitHub API on trusted side, never trusting artifact's list alone.
-          timeout 30 gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUM/files?per_page=100" \
-            --jq '.[] | .filename' > "$RUNNER_TEMP/trusted-changed.txt"
+          python3 -I base/scripts/cmux-next/pr_format_autofix.py list-pr-files \
+            --repo-slug "$GITHUB_REPOSITORY" \
+            --pr "$PR_NUM" \
+            --out "$RUNNER_TEMP/trusted-changed.txt"
           python3 -I base/scripts/cmux-next/pr_format_autofix.py verify-patch \
             --patch "$RUNNER_TEMP/pr-format-autofix/format.patch" \
             --changed "$RUNNER_TEMP/trusted-changed.txt"

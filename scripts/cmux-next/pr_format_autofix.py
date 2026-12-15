@@ -364,6 +364,21 @@ def render_check_run(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _gh_get(url: str, token: str, timeout: float = 20.0) -> Any:
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "cmux-pr-format-autofix",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace") or "{}")
+
+
 def publish_check_run(repo_slug: str, payload: dict[str, Any], token: str) -> tuple[bool, str]:
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     req = urllib.request.Request(
@@ -414,7 +429,57 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--pushed-sha", default="")
     pub.add_argument("--step-summary", type=Path)
 
+    res_p = sub.add_parser("resolve", help="Resolve PR base/head metadata for workflow_dispatch")
+    res_p.add_argument("--repo-slug", required=True)
+    res_p.add_argument("--pr", type=int, required=True)
+    res_p.add_argument("--github-output", type=Path, required=True)
+
+    lf_p = sub.add_parser("list-pr-files", help="Fetch PR changed filenames from GitHub API")
+    lf_p.add_argument("--repo-slug", required=True)
+    lf_p.add_argument("--pr", type=int, required=True)
+    lf_p.add_argument("--out", type=Path, required=True)
+
     args = parser.parse_args(argv)
+    if args.command == "resolve":
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+        api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+        pr_meta = _gh_get(f"{api}/repos/{args.repo_slug}/pulls/{args.pr}", token)
+        base = pr_meta.get("base") or {}
+        head = pr_meta.get("head") or {}
+        head_repo = ((head.get("repo") or {}).get("full_name")) or ""
+        state = str(pr_meta.get("state") or "")
+        with args.github_output.open("a", encoding="utf-8") as fh:
+            fh.write(f"pr={args.pr}\n")
+            if state != "open":
+                fh.write("already_autofix=true\n")
+            else:
+                fh.write(f"base_ref={base.get('ref', 'feat-cmux-next')}\n")
+                fh.write(f"base_sha={base.get('sha', '')}\n")
+                fh.write(f"head_ref={head.get('ref', '')}\n")
+                fh.write(f"head_sha={head.get('sha', '')}\n")
+                fh.write(f"same_repo={'true' if head_repo == args.repo_slug else 'false'}\n")
+                fh.write("already_autofix=false\n")
+        return 0
+
+    if args.command == "list-pr-files":
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+        api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+        names: list[str] = []
+        page = 1
+        while page <= 30:
+            batch = _gh_get(f"{api}/repos/{args.repo_slug}/pulls/{args.pr}/files?per_page=100&page={page}", token)
+            if not isinstance(batch, list) or not batch:
+                break
+            for item in batch:
+                fn = item.get("filename") if isinstance(item, dict) else None
+                if fn:
+                    names.append(str(fn))
+            if len(batch) < 100:
+                break
+            page += 1
+        args.out.write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
+        return 0
+
     if args.command == "format":
         repo = args.repo.resolve()
         if args.out_changed:

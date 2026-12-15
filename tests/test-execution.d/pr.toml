@@ -27,7 +27,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_pr_format_autofix.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Runs automatically via python-tests-reading-changes when pr-format-autofix files change; run locally with python3 tests/test_pr_format_autofix.py"
 
 [[test]]
 path = "tests/test_pr_lane_coverage.py"
