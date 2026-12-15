@@ -470,8 +470,12 @@ impl Peer {
         (Option<wanted::Tunnel>, crate::peer::carriers::BoxDuplex, u16, ssh_errors::Capture),
         String,
     > {
-        let (host, _) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
-        let to = self.tunnel_to().ok_or_else(|| "not an ssh peer".to_owned())?;
+        let (host, url_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
+        let to = tunnel_target(
+            url_port,
+            *self.remote_listen.lock_or_recover(),
+            self.url_port_refused.load(Ordering::SeqCst),
+        );
         let remote_port = to.port();
         if let Some((carrier, stream, errors)) = self.channel_tunnel(to).await {
             return Ok((carrier, stream, remote_port, errors));
@@ -496,17 +500,6 @@ impl Peer {
             Box::new(tokio::io::join(stdout, stdin)),
             remote_port,
             errors,
-        ))
-    }
-
-    /// Where the next tunnel forwards to (`tunnel_target`): the URL's port, or the listener the
-    /// machine's daemon recorded at the last read.
-    pub(super) fn tunnel_to(&self) -> Option<std::net::SocketAddr> {
-        let (_, url_port) = self.ssh_parts()?;
-        Some(tunnel_target(
-            url_port,
-            *self.remote_listen.lock_or_recover(),
-            self.url_port_refused.load(Ordering::SeqCst),
         ))
     }
 
