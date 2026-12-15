@@ -20,7 +20,6 @@ import CmuxNextWakeups
 /// pressure drops the spare; each warm asks the app's events first (``MemoryPressureEvents/allowsWarming()``). A spare exists while the new tab page is likely: a person's Cmd-T always opens it.
 @MainActor
 final class NewTabSparePool {
-    typealias Opening = AgentPaneSpareOpening
 
     var idleInput: Duration = .milliseconds(750) // quiet input before the pool's own warm (a test sets it: input that never goes quiet)
     /// A focus or selected-tab change settles this long before the parked spare draws the context a Cmd-T there gives.
@@ -61,7 +60,7 @@ final class NewTabSparePool {
     private var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
     private var usedThisSession = false
     private var windowObservers: [any NSObjectProtocol] = []
-    private(set) var openings: [Opening] = []
+    private(set) var openings: [AgentPaneSpareOpening] = []
     /// Main-thread time of the last move of the parked spare to another window.
     private(set) var lastRetargetMilliseconds: Double?
 
@@ -289,7 +288,7 @@ final class NewTabSparePool {
         (view as? AgentPaneView).map { page in (parked.returns.holds(page) || refusal(of: page) == nil) && BenchSpans.measure("pool.park") { parked.returns.keep(page, in: parking, of: target, moving: leaving) } } ?? false
     }
 
-    func record(_ opening: Opening) {
+    func record(_ opening: AgentPaneSpareOpening) {
         openings.append(opening)
         if openings.count > Self.maximumOpenings { openings.removeFirst(openings.count - Self.maximumOpenings) }
     }
