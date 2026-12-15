@@ -28,7 +28,7 @@ public final class OmnibarTabBinding {
     public init(addressBar: AddressBarView, tab: any BrowserTab) {
         self.addressBar = addressBar
         self.tab = tab
-        addressBar.allowsChromiumSchemes = tab.engineKind == .cef
+        addressBar.allowsChromiumSchemes = tab.opensChromiumPages
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
         addressBar.onEvent = { [weak self] event in self?.handle(event) }
         // A link dragged out of the location icon is named after the page, as in a tab's toolbar.

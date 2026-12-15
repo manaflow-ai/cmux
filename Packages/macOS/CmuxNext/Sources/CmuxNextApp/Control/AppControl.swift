@@ -436,7 +436,7 @@ final class AppControl {
                 return await OverlayOpenBench(pages: ["icon_picker": services.iconPicker, "group_editor": services.groupEditor], open: open).run(call.params)
             }.withDeadline(.fixed(.seconds(30))),
             .mainActor("debug.omnibar_type") { [weak services] call in .value(services.map { DebugOmnibar.type(call.params, services: $0) } ?? .null) },
-            .mainActor("debug.about_panel") { [weak services] _ in .value(services?.updater.visibleAboutPanelTexts().map { .array($0.map(JSONValue.string)) } ?? .null) }, // About cmux's text on screen
+            .mainActor("debug.about_panel") { [weak services] _ in .value(services?.updater.about.visibleTexts().map { .array($0.map(JSONValue.string)) } ?? .null) }, // About cmux's text on screen
             .async("debug.window.ax_set_frame") { [weak services] call in
                 guard let services = await MainActor.run(body: { services }) else { return .null }
                 return await DebugAXFrame.run(call.params, services: services)

@@ -10,10 +10,24 @@ import AppKit
 ///
 /// It also lists what is in this build (Leo 2026-11-26: "hm do we display which prs go into which
 /// nightly maybe that'd be useful per thing?"): the PRs its signed notes name, by area, each linked.
+/// Above them it names the engines the build runs: Chromium's and Ghostty's versions
+/// (``AboutPanelVersions``), each when known.
 struct AboutPanelCredits {
     let bundle: Bundle
     /// This build's PRs (``UpdaterService/currentBuildPullRequests()``); nil or empty lists none.
     var pullRequests: BuildPullRequests?
+    /// The engines' versions (``AboutPanel/engineVersions``); nil names none.
+    var versions: AboutPanelVersions?
+
+    static func chromiumVersion(_ version: String) -> String {
+        let format = String(localized: "about.credits.chromiumVersion", defaultValue: "Chromium %@", bundle: .localizedModule)
+        return String(format: format, version)
+    }
+
+    static func ghosttyVersion(_ version: String) -> String {
+        let format = String(localized: "about.credits.ghosttyVersion", defaultValue: "Ghostty %@", bundle: .localizedModule)
+        return String(format: format, version)
+    }
 
     static var pullRequestsTitle: String {
         String(localized: "about.credits.prs.title", defaultValue: "What's in this build", bundle: .localizedModule)
@@ -52,13 +66,20 @@ struct AboutPanelCredits {
         bundle.url(forResource: "RemoteBrowserHostOptOut", withExtension: "txt") != nil
     }
 
-    /// Credits text: a link to the notices file and the opt-out line, each
-    /// when present; nil when neither is.
+    /// Credits text: the engines' versions, a link to the notices file and
+    /// the opt-out line, each when present; nil when none is.
     var credits: NSAttributedString? {
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         var lines: [NSAttributedString] = []
+        let versionAttributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: centered]
+        if let chromium = versions?.chromium {
+            lines.append(NSAttributedString(string: Self.chromiumVersion(chromium), attributes: versionAttributes))
+        }
+        if let ghostty = versions?.ghostty {
+            lines.append(NSAttributedString(string: Self.ghosttyVersion(ghostty), attributes: versionAttributes))
+        }
         if let url = licensesURL {
             lines.append(NSAttributedString(string: Self.title, attributes: [.link: url, .font: font, .paragraphStyle: centered]))
         }
@@ -96,5 +117,19 @@ struct AboutPanelCredits {
         }
         if list.internalCount > 0 { lines.append(NSAttributedString(string: Self.pullRequestsInternal(list.internalCount), attributes: quiet)) }
         return lines
+    }
+}
+
+/// The engines a build runs, for About cmux: each nil when unknown (the line is left out). The App
+/// reads them (Chromium's and Ghostty's modules are not the updater's).
+public nonisolated struct AboutPanelVersions: Equatable, Sendable {
+    /// The Chromium version, `159.0.8154.59` (or only its major, `159`, when only that is known).
+    public var chromium: String?
+    /// The linked libghostty's version (`ghostty_info`), `1.3.0-main+abc1234`.
+    public var ghostty: String?
+
+    public init(chromium: String?, ghostty: String?) {
+        self.chromium = chromium
+        self.ghostty = ghostty
     }
 }

@@ -249,6 +249,10 @@ final class NewTabPageTab: BrowserTab {
 
 /// The Extensions button on the New Tab page's row, as on a browser tab's (Chrome shows it on its New Tab page too): the
 /// menu lists the default profile's extensions. The page runs no extension action (no page to act on).
+/// `chrome://version` typed in the New Tab page's bar opens Chromium's page in a Chromium tab, not a search:
+/// the page has no engine, and its commit opens a new tab on the engine the address needs.
+extension NewTabPageTab: BrowserChromiumPageOpening {}
+
 extension NewTabPageTab: BrowserExtensionActionHosting {
     var extensionActions: [CEFExtensionAction] { [] }
     var openExtensionPopup: String? { nil }
