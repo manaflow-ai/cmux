@@ -84,6 +84,8 @@ PATH_OWNERS = {
     ".github/review-fabric-policy.json": frozenset(("preflight",)),
     ".github/review-fabric.md": frozenset(("preflight",)),
     ".github/scripts/review_fabric.py": frozenset(("preflight",)),
+    ".github/workflows/ios-appstore-next-review.yml": frozenset(("ci", "release-ios")),
+    ".github/scripts/ios_appstore_request.py": frozenset(("release-ios",)),
     ".github/workflows/ios-testflight.yml": frozenset(("preflight", "ci", "release-ios")),
     "agent-chat/test/claude-environment.test.ts": frozenset(("preflight-agent-chat",)),
     "ghostty": frozenset(("release-tooling",)),

@@ -104,8 +104,7 @@ jobs:
         run: git fetch --no-tags origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
 
       # Use the newest installed stable Xcode 27 on both ephemeral runners.
-      - &select_xcode
-        name: Select Xcode 27 (iOS 27 SDK)
+      - name: Select Xcode 27 (iOS 27 SDK)
         run: |
           set -euo pipefail
           best="" best_v=""
@@ -118,7 +117,7 @@ jobs:
               best="$app" best_v="$v"
             fi
           done
-          [ -n "$best" ] || { echo "::error::no Xcode 27 on this runner"; ls -d /Applications/Xcode*.app >&2 || true; exit 1; }
+          [ -n "$best" ] || { echo "::error::no Xcode 27 on this runner"; exit 1; }
           CMUX_CI_DEVELOPER_DIR="$best/Contents/Developer" ./scripts/select-ci-xcode.sh
           sdk="$(DEVELOPER_DIR="$best/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version)"
           case "$sdk" in 27|27.*) ;; *) echo "::error::$best has iOS SDK $sdk, need 27+"; exit 1 ;; esac
@@ -242,7 +241,24 @@ jobs:
           git fetch --no-tags origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
           echo "$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - *select_xcode
+      - name: Select Xcode 27 (iOS 27 SDK)
+        run: |
+          set -euo pipefail
+          best="" best_v=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            v="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>/dev/null | awk 'NR==1{print $2}')"
+            case "$v" in 27|27.*) ;; *) continue ;; esac
+            case "$app" in *[Bb]eta*|*RC*|*[Pp]review*) continue ;; esac
+            if [ -z "$best_v" ] || [ "$(printf '%s\n%s\n' "$best_v" "$v" | sort -V | tail -1)" = "$v" ]; then
+              best="$app" best_v="$v"
+            fi
+          done
+          [ -n "$best" ] || { echo "::error::no Xcode 27 on this runner"; exit 1; }
+          CMUX_CI_DEVELOPER_DIR="$best/Contents/Developer" ./scripts/select-ci-xcode.sh
+          sdk="$(DEVELOPER_DIR="$best/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version)"
+          case "$sdk" in 27|27.*) ;; *) echo "::error::$best has iOS SDK $sdk, need 27+"; exit 1 ;; esac
+          echo "Signing with Xcode $best_v, iOS SDK $sdk" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install asc
         env:
