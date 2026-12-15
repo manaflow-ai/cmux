@@ -30,6 +30,9 @@ import SwiftUI
 /// - `-CmuxMobileFloodBenchLiveRows 24`: rows of the agent's live area.
 /// - `-CmuxMobileFloodBenchNoFocus`: the agent workload types without giving the terminal the
 ///   keyboard (no software keyboard, no input delegate).
+/// - `-CmuxMobileFloodBenchPrefillRows 14000` (agent): a long session. That many lines of tool
+///   output are written before the run, which fills Ghostty's scrollback (8 MiB, about 11,600
+///   rows on a phone): from then on every new row prunes old ones, a page of them at a time.
 /// - `-CmuxMobileFloodBenchAgentLines 6`, `-CmuxMobileFloodBenchAgentHz 60`: a busy agent: the
 ///   agent workload also writes this many lines of tool output above its live area on every
 ///   render, this many renders a second (default 0 lines, 30 renders: Claude Code thinking).
@@ -161,6 +164,14 @@ final class TerminalFloodBench {
         // A person who scrolls is not typing: a key brings the prompt back.
         let focuses = agent && scrollMode == nil && !CommandLine.arguments.contains("-CmuxMobileFloodBenchNoFocus")
         if focuses { model.benchFocusTerminal() }
+        // A long session's history first: the run starts once Ghostty has parsed all of it.
+        let prefill = UserDefaults.standard.integer(forKey: "CmuxMobileFloodBenchPrefillRows")
+        if agent, prefill > 0 {
+            daemon.prefill(rows: prefill)
+            probe.timeDrain(until: daemon.emittedTotal + 2, since: CACurrentMediaTime())
+            while probe.take().drainMs == nil { try? await clock.sleep(for: .milliseconds(50)) }
+            log("prefilled \(prefill) rows (\(daemon.emittedTotal / 1024) KB)")
+        }
         try? await clock.sleep(for: .seconds(2))
         sampler.start()
         let keys = KeystrokeTimer(probe: probe, every: agent ? .milliseconds(125) : .milliseconds(200)) { [weak self] in
@@ -600,6 +611,20 @@ final class FloodDaemon: @unchecked Sendable {
         }
     }
 
+    /// A long session's history: `rows` lines of the agent's tool output, as fast as the phone reads them.
+    func prefill(rows: Int) {
+        guard agentLiveRows > 0 else { return }
+        var left = rows
+        while left > 0 {
+            let batch = min(left, 400)
+            left -= batch
+            agentLock.withLock {
+                agentScreen.write(lines: batch)
+                main.push([output(Data(agentScreen.redraw(rows: agentLiveRows).utf8))])
+            }
+        }
+    }
+
     func startFlood() {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "flood-bench.daemon", qos: .userInitiated))
         timer.schedule(deadline: .now(), repeating: .milliseconds(agentLiveRows > 0 ? max(1, 1000 / agentHz) : topline ? 10 : 2))
@@ -690,6 +715,11 @@ struct AgentScreen {
     mutating func forgetDrawn() {
         drawn = 0
         parkedAbove = 0
+    }
+
+    /// `lines` more lines of tool output in the next render.
+    mutating func write(lines: Int) {
+        linesDue += lines
     }
 
     /// One streaming tick: a word or two more of the reply; every 1.5 s the paragraph is done.

@@ -88,6 +88,9 @@ public final class TerminalScrollProbe {
         var readerMovedMaxPt = 0.0
         var blank = 0
         var followLagRows: [Double] = []
+        /// Frames in which a following page went back up by more than a row and a half.
+        var followBack = 0
+        var followBackMaxPt = 0.0
         var compared = 0
         /// CPU time of the whole process and of the main thread over the bucket's frames.
         var processCPU = 0.0
@@ -110,6 +113,8 @@ public final class TerminalScrollProbe {
     private var bounds: [Int] = []
     private static let boundLag = 30
     private var lastReading: (row: Int, y: CGFloat)?
+    /// The absolute row at the bottom of the band a person reads, in the last frame.
+    private var lastBottomRow: Double?
     private var misplacedLog: [String] = []
     private var blankLog: [String] = []
     private var hitchLog: [String] = []
@@ -163,6 +168,7 @@ public final class TerminalScrollProbe {
         known = moved
         bounds = bounds.map { $0 + rows }
         if let reading = lastReading { lastReading = (reading.row + rows, reading.y) }
+        if let row = lastBottomRow { lastBottomRow = row + Double(rows) }
     }
 
     /// The mirror was reset and replayed: no row is the one it was.
@@ -170,6 +176,7 @@ public final class TerminalScrollProbe {
         known.removeAll(keepingCapacity: true)
         bounds.removeAll(keepingCapacity: true)
         lastReading = nil
+        lastBottomRow = nil
     }
 
     private func tick(_ tick: FrameClock.Tick) {
@@ -189,6 +196,7 @@ public final class TerminalScrollProbe {
         }
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
+            lastBottomRow = nil
             lastCPU = nil
             return
         }
@@ -249,6 +257,14 @@ public final class TerminalScrollProbe {
         if sample.phase == .following {
             bucket.followLagRows.append(Double(max(0, sample.bottomY - sample.offsetY) / sample.cellHeight))
         }
+        // A page that follows only goes down: the row above the composer is the last one's or a newer one
+        // (a Jump to bottom that ended short of the newest rows went back up by the composer's height).
+        let bottomRow = Double(sample.presentedTop) + Double((sample.legibleBottom - sample.surfaceMinY) / sample.cellHeight)
+        if sample.phase == .following, let lastBottomRow, lastBottomRow - bottomRow > 1.5 {
+            bucket.followBack += 1
+            bucket.followBackMaxPt = max(bucket.followBackMaxPt, (lastBottomRow - bottomRow) * Double(sample.cellHeight))
+        }
+        lastBottomRow = bottomRow
         // Rows that have been above the Mac's screen for a while: a frame rendered a moment
         // ago may still show a newer row as it was before its last write.
         bounds.append(sample.immutableBelow)
@@ -349,6 +365,8 @@ public final class TerminalScrollProbe {
             }
             if !lag.isEmpty {
                 row["followLagRowsP95"] = round1(TerminalFrameStats.percentile(lag, 0.95))
+                row["followBackFrames"] = bucket.followBack
+                row["followBackMaxPt"] = round1(bucket.followBackMaxPt)
                 row["followLagRowsMax"] = round1(lag.last ?? 0)
             }
             phases[key] = row

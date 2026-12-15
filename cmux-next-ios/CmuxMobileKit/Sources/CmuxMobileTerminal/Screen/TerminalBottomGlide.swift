@@ -85,9 +85,10 @@ final class BottomGlide {
     }
 
     /// Where a step puts the page: the eased offset `aim`, no lower than the
-    /// frame on screen reaches (`reach`), and never back up from `current`.
-    static func stepOffset(aim: CGFloat, reach: CGFloat, current: CGFloat) -> CGFloat {
-        max(current, min(aim, reach))
+    /// frame on screen reaches (`reach`), never back up from `current`, and
+    /// never past the bottom (`end`: a `clear` mid-glide moved it up).
+    static func stepOffset(aim: CGFloat, reach: CGFloat, current: CGFloat, end: CGFloat) -> CGFloat {
+        min(end, max(current, min(aim, reach)))
     }
 
     /// A frame was presented and placed. A glide waiting for its entry's
@@ -117,7 +118,7 @@ final class BottomGlide {
         if startTime == 0 { startTime = link.timestamp }
         let p = Self.progress(elapsed: link.targetTimestamp - startTime, duration: Self.duration)
         let end = bottom()
-        scrollView.contentOffset.y = Self.stepOffset(aim: from + (end - from) * p, reach: reach(), current: scrollView.contentOffset.y)
+        scrollView.contentOffset.y = Self.stepOffset(aim: from + (end - from) * p, reach: reach(), current: scrollView.contentOffset.y, end: end)
         if p >= 1 { finish() }
     }
 }

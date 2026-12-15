@@ -2824,14 +2824,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #endif
         viewportTracker.request(top)
         probeCount("viewport-request")
-        // The rows at the end are asked for as the end. `maxTop` is the page's count of a
-        // frame or more ago while output streams, so as a row it was above Ghostty's own
-        // active area by then and got pinned: a page on its way to the bottom (Jump to
-        // bottom's glide, a fling down) drew a frame of the end, then one pinned some rows
-        // above it, and again, each one moving the surface back up under the page
-        // (verify/terminal-scroll-flood.md: one blank frame per Jump to bottom).
+        // A page that follows the end, or glides to it, asks for the end by name. `maxTop` is
+        // the page's count of a frame or more ago while output streams, so as a row it was
+        // above Ghostty's own active area by then and got pinned: Jump to bottom's glide drew
+        // a frame of the end, then one pinned some rows above it, and again, each pinned one
+        // moving the surface back up under the page (verify/terminal-scroll-flood.md: one
+        // blank frame per Jump to bottom). A reader resting near the end keeps the row: those
+        // are the rows they look at, whatever arrived since.
+        let wantsEnd = top >= maxTop && maxTop > 0 && (scroll.isFollowing || glide != nil)
         measured("viewport-request") {
-            if top >= maxTop, maxTop > 0 { surface.scrollToNewestRows() } else { surface.scroll(toRow: top) }
+            if wantsEnd { surface.scrollToNewestRows() } else { surface.scroll(toRow: top) }
         }
     }
 
@@ -3460,7 +3462,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 outputSinceProbe = true
                 updateDocument()
             }
-            applyScroll()
+            // As after output: a glide that ended on the frame's last rows, short of rows the
+            // document already has, follows when their frame is presented. Sent through the
+            // wait for an uncovered move instead, the page went up by the composer's height
+            // for a frame (that wait shows the frame's rows nearest the target).
+            applyScroll(fromOutput: true)
         }
         glide = animator
         // The pill goes at once: the stack is laid out before the first step,

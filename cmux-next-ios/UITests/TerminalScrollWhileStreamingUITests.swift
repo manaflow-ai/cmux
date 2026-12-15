@@ -34,6 +34,15 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         try run(name: "agent-framelog", workload: Self.busyAgent + ["-CmuxMobileFrameLog"])
     }
 
+    /// The same agent hours into a session: its scrollback is at Ghostty's limit (8 MiB), so the
+    /// oldest rows are pruned, a page of them at a time, about every second and a half while it
+    /// streams. Every row held by its number (the page's offset, the frame's place, a reader's
+    /// rows) moves with each prune; nothing on screen may.
+    @MainActor
+    func testScrollingWhileABusyAgentStreamsInALongSession() throws {
+        try run(name: "agent-long-session", workload: Self.busyAgent + ["-CmuxMobileFloodBenchPrefillRows", "14000"], pruned: true)
+    }
+
     /// `cat` of a big file: 10 Mbit/s of output. The scrollback (8 MiB, about 11,600 rows here)
     /// turns over in about two seconds at that rate, so no row stays for a reader to hold: the rows
     /// under them are the oldest ones left, as in any terminal at its scrollback limit. The corpus's
@@ -128,6 +137,9 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
             if key.hasPrefix("reading") {
                 XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
             }
+            if key.hasPrefix("following") {
+                XCTAssertEqual(stats["followBackFrames"] as? Int, 0, "\(key): the following page went back up (at most \(stats["followBackMaxPt"] ?? "-") pt)")
+            }
         }
     }
 
@@ -140,7 +152,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
     @MainActor private static var warmedUp = false
 
     @MainActor
-    private func run(name: String, workload: [String], rowsStay: Bool = true) throws {
+    private func run(name: String, workload: [String], rowsStay: Bool = true, pruned: Bool = false) throws {
         if !Self.warmedUp {
             Self.warmedUp = true
             let warm = XCUIApplication()
@@ -184,10 +196,19 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
             if key.hasPrefix("reading") {
                 XCTAssertEqual(phase["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(phase["readerMovedMaxPt"] ?? "-") pt)")
             }
+            // A page that follows only goes down (where rows stay: at the scrollback's limit the rows renumber).
+            if rowsStay, key.hasPrefix("following") {
+                XCTAssertEqual(phase["followBackFrames"] as? Int, 0, "\(key): the following page went back up (at most \(phase["followBackMaxPt"] ?? "-") pt)")
+            }
         }
         // The scrollback checks ran on real rows.
         if rowsStay {
             XCTAssertGreaterThan(phases["reading+flood"]?["rowsCompared"] as? Int ?? 0, 200, "scrollback rows checked under the flood")
+        }
+        // The long session was one: Ghostty pruned its scrollback while the gestures ran.
+        if pruned {
+            let prunes = (scroll["counters"] as? [String: Int] ?? [:]).filter { $0.key.hasPrefix("history-prune.") }.values.reduce(0, +)
+            XCTAssertGreaterThan(prunes, 5, "scrollback prunes while the agent streamed")
         }
         // Following: on the last row once the output stopped.
         XCTAssertEqual(scroll["restPhase"] as? String, "following", "the page follows after the flood")

@@ -52,6 +52,8 @@ PHASE_METRICS = (
     ("hitch_ms_per_s", "hitchMsPerS", "ms", "lower"),
     ("worst_frame_ms", "intervalMaxms", "ms", "lower"),
     ("frame_p99_ms", "intervalP99ms", "ms", "lower"),
+    ("follow_back_frames", "followBackFrames", "count", "lower"),
+    ("follow_back_pt", "followBackMaxPt", "pt", "lower"),
     ("follow_lag_rows_p95", "followLagRowsP95", "count", "lower"),
     ("process_cpu_ms_per_s", "processCPUmsPerS", "ms", "lower"),
     ("main_cpu_ms_per_s", "mainCPUmsPerS", "ms", "lower"),
@@ -115,7 +117,7 @@ class IosTerminalScroll(Bench):
                     value = _num(phase.get(field))
                     if value is not None:
                         ctx.row(metric, value, unit, better=better, labels=labels)
-                for field in ("blankFrames", "misplacedFrames", "readerMovedFrames"):
+                for field in ("blankFrames", "misplacedFrames", "readerMovedFrames", "followBackFrames"):
                     if (_num(phase.get(field)) or 0) > 0:
                         ctx.notes.append(f"{case} {key}: {field} {phase[field]}")
 
