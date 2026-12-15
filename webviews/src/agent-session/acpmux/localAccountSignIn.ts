@@ -26,10 +26,19 @@ export function signsInInPlace(family: string): family is InPlaceFamily {
   return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
 }
 
+/// The families `localAccountSignIn` starts via `_acpmux/account/sign_in` on this Mac:
+/// Claude and ChatGPT add a new account home; Antigravity signs in its own Google login.
+export const LOCAL_SIGN_IN_FAMILIES = [...IN_PLACE_FAMILIES, "antigravity"] as const;
+export type LocalSignInFamily = (typeof LOCAL_SIGN_IN_FAMILIES)[number];
+
+function isLocalSignInFamily(family: string): family is LocalSignInFamily {
+  return (LOCAL_SIGN_IN_FAMILIES as readonly string[]).includes(family);
+}
+
 /// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
 /// this Mac's, whatever chat the menu opened from).
 export type LocalSignInClient = {
-  accountSignInStart(family: InPlaceFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInStart(family: LocalSignInFamily, sessionId?: string, name?: string): Promise<unknown>;
   accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
 };
@@ -72,7 +81,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
       switch (params.action) {
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
-          if (!family || !signsInInPlace(family) || params.account)
+          if (!family || !isLocalSignInFamily(family) || params.account)
             return { ok: false, error: { reason: "unsupported" } };
           const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
           if (step.ok === false) return step;
@@ -177,6 +186,8 @@ const terminalLogins = new Map([
   // Droid has no login subcommand: its own TUI signs in on first run (the ACP Registry's
   // `factory-droid` runs `droid`).
   ["factory-droid", "droid"],
+  ["kimi-code", "cmux harness login kimi-code"],
+  ["qwen-code", "cmux harness login qwen-code"],
   ["droid", "droid"],
   ["muse", "muse login"],
   ["muse-code", "muse login"],
