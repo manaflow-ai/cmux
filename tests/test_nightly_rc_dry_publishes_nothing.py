@@ -257,8 +257,9 @@ def decide_step_env() -> dict:
     return {}
 
 
-def decide_outputs(ref: str = REF, rc_dry: str = "") -> dict:
+def decide_outputs(ref: str = REF, rc_dry: str = "", **env_overrides) -> dict:
     env = {k: v for k, v in os.environ.items() if k != "RC_DRY"}
+    env.update(env_overrides)
     if rc_dry:
         env["RC_DRY"] = rc_dry
     with tempfile.TemporaryDirectory() as tmp:
@@ -271,7 +272,20 @@ def decide_outputs(ref: str = REF, rc_dry: str = "") -> dict:
     return result
 
 
-def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
+def prepare_pin(jobs, ref, inputs):
+    step = next(s for s in jobs["decide"]["steps"] if s.get("id") == "prepare")
+    if not Evaluator(lambda key: inputs[key.removeprefix("inputs.")]).evaluate(step["if"]):
+        return ""
+    assert strip_expr(step["env"]["DISPATCH"]).strip() == "toJSON(inputs)"
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "output"
+        subprocess.run(["bash", "-e", "-c", step["run"]], check=True, capture_output=True, timeout=5,
+                       env={**os.environ, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": ref,
+                            "GITHUB_SHA": "a" * 40, "GITHUB_OUTPUT": str(output), "DISPATCH": json.dumps(inputs)})
+        return output.read_text().strip().removeprefix("pin=")
+
+
+def analyse(ref: str = REF, rc_dry: str = "", variants: str = "auto"):
     doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     jobs = doc["jobs"]
     trigger = doc.get("on", doc.get(True))
@@ -280,7 +294,18 @@ def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
     if rc_dry:
         assert "rc_dry" in inputs, "nightly.yml has no rc_dry dispatch input"
         inputs["rc_dry"] = rc_dry
-    decide = decide_outputs(ref, rc_dry)
+    inputs["variants"] = variants
+    job = jobs["decide"]
+    pin = prepare_pin(jobs, ref, inputs)
+    context = {"steps.prepare.outputs.pin": pin, "github.event_name": "workflow_dispatch",
+               "github.event.inputs.force": "false", **{f"inputs.{k}": v for k, v in inputs.items()}}
+    env = next(s["env"] for s in job["steps"] if s.get("id") == "decide")
+    evaluate = Evaluator(context.__getitem__).evaluate
+    decide = decide_outputs(ref, **{k: evaluate(strip_expr(env[k])) for k in ("RC_DRY", "FORCE_BUILD", "RC_VARIANTS")})
+    context.update({f"steps.decide.outputs.{k}": v for k, v in decide.items()})
+    context.update({"steps.app-input-digest.outputs.skip_unchanged": "false", "steps.saved-data.outcome": "skipped"})
+    for key in ("should_publish", "no_publish", "should_build", "optional_variants", "rc_prepare"):
+        decide[key] = evaluate(strip_expr(job["outputs"][key]))
     off: dict[str, bool] = {}
 
     def make_lookup(job_name):
@@ -424,7 +449,8 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
     RC_DRY = "intel"
 
     def test_decide_step_passes_the_input(self) -> None:
-        self.assertEqual(str(decide_step_env().get("RC_DRY", "")).replace(" ", ""), "${{inputs.rc_dry}}")
+        context = {"inputs.rc_dry": "intel", "steps.prepare.outputs.pin": ""}
+        self.assertEqual(Evaluator(context.get).evaluate(strip_expr(decide_step_env()["RC_DRY"])), "intel")
 
     def test_cmux_tui_artifacts_reads_the_input_wherever_it_reads_rc_dry_refs(self) -> None:
         # The dry run's cmux-tui tree must build x86_64 too: every rc-dry/ ref test there also takes rc_dry=intel.
@@ -477,6 +503,85 @@ class RcVersionBranchStillPublishes(unittest.TestCase):
                 self.assertEqual(out["environment"], "release")
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcPreparation(unittest.TestCase):
+    REF = "refs/heads/rc/v2.0.1"
+    PIN = "a" * 40
+
+    def test_pinned_rc_signs_and_verifies_without_publication(self):
+        jobs, off, decision, lookup = analyse(self.REF, "prepare:" + self.PIN, "all")
+        self.assertEqual(decision["rc_prepare"], self.PIN)
+        self.assertEqual(decision["should_build"], "true")
+        self.assertEqual(decision["should_publish"], "false")
+        self.assertEqual(decision["no_publish"], "true")
+        self.assertEqual(decision["environment"], "release")
+        self.assertEqual(decision["optional_variants"], "")
+        self.assertCountEqual(json.loads(decision["variants"]), ["arm64", "x86_64", "universal"])
+        signer = "build-sign-notarize-nightly"
+        verifier = "verify-final-dmg-nightly"
+        for name in ("build-nightly-app", "prepare-nightly-variant-primary", signer, "verify-signed-nightly", verifier):
+            self.assertFalse(off.get(name), name)
+        # Keep this a closed set. Even a new writer with an innocuous name must be unreachable.
+        allowed = {
+            "runner-preflight", "nightly-handoff-gate", "decide", "pick-nightly-build-runner",
+            "resolve-nightly-ghostty-cli-helper", "build-nightly-ghostty-cli-helper", "build-nightly-inputs",
+            "build-nightly-app", "build-nightly-remote-daemon", "attest-nightly-remote-daemon",
+            "resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
+            "pack-nightly-dmg-kit", signer, "verify-signed-nightly", verifier, "await-nightly-tree-marker",
+            "nightly-shipping-summary",
+        }
+        self.assertEqual(set(jobs) - set(off) - allowed, set())
+        for name, job in jobs.items():
+            if off.get(name):
+                continue
+            for step in job.get("steps", []):
+                title = step.get("name", "")
+                if PUBLISH_STEP.search(title) and not NOT_A_PUBLISH_STEP.search(title):
+                    self.assertIs(truthy(Evaluator(lookup(name)).evaluate(strip_expr(step.get("if", "true")))),
+                                  False, (name, title))
+        for name, step_id in ((signer, "notarize-nightly"), (signer, "upload-nightly-variant-artifacts"),
+                              (verifier, "upload-tested-dmg-digests")):
+            step = next(s for s in jobs[name]["steps"] if s.get("id") == step_id)
+            self.assertIsNot(truthy(Evaluator(lookup(name)).evaluate(strip_expr(step["if"]))), False, step_id)
+            if "with" in step:
+                self.assertIn("github.sha", step["with"]["name"])
+                self.assertIn("github.run_attempt", step["with"]["name"])
+
+    def test_resolver_must_build_the_pinned_commit(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        step = next(s for s in jobs["resolve-nightly-cmux-tui-client"]["steps"] if s.get("id") == "build")
+        pin = Evaluator({"needs.decide.outputs.rc_prepare": self.PIN}.get).evaluate(strip_expr(step["env"]["RC_PIN"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            for source in ("", self.PIN, "b" * 40):
+                output = Path(tmp) / ("output-" + source)
+                result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=ROOT, timeout=5, capture_output=True,
+                                        env={**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": os.devnull,
+                                             "TIP_SHA": self.PIN, "SOURCE_COMMIT": source, "RC_PIN": pin,
+                                             "SHOULD_PUBLISH": "false", "FORCE_BUILD": "true"})
+                if source and source != self.PIN:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("build_sha=" + self.PIN, output.read_text().splitlines())
+
+    def test_invalid_pin_ref_and_mixed_modes_fail(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        for ref, options in ((self.REF, {"rc_dry": "prepare:" + "b" * 40}), (self.REF, {"rc_dry": "prepare:"}),
+                             (REF, {}), ("refs/heads/main", {}), (self.REF, {"build_only": True}),
+                             (self.REF, {"fast": True}), (self.REF, {"probe_mode": "github-token"})):
+            with self.subTest(ref=ref, options=options), self.assertRaises(subprocess.CalledProcessError):
+                prepare_pin(jobs, ref, {"rc_dry": "prepare:" + self.PIN, **options})
+
+    def test_normal_rc_can_still_publish_all_variants(self):
+        _, off, decision, _ = analyse(self.REF, variants="all")
+        self.assertEqual(decision["should_publish"], "true")
+        self.assertEqual(decision["no_publish"], "false")
+        self.assertCountEqual(json.loads(decision["variants"]), ["arm64", "x86_64", "universal"])
+        for name in ("build-sign-notarize-nightly", "verify-final-dmg-nightly", "publish-nightly"):
+            self.assertFalse(off.get(name), name)
+
+
 class RcRunnerDependencies(unittest.TestCase):
     def test_dry_run_vetoes_publication_even_when_the_decision_helper_allows_it(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
@@ -505,7 +610,7 @@ class RcRunnerDependencies(unittest.TestCase):
                        "github.repository": "manaflow-ai/cmux", "inputs.verify_xcode_27_2": False,
                        "inputs.nightly_next_restore_notes": "", f"inputs.{option}": value,
                        "needs.decide.outputs.should_publish": "false"}
-            for dry in ("", "intel"):
+            for dry in ("", "intel", "prepare:" + "a" * 40):
                 with self.subTest(job=name, dry=dry):
                     context["inputs.rc_dry"] = dry
                     for job in (name, "runner-preflight", "decide"):
