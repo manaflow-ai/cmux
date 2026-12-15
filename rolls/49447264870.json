@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49447264870",
+  "recorded_at": "2026-12-15T02:39:48Z",
+  "reason": "cmux-tui 9e6694679f47 changes the image's cmux-tui (pinned e604bac0fbfa)",
+  "dry_run": false,
+  "cmux_tui": "9e6694679f4741cdced41309ae5149f03bc73711",
+  "fixes": [
+    {
+      "sha": "2ccbb257c31bed8a730052e54f273b1710f93b75",
+      "mergedAt": "2026-12-15T01:43:36Z",
+      "subject": "perf(computer-use): finish quiet adaptive settles on semantic evidence (#83469)"
+    },
+    {
+      "sha": "690ae838565f6f983fe215271b5706d89dfec309",
+      "mergedAt": "2026-12-15T01:41:45Z",
+      "subject": "fix(computer-use): stage the screen-sharing helper per app build so two builds never swap one copy (#83328)"
+    },
+    {
+      "sha": "2833b42beaa3fb669eb25995759ff89621b094e9",
+      "mergedAt": "2026-12-15T01:38:33Z",
+      "subject": "Computer Use: skip text outline work for JSON-only observations (#83795)"
+    },
+    {
+      "sha": "0692d64ef7373024f2b72333e2a6e027417cff5c",
+      "mergedAt": "2026-12-15T01:38:27Z",
+      "subject": "Keep worktrees when archiving would change line endings (#83806)"
+    },
+    {
+      "sha": "2f50d7d5abc88123e9064f527b14eea0c3ca328d",
+      "mergedAt": "2026-12-15T01:37:15Z",
+      "subject": "refactor(computer-use): move the engine's window and app lookups to engine_windows.rs (#83856)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T02:39:48Z",
+    "snapshot_id": "sh-621b818d1abf40b6b2268d0bcad25187",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49447264870): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "808360283a09685b25110cfc34d32fceca02883b",
+    "image": "cloud-native-auto-9e669467-49447264870-1",
+    "revision": "ci-49447264870-1",
+    "at": "2026-12-15T02:39:48Z"
+  },
+  "rolled_back": false
+}
