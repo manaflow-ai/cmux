@@ -1,10 +1,14 @@
 """Exercise the read-only Stable candidate preview with two independent workflow revisions."""
+import contextlib
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 import yaml
@@ -132,7 +136,7 @@ class CandidatePreview(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 preview.validate_bundle({**self.inputs, field: "0" * 64}, self.bundle)
         for before, after in ((">321<", ">322<"), ("-99.dmg", "-100.dmg"), ('length="7"', 'length="8"'),
-                              ("fixture", "dry-run"), ("</item>", "<bad:sourceCommit/></item>")):
+                              ("fixture", "dry-run"), ("</item>", '<cmux:sourceCommit xmlns:cmux="https://cmux.com/xml-namespaces/cmux">' + "a" * 40 + "</cmux:sourceCommit></item>")):
             with self.subTest(before=before):
                 with zipfile.ZipFile(self.bundle, "w") as z:
                     z.writestr("cmux-nightly-next-macos-stable-arm64-321-99.dmg", b"fixture")
@@ -140,6 +144,31 @@ class CandidatePreview(unittest.TestCase):
                 self.inputs["artifact_sha256"] = hashlib.sha256(self.bundle.read_bytes()).hexdigest()
                 with self.assertRaises(ValueError):
                     preview.validate_bundle(self.inputs, self.bundle)
+
+    def test_entrypoint_only_stages_a_feed_for_a_newer_verified_build(self):
+        def get(path, output=None):
+            if path == "artifacts/77/zip":
+                output.write(self.bundle.read_bytes())
+                return
+            return self.read(path).encode()
+
+        for live in ("320", "321", "322"):
+            with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {
+                **self.env, "CANDIDATE": json.dumps(self.inputs),
+            }, clear=True), mock.patch.object(preview, "api", get), contextlib.redirect_stdout(io.StringIO()):
+                original = Path.cwd()
+                try:
+                    os.chdir(work)
+                    Path("live.xml").write_text(self.xml.replace(">321<", f">{live}<"))
+                    if live == "320":
+                        preview.main()
+                        self.assertEqual(Path("new.xml").read_text(), self.xml)
+                    else:
+                        with self.assertRaises(ValueError):
+                            preview.main()
+                        self.assertFalse(Path("new.xml").exists())
+                finally:
+                    os.chdir(original)
 
     def test_dispatch_has_no_publish_or_branch_mutation_path(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/stable-candidate-preview.yml").read_text())
