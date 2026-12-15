@@ -2226,6 +2226,7 @@ function TranscriptView({
       const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
       // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
       const before = rows.getBoundingClientRect().top;
+      const start = deferred?.from ?? detail.from;
       deferred = undefined;
       rowsMove?.cancel();
       rowsMove = undefined;
@@ -2238,7 +2239,12 @@ function TranscriptView({
         tx.move(delta, "field");
         return;
       }
-      playRise(rows, detail, growthTranslate(detail, delta), "none");
+      // The field's animation has already advanced while this waited past paint: scale the rows' remaining move so it keeps the field's clock instead of replaying from its start (as list/listDockMotion.ts does).
+      const span = detail.to - start;
+      const now = target.getBoundingClientRect().height;
+      const done = Math.abs(span) < 0.5 ? 0 : Math.min(1, Math.max(0, (now - start) / span));
+      if (done >= 1) return;
+      playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
     }, resized);
     const grew = (event: Event) => {
       const { detail, target } = event as FieldGrowthEvent;
