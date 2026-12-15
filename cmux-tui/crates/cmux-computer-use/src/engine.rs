@@ -808,6 +808,7 @@ impl Engine {
                     .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, false)?;
+                self.sync_preview_window(ctx, &window, &app);
                 let guarded = self.guard(ctx, "type_text", &window, args, None)?;
                 self.cursor.show(CursorEvent::Typing {
                     session: ctx.session.clone(),
@@ -831,6 +832,7 @@ impl Engine {
                     .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, false)?;
+                self.sync_preview_window(ctx, &window, &app);
                 self.cursor.show(CursorEvent::Keys {
                     session: ctx.session.clone(),
                     label: ctx.label.clone(),

@@ -422,9 +422,10 @@ public final class TerminalComputerUsePreview: NSView {
             CATransaction.setDisableActions(true)
             self.frameLayer.contents = image
             CATransaction.commit()
+            let wasHidden = self.isHidden
             if self.card != nil, !self.gone { self.isHidden = false }
             if resized { self.invalidateIntrinsicContentSize() }
-            self.superview?.needsLayout = true
+            if wasHidden || resized { self.superview?.needsLayout = true }
         }
     }
 
@@ -498,6 +499,8 @@ public final class TerminalComputerUsePreview: NSView {
             let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if animateCursor, cursorPositioned, !reduceMotion {
                 agentCursor.glide(to: target, animated: true, speed: 1)
+            } else if let tip = agentCursor.tip, cursorPositioned, hypot(tip.x - target.x, tip.y - target.y) < 0.5 {
+                // Keep any running glide whose destination is already `target`.
             } else {
                 agentCursor.place(at: target)
             }

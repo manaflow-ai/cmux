@@ -8,12 +8,14 @@
 // label, at a fixed size so it never competes with the agent's cursor. Its arrow is Petal's
 // telepointer arrow (kiruna-labs/petal @ 7ac436a, web-harness/src/telepointerDisplay.ts,
 // Apache-2.0).
+import { useId } from "react";
 import type { ComputerUsePreviewTelepointer } from "./computerUsePreview";
 export function AgentCursorArt() {
+  const fillId = useId();
   return (
     <svg className="acpmux-cu-preview__arrow" viewBox="-1 -1 19 19" aria-hidden="true">
       <defs>
-        <linearGradient id="acpmux-cu-cursor-fill" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="10.34" y2="13.38">
+        <linearGradient id={fillId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="10.34" y2="13.38">
           <stop offset="0" stopColor="#62d8fb" />
           <stop offset="0.45" stopColor="#2691fc" />
           <stop offset="1" stopColor="#3060f6" />
@@ -21,7 +23,7 @@ export function AgentCursorArt() {
       </defs>
       <path
         d="M-0.46 2.40 A2.16 2.16 0 0 1 2.40 -0.38 L15.54 5.25 A1.08 1.08 0 0 1 15.66 7.17 L10.17 10.41 A0.81 0.81 0 0 0 9.83 10.79 L8.15 14.83 A2.03 2.03 0 0 1 4.39 14.79 Z"
-        fill="url(#acpmux-cu-cursor-fill)"
+        fill={`url(#${fillId})`}
       />
     </svg>
   );

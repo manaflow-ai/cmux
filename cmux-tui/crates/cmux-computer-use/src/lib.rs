@@ -31,6 +31,7 @@ pub mod alerts;
 pub mod client;
 pub mod cursor;
 pub mod cursor_draw;
+pub mod cursor_placement;
 pub mod desktop;
 pub mod displays;
 pub mod engine;

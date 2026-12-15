@@ -25,7 +25,7 @@ impl Engine {
         }
         if previews {
             let name = app.map(|a| a.name.as_str()).unwrap_or_default();
-            self.preview.note_window(&ctx.session, &ctx.label, &window.id, window.frame, name);
+            self.preview.sync_window(&ctx.session, &ctx.label, &window.id, window.frame, name);
         }
     }
 

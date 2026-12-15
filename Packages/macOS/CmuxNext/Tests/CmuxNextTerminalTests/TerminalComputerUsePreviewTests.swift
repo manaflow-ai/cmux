@@ -272,4 +272,19 @@ struct TerminalComputerUsePreviewTests {
             #expect(card.agentCursor.root.sublayers?.contains { $0.animation(forKey: "ripple") != nil } == true)
         }
     }
+
+    @Test func aLayoutAtTheSameBoundsDuringCursorGlideKeepsTheGlideRunning() {
+        let card = TerminalComputerUsePreview()
+        card.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
+        card.show(Self.card())
+        var moved = Self.card()
+        moved.pointer = CGPoint(x: 0.75, y: 0.5)
+        card.show(moved)
+        // A layout pass at the same bounds (such as a new frame of the same aspect) must not snap the glide.
+        card.layout()
+        #expect(Self.near(card.cursorTip, CGPoint(x: 150, y: 50)))
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(card.agentCursor.body.animation(forKey: "glide") != nil)
+        }
+    }
 }

@@ -240,3 +240,58 @@ fn get_ui_tree_type_text_press_key_and_screenshot_pin_resolved_window_id_before_
         assert_eq!(log[idx - 1], Entry::Target(None), "{log:?}");
     }
 }
+
+#[test]
+fn repeated_actions_on_same_window_keep_preview_stream_generation_and_cursor() {
+    struct PreviewRecorder(Mutex<Vec<(Vec<String>, u64)>>);
+    impl crate::preview::PreviewSource for PreviewRecorder {
+        fn stream(&self, windows: &[String], _long_side: u32, _fps: u32, generation: u64) {
+            self.0.lock().unwrap().push((windows.to_vec(), generation));
+        }
+    }
+
+    let d = Arc::new(FakeDesktop::standard());
+    let streams = Arc::new(PreviewRecorder(Mutex::new(Vec::new())));
+    let mut parts = EngineParts::new(d);
+    let now = Arc::new(AtomicU64::new(0));
+    let (a, b) = (now.clone(), now);
+    parts.sleep = Arc::new(move |t| {
+        a.fetch_add(t.as_millis() as u64, Ordering::SeqCst);
+    });
+    parts.clock = Arc::new(move || Duration::from_millis(b.load(Ordering::SeqCst)));
+    let mut config = PolicyConfig::default();
+    config.live_preview = true;
+    parts.config = config;
+    parts.preview = streams.clone();
+    let e = Engine::new(parts);
+    e.preview().watch(Arc::new(|_| true));
+
+    // First look on window "1" starts the stream and seeds the preview cursor.
+    let shot = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+    assert!(!shot.is_error, "{}", shot.body);
+    let gen1 = streams.0.lock().unwrap().last().expect("stream started").1;
+    e.preview().frame_for_generation("1", gen1, b"frame-1");
+    let first_card = e.preview().card("s1").expect("preview card after first frame");
+    assert_eq!(first_card["pointer"]["x"], 0.5);
+    assert_eq!(first_card["pointer"]["y"], 0.5);
+
+    // Clicking the same window must not bump stream_generation or discard frames.
+    let click = e.call(&ctx(), "click", &json!({"window_id": "1", "x": 364.0, "y": 364.0}));
+    assert!(!click.is_error, "{}", click.body);
+    let gen_after_click = streams.0.lock().unwrap().last().unwrap().1;
+    assert_eq!(gen_after_click, gen1, "same-window click must not restart preview stream");
+    let clicked_card = e.preview().card("s1").expect("preview card after click");
+    assert_eq!(clicked_card["pointer"]["click"], 1);
+    let clicked_x = clicked_card["pointer"]["x"].as_f64().unwrap();
+    let clicked_y = clicked_card["pointer"]["y"].as_f64().unwrap();
+    assert!((clicked_x - 0.25).abs() < 0.01, "expected x ~0.25, got {clicked_x}");
+
+    // Typing on the same window must keep both the stream generation and the clicked pointer.
+    let typed = e.call(&ctx(), "type_text", &json!({"window_id": "1", "text": "42"}));
+    assert!(!typed.is_error, "{}", typed.body);
+    let gen_after_type = streams.0.lock().unwrap().last().unwrap().1;
+    assert_eq!(gen_after_type, gen1, "same-window type_text must not restart preview stream");
+    let typed_card = e.preview().card("s1").expect("preview card after type_text");
+    assert_eq!(typed_card["pointer"]["x"].as_f64().unwrap(), clicked_x);
+    assert_eq!(typed_card["pointer"]["y"].as_f64().unwrap(), clicked_y);
+}

@@ -429,3 +429,82 @@ fn preview_generation_is_rechecked_after_encoding() {
     assert_eq!(hub.card("s0").unwrap()["frame"], "data:image/jpeg;base64,ZnJlc2g=");
     assert_eq!(lines.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn non_pointer_events_seed_preview_cursor_without_moving_in_bounds_pointer() {
+    let (hub, _, lines) = hub();
+    hub.activate("s1", "Codex");
+    hub.cursor(&CursorEvent::Look {
+        session: "s1".into(),
+        label: "Codex".into(),
+        at: Some(Point { x: 300.0, y: 200.0 }),
+        rect: Some(RECT),
+    });
+    hub.sync_window("s1", "Codex", "42", RECT, "Calculator");
+    hub.frame("42", b"one");
+    let seeded = last(&lines)["card"]["pointer"].clone();
+    assert_eq!(seeded["x"], 0.5);
+    assert_eq!(seeded["y"], 0.5);
+    assert_eq!(seeded["click"], 0);
+
+    // An explicit click moves the preview cursor to the clicked spot.
+    hub.cursor(&CursorEvent::Click {
+        session: "s1".into(),
+        label: "Codex".into(),
+        at: Point { x: 200.0, y: 150.0 },
+        button: "left".into(),
+        count: 1,
+    });
+    let clicked = last(&lines)["card"]["pointer"].clone();
+    assert_eq!(clicked["x"], 0.25);
+    assert_eq!(clicked["y"], 0.25);
+
+    // Typing and looking on the same window keep the cursor where it clicked.
+    hub.cursor(&CursorEvent::Typing {
+        session: "s1".into(),
+        label: "Codex".into(),
+        at: Some(Point { x: 300.0, y: 200.0 }),
+        text: "42".into(),
+    });
+    hub.cursor(&CursorEvent::Look {
+        session: "s1".into(),
+        label: "Codex".into(),
+        at: Some(Point { x: 300.0, y: 200.0 }),
+        rect: Some(RECT),
+    });
+    let kept = hub.card("s1").unwrap()["pointer"].clone();
+    assert_eq!(kept["x"], 0.25);
+    assert_eq!(kept["y"], 0.25);
+
+    // Switching to another window whose rect does not contain the old pointer re-seeds it.
+    let other = Rect { x: 900.0, y: 500.0, width: 400.0, height: 200.0 };
+    hub.cursor(&CursorEvent::Look {
+        session: "s1".into(),
+        label: "Codex".into(),
+        at: Some(Point { x: 1100.0, y: 600.0 }),
+        rect: Some(other),
+    });
+    hub.sync_window("s1", "Codex", "43", other, "Notes");
+    hub.frame("43", b"two");
+    let reseeded = last(&lines)["card"]["pointer"].clone();
+    assert_eq!(reseeded["x"], 0.5);
+    assert_eq!(reseeded["y"], 0.5);
+}
+
+#[test]
+fn sync_window_fences_returning_session_handoff_on_same_window() {
+    let (hub, streams, _) = hub();
+    hub.activate("s1", "Codex");
+    hub.sync_window("s1", "Codex", "42", RECT, "Notes");
+    let gen1 = streams.0.lock().unwrap().last().unwrap().1;
+
+    hub.activate("s2", "Claude");
+    hub.sync_window("s2", "Claude", "42", RECT, "Notes");
+    let gen2 = streams.0.lock().unwrap().last().unwrap().1;
+    assert_ne!(gen1, gen2);
+
+    // s1 still has card.window == Some("42"), but s2 also holds "42", so reclaiming fences.
+    hub.sync_window("s1", "Codex", "42", RECT, "Notes");
+    let gen3 = streams.0.lock().unwrap().last().unwrap().1;
+    assert_ne!(gen2, gen3);
+}

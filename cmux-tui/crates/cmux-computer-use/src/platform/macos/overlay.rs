@@ -30,7 +30,8 @@ use super::cgwindows::{self, CgWindow};
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
 use crate::cursor::{CursorEvent, CursorSink, NoCursor};
 use crate::cursor_draw::{Draw, LINGER, Track, codex_glide, first_show};
-use crate::desktop::Point;
+use crate::cursor_placement::{Placement, StackedWindow, placement_for, window_at};
+use crate::desktop::{Point, Rect};
 
 /// The panel's side, in points.
 pub const SIZE: f64 = 24.0;
@@ -306,75 +307,15 @@ impl CursorSink for Overlay {
 enum Op {
     /// Put the tip at this point (global desktop points, top-left origin) and show it,
     /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen),
-    /// or floating above every window only when `spotlight` is true.
+    /// or floating above every window only when `spotlight` is true. A `gliding` tip may
+    /// still be outside its target window (see [`placement_for`]).
     Show {
         tip: Point,
         window_id: Option<u32>,
         spotlight: bool,
+        gliding: bool,
     },
     Hide,
-}
-
-/// Where the cursor panel belongs in the window server's z-order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Placement {
-    /// Target window is off-screen (minimized, hidden, another Space) or covered at `tip`
-    /// by a window in front of it (such as cmux): hide the panel.
-    Hidden,
-    /// Target window is visible at `tip`: place the panel at `level`, immediately above `window_id`,
-    /// so windows in front of the target naturally cover the cursor.
-    AboveWindow { window_id: u32, level: i64 },
-    /// No target window (display-level action or explicit Show Cursor spotlight): float on top.
-    AlwaysOnTop,
-}
-
-/// A usable window contains the tip in its current bounds. The cursor must
-/// disappear if its target moves or shrinks out from under its last point.
-/// Half-open bounds match the window's pixel extent.
-fn contains_tip(w: &CgWindow, tip: Point) -> bool {
-    w.alpha > 0.0
-        && w.frame.width >= 2.0
-        && w.frame.height >= 2.0
-        && tip.x >= w.frame.x
-        && tip.x < w.frame.x + w.frame.width
-        && tip.y >= w.frame.y
-        && tip.y < w.frame.y + w.frame.height
-}
-
-/// The window an action at `tip` lands on: the frontmost visible window under
-/// it in `on_screen` (front to back), excluding this process's own panel.
-pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
-    on_screen
-        .iter()
-        .find(|w| w.pid != own_pid && contains_tip(w, tip))
-        .map(|w| w.id)
-}
-
-/// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`
-/// windows ordered front-to-back (`cgwindows::on_screen()`).
-pub(super) fn placement_for(
-    tip: Point,
-    window_id: Option<u32>,
-    on_screen: &[CgWindow],
-    own_pid: i32,
-) -> Placement {
-    let Some(wid) = window_id else {
-        return Placement::AlwaysOnTop;
-    };
-    let Some((idx, target)) = on_screen.iter().enumerate().find(|(_, w)| w.id == wid) else {
-        return Placement::Hidden;
-    };
-    if !contains_tip(target, tip) {
-        return Placement::Hidden;
-    }
-    let occluded = on_screen[..idx]
-        .iter()
-        .any(|w| w.pid != own_pid && w.layer >= target.layer && contains_tip(w, tip));
-    if occluded {
-        Placement::Hidden
-    } else {
-        Placement::AboveWindow { window_id: wid, level: target.layer }
-    }
 }
 
 /// Follows the events: a new point starts a glide from where the tip is now;
@@ -449,6 +390,7 @@ fn glide_loop(rx: Receiver<Msg>) {
                                     tip: start,
                                     window_id: active_window,
                                     spotlight: active_spotlight,
+                                    gliding: to.is_some(),
                                 });
                                 last_placement = Instant::now();
                                 if let Some(to) = to {
@@ -502,7 +444,12 @@ fn glide_loop(rx: Receiver<Msg>) {
         if let Some((to, start)) = glide_to {
             let (at, settled) = codex_glide(glide_from, to, start.elapsed());
             tip = Some(at);
-            on_main(Op::Show { tip: at, window_id: active_window, spotlight: active_spotlight });
+            on_main(Op::Show {
+                tip: at,
+                window_id: active_window,
+                spotlight: active_spotlight,
+                gliding: !settled,
+            });
             last_placement = Instant::now();
             if settled {
                 glide_to = None;
@@ -514,7 +461,12 @@ fn glide_loop(rx: Receiver<Msg>) {
         {
             // Revalidate resting cursors even when other sessions keep the
             // message channel busy enough to prevent a receive timeout.
-            on_main(Op::Show { tip: at, window_id: Some(window_id), spotlight: false });
+            on_main(Op::Show {
+                tip: at,
+                window_id: Some(window_id),
+                spotlight: false,
+                gliding: false,
+            });
             last_placement = Instant::now();
         }
     }
@@ -556,7 +508,7 @@ fn apply(op: Op) {
                     }
                 }
             }
-            Op::Show { tip, window_id, spotlight } => {
+            Op::Show { tip, window_id, spotlight, gliding } => {
                 let placement = if spotlight {
                     Placement::AlwaysOnTop
                 } else {
@@ -566,6 +518,7 @@ fn apply(op: Op) {
                             window_id,
                             &cgwindows::on_screen(),
                             std::process::id() as i32,
+                            gliding,
                         ),
                         None => Placement::Hidden,
                     }
@@ -792,68 +745,20 @@ pub(super) fn tip_origin_for_tests(tip: Point, primary_height: f64) -> (f64, f64
     panel_origin(tip, primary_height)
 }
 
-#[cfg(test)]
-mod z_order_tests {
-    use super::{Placement, placement_for, window_at};
-    use crate::desktop::{Point, Rect};
-    use crate::platform::macos::cgwindows::CgWindow;
-
-    #[test]
-    fn cursor_hides_under_two_stacked_foreground_apps_and_resolves_window_at() {
-        let win = |id, pid, layer, frame| CgWindow {
-            id,
-            pid,
-            layer,
-            frame,
-            title: String::new(),
-            on_screen: true,
-            alpha: 1.0,
-        };
-        let own = win(30, 999, 0, Rect { x: 0.0, y: 0.0, width: 24.0, height: 24.0 });
-        let app2 = win(11, 101, 0, Rect { x: 750.0, y: 50.0, width: 200.0, height: 500.0 });
-        let cmux = win(10, 100, 0, Rect { x: 0.0, y: 0.0, width: 800.0, height: 600.0 });
-        let target = win(20, 200, 0, Rect { x: 100.0, y: 100.0, width: 900.0, height: 400.0 });
-        let stacked = vec![own, app2, cmux, target];
-
-        assert_eq!(
-            placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stacked, 999),
-            Placement::Hidden
-        );
-        assert_eq!(
-            placement_for(Point { x: 970.0, y: 200.0 }, Some(20), &stacked, 999),
-            Placement::AboveWindow { window_id: 20, level: 0 }
-        );
-        assert_eq!(window_at(Point { x: 850.0, y: 200.0 }, &stacked, 999), Some(11));
-        assert_eq!(window_at(Point { x: 970.0, y: 200.0 }, &stacked, 999), Some(20));
+impl StackedWindow for CgWindow {
+    fn id(&self) -> u32 {
+        self.id
     }
-
-    #[test]
-    fn a_cursor_never_follows_an_old_tip_outside_the_target_window() {
-        let mut target = CgWindow {
-            id: 20,
-            pid: 200,
-            layer: 0,
-            frame: Rect { x: -200.0, y: 100.0, width: 300.0, height: 200.0 },
-            title: String::new(),
-            on_screen: true,
-            alpha: 1.0,
-        };
-        let tip = Point { x: -100.0, y: 150.0 };
-        let placement = |w: &CgWindow| placement_for(tip, Some(20), std::slice::from_ref(w), 999);
-        assert_eq!(placement(&target), Placement::AboveWindow { window_id: 20, level: 0 });
-        target.frame.x = 200.0;
-        assert_eq!(placement(&target), Placement::Hidden, "window moved");
-        target.frame.x = -200.0;
-        target.frame.width = 100.0;
-        assert_eq!(placement(&target), Placement::Hidden, "right edge is exclusive");
-        target.frame.width = 300.0;
-        target.frame.height = 50.0;
-        assert_eq!(placement(&target), Placement::Hidden, "bottom edge is exclusive");
-        target.frame.height = 200.0;
-        target.alpha = 0.0;
-        assert_eq!(placement(&target), Placement::Hidden, "transparent window");
-        target.alpha = 1.0;
-        target.frame.width = 1.0;
-        assert_eq!(placement(&target), Placement::Hidden, "collapsed window");
+    fn pid(&self) -> i32 {
+        self.pid
+    }
+    fn layer(&self) -> i64 {
+        self.layer
+    }
+    fn frame(&self) -> Rect {
+        self.frame
+    }
+    fn alpha(&self) -> f64 {
+        self.alpha
     }
 }
