@@ -244,7 +244,7 @@ pub struct ExportResult {
 }
 
 /// Input for [`ArtifactStore::create`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CreateArtifactInput {
     pub id: Option<String>,
     pub session_id: String,
@@ -259,7 +259,7 @@ pub struct CreateArtifactInput {
 }
 
 /// Input for [`ArtifactStore::update`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateArtifactInput {
     pub id: String,
     pub title: Option<String>,
@@ -272,7 +272,7 @@ pub struct UpdateArtifactInput {
 }
 
 /// Filter criteria for [`ArtifactStore::list`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListArtifactsFilter {
     pub session_id: Option<String>,
     pub workspace_id: Option<String>,
