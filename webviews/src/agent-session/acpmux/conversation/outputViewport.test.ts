@@ -19,7 +19,7 @@ test("the bottom fade exists only while more output lies below the scroll positi
   const stop = watchOutputViewport(node, (value) => overflows.push(value));
   try {
     expect(overflows).toEqual([true]);
-    expect(reads).toBe(2);
+    expect(reads).toBe(1);
     expect(node.hasAttribute("data-more-below")).toBe(true);
     reads = 0;
     node.scrollTop = 440;
