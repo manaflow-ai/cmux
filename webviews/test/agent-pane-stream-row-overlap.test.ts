@@ -480,7 +480,10 @@ await requireBrowserLane("agent-pane-stream-row-overlap.test.ts", async () => {
                               (key) => !["offset", "easing", "composite", "computedOffset"].includes(key),
                             ),
                           );
-                        return `${[...new Set(props)].join("+")}@${Math.round((effect?.getComputedTiming().progress ?? 0) * 100)}`;
+                        const timing = effect?.getComputedTiming();
+                        const progress = Math.round((timing?.progress ?? 0) * 100);
+                        const clock = [animation.startTime, animation.currentTime, timing?.delay, timing?.duration];
+                        return `${[...new Set(props)].join("+")}@${progress}(start,time,delay,ms=${clock.join(",")})`;
                       })
                       .join(",") +
                     `|tr=${getComputedStyle(row).translate}|top=${row.style.top}|clip=${getComputedStyle(row).clipPath}|ink=${JSON.stringify(pairIndex === 0 ? upperInk : lowerInk)}|box=${JSON.stringify(row.getBoundingClientRect())}|layout=${row.offsetTop},${row.offsetHeight}|transform=${getComputedStyle(row).transform}|margin=${getComputedStyle(row).marginTop}|frames=${JSON.stringify(row.getAnimations().map((animation) => (animation.effect as KeyframeEffect).getKeyframes()))}`,

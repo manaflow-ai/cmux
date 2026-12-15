@@ -96,6 +96,7 @@ function page() {
     };
     played.push(entry);
     return {
+      startTime: null,
       cancel() {
         entry.cancelled += 1;
       },
@@ -286,6 +287,32 @@ test("O10: a first frame that paints late re-arms the backstop from that frame; 
     expect(fold.timer).toBe(p.timers[1]!.handle as never);
     // Nothing was finished (jumped to its end) on the way.
     for (const entry of p.played) expect(entry.finished).toBe(0);
+  } finally {
+    settleTurnEnd(p.thread, fold);
+    p.dom.window.close();
+  }
+});
+
+test("O10b: pending row animations share the first paint with a later arrival", async () => {
+  const p = page();
+  const timeline = { currentTime: 100 };
+  Object.defineProperty(p.thread.ownerDocument, "timeline", { value: timeline });
+  const fold = playTurnEnd(p.thread, endOfTurn(p), "chat")!;
+  try {
+    // A long commit ends before the browser resolves the initial animations' pending play tasks.
+    const initial = [...fold.animations];
+    expect(initial.length).toBeGreaterThan(0);
+    expect(initial.every((animation) => animation.startTime === null)).toBe(true);
+    timeline.currentTime = 230;
+    p.runFrame();
+    timeline.currentTime += 20;
+    p.draw("next", "user", 184, 40);
+    await p.observed();
+    const later = [...fold.animations].filter((animation) => !initial.includes(animation));
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.every((animation) => animation.startTime === timeline.currentTime)).toBe(true);
+    // The new fade joins 20 ms into the fold. A pending move would start only on the next frame.
+    expect(initial.every((animation) => animation.startTime === timeline.currentTime - 20)).toBe(true);
   } finally {
     settleTurnEnd(p.thread, fold);
     p.dom.window.close();
