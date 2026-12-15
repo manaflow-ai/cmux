@@ -1,0 +1,67 @@
+{
+  "v": 1,
+  "mac": "mac-1",
+  "macName": "Studio",
+  "seq": 1797328860123,
+  "takenAt": "2026-12-15T10:01:00Z",
+  "workspaces": [
+    {
+      "id": "ws_a",
+      "name": "Fix the login bug",
+      "mac": "Studio",
+      "branch": "feat-x",
+      "unread": 1,
+      "agents": 2,
+      "updatedAt": "2026-12-15T10:01:00Z"
+    },
+    {
+      "id": "w2",
+      "name": "Release",
+      "mac": "Studio",
+      "unread": 0,
+      "agents": 0
+    }
+  ],
+  "agents": [
+    {
+      "id": "s7",
+      "name": "Fix the login bug",
+      "kind": "claude",
+      "state": "waiting",
+      "workspace": "Fix the login bug",
+      "mac": "Studio",
+      "lastMessage": "Should I run the migration?",
+      "updatedAt": "2026-12-15T10:01:00Z",
+      "url": "cmux://tab/tab_0007"
+    },
+    {
+      "id": "s8",
+      "name": "zsh",
+      "kind": "codex",
+      "state": "running",
+      "workspace": "Fix the login bug",
+      "mac": "Studio",
+      "lastMessage": "~/src/app",
+      "updatedAt": "2026-12-15T10:00:00Z",
+      "url": "cmux://tab/tab_0008"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "p-perm1",
+      "title": "Claude",
+      "body": "Run the migration?",
+      "kind": "question",
+      "at": "2026-12-15T10:01:00Z",
+      "url": "cmux://tab/tab_0007"
+    },
+    {
+      "id": "n-41",
+      "title": "Terminal",
+      "body": "Build done — All 12 passed",
+      "kind": "info",
+      "at": "2026-12-15T10:00:30Z",
+      "url": "cmux://tab/tab_0008"
+    }
+  ]
+}

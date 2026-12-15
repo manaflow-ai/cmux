@@ -41,6 +41,8 @@ pub const BOX_KEY_DOMAIN: &str = "cmux-mobile-mac-box-v1";
 pub const PUSH_KEY_DOMAIN: &str = "cmux-mobile-push-key-v1";
 /// The domain of the Mac's signature over a sealed push.
 pub const PUSH_SIGNATURE_DOMAIN: &str = "cmux-mobile-push-v1";
+/// The domain of the Mac's signature over a sealed widget slice (PROTOCOL.md "Widget push").
+pub const WIDGET_SIGNATURE_DOMAIN: &str = "cmux-mobile-widget-v1";
 
 /// Why a box did not open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +84,17 @@ pub fn push_context(mac: &str, phone: &str, event_id: &str) -> Vec<u8> {
 /// `cmux-mobile-reply-seal-v1 \0 mac \0 phone \0 replyId`.
 pub fn reply_context(mac: &str, phone: &str, reply_id: &str) -> Vec<u8> {
     joined("cmux-mobile-reply-seal-v1", &[mac, phone, reply_id])
+}
+
+/// `cmux-mobile-widget-seal-v1 \0 mac \0 phone \0 seq` (seq in decimal): a widget slice's box.
+pub fn widget_context(mac: &str, phone: &str, seq: u64) -> Vec<u8> {
+    joined("cmux-mobile-widget-seal-v1", &[mac, phone, &seq.to_string()])
+}
+
+/// What the Mac signs with its identity key over one sealed widget slice:
+/// `cmux-mobile-widget-v1 \0 mac \0 phone \0 seq \0 box`.
+pub fn widget_signature_message(mac: &str, phone: &str, seq: u64, sealed: &str) -> Vec<u8> {
+    joined(WIDGET_SIGNATURE_DOMAIN, &[mac, phone, &seq.to_string(), sealed])
 }
 
 /// What the Mac signs with its identity key to vouch for its box key.
@@ -332,6 +345,24 @@ mod tests {
         assert!(open(&key, &context, &URL_SAFE_NO_PAD.encode(&bytes)).is_err());
         assert_eq!(open(&key, &context, "not base64!"), Err(SealError::Malformed));
         assert_eq!(open(&key, &context, "AQ"), Err(SealError::Malformed));
+    }
+
+    #[test]
+    fn widget_contexts_are_the_protocol_bytes() {
+        assert_eq!(
+            widget_context("m1", "p1", 1_765_800_000_123),
+            b"cmux-mobile-widget-seal-v1\x00m1\x00p1\x001765800000123"
+        );
+        assert_eq!(
+            widget_signature_message("m1", "p1", 42, "Ab_-"),
+            b"cmux-mobile-widget-v1\x00m1\x00p1\x0042\x00Ab_-"
+        );
+        // A widget box opens only in its own context: not as a push, nor for another seq.
+        let key = random_secret().unwrap();
+        let sealed = seal(&key.public_key(), &widget_context("m", "p", 7), b"{}").unwrap();
+        assert_eq!(open(&key, &widget_context("m", "p", 7), &sealed).unwrap(), b"{}");
+        assert_eq!(open(&key, &widget_context("m", "p", 8), &sealed), Err(SealError::Unopened));
+        assert_eq!(open(&key, &push_context("m", "p", "7"), &sealed), Err(SealError::Unopened));
     }
 
     #[test]

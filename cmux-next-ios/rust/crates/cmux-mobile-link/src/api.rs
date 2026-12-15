@@ -299,6 +299,24 @@ impl ApiClient {
         Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))
     }
 
+    /// `PUT /v1/devices/:macId/widget-snapshot` (PROTOCOL.md "Widget push"): one widget slice,
+    /// sealed for at most 8 phones (`{seq, urgent, sealed}`). Returns the Worker's
+    /// `{stored, pushed, widgetPhones}`; a 404 (`widget_push.off`) while the Worker has it off.
+    pub async fn put_widget_snapshot(
+        &self,
+        mac_device_id: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::PUT, &format!("/v1/devices/{mac_device_id}/widget-snapshot"))
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))
+    }
+
     /// `GET /v1/me/devices`: every device the caller registered.
     pub async fn my_devices(&self) -> Result<Vec<MyDevice>, ApiError> {
         #[derive(Deserialize)]

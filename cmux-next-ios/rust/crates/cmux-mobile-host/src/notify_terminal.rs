@@ -455,13 +455,26 @@ async fn watch_once(
     tracing::info!("terminal push watch started");
     // The tree is read again after a change, one read at a time (a burst of changes is one read).
     let (dirty_tx, mut dirty_rx) = mpsc::channel::<()>(1);
+    let widgets = reporter.widgets().cloned();
     let refresher = {
-        let (socket, places) = (socket.to_path_buf(), Arc::clone(places));
+        let (socket, places, widgets) = (socket.to_path_buf(), Arc::clone(places), widgets.clone());
         tokio::spawn(async move {
             while dirty_rx.recv().await.is_some() {
                 match query(&socket, "list-workspaces", None).await {
-                    Ok(reply) => places.set(PlaceMap::from_workspaces(&reply)),
+                    Ok(reply) => {
+                        places.set(PlaceMap::from_workspaces(&reply));
+                        if let Some(widgets) = &widgets {
+                            widgets.set_tree(&reply);
+                        }
+                    }
                     Err(error) => tracing::debug!(error, "list-workspaces for push places failed"),
+                }
+                // The widgets' agent states, read whole with the tree (`agent-changed` keeps them).
+                if let Some(widgets) = &widgets {
+                    match query(&socket, "list-agents", None).await {
+                        Ok(reply) => widgets.set_agents(&reply),
+                        Err(error) => tracing::debug!(error, "list-agents for widgets failed"),
+                    }
                 }
             }
         })
@@ -481,8 +494,15 @@ async fn watch_once(
         }
         if event == "tree-changed"
             || ["workspace-", "screen-", "pane-", "tab-"].iter().any(|p| event.starts_with(p))
+            || (event == "title-changed" && widgets.is_some())
         {
             let _ = dirty_tx.try_send(());
+            continue;
+        }
+        if event == "agent-changed" {
+            if let Some(widgets) = &widgets {
+                widgets.daemon_event(&value);
+            }
             continue;
         }
         if event == "notification" && !places.has_surface(&value) {
@@ -492,10 +512,8 @@ async fn watch_once(
             }
         }
         let Some(push) = classifier.handle_at(&value, places, Instant::now()) else { continue };
-        if !reporter.wants(&push.kind) {
-            continue;
-        }
         // No screen read: the screen stays on the Mac until payloads are sealed (module doc).
+        // `send` skips kinds no phone wants, after the widgets saw it.
         reporter.send(push);
     };
     refresher.abort();

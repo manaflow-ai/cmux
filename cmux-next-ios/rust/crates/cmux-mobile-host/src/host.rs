@@ -233,6 +233,28 @@ async fn run_with_changes(
     let services = Arc::new(services);
     // One ICE cache for the life of the process (reconnects keep it).
     let ice = IceSource::api(config.base_url.clone(), config.build_space.clone(), Arc::clone(&tokens));
+    // Home Screen widgets follow this Mac (widget_push.rs): fed by the notifier's watchers, so
+    // only with them, and only with the app (the identity key, the paired phones).
+    let widgets =
+        services.pairing.as_ref().filter(|_| crate::notify::enabled() && crate::widget_push::enabled()).map(
+            |pairing| {
+                let feed = Arc::new(crate::widget_push::Feed::default());
+                let task = AbortTask(tokio::spawn(crate::widget_push::run(crate::widget_push::Sender {
+                    feed: Arc::clone(&feed),
+                    base_url: config.base_url.clone(),
+                    build_space: config.build_space.clone(),
+                    mac: pairing.mac_device_id.clone(),
+                    mac_name: config.device_name.clone(),
+                    tokens: Arc::clone(&tokens),
+                    identity: pairing.identity.clone(),
+                    trust: pairing.trust.clone(),
+                    push_keys: Arc::clone(&pairing.push_keys),
+                    session_exposure: config.session_exposure.clone(),
+                })));
+                (feed, task)
+            },
+        );
+    let (widget_feed, _widget_push) = widgets.map_or((None, None), |(feed, task)| (Some(feed), Some(task)));
     let _notifications = if crate::notify::enabled() {
         // Paired phones that gave a push key get sealed notifications (sealed_notify.rs).
         let sealer = services.pairing.as_ref().map(|pairing| {
@@ -253,6 +275,7 @@ async fn run_with_changes(
             Some(config.services.daemon_socket()),
             sealer,
             config.session_exposure.clone(),
+            widget_feed,
         ))))
     } else {
         None
