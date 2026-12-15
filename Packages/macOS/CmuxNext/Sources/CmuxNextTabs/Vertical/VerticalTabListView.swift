@@ -275,15 +275,8 @@ public final class VerticalTabListView: NSView {
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        var kept = false
-        for area in trackingAreas {
-            if area === trackingArea { kept = true } else { removeTrackingArea(area) }
-        }
-        guard !kept else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
+        // Its own area only: removing every other area of the list dropped AppKit's tool-tip areas.
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow])
     }
 }
 
