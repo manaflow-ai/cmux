@@ -1132,6 +1132,10 @@ jobs:
         uses: &a-setup-node actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with: &decide-node-version
           node-version: ${{ needs.decide.outputs.node_version }}
+      - &check-node
+        name: Check node is on PATH
+        timeout-minutes: 12
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" "${{ needs.decide.outputs.node_version }}"
       - name: Source key of the web bundles
         id: web-bundle-key
         run: scripts/ci/nightly-steps/inputs-web-bundles.sh key
@@ -2689,6 +2693,7 @@ jobs:
       - *restore-pinned-node
       - uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Webview checks on the build commit
         id: checks
         run: &advisory-webview-checks-command python3 scripts/ci/fast_gate_webviews_checks.py --repo . --advisory-out "$RUNNER_TEMP/webview-lint.json"
@@ -2830,6 +2835,7 @@ jobs:
       - *restore-pinned-node
       - uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Webview checks on the tip commit
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
@@ -3134,6 +3140,13 @@ jobs:
             /scripts/create-dmg-kit.sh
             /scripts/ci/nightly-steps/install-create-dmg.sh
             /scripts/ci/nightly-steps/net-retry.sh
+            /scripts/ci/toolchain-r2.sh
+            /scripts/ci/toolchain-archives.sha256
+            /scripts/ci/r2-cache.sh
+            /scripts/ci/lan_cache_fetch.py
+            /scripts/ci/run_with_timeout.py
+            /scripts/ci/ci_process_tree.py
+            /scripts/ci/ensure-setup-node.sh
       - name: Check out the kit scripts
         if: steps.mirror.outputs.served != 'true'
         uses: *a-checkout
@@ -3145,13 +3158,38 @@ jobs:
             /scripts/create-dmg-kit.sh
             /scripts/ci/nightly-steps/install-create-dmg.sh
             /scripts/ci/nightly-steps/net-retry.sh
+            /scripts/ci/toolchain-r2.sh
+            /scripts/ci/toolchain-archives.sha256
+            /scripts/ci/r2-cache.sh
+            /scripts/ci/lan_cache_fetch.py
+            /scripts/ci/run_with_timeout.py
+            /scripts/ci/ci_process_tree.py
+            /scripts/ci/ensure-setup-node.sh
           sparse-checkout-cone-mode: false
+      # setup-node on a Mac with no copy in its tool cache reads GitHub's version manifest; when that request is
+      # dropped the action exits 0 with nothing on PATH (run 49626987645: "Attempting to download 22.23.4..." and
+      # nothing more, then the pack step's `command -v node` ended the job with a bare exit 1). The restore puts the
+      # pinned Node in the tool cache first, so setup-node reads nothing; the check after it installs Node itself
+      # (nodejs.org, sha256 checked) or fails the step by name.
+      - &restore-pinned-node-22
+        name: Restore pinned Node 22 from the CI cache bucket
+        if: ${{ !env.LEFT_SLOT }}
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version_22 }}" || true
       - &set-up-node
         name: Set up Node
         if: ${{ !env.LEFT_SLOT }}
         uses: *a-setup-node
         with:
           node-version: ${{ needs.decide.outputs.node_version_22 }}
+      - &check-node-22
+        name: Check node 22 is on PATH
+        if: ${{ !env.LEFT_SLOT }}
+        timeout-minutes: 12
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" "${{ needs.decide.outputs.node_version_22 }}"
       - name: Pack create-dmg for the signer
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
       - name: Upload create-dmg
@@ -3947,7 +3985,9 @@ jobs:
           CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
           REQUIRED: &same-required-52 ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
+      - *restore-pinned-node-22
       - *set-up-node
+      - *check-node-22
       - name: Pack create-dmg for the signer
         if: &found steps.find.outputs.found == 'true'
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
@@ -4391,6 +4431,7 @@ jobs:
       - name: Setup Node
         uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Claim a tour slot on this Mac
         run: python3 scripts/ci/media_tag_lock.py claim --slots "$CMUX_MEDIA_TOUR_SLOTS" --github-env "$GITHUB_ENV"
       - name: Bound the tour DerivedData on this Mac
@@ -6277,6 +6318,7 @@ jobs:
       - *restore-pinned-node
       - uses: *a-setup-node
         with: *decide-node-version
+      - *check-node
       - name: Webview checks on the build commit
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
@@ -6690,14 +6732,9 @@ jobs:
         name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
-      - name: Restore pinned Node 22 from the CI cache bucket
-        if: ${{ !env.LEFT_SLOT }}
-        shell: bash
-        continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version_22 }}" || true
+      - *restore-pinned-node-22
       - *set-up-node
+      - *check-node-22
       - name: Install build deps
         if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
@@ -7930,7 +7967,9 @@ jobs:
       - name: Graft the overlay into the published nightly's app
         id: graft
         run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
+      - *restore-pinned-node-22
       - *set-up-node
+      - *check-node-22
       - name: Pack create-dmg for the signer
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh && bash scripts/create-dmg-kit.sh pack
       - *signer-scripts-pack

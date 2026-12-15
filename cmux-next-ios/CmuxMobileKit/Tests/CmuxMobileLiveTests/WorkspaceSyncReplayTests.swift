@@ -552,7 +552,11 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     /// The `list-agents` reply (nil: no agents).
     private let agentsBody: String?
     /// The `list-personal` reply (nil: no personal order).
-    private let personalBody: String?
+    private var personalBody: String?
+    private var personalUnchangedCount = 0
+    /// `list-personal` requests answered `unchanged`: their `known` named the reply this Mac
+    /// answers (`list-personal-known-v1`). Counted in `listPersonalRequests` too.
+    var unchangedPersonalReplies: Int { lock.withLock { personalUnchangedCount } }
     /// The `sidebar.get` reply (nil: no sidebar document).
     private var documentBody: String?
     private var documentCount = 0
@@ -575,6 +579,9 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     var isClosed: Bool { lock.withLock { closed } }
 
     func replaceSnapshot(_ body: String) { lock.withLock { snapshotBody = body } }
+
+    /// The Mac's personal state changes (a workspace added, a row moved).
+    func replacePersonal(_ body: String) { lock.withLock { personalBody = body } }
 
     /// The Mac's sidebar document changes (a reorder or a group change on the Mac).
     func replaceDocument(_ body: String) { lock.withLock { documentBody = body } }
@@ -650,8 +657,17 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"capabilities":["# + listed + "]}}"))
             } else if command == "list-agents" {
                 push(Self.withID(id, body: agentsBody ?? #"{"ok":true,"data":{"agents":[]}}"#))
-            } else if command == "list-personal", let personalBody {
-                push(Self.withID(id, body: personalBody))
+            } else if command == "list-personal", let personalBody = lock.withLock({ personalBody }) {
+                // A reply that names its registry and revision is answered `unchanged` to a `known` that names both.
+                let held = (try? JSONSerialization.jsonObject(with: Data(personalBody.utf8)) as? [String: Any])?["data"] as? [String: Any]
+                if let known = request["known"] as? [String: Any], let registry = held?["registry_id"] as? String,
+                   let revision = held?["personal_revision"] as? Int,
+                   known["registry_id"] as? String == registry, known["personal_revision"] as? Int == revision {
+                    lock.withLock { personalUnchangedCount += 1 }
+                    push(Self.withID(id, body: #"{"ok":true,"data":{"unchanged":true,"registry_id":"\#(registry)","personal_revision":\#(revision)}}"#))
+                } else {
+                    push(Self.withID(id, body: personalBody))
+                }
             } else if command == "list-notifications" {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"notifications":["# + notifications.joined(separator: ",") + "]}}"))
             } else {

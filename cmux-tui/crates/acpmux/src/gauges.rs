@@ -1123,16 +1123,6 @@ fn workers_running(metrics: &tokio::runtime::RuntimeMetrics) -> bool {
     (0..metrics.num_workers()).any(|w| metrics.worker_park_unpark_count(w).is_multiple_of(2))
 }
 
-/// `gauges` in `_acpmux/status`: [`Gauges::status`] with each connection's queue.
-pub fn daemon_status() -> Value {
-    let mut status = global().status();
-    if let Some(fields) = status.as_object_mut() {
-        fields.insert("queues".into(), crate::server::queue_gauge::status());
-        fields.insert("log".into(), crate::log_repeats::status());
-    }
-    status
-}
-
 /// This process's resident bytes now and at its peak, null where unknown, and what the
 /// structures that grow with the chats it holds keep of them.
 pub fn memory() -> Value {

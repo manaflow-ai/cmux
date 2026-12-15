@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/cmux-next/pack-webviews-chunks.py stores the viewers' chunks as raw DEFLATE the page
+"""scripts/cmux-next/pack-webviews-chunks.py stores the viewers' assets as raw DEFLATE the page
 handlers inflate (CEFShim cmux_page_packed.h, CmuxNextPages PagePackedFile.swift), only when that
 saves disk blocks, and an incremental build's second run packs the fresh raw copies again."""
 
@@ -54,6 +54,22 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertTrue((self.chunks / "notes.txt").exists())
         self.assertTrue((self.app / "markdown-page.html").exists())
 
+    def test_packs_root_pane_assets_and_keeps_other_root_files_raw(self) -> None:
+        pane_js = b"export const row = { id: 1 };\n" * 4000
+        pane_css = b".pane{color:red}\n" * 4000
+        (self.app / "pane.js").write_bytes(pane_js)
+        (self.app / "pane.css").write_bytes(pane_css)
+        (self.app / "index.html").write_bytes(b"<html>" + b" " * 100_000)
+
+        done = self.pack.pack_folder(self.app)
+
+        self.assertEqual(sorted(item[0] for item in done), ["pane.css", "pane.js"])
+        self.assertEqual(zlib.decompress((self.app / "pane.js.deflate").read_bytes(), -15), pane_js)
+        self.assertEqual(zlib.decompress((self.app / "pane.css.deflate").read_bytes(), -15), pane_css)
+        self.assertFalse((self.app / "pane.js").exists())
+        self.assertFalse((self.app / "pane.css").exists())
+        self.assertTrue((self.app / "index.html").exists())
+
     def test_second_run_packs_a_fresh_raw_copy_and_drops_a_stale_one(self) -> None:
         first = b"export const v = 1;\n" * 2000
         (self.chunks / "view.mjs").write_bytes(first)
@@ -72,6 +88,17 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.pack.pack_folder(self.app)
         self.assertTrue((self.chunks / "view.mjs").exists())
         self.assertFalse((self.chunks / "view.mjs.deflate").exists())
+
+        pane = b"export const pane = 1;\n" * 2000
+        (self.app / "pane.js").write_bytes(pane)
+        self.pack.pack_folder(self.app)
+        self.assertEqual(zlib.decompress((self.app / "pane.js.deflate").read_bytes(), -15), pane)
+        self.assertFalse((self.app / "pane.js").exists())
+
+        (self.app / "pane.js").write_bytes(b"export const pane = 2;\n")
+        self.pack.pack_folder(self.app)
+        self.assertTrue((self.app / "pane.js").exists())
+        self.assertFalse((self.app / "pane.js.deflate").exists())
 
     def test_symlinks_and_a_missing_folder_are_left_alone(self) -> None:
         target = Path(self.tmp.name) / "outside.mjs"

@@ -51,6 +51,9 @@ GATEWAY_CLIENTS = frozenset({
     "ios-sim-linux-build.yml#build-fleet",
     "ios-sim-linux-build.yml#shots-fleet",  # #57700 took it by vars.CI_EVAL_STEP_GATEWAY; #54437 froze it to the label
     "screen-stream-eval.yml#eval",
+    # The daily Computer Use eval (suite=cueval), the same shape as screen-stream-eval: one exclusive measure step on a
+    # gui-session-v1 Mac and a wait. cmux#37003 removed the old copy of it with the cmux-cua helper.
+    "cu-driver-eval.yml#eval",
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
@@ -89,8 +92,6 @@ GATEWAY_CLIENTS = frozenset({
     "nightly-pr-build.yml#swift-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'; linux-pickers-gone (cmux-next family) froze it.
     "cmux-next.yml#release-compile-fleet",
-    # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
-    "stable-next.yml#perf-budgets-fleet",
 })
 
 # Control-plane jobs run repository-local checks or redispatch queued gates on a
@@ -486,20 +487,27 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                          "&& 'cmux-ctl-linux-x64' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
-    def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
-        """stable-next.yml's lane jobs (env LANE) post the annotations of the run's job named LANE
-        (stable_next_slack.py job_reasons matches by name). A gate whose id took -fleet for the hook keeps
-        `name: LANE`, so its Slack lane still finds its reasons and the check run keeps its name."""
-        document = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())
-        jobs = document["jobs"]
+    def test_stable_does_not_repeat_nightly_perf_or_drop_release_checks(self) -> None:
+        workflow = (WORKFLOWS / "stable-next.yml").read_text()
+        jobs = yaml.safe_load(workflow)["jobs"]
+        self.assertNotIn("--suite=budgets", workflow)
+        self.assertNotIn("perf-budgets-fleet", jobs)
+        self.assertNotIn("slack-perf-budgets", jobs)
+        gates = ["crash-class", "sign", "smoke-27", "smoke-26", "soak"]
+        self.assertCountEqual(jobs["publish"]["needs"], ["plan", *gates])
+        self.assertCountEqual(jobs["publish"]["if"].split(" && "), [
+            "needs.plan.outputs.go == 'true'", "!cancelled()",
+            *(f"needs.{gate}.result == 'success'" for gate in gates),
+        ])
+        # The shared reporter still displays its speed row. Skipped is distinct from a measured pass.
+        self.assertIn("perf-budgets=skipped", jobs["report"]["steps"][-1]["env"]["RESULTS"])
         lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
-        self.assertIn("slack-perf-budgets", lanes)
+        self.assertCountEqual(lanes, [f"slack-{gate}" for gate in gates])
         for job_id, job in lanes.items():
             lane = job["env"]["LANE"]
             with self.subTest(job=job_id):
                 gates = [need for need in job.get("needs") or [] if jobs[need].get("name", need) == lane]
                 self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")
-        self.assertEqual(jobs["perf-budgets-fleet"].get("name"), "perf-budgets")
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")

@@ -248,7 +248,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 fn ram_bytes() -> Option<u64> {
-    crate::server::peer_status::ram_total()
+    crate::hub_parts::ram_total()
 }
 
 /// Free (to an unprivileged user) and total bytes of the filesystem holding `path`, or its
