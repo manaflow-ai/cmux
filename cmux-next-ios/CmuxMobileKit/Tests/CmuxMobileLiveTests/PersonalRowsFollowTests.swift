@@ -233,6 +233,70 @@ import Testing
     }
 
     /// Waits until `sync` merged `count` change sets.
+    /// What the Mac app's New Workspace sends a phone, as captured from the tagged Mac app on a
+    /// fleet pair (step e51057bd4614b1b04f92e28e, 2026-12-15, 28 adds, the same every time):
+    /// `personal-changed` N -> N+1 with its change set, `sidebar-doc-changed`, `workspace-added`,
+    /// `tree-changed`, the terminal's events, `sidebar-doc-changed`, `personal-changed` N+1 -> N+3
+    /// with its change set. The phone read `list-personal` whole twice for each add: once for the
+    /// coarse `tree-changed`, which found the Mac between the two personal events (revision N+2,
+    /// so not `unchanged`), and once more because the second event then did not follow the reply
+    /// that read had brought (`personal_revision_behind`). 56 whole reads for 28 adds there; 38
+    /// per 100 adds over a slow link on the pair with 1,215 workspaces (reads run together).
+    ///
+    /// A list that follows both the personal rows and the document is told every change of the
+    /// arrangement by those two events, so a coarse event reads nothing.
+    @Test func aWorkspaceTheMacAppAddsReadsNothingWhole() async throws {
+        let capabilities = [ArrangementReads.documentDeltasCapability, ArrangementReads.personalKnownCapability,
+                            ArrangementReads.personalDeltasCapability]
+        var order = ["1", "2", "3", "4"]
+        var rows = [("1", "a"), ("2", "b"), ("3", "c"), ("4", "d")]
+        let channel = ReplayDaemonChannel(snapshotBody: WorkspaceMacOrderTests.four, capabilities: capabilities,
+                                          personalBody: Self.personal(order, revision: 1),
+                                          documentBody: SidebarDocumentFollowTests.document(rows, revision: 5))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
+        _ = try await sync.listNow()
+        defer { channel.finish() }
+        let personalReads = channel.listPersonalRequests, documentReads = channel.sidebarDocumentRequests
+        let readsBefore = sync.readReasons.reads.count
+
+        var revision = 1, document = 5
+        for (add, name) in ["5", "6", "7"].enumerated() {
+            // The app makes the row first in the list, then places it at the bottom (New Workspace at Bottom).
+            let first = [name] + order, last = order + [name]
+            // The Mac is between its two personal commits when the phone's read for `tree-changed` lands.
+            channel.replacePersonal(Self.personal(last, revision: revision + 2))
+            channel.replaceDocument(SidebarDocumentFollowTests.document(rows + [(name, "y\(add)")], revision: document + 1))
+            channel.emitBatch([Self.changed(from: revision, to: revision + 1, placed: [(name, after: nil)], order: first),
+                               SidebarDocumentFollowTests.changed(from: document, to: document + 1, [(name, "y\(add)")]),
+                               #"{"event":"tree-changed"}"#])
+            try await merged(sync, add * 2 + 1)
+            await sync.waitForUpdates()
+            rows.append((name, "z\(add)"))
+            order = last
+            channel.replacePersonal(Self.personal(order, revision: revision + 3))
+            channel.replaceDocument(SidebarDocumentFollowTests.document(rows, revision: document + 2))
+            channel.emitBatch([SidebarDocumentFollowTests.changed(from: document + 1, to: document + 2, [(name, "z\(add)")]),
+                               Self.changed(from: revision + 1, to: revision + 3, placed: [(name, after: order[order.count - 2])], order: order)])
+            try await merged(sync, add * 2 + 2)
+            await sync.waitForUpdates()
+            revision += 3
+            document += 2
+        }
+        _ = try await sync.listNow()
+
+        let whole = sync.readReasons.reads.dropFirst(readsBefore).filter(\.whole)
+        #expect(whole.isEmpty, "list-personal read whole for \(whole.map(\.causes))")
+        #expect(channel.listPersonalRequests - channel.unchangedPersonalReplies == personalReads, "list-personal was read whole again")
+        #expect(channel.sidebarDocumentRequests == documentReads, "the document was read whole again")
+        #expect(sync.personalEventsMerged == 6)
+        #expect(Self.held(sync) == order.map { "w" + $0 })
+        #expect(sync.arrangement == SidebarDocumentFollowTests.fresh(personal: Self.personal(order, revision: revision),
+                                                                    document: SidebarDocumentFollowTests.document(rows, revision: document)),
+                "not what fresh replies answer")
+        await sync.unbind()
+    }
+
     private func merged(_ sync: WorkspaceSync, _ count: Int) async throws {
         var waited = 0
         while sync.personalEventsMerged < count, waited < 250 {
