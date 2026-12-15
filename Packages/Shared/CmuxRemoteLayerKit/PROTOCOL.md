@@ -250,7 +250,7 @@ The helpers the person added, and reading and driving panes:
 | `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
 | `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. |
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
-| `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, and what to do next. |
+| `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), and what to do next. |
 | `remoteLayer.tree` | `tab` | The pane's accessibility nodes, with `"untrusted": true`: the words are another app's. |
 | `remoteLayer.restart` | `tab` | Starts the tab's helper again. |
 | `remoteLayer.quit` | `tab` | Quits the tab's helper; the tab stays and offers to start it again. |

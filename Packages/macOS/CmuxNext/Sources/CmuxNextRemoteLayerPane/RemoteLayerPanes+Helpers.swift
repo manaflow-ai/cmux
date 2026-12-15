@@ -24,7 +24,9 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
 
     /// The reply's fields.
     public var json: [String: Any] {
-        var reply: [String: Any] = ["added": isAdded, "changed": changed, "signed": signer != nil]
+        // `own`: shown as cmux's own code, not by the person's list; its signer still says who signed it (an ad hoc
+        // signature reads as signed and built here, not as no signature).
+        var reply: [String: Any] = ["added": isAdded, "changed": changed, "signed": signer != nil, "own": own]
         if let signer {
             reply["identifier"] = signer.identifier
             reply["team_id"] = signer.teamID ?? NSNull()
@@ -82,7 +84,7 @@ extension RemoteLayerPanes {
             return RemoteLayerHelperCheck(problem: RemoteLayerHelperLauncher.Failure.notExecutable(path).description)
         }
         let read = RemoteLayerCode.file(path)
-        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(own: true) }
+        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true) }
         return Self.check(read, approvals: approvals)
     }
 
@@ -96,7 +98,7 @@ extension RemoteLayerPanes {
         let read = RemoteLayerHelperLauncher.listenerCode(fd)
         // cmux's own code listening, by its signature (another cmux, ``RemoteLayerEmbeddedApp``), is shown as the
         // launcher's attach shows it: without adding, so `remoteLayer.open` asks nothing.
-        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(own: true) }
+        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true) }
         return Self.check(read, approvals: approvals)
     }
 

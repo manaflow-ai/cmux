@@ -82,6 +82,14 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
             .check(socket: path)
         #expect(own.own)
         #expect(own.isAdded)
+        // Its reply says it is cmux's own and who signed it: it once said `"signed": false` for own code, which is
+        // signed (fleet measurement, 2026-12-15).
+        #expect(own.signer == me)
+        #expect(own.json["own"] as? Bool == true)
+        #expect(own.json["signed"] as? Bool == true)
+        #expect(own.json["identifier"] as? String == me.identifier)
+        #expect(own.json["next"] == nil)
+        #expect(other.json["own"] as? Bool == false)
     }
 
     /// Launched, a cmux starts as a whole second cmux beside this one (its launch drops the helper's socket variable),
