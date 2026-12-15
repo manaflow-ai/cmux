@@ -48,7 +48,7 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 import { createElement as h } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "/src/agent-session/acpmux/App.tsx";
+import { VirtualTranscript } from "/src/agent-session/acpmux/VirtualTranscript.tsx";
 import { turnViewFrom } from "/src/agent-session/acpmux/conversation/turns.ts";
 import { viewFolds, NO_FOLD_TOGGLES } from "/src/agent-session/acpmux/conversation/viewFolds.ts";
 import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conversation/thoughts.ts";
@@ -190,6 +190,8 @@ window.__completion = {
     // the browser down with it, failing every test after it).
     for (const [name] of engines) {
       const page = await browsers.get(name)!.newPage();
+      page.on("pageerror", (error) => console.error(name, error.message));
+      page.on("requestfailed", (request) => console.error(name, request.url(), request.failure()));
       await page.goto(`http://127.0.0.1:${(vite.httpServer!.address() as { port: number }).port}${PAGE}`);
       await page.waitForFunction(() => "__completion" in window, undefined, { timeout: 400_000 });
       await page.close();
