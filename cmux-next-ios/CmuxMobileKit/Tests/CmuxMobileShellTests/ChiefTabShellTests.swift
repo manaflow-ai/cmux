@@ -9,7 +9,7 @@ import Testing
 @testable import CmuxMobileShell
 
 /// The first tab is Chief, and its root is the main Chief's conversation (Aziz, 2026-12-06).
-@MainActor @Suite(.serialized, .sharedChiefScreen) struct ChiefTabShellTests {
+@MainActor @Suite(.serialized) struct ChiefTabShellTests {
     func makeShell() -> ShellModel {
         let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
                                             devTag: nil, devBuild: false)

@@ -16,7 +16,7 @@ import UIKit
 /// change-only `onChange(of: live)` never fired, so the kept model stayed on the offline backend:
 /// no Agent Chats, and terminals "Still connecting to <Mac>" over a link that was up (pair 1 over a
 /// real link, 2026-12-03). The real ShellView is hosted here twice on one kept model.
-@MainActor @Suite(.sharedChiefScreen) struct ShellAttachesLiveOnColdLaunchTests {
+@MainActor @Suite struct ShellAttachesLiveOnColdLaunchTests {
     /// Never dials: the test needs the coordinator handed over, not a link.
     struct NoDial: MacLinkDialer {
         func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
