@@ -94,8 +94,8 @@ class RunnerSetTests(unittest.TestCase):
         # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
         # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
         # 2026-12-15: a same-repo pull request's first attempt runs GitHub-hosted (the one-job cmux-need-secret VMs
-        # queued it p95 1,561 s while hosted started jobs in 3 s); its re-run keeps that Namespace spill.
-        self.assertIn("(github.run_attempt == 1 && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-2x4')", runs_on)
+        # queued it p95 1,561 s while hosted started jobs in 3 s); its re-run takes the owned one-job VM (a frozen-label line names no overflow).
+        self.assertIn("(github.run_attempt == 1 && 'ubuntu-24.04' || 'cmux-need-secret')", runs_on)
         # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
         # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
         # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line

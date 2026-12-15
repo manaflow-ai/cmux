@@ -4,7 +4,7 @@
 The ``changes`` job only classifies a pull request and starts downstream jobs.
 A pull request's first attempt runs on hosted Ubuntu, fork or internal: the one-job
 cmux-need-secret VMs queued this 53 s router p95 1,561 s on 2026-12-15 while hosted
-started jobs in 3 s. An internal re-run takes the Namespace spill; non-PR events keep
+started jobs in 3 s. An internal re-run takes the owned one-job VM; non-PR events keep
 cmux-linux.
 """
 
@@ -24,7 +24,7 @@ EXPECTED_RUNNER = (
     "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository "
     "&& 'ubuntu-24.04' || "
     "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository "
-    "&& (github.run_attempt == 1 && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-2x4') || 'cmux-linux' }}"
+    "&& (github.run_attempt == 1 && 'ubuntu-24.04' || 'cmux-need-secret') || 'cmux-linux' }}"
 )
 
 

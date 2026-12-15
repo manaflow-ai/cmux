@@ -152,9 +152,9 @@ jobs:
     # GitHub-hosted too, like private-names and PR path routing: the one-job cmux-need-secret VMs queued this
     # 53 s router p50 687 s, p95 1,561 s (401 runs, 2026-12-15 11:00-13:40Z) while hosted ubuntu-24.04 started
     # jobs in 3 s (p95 6 s), and every PR job waits on this one. GitHub-hosted is GitHub's own runner, not an
-    # overflow vendor (tests/test_secret_jobs_owned_only.py). Re-runs keep their spill; non-PR events keep cmux-linux.
+    # overflow vendor (tests/test_secret_jobs_owned_only.py). A re-run takes the owned one-job VM; non-PR events keep cmux-linux.
     # Leo, 2026-12-15: "faster and faster checks for everything".
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-2x4') || 'cmux-linux' }} # frozen-label: holds a secret, its push route stays on our runners; github-hosted-required: the PR router holds GitHub API read tokens only and every PR job waits on it; re-runs keep their spill
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'ubuntu-24.04' || 'cmux-need-secret') || 'cmux-linux' }} # frozen-label: holds a secret, its push route stays on our runners; github-hosted-required: the PR router holds GitHub API read tokens only and every PR job waits on it; a re-run, the hosted backlog rescue's answer to a hosted stall, takes the owned one-job VM
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # head_tier.py reads through gh_http: give up inside timeout-minutes
