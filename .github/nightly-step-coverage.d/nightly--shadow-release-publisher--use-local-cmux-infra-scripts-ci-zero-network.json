@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "shadow-release-publisher",
-  "step": "Use local cmux-infra scripts/ci (zero network)",
-  "plumbing": true
-}

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "prepare-nightly-variant",
-  "step": "Inject universal Ghostty CLI helper",
-  "plumbing": true
-}

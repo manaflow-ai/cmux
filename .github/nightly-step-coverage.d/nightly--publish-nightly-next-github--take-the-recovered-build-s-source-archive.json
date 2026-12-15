@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly-next-github",
-  "step": "Take the recovered build's source archive",
-  "plumbing": true
-}

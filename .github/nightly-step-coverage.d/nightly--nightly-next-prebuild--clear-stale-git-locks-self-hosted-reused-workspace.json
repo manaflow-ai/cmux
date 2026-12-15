@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-prebuild",
-  "step": "Clear stale git locks (self-hosted reused workspace)",
-  "plumbing": true
-}

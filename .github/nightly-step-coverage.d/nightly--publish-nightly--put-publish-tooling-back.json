@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly",
-  "step": "Put .publish-tooling back",
-  "plumbing": true
-}

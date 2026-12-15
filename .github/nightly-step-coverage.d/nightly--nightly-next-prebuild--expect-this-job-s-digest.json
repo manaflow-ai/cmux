@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-prebuild",
-  "step": "Expect this job's digest",
-  "nightly_only": "checks the app digest this nightly build job outputs is a sha256 before the signer takes it; a pull request runs no nightly build job"
-}

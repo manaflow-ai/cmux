@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-sign-notarize-nightly",
-  "step": "Delete signing keychain after the DMG signature",
-  "nightly_only": "deletes the signing keychain"
-}

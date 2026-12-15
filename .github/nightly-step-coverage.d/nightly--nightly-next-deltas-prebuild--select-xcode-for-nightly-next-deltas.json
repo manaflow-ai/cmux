@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-deltas-prebuild",
-  "step": "Select Xcode for nightly-next deltas",
-  "plumbing": true
-}

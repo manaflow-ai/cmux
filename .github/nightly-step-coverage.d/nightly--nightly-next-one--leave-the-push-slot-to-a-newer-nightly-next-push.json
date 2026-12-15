@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Leave the push slot to a newer nightly-next push",
-  "plumbing": true
-}
