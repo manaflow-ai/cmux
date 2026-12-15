@@ -27,7 +27,6 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 # Publish jobs whose environment (release or release-next) holds CMUX_RELEASE_APP_ID/_KEY.
 APP_JOBS = {
     "recover-nightly-next-notarization": "read", "publish-nightly": "write", "keep-published-dsyms": "read",
-    "generate-nightly-deltas": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one": "write",
 }
@@ -67,6 +66,10 @@ APP_TOKEN_EXEMPT = {
         "the release from git and the manifest store and write the shadow feed; it writes nothing to a release "
         "and sends no github.token"
     ),
+    "generate-nightly-deltas": (
+        "signs the appcast with the Sparkle key on the signer; build-nightly-deltas hands it the base DMGs, so it "
+        "mints no App token and makes no GitHub call (RFD 0217)"
+    ),
     "nightly-next-deltas": (
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
@@ -82,6 +85,26 @@ APP_TOKEN_EXEMPT = {
     "release-unadopted-nightly-next-source": (
         "releases that R2 reservation with the nightly-next R2 keys when the signer did not adopt it; "
         "it writes nothing to a release"
+    ),
+    "admit-manual-nightly-next-source": (
+        "the manual-dispatch twin of admit-nightly-next-source: reserves the build source in R2 with the "
+        "nightly-next R2 keys under release-next; its job token only reads git, and it writes nothing to a release"
+    ),
+    "release-manual-nightly-next-source": (
+        "the manual-dispatch twin of release-unadopted-nightly-next-source: releases that R2 reservation "
+        "after split publication; its job token only reads git, and it writes nothing to a release"
+    ),
+    "upload-live-code-modules": (
+        "uploads the live code module outputs to R2 with the nightly-next R2 keys off the signer (RFD 0217); "
+        "its job token only reads git, and it writes nothing to a release"
+    ),
+    "publish-live-code-variant": (
+        "publishes the notarized live code variant and its module outputs to R2 with the nightly-next R2 keys "
+        "off the signer (RFD 0217); its job token only reads git, and it writes nothing to a release"
+    ),
+    "nightly-next-deltas-publish": (
+        "uploads the signed nightly-next deltas to R2 and gives the live feed item its deltas, off the signer "
+        "(RFD 0217); its job token only reads git, and it writes nothing to a release"
     ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")

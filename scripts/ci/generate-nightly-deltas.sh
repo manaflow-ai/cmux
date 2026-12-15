@@ -5,9 +5,10 @@
 #   scripts/ci/generate-nightly-deltas.sh <new.dmg> <full-feed.xml> <out-dir>
 #
 # Environment: CHANNEL_RELEASE_TAG, CHANNEL_DMG_PREFIX, NIGHTLY_VARIANT,
-# NIGHTLY_BUILD, GH_TOKEN, the key variables scripts/ci/nightly-sparkle-key.sh
-# reads, and optionally SPARKLE_CHANNEL, GITHUB_REPOSITORY, SPARKLE_PREBUILT_DELTAS_DIR
-# NIGHTLY_DELTA_BASE_REUSE_DIR (verified read-only objects), and NIGHTLY_DELTAS_PREBUILD_ONLY (below).
+# NIGHTLY_BUILD, GH_TOKEN (the fetch only), the key variables scripts/ci/nightly-sparkle-key.sh
+# reads, and optionally SPARKLE_CHANNEL, GITHUB_REPOSITORY, SPARKLE_PREBUILT_DELTAS_DIR,
+# SPARKLE_PREBUILT_BASES_DIR, NIGHTLY_DELTA_BASE_REUSE_DIR (verified read-only objects), and
+# NIGHTLY_DELTAS_PREBUILD_ONLY (below).
 #
 # A Mac downloads a delta only when its installed build is a delta base; any
 # other Mac downloads the full DMG. Macs check hourly and nightly-next ships
@@ -105,22 +106,43 @@ if dropped and feed_path and feed_path.is_file():
 PY
 }
 
-reuse_args=()
-if [[ -n "${NIGHTLY_DELTA_BASE_REUSE_DIR:-}" ]]; then
-  reuse_args+=(--reuse-dir "$NIGHTLY_DELTA_BASE_REUSE_DIR")
+# SPARKLE_PREBUILT_BASES_DIR (generate-nightly-deltas, on the signer): the bases build-nightly-deltas fetched
+# and handed over beside its deltas, with their upload dates (dates.json). The signer makes no GitHub call
+# (RFD 0217, the signer only signs): only regular files named like an earlier build of this variant are taken,
+# and with no handed bases the build keeps its full-only feed. Unset (build-nightly-deltas), the bases are
+# fetched from the release here.
+if [[ -n "${SPARKLE_PREBUILT_BASES_DIR+set}" ]]; then
+  handed="$SPARKLE_PREBUILT_BASES_DIR"
+  base_prefix="${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-"
+  if [[ -d "$handed" && -f "$handed/dates.json" && ! -L "$handed/dates.json" ]] && [[ -z "$(find "$handed" -type l)" ]]; then
+    for base in "$handed/$base_prefix"*.dmg; do
+      [[ -f "$base" ]] || continue
+      build="$(basename "$base" .dmg)"
+      build="${build#"$base_prefix"}"
+      [[ "$build" =~ ^[0-9]+$ && "$build" != "$NIGHTLY_BUILD" ]] || continue
+      cp "$base" "$previous/"
+    done
+    cp "$handed/dates.json" "$previous_dates"
+  fi
+  echo "bases: $(find "$previous" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ') handed by build-nightly-deltas; GitHub calls: 0"
+else
+  reuse_args=()
+  if [[ -n "${NIGHTLY_DELTA_BASE_REUSE_DIR:-}" ]]; then
+    reuse_args+=(--reuse-dir "$NIGHTLY_DELTA_BASE_REUSE_DIR")
+  fi
+  python3 "$scripts_dir/ci/fetch-previous-nightly-dmgs.py" \
+    --repo "${GITHUB_REPOSITORY:-manaflow-ai/cmux}" \
+    --release-tag "$CHANNEL_RELEASE_TAG" \
+    --name-prefix "${CHANNEL_DMG_PREFIX}-" \
+    --variant "$NIGHTLY_VARIANT" \
+    --exclude-build "$NIGHTLY_BUILD" \
+    --target-size "$dmg_size" \
+    --count "$RECENT_BASES" \
+    $(printf -- '--older-than-hours %s ' "${OLDER_BASE_HOURS[@]}") \
+    --out "$previous" \
+    --dates-out "$previous_dates" \
+    ${reuse_args[@]+"${reuse_args[@]}"}
 fi
-python3 "$scripts_dir/ci/fetch-previous-nightly-dmgs.py" \
-  --repo "${GITHUB_REPOSITORY:-manaflow-ai/cmux}" \
-  --release-tag "$CHANNEL_RELEASE_TAG" \
-  --name-prefix "${CHANNEL_DMG_PREFIX}-" \
-  --variant "$NIGHTLY_VARIANT" \
-  --exclude-build "$NIGHTLY_BUILD" \
-  --target-size "$dmg_size" \
-  --count "$RECENT_BASES" \
-  $(printf -- '--older-than-hours %s ' "${OLDER_BASE_HOURS[@]}") \
-  --out "$previous" \
-  --dates-out "$previous_dates" \
-  ${reuse_args[@]+"${reuse_args[@]}"}
 
 # Drop previous DMGs whose delta was already proven oversized during prebuild so
 # generate_appcast on the signing Mac never recomputes and re-discards them.
@@ -149,6 +171,10 @@ if [[ "${NIGHTLY_DELTAS_PREBUILD_ONLY:-}" == 1 ]]; then
   SPARKLE_MAXIMUM_DELTAS="$(find "$previous" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')" \
     "$scripts_dir/sparkle_generate_appcast.sh" "$DMG" "$CHANNEL_RELEASE_TAG"
   prune_oversized_deltas "$OUT_DIR"
+  # The keyed run on the signer takes these bases (SPARKLE_PREBUILT_BASES_DIR) instead of fetching them.
+  mkdir -p "$OUT_DIR/bases"
+  mv "$previous"/*.dmg "$OUT_DIR/bases/"
+  cp "$previous_dates" "$OUT_DIR/bases/dates.json"
   exit 0
 fi
 SPARKLE_PRIVATE_KEY="$("$scripts_dir/ci/nightly-sparkle-key.sh")"

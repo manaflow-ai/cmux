@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """generate-nightly-deltas checks out only scripts/ of the build ref, and the reel's apt install retries.
 
-The deltas jobs use a sparse build-ref checkout and read only scripts/ plus the root .xcode-version that
-select-ci-xcode.sh reads (cone mode keeps root files). republish-nightly-deltas reads only .publish-tooling.
-The generate job's workflow-ref tooling checkout also supplies the signing claim script and its helper.
+republish-nightly-deltas uses a sparse build-ref checkout and reads only scripts/ plus the root .xcode-version
+that select-ci-xcode.sh reads (cone mode keeps root files), and .publish-tooling.
+generate-nightly-deltas runs on the signer and checks nothing out (RFD 0217, cmux#83643): it downloads this run's
+scripts/ci pack and admits it by digest, so every script it runs comes from that admitted pack.
 
 The same run's publish-nightly-reel timed out in "Install ffmpeg" at its 6 min limit on a slow apt mirror
 (14:15:28Z), so apt now retries with a per-request timeout under a 10 min step limit.
@@ -21,7 +22,8 @@ WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 REEL_SCRIPT = ROOT / "scripts/ci/nightly-steps/reel-install-ffmpeg.sh"
 CHECKOUT = "Checkout build ref"
 OPTIONAL_PIN = ".github/ci-infra.pin"
-JOBS = ("generate-nightly-deltas", "republish-nightly-deltas")
+JOBS = ("republish-nightly-deltas",)
+SIGNER_JOB = "generate-nightly-deltas"
 # A repo path a run line reads from the build checkout, not from .publish-tooling.
 REPO_PATH = re.compile(r"(?<![\w./-])(?:\./)?((?:scripts|\.github)/[\w./-]+)")
 
@@ -35,13 +37,13 @@ def checkout(job: str) -> dict:
 
 
 class DeltasSparseCheckoutTests(unittest.TestCase):
-    def test_publication_tooling_includes_the_signing_claim_and_its_helper(self) -> None:
-        tooling = next(step["with"] for step in jobs()["generate-nightly-deltas"]["steps"]
-                       if (step.get("with") or {}).get("path") == ".publish-tooling")
-        self.assertEqual(tooling["ref"], "${{ github.sha }}")
-        self.assertLessEqual({"scripts/ci/signing-runner-claim.sh",
-                              "scripts/ci/lib/signing-runtime-guard.sh"},
-                             set(tooling["sparse-checkout"].split()))
+    def test_signer_job_checks_nothing_out_and_admits_its_scripts_by_digest(self) -> None:
+        steps = jobs()[SIGNER_JOB]["steps"]
+        self.assertFalse([s for s in steps if str(s.get("uses", "")).startswith("actions/checkout")])
+        names = [s.get("name", "") for s in steps]
+        admit = next(i for i, n in enumerate(names) if n.startswith("Admit this run's signing scripts by their digest"))
+        claim = names.index("Claim the signing slot")
+        self.assertLess(admit, claim)
 
     def test_build_ref_checkout_is_sparse(self) -> None:
         for job in JOBS:
