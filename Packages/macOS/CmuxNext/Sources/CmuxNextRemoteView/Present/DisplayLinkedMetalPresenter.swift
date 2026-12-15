@@ -98,6 +98,9 @@ final class DisplayLinkedMetalPresenter: RemoteFramePresenter {
             link.preferredFrameLatency = 1
             link.isPaused = true
             link.add(to: .current, forMode: .default)
+            // A port keeps the run loop running while the link is paused (a run loop with no live source returns
+            // at once, and the blocks that resume the link would never run).
+            RunLoop.current.add(NSMachPort(), forMode: .default)
             self.link = link
             runLoop = CFRunLoopGetCurrent()
             started.signal()
