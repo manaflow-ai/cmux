@@ -5,7 +5,7 @@
 # compare). A `cmux-ci test` job has only the head commit, so the base arm is the head plus the
 # reverse of the change, given as a patch (as composer-typing-ab.sh):
 #   git diff HEAD BASE -- webviews/src > /tmp/rev.patch
-#   P=$(base64 -w0 /tmp/rev.patch); cmux-ci test --route fleet --not-tests -- bash -c \
+#   P=$(base64 -w0 /tmp/rev.patch); cmux-ci test --setup webviews --route fleet --not-tests -- bash -c \
 #     'echo "$0" | base64 -d > /tmp/rev.patch; scripts/measure/settings-frame-time-ab.sh /tmp/rev.patch' "$P"
 # RUNS=N (default 3) runs of each arm, head first. Environment the bench reads (CPU, LOAD, SECTIONS,
 # FRAMES, ROUNDS) passes through. Each bench line comes out as `settings-frame-time arm=head|base run=N ...`.
