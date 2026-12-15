@@ -119,6 +119,11 @@ public final class PerfTools {
             onLink(pending.host, pending.query)
         }
     }
+    /// The monitor's recording as one JSON document (what the dashboard's first read gets: ten
+    /// minutes of samples, the events, and every cause of a held main thread with its stack),
+    /// for Settings' Share row: a phone hands it over as a file, with no browser open on a Mac
+    /// beside it. Nil while the monitor is off. Set by CmuxMobileShell at launch.
+    @ObservationIgnored public var onRecording: (@MainActor () -> Data?)?
     /// A link that opened the app: it waits for the shell.
     @ObservationIgnored private var pending: (host: String, query: [String: String])?
 
@@ -130,6 +135,17 @@ public final class PerfTools {
     public func setMonitoring(_ on: Bool) { onMonitoring?(on) }
     public func start(_ load: Load) { onStart?(load) }
     public func stop() { onStop?() }
+    public func recording() -> Data? { onRecording?() }
+
+    /// The shared recording's file name: when it was taken, to the second, so one is told from
+    /// the next and can be put beside a screen recording of the same minute.
+    public nonisolated static func recordingFileName(at date: Date, timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(format: "cmux-performance-%04d%02d%02d-%02d%02d%02d.json", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0,
+                      parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
+    }
     public func open(host: String, query: [String: String]) {
         if let onLink { onLink(host, query) } else { pending = (host, query) }
     }

@@ -66,5 +66,63 @@ class PushRunJudgesOnlyWhatThePushAdds(unittest.TestCase):
                 self.assertNotIn("--baseline-rev", argv_of(script, "workflow_dispatch"))
 
 
+
+
+class TestNightlySimWorkflowFastPath(unittest.TestCase):
+    def _run_scope(self, event: str, changed_files: list[str]) -> str:
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["simulate"]["steps"]
+        scope_steps = [s for s in steps if s.get("id") == "scope"]
+        self.assertEqual(len(scope_steps), 1)
+        step = scope_steps[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            work, out = Path(tmp) / "repo", Path(tmp) / "github_output"
+            work.mkdir()
+            out.write_text("", encoding="utf-8")
+            git = ["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+            subprocess.run(git[:3] + ["init", "-q"], check=True)
+            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "base"], check=True)
+            for rel in changed_files:
+                fp = work / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("# changed\n", encoding="utf-8")
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "head"], check=True)
+            env = {
+                **os.environ,
+                "GITHUB_OUTPUT": str(out),
+                **{k: str(v).replace("${{ github.event_name }}", event) for k, v in (step.get("env") or {}).items()},
+            }
+            subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, env=env, check=True)
+            return out.read_text(encoding="utf-8")
+
+    def test_non_nightly_workflow_pr_skips_nightly_scenarios(self) -> None:
+        out = self._run_scope("pull_request", [".github/workflows/ci.yml", "tests/test_ci_changes_runner.py"])
+        self.assertIn("run_nightly=false", out)
+
+    def test_nightly_workflow_or_scripts_ci_pr_runs_full_nightly_sim(self) -> None:
+        for paths in (
+            [".github/workflows/nightly.yml"],
+            ["scripts/ci/pr_router.json"],
+            ["tests/test_nightly_timing.py"],
+            [".github/workflows/ci.yml", ".github/actions/ci-infra-lay/action.yml"],
+        ):
+            with self.subTest(paths=paths):
+                out = self._run_scope("pull_request", paths)
+                self.assertIn("run_nightly=true", out)
+
+    def test_push_and_dispatch_always_run_full_nightly_sim(self) -> None:
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                out = self._run_scope(event, [".github/workflows/ci.yml"])
+                self.assertIn("run_nightly=true", out)
+
+    def test_workflow_gate_and_routing_replay_always_run(self) -> None:
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["simulate"]["steps"]
+        for needle in ("workflow_gate.py", "routing_sim.py compare"):
+            hits = [s for s in steps if needle in str(s.get("run") or "")]
+            self.assertEqual(len(hits), 1, needle)
+            self.assertNotIn("if", hits[0], f"{needle} must always run")
+
+
 if __name__ == "__main__":
     unittest.main()
