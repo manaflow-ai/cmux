@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49504028460",
+  "recorded_at": "2026-12-15T09:18:45Z",
+  "reason": "cmux-tui 3100326856fa changes the image's cmux-tui (pinned 8bb0f79d968a)",
+  "dry_run": false,
+  "cmux_tui": "3100326856facda57e29e0cef4468507ea6ceb17",
+  "fixes": [
+    {
+      "sha": "3100326856facda57e29e0cef4468507ea6ceb17",
+      "mergedAt": "2026-12-15T08:48:44Z",
+      "subject": "perf(cmux-git): single-pass SWAR diff patch/fingerprint parsing and zero-alloc NUL token scanning (#84266)"
+    },
+    {
+      "sha": "31f6b3b1146369cf8b7cf83560e71af281b4c884",
+      "mergedAt": "2026-12-15T08:43:25Z",
+      "subject": "acpmux: Match test platforms to their Unix fixtures (#84276)"
+    },
+    {
+      "sha": "8d98b87815e18dd354291538a172bb20a98d9668",
+      "mergedAt": "2026-12-15T08:32:02Z",
+      "subject": "Test machine manifest verification with Darwin-only shell expansion (#84279)"
+    },
+    {
+      "sha": "786588d7ee375e4f1734540d1ec59a0d606cf764",
+      "mergedAt": "2026-12-15T08:31:19Z",
+      "subject": "fix(browser): compute omission rectangles for page stills in Rust (step A of #82919) (#84127)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T09:18:45Z",
+    "snapshot_id": "sh-793801280c104778b4f5750152ad5def",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49504028460): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0f97ee009ce0f8ae58210278b7611569ace1e401",
+    "image": "cloud-native-auto-31003268-49504028460-1",
+    "revision": "ci-49504028460-1",
+    "at": "2026-12-15T09:18:45Z"
+  },
+  "rolled_back": false
+}
