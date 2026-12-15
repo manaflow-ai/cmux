@@ -142,7 +142,7 @@ final class TerminalFloodBench {
         TerminalBenchProbe.shared = probe
         let clock = ContinuousClock()
         let seconds = UserDefaults.standard.integer(forKey: "CmuxMobileFloodBenchSeconds")
-        let floodSeconds = seconds > 0 ? seconds : scrollMode == nil ? 10 : 26
+        let floodSeconds = seconds > 0 ? seconds : scrollMode == nil ? 10 : 30
         // Wait for the attach and the first frames.
         while !model.connectionState.isAttached { try? await clock.sleep(for: .milliseconds(50)) }
         // The agent workload types into the terminal itself: it takes the keyboard first, and the
@@ -172,7 +172,9 @@ final class TerminalFloodBench {
                 try? FileManager.default.removeItem(at: documents.appendingPathComponent("frame-log.ndjson"))
             }
             TerminalScrollProbe.shared = scrollProbe
-            scrollProbe.sample = { [weak model] in model?.benchScrollSample() }
+            // `-CmuxMobileFloodBenchScrollNoRows`: frame times only, no pixel read per frame (a hitch run on a phone).
+            let readRows = !CommandLine.arguments.contains("-CmuxMobileFloodBenchScrollNoRows")
+            scrollProbe.sample = { [weak model] in model?.benchScrollSample(readRows: readRows) }
             scrollProbe.start()
         }
         var rows: [[String: Any]] = []
@@ -307,6 +309,7 @@ final class TerminalFloodBench {
         let clock = ContinuousClock()
         func rest(_ seconds: Double) async { try? await clock.sleep(for: .milliseconds(Int(seconds * 1000))) }
         func step(_ name: String, expect: TerminalScrollProbe.Phase, hold: Double, _ gesture: () -> Void) async {
+            scrollProbe.step = name
             gesture()
             await scrollProbe.settled()
             let phase = model.benchScrollSample()?.phase
@@ -317,6 +320,9 @@ final class TerminalFloodBench {
         }
         await rest(flood ? 2 : 0.5)
         if flood {
+            // A look at the last screen: a dozen rows up, the newest rows still in the frame.
+            await step("nudge up", expect: .reading, hold: 1.5) { model.benchFling(velocity: -400) }
+            await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
             await step("slow fling up", expect: .reading, hold: 1.5) { model.benchFling(velocity: -900) }
             await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
         }
@@ -386,8 +392,17 @@ private final class KeystrokeTimer: @unchecked Sendable {
             DispatchQueue.main.async { MainActor.assumeIsolated { type() } }
         }
     }
-    func start() { timer.resume() }
-    func stop() { timer.cancel() }
+    private var started = false
+    func start() {
+        started = true
+        timer.resume()
+    }
+    /// A source that was never resumed may not be released suspended: it is cancelled and resumed first.
+    func stop() {
+        timer.cancel()
+        if !started { timer.resume() }
+        started = true
+    }
 }
 
 /// The main thread's CPU time (thread_info) and main-queue latency.

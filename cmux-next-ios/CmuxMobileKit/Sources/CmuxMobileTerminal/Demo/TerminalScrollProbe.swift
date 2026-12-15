@@ -72,6 +72,8 @@ public final class TerminalScrollProbe {
     public var sample: (@MainActor () -> Sample?)?
     /// The flood is on: frames count under `<phase>+flood`.
     public var flooding = false
+    /// What the person is doing (the bench's step), for the logs.
+    public var step = ""
 
     private struct Bucket {
         var intervals: [Double] = []
@@ -88,6 +90,8 @@ public final class TerminalScrollProbe {
     }
 
     private var buckets: [String: Bucket] = [:]
+    /// Frames while a finger or a fling owned the page, by the bench's step.
+    private var gestures: [String: Bucket] = [:]
     private var counters: [String: Int] = [:]
     private var token: FrameClock.Token?
     private var observer: CFRunLoopObserver?
@@ -101,6 +105,8 @@ public final class TerminalScrollProbe {
     private static let boundLag = 30
     private var lastReading: (row: Int, y: CGFloat)?
     private var misplacedLog: [String] = []
+    private var blankLog: [String] = []
+    private var hitchLog: [String] = []
     /// Callers waiting for the gesture in progress to end (`settled`).
     private var settleWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -181,11 +187,31 @@ public final class TerminalScrollProbe {
         let ms = frame.interval * 1000
         bucket.intervals.append(ms)
         bucket.seconds += frame.interval
+        if sample.phase == .interacting {
+            var gesture = gestures[step + (flooding ? "+flood" : "")] ?? Bucket()
+            gesture.intervals.append(ms)
+            gesture.seconds += frame.interval
+            if frame.nominal > 0, frame.interval > frame.nominal * 1.5 {
+                gesture.hitches += 1
+                gesture.hitchMs += (frame.interval - frame.nominal) * 1000
+            }
+            if sample.blank { gesture.blank += 1 }
+            gestures[step + (flooding ? "+flood" : "")] = gesture
+        }
         if frame.nominal > 0, frame.interval > frame.nominal * 1.5 {
             bucket.hitches += 1
             bucket.hitchMs += (frame.interval - frame.nominal) * 1000
+            if hitchLog.count < 40 { hitchLog.append(String(format: "%@ [%@] %.1f ms", key, step, ms)) }
         }
-        if sample.blank { bucket.blank += 1 }
+        if sample.blank {
+            bucket.blank += 1
+            if blankLog.count < 24 {
+                // Rows of background above the frame (+) or below it (-) inside the band a person reads.
+                let above = (sample.surfaceMinY - sample.legibleTop) / sample.cellHeight
+                blankLog.append(String(format: "%@ [%@] off=%.0f bottom=%.0f frameTop=%.0f top=%d rowsAbove=%.1f", key, step,
+                                       sample.offsetY, sample.bottomY, sample.surfaceMinY, sample.presentedTop, above))
+            }
+        }
         if sample.phase == .following {
             bucket.followLagRows.append(Double(max(0, sample.bottomY - sample.offsetY) / sample.cellHeight))
         }
@@ -280,7 +306,21 @@ public final class TerminalScrollProbe {
             }
             phases[key] = row
         }
-        return ["phases": phases, "counters": counters, "misplaced": misplacedLog]
+        var byGesture: [String: Any] = [:]
+        for (key, bucket) in gestures {
+            let sorted = bucket.intervals.sorted()
+            byGesture[key] = [
+                "frames": sorted.count,
+                "intervalP50ms": (TerminalFrameStats.percentile(sorted, 0.5) * 10).rounded() / 10,
+                "intervalP99ms": (TerminalFrameStats.percentile(sorted, 0.99) * 10).rounded() / 10,
+                "intervalMaxms": ((sorted.last ?? 0) * 10).rounded() / 10,
+                "hitches": bucket.hitches,
+                "hitchMsPerS": bucket.seconds > 0 ? (bucket.hitchMs / bucket.seconds * 10).rounded() / 10 : 0,
+                "blankFrames": bucket.blank,
+            ] as [String: Any]
+        }
+        return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
+                "hitched": hitchLog]
     }
 }
 #endif

@@ -362,21 +362,24 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The page as it is about to be committed, for `TerminalScrollProbe`: its phase and offset, where
     /// the frame on screen lies, and the signatures of the rows a person can read.
-    func scrollProbeSample() -> TerminalScrollProbe.Sample? {
+    /// `readRows` false leaves the pixels alone (a hitch run on a phone: the read is main-thread work too).
+    func scrollProbeSample(readRows: Bool = true) -> TerminalScrollProbe.Sample? {
         guard cell.height > 0, surfaceRows > 0, view.window != nil else { return nil }
         let offset = scrollView.contentOffset.y
         let legibleTop = offset + scrollView.contentInset.top
         let legibleBottom = offset + min(scrollView.bounds.height, bottomStack.frame.minY)
         let first = Int(floor((legibleTop - surface.frame.minY) / cell.height))
         let last = Int(ceil((legibleBottom - surface.frame.minY) / cell.height))
-        let band = max(0, first)..<max(0, min(surfaceRows, last))
+        // A frame that lies wholly above or below the rows on screen has no legible rows: an empty band.
+        let lower = min(max(0, first), surfaceRows)
+        let band = lower..<max(lower, min(surfaceRows, last))
         let scale = view.window?.screen.scale ?? surface.renderScale
         let skip = model.isTUI || freezeView != nil || document == nil || replayGate.isReplaying
         return TerminalScrollProbe.Sample(
             phase: probePhase, skip: skip, offsetY: offset, bottomY: maxOffsetY, cellHeight: cell.height,
             presentedTop: presentedTop, surfaceMinY: surface.frame.minY, legibleTop: legibleTop, legibleBottom: legibleBottom,
             immutableBelow: max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows)), blank: legibleRowsBlank,
-            signatures: skip || band.isEmpty ? nil
+            signatures: skip || band.isEmpty || !readRows ? nil
                 : surface.presentedRowSignatures(rowHeight: Int((cell.height * scale).rounded()), band: band))
     }
     #else

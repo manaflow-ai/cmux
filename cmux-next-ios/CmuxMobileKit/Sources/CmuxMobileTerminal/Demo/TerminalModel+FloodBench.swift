@@ -24,8 +24,8 @@ extension TerminalModel {
     }
 
     /// The page as it is about to be committed (`TerminalScrollProbe`); nil before it has a grid.
-    public func benchScrollSample() -> TerminalScrollProbe.Sample? {
-        controller?.scrollProbeSample()
+    public func benchScrollSample(readRows: Bool = true) -> TerminalScrollProbe.Sample? {
+        controller?.scrollProbeSample(readRows: readRows)
     }
 
     /// A fling at `velocity` points a second (negative: toward older rows), decelerating like
