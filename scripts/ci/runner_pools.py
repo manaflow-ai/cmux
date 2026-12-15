@@ -123,6 +123,9 @@ HEALTH_VARIABLE = "CI_CLOUD_LABEL_HEALTH"
 MIRRORS = {"LINUX_RUNNER": "linux"}
 # The persistent Linux pool's labels (cmux-runner-pool VMs; signing_runner_variables.SIGNING_ISOLATION_DEFERRED).
 PERSISTENT_LINUX_POOL_LABELS = frozenset({"cmux-fleet-linux-x64", "cmux-linux"})
+# The key owned_readings() adds to `online` when the janitor's roster read succeeded: only then does a sized owned label
+# missing from it mean "no runner carries it" rather than "not read".
+SIZED_ROSTER_READ = "\0roster-read"
 # Variables that hold one raw Blacksmith Linux label and that runs-on reads ahead of a Linux pool or literal
 # (`vars.X || ... fromJSON(vars.RUNNER_POOLS).linux_16`, `vars.X || 'blacksmith-...-ubuntu-2404'`), on main or
 # feat-cmux-next. They follow no pool, so moving a pool off a dead label left them on it: on 2026-11-18
@@ -141,6 +144,10 @@ RAW_LABEL_VARS = (
     "CI_NIGHTLY_NEXT_BUILD_RUNNER",
     "CI_TEST_COMPILE_GATEWAY",
     "CI_TRUSTED_RUNNER",
+    # feat-cmux-next's cmux-tui fat-LTO legs read `vars.CMUX_TUI_FAT_RUNNER || ... RUNNER_POOLS).linux_32` (cmux-tui-artifacts.yml,
+    # cmux-tui-build-package.yml). The coverage test reads main's workflows only, so it never saw them, and the variable
+    # stayed on blacksmith-32vcpu-ubuntu-2404 (set by hand 2026-12-06) with no writer to move it off a dead size.
+    "CMUX_TUI_FAT_RUNNER",
     "LINUX_ARM64_RUNNER",
     "LINUX_BUILD_RUNNER",
     "LINUX_RUNNER_DARWIN_CROSS",
@@ -148,7 +155,8 @@ RAW_LABEL_VARS = (
 RAW_HOME_KEY = "_raw_home"
 # The smallest size a RAW_LABEL_VARS variable may move to (memory_floor()): the cmux-tui tree build's fat-LTO legs
 # (cmux-tui-build-package.yml plan-build) were SIGKILLed out of memory on 4 and 2 vCPU on 2026-11-18.
-RAW_LABEL_MIN_VCPU = {"LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
+# CMUX_TUI_FAT_RUNNER's fat musl leg refuses a runner under FAT_LEG_MIN_GIB (24 GiB), so 8 vCPU (32 GB) is its floor too.
+RAW_LABEL_MIN_VCPU = {"CMUX_TUI_FAT_RUNNER": 8, "LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
 # Size tiers use the same vCPU ladder as the Blacksmith labels. A tier identifies machine capacity.
 # EPHEMERAL separately identifies labels whose runners are destroyed after a job.
 TIER_LINUX = re.compile(r"^cmux-linux-(\d+)vcpu$")
@@ -187,6 +195,15 @@ SERVED_KEY = "_served"
 # load a probe can wait out its PROBE_MINUTES on a size that keeps starting jobs: at 02:00:26Z on 2026-11-18
 # RUNNER_POOLS marked blacksmith-4vcpu-ubuntu-2404 dead while it had completed 11 jobs and ran 6 since 01:05Z.
 RECENT_START = dt.timedelta(minutes=15)
+# A controller need-class label (cmux-need-<words>) a job asks for literally, as CMUX_CHANNEL_X86_64_RUNNER's value
+# does: its runners register per job from one controller, so while that controller's host is down the label starts
+# nothing and every job on it waits for good (2026-12-11..14, the x86_64 channel's fat runner). The janitor writes
+# each such label's queue under NEED_KEY (queue_janitor.need_queues()); one that started no job in NEED_STALL while a
+# job waited, and runs none, is marked dead (label_evidence()), so a reader that checks `_dead`
+# (cmux-machine-channel.yml's linux_fat_runner) takes its fallback. A pattern, never a name: every need label alike.
+NEED_LABEL = re.compile(r"^cmux-need-[a-z0-9]+(?:-[a-z0-9]+)*$")
+NEED_KEY = "need"
+NEED_STALL = RECENT_START
 LINUX_SIZE = re.compile(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+(?:-arm)?)$")
 # A dead mark lasts this long unless seen again. The probe runs every 10 minutes and the janitor
 # sweeps about as often, so a label that is still dead is marked again before its mark expires,
@@ -299,7 +316,14 @@ def per_job(label: object) -> bool:
 
 def persistent(label: object) -> bool:
     """An owned label whose runners stand registered, so its online count shows whether it can take a job."""
-    return owned_gcp(label) or label in PERSISTENT_LINUX_POOL_LABELS
+    return owned_gcp(label) or label in PERSISTENT_LINUX_POOL_LABELS or sized_owned(label)
+
+
+def sized_owned(label: object) -> bool:
+    """A sized owned Linux label (pr_runner_pool.OWNED_SIZED_LINUX, cmux-linux-16vcpu): a pool may name it, but only
+    while a runner is online on it. The janitor's roster lists it once any runner carries it, so a label the
+    roster read does not list has none (owned_readings())."""
+    return isinstance(label, str) and bool(pr_runner_pool.OWNED_SIZED_LINUX.fullmatch(label))
 
 
 def owned_lead(label: object) -> bool:
@@ -1115,6 +1139,22 @@ def label_evidence(health: Mapping[str, Any] | None, snapshot: Mapping[str, Any]
                 # Positive evidence: it runs a job or started one while its oldest job waited, so a
                 # dead mark an older rule wrote from the wait alone is cleared now, not at DEAD_TTL.
                 started.add(label)
+        for label, load in (snapshot.get(NEED_KEY) or {}).items():
+            # A need label (NEED_LABEL): dead once a job waited NEED_STALL there with nothing started or running.
+            if not (isinstance(label, str) and NEED_LABEL.fullmatch(label) and isinstance(load, Mapping)):
+                continue
+            try:
+                queued = int(load.get("queued") or 0)
+                oldest = float(load.get("oldest_queued_minutes") or 0)
+            except (TypeError, ValueError):
+                continue
+            if queued <= 0 or oldest + age < NEED_STALL.total_seconds() / 60:
+                continue
+            if started_nothing_while_queued(snapshot, label, load, oldest, generated):
+                dead.add(label)
+                notes.append(f"{label}: {queued} queued, oldest {oldest:g} min, nothing started or running; dead")
+            elif isinstance(snapshot.get(LABEL_STARTED_KEY), Mapping):
+                started.add(label)
         for entry in snapshot.get("dead_labels") or ():
             if isinstance(entry, Mapping):
                 dead |= _labels(entry.get("label"))
@@ -1218,6 +1258,16 @@ def owned_readings(snapshot: Mapping[str, Any] | None, *, now: dt.datetime
         count = load.get("online") if isinstance(load, Mapping) else None
         if persistent(label) and isinstance(count, int) and not isinstance(count, bool) and count >= 0:
             online = {**(online or {}), str(label): count}
+    # A roster read that listed the owned labels (queue_janitor.attach_owned_idle()) lists a sized owned label only
+    # when a runner carries it: a sized label in no entry has none online, so a pool never moves onto it.
+    roster = snapshot.get("owned_runners")
+    if isinstance(roster, Mapping) and isinstance(roster.get("labels"), Mapping):
+        online = {**(online or {})}
+        for label, load in roster["labels"].items():
+            count = load.get("online") if isinstance(load, Mapping) else None
+            if sized_owned(label) and isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                online[str(label)] = count
+        online.setdefault(SIZED_ROSTER_READ, 0)
     return starts, online
 def slow_waits(snapshot: Mapping[str, Any] | None, *, now: dt.datetime) -> dict[str, float] | None:
     """Blacksmith macOS label -> its oldest queued job's wait in minutes (0 with nothing queued, or not listed), from
@@ -1291,7 +1341,9 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         seen = parse_time(since)
         if seen is not None and now - seen < DEAD_TTL:
             marks[label] = since
-        elif seen is not None and known_now is not None and label not in known_now:
+        elif seen is not None and known_now is not None and label not in known_now \
+                and not NEED_LABEL.fullmatch(label):
+            # A need label's mark is judged again each pass (label_evidence()), so it expires at DEAD_TTL.
             # No fresh evidence about this label: it stays dead rather than taking jobs again on a guess.
             marks[label] = since
             lines.append(f"{label}: dead mark past {DEAD_TTL} kept; no fresh evidence about it this pass")
@@ -1307,7 +1359,7 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
             lines.append(f"{label}: dead (no job started there while one waited)")
         marks[label] = iso(now)
     known = {label for spec in pools.values() for label in members(spec)}
-    marks = {label: since for label, since in marks.items() if label in known}
+    marks = {label: since for label, since in marks.items() if label in known or NEED_LABEL.fullmatch(label)}
     served = {label: since for label, since in (current.get(SERVED_KEY) or {}).items() if label in known}
     for label in sorted(set(served_now)):
         if owned_ephemeral(label) and label in known and label not in served:
@@ -1329,7 +1381,9 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         for label, since in expired.items():
             if per_job(label) and label in known:
                 proof_waits[label] = since
-    offline = {label for label in known if persistent(label) and online is not None and online.get(label) == 0
+    roster_read = online is not None and SIZED_ROSTER_READ in online
+    offline = {label for label in known if persistent(label) and online is not None
+               and online.get(label, 0 if roster_read and sized_owned(label) else None) == 0
                and label not in served_now}
     skipped = set(marks) | offline | {label for label in known if unproven(label, served)}
     slow = {label: since for label, since in (current.get(SLOW_KEY) or {}).items()
@@ -1512,16 +1566,11 @@ def fast_watch_deadline(start: dt.datetime) -> dt.datetime:
 
 
 def run_full_pass(env: Mapping[str, str], pools_raw: str | None) -> int:
-    """One full pass as the watch's pools step runs it: the spill entry point when checked out, else this policy
-    alone, planning from the live RUNNER_POOLS (the job-start value predates this job's own writes)."""
+    """One full pass as the watch's pools step runs it: this policy alone, planning from the live RUNNER_POOLS (the
+    job-start value predates this job's own writes). No pinned spill runs beside it (cmux#75635 deleted the pickers;
+    RFD 0106)."""
     import subprocess  # noqa: PLC0415 - only the fast watch starts passes
     child = {**env, VARIABLE: pools_raw or env.get(VARIABLE) or ""}
-    spill = (env.get("SPILL_TOOLING") or "").strip()
-    if spill and Path(spill).is_file():
-        code = subprocess.run([sys.executable, spill, "--policy-root", str(ROOT)], env=child, check=False).returncode
-        if code == 0:
-            return 0
-        print("::warning title=Runner pools::the linux pool spill failed; main's runner_pools.py runs alone")
     return subprocess.run([sys.executable, str(Path(__file__).resolve())], env=child, check=False).returncode
 
 

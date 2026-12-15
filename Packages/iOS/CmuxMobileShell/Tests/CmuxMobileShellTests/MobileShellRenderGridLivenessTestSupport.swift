@@ -214,6 +214,14 @@ actor LivenessHostRouter {
         return reached
     }
 
+    /// Suspends until `record()` has seen `method` at least `expectedCount`
+    /// times. No wall-clock deadline: a slow or oversubscribed runner cannot
+    /// fail it, and a request that never arrives is caught by the calling
+    /// test's `.timeLimit` trait instead.
+    func waitUntilRequested(of method: String, atLeast expectedCount: Int) async {
+        await waitUntilCountReached(of: method, atLeast: expectedCount)
+    }
+
     /// Waits for the transport's real replay-request admission signal. This
     /// is used by tests that need to distinguish an already-started request
     /// from one that must wait for an output acknowledgement.
