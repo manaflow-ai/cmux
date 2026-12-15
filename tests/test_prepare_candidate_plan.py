@@ -44,6 +44,7 @@ class Plans(unittest.TestCase):
                                   head_repository_id=repo["id"]))
             common = [f"  NIGHTLY_VARIANT: {arch}", "  NIGHTLY_BUILD: 12301", f"  TRACK: {track}"]
             job(f"build-sign-notarize-nightly ({arch})", common + [
+                f"SHA256 digest of uploaded artifact is {digest}",
                 f"Artifact {name} successfully finalized. Artifact ID {n}"])
             job(f"Verify final nightly DMG ({arch})", common + [f"{dmg}  {prefix}-{arch}-12301.dmg"])
         self.data[self.path+"/jobs?per_page=100"] = dict(jobs=self.jobs, total_count=len(self.jobs))
@@ -68,8 +69,20 @@ class Plans(unittest.TestCase):
         self.jobs[1]["name"] = "nightly-next-one"
         self.jobs[2]["name"] = "nightly-next-variant-from-r2"
         self.data["jobs/2/logs"], self.data["jobs/3/logs"] = self.data["jobs/3/logs"], self.data["jobs/2/logs"]
+        self.data["jobs/3/logs"] += (
+            "2026-12-15T17:10:00Z   CHANNEL_DMG_PREFIX: cmux-nightly-next-macos\n"
+            f"2026-12-15T17:10:01Z cmux-nightly-next-macos-arm64-12301.dmg ({'1'*64}) "
+            "from R2 matches the tested digest; 5 files in the variant artifact\n")
         arm = plan.inspect(self.c, self.read)["lanes"]["arm64"]
         self.assertEqual((arm["signer"], arm["verifier"], arm["uploader"]), (2, 2, 3))
+        original = self.data["jobs/3/logs"]
+        for old, new in (("NIGHTLY_BUILD: 12301", "NIGHTLY_BUILD: 99999"),
+                         ("PREFIX: cmux-nightly-next-macos", "PREFIX: cmux-rc-macos"),
+                         ("3"*64, "a"*64), ("1"*64, "e"*64), ("-12301.dmg", "-12302.dmg")):
+            with self.subTest(old=old):
+                self.data["jobs/3/logs"] = original.replace(old, new)
+                self.assertEqual(plan.inspect(self.c, self.read)["lanes"]["arm64"]["state"], "rejected")
+        self.data["jobs/3/logs"] = original
         self.jobs[2]["run_attempt"] = 1
         self.assertEqual(plan.inspect(self.c, self.read)["lanes"]["arm64"]["state"], "rejected")
 
