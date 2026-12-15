@@ -206,6 +206,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 } footer: {
                     Text("Require Face ID or passcode to open cmux on this device.")
                 }
+                if HelpPage.currentSharing == .choice {
+                    Section {
+                        DiagnosticsSharingRow()
+                    } footer: {
+                        DiagnosticsSharingNotice()
+                    }
+                }
                 Section {
                     // "Connection", never Transport/WireGuard: TransportKind's note (App Review, 2026-12-05).
                     NavigationLink(value: SettingsRoute.transport) {

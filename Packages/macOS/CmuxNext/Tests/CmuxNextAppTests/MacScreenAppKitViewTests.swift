@@ -183,7 +183,11 @@ struct MacScreenAppKitViewTests {
         let sharing = MacScreenHomeSnapshot.Sharing(isSharing: false, busy: false, screenRecordingGranted: false,
                                                      accessibilityGranted: false, showFirstUse: true)
         home.build(MacScreenHomeSnapshot(sharing: sharing, sharingLook: .list))
-        #expect(texts(under: home).contains("First time? 1. Turn on Allow Mac Screen on the other Mac. 2. Click View Only or Full Control here."))
+        // The guide is the numbered Enable screensharing card (#77080): its title, then each step on its own line.
+        let shown = texts(under: home)
+        #expect(shown.contains("Enable screensharing"))
+        #expect(shown.contains("1.") && shown.contains("Turn on Allow Mac Screen on the other Mac."))
+        #expect(shown.contains("2.") && shown.contains("Click View Only or Full Control here."))
         pages.tabClosed("home")
     }
 
