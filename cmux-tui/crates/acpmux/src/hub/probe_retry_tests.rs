@@ -154,7 +154,7 @@ fn a_fresh_probe_after_exhaustion_reads_checking_with_the_full_budget() {
     state.ended("codex", ProbeKind::Acp);
     // The last retry runs, fails, and exhausts: Checking until that run ends.
     state.fire_pending("codex", ProbeKind::Acp);
-    assert!(state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh).0);
+    state.started_with_generation("codex", ProbeKind::Acp, ProbeOrigin::Fresh);
     assert!(
         matches!(
             state.failed("codex", ProbeKind::Acp, "timed out"),

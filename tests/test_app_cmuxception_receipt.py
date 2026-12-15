@@ -26,6 +26,14 @@ class ReceiptTests(unittest.TestCase):
                       for name in module.CASES},
         }
         self.receipt["cases"]["embedded_launch"]["artifacts"] += ["screen.png", "video.mp4"]
+        parent = {"instance_id": "parent", "generation": "p1", "commit": self.sha}
+        child = {"instance_id": "child", "generation": "c1", "commit": "b" * 40}
+        for name in ("detach_reattach", "child_crash"):
+            self.receipt["cases"][name]["readback"] = {
+                "before": {"parent": dict(parent), "child": dict(child)},
+                "after": {"parent": dict(parent), "child": {
+                    **child, "generation": "c2" if name == "child_crash" else "c1"}},
+            }
 
     def errors(self):
         return module.validate(self.receipt, self.root, self.sha)
@@ -70,6 +78,53 @@ class ReceiptTests(unittest.TestCase):
             (self.root / "external.log").symlink_to(target)
             self.receipt["cases"]["child_input"]["artifacts"] = ["external.log"]
             self.assertEqual(len(self.errors()), 1)
+
+
+    def test_missing_lifecycle_readback(self):
+        del self.receipt["cases"]["detach_reattach"]["readback"]
+        self.assertIn("detach_reattach: before readback required", self.errors())
+
+    def test_missing_generation(self):
+        self.receipt["cases"]["detach_reattach"]["readback"]["after"]["child"]["generation"] = ""
+        self.assertIn("detach_reattach: after child invalid identity", self.errors())
+
+    def test_child_must_be_distinct_from_parent(self):
+        after = self.receipt["cases"]["detach_reattach"]["readback"]["after"]
+        after["child"] = dict(after["parent"])
+        self.assertIn("detach_reattach: after roles share an instance_id", self.errors())
+
+    def test_parent_commit_must_match(self):
+        self.receipt["cases"]["detach_reattach"]["readback"]["before"]["parent"]["commit"] = "f" * 40
+        self.assertIn("detach_reattach: before parent commit mismatch", self.errors())
+
+    def test_detach_cannot_restart_child(self):
+        self.receipt["cases"]["detach_reattach"]["readback"]["after"]["child"]["generation"] = "c2"
+        self.assertIn("detach_reattach: child generation changed", self.errors())
+
+    def test_crash_recovery_must_observe_new_generation(self):
+        self.receipt["cases"]["child_crash"]["readback"]["after"]["child"]["generation"] = "c1"
+        self.assertIn("child_crash: child recovery generation unchanged", self.errors())
+
+    def test_crash_recovery_must_preserve_logical_child(self):
+        self.receipt["cases"]["child_crash"]["readback"]["after"]["child"]["instance_id"] = "replacement"
+        self.assertIn("child_crash: child identity or commit changed", self.errors())
+
+
+    def test_detach_requires_distinct_process_generations(self):
+        readback = self.receipt["cases"]["detach_reattach"]["readback"]
+        for phase in ("before", "after"):
+            readback[phase]["child"]["generation"] = readback[phase]["parent"]["generation"]
+        self.assertIn("detach_reattach: before roles share a generation", self.errors())
+        self.assertIn("detach_reattach: after roles share a generation", self.errors())
+
+    def test_crash_cannot_recover_into_parent_process(self):
+        after = self.receipt["cases"]["child_crash"]["readback"]["after"]
+        after["child"]["generation"] = after["parent"]["generation"]
+        self.assertIn("child_crash: after roles share a generation", self.errors())
+
+    def test_parent_must_stay_running(self):
+        self.receipt["cases"]["child_crash"]["readback"]["after"]["parent"]["generation"] = "p2"
+        self.assertIn("child_crash: parent identity changed", self.errors())
 
 
 if __name__ == "__main__":
