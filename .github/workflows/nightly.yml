@@ -6714,16 +6714,6 @@ jobs:
           FALLBACK: ${{ steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" signed
       - *x73
-      - name: Compare the signer shadow with the live signed app
-        if: *same-if-40
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: ./.github/actions/nightly-sign-shadow
-        with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          mode: compare
-          deadline: 5s
-          app: ${{ env.CHANNEL_APP_PATH }}
       - *x74
       - *x75
       - *x76
@@ -6766,6 +6756,17 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-fdmg
+      # Compare the restored app while the mounted DMG verifies. Keep the matrix handoff first.
+      - name: Compare the signer shadow with the live signed app
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          mode: compare
+          deadline: 5s
+          app: ${{ env.CHANNEL_APP_PATH }}
       - name: Finish verifying the final DMG
         if: ${{ !env.LEFT_SLOT }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-join
