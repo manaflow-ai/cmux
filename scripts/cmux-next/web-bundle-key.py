@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 
@@ -121,9 +122,16 @@ def unresolved(message):
 _TRACKED = {}
 
 
-def parents(rel):
-    parts = rel.split("/")[:-1]
-    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+def tracked_directories(files):
+    """The ancestor directories of index paths, visiting each unique parent once."""
+    dirs = set()
+    for rel in files:
+        parent = rel.rpartition("/")[0]
+        # A seen directory already contributed every ancestor.
+        while parent and parent not in dirs:
+            dirs.add(parent)
+            parent = parent.rpartition("/")[0]
+    return dirs
 
 
 def tracked(root):
@@ -134,7 +142,7 @@ def tracked(root):
     if root not in _TRACKED:
         listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached"], capture_output=True)
         files = {os.fsdecode(p) for p in listed.stdout.split(b"\0") if p} if listed.returncode == 0 else set()
-        _TRACKED[root] = (files, {d for f in files for d in parents(f)})
+        _TRACKED[root] = (files, tracked_directories(files))
     return _TRACKED[root]
 
 
@@ -200,10 +208,7 @@ def prefetch_blobs(root, rels):
                            (line.partition(" ") for line in listed) if value == "true"), "")
         if not remote:
             return
-        oids = set()
-        for rel, (mode, oid) in staged_blobs(root).items():
-            if rel in rels and mode in ("100644", "100755") and not os.path.isfile(os.path.join(root, rel)):
-                oids.add(oid)
+        oids = missing_regular_blob_oids(root, rels)
         if not oids:
             return
         probe = subprocess.run(["git", "-C", root, *MISSING_ARGS], input="".join(f"{o}\n" for o in sorted(oids)),
@@ -221,6 +226,20 @@ def prefetch_blobs(root, rels):
                        timeout=PREFETCH_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return
+
+
+def missing_regular_blob_oids(root, rels):
+    """Select the wave's missing regular files without scanning the whole index."""
+    staged = staged_blobs(root)
+    oids = set()
+    for rel in rels:
+        entry = staged.get(rel)
+        if entry is None:
+            continue
+        mode, oid = entry
+        if mode in ("100644", "100755") and not os.path.isfile(os.path.join(root, rel)):
+            oids.add(oid)
+    return oids
 
 
 def staged_blobs(root):
@@ -602,12 +621,104 @@ def pathspec_matcher(pathspecs):
     return lambda path: path in exact or path.startswith(prefixes) or any(g.match(path) for g in globs)
 
 
-def file_digest(path):
+def _read_digest(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+class DigestCache:
+    """File digests remembered by stat, as git's index remembers them: (device, inode, size, mtime, ctime) unchanged
+    means the bytes are unchanged, so the file is not read again. Every write moves ctime, which nothing can set
+    back. A file changed within RACY_NS of its stat is not remembered (git's racy-clean rule: a write in the same
+    timestamp tick would look unchanged). The key is the same with or without the cache; CMUX_WEB_BUNDLE_KEY_CACHE=0
+    turns it off, CMUX_WEB_BUNDLE_KEY_CACHE=DIR moves it. 2026-12-13: the dev loop's startup reload spent 3.5 s here
+    (the Xcode "Verify web bundles" phase re-hashes ~22,000 files reload.sh had hashed moments before);
+    file_digest's reads were 2.6 s of a 4.4 s --verify-stamp."""
+
+    RACY_NS = 2_000_000_000
+    VERSION = 1
+
+    def __init__(self):
+        self.path = None
+        self.entries = {}
+        self.dirty = False
+        where = os.environ.get("CMUX_WEB_BUNDLE_KEY_CACHE", "")
+        if where == "0":
+            return
+        if not where:
+            base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), "Library", "Caches")
+            where = os.path.join(base, "cmux-next-web-bundle-key")
+        self.dir = where
+        self.root = None
+
+    def bind(self, root):
+        if not getattr(self, "dir", None) or self.root is not None:
+            return
+        self.root = os.path.realpath(root)
+        name = hashlib.sha256(os.fsencode(self.root)).hexdigest()[:24]
+        self.path = os.path.join(self.dir, f"{name}.json")
+        with contextlib.suppress(OSError, ValueError):
+            with open(self.path) as f:
+                data = json.load(f)
+            if data.get("version") == self.VERSION and data.get("root") == self.root:
+                self.entries = data.get("files", {})
+
+    def digest(self, path, st=None):
+        if self.path is None:
+            return _read_digest(path)
+        if st is None:
+            st = os.stat(path)
+        sig = [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        key = os.path.abspath(path)
+        hit = self.entries.get(key)
+        if hit and hit[0] == sig:
+            return hit[1]
+        digest = _read_digest(path)
+        import time
+        settled = time.time_ns() - self.RACY_NS
+        if st.st_mtime_ns < settled and st.st_ctime_ns < settled:
+            self.entries[key] = [sig, digest]
+            self.dirty = True
+        elif hit:
+            del self.entries[key]
+            self.dirty = True
+        return digest
+
+    def save(self, seen=None):
+        if self.path is None or not self.dirty:
+            return
+        files = self.entries if seen is None else {k: v for k, v in self.entries.items() if k in seen}
+        with contextlib.suppress(OSError):
+            os.makedirs(self.dir, exist_ok=True)
+            self.prune()
+            tmp = f"{self.path}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
+                json.dump({"version": self.VERSION, "root": self.root, "files": files}, f, separators=(",", ":"))
+            os.replace(tmp, self.path)
+
+
+    PRUNE_AGE_S = 14 * 86400
+
+    def prune(self):
+        """Drop other checkouts' caches (one file each, ~6 MB) untouched for PRUNE_AGE_S: a removed checkout's file
+        goes by itself."""
+        import time
+        cutoff = time.time() - self.PRUNE_AGE_S
+        with contextlib.suppress(OSError):
+            for entry in os.scandir(self.dir):
+                with contextlib.suppress(OSError):
+                    if entry.name.endswith((".json", ".tmp")) and entry.stat().st_mtime < cutoff:
+                        os.unlink(entry.path)
+
+
+DIGESTS = DigestCache()
+
+
+def file_digest(path, st=None):
+    return DIGESTS.digest(path, st)
 
 
 def declared_bun_version(root):
@@ -669,11 +780,19 @@ def manifest_matches_toolchain(manifest, bun, node):
 def source_key(root):
     h = hashlib.sha256()
     h.update(b"web-bundle-toolchain\0" + toolchain_identity(root).encode())
+    DIGESTS.bind(root)
+    seen = set()
     for rel in git_files(root, source_inputs(root)):
         path = os.path.join(root, rel)
         # A tracked file deleted in the worktree is listed but absent.
-        if os.path.isfile(path) and not os.path.islink(path):
-            h.update(os.fsencode(rel) + b"\0" + file_digest(path).encode() + b"\n")
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode):
+            seen.add(os.path.abspath(path))
+            h.update(os.fsencode(rel) + b"\0" + file_digest(path, st).encode() + b"\n")
+    DIGESTS.save(seen)
     return h.hexdigest()
 
 

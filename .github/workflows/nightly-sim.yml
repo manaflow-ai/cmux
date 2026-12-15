@@ -13,6 +13,10 @@ on:
   # its tests, the cmux-infra overlay and origin-net.sh), drafts included.
   workflow_call:
   workflow_dispatch:
+  # Register this workflow for dispatch without running the simulation a second time.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/nightly-sim.yml]
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -22,7 +26,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: nightly-sim-${{ github.event.pull_request.number || github.sha }}
+  # pr-router.yml calls this on a ready_for_review or a ready-to-land/full-ci labeled event at the push run's head:
+  # those runs take a group of their own, so they never cancel the push's run.
+  group: nightly-sim-${{ github.event.pull_request.number || github.sha }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
   cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
@@ -112,12 +118,18 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_stepgraph.py
 
+      - name: Base-diff gates judge a push against the commit before it
+        timeout-minutes: 2
+        run: python3 tests/test_nightly_sim_push_baseline.py
+
       # Leo, 2026-12-11: "we should keep investigating these/be able to rapidly simulate and test correctness for
       # these. in fact, almost all of our ci should continue to pursue these". A change to step order or the
       # critical path (async notarization, overlap, preempt and resume) meets these invariants in about a second:
       # nothing publishes before the staple, no two concurrent pieces of work share a lock or dir, background work is
       # joined, and a resume never meets a strict join of work it did not start. Only violations this pull request
-      # adds over its base fail.
+      # adds over its base fail. A push run (the trigger that registers this workflow) checks what that push adds
+      # over the tip before it (HEAD^1), as a pull request does; with no baseline it failed on violations already on the base
+      # (tests/test_nightly_sim_push_baseline.py).
       - name: Step graph of nightly-next-one (publish after staple, no shared lock or dir, resume-safe joins)
         timeout-minutes: 3
         env:
@@ -125,7 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           base=()
-          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          if { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; } && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
           python3 scripts/nightly-sim/stepgraph.py check ${base[@]+"${base[@]}"}
 
       - name: RC dry run chain rules
@@ -148,7 +160,7 @@ jobs:
             https://raw.githubusercontent.com/manaflow-ai/cmux/main/.github/workflows/rc-intel-dry-run.yml \
             || { echo "::warning::main's rc-intel-dry-run.yml could not be read; the RC dry run chain is not checked"; exit 0; }
           base=()
-          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          if { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; } && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
           python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" ${base[@]+"${base[@]}"}
 
       # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a

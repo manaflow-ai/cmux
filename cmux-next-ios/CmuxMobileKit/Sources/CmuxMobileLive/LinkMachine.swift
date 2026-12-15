@@ -87,6 +87,11 @@ public struct LinkMachine: Sendable {
         /// (again): its host may have restarted under a live link, whose
         /// peer is then gone. Probe now, not at the next heartbeat.
         case macSignaled
+        /// A presence frame says the target Mac's signaling socket is still open but has gone
+        /// quiet (the service's `awake: false`: no ping from the Mac within 45 s). The opposite
+        /// of ``macSignaled``: nothing about the Mac is newly reachable, so a dial in flight or
+        /// a retry wait is left alone. A live link is probed, as for any presence frame.
+        case macQuiet
         /// The phone's network changed or came back (the path monitor). A
         /// dial in flight started on the old path, and its offer may have
         /// gone out on a socket that died with it: start it again on the new
@@ -435,6 +440,9 @@ public struct LinkMachine: Sendable {
             case .connecting(_, let attempt): return redialRacing(attempt: attempt)
             default: return []
             }
+        case .macQuiet:
+            if case .connected = phase { return [.quickProbe(generation: generation)] }
+            return []
         case .networkChanged:
             switch phase {
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
@@ -463,6 +471,21 @@ public struct LinkMachine: Sendable {
             default: return []
             }
         }
+    }
+
+    /// What a `presence` frame for the target Mac tells the machine: nil for an offline one (the
+    /// target's `isOnline` carries that, ``Event/target``).
+    ///
+    /// The service sends a frame for an online Mac in two opposite cases. Its socket connected,
+    /// or it pings again after a silence (`awake` true, or nil before a new socket's first ping):
+    /// the Mac is newly reachable (``Event/macSignaled``). Or its socket is still open and went
+    /// quiet (`awake` false, sent 46 s after its last ping, team-hub.ts `announceFlips`): the Mac
+    /// is asleep, cut off or stopped, and a dial started now reaches nobody
+    /// (``Event/macQuiet``). Read as the first, that frame restarted a dial in flight while the
+    /// Mac was still away (2026-12-13, verify/T3b).
+    public static func presenceEvent(online: Bool, awake: Bool?) -> Event? {
+        guard online else { return nil }
+        return awake == false ? .macQuiet : .macSignaled
     }
 
     /// Whether a link that dial `generation` brought up is the link: the current dial's, or
@@ -688,5 +711,97 @@ extension LinkMachine {
     public static func focusFollowsPresenceAgain(_ mac: MacDevice?, linkConnected: Bool, standby: Bool) -> Bool {
         guard let mac else { return false }
         return !mac.isOnline && !linkConnected && !standby
+    }
+
+    /// The Mac Chief belongs to. Each Mac (each build) runs its own Chief with its own
+    /// conversation, so Chief does not go where the focus falls: a focus that moved to another
+    /// online Mac because Chief's Mac dropped off (``target(in:remembered:current:linked:)``) is
+    /// not the person's choice, and following it swapped the conversation on screen for another
+    /// Mac's, often one that holds nothing but its welcome (Aziz, 2026-12-13: "when my phone isnt
+    /// connected to my mac for even a moment i get shown a placeholder chief conversation. I
+    /// should be shown whatever is stored on disk"). Chief stays with `current` while that Mac is
+    /// listed: its conversation as this phone keeps it shows until the link is back, and what is
+    /// sent meanwhile waits for it.
+    ///
+    /// It moves to the Mac the person picked (`picked`: "Chief on" in Chief's menu, the
+    /// Workspaces filter, opening one of a Mac's workspaces), and to the focus when it has no Mac
+    /// yet or its Mac left the list (`listed`).
+    public static func chiefMac(current: String?, picked: String?, focused: String?, listed: Set<String>) -> String? {
+        if let picked, listed.contains(picked) { return picked }
+        if let current, listed.contains(current) { return current }
+        return focused
+    }
+}
+
+// MARK: Log words
+
+extension LinkMachine.Event {
+    /// The event's name in the link log (`link event NAME ...`): a fixed word and its generation,
+    /// never a reason's text.
+    var logName: String {
+        switch self {
+        case .target(let target): target.map { "target(\($0.isOnline ? "online" : "offline"))" } ?? "target(none)"
+        case .transport: "transport"
+        case .relayOnly: "relayOnly"
+        case .blockUDP: "blockUDP"
+        case .dialSucceeded(let generation, _): "dialSucceeded(\(generation))"
+        case .dialFailed(let generation, _): "dialFailed(\(generation))"
+        case .networkBlocked(let generation, _): "networkBlocked(\(generation))"
+        case .linkUpdated(let generation, _, _): "linkUpdated(\(generation))"
+        case .mediaUpdated(let generation, _): "mediaUpdated(\(generation))"
+        case .linkDropped(let generation, _): "linkDropped(\(generation))"
+        case .retryDue(let generation): "retryDue(\(generation))"
+        case .foreground: "foreground"
+        case .open: "open"
+        case .background: "background"
+        case .resume: "resume"
+        case .resumed: "resumed"
+        case .probeFailed(let generation, _): "probeFailed(\(generation))"
+        case .macSignaled: "macSignaled"
+        case .macQuiet: "macQuiet"
+        case .networkChanged: "networkChanged"
+        case .signedOut(let generation): "signedOut(\(generation))"
+        case .standbyAlive(let generation, _, _): "standbyAlive(\(generation))"
+        case .standbyLost(let generation): "standbyLost(\(generation))"
+        case .standbySettled(let generation): "standbySettled(\(generation))"
+        }
+    }
+
+    /// Events that come many times a minute and usually change nothing: logged only when they
+    /// had an effect or moved the phase.
+    var isRoutine: Bool {
+        switch self {
+        case .target, .open, .foreground, .linkUpdated, .mediaUpdated: true
+        default: false
+        }
+    }
+}
+
+extension LinkMachine.Effect {
+    var logName: String {
+        switch self {
+        case .dial(let generation, _, _): "dial(\(generation))"
+        case .close: "close"
+        case .scheduleRetry(let generation, _): "scheduleRetry(\(generation))"
+        case .probe(let generation): "probe(\(generation))"
+        case .quickProbe(let generation): "quickProbe(\(generation))"
+        case .keepStandby: "keepStandby"
+        case .promoteStandby(let generation): "promoteStandby(\(generation))"
+        case .closeStandby: "closeStandby"
+        case .handOver(let generation): "handOver(\(generation))"
+        }
+    }
+}
+
+extension LinkMachine.Phase {
+    var logName: String {
+        switch self {
+        case .idle: "idle"
+        case .macOffline: "macOffline"
+        case .connecting(_, let attempt): "connecting(\(attempt))"
+        case .connected: "connected"
+        case .waiting(_, let attempt, _, _): "waiting(\(attempt))"
+        case .signedOut: "signedOut"
+        }
     }
 }

@@ -727,3 +727,13 @@ fn host_tool(name: &str) -> PathBuf {
         })
         .clone()
 }
+
+/// The acpmux home of this test process: the hermetic HOME's `.acpmux`, the same for every file.
+/// `acpmux::config::set_home_override` is process-wide and only its first call counts, so in a
+/// test binary that runs many files (`stand_in_tests/main.rs`) a file that named its own home
+/// read and wrote a folder the process did not use. Every file asks here instead.
+pub fn process_home() -> PathBuf {
+    let account = PathBuf::from(std::env::var_os("HOME").expect("the hermetic HOME"));
+    acpmux::config::set_home_override(acpmux::config::default_home_in(&account));
+    acpmux::config::home()
+}

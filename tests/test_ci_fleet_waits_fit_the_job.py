@@ -110,9 +110,14 @@ class FleetWaitsFitTheJob(unittest.TestCase):
             self.assertIn("JOB_STARTED_AT=$(date +%s)", steps[clock]["run"])
             # The wait is bounded, TERM first: GNU timeout on Linux, scripts/ci/timeout.sh where runs-on can be a Mac (#68328).
             self.assertRegex(steps[fleet]["run"], r"timeout -s TERM|scripts/ci/timeout\.sh --kill-after=", job)
+            # A base push asks the fleet's base-verdict class and a pull request keeps pr (cmux#82412, cmux#82517):
+            # at pr a base run's rows sat "still queued after 30 min" and ended exit 124 having run nothing.
+            # tests/test_swift_linux_packages.py runs both events through a stand-in client.
+            self.assertIn("priority=pr", steps[fleet]["run"], job)
+            self.assertIn("priority=base-verdict", steps[fleet]["run"], job)
+            self.assertIn('--priority "$class"', steps[fleet]["run"], job)
         fallback_run = next(s["run"] for s in wf["jobs"][fallback]["steps"] if CALL.search(s.get("run") or ""))
-        # Recovery rows must outrank ordinary agent work, with the row's budget as the controller deadline.
-        self.assertIn("--priority pr", fallback_run)
+        # The row's budget is the controller deadline, so a busy Mac queue cannot outlive the job.
         self.assertIn('--deadline "${budget}s"', fallback_run)
 
 

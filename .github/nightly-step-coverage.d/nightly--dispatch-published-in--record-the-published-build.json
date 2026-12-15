@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "dispatch-published-in",
+  "step": "Record the published build",
+  "nightly_only": "records a publication's job outputs (scripts/ci/nightly_published_build.py pack; tests/test_nightly_next_tail_off_push_group.py)"
+}

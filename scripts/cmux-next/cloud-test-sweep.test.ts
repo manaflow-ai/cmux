@@ -30,6 +30,15 @@ describe("stalePicks", () => {
     expect(stalePicks(rows, NOW, DAY)).toEqual([]);
   });
 
+  test("a Cloud v2 chat machine past the window goes even while something keeps waking it", () => {
+    // 2026-12-14: 13 cv2-m_* chat machines the hourly app-chat control left on the production probe account, each
+    // woken every few minutes (last_active fresh), so the idle rule kept them all while the account sat at 18 of 20.
+    const v2 = (id: string, ageH: number, workspace = `cv2-m_${id}`) => ({ ...row(id, "running", ageH, 0), workspace });
+    const ids = stalePicks([v2("old", 10), v2("young", 2), { ...v2("pausedv2", 9), status: "paused" }, v2("notv2", 10, "ws_1"), { ...v2("gone", 10), status: "deleting" }], NOW, 6 * H).map((p) => p.id);
+    expect(ids).toEqual(["old", "pausedv2"]);
+    expect(stalePicks([v2("old", 10)], NOW, 6 * H)[0].why).toContain("Cloud v2 chat machine");
+  });
+
   test("on a shared team only the given creator's machines are picked", () => {
     const ids = stalePicks([row("mine", "paused", 30, null, "u1"), row("theirs", "paused", 30, null, "u2"), { ...row("none", "paused", 30), creator: undefined }], NOW, DAY, "u1").map((p) => p.id);
     expect(ids).toEqual(["mine"]);

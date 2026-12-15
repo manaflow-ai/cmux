@@ -565,7 +565,8 @@ class DecideTests(unittest.TestCase):
         state["part_stored"] = {"web-ui-god": {"at": stored_at, "incomplete": "transcript-replay-god: timed out"},
                                 "web-ui": {"at": stored_at}, "diff-viewer": {"at": stored_at}}
         state["part_rows"] = {"webui.god_ratio.chat_open.compact.latest@h": {"p95": 1, "at": stored_at},
-                              "webui.god_ratio.transcript_replay.long.token_ms@h": {"p95": 1.5, "at": cron.iso(T0)}}
+                              "webui.god_ratio.transcript_replay.long.token_ms@h": {"p95": 1.5, "at": cron.iso(T0)},
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": {"p95": 0, "at": stored_at}}
         todo = ["diff-viewer", "web-ui", "web-ui-god"]
         self.assertEqual(cron.part_order(state, todo, t), ["web-ui-god", "diff-viewer", "web-ui"])
         # Once a run stores the goal's rows the part is fresh again and keeps its place.
@@ -574,8 +575,25 @@ class DecideTests(unittest.TestCase):
 
     def test_a_part_without_goal_rows_is_never_due_for_them(self):
         state = cron.empty_state(T0)
-        self.assertFalse(cron.goal_rows_missing(state, "web-ui", {"at": cron.iso(T0)}))
+        self.assertFalse(cron.goal_rows_missing(state, "diff-viewer", {"at": cron.iso(T0)}))
         self.assertFalse(cron.goal_rows_missing(state, "chat-anim", {"at": cron.iso(T0)}))
+
+    def test_a_web_ui_store_without_its_idle_wakeup_rows_stays_due_and_is_side_asked(self):
+        # 2026-12-14: tip 53f79be8's web-ui run (13:16Z) lost its headless shell mid-job and stored 22 rows, none of
+        # webui.chat_switch.*.idle_wakeups (NOW's idle_cpu_wakeups_per_s, goal idle-cpu-wakeups); its date moved, the
+        # part was not a goal part, so no side ask at a newer tip either, and the row read 31 h old.
+        self.assertEqual(cron.side_goal("web-ui"), "idle-cpu-wakeups")
+        self.assertTrue(cron.side_servable("web-ui"))
+        state = cron.empty_state(T0)
+        stored_at = cron.iso(at(1))
+        stored = {"at": stored_at, "rows": 22, "incomplete": "chat-switch: exit 1"}
+        state["part_stored"] = {"web-ui": stored, "diff-viewer": {"at": stored_at}}
+        state["part_rows"] = {"webui.ui.composer.idle_wakeups@h": {"p95": 0, "at": stored_at},
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": {"p95": 0, "at": cron.iso(T0)}}
+        self.assertTrue(cron.goal_rows_missing(state, "web-ui", stored))
+        self.assertEqual(cron.part_order(state, ["diff-viewer", "web-ui"], at(2)), ["web-ui", "diff-viewer"])
+        state["part_rows"]["webui.chat_switch.read_ahead.idle_wakeups@h"]["at"] = stored_at
+        self.assertFalse(cron.goal_rows_missing(state, "web-ui", stored))
 
     def test_the_sim_parts_that_failed_last_time_still_go_first_for_their_goal(self):
         # Tip c2b1760e0a63 (2026-11-26): both sim parts failed at b4a3f5019f7f and stored no row, so they sat behind the
@@ -931,6 +949,20 @@ class FinishTests(OneRunRule):
         self.assertEqual(self.measured(state, "d" * 40, {"t.e2e": row(5.1)}, 3), "recovered")
         self.assertEqual(state["last_good"]["sha"], "d" * 40)
         self.assertEqual(state["regressions"], [])
+
+    def test_an_open_regression_keeps_its_newest_reading_beside_first_bad(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)
+        self.measured(state, "b" * 40, {"t.e2e": row(9.0)}, 1)
+        self.assertEqual(self.measured(state, "c" * 40, {"t.e2e": row(9.4)}, 50), "still")
+        reg = state["regressions"][0]
+        self.assertEqual(reg["first_bad"]["sha"], "b" * 40, "the detection stays")
+        self.assertEqual(reg["first_bad"]["measured_at"], cron.iso(at(1)))
+        self.assertEqual(reg["latest"]["sha"], "c" * 40)
+        self.assertEqual(reg["latest"]["p95"], 9.4)
+        self.assertEqual(reg["latest"]["measured_at"], cron.iso(at(50)), "a newer tip shows its own date")
+        self.bisected(state, "d" * 40, {"t.e2e": row(9.1)}, 51)
+        self.assertEqual(state["regressions"][0]["latest"]["sha"], "c" * 40, "a bisect step is no newer reading")
 
     def test_a_rows_history_is_dated_when_its_part_ran_not_when_the_tip_was_judged(self):
         # 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262, the tip was judged at 18:17Z, and NOW kept
@@ -4896,6 +4928,39 @@ class NoHostTipTests(OneRunRule):
         self.assertNotIn("web-ui-ladder", cur["parts_todo"], "a second Chrome setup failure ends it")
 
 
+class LateNoHostResultTests(unittest.TestCase):
+    """2026-12-13: tip 01b3712c asked the controller for its Mac batch at 09:38Z. At 12:37Z no_host_for_tip ended every
+    Mac part still to do as no_host, but the controller kept the batch and ran it on
+    another bench host: tabs, switch, chat-anim and seven more finished between 13:20Z and 17:55Z, and result_refusal dropped
+    each one ("not for the measurement in flight") because no_host had taken it out of parts_todo. tabs-keep-speed had
+    no row since 12-08 while its part ran green. A done result of a part the measurement in flight ended as no_host
+    measured it after all: it is stored."""
+
+    PARTS = ["build", "motion", "tabs", "web-ui-flat"]
+    SHA = "a" * 40
+
+    def ended_no_host(self):
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.SHA, None, lambda sha: self.PARTS, None, controller_route=True)
+        cur = state["current"]
+        for name in ("motion", "tabs"):
+            cur["parts"][name] = {"state": "no_host", "reason": "no measure host took a Mac part for 2 h"}
+            cur["parts_todo"].remove(name)
+        return state
+
+    def test_a_late_done_result_of_a_no_host_part_is_stored_not_dropped(self):
+        state = self.ended_no_host()
+        value = {"part": "tabs", "sha": self.SHA, "state": "done", "step_id": "late-1", "ended_at": cron.iso(at(6))}
+        self.assertIsNone(cron.result_refusal(state, value))
+        self.assertIn("not for the measurement in flight",
+                      cron.result_refusal(state, {**value, "sha": "b" * 40}), "another commit's result is still dropped")
+        cur = state["current"]
+        self.assertTrue(cron.reopen_late_no_host(cur, "tabs"))
+        self.assertIn("tabs", cur["parts_todo"])
+        self.assertFalse(cron.reopen_late_no_host(cur, "tabs"), "reopened once")
+        self.assertFalse(cron.reopen_late_no_host(cur, "web-ui-flat"), "a Linux part is never no_host-reopened")
+
+
 class PendingAndBuildingTests(unittest.TestCase):
     """Review 2 of the host-keyed rows: a pending value is confirmed only by the next tip measurement on its own host,
     which the tip pin steers there; a baseline still building takes no regressed value."""
@@ -5940,7 +6005,8 @@ class StalePartFirstTests(unittest.TestCase):
                               "infinite_tabs.mac.memory_vs_empty@h": dict(state["part_stored"]["infinite-tabs"]),
                               "chat_snappy.none.send_paint@h": dict(state["part_stored"]["chat-snappy"]),
                               "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"]),
-                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"])}
+                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"]),
+                              "webui.chat_switch.read_ahead.idle_wakeups@h": dict(state["part_stored"]["web-ui"])}
         return state, now
 
     def test_a_part_past_the_bound_runs_before_a_yielding_one(self):
@@ -7418,7 +7484,7 @@ class SideLinuxRequestTests(unittest.TestCase):
         # daemon-restart and coord-sim, tagged later that day) go after every stored one.
         unstored = {"web-ui-fidelity", "web-ui-orchestrator", "web-ui-settled", "web-ui-memory", "web-ui-god-curve",
                     "infinite-items", "web-ui-ladder-500", "chat-search", "terminal-scroll", "daemon-restart",
-                    "coord-sim"}
+                    "coord-sim", "web-ui"}
         self.assertEqual(set(asked[4:]), unstored)
         # The shortest job first on a tie: web-ui-ladder's 55 minutes, web-ui-flat-grown's 65, then web-ui-flat's 90
         # (its paired streaming windows since cmux#67792 run past the 55 it had).
@@ -7467,7 +7533,9 @@ class SideLinuxRequestTests(unittest.TestCase):
                            # 11-28 22:11Z with 26 Mac parts yielded, so its 11-28 row (54.7 ms) held the goal after
                            # cmux#65323 (18.0 ms p95 at feat-cmux-next 1254d28) merged at 06:19Z.
                            ("chat-search", "chat-history-search"), ("terminal-scroll", "terminal-scroll-integrity"),
-                           ("daemon-restart", "restart-to-chat"), ("coord-sim", "sessions-2000-attached")):
+                           ("daemon-restart", "restart-to-chat"), ("coord-sim", "sessions-2000-attached"),
+                           # 2026-12-14: web-ui's chat_switch idle wakeups are NOW's idle_cpu_wakeups_per_s.
+                           ("web-ui", "idle-cpu-wakeups")):
             self.assertEqual(cron.side_goal(part), goal, part)
         state = self.state()
         state["part_stored"]["web-ui-orchestrator"] = {"sha": self.CDF, "at": "2026-11-28T03:33:15Z", "rows": 5}
@@ -7478,7 +7546,7 @@ class SideLinuxRequestTests(unittest.TestCase):
     # reads but untagged is never side-asked at a newer tip, and its row waits on the Mac pass of the measurement in
     # flight (four such parts until 2026-11-29; see the test above).
     LINUX_NO_GOAL = frozenset({
-        "diff-viewer", "web-ui", "web-ui-scale", "web-ui-growth", "web-ui-million", "web-ui-scroll-up",
+        "diff-viewer", "web-ui-scale", "web-ui-growth", "web-ui-million", "web-ui-scroll-up",
         "web-ui-typing", "web-ui-scroll", "web-ui-power-user", "chat-disk",
         "cloud-claim"})
 

@@ -117,7 +117,7 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
   expect(stepLabels()).toEqual(defaultSteps);
 });
 
-test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall actions", async () => {
+test("renders MobileQR with default App Store URL, custom URL, and PricingWall actions", async () => {
   const defaultQr = await mount(
     makePayload({
       stage: "iPhone",
@@ -126,7 +126,7 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
     }),
   );
-  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/FFa4a52f");
+  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("apps.apple.com/us/app/cmux/id6783338052");
 
   const qr = await mount(
     makePayload({
@@ -135,14 +135,14 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
       featureFlags: {
         pricingWall: false,
         mobileQR: true,
-        mobileQRURL: "https://testflight.apple.com/join/Custom99",
+        mobileQRURL: "https://apps.apple.com/us/app/cmux/id9999999999",
       },
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
-      mobileQRURL: "https://testflight.apple.com/join/Custom99",
+      mobileQRURL: "https://apps.apple.com/us/app/cmux/id9999999999",
     }),
   );
   expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("cmux on iPhone");
-  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/Custom99");
+  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("apps.apple.com/us/app/cmux/id9999999999");
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.src).toContain("data:image/png;base64");
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);

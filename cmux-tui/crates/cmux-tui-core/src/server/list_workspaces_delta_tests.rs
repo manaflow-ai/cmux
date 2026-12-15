@@ -305,3 +305,74 @@ fn a_list_without_since_is_byte_identical_and_the_capability_is_advertised() {
     );
     mux.shutdown();
 }
+
+/// A whole row as the tree renders it: slim fields (`name`, a tab's `title`) and fields the slim
+/// row leaves out (a tab's `terminal_state` and `size`).
+fn restored_row(id: u64, name: &str, state: &str, cols: u64) -> Value {
+    json!({
+        "id": id, "key": format!("k{id}"), "name": name,
+        "screens": [{"id": id * 10, "active": true, "panes": [{"id": id * 100, "active_tab": 0, "tabs": [{
+            "surface": id * 1000, "kind": "terminal", "title": "zsh", "dead": false,
+            "terminal_state": state, "size": {"cols": cols, "rows": 40},
+            "supports_clear_history_key_fallback": cols > 0,
+        }]}]}],
+    })
+}
+
+fn restored_tree(rows: Vec<Value>) -> Value {
+    json!({"workspace_revision": 1, "pane_revision": 1, "groups": [], "workspaces": rows})
+}
+
+/// A phone reads slim rows. After a snapshot's pages, its catch-up carries the rows whose slim
+/// row changed, not every row the tree renders differently: after the Mac's daemon restarted,
+/// each restored terminal's state and size settled after the pages were cut, and the catch-up
+/// sent the phone 180 to 258 KB of rows it held already, 18 to 46 s on a slow link (2026-12-13).
+#[test]
+fn a_slim_catch_up_leaves_out_rows_that_changed_only_outside_the_slim_row() {
+    let delta = crate::workspace_delta::WorkspaceDelta::new(256);
+    let before = restored_tree((1..=300).map(|id| restored_row(id, "w", "adopting", 0)).collect());
+    let (cursor, _pin) = delta.pinned_cursor(|| "r1".to_string(), || Ok(before.clone())).unwrap();
+    // Every terminal settles (state and size: not in the slim row); one workspace is renamed.
+    let after = restored_tree(
+        (1..=300)
+            .map(|id| restored_row(id, if id == 7 { "renamed" } else { "w" }, "running", 80))
+            .collect(),
+    );
+    let ask = |slim: bool| {
+        delta
+            .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, slim)
+            .unwrap()
+    };
+    let whole = ask(false);
+    assert_eq!(whole["changed"].as_array().map(Vec::len), Some(300), "a full-row reader gets each");
+    let slim = ask(true);
+    assert_eq!(slim["delta"], json!(true), "{slim}");
+    let changed = slim["changed"].as_array().unwrap();
+    println!(
+        "SLIM-CATCH-UP rows=300 whole_bytes={} slim_reader_bytes={} slim_reader_rows={}",
+        whole.to_string().len(),
+        slim.to_string().len(),
+        changed.len()
+    );
+    assert_eq!(changed.iter().map(|row| row["id"].as_u64().unwrap()).collect::<Vec<_>>(), [7]);
+    assert_eq!(slim["removed"], json!([]));
+    // The cursor moves all the same: the next catch-up starts past these changes.
+    assert_eq!(slim["seq"], whole["seq"]);
+}
+
+/// A row that comes or goes is a slim change, whatever its fields.
+#[test]
+fn a_slim_catch_up_still_carries_rows_that_came_or_went() {
+    let delta = crate::workspace_delta::WorkspaceDelta::new(256);
+    let before = restored_tree((1..=5).map(|id| restored_row(id, "w", "running", 80)).collect());
+    let (cursor, _pin) = delta.pinned_cursor(|| "r1".to_string(), || Ok(before.clone())).unwrap();
+    let after = restored_tree(
+        [1, 2, 4, 5, 6].into_iter().map(|id| restored_row(id, "w", "running", 80)).collect(),
+    );
+    let slim = delta
+        .reply_or_stale(|| "r2".to_string(), || Ok(after.clone()), &cursor, true, true)
+        .unwrap();
+    assert_eq!(slim["changed"].as_array().unwrap().len(), 1, "{slim}");
+    assert_eq!(slim["changed"][0]["id"], json!(6));
+    assert_eq!(slim["removed"], json!([3]));
+}

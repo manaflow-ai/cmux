@@ -40,7 +40,7 @@ fn cli(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     cmd.args(args)
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(crate::daemon_env::chat_folder(&dir));
+        .current_dir(crate::daemon_env::chat_folder(dir));
     cmd.envs(env.iter().copied());
     cmd.output().unwrap()
 }

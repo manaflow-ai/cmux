@@ -42,6 +42,13 @@
 //! `--pages`, `--page-kb` and the serve times are the daemon's, not flags. Windowed pages ask the
 //! snapshot by rows, three quarters of the first page's each, as the phone does.
 //!
+//! `--bandwidth-s N` measures the link's bandwidth windows instead of reading the list
+//! (`cmux_mobile_link::bandwidth`, the same code the phone and the Mac's host run): for N
+//! seconds the Mac sends what `--chat-kbs` offers and the phone uploads what `--up-kbs` offers,
+//! both ends close a window every ten seconds, and each window is printed as its own JSON line
+//! (`"window"`), then one summary line (`"bandwidth"`) with each end's estimate of its sending
+//! rate beside the shaper's `--mbit`.
+//!
 //! ```text
 //! cargo run --release -p cmux-mobile-link --features testing --example link_list_bench -- \
 //!     --row turn-tls --relay-rtt 300 --mbit 1.5 --chat-kbs 1000 --policy before
@@ -244,6 +251,10 @@ struct Args {
     window: u64,
     /// A real daemon's socket: the list's pages are its replies.
     daemon_sock: String,
+    /// Measure bandwidth windows for this many seconds instead of reading the list.
+    bandwidth_s: u64,
+    /// What the phone uploads beside it (KB/s offered), `--bandwidth-s` only.
+    up_kbs: u64,
     /// Every this many seconds the relayed path's round trip rises to `spike_ms` for
     /// `spike_hold_ms` (a cell handover, a relay that stalls), 0: never.
     spike_every_s: u64,
@@ -277,6 +288,8 @@ fn args() -> Args {
         limit_s: 300,
         window: 6,
         daemon_sock: String::new(),
+        bandwidth_s: 0,
+        up_kbs: 0,
         spike_every_s: 0,
         spike_ms: 3000,
         spike_hold_ms: 1500,
@@ -311,6 +324,8 @@ fn args() -> Args {
             "--redial-s" => parsed.redial_s = number(),
             "--limit" => parsed.limit_s = number(),
             "--window" => parsed.window = number().max(1),
+            "--bandwidth-s" => parsed.bandwidth_s = number(),
+            "--up-kbs" => parsed.up_kbs = number(),
             "--spike-every-s" => parsed.spike_every_s = number(),
             "--spike-ms" => parsed.spike_ms = number(),
             "--spike-hold-ms" => parsed.spike_hold_ms = number(),
@@ -524,8 +539,112 @@ struct Counters {
     browser: AtomicU64,
 }
 
+/// Every bandwidth window either end closed, with the end that closed it.
+type Windows = Arc<Mutex<Vec<(&'static str, cmux_mobile_link::bandwidth::Window)>>>;
+
+/// One end's bandwidth windows for the life of `link`: a reading a second, as the phone and the
+/// Mac's host take them.
+fn meter(side: &'static str, link: cmux_mobile_link::Link, windows: Windows) {
+    tokio::spawn(async move {
+        let mut meter = cmux_mobile_link::bandwidth::Windows::new();
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let closed = if link.is_closed() {
+                meter.flush(Instant::now())
+            } else {
+                meter.tick(link.bandwidth_reading())
+            };
+            if let Some(window) = closed {
+                windows.lock().unwrap_or_else(PoisonError::into_inner).push((side, window));
+            }
+            if link.is_closed() {
+                return;
+            }
+        }
+    });
+}
+
+fn window_json(side: &str, window: &cmux_mobile_link::bandwidth::Window) -> String {
+    let lanes: Vec<String> = window
+        .lanes
+        .iter()
+        .map(|lane| {
+            format!(
+                "{{\"lane\":\"{}\",\"bytes_out\":{},\"bytes_in\":{},\"queued_bytes\":{},\"queue_age_ms\":{},\"blocked_ms\":{}}}",
+                lane.lane, lane.bytes_out, lane.bytes_in, lane.queued_bytes_max, lane.queue_age_max_ms, lane.blocked_ms
+            )
+        })
+        .collect();
+    format!(
+        "{{\"window\":\"{side}\",\"ms\":{},\"verdict\":\"{}\",\"waited\":\"{}\",\"behind\":\"{}\",\"bytes_out\":{},\"bytes_in\":{},\
+         \"tx_kbps\":{},\"tx_kbps_p50\":{},\"tx_kbps_peak\":{},\"tx_samples\":{},\"tx_busy_ms\":{},\"tx_kbps_seen\":{},\"rx_kbps_p50\":{},\
+         \"rx_kbps_peak\":{},\"rtt_ms\":{},\"rtt_var_ms\":{},\"rtt_max_ms\":{},\"pings\":{},\"lost\":{},\"lanes\":[{}]}}",
+        window.ms,
+        window.verdict.name(),
+        window.waited.unwrap_or(""),
+        window.behind.unwrap_or(""),
+        window.bytes_out,
+        window.bytes_in,
+        optional(window.tx_kbps),
+        optional(window.tx_kbps_p50),
+        optional(window.tx_kbps_peak),
+        window.tx_samples,
+        window.tx_busy_ms,
+        window.tx_kbps_seen,
+        optional(window.rx_kbps_p50),
+        window.rx_kbps_peak,
+        optional(window.rtt_ms.map(u64::from)),
+        optional(window.rtt_var_ms.map(u64::from)),
+        optional(window.rtt_max_ms.map(u64::from)),
+        window.pings,
+        window.lost,
+        lanes.join(","),
+    )
+}
+
+/// One end's summary: the median and the spread of its windows' estimates, and its verdicts.
+fn side_json(side: &str, windows: &[(&'static str, cmux_mobile_link::bandwidth::Window)]) -> String {
+    let own: Vec<_> = windows.iter().filter(|(name, _)| *name == side).map(|(_, window)| window).collect();
+    let mut rates: Vec<u64> = own.iter().filter_map(|window| window.tx_kbps).collect();
+    rates.sort_unstable();
+    let rank = |p: usize| {
+        rates
+            .get((rates.len() * p).div_ceil(100).saturating_sub(1).min(rates.len().saturating_sub(1)))
+            .copied()
+    };
+    let count = |name: &str| own.iter().filter(|window| window.verdict.name() == name).count();
+    // What the other end received of this end's sending, over the same windows: the truth the estimate is held to.
+    let other: Vec<_> = windows.iter().filter(|(name, _)| *name != side).map(|(_, window)| window).collect();
+    let (received, over) =
+        other.iter().fold((0u64, 0u64), |(bytes, ms), window| (bytes + window.bytes_in, ms + window.ms));
+    let delivered = (received * 8).checked_div(over).unwrap_or(0);
+    format!(
+        "{{\"delivered_kbps\":{delivered},\"windows\":{},\"with_estimate\":{},\"tx_kbps\":{},\"tx_kbps_min\":{},\"tx_kbps_max\":{},\
+         \"rx_kbps_peak\":{},\"link_limited\":{},\"queue_limited\":{},\"app_limited\":{},\"peer_limited\":{},\"idle\":{},\
+         \"pings\":{},\"lost\":{}}}",
+        own.len(),
+        rates.len(),
+        optional(rank(50)),
+        optional(rates.first().copied()),
+        optional(rates.last().copied()),
+        own.iter().map(|window| window.rx_kbps_peak).max().unwrap_or(0),
+        count("link_limited"),
+        count("queue_limited"),
+        count("app_limited"),
+        count("peer_limited"),
+        count("idle"),
+        own.iter().map(|window| window.pings).sum::<u64>(),
+        own.iter().map(|window| window.lost).sum::<u64>(),
+    )
+}
+
 /// The Mac's end of one link: the three services.
-async fn serve(link: cmux_mobile_link::Link, daemon: Arc<Daemon>, args: Arc<Args>) {
+async fn serve(link: cmux_mobile_link::Link, daemon: Arc<Daemon>, args: Arc<Args>, windows: Windows) {
+    if args.bandwidth_s > 0 {
+        meter("mac", link.clone(), windows);
+    }
     while let Some(incoming) = link.accept().await {
         let (sender, mut receiver) = incoming.channel.split();
         match incoming.service.as_str() {
@@ -629,6 +748,13 @@ async fn serve(link: cmux_mobile_link::Link, daemon: Arc<Daemon>, args: Arc<Args
                     }
                 });
                 tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+            }
+            // The phone's upload: read and dropped.
+            "up" => {
+                tokio::spawn(async move {
+                    let _sender = sender;
+                    while receiver.recv().await.is_some() {}
+                });
             }
             _ => {}
         }
@@ -919,6 +1045,8 @@ async fn main() {
             std::process::exit(2);
         }
     }
+    let windows: Windows = Arc::default();
+    let mac_windows = Arc::clone(&windows);
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.expect("mac");
     {
         let (daemon, args) = (Arc::clone(&daemon), Arc::clone(&args));
@@ -935,7 +1063,12 @@ async fn main() {
                 else {
                     continue;
                 };
-                tokio::spawn(serve(connected.link, Arc::clone(&daemon), Arc::clone(&args)));
+                tokio::spawn(serve(
+                    connected.link,
+                    Arc::clone(&daemon),
+                    Arc::clone(&args),
+                    Arc::clone(&mac_windows),
+                ));
             }
         });
     }
@@ -988,6 +1121,28 @@ async fn main() {
                 }
             });
         }
+        if args.bandwidth_s > 0 {
+            meter("phone", link.clone(), Arc::clone(&windows));
+            if args.up_kbs > 0 {
+                let Ok(channel) = link.open("up", serde_json::json!({})).await else { continue 'links };
+                let rate = args.up_kbs * 1000;
+                tokio::spawn(async move {
+                    let began = Instant::now();
+                    let mut sent = 0u64;
+                    loop {
+                        let due = (began.elapsed().as_secs_f64() * rate as f64) as u64;
+                        if sent >= due {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                            continue;
+                        }
+                        if channel.send(Bytes::from(vec![0x5a; CHUNK])).await.is_err() {
+                            return;
+                        }
+                        sent = (sent + CHUNK as u64).max(due.saturating_sub(rate));
+                    }
+                });
+            }
+        }
         if args.probe_s > 0 {
             // A Mac whose signaling socket reconnects: the phone probes its link each time.
             let (link, every) = (link.clone(), Duration::from_secs(args.probe_s));
@@ -1002,7 +1157,12 @@ async fn main() {
             });
         }
         let lost = if args.drop_s > 0 { Instant::now() + Duration::from_secs(args.drop_s) } else { limit };
+        let measured = began + Duration::from_secs(args.bandwidth_s);
         let reading = async {
+            if args.bandwidth_s > 0 {
+                tokio::time::sleep_until(measured).await;
+                return true;
+            }
             loop {
                 match bind(&link, &args, &mut progress, began).await {
                     Bind::Whole => return true,
@@ -1027,6 +1187,32 @@ async fn main() {
         tokio::time::sleep(Duration::from_secs(args.redial_s)).await;
     }
     let seconds = began.elapsed().as_secs_f64();
+    if args.bandwidth_s > 0 {
+        // The meters close their last window on the tick after the link closed.
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        let windows = windows.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        for (side, window) in &windows {
+            println!("{}", window_json(side, window));
+        }
+        println!(
+            "{{\"bandwidth\":true,\"row\":\"{}\",\"path\":\"{}\",\"relay_rtt_ms\":{},\"mbit\":{},\"shaper_kbps\":{:.0},\"loss\":{},\
+             \"drop_s\":{},\"chat_kbs\":{},\"up_kbs\":{},\"seconds\":{:.1},\"dials\":{},\"mac\":{},\"phone\":{}}}",
+            args.row,
+            path,
+            args.relay_rtt_ms,
+            args.mbit,
+            args.mbit * 1000.0,
+            args.loss,
+            args.drop_s,
+            args.chat_kbs,
+            args.up_kbs,
+            seconds,
+            dials,
+            side_json("mac", &windows),
+            side_json("phone", &windows),
+        );
+        return;
+    }
     println!(
         "{{\"policy\":\"{}\",\"row\":\"{}\",\"path\":\"{}\",\"relay_rtt_ms\":{},\"mbit\":{},\"loss\":{},\
          \"chat_kbs\":{},\"browser_kbs\":{},\"drop_s\":{},\"pages\":{},\"page_kb\":{},\"serve_ms\":{},\

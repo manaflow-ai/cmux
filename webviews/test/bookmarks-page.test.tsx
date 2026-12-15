@@ -204,3 +204,26 @@ test("rows a scroll brings into view ask for their icons", async () => {
     Object.defineProperty(proto, "offsetHeight", offsetHeight);
   }
 });
+
+// Leo, 2026-12-11: "let's get middle clicking opening new tabs working in our built in browser. and i guess command
+// click or whatever as well." A middle click or a Cmd-double-click on a bookmark opens it in a new tab, decided by
+// the host as the bookmarks bar decides it; Cmd-click stays a multi-select.
+test("a middle click or Cmd-double-click on a bookmark opens it in a new tab", async () => {
+  const { provider } = await mount();
+  await key(search(), "ArrowDown");
+  await key(search(), "ArrowDown");
+  const row = activeRow()!;
+  expect(row.textContent).toContain("GitHub");
+  const opens = () => provider.calls.filter((call) => call.op === HostOps.open);
+  await act(async () => {
+    row.dispatchEvent(new dom.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  });
+  expect(opens().at(-1)?.params).toMatchObject({ disposition: "click", button: 2, command: false });
+  await act(async () => {
+    row.dispatchEvent(
+      new dom.window.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, metaKey: true }),
+    );
+  });
+  expect(opens().at(-1)?.params).toMatchObject({ disposition: "click", button: 0, command: true });
+  expect(opens().length).toBe(2);
+});
