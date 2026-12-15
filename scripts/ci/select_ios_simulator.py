@@ -72,6 +72,16 @@ def runtime_key_version(identifier: str):
     return (version_key({"version": tail[4:].replace("-", ".")}) + (0,))[:2]
 
 
+def supported_types(runtime) -> set[str]:
+    return {device["identifier"] for device in runtime.get("supportedDeviceTypes", []) if device.get("identifier")}
+
+
+def is_variant(runtime) -> bool:
+    """A device-specific runtime build, like iOS-27-2-iPhone19-4: same version, runs only its own devices."""
+    tail = str(runtime.get("identifier", "")).rsplit(".", 1)[-1]
+    return not re.fullmatch(r"iOS(-\d+)+", tail)
+
+
 def simctl(*args: str) -> str:
     return subprocess.check_output(["xcrun", "simctl", *args], text=True).strip()
 
@@ -145,6 +155,58 @@ def slot_device(slot: str, type_id: str, type_name: str, runtime_id: str):
     return {"udid": device["udid"], "name": name}
 
 
+def creatable(family: str, requested_version: str, sdk, preferred: list[str]):
+    """(runtime, device type) to create a `family` simulator from, either None when there is none, and the iOS
+    runtimes seen (to name them when there is none)."""
+    prefix = "iPad" if family == "ipad" else "iPhone"
+    seen = runtimes = [
+        runtime
+        for runtime in simctl_json("runtimes").get("runtimes", [])
+        if runtime.get("isAvailable", True)
+        and (
+            runtime.get("platform") == "iOS"
+            or "iOS" in runtime.get("name", "")
+            or runtime.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS")
+        )
+        and (sdk is None or (version_key(runtime) + (0,))[:2] <= sdk)
+    ]
+    device_types = [
+        device_type
+        for device_type in simctl_json("devicetypes").get("devicetypes", [])
+        if device_type.get("name", "").startswith(prefix)
+    ]
+    if requested_version:
+        runtimes = [
+            candidate
+            for candidate in runtimes
+            if candidate.get("version") == requested_version
+            or candidate.get("version", "").startswith(requested_version + ".")
+        ]
+    # A runtime that lists its device types must run one of this family. Xcode can also ship a
+    # device-specific variant (iOS-27-2-iPhone19-4) at the same version as the general runtime: it runs only
+    # its own devices, so the general one wins a tie.
+    family_types = {device_type["identifier"] for device_type in device_types}
+    runtimes = [candidate for candidate in runtimes
+                if not supported_types(candidate) or supported_types(candidate) & family_types]
+    runtime = max(runtimes, key=lambda candidate: (version_key(candidate), not is_variant(candidate)),
+                  default=None)
+    if runtime and supported_types(runtime):
+        device_types = [device for device in device_types if device["identifier"] in supported_types(runtime)]
+    if requested_version and runtime:
+        # These devices also run on iOS 17; newer hardware may not.
+        preferred = (
+            ["iPad Pro (11-inch) (4th generation)"]
+            if family == "ipad"
+            else ["iPhone 15", "iPhone 14"]
+        )
+    device_type = next(
+        (device for name in preferred for device in device_types if device.get("name") == name),
+        None,
+    )
+    device_type = device_type or (device_types[-1] if device_types else None)
+    return runtime, device_type, seen
+
+
 def main() -> None:
     family = os.environ["DEVICE_FAMILY"]
     if family not in {"iphone", "ipad"}:
@@ -175,46 +237,19 @@ def main() -> None:
     if requested_version:
         # Explicit compatibility runs always get their own simulator.
         selected = None
+    if "--check-runtime" in sys.argv[1:]:
+        # The workflow's "Ensure iOS simulator runtime": 0 when this family has a device or a runtime that can make
+        # one, else 1 and it downloads the iOS platform. A Mac with only a device-specific variant (an iPhone-only
+        # iOS-27-2-iPhone19-4) has an iOS runtime but none that runs an iPad.
+        if selected is not None or all(creatable(family, requested_version, sdk, preferred)[:2]):
+            raise SystemExit(0)
+        seen = creatable(family, requested_version, sdk, preferred)[2]
+        print(f"No iOS runtime here makes a {family} simulator; iOS runtimes: "
+              + (", ".join(f"{r.get('identifier')} ({len(supported_types(r))} device types)" for r in seen) or "none"),
+              file=sys.stderr)
+        raise SystemExit(1)
     if selected is None:
-        runtimes = [
-            runtime
-            for runtime in simctl_json("runtimes").get("runtimes", [])
-            if runtime.get("isAvailable", True)
-            and (
-                runtime.get("platform") == "iOS"
-                or "iOS" in runtime.get("name", "")
-                or runtime.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS")
-            )
-            and (sdk is None or (version_key(runtime) + (0,))[:2] <= sdk)
-        ]
-        device_types = [
-            device_type
-            for device_type in simctl_json("devicetypes").get("devicetypes", [])
-            if device_type.get("name", "").startswith(prefix)
-        ]
-        if requested_version:
-            runtimes = [
-                candidate
-                for candidate in runtimes
-                if candidate.get("version") == requested_version
-                or candidate.get("version", "").startswith(requested_version + ".")
-            ]
-        runtime = max(runtimes, key=version_key, default=None)
-        if requested_version and runtime:
-            supported = {device["identifier"] for device in runtime.get("supportedDeviceTypes", [])}
-            if supported:
-                device_types = [device for device in device_types if device["identifier"] in supported]
-            # These devices also run on iOS 17; newer hardware may not.
-            preferred = (
-                ["iPad Pro (11-inch) (4th generation)"]
-                if family == "ipad"
-                else ["iPhone 15", "iPhone 14"]
-            )
-        device_type = next(
-            (device for name in preferred for device in device_types if device.get("name") == name),
-            None,
-        )
-        device_type = device_type or (device_types[-1] if device_types else None)
+        runtime, device_type, seen = creatable(family, requested_version, sdk, preferred)
         if runtime is None or device_type is None:
             raise SystemExit(f"No available {family} simulator or creatable iOS runtime/device type found")
         if slot is not None:
