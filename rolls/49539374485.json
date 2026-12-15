@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49539374485",
+  "recorded_at": "2026-12-15T12:43:25Z",
+  "reason": "cmux-tui 198dddda93d3 changes the image's cmux-tui (pinned 39326f18b6c7)",
+  "dry_run": false,
+  "cmux_tui": "198dddda93d3b3db6c79ac8f00ba7eec209123ed",
+  "fixes": [
+    {
+      "sha": "81f3e568326445c1b43fa1e8eeb92994935ddd09",
+      "mergedAt": "2026-12-15T12:08:22+00:00",
+      "subject": "perf(message-preview): eliminate O(N^2) inline scans, skip image-free table cell parsing, and add zero-alloc ASCII paths (#84293)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T12:43:25Z",
+    "snapshot_id": "sh-16e06d9c8eee4f1e9467cafcf5aa6e12",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49539374485): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f0a45fa2b8fa5b8018a5818156760f2052624334",
+    "image": "cloud-native-auto-198dddda-49539374485-1",
+    "revision": "ci-49539374485-1",
+    "at": "2026-12-15T12:43:25Z"
+  },
+  "rolled_back": false
+}
