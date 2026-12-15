@@ -735,23 +735,30 @@ FLOW_AFTER = "flow/after-"
 
 
 def frame_failures(captures: list[dict], before: dict) -> list[str]:
-    """A change in one theme cannot excuse a duplicate in the other. Steps have no NIGHTLY counterpart.
+    """A change in one theme cannot excuse a duplicate in the other.
 
     A look whose flow ran (hot-verify.py flow_pass: flow/before-NAME.png and flow/after-NAME.png) is judged by the
     flow's pairs: they are the screens the change shows, and after/ is the launch screen the flow starts from. The
     look fails when every flow pair is unchanged, never because the launch screen is. cmux#74932 (2026-12-14): its
     chat-snapshot flow drove the changed screen, the verdict diffed only Chief Home and failed "before/after dark.png
-    unchanged" (Leo asked that such looks be caught before they land)."""
+    unchanged" (Leo asked that such looks be caught before they land).
+
+    Step shots with a NIGHTLY pair (before/steps/NAME.png: hot-verify.py look runs the steps on both copies) judge
+    the look the same way: the click-through leaves the window on the change's screen, which the theme pair is not.
+    cmux#83006 (2026-12-15): steps/appearance-theme.png showed the new tiles, and the look failed "before/after
+    dark.png unchanged" and posted nothing."""
     failures = []
     after = {}
     flow = [c for c in captures if str(c.get("name") or "").startswith(FLOW_AFTER)]
+    steps = [c for c in captures if str(c.get("name") or "").startswith("steps/")
+             and c.get("verdict") in ("same", "changed")]
     for cap in captures:
         name = cap.get("name")
         if not isinstance(name, str) or not name.startswith("after/"):
             continue
         frame = name.removeprefix("after/")
         after[frame] = cap.get("sha256")
-        if cap.get("verdict") == "same" and not flow:
+        if cap.get("verdict") == "same" and not flow and not steps:
             failures.append(f"before/after {frame} unchanged")
     paired = [c for c in flow if c.get("verdict") in ("same", "changed")]
     if flow and not paired:
@@ -759,6 +766,9 @@ def frame_failures(captures: list[dict], before: dict) -> list[str]:
     elif paired and all(c["verdict"] == "same" for c in paired):
         names = ", ".join(str(c["name"]).removeprefix(FLOW_AFTER) for c in paired)
         failures.append(f"look flow: every before/after flow shot unchanged ({names})")
+    if steps and not flow and all(c["verdict"] == "same" for c in steps):
+        names = ", ".join(str(c["name"]).removeprefix("steps/") for c in steps)
+        failures.append(f"steps: every before/after step shot unchanged ({names})")
     for stage, hashes in (("before", before), ("after", after)):
         if hashes.get("light.png") and hashes["light.png"] == hashes.get("dark.png"):
             failures.append(f"{stage} light/dark identical")
@@ -977,6 +987,49 @@ def chief_only(receipt: dict) -> str | None:
         return None
 
 
+# What a look that could not reach the change's Settings page says next (scripts/cmux-next/ui_routes.py SURFACE_NEXT).
+SURFACE_NEXT = "next step: add click-through steps (state64) or `Visual: none (WHY)`"
+
+
+def shot_text(out: Path, name: str) -> str | None:
+    """The text read off shot NAME (the worker's OCR in text.json, else the shot's DOM snapshot), None unread."""
+    texts = read_json(out / "text.json")
+    entry = texts.get(name) if isinstance(texts, dict) else None
+    if isinstance(entry, dict) and isinstance(entry.get("text"), list):
+        return "\n".join(str(line) for line in entry["text"])
+    dom = read_json((out / name).with_suffix(".dom.json"))
+    return dom["text"] if isinstance(dom, dict) and isinstance(dom.get("text"), str) else None
+
+
+def surface_problem(receipt: dict, out: Path, captures: list[dict]) -> str | None:
+    """Why a look at a Settings page (receipt route.surface, hot-verify.py settings_route) is no look at the change,
+    or None. Never a silent pending: a page no one could name, a page the look did not get to, a shot that does not
+    show the page's row, and before and after shots of that page that are the same pixels each fail the record with
+    their reason. Leo, 2026-12-15, on cutting the gate's noise (cmux#83006, #83948, #84001: Settings opened on General, the
+    shots matched, and nothing was posted)."""
+    route = receipt.get("route") if isinstance(receipt, dict) else None
+    surface = route.get("surface") if isinstance(route, dict) else None
+    if not isinstance(surface, dict):
+        return None
+    name = surface.get("name") or "the change's Settings page"
+    if route.get("unreached"):
+        return str(route["unreached"])
+    if not route.get("arrived"):
+        why = route.get("note") or "the step that opens it did not answer"
+        return f"{LOOK_FAILED}: could not reach {name} ({why}); {SURFACE_NEXT}"
+    row = str(surface.get("row") or "")
+    shown = shot_text(out, "after/light.png")
+    if row and shown is not None and row.lower() not in " ".join(shown.split()).lower():
+        return (f"{LOOK_FAILED}: could not reach {name} (after/light.png does not show its row {row!r}); "
+                f"{SURFACE_NEXT}")
+    pairs = [c for c in captures if c.get("verdict") in ("same", "changed")]
+    if pairs and all(c["verdict"] == "same" for c in pairs):
+        return (f"the change is not visible on {name}: before and after are the same pixels "
+                f"({', '.join(c['name'] for c in pairs)}); show it with click-through steps (state64), or say "
+                "`Visual: none (WHY)`")
+    return None
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -1009,6 +1062,9 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         name = f"{shot.parent.name}/{shot.name}"
         before = (out / "before" / shot.name if shot.parent.name == "after"
                   else shot.with_name("before-" + shot.name.removeprefix("after-")) if shot.parent.name == "flow"
+                  # A step shot's pair: the same step on NIGHTLY's copy (hot-verify.py look runs the steps on both).
+                  else out / "before" / "steps" / shot.name
+                  if shot.parent.name == "steps" and (out / "before" / "steps" / shot.name).is_file()
                   else None)
         cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "unbaselined", "diff_ratio": None}
         if before is not None and before.is_file():
@@ -1026,7 +1082,8 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     # Every error the look reported is a fleet fault: the look did not run, which is no verdict on the change.
     labels = [infra_reason(str(e)) for e in errors if not INFRA_FOLLOWS.search(str(e))]
     infra = labels[0] if labels and all(labels) else ""
-    if not (out / "after" / "light.png").is_file():
+    step_pairs = any(c["name"].startswith("steps/") and c["verdict"] in ("same", "changed") for c in captures)
+    if not (out / "after" / "light.png").is_file() and not step_pairs:
         # Name the file and the layout the gate reads: a fail with no note sends the reader into the CI log.
         found = ", ".join(sorted(p.name for p in (out / "after").glob("*.png"))) or "none"
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
@@ -1036,6 +1093,9 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
     stuck = chief_only(receipt)
     if stuck:
         broken.append(stuck)
+    unseen = surface_problem(receipt, out, captures)
+    if unseen:
+        broken.insert(0, unseen)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
     infra = "" if looked or broken else infra
