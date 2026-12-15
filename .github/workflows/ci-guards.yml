@@ -637,6 +637,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_disk.py
 
+      - name: Validate cmux-tui clippy disk headroom
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_clippy_disk.py
+
       - name: Validate rust-workspaces memory-capped cargo jobs
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_jobs.py
@@ -819,6 +823,10 @@ jobs:
           python3 tests/test_nightly_helpers_joined_before_stray_fence.py
           python3 tests/test_nightly_overlay_step_finds_its_script.py
           python3 tests/test_nightly_split_builder_lease.py
+
+      - name: The built-in uBlock fetch retries a dropped download
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash scripts/cmux-next/tests/fetch-ublock-retry.test.sh
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3766,6 +3774,10 @@ jobs:
       - name: Validate the nightly Ghostty CLI helper cache key
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_ghostty_helper_cache.py
+
+      - name: Validate the inline Nightly helper lookup budget
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_inline_helper_lookup_budget.py
 
       - name: Validate the nightly OptChat Chief cache repair
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

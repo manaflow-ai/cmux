@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # One reproducible WindowServer/GPU bench for CMUX-887. It builds one tagged optimized app and runs
 # idle, typing, spinner, requested native blur materials and many-pane scenarios against fresh launches.
+# On an exclusive worker with less than 1000 pt of usable height, pass --vdisplay=120 for all scenarios.
 # Reuse this exact checkout for a paired run:
 #   ... --app="/path/cmux DEV ws887baseline.app" --app-source-sha=FULLSHA --out=/tmp/ws-before
 #   ... --app="/path/cmux DEV ws887fixed.app" --app-source-sha=FULLSHA --out=/tmp/ws-after
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 scenarios="idle,typing,spinner,glass-blur,many-panes" rounds=1 idle_s=20 tabs=5 samples=40
-app="" source_sha="" out="$PWD/artifacts/windowserver-cost"
+app="" source_sha="" out="$PWD/artifacts/windowserver-cost" vdisplay=0
 for arg in "$@"; do
   case "$arg" in
     --scenarios=*) scenarios="${arg#--scenarios=}" ;;
@@ -15,6 +16,7 @@ for arg in "$@"; do
     --idle-s=*) idle_s="${arg#--idle-s=}" ;;
     --tabs=*) tabs="${arg#--tabs=}" ;;
     --samples=*) samples="${arg#--samples=}" ;;
+    --vdisplay=*) vdisplay="${arg#--vdisplay=}" ;;
     --app=*) app="${arg#--app=}" ;;
     --app-source-sha=*) source_sha="${arg#--app-source-sha=}" ;;
     --out=*) out="${arg#--out=}" ;;
@@ -38,7 +40,8 @@ if [[ -z "$app" || ! -d "$app" ]]; then
   exit 1
 fi
 python3 scripts/cmux-next/windowserver-bench.py --app "$app" --app-source-sha "$source_sha" --out "$out/runs" --json "$out/report.json" \
-  --scenarios "$scenarios" --rounds "$rounds" --idle-s "$idle_s" --tabs "$tabs" --samples "$samples" --transport-envelope
+  --scenarios "$scenarios" --rounds "$rounds" --idle-s "$idle_s" --tabs "$tabs" --samples "$samples" \
+  --vdisplay "$vdisplay" --transport-envelope
 test -s "$out/report.json" || { echo "windowserver-cost: harness produced no report" >&2; exit 1; }
 # Exit success only for artifact transport. The report verdict and failures
 # remain authoritative; bench ingestion rejects a failed verdict.

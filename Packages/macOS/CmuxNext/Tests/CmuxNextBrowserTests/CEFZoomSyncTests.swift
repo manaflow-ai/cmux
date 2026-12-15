@@ -100,15 +100,161 @@ import Testing
         #expect(CEFZoomSync.siteKey(nil) == nil)
     }
 
+    /// Middle-clicking a link on a zoomed site opens a background tab with no BrowserChromeView /
+    /// SiteZoomFollower. Before this fix, the background tab's first commit sent 100% (`0.0`) to Chromium's
+    /// HostZoomMap, resetting the visible opener tab to 100% until the follower later snapped it back.
+    @Test func backgroundTabCommitOnZoomedHostNeverResetsOpenerZoom() throws {
+        let (opener, runtime, host) = try Self.liveTabWithHost()
+        runtime.handle(Self.committed("https://github.com/manaflow-ai/cmux"))
+        opener.setZoom(1.5)
+        runtime.stores.siteZoom.set(1.5, host: "github.com", profile: .default)
+        ZoomSpyShim.calls = []
+
+        // Background tab (middle-click / Cmd-click / popup): created with default 1.0 zoom and no chrome.
+        let child = Self.attachedTab(browser: 6, in: host, runtime: runtime)
+        child.startsAdoptedLoad(to: try #require(URL(string: "https://github.com/manaflow-ai/cmux/pulls")))
+        runtime.handle(Self.committed("https://github.com/manaflow-ai/cmux/pulls", browser: 6))
+
+        #expect(child.state.zoom == 1.5, "background tab adopts the site's stored zoom synchronously at commit")
+        #expect(ZoomSpyShim.calls == [ZoomSpyShim.Call(browser: 6, level: CEFZoom.level(forFactor: 1.5))],
+                "must never send 0.0 (100%) for a zoomed host: \(ZoomSpyShim.calls)")
+    }
+
+    /// An adopted background tab that receives an initial `about:blank` or empty `.address` before its real
+    /// URL ignores the blank address, then applies the site's stored zoom on its first real `.address` commit.
+    @Test func adoptedTabIgnoresInitialBlankAndUsesSiteZoomOnAddressCommit() throws {
+        let (_, runtime, host) = try Self.liveTabWithHost()
+        runtime.stores.siteZoom.set(1.25, host: "github.com", profile: .default)
+        ZoomSpyShim.calls = []
+
+        let child = Self.attachedTab(browser: 6, in: host, runtime: runtime)
+        runtime.handle(.address(browser: 6, url: ""))
+        runtime.handle(.address(browser: 6, url: "about:blank"))
+        #expect(ZoomSpyShim.calls.isEmpty, "initial blank addresses must not send zoom: \(ZoomSpyShim.calls)")
+        #expect(!child.zoomSync.committed)
+
+        runtime.handle(.address(browser: 6, url: "https://github.com/issues"))
+        #expect(child.state.zoom == 1.25)
+        #expect(ZoomSpyShim.calls == [ZoomSpyShim.Call(browser: 6, level: CEFZoom.level(forFactor: 1.25))])
+    }
+
+    /// Cross-host commits (direct navigation or server-side redirect) arrive synchronously before
+    /// SiteZoomFollower's async ObservationLoop runs. Reconciling at commit prevents flashing 100% -> 150%
+    /// when entering a zoomed site and prevents flashing 150% -> 100% when leaving one for an unzoomed site.
+    @Test func crossHostCommitReconcilesBeforeAsyncFollowerRuns() throws {
+        let (tab, runtime) = try Self.liveTab()
+        runtime.stores.siteZoom.set(1.5, host: "github.com", profile: .default)
+        runtime.handle(Self.committed("https://example.com/"))
+        ZoomSpyShim.calls = []
+
+        // Commit directly onto zoomed github.com (simulating redirect or commit before ObservationLoop ticks).
+        runtime.handle(Self.committed("https://github.com/manaflow-ai/cmux"))
+        #expect(tab.state.zoom == 1.5)
+        #expect(ZoomSpyShim.calls == [ZoomSpyShim.Call(browser: Self.browser, level: CEFZoom.level(forFactor: 1.5))],
+                "must not flash 100% before SiteZoomFollower wakes: \(ZoomSpyShim.calls)")
+
+        // Commit from zoomed github.com onto unzoomed docs.example.com before SiteZoomFollower wakes.
+        ZoomSpyShim.calls = []
+        runtime.handle(Self.committed("https://docs.example.com/"))
+        #expect(tab.state.zoom == 1.0)
+        #expect(ZoomSpyShim.calls == [ZoomSpyShim.Call(browser: Self.browser, level: 0)],
+                "must not flash 150% onto unzoomed site: \(ZoomSpyShim.calls)")
+    }
+
+    /// A cancelled provisional navigation to another zoomed site must not leak the cancelled destination's
+    /// owed zoom onto the committed site when the load ends before SiteZoomFollower wakes up.
+    @Test func cancelledCrossHostLoadDoesNotLeakDestinationZoomOnLoadEnd() throws {
+        let (tab, runtime) = try Self.liveTab()
+        runtime.stores.siteZoom.set(1.5, host: "github.com", profile: .default)
+        runtime.stores.siteZoom.set(0.9, host: "mail.google.com", profile: .default)
+        runtime.handle(Self.committed("https://github.com/"))
+        ZoomSpyShim.calls = []
+
+        tab.load(try #require(URL(string: "https://mail.google.com/")))
+        tab.setZoom(0.9) // SiteZoomFollower saw provisional URL
+        #expect(ZoomSpyShim.calls.isEmpty)
+
+        // Load aborts without committing (ERR_ABORTED = -3); tab URL returns to github.com before SiteZoomFollower wakes.
+        runtime.handle(.loadError(browser: Self.browser, code: -3, text: "ERR_ABORTED", url: "https://mail.google.com/", chromiumInterstitial: false))
+        runtime.handle(.loadingState(browser: Self.browser, loading: false, canGoBack: false, canGoForward: false, visibleURL: "https://github.com/"))
+        #expect(tab.state.zoom == 1.5)
+        #expect(ZoomSpyShim.calls.allSatisfy { $0.level == CEFZoom.level(forFactor: 1.5) },
+                "cancelled mail.google.com zoom (0.9) leaked onto github.com: \(ZoomSpyShim.calls)")
+    }
+
+    /// Live hidden tabs follow SiteZoomLevels changes without redundant Chromium IPCs when a sibling already
+    /// applied the level, and Reset Zoom for All Sites resets hidden tabs on other hosts too.
+    @Test func hiddenTabsFollowSiteZoomChangesAndResetAll() throws {
+        let (tab1, runtime, host) = try Self.liveTabWithHost()
+        let tab2 = Self.attachedTab(browser: 6, in: host, runtime: runtime)
+        let tab3 = Self.attachedTab(browser: 7, in: host, runtime: runtime)
+        runtime.handle(Self.committed("https://github.com/a", browser: Self.browser))
+        runtime.handle(Self.committed("https://github.com/b", browser: 6))
+        runtime.handle(Self.committed("https://docs.google.com/1", browser: 7))
+
+        // Zoom docs.google.com to 1.25 while tab3 is on it.
+        tab3.setZoom(1.25)
+        runtime.stores.siteZoom.set(1.25, host: "docs.google.com", profile: .default)
+        ZoomSpyShim.calls = []
+
+        // Zoom github.com on tab1 to 1.5: tab1 sends to Chromium, hidden tab2 updates Swift state with 0 extra IPCs.
+        tab1.setZoom(1.5)
+        runtime.stores.siteZoom.set(1.5, host: "github.com", profile: .default)
+        #expect(tab2.state.zoom == 1.5)
+        #expect(ZoomSpyShim.calls == [ZoomSpyShim.Call(browser: Self.browser, level: CEFZoom.level(forFactor: 1.5))],
+                "sibling already updated Chromium HostZoomMap: \(ZoomSpyShim.calls)")
+
+        // Reset Zoom for All Sites: both github.com and hidden docs.google.com reset to 1.0.
+        ZoomSpyShim.calls = []
+        runtime.stores.siteZoom.resetAll()
+        #expect(tab1.state.zoom == 1.0)
+        #expect(tab2.state.zoom == 1.0)
+        #expect(tab3.state.zoom == 1.0)
+        #expect(ZoomSpyShim.calls.contains(ZoomSpyShim.Call(browser: 7, level: 0)),
+                "hidden tab on docs.google.com must reset its host in Chromium: \(ZoomSpyShim.calls)")
+    }
+
+    /// Cold-start persisted SiteZoom file not yet read from disk: first commit waits for the file read
+    /// rather than sending a premature 100% reset that flashes Chromium back and forth.
+    @Test func coldStartCommitWaitsForPersistedSiteZoomFileBeforeSending() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cef-site-zoom-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(#"{"github.com":1.5}"#.utf8).write(to: directory.appending(path: SiteZoomLevels.fileName(for: .default)))
+
+        let offTheRecord = OffTheRecordProfiles()
+        let stores = BrowserSharedStores(
+            offTheRecord: offTheRecord,
+            siteSettings: SiteSettingsRegistry(persistence: { _ in MemorySitePermissionPersistence() }, offTheRecord: offTheRecord),
+            siteZoom: SiteZoomLevels(directory: directory, offTheRecord: offTheRecord),
+            siteChrome: SiteChromeColors(directory: nil, offTheRecord: offTheRecord),
+            httpCredentials: ForgettingHTTPCredentialStore())
+        let (tab, runtime) = try Self.liveTab(stores: stores)
+
+        runtime.handle(Self.committed("https://github.com/manaflow-ai/cmux"))
+        #expect(ZoomSpyShim.calls.isEmpty, "must wait for persisted SiteZoom file instead of flashing 0.0: \(ZoomSpyShim.calls)")
+
+        await stores.siteZoom.load(.default)
+        #expect(tab.state.zoom == 1.5)
+        #expect(ZoomSpyShim.calls == [ZoomSpyShim.Call(browser: Self.browser, level: CEFZoom.level(forFactor: 1.5))])
+    }
+
     // MARK: Rig
 
     /// A tab whose browser (5) was created in a live window; `zoomBeforeBrowser` is set before its creation.
-    static func liveTab(zoomBeforeBrowser: Double? = nil) throws -> (CEFTab, CEFRuntime) {
+    static func liveTab(zoomBeforeBrowser: Double? = nil, stores: BrowserSharedStores? = nil) throws -> (CEFTab, CEFRuntime) {
+        let (tab, runtime, _) = try liveTabWithHost(zoomBeforeBrowser: zoomBeforeBrowser, stores: stores)
+        return (tab, runtime)
+    }
+
+    static func liveTabWithHost(zoomBeforeBrowser: Double? = nil, stores: BrowserSharedStores? = nil) throws -> (CEFTab, CEFRuntime, CEFPaneHost) {
         let root = FileManager.default.temporaryDirectory.appending(path: "cef-zoom-\(UUID().uuidString)", directoryHint: .isDirectory)
         ZoomSpyShim.calls = []
         let runtime = CEFRuntime(shim: try ZoomSpyShim.library(), storage: CEFProfileStorage(root: root))
+        if let stores { runtime.adopt(stores: stores, signInCallbacks: CEFSignInCallbacks()) }
         ZoomSpyShim.runtimes.append(runtime)
         let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: runtime)
+        runtime.hosts[host.key] = host
         let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
         tab.contentView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         host.add(tab)
@@ -117,12 +263,19 @@ import Testing
         let request = try #require(runtime.pendingWindows.keys.first)
         runtime.handle(.afterCreated(browser: browser, request: request, window: 1))
         try #require(tab.browserID == browser)
-        return (tab, runtime)
+        return (tab, runtime, host)
+    }
+
+    static func attachedTab(browser id: Int32, in host: CEFPaneHost, runtime: CEFRuntime) -> CEFTab {
+        let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
+        host.add(tab)
+        runtime.register(tab, browser: id)
+        return tab
     }
 
     /// Chromium committed a main-frame document at `url` (`CMUX_SHIM_LOAD_START`).
-    static func committed(_ url: String) -> CEFShimEvent {
-        CEFShimEvent(kind: 8, browser: browser, request: 0, a: 0, b: 0, s1: url, s2: "")
+    static func committed(_ url: String, browser id: Int32 = browser) -> CEFShimEvent {
+        CEFShimEvent(kind: 8, browser: id, request: 0, a: 0, b: 0, s1: url, s2: "")
     }
 }
 

@@ -7868,6 +7868,187 @@ class SpeedTests(OneRunRule):
         self.assertNotIn("speed", rows["webui.chat_open.other"])
 
 
+class NoiseBandTests(unittest.TestCase):
+    """Leo, 2026-12-15: "making sure we're always speedy/getting speedier!" Each row is judged against its own noise
+    band (perf_changepoint), not only the flat 10 % rule: on run 49454303040's state that rule sat inside 3 sigma for
+    71 % of the rows, and cmux#24569 held 155 open rows with no culprit."""
+    NAME = "webui.x.e2e@blacksmith-4vcpu-ubuntu-2404"
+
+    def history(self, values):
+        return [{"at": cron.iso(at(i)), "p95": v, "sha": f"{i:040x}"} for i, v in enumerate(values)]
+
+    def quiet(self, n=30):
+        return [19.9 if i % 2 else 20.1 for i in range(n)]
+
+    def noisy(self, n=30):
+        return [10.0 if i % 2 else 30.0 for i in range(n)]
+
+    def test_the_candidate_floor_is_the_larger_of_the_budget_floor_and_the_band(self):
+        rows, base = {"r": row(23.0)}, {"r": row(20.0)}
+        self.assertEqual([r["name"] for r in cron.find_regressions(rows, base, 8.33, 8.33, budgets_mod)], ["r"])
+        self.assertEqual(cron.find_regressions(rows, base, 8.33, 8.33, budgets_mod, noise={"r": 5.0}), [])
+        found = cron.find_regressions(rows, base, 8.33, 8.33, budgets_mod, noise={"r": 2.0})
+        self.assertEqual((found[0]["name"], found[0]["floor"]), ("r", 2.0), "the band is the regression's floor too")
+
+    def test_noise_floors_read_each_rows_history(self):
+        state = cron.empty_state(T0)
+        state["row_history"] = {"q": self.history(self.quiet()), "n": self.history(self.noisy()), "new": self.history([5.0])}
+        bands = cron.noise_floors(state, ["q", "n", "new", "none"])
+        self.assertLess(bands["q"], 1.0)
+        self.assertGreater(bands["n"], 20.0, "a 10 <-> 30 row's band is wider than any 10 % step")
+        self.assertEqual((bands["new"], bands["none"]), (0.0, 0.0), "no band below BAND_MIN_VALUES: the budget floor stands")
+        state["row_history"]["short"] = self.history(self.noisy(cron.BAND_MIN_VALUES - 1))
+        self.assertEqual(cron.noise_floors(state, ["short"]), {"short": 0.0})
+
+    def confirm(self, state, values, run=0):
+        """One tip measurement of NAME at each value (state['pending'] carries the streak); the last call's result."""
+        out = None
+        for i, v in enumerate(values):
+            reg = {"name": self.NAME, "p95": v, "base": 20.0, "floor": 1.0, "why": "worse than last good", "unit": "ms"}
+            out = cron.confirm_regressions(state, [reg], {"sha": f"{100 + run + i:040x}"}, "u", at(100 + run + i), 0.10)
+        return out
+
+    def test_a_quiet_rows_step_confirms_once_the_band_test_passes(self):
+        state = cron.empty_state(T0)
+        state["row_history"] = {self.NAME: self.history(self.quiet())}
+        confirmed, unconfirmed, _ = self.confirm(state, [30.0, 30.0])
+        self.assertEqual(confirmed, [], "two values over 30 good ones: a shift by the spread rule, not yet by the band")
+        self.assertIn(cron.BAND_WHY, unconfirmed[0]["why"])
+        confirmed, _, _ = self.confirm(state, [30.0], run=2)
+        self.assertEqual([r["name"] for r in confirmed], [self.NAME], "the third value in a row confirms it")
+
+    def test_a_noisy_rows_high_values_stay_unconfirmed(self):
+        state = cron.empty_state(T0)
+        state["row_history"] = {self.NAME: self.history(self.noisy())}
+        for n in range(1, 6):
+            confirmed, unconfirmed, _ = self.confirm(state, [35.0], run=n)
+            self.assertEqual(confirmed, [], n)
+        self.assertIn(cron.BAND_WHY, unconfirmed[0]["why"])
+        self.assertTrue(cron.band_confirms(state, {"name": self.NAME, "floor": 1.0}, [{"p95": 90.0}] * 3,
+                                           state["row_history"][self.NAME][-5:]), "a jump far past the band confirms")
+        state["row_history"][self.NAME] = state["row_history"][self.NAME][:cron.BAND_CONFIRM_MIN - 1]
+        self.assertTrue(cron.band_confirms(state, {"name": self.NAME, "floor": 1.0}, [{"p95": 35.0}] * 2,
+                                           state["row_history"][self.NAME][-5:]), "a short baseline: the spread rules alone")
+
+    def migrating(self):
+        state = cron.empty_state(T0)
+        state.pop("band_closed")
+        state["row_history"] = {"in@mac21": self.history(self.noisy()), "out@mac21": self.history(self.quiet())}
+        rng = {"good": "a" * 40, "bad": "b" * 40, "skip": [], "steps": 0}
+        state["regressions"] = [{"name": "in@mac21", "p95": 40.0, "last_p95": 35.0, "base": 20.0, "ref": 20.0, "range": dict(rng)},
+                                {"name": "out@mac21", "p95": 30.0, "base": 20.0, "ref": 20.0, "range": dict(rng)}]
+        return state
+
+    def test_one_pass_closes_the_open_regressions_inside_their_band(self):
+        state = self.migrating()
+        self.assertEqual(cron.close_inside_band(state, at(200)), ["in@mac21"])
+        self.assertEqual([r["name"] for r in state["regressions"]], ["out@mac21"])
+        log = state["rebases"][-1]
+        self.assertEqual((log["why"], log["closed"], log["at"]), (cron.BAND_WHY, ["in@mac21"], cron.iso(at(200))))
+        self.assertEqual(cron.close_inside_band(state, at(201)), [], "once per state")
+        body = cron.issue_body(state, "manaflow-ai/cmux", at(201))
+        self.assertIn(f"{cron.BAND_WHY}, 1 row(s) (in@mac21); closed: in@mac21", body)
+
+    def test_load_state_migrates_an_old_state_and_never_a_new_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "state.json"), "w") as f:
+                json.dump(self.migrating(), f)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                state = cron.load_state(d, at(200))
+            self.assertEqual([r["name"] for r in state["regressions"]], ["out@mac21"])
+            self.assertIn("closed 1 open regression(s) inside the row's noise band: in@mac21", out.getvalue())
+            fresh = self.migrating()
+            fresh["band_closed"] = True
+            with open(os.path.join(d, "state.json"), "w") as f:
+                json.dump(fresh, f)
+            self.assertEqual(len(cron.load_state(d, at(200))["regressions"]), 2)
+
+
+class BisectCadenceTests(unittest.TestCase):
+    """2026-12-15: all 155 open regressions of cmux#24569 had 0 bisect steps. No complete tip since 2026-11-15 kept the
+    rows stale, and stale rows made every tick a tip (tip_due). Tips and steps now alternate while a range is open."""
+
+    def state(self, *kinds):
+        state = cron.empty_state(T0)  # no complete tip: stale from at(24) on
+        state["history"] = [{"kind": k, "status": s, "at": cron.iso(at(i))} for i, (k, s) in enumerate(kinds)]
+        return state
+
+    def test_after_a_tip_a_step_even_while_the_rows_are_stale(self):
+        self.assertFalse(cron.tip_due(self.state(("tip", "incomplete")), at(30)))
+        self.assertTrue(cron.tip_due(self.state(("tip", "incomplete"), ("bisect", "bad")), at(30)))
+        self.assertTrue(cron.tip_due(self.state(("tip", "abandoned")), at(30)), "an abandoned tip measured nothing")
+        self.assertTrue(cron.tip_due(self.state(), at(30)))
+
+    def test_ticks_alternate_tip_and_step_on_a_virtual_clock(self):
+        state = self.state(("tip", "incomplete"))
+        bisect = {"sha": "b" * 40, "range": {"good": "c" * 40, "bad": "d" * 40}, "rows": ["tab_switch.e2e@mac21"]}
+        kinds = []
+        for i in range(8):
+            t = at(30 + i)
+            cron.decide(state, t, f"{i + 1:040x}", bisect, lambda sha: [p["name"] for p in cron.PARTS], None)
+            kind = state["current"]["kind"]
+            kinds.append(kind)
+            state["current"] = None
+            state["history"].append({"kind": kind, "status": "incomplete" if kind == "tip" else "bad", "at": cron.iso(t)})
+        self.assertEqual(kinds, ["bisect", "tip"] * 4)
+
+
+class ChangePointTrendTests(unittest.TestCase):
+    """Every row's change points over its row_history (wins too), state['changes'] and perf-trend/v1."""
+
+    def state(self, before=100.0, after=60.0, n=20):
+        state = cron.empty_state(T0)
+        values = [before + (0.5 if i % 2 else -0.5) for i in range(n)] + [after + (0.5 if i % 2 else -0.5) for i in range(n)]
+        state["row_history"] = {"r": [{"at": cron.iso(at(i)), "p95": v, "sha": f"{i:040x}"} for i, v in enumerate(values)]}
+        state["last_good"] = {"rows": {"r": row(after)}}
+        return state
+
+    def test_a_step_down_is_a_win_kept_by_row_and_sha_for_30_days(self):
+        state = self.state()
+        trends = cron.row_trends(state)
+        changes = cron.remember_changes(state, trends, at(40))
+        self.assertEqual([(c["row"], c["kind"], c["sha"]) for c in changes], [("r", "win", f"{20:040x}")])
+        seen = changes[0]["seen_at"]
+        cron.remember_changes(state, cron.row_trends(state), at(41))
+        self.assertEqual((len(state["changes"]), state["changes"][0]["seen_at"]), (1, seen), "found again: one record")
+        self.assertEqual(cron.remember_changes(state, {}, at(20 + 24 * 31)), [], "aged out after 30 days")
+
+    def test_regressions_are_kept_too(self):
+        state = self.state(before=60.0, after=100.0)
+        self.assertEqual([c["kind"] for c in cron.remember_changes(state, cron.row_trends(state), at(40))], ["regression"])
+
+    def test_the_issue_lists_the_largest_wins(self):
+        state = self.state()
+        state["changes"] = [{"row": f"w{i}", "kind": "win", "rel": -i / 20, "before": 100.0, "after": 100 - 5 * i,
+                             "unit": "ms", "sha": f"{i:040x}"} for i in range(1, 13)]
+        state["changes"] += [{"row": "slope", "kind": "win", "rel": -6.6, "before": 0.05, "after": -0.26, "sha": "e" * 40},
+                             {"row": "worse", "kind": "regression", "rel": 2.0, "before": 1.0, "after": 3.0, "sha": "f" * 40}]
+        lines = cron.wins_lines(state, "manaflow-ai/cmux")
+        self.assertIn("**Wins**", lines[1])
+        self.assertEqual([x.split(":")[0] for x in lines[2:]], [f"- w{i}" for i in range(12, 2, -1)])
+        self.assertIn("w12: 100 → 40 ms (-60 %)", lines[2])
+        body = cron.issue_body(state, "manaflow-ai/cmux", at(41))
+        self.assertIn("- w12: 100 → 40 ms", body)
+        self.assertEqual(cron.wins_lines(cron.empty_state(T0), "manaflow-ai/cmux"), [])
+
+    def test_the_trend_document(self):
+        doc = cron.trend_doc(cron.row_trends(self.state()), at(40))
+        self.assertEqual((doc["schema"], doc["source"], doc["generated_at"]), ("perf-trend/v1", "perf-cron", cron.iso(at(40))))
+        r = doc["rows"]["r"]
+        self.assertEqual(set(r), {"unit", "better", "n", "sigma", "floor", "latest", "first", "changes", "points"})
+        self.assertEqual((r["unit"], r["better"], r["n"], len(r["changes"])), ("ms", "lower", 40, 1))
+        self.assertEqual(set(r["points"][0]), {"sha", "at", "p95"})
+        json.dumps(doc)
+
+    def test_the_report_job_uploads_the_trend_and_checks_out_the_detector(self):
+        text = open(os.path.join(HERE, "..", "..", "..", cron.STATE_WORKFLOW)).read()
+        report = text[text.index("\n  report:"):]
+        self.assertIn("scripts/cmux-next/perf_changepoint.py", report[:report.index("sparse-checkout-cone-mode")])
+        self.assertIn('--trend "$RUNNER_TEMP/perf-trend/perf-trend.json"', report)
+        self.assertIn("name: perf-trend\n", report)
+
+
+
 if __name__ == "__main__":
     unittest.main()
 
