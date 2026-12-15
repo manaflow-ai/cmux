@@ -149,11 +149,18 @@ on:
         required: false
         default: ''
         type: string
-      probe_target_sha:
-        description: Full SHA that directly changes a workflow file for the scratch-tag probe.
+      variants:
+        description: "RC variant(s): auto (split default), all (arm64+x86_64+universal in parallel), split (arm64+x86_64), or single (arm64, x86_64, universal)."
         required: false
-        default: ''
-        type: string
+        default: auto
+        type: choice
+        options:
+          - auto
+          - all
+          - split
+          - arm64
+          - x86_64
+          - universal
       probe_mode:
         description: Scratch-tag permission probe. `off` runs the normal workflow; any other value runs only the probe (no build or publish) with that credential path; run github-token first, then app-token.
         required: false
@@ -235,7 +242,7 @@ jobs:
           ) or inputs.pop("build_only", False) is not True:
               raise SystemExit("Xcode verification requires attempt 1 of a NIGHTLY NEXT build-only dispatch")
           inputs.pop("verify_xcode_27_2")
-          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default"}
+          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default", "variants": "auto"}
           for name, value in inputs.items():
               if value not in (None, "", False, defaults.get(name)):
                   raise SystemExit(f"Xcode verification cannot be combined with {name}")
@@ -552,6 +559,7 @@ jobs:
           FAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'true' || 'false' }}
           BUILD_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && 'true' || 'false' }}
           RC_DRY: ${{ inputs.rc_dry }}
+          RC_VARIANTS: ${{ inputs.variants }}
           SEED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_only && 'true' || 'false' }}
           COLD_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.cold_cache == 'true' && 'true' || 'false' }}
           PUSH_MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_PUSH_MIN_INTERVAL_HOURS || '2' }}
@@ -772,7 +780,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && !inputs.verify_xcode_27_2 && inputs.rc_dry == '' && !startsWith(github.ref, 'refs/heads/rc') && inputs.nightly_next_restore_notes == '' && (inputs.probe_mode || 'off') != 'off'
     uses: ./.github/workflows/nightly-tag-permission-probe.yml
     with:
-      target_sha: ${{ inputs.probe_target_sha || github.sha }}
+      target_sha: ${{ github.sha }}
       mode: ${{ inputs.probe_mode }}
 
   # Why: jobs/refresh-compilation-caches.md
