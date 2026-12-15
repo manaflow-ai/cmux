@@ -1866,18 +1866,22 @@ export function ModelPicker(given: ModelPickerProps) {
   /// An Account pick: the harness's other profile starts a chat there, or in a started chat is held
   /// as the next message's fork target. `id` is an acpmux profile; one a tab folded
   /// (pickerProfiles.ts) is no harness entry.
-  const pickProfile = (id: string) => {
+  /// False when the pick is refused (nothing launched or held), so the menu stays open on that route's tab.
+  const pickProfile = (id: string): boolean => {
     const state = cloudPickerState(cloudServed, id);
-    if (id === harness || (state === undefined && signedOut?.[id] !== undefined)) return;
-    if (state === "unsupported" || state === "disconnected") return;
+    if (id === harness) return true;
+    if (state === undefined && signedOut?.[id] !== undefined) return false;
+    if (state === "unsupported" || state === "disconnected") return false;
     const owner = allHarnesses.find((entry) => entry.id === id);
-    if (owner && (needsSetup(owner) || staleHere(owner))) return;
+    if (owner && (needsSetup(owner) || staleHere(owner))) return false;
     const target = owner?.acpmuxHarness ?? id;
     if (forkTargets && props.harnessFixed) {
       // The route's label as the menu shows it ("Claude (work)"), for the chip and tooltip.
       const name = quickFamilies?.find((family) => family.id === id)?.name ?? owner?.name;
-      if (forkTargets.has(target)) fork?.hold(target, name);
+      if (!forkTargets.has(target)) return false;
+      fork?.hold(target, name);
     } else if (!harnessFixed) onHarness?.(target);
+    return true;
   };
   const addHarness = () => {
     close();
@@ -2213,15 +2217,10 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   const chipFace = (
     <>
-      {/* The provider's logo left of the model's name (cmux#38053): Claude for Claude models, OpenAI
-          for Codex and GPT, each harness's own mark, in its brand colors as the model menu draws it. The
-          harness that runs it comes first when another brand makes the model (chipFace.ts `harness`).
-          The chip's right-click hides it (modelChipIcon.ts). */}
-      {showChipIcon && face.harness && (
-        <span className="acpmux-model-harness" data-chip-harness={agentBrand(face.harness) ?? face.harness}>
-          <AgentMark agent={face.harness} size={16} />
-        </span>
-      )}
+      {/* One logo left of the model's name (cmux#38053), in its brand colors as the model menu draws it:
+          the harness that runs the chat when another brand makes the model (OpenCode, Antigravity, Grok on
+          Opus), else the model's provider (chipFace.ts `modelFace`). The chip's right-click hides it
+          (modelChipIcon.ts). */}
       {showChipIcon && <AgentMark agent={chipHarness} size={16} />}
       <span
         className="acpmux-model-name"

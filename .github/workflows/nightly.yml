@@ -2090,6 +2090,7 @@ jobs:
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
         env:
           GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_TREE_DISPATCH_TOKEN: ${{ steps.tree-dispatch-token.outputs.token }}
           GH_TOKEN_SPARES: ${{ steps.tree-dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CMUX_TUI_TREE_READ_TOKEN: *tree-read-token
           CMUX_TUI_TREE_READ_SPARES: *tree-read-spares
@@ -3135,15 +3136,6 @@ jobs:
             workflow="$PWD/.nightly-signing-control/.github/workflows/nightly.yml"
           fi
           CMUX_PARSE_ROOT="$PWD" "$checker" "$workflow"
-      - &select-xcode
-        name: Select Xcode
-        if: ${{ !env.LEFT_SLOT }}
-        run: ./scripts/select-ci-xcode.sh
-      - &select-xcode-sdk
-        name: Select the SDK of the selected Xcode
-        if: ${{ !env.LEFT_SLOT }}
-        shell: bash
-        run: *select-configured-macos-sdk
       - name: Download prepared app (parallel)
         if: ${{ !env.LEFT_SLOT }}
         id: prepared-app-parallel
@@ -3584,8 +3576,15 @@ jobs:
       - *checkout-build-ref
       - *checkout-build-ref-retry
       - *legacy-route-shared-5
-      - *select-xcode
-      - *select-xcode-sdk
+      - &select-xcode
+        name: Select Xcode
+        if: ${{ !env.LEFT_SLOT }}
+        run: ./scripts/select-ci-xcode.sh
+      - &select-xcode-sdk
+        name: Select the SDK of the selected Xcode
+        if: ${{ !env.LEFT_SLOT }}
+        shell: bash
+        run: *select-configured-macos-sdk
 
       - name: Empty the signed app and daemon asset download directories
         run: rm -rf signed-app-handoff remote-daemon-assets
