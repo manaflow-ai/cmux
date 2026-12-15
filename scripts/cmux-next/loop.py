@@ -236,6 +236,15 @@ KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
 # runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
 # LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
 KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
+# A slot more than this many commits behind the feat-cmux-next tip builds the tip now, on a busy Mac and inside the
+# gap: its build is niced and capped at the slot's cores, so CI on the Mac keeps the rest. Leo, 2026-12-14: "<1min dev
+# build changes!!!! all warm everywhere!!! all self-cleaning everywhere!!!". The same day a one-line edit on a
+# warm Mac slot rebuilt 91 files (edit to running 802 s): its keep-warm had skipped ticks as "host busy" and
+# each of its tip builds took 150-1650 s, so the slot sat whole builds behind the tip it was asked to follow.
+KEEP_WARM_STALE_COMMITS = int(os.environ.get("LOOP_KEEP_WARM_STALE_COMMITS", "2"))
+# After a tip build, a tip that moved during it is built again at once (at most this many builds a tick), instead of
+# waiting up to a whole 600 s tick with the slot behind.
+KEEP_WARM_ROUNDS = int(os.environ.get("LOOP_KEEP_WARM_ROUNDS", "3"))
 
 
 def log(msg: str) -> None:
@@ -1289,6 +1298,32 @@ def slot_rustup_home(p) -> str | None:
     return str(home)
 
 
+HELPER_SCRIPT = "scripts/cmux-next/build-screen-sharing-helper.sh"
+
+
+def helper_inputs(script_text: str) -> list[str]:
+    """The paths whose change changes the Screen Sharing helper (the script's inputs=( ... ) and stub_inputs=( ... ))."""
+    paths: list[str] = []
+    for name in ("inputs", "stub_inputs"):
+        match = re.search(rf"^{name}=\(([^)]*)\)", script_text, re.M)
+        if match:
+            paths += match.group(1).split()
+    return paths
+
+
+def helper_source_changed(p) -> bool:
+    """Whether the checkout's HEAD differs from the base branch in what the Screen Sharing helper is built from."""
+    try:
+        paths = helper_inputs((p["checkout"] / HELPER_SCRIPT).read_text(encoding="utf-8"))
+        if not paths:
+            return False
+        done = subprocess.run(["git", "-C", str(p["checkout"]), "diff", "--quiet", f"refs/remotes/origin/{BASE_BRANCH}",
+                               "HEAD", "--", *paths], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 1
+
+
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     ensure_shim(p, state)
@@ -1322,6 +1357,15 @@ def build_env(p, state) -> dict:
         env["CMUX_TUI_TREE_KEY"] = state["tui_key"]
         if state.get("acpmux_bin"):
             env["CMUX_NEXT_ACPMUX_BIN"] = state["acpmux_bin"]
+    # A change to the Computer Use helper's own crates gets its own helper in the slot's app (reload.sh builds it on a
+    # cache miss when this is set): without one the app runs Computer Use in the installed NIGHTLY's helper, so a
+    # lease could never prove the change (cmux#83668, 2026-12-14). Other changes keep the NIGHTLY fallback: a
+    # fat-LTO helper build is minutes.
+    if helper_source_changed(p):
+        env.setdefault("CMUX_NEXT_SCREEN_HELPER_BUILD", "1")
+        # The slot builds the change's own tree, and a tree cut before cmux#83703 ignores the variable above (cmux#83668,
+        # 2026-12-14: the lease built no helper). Its build_allowed() reads a fleet tag, so give it one.
+        env.setdefault("CMUX_FLEET_BUILD_TAG", f"warm-{state.get('slot', 'slot')}-helper")
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
@@ -2764,6 +2808,26 @@ def descendants(root: int) -> list[int]:
     return out[::-1]
 
 
+def on_console_user() -> str:
+    """The account whose session is on the physical console (IOConsoleUsers entry with kCGSSessionOnConsoleKey true,
+    login done), "" at the login window or when ioreg does not answer.
+
+    Not `stat /dev/console`: that names the last GUI login, and a hidden Screen Sharing login moves it while the
+    build user keeps the console. The same read as bench_launch.console_user."""
+    import plistlib
+    done = run(["ioreg", "-n", "Root", "-d1", "-a"], check=False)
+    try:
+        data = plistlib.loads((done.stdout or "").encode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - an unreadable answer is "no console user", never a crash of status
+        return ""
+    entries = data[0] if isinstance(data, list) and data else data
+    for entry in (entries or {}).get("IOConsoleUsers") or []:
+        if entry.get("kCGSSessionOnConsoleKey") and entry.get("kCGSessionLoginDoneKey", True):
+            name = entry.get("kCGSSessionUserNameKey") or ""
+            return "" if name == "loginwindow" else str(name)
+    return ""
+
+
 def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -2782,7 +2846,7 @@ def remote_setup(args) -> int:
     phases = {}
     with Busy(p, state, f"setup by {os.environ.get('SSH_CLIENT', 'local').split()[0]}"):
         t = time.monotonic()
-        console = run(["stat", "-f", "%Su", "/dev/console"], check=False).stdout.strip()
+        console = on_console_user()
         sessions = run(["who"], check=False).stdout
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
@@ -3830,6 +3894,20 @@ def refresh_stable_script(checkouts: list[Path] | None = None, stable: Path | No
     return None
 
 
+def commits_behind_tip(p, state) -> int | None:
+    """Commits on origin feat-cmux-next past the slot's built commit (fetched now); None when git cannot say."""
+    built = str(state.get("built_sha") or "")
+    if not built:
+        return None
+    try:
+        run(["git", "-C", str(p["checkout"]), "fetch", "--quiet", "--no-recurse-submodules", "origin",
+             f"+{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}"], check=False, timeout=600)
+        out = git(p, "rev-list", "--count", f"{built}..refs/remotes/origin/{BASE_BRANCH}", check=False)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+    return int(out) if out.isdigit() else None
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -3927,31 +4005,47 @@ def remote_keep_warm(args) -> int:
             # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
             report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
             continue
-        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
-        if not cpu["startable"]:
-            report.append({"slot": slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
-                                                    f"keep-warm starts under {START_BELOW_RATIO:g} per core"})
-            continue
+        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it,
+        # unless the slot is more than KEEP_WARM_STALE_COMMITS behind the tip (a stale slot makes every lease rebuild
+        # the whole gap on the agent's clock).
         kept = ((state.get("last") or {}).get("ts") or 0) if own else 0
-        if not forced and time.time() - kept < args.gap:
-            report.append({"slot": slot, "skipped": f"kept warm {int((time.time() - kept) / 60)} min ago "
-                                                    f"(every {args.gap // 60} min at most)"})
-            continue
+        gated = ""
+        if not cpu["startable"]:
+            gated = (f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
+                     f"keep-warm starts under {START_BELOW_RATIO:g} per core")
+        elif not forced and time.time() - kept < args.gap:
+            gated = f"kept warm {int((time.time() - kept) / 60)} min ago (every {args.gap // 60} min at most)"
+        if gated:
+            behind = commits_behind_tip(p, state)
+            if behind is None or behind <= KEEP_WARM_STALE_COMMITS:
+                report.append({"slot": slot, "skipped": gated, "behind": behind})
+                continue
+            log(f"slot-{slot}: {behind} commits behind {BASE_BRANCH} (over {KEEP_WARM_STALE_COMMITS}): "
+                f"building the tip past \"{gated}\"")
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        with DiskWatch() as watch:
-            row = refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
-                               owner=KEEP_WARM_OWNER)
-        if watch.tripped is not None:
-            # Stopped for disk, not failed: the next tick with room builds the same target again.
-            fresh = load_state(p)
-            if (fresh.get("last") or {}).get("ok") is False:
-                fresh["last"]["ok"] = None
-                fresh["last"]["stopped"] = "disk"
-                save_state(p, fresh)
-            row["disk_stopped_gb"] = round(watch.tripped, 1)
-        report.append(row)
+        exact = KEEP_WARM_TRACK == "tip" or state.get("track") == "tip"
+        for round_ in range(max(1, KEEP_WARM_ROUNDS)):
+            with DiskWatch() as watch:
+                row = refresh_slot(p, state, exact_tip=exact, owner=KEEP_WARM_OWNER)
+            if watch.tripped is not None:
+                # Stopped for disk, not failed: the next tick with room builds the same target again.
+                fresh = load_state(p)
+                if (fresh.get("last") or {}).get("ok") is False:
+                    fresh["last"]["ok"] = None
+                    fresh["last"]["stopped"] = "disk"
+                    save_state(p, fresh)
+                row["disk_stopped_gb"] = round(watch.tripped, 1)
+            report.append(row)
+            if not exact or watch.tripped is not None or row.get("exit") != 0 or round_ + 1 >= KEEP_WARM_ROUNDS:
+                break
+            # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
+            state = load_state(p)
+            behind = commits_behind_tip(p, state)
+            if not behind or (behind <= KEEP_WARM_STALE_COMMITS and not host_capacity()["cpu"]["startable"]):
+                break
+            log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
@@ -3975,7 +4069,10 @@ def resolve_target(p, exact_tip: bool) -> dict:
         run(["git", "-C", str(wt), "update-ref", "--no-deref", "HEAD", tip])
         res = run([str(p["checkout"] / "scripts/cmux-next/pin-cmux-tui.sh"), "resolve-newest-published"],
                   check=False, cwd=wt, timeout=600)
-    except (RuntimeError, subprocess.TimeoutExpired) as e:
+    # OSError: a push left the checkout on a branch with no pin-cmux-tui.sh (a classic `main` push, 2026-12-14): the
+    # tip goes back on, whose tree has it. Raising here failed every keep-warm and refresh of that slot, and it read
+    # unhealthy (no side-instance.sh) for 19 h.
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
         out["why"] = str(e)[-300:]
         return out
     fields = dict(line.split("=", 1) for line in (res.stdout or "").splitlines() if "=" in line)
@@ -4539,6 +4636,7 @@ def release_lease(args) -> int:
 def remote_status(args) -> int:
     root = Path.home() / "Library/Caches/cmux-warm"
     slots = []
+    console_now = on_console_user()
     for d in sorted(root.glob("slot-*")):
         p = slot_paths(d.name[len("slot-"):])
         state = load_state(p)
@@ -4554,6 +4652,8 @@ def remote_status(args) -> int:
                 except BlockingIOError:
                     pass
         state["running"] = health(p, state["slot"])["ok"] if not args.fast else None
+        # Live, not the value setup stored: a console that changed since (a login, a switch) changes capture.
+        state["console_user"] = console_now or "(no console session)"
         lease = read_lease(p)
         if lease:
             lease["lapsed"] = (lease.get("expires_at") or 0) <= time.time()

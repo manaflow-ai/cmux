@@ -205,8 +205,12 @@ pub(super) fn default_capacity_wait(index: usize, session_id: &str) -> u64 {
 /// is a transport error waited out the same way, with capacity's capped waits: its outage ends
 /// when the gateway listens again, which four attempts over 26 minutes may not see. So is a
 /// route whose upstream account needs reauth ([`super::turn_errors::is_route_account_signed_out`]):
-/// it ends when that account is signed in or skipped, and it is never drawn as capacity. Every
-/// other transport error keeps its configured attempts. Off (`[]`) stays off.
+/// it ends when that account is signed in or skipped, and it is never drawn as capacity. So is a
+/// gateway's own 5xx ([`super::turn_errors::is_gateway_error`]: "unexpected status 502 Bad
+/// Gateway: upstream request failed"): the gateway or its upstream is down, and the outage ends
+/// when it answers again. On 2026-12-14 two Codex lanes used up every configured attempt on that
+/// 502 and sat failed, their work lost to an API fault. Every other transport error (a dropped stream, a reset
+/// connection) keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
@@ -214,6 +218,7 @@ pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u
             super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
                 || super::turn_errors::is_route_account_signed_out(error)
+                || super::turn_errors::is_gateway_error(error)
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     };

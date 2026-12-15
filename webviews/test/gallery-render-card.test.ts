@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   AUTO_COMPRESS_THRESHOLD_BYTES,
@@ -8,6 +12,7 @@ import {
   buildGalleryCard,
   detectGalleryHost,
   parseRenderCardArgs,
+  readCardSourceState,
   resolveHostModulePath,
 } from "../scripts/gallery/render-card";
 
@@ -104,11 +109,51 @@ describe("gallery render-card CLI and HTML assembler", () => {
     ).toThrow(/exceeds --max-bytes/);
   });
 
+  test("source provenance distinguishes unavailable, clean and dirty Git checkouts", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-card-provenance-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      expect(readCardSourceState(dir)).toEqual({ head: null, worktreeAtStart: "unknown" });
+      git("init", "-q");
+      fs.writeFileSync(path.join(dir, "fixture.txt"), "first");
+      git("add", "fixture.txt");
+      git(
+        "-c",
+        "user.name=Gallery Test",
+        "-c",
+        "user.email=gallery@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+      );
+      const head = git("rev-parse", "HEAD").trim();
+      expect(readCardSourceState(dir)).toEqual({ head, worktreeAtStart: "clean" });
+
+      fs.writeFileSync(path.join(dir, "fixture.txt"), "second");
+      expect(readCardSourceState(dir)).toEqual({ head, worktreeAtStart: "dirty" });
+      git("restore", "fixture.txt");
+      fs.writeFileSync(path.join(dir, "new-fixture.txt"), "untracked");
+      expect(readCardSourceState(dir)).toEqual({ head, worktreeAtStart: "dirty" });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("buildGalleryCard bundles a real component entry into a self-contained offline card under 1 MiB", async () => {
     const result = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back/footer-open"]));
     expect(result.entry).toBe("pages.changelog.go-back");
     expect(result.variant).toBe("footer-open");
     expect(result.host).toBe("component");
+    expect(result.sha256).toBe(createHash("sha256").update(result.html, "utf8").digest("hex"));
+    expect(result.source.entryPath).toBe("src/pages/changelog/goBack.gallery.tsx");
+    const fixture = fs.readFileSync(new URL("../src/pages/changelog/goBack.gallery.tsx", import.meta.url), "utf8");
+    expect(result.source.entrySha256).toBe(createHash("sha256").update(fixture, "utf8").digest("hex"));
+    expect(result.presentation.requestedLocale).toBe("en");
+    expect(result.presentation.requestedScheme).toBe("auto");
+    expect(result.presentation.width).toBeNull();
     expect(result.title).toContain("Go back to an earlier build");
     expect(result.bytes).toBeGreaterThan(20_000);
     expect(result.bytes).toBeLessThanOrEqual(DEFAULT_MAX_HTML_BYTES);

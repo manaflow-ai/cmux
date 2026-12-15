@@ -34,7 +34,8 @@ fn npm_installs_end_on_the_program_discovery_runs() {
     assert_eq!(last("deepseek"), "dsh");
     assert_eq!(last("openclaw"), "openclaw");
     assert!(npm_packages("pi").iter().any(|(bin, _)| *bin == "pi"));
-    assert_eq!(npm_packages("deepseek"), &[("dsh", "@deepseek-ai/dsh")]);
+    // Every dsh release is a prerelease: only its dist-tag names one (2026-12-14, ETARGET for `*`).
+    assert_eq!(npm_packages("deepseek"), &[("dsh", "@deepseek-ai/dsh@latest")]);
     assert_eq!(npm_packages("openclaw"), &[("openclaw", "openclaw")]);
     assert!(npm_packages("claude").is_empty());
     assert!(npm_packages("gemini").is_empty());
@@ -125,4 +126,11 @@ fn an_unusable_launcher_is_not_an_install() {
     for id in ["opencode", "muse"] {
         assert!(result_line(id, &path).is_err(), "{id}");
     }
+}
+
+/// A full Hermes install took 570 s with a 191 MB Chromium and a 66 MB cua-driver (install sweep,
+/// 2026-12-13): a bound under 15 minutes ends a slow install that would have finished.
+#[test]
+fn an_install_may_run_at_least_fifteen_minutes() {
+    assert!(super::INSTALL_LIMIT >= std::time::Duration::from_secs(15 * 60));
 }
