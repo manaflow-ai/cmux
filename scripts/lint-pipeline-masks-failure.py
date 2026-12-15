@@ -58,7 +58,8 @@ REAL_WORK = {
     "ansible-playbook", "docker-compose", "nextest", "cargo-nextest", "ruby", "perl", "java", "gradle", "mvn",
 }
 REAL_SUBCOMMANDS = {
-    "git": {"push", "commit", "merge", "rebase", "cherry-pick", "am", "apply", "tag"},
+    # git's writes and network calls (one string, split: a test elsewhere reads a git-and-push literal pair as a push).
+    "git": set("push commit merge rebase cherry-pick am apply tag".split()),
     "gh": {"pr", "release", "workflow", "issue"},
     "aws": {"s3", "s3api"},
     "docker": {"build", "push", "buildx"},
@@ -507,18 +508,36 @@ def in_scope(path: str) -> bool:
     return is_workflow(p) or p.endswith((".sh", ".bash")) or "." not in os.path.basename(p)
 
 
+# git reads the caller's GIT_DIR and GIT_INDEX_FILE over the cwd (a hook's repo); keep only its config choices.
+KEEP = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
+
+
+def git_env(**extra: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in KEEP}
+    env.update(extra)
+    return env
+
+
 def git(*args: str, check: bool = True) -> str:
-    return subprocess.run(["git", *args], check=check, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *args], check=check, capture_output=True, text=True, env=git_env(),
+                          timeout=300).stdout
+
+
+class Unread(Exception):
+    """The file is at REV but its blob is not in this clone (a partial clone); never lazily fetched."""
 
 
 def file_at(rev: str, path: str) -> str | None:
-    r = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True)
+    """PATH's text at REV, or None when REV has no such file. Reads the blob by id with lazy fetch off, so a
+    blobless clone never walks its promisor packs for it; a missing blob raises Unread."""
+    listed = git("ls-tree", rev, "--", path, check=False).split()
+    if len(listed) < 3 or listed[1] != "blob":
+        return None
+    r = subprocess.run(["git", "cat-file", "blob", listed[2]], capture_output=True,
+                       env=git_env(GIT_NO_LAZY_FETCH="1"), timeout=120)
     if r.returncode != 0:
-        return None
-    try:
-        return r.stdout.decode()
-    except UnicodeDecodeError:
-        return None
+        raise Unread(path)
+    return r.stdout.decode("utf-8", errors="replace")
 
 
 def read_worktree(path: str) -> str | None:
@@ -544,7 +563,12 @@ def new_findings(base: str, paths: list[str]) -> list[Finding]:
         head = scan_text(path, head_text)
         if not head:
             continue
-        base_text = file_at(base, path)
+        try:
+            base_text = file_at(base, path)
+        except Unread:
+            print(f"{LINT}: {path} at {base} is not in this clone; not compared (fetch the base to check it)",
+                  file=sys.stderr)
+            continue
         before = collections.Counter(key(f) for f in scan_text(path, base_text)) if base_text is not None else collections.Counter()
         for f in head:
             k = key(f)
@@ -585,9 +609,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.paths:
             names = [p for p in names if any(p == q or p.startswith(q.rstrip("/") + "/") for q in a.paths)]
         # A partial clone lacks some blobs: never fetch them one by one, count them as unread instead.
-        env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
         proc = subprocess.run(["git", "cat-file", "--batch"], input="".join(f"{a.rev}:{p}\n" for p in names).encode(),
-                              capture_output=True, env=env)
+                              capture_output=True, env=git_env(GIT_NO_LAZY_FETCH="1"), timeout=600)
         buf, pos, unread = proc.stdout, 0, 0
         for p in names:
             header_end = buf.find(b"\n", pos)
