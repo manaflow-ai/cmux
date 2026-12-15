@@ -75,3 +75,23 @@ fn scorecard_replay_text_preserves_unicode_session_prefix() {
     let text = replay_text(&answer);
     assert!(text.starts_with("abcdefghijké claude"), "{text}");
 }
+
+#[test]
+fn scorecard_session_text_never_panics_on_unicode_session_id() {
+    let args = ScorecardArgs { by: "session".into(), limit: 5, ..ScorecardArgs::default() };
+    let answer = json!({
+        "since": "2026-12-01",
+        "sessions": [{
+            "id": "sess-🚀-1234",
+            "name": "chat",
+            "calls": 2,
+            "inputTokens": 10,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "outputTokens": 5,
+            "costUsd": 0.01
+        }]
+    });
+    let rendered = text(&args, &answer);
+    assert!(rendered.contains("sess-🚀-1 chat"), "{rendered}");
+}
