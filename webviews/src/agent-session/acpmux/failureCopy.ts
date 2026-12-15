@@ -68,7 +68,7 @@ const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usa
 const LOGIN_ENDED = /runs in a macOS login that ended/i;
 /// The chat's own API-key account has no credit: Anthropic's "credit balance is too low", OpenAI's `insufficient_quota` and `billing_hard_limit_reached`, a gateway's "insufficient credits". Waiting does not help, and OpenAI sends a 429, so this goes before the rate check (saysRateLimited).
 const NO_CREDIT =
-  /credit balance (?:is )?too low|billing[ _-]hard[ _-]limit|exceeded your current quota|\binsufficient credits?\b|insufficient balance|no resource package|\b1113\b|payment required/i;
+  /credit balance (?:is )?too low|billing[ _-]hard[ _-]limit|exceeded your current quota|\binsufficient credits?\b|insufficient balance|no resource package|\b1113\b|payment required|billing verification failed|\bbilling_error\b/i;
 /// An agent that does not offer the model it was asked for: Antigravity's `agy acp` answers
 /// `session/set_model` with "Unknown model ID: gemini-4-neon" when its sign-in lacks the model, and
 /// acpmux fails the chat's start with it (cmux#68789). Its card read "Antigravity couldn't start."

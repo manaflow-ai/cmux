@@ -210,6 +210,8 @@ test("an own key's account out of credit reads as no-credit, not a rate limit", 
     "HTTP 429: Insufficient balance",
     "HTTP 429: No resource package",
     'HTTP 429: {"error":{"code":"1113"}}',
+    // Muse Code on a Meta team with a billing issue (muse 1.4.28, 2026-12-14).
+    "API error 402 [request_id=x]: Billing verification failed. Billing Issue. To use this API key, your team needs to resolve a billing issue first. (billing_error)",
   ]) {
     expect(failureKind(message, claude), message).toBe("no-credit");
     expect(failureCopy(t, message, claude), message).toBe(t("turn.failure.noCredit", { harness: "Claude Code" }));
