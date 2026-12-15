@@ -398,6 +398,8 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         func url(_ text: String) -> String? { BrowserTabModel.url(for: text)?.absoluteString }
         #expect(url("file:///Users/example/site/index.html") == "file:///Users/example/site/index.html")
         #expect(url("view-source:https://example.com/a.html") == "view-source:https://example.com/a.html")
+        #expect(url("/Users/example/site/index.html") == "file:///Users/example/site/index.html", "a Mac path is that Mac file")
+        #expect(url("file: notes")?.hasPrefix("https://duckduckgo.com/") == true, "words with a colon are a search")
         #expect(url("about:blank") == "about:blank")
         #expect(url("mailto:someone@example.com") == "mailto:someone@example.com")
         #expect(url("zoommtg://example.zoom.us/join") == "zoommtg://example.zoom.us/join")

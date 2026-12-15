@@ -391,6 +391,8 @@ public final class BrowserTabModel: BrowserTabState {
 
     nonisolated static func url(for text: String) -> URL? {
         if text.isEmpty { return nil }
+        // A Mac path (`/Users/…/index.html`), as the mirror's bar takes it: that Mac file.
+        if text.hasPrefix("/"), !text.hasPrefix("//") { return URL(filePath: text, directoryHint: .inferFromPath) }
         if let url = URL(string: text), let scheme = url.scheme, ["http", "https"].contains(scheme.lowercased()) { return url }
         // `localhost:3000`, `mac.local:8080/x`: a host and port (URL(string:) reads the host as a scheme).
         if !text.contains(" "), text.wholeMatch(of: /[A-Za-z0-9.-]+:[0-9]{1,5}(\/.*)?/) != nil {
@@ -401,7 +403,7 @@ public final class BrowserTabModel: BrowserTabState {
         // file over the link or says only the Mac shows it), `about:`, `data:`, `mailto:`, an app's
         // `scheme://`. As `https://file:///…` it reached the Mac as an address that does not exist.
         // A typed `javascript:` runs nothing here.
-        if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
+        if !text.contains(" "), let url = URL(string: text), let scheme = url.scheme?.lowercased() {
             if scheme == "javascript" { return nil }
             if Self.typedSchemes.contains(scheme) || text.dropFirst(scheme.count).hasPrefix("://") { return url }
         }
