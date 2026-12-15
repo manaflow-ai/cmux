@@ -9,11 +9,7 @@ import OSLog
 import SwiftUI
 import UIKit
 
-/// The transcript's one-column layout: each row's frame is its gap plus the sum of the
-/// heights above it. A row's height is known once its cell measured it, kept per
-/// (row id, content revision, disclosures, width, text size), and estimated until then. Visible rows
-/// are found by binary search, so a frame costs O(visible rows) and a streamed change
-/// re-sums only the rows below the one that grew.
+#if DEBUG
 /// The memory warnings a transcript list answers. The app's lists answer the system's
 /// (`MemoryPressure.shared`). A unit test that counts the turns its list holds gives its list its
 /// own (`$inThisTest.withValue(MemoryPressure(observesSystem: false))`), around the making of its
@@ -23,7 +19,13 @@ import UIKit
 enum ChatListMemoryPressure {
     @TaskLocal static var inThisTest: MemoryPressure?
 }
+#endif
 
+/// The transcript's one-column layout: each row's frame is its gap plus the sum of the
+/// heights above it. A row's height is known once its cell measured it, kept per
+/// (row id, content revision, disclosures, width, text size), and estimated until then. Visible rows
+/// are found by binary search, so a frame costs O(visible rows) and a streamed change
+/// re-sums only the rows below the one that grew.
 @MainActor
 final class ChatTranscriptLayout: UICollectionViewLayout {
     struct Item: Equatable {
@@ -973,7 +975,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             self?.placeMeasure?.forget()
             self?.environmentChanged()
         }
+        #if DEBUG
         (ChatListMemoryPressure.inThisTest ?? MemoryPressure.shared).register(self) { [weak self] in self?.relieveMemoryPressure() }
+        #else
+        MemoryPressure.shared.register(self) { [weak self] in self?.relieveMemoryPressure() }
+        #endif
         // This list keeps the store's window while it shows it (`spillIfResting`); the store
         // keeps it on its own once the list goes (`AgentChatStore.boundsMemoryOffScreen`).
         if source.pagesHistory { store.shown(by: self) }
