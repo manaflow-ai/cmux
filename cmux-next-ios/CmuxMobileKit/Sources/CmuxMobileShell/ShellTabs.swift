@@ -23,13 +23,17 @@ import SwiftUI
 import OSLog
 import UIKit
 
-/// Chief, Workspaces, Feed, Settings, and Search apart at the bar's trailing end (a shortcut to the
-/// Workspaces list's search, ``ShellModel/openWorkspacesSearch()``); the Feed only while ``FeedGate`` allows it
-/// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
-/// `label` (neutral accent), never blue. The bar stays fully visible while
-/// content scrolls: it never minimizes to the selected tab's pill. Whether it
-/// shows at all is ``ShellModel/showsTabBar(on:layout:)``, set here on each tab's
-/// content, outside its stack.
+/// Chief, Workspaces, Feed, Settings, and Search apart at the bar's trailing end (a button for the
+/// Workspaces list's search, ``ShellModel/openWorkspacesSearch()``); the Feed only while ``FeedGate``
+/// allows it (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
+/// `label` (neutral accent), never blue. The bar stays fully visible while content scrolls: it
+/// never minimizes to the selected tab's pill. Whether it shows at all is
+/// ``ShellModel/showsTabBar(on:layout:)``, set here on each tab's content, outside its stack.
+///
+/// The bar is UIKit's own (``ShellTabBarController``), the one SwiftUI's `TabView` draws too: only
+/// UIKit lets a tab refuse its selection, and the Search tab must act as a button, never become
+/// the selected tab. With SwiftUI's `TabView` the bar selected Search for a turn (its highlight and
+/// an empty page) before going back to Workspaces (Aziz, 2026-12-14: "not atomic").
 struct ShellTabs: View {
     let shell: ShellModel
     /// The DEV switch `features.feed` (``FeedGate``): flipping it shows or hides the tab live.
@@ -37,74 +41,175 @@ struct ShellTabs: View {
     @AppStorage(FeedGate.devSwitch.key) private var feedSwitch = ""
     /// `wide` puts the open workspace beside the list (`WorkspacesScreen`), so the bar stays.
     @Environment(\.cmuxMobileLayoutClass) private var layoutClass
-    /// The bar's selection while a Search tap is bounced back to Workspaces (`selection` in `body`);
-    /// nil the rest of the time, when the bar shows ``ShellModel/tab``.
-    @State private var barTab: RootTab?
+    // Each tab's page is in its own hosting controller, which does not inherit this view's
+    // environment: what the root put there is passed across (``ShellTabBar/page``).
+    @Environment(AppStore.self) private var store: AppStore?
+    @Environment(BillingModel.self) private var billing: BillingModel?
+    @Environment(\.cmuxMobileToastSlot) private var toastSlot
 
     var body: some View {
-        @Bindable var shell = shell
-        // Picking Search never leaves it selected: it opens the Workspaces list's search instead.
-        // The bar's own selection (`barTab`) takes the tap, then goes back to Workspaces a turn
-        // later. Handing back `shell.tab` alone was not enough when Workspaces was already the tab:
-        // the value SwiftUI read did not change, so the bar stayed on the Search tab's empty page
-        // (seen on an iOS 27.2 simulator, 2026-12-14).
-        let selection = Binding<RootTab>(
-            get: { barTab ?? shell.tab },
-            set: { tab in
-                guard tab == .search else { barTab = nil; shell.tab = tab; return }
-                barTab = .search
-                shell.openWorkspacesSearch()
-                Task { @MainActor in barTab = nil }
+        ShellTabBar(
+            shell: shell,
+            tabs: RootTab.shown(feedEnabled: shell.feedEnabled),
+            selected: shell.tab,
+            badges: [.workspaces: shell.tabBadges.workspaces, .feed: shell.tabBadges.feed],
+            page: { [store, billing, toastSlot] tab in
+                AnyView(ShellTabPage(shell: shell, tab: tab)
+                    .environment(store)
+                    .environment(billing)
+                    .environment(\.cmuxMobileToastSlot, toastSlot)
+                    .cmuxMobileTint())
             })
-        TabView(selection: selection) {
-            // The main Chief's conversation (``ChiefScreen``). Its glyph is the Mac's Chief mark
-            // (the Chief panel's `bubble.left.fill`; a tab bar draws the fill variant itself), not
-            // Home's house: the tab is a conversation now, no longer a Home list.
-            Tab("Chief", systemImage: ChiefScreen.tabSymbol, value: RootTab.chief) {
-                ChiefScreen(shell: shell)
-                    .modifier(TabBarVisibility(shell: shell, tab: .chief))
-                    .modifier(TabBarProbeHost())
-            }
-            Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
-                // New Workspace floats over the list (`WorkspaceComposeButton`).
-                WorkspacesScreen(shell: shell)
-                    .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
-                    .modifier(TabBarProbeHost())
-            }
-            .badge(shell.tabBadges.workspaces)
-            if shell.feedEnabled {
-                Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
-                    FeedTabContent(shell: shell)
-                        .modifier(TabBarVisibility(shell: shell, tab: .feed))
-                        .modifier(TabBarProbeHost())
-                }
-                .badge(shell.tabBadges.feed)
-            }
-            Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
-                SettingsTabContent(shell: shell)
-                .modifier(TabBarVisibility(shell: shell, tab: .settings))
-                .modifier(TabBarProbeHost())
-            }
-            // The search role, drawn apart at the bar's trailing end (with
-            // `tabViewSearchActivation(.searchTabSelection)` below). It has no page of its own: a
-            // tap opens the Workspaces list's search (`selection` above), so this never shows.
-            Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
-                // Up for a turn at most (`barTab`): the page's background, so it does not flash.
-                CmuxMobileTheme.standard.colors.bg.color.ignoresSafeArea()
-            }
-        }
-        .tabBarMinimizeBehavior(.never)
-        // What draws the Search tab apart, bottom right: without it iOS 27 lays Search out inline
-        // as one more tab (checked on an iOS 27.2 simulator, 2026-12-13).
-        .tabViewSearchActivation(.searchTabSelection)
+        .ignoresSafeArea()
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         // From launch, before a restore or a notification opens a workspace.
         .onChange(of: layoutClass, initial: true) { _, layout in shell.workspacesSplit = layout == .wide }
-        .cmuxMobileTint()
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or
         // closes, or the Feed finishes reading its Macs.
         .task(id: NeedsYouNotices.key(FeedStore.shared)) { await NeedsYouNotices.sync(FeedStore.shared) }
+    }
+}
+
+/// One tab's page: its screen, with the bar's visibility and the UI tests' probe on it.
+private struct ShellTabPage: View {
+    let shell: ShellModel
+    let tab: RootTab
+
+    var body: some View {
+        switch tab {
+        case .chief: page(ChiefScreen(shell: shell))
+        // New Workspace floats over the list (`WorkspaceComposeButton`).
+        case .workspaces: page(WorkspacesScreen(shell: shell))
+        case .feed: page(FeedTabContent(shell: shell))
+        case .settings: page(SettingsTabContent(shell: shell))
+        // Never selected (``ShellTabBarController``).
+        case .search: EmptyView()
+        }
+    }
+
+    private func page(_ content: some View) -> some View {
+        content
+            .modifier(TabBarVisibility(shell: shell, tab: tab))
+            .modifier(TabBarProbeHost())
+    }
+}
+
+extension RootTab {
+    /// The bar item's title.
+    var title: String {
+        switch self {
+        case .chief: "Chief"
+        case .workspaces: "Workspaces"
+        case .feed: "Feed"
+        case .settings: "Settings"
+        case .search: "Search"
+        }
+    }
+
+    /// The bar item's symbol. Chief's is the Mac's Chief mark (the Chief panel's
+    /// `bubble.left.fill`; a tab bar draws the fill variant itself), not Home's house: the tab is
+    /// a conversation now, no longer a Home list.
+    var symbol: String {
+        switch self {
+        case .chief: ChiefScreen.tabSymbol
+        case .workspaces: "square.stack.3d.up"
+        case .feed: "bubble.left.and.text.bubble.right"
+        case .settings: "gearshape"
+        case .search: "magnifyingglass"
+        }
+    }
+}
+
+/// ``ShellTabBarController`` in SwiftUI: the shell's tabs, selection and badges go in on each
+/// update, and the bar's picks come back to the shell.
+private struct ShellTabBar: UIViewControllerRepresentable {
+    let shell: ShellModel
+    let tabs: [RootTab]
+    let selected: RootTab
+    let badges: [RootTab: Int]
+    /// A tab's page, built once, the first time the tab shows.
+    let page: @MainActor (RootTab) -> AnyView
+
+    func makeUIViewController(context: Context) -> ShellTabBarController {
+        ShellTabBarController(page: { tab in
+            let host = UIHostingController(rootView: page(tab))
+            host.view.backgroundColor = .clear
+            return host
+        })
+    }
+
+    func updateUIViewController(_ controller: ShellTabBarController, context: Context) {
+        controller.picked = { [shell] tab in
+            if shell.tab != tab { shell.tab = tab }
+        }
+        controller.reselected = { [shell] tab in shell.popToRoot(of: tab) }
+        controller.searchTapped = { [shell] in shell.openWorkspacesSearch() }
+        controller.update(tabs: tabs, selected: selected, badges: badges)
+    }
+}
+
+/// The root tab bar: UIKit's `UITabBarController` with `UITab`s, and a `UISearchTab` the bar draws
+/// apart at its trailing end. The search tab is a button: the bar never selects it
+/// (`tabBarController(_:shouldSelectTab:)`), and a tap opens the Workspaces list's search
+/// (``searchTapped``), in one update, with Workspaces' own item selected if it was not already.
+final class ShellTabBarController: UITabBarController, UITabBarControllerDelegate {
+    /// The person picked another tab.
+    var picked: (RootTab) -> Void = { _ in }
+    /// The person tapped the selected tab again: its stack goes back to its root, as a tab bar's
+    /// navigation stack does.
+    var reselected: (RootTab) -> Void = { _ in }
+    var searchTapped: () -> Void = {}
+    private let page: (RootTab) -> UIViewController
+    private var made: [RootTab: UITab] = [:]
+
+    init(page: @escaping (RootTab) -> UIViewController) {
+        self.page = page
+        super.init(nibName: nil, bundle: nil)
+        delegate = self
+        tabBarMinimizeBehavior = .never
+        // The app's tint (`label`), as `cmuxMobileTint()` gives the SwiftUI pages.
+        view.tintColor = UIColor(CmuxMobileTheme.standard.tint)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The bar's tabs in order, the selected one and the badges, as the shell has them now.
+    func update(tabs shown: [RootTab], selected: RootTab, badges: [RootTab: Int]) {
+        let wanted = shown.map(tab(for:))
+        if tabs.map(\.identifier) != wanted.map(\.identifier) { setTabs(wanted, animated: false) }
+        for (root, count) in badges { made[root]?.badgeValue = count > 0 ? String(count) : nil }
+        if selected != .search, let tab = made[selected], selectedTab !== tab { selectedTab = tab }
+    }
+
+    private func tab(for root: RootTab) -> UITab {
+        if let tab = made[root] { return tab }
+        let tab: UITab = if root == .search {
+            // Never selected, so its page is never shown.
+            UISearchTab { _ in UIViewController() }
+        } else {
+            UITab(title: root.title, image: UIImage(systemName: root.symbol), identifier: root.rawValue) { [page] _ in page(root) }
+        }
+        made[root] = tab
+        return tab
+    }
+
+    private func root(of tab: UITab) -> RootTab? {
+        made.first { $0.value === tab }?.key
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        guard root(of: tab) == .search else {
+            if tab === selectedTab, let root = root(of: tab) { reselected(root) }
+            return true
+        }
+        searchTapped()
+        return false
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
+        if let root = root(of: selectedTab), root != .search { picked(root) }
     }
 }
 

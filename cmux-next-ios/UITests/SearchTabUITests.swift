@@ -1,8 +1,8 @@
 import XCTest
 
-/// The tab bar's Search tab (`Tab(role: .search)`, iOS 26: apart from the other tabs, at the bar's
+/// The tab bar's Search tab (a `UISearchTab`, iOS 26: apart from the other tabs, at the bar's
 /// trailing end) is a shortcut to the Workspaces list's search, not a page of its own. From another
-/// tab a tap selects Workspaces and opens its search field with the keyboard up; on Workspaces it
+/// tab a tap selects Workspaces and opens its search field (the Search item itself is never selected) with the keyboard up; on Workspaces it
 /// stays there and opens the field. The list filters as it always has ("cmux" keeps ws-cmux, not
 /// ws-blog), a query with no match says so, Return puts the keyboard away, Cancel ends the search.
 /// Each step is captured in light and in dark (attachments `search-<step>-<appearance>`).
@@ -32,6 +32,7 @@ final class SearchTabUITests: XCTestCase {
         // From Chief: a tap selects Workspaces (not a Search page) with its field focused.
         search.tap()
         XCTAssertTrue(bar.buttons["Workspaces"].waitForSelection(timeout: 10), "Search opens on Workspaces")
+        XCTAssertFalse(app.searchTab.isSelected, "Search is a button: never the selected tab")
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the Workspaces search field")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard comes up")
@@ -79,6 +80,7 @@ final class SearchTabUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard comes up again")
         XCTAssertTrue(app.searchFields.firstMatch.hasFocus, "the field has focus again")
         XCTAssertTrue(bar.buttons["Workspaces"].isSelected, "Workspaces stays selected")
+        XCTAssertFalse(app.searchTab.isSelected, "Search is never the selected tab")
         sleep(1)
         attach(app, "search-on-workspaces-\(name)")
     }

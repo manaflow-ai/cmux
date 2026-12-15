@@ -28,9 +28,9 @@ private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// "home tab on iOS will turn into Chief and it will simply be a single conversation of the main
 /// chief"); it was Home, a list of the Mac's conversations.
 enum RootTab: String, Hashable, CaseIterable {
-    /// `search` is the bar's separate search tab (`Tab(role: .search)`, drawn apart at the bar's
-    /// trailing end). It is never the selected tab: picking it opens the Workspaces list's search
-    /// (``ShellModel/openWorkspacesSearch()``).
+    /// `search` is the bar's separate search tab (a `UISearchTab`, drawn apart at the bar's
+    /// trailing end). It is a button, never the selected tab: a tap opens the Workspaces list's
+    /// search (``ShellModel/openWorkspacesSearch()``, `ShellTabBarController`).
     case chief, workspaces, feed, settings, search
 
     /// The tab a launch argument names (`-cmux-mobile-tab`). `home`, the Chief tab's name before it
@@ -95,6 +95,18 @@ final class ShellModel {
         if tab != .workspaces, !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
         tab = .workspaces
         workspacesSearchRequest &+= 1
+    }
+
+    /// The selected tab's item was tapped again: what is pushed on its stack closes, back to its
+    /// root, as a tab bar's navigation stack does. A workspace open beside the list stays.
+    func popToRoot(of tab: RootTab) {
+        switch tab {
+        case .chief: if !chiefPath.isEmpty { chiefPath = NavigationPath() }
+        case .workspaces: if !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
+        case .feed: if !feedPath.isEmpty { feedPath.removeAll() }
+        case .settings: if !settingsPath.isEmpty { settingsPath.removeAll() }
+        case .search: break
+        }
     }
 
     var tab: RootTab = .chief {
