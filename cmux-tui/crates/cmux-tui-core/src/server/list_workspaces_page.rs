@@ -97,6 +97,7 @@ pub(super) fn list_workspaces_tree(mux: &Mux) -> anyhow::Result<Value> {
 /// shows changed, else the whole reply with its `tree_revision`. The tree
 /// revision is read first, so a change that lands while the tree is read
 /// makes the next request read it again.
+#[allow(clippy::too_many_arguments)] // the fields of the list-workspaces request, and its view
 pub(super) fn list_workspaces_reply_since(
     mux: &Mux,
     known: &cmd_workspaces::KnownTree,

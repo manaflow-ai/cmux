@@ -156,7 +156,7 @@ fn page_bytes_past_a_bound_reads_the_bound() {
 /// once, in sidebar order, the same rows.
 #[test]
 fn pages_of_different_budgets_join_into_the_same_list() {
-    let mux = session("page-bytes-join", 400, 1_000);
+    let mux = session("page-bytes-join", 600, 1_000);
     for first in [json!({}), json!({"snapshot": true})] {
         let (writer, _) = captured_writer();
         let before = read(&mux, &writer, first.clone(), json!({}));
@@ -186,7 +186,7 @@ fn pages_of_different_budgets_join_into_the_same_list() {
             pages.iter().flat_map(|page| rows(page).clone()).collect::<Vec<Value>>()
         };
         let expected = joined(&before);
-        assert_eq!(expected.len(), 400, "{first}");
+        assert_eq!(expected.len(), 600, "{first}");
         assert!(before.len() > 6, "{first}: the default read took {} pages", before.len());
         assert!(sized.len() < before.len() / 2, "{first}: {} of {}", sized.len(), before.len());
         // The first page is the default one whatever the later pages ask.
