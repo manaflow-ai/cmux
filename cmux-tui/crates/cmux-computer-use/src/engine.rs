@@ -1498,7 +1498,9 @@ impl Engine {
     ///   the agent last saw, up to the ceiling (elapsed time, captures
     ///   included); an unchanged window returns no image. A watched app that
     ///   sent no signal and whose window is unchanged at the first capture
-    ///   returns then: its frames are not waited for.
+    ///   returns then: its frames are not waited for. A quiet signalled app
+    ///   can also finish when the intended change reads back, even if its
+    ///   pixels have not changed.
     /// - anthropic: [`ANTHROPIC_SCREENSHOT_DELAY`] (none after typing), then
     ///   the screenshot, always with its image.
     /// - openai: the screenshot at once, always with its image.
@@ -1555,6 +1557,15 @@ impl Engine {
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
+                // At most one speculative read-back, and only for an action
+                // with a real before-to-wanted change. Keep the platform's
+                // check for the final, authoritative read-back.
+                let mut semantic_check = out
+                    .body
+                    .get("expect")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<crate::desktop::Expect>(v).ok())
+                    .filter(crate::desktop::Expect::states_change);
                 let mut first = true;
                 loop {
                     // Checkpoint: the person's Stop ends the settle wait.
@@ -1572,7 +1583,7 @@ impl Engine {
                         include_image,
                     ) {
                         Ok((shot, _)) => {
-                            let elapsed = (self.clock)().saturating_sub(start);
+                            let mut elapsed = (self.clock)().saturating_sub(start);
                             let read = watch.map(|w| w.signals());
                             let signals_now = read.as_ref().map(|r| r.total());
                             // Quiet: no new signal since the capture before,
@@ -1602,7 +1613,38 @@ impl Engine {
                                 && signals_now == signals_before
                                 && changed_shot.is_none();
                             first = false;
-                            if silent || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
+                            // Some semantic effects have no visual change.
+                            // After a signal and a known quiet interval, use
+                            // positive target evidence to avoid polling
+                            // unchanged pixels all the way to the ceiling.
+                            // A negative or unreadable check keeps the old
+                            // visual path; an already-matching baseline
+                            // cannot take this shortcut.
+                            let mut semantic = false;
+                            if changed_shot.is_none()
+                                && quiet
+                                && elapsed < s.ceiling
+                                && let Some(signal_count) = signals_now.filter(|n| *n > 0)
+                                && read.as_ref().and_then(|r| r.since_last_ms)
+                                    .is_some_and(|ms| ms >= QUIET_MS)
+                                && let Some(expect) = semantic_check.take()
+                            {
+                                if let Err(e) = self.stops.check(&ctx.session)
+                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
+                                {
+                                    break Err(e);
+                                }
+                                let holds = self.desktop.peek_back(&expect) == Some(true);
+                                if let Err(e) = self.stops.check(&ctx.session)
+                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
+                                {
+                                    break Err(e);
+                                }
+                                semantic = holds
+                                    && watch.is_some_and(|w| w.signals().total() == signal_count);
+                                elapsed = (self.clock)().saturating_sub(start);
+                            }
+                            if silent || semantic || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
                                 // One of the two is always set.
                                 match changed_shot.take().or(shot) {
                                     Some(last) => break Ok((last, elapsed)),
