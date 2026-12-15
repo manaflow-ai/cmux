@@ -1,0 +1,19 @@
+{
+  "id": "email-code-recovery",
+  "title": "Explain a rejected sign-in code and let the person retry in place",
+  "source": ["regression:83718"],
+  "kit": ["CmuxMobileAuthTests/EmailCodeErrorTests"],
+  "ui": ["EmailCodeUITests"],
+  "swift": [
+    {"package": "Packages/Shared/CmuxAuthRuntime", "filter": "AuthCoordinatorTests"},
+    {"package": "Packages/Shared/CmuxAuthRuntime", "filter": "AuthErrorDisplaySafeTests"}
+  ],
+  "paths": [
+    "Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/Coordinator/AuthCoordinator.swift",
+    "Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/Coordinator/AuthError+DisplaySafe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/**",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAuthTests/EmailCodeErrorTests.swift",
+    "cmux-next-ios/UITests/EmailCodeUITests.swift"
+  ]
+}

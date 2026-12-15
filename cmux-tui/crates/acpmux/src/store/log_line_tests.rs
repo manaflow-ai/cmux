@@ -80,3 +80,79 @@ fn offset_of_seq_probes_read_heads_not_windows() {
     assert!(big_read <= 10 * 8 * 1024, "big segment read {big_read} bytes");
     assert!(big_read <= small_read + 4 * 8 * 1024, "{big_read} vs {small_read}");
 }
+
+#[test]
+fn parse_line_head_matches_legacy_on_canonical_and_non_canonical_lines() {
+    let cases: &[&[u8]] = &[
+        br#"{"seq":1,"at":1700000000000,"dir":"in","kind":"session/update","msg":{"x":1}}"#,
+        br#"{"seq":9999999999999999999,"at":0,"dir":"mux","kind":"user_message","msg":{}}"#,
+        br#"{"seq":42,"at":123,"dir":"out","kind":"_acpmux/message","msg":{},"hostSeq":7}"#,
+        // Non-canonical order (missing "at" or reordered fields) falls back cleanly:
+        br#"{"seq":5,"dir":"in","kind":"turn_result","msg":{}}"#,
+        br#"{"seq":6,"at":1,"kind":"mode","dir":"mux","msg":{}}"#,
+        // Escaped quote inside kind forces fallback:
+        br#"{"seq":7,"at":1,"dir":"in","kind":"a\"b","msg":{}}"#,
+        // Malformed / missing seq:
+        br#"{"at":1,"dir":"in","kind":"x","msg":{}}"#,
+    ];
+    for &line in cases {
+        let legacy =
+            record_seq(line).and_then(|s| Some((s, record_dir(line)?, record_kind(line)?)));
+        assert_eq!(
+            parse_line_head(line),
+            legacy,
+            "mismatch on {:?}",
+            String::from_utf8_lossy(line)
+        );
+    }
+}
+
+#[test]
+fn for_each_line_rev_between_handles_multi_block_lines_and_boundaries() {
+    // Build a synthetic log containing short lines, a >150 KiB single line spanning 3x 64 KiB
+    // blocks, exact 64 KiB boundary newlines, and blank lines.
+    let mut raw = Vec::new();
+    let mut expected: Vec<Vec<u8>> = Vec::new();
+    let push_line = |raw: &mut Vec<u8>,
+                     expected: &mut Vec<Vec<u8>>,
+                     seq: u64,
+                     payload_len: usize| {
+        let line = format!(
+            "{{\"seq\":{seq},\"at\":1000,\"dir\":\"in\",\"kind\":\"session/update\",\"msg\":{{\"t\":\"{}\"}}}}",
+            "a".repeat(payload_len)
+        );
+        expected.push(line.as_bytes().to_vec());
+        raw.extend_from_slice(line.as_bytes());
+        raw.push(b'\n');
+    };
+    push_line(&mut raw, &mut expected, 1, 32);
+    raw.extend_from_slice(b"   \n");
+    push_line(&mut raw, &mut expected, 2, 160 * 1024);
+    push_line(&mut raw, &mut expected, 3, 64 * 1024 - 100);
+    push_line(&mut raw, &mut expected, 4, 17);
+    push_line(&mut raw, &mut expected, 5, 70 * 1024);
+    push_line(&mut raw, &mut expected, 6, 5);
+
+    let mut cursor = Cursor::new(raw);
+    let mut got: Vec<Vec<u8>> = Vec::new();
+    for_each_line_rev_between(&mut cursor, 0, u64::MAX, &mut |line| {
+        got.push(line.to_vec());
+        true
+    })
+    .unwrap();
+    expected.reverse();
+    assert_eq!(got.len(), expected.len());
+    for (i, (g, e)) in got.iter().zip(expected.iter()).enumerate() {
+        assert_eq!(g.len(), e.len(), "line {i} len mismatch");
+        assert_eq!(g, e, "line {i} content mismatch");
+    }
+
+    // Also verify early stop visits only the newest 2 lines.
+    let mut early = Vec::new();
+    for_each_line_rev_between(&mut cursor, 0, u64::MAX, &mut |line| {
+        early.push(parse_line_head(line).unwrap().0);
+        early.len() < 2
+    })
+    .unwrap();
+    assert_eq!(early, vec![6, 5]);
+}

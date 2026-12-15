@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Pure contracts for idle-renderer-born's isolated launch and log query."""
+"""Contracts for idle-renderer-born's isolated launch, sampling and log query."""
 
 import importlib.util
+import json
+import sys
+import tempfile
+import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import unittest
+from unittest import mock
 
 
 HERE = Path(__file__).resolve().parent
@@ -38,6 +42,85 @@ class LogQuery(unittest.TestCase):
         self.assertEqual(predicate, "processID == 7 OR processID == 18 OR processID == 901")
         self.assertNotIn("subsystem", predicate)
         self.assertEqual(idle.log_process_predicate([]), "processID == -1")
+
+
+class SampleValidity(unittest.TestCase):
+    def measure(self, lifetime, soak=4, reuse_after_log=False, reuse_during_run=False):
+        # The clock advances only at the probe's sleeps. No real app or processes are touched.
+        now = 0.0
+        app = {123: (1, 1024, "/Bench.app/Contents/MacOS/Bench")}
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def snapshot(pid):
+            if pid == 1:
+                return app if launch.called else {}
+            if (reuse_during_run and now >= lifetime) or (
+                    reuse_after_log and any(c.args[0][0] == "log" for c in launch.call_args_list)):
+                return {123: (1, 1024, "/Different.app/Contents/MacOS/Different")}
+            return app if now < lifetime else {}
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(idle, "time") as clock, \
+                mock.patch.object(idle, "tree", side_effect=snapshot), \
+                mock.patch.object(idle, "footprints", return_value={}), \
+                mock.patch.object(idle.subprocess, "run") as launch, \
+                mock.patch.object(sys, "argv", ["probe", "--app", "/Bench.app", "--soak", str(soak), "--out", out]):
+            clock.monotonic.side_effect = lambda: now
+            clock.sleep.side_effect = advance
+            result = idle.main()
+            data = json.loads((Path(out) / "result.json").read_text())
+            signalled = any(call.args[0][0] == "kill" for call in launch.call_args_list)
+            return result, data, signalled
+
+    def test_invalid_durations_rejected_before_launch(self):
+        for flag, value in [("--soak", "nan"), ("--soak", "inf"), ("--poll", "nan"), ("--poll", "0")]:
+            with self.subTest(flag=flag, value=value), mock.patch.object(idle, "tree") as tree, \
+                    mock.patch.object(sys, "argv", ["probe", "--app", "/Bench.app", flag, value]), \
+                    mock.patch.object(sys, "stderr"), self.assertRaises(SystemExit) as exc:
+                idle.main()
+            self.assertEqual(exc.exception.code, 2)
+            tree.assert_not_called()
+
+    def test_reused_pid_during_sampling_is_an_exit(self):
+        result, data, signalled = self.measure(lifetime=1, reuse_during_run=True)
+        self.assertEqual(result, 1)
+        self.assertEqual(data["events"][-1]["event"], "app-gone")
+        self.assertFalse(signalled)
+
+    def test_lost_app_fails_with_partial_report(self):
+        result, data, signalled = self.measure(lifetime=1)
+        self.assertEqual(len(data["samples"]), 1)
+        self.assertEqual(data["events"][-1]["event"], "app-gone")
+        self.assertEqual(result, 1)
+        self.assertFalse(signalled)
+
+    def test_exit_during_final_poll_fails(self):
+        result, data, signalled = self.measure(lifetime=3)
+        self.assertEqual(len(data["samples"]), 2)
+        self.assertEqual(result, 1)
+        self.assertEqual(data["events"][-1]["event"], "app-gone")
+        self.assertFalse(signalled)
+
+    def test_empty_run_fails(self):
+        result, data, signalled = self.measure(lifetime=10, soak=0)
+        self.assertEqual(data["samples"], [])
+        self.assertEqual(result, 1)
+        self.assertTrue(signalled)
+
+    def test_live_app_without_new_renderers_succeeds(self):
+        result, data, signalled = self.measure(lifetime=10)
+        self.assertEqual(len(data["samples"]), 2)
+        self.assertEqual(data["events"], [])
+        self.assertEqual(result, 0)
+        self.assertTrue(signalled)
+
+    def test_reused_pid_after_measurement_is_not_signalled(self):
+        result, _, signalled = self.measure(lifetime=10, reuse_after_log=True)
+        self.assertEqual(result, 0)
+        self.assertFalse(signalled)
 
 
 if __name__ == "__main__":

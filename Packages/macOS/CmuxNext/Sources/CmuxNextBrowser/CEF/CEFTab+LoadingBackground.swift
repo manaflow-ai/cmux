@@ -168,7 +168,7 @@ extension CEFTab {
         // already see-through gets no color on a theme or window background change. (The old color that
         // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
         if targetBrowser != nil || !clear || !sentClear {
-            let argb = pageThemeSurface.map { PageBackground.themeARGB(in: container, surface: $0) } ?? pageBaseARGB
+            let argb = pageBackgroundARGB(base: pageThemeSurface.map { PageBackground.themeARGB(in: container, surface: $0) } ?? pageBaseARGB)
             if targetBrowser != nil || !sameBrowser || sentBackgroundARGB != argb {
                 _ = shim.browserSetBackgroundColor(browser, argb); (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
             }
