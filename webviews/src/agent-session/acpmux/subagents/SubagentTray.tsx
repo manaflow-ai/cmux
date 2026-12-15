@@ -1582,14 +1582,18 @@ export const SubagentTray = memo(function SubagentTray({
               {lineText && crownWords?.words ? (
                 <>
                   {crownWords.before}
-                  <span
-                    className="acpmux-crown__words"
-                    data-crown-part="words"
-                    data-opens={crownWordsOpen ? "" : undefined}
-                    title={crownWordsName ? t("subagents.open", { name: crownWordsName }) : undefined}
+                  <Tooltip
+                    label={crownWordsName ? t("subagents.open", { name: crownWordsName }) : ""}
+                    disabled={!crownWordsName}
                   >
-                    {crownWords.words}
-                  </span>
+                    <span
+                      className="acpmux-crown__words"
+                      data-crown-part="words"
+                      data-opens={crownWordsOpen ? "" : undefined}
+                    >
+                      {crownWords.words}
+                    </span>
+                  </Tooltip>
                   {crownWords.after}
                 </>
               ) : (
