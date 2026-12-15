@@ -51,9 +51,15 @@ await requireBrowserLane("composer-crown-head-align.test.ts", async () => {
     await page.goto(`http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, width: "normal" })}`);
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
     await page.waitForSelector(".acpmux-crown__bar .acpmux-crown__tools");
-    // The pointer off the bar: no hover wash under the parts.
+    // The pointer off the bar: no hover wash under the parts. Wait until nothing in the bar matches
+    // :hover, then for two painted frames so the shot sees the unhovered style.
     await page.mouse.move(1, 399);
-    await page.waitForTimeout(300);
+    await page.waitForFunction(
+      () => document.querySelector(".acpmux-crown__bar:hover, .acpmux-crown__bar :hover") === null,
+    );
+    await page.evaluate(
+      () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    );
     return page;
   };
 
