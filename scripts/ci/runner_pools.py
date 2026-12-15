@@ -242,7 +242,12 @@ SLOW_KEY = "_slow"
 # median); 30 cuts the mean further (8 against 15 min) only by staying on macOS
 # 26 while its own oldest wait is 27-29 min, where 12 vCPU starves. 20 moves only onto a macOS 26 under 10 min.
 SLOW_SPILL_MINUTES = 20.0
-SLOW_SPILL = re.compile(r"^blacksmith-\d+vcpu-macos-[a-z0-9.-]+$")
+# Blacksmith x64 Linux sizes spill the same way, but only onto a Namespace member (spill_target()): every Blacksmith
+# Linux size shares the org's vCPU cap, so a saturated size never sheds onto another Blacksmith size. 2026-12-14
+# 23:08Z: blacksmith-16vcpu-ubuntu-2404 held 33 queued (oldest 28 min) and blacksmith-32vcpu-ubuntu-2404 6 (oldest 30)
+# while still starting 12-19 jobs an hour, so neither was ever marked dead, and Namespace had 144 of 180 vCPU free.
+SLOW_SPILL = re.compile(r"^blacksmith-\d+vcpu-(?:macos-[a-z0-9.-]+|ubuntu-\d{4})$")
+SLOW_SPILL_LINUX = re.compile(r"^blacksmith-\d+vcpu-ubuntu-\d{4}$")
 # Probe health older than this is from a run that did not finish; it decides nothing.
 HEALTH_MAX_AGE = dt.timedelta(minutes=25)
 # A janitor snapshot older than this (or undated, or from the future) decides nothing: the age the
@@ -255,7 +260,11 @@ UTC = dt.timezone.utc
 # moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
 # blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
 NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
-EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+# Namespace's macOS labels (nscloud-macos-<release>-arm64-<vCPU>x<GB>): a fresh VM per job, so ephemeral too; the
+# probe asks for each one a pool names (cloud_overflow_switch.HEALTH_LABELS).
+NAMESPACE_MACOS = re.compile(r"^nscloud-macos-[a-z0-9]+-arm64-\d+x\d+$")
+EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+"
+                       r"|nscloud-macos-[a-z0-9]+-arm64-\d+x\d+)$")
 
 
 def namespace(label: object) -> bool:
@@ -604,7 +613,7 @@ def parse_value(raw: str | None, pools: Mapping[str, Mapping[str, Any]]) -> tupl
         good = {label: since for label, since in (slow.items() if isinstance(slow, dict) else ())
                 if isinstance(label, str) and SLOW_SPILL.match(label) and parse_time(since) is not None}
         if not isinstance(slow, dict) or len(good) != len(slow):
-            dropped.append(f"{VARIABLE}.{SLOW_KEY} holds entries that are not Blacksmith macOS label -> zoned time; "
+            dropped.append(f"{VARIABLE}.{SLOW_KEY} holds entries that are not Blacksmith macOS or Linux label -> zoned time; "
                            "dropped")
         if good:
             clean[SLOW_KEY] = dict(sorted(good.items()))
@@ -1270,7 +1279,7 @@ def owned_readings(snapshot: Mapping[str, Any] | None, *, now: dt.datetime
         online.setdefault(SIZED_ROSTER_READ, 0)
     return starts, online
 def slow_waits(snapshot: Mapping[str, Any] | None, *, now: dt.datetime) -> dict[str, float] | None:
-    """Blacksmith macOS label -> its oldest queued job's wait in minutes (0 with nothing queued, or not listed), from
+    """Blacksmith macOS or x64 Linux label (SLOW_SPILL) -> its oldest queued job's wait in minutes (0 with nothing queued, or not listed), from
     a fresh, complete janitor snapshot; None without one.
 
     None decides nothing: the slow marks keep their state and no pool spills or comes back (reconcile()). On
@@ -1473,6 +1482,9 @@ def spill_target(candidates: Sequence[str], slow_label: str, passed: set[str], c
     under half of SLOW_SPILL_MINUTES to move there, under all of it to stay there. Without a fresh reading (`waits`
     None) a pool already spilled stays and one not spilled does not move."""
     later = candidates[candidates.index(slow_label) + 1:]
+    if SLOW_SPILL_LINUX.match(slow_label):
+        # The other Blacksmith Linux sizes share its vCPU cap; only Namespace has room of its own.
+        later = [label for label in later if namespace(label)]
     target = next((label for label in later if label not in passed), None)
     if target is None:
         return None, f"{slow_label} is slow and no later member is free to take its jobs" if later else ""

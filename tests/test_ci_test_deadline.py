@@ -258,14 +258,12 @@ class ProcessTests(unittest.TestCase):
         while line and line.strip() != "ready":
             line = process.stdout.readline()
         process.send_signal(signal.SIGTERM)
-        try:
-            process.wait(timeout=20)
-        finally:
-            process.kill()
-        deadline_at = time.monotonic() + 10
-        while not marker.exists() and time.monotonic() < deadline_at:
-            time.sleep(0.1)
-        self.assertTrue(marker.exists(), "the test process never got the cancel")
+        # Wait on events, not a clock: the watchdog's output ends when it exits, and it exits only after the
+        # test process's output has ended, which the test process closes only on exit, after it writes the
+        # marker. A loaded runner took past a fixed 20 s wait here (run 49428424993); a cancel that never
+        # arrives still ends at the job's own timeout-minutes.
+        rest, _ = process.communicate()
+        self.assertTrue(marker.exists(), "the test process never got the cancel: " + rest)
         self.assertEqual(marker.read_text(), str(int(signal.SIGTERM)))
         # deadline-rev item 4 on #40523: the watchdog exits 128 + the signal, not the test's own status.
         self.assertEqual(process.returncode, 128 + int(signal.SIGTERM))

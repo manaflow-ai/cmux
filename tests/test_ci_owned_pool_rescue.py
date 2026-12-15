@@ -7712,6 +7712,18 @@ class BotRerunRouteTests(unittest.TestCase):
                 self.assertIn(path, rescue.SIDE_WORKFLOW_PATHS)
                 self.assertFalse(rescue.bot_rerun_leaves_owned(path, 5))
 
+    def test_ios_retry_on_the_same_runtime_does_not_reset_a_queue_wait(self):
+        at = START + dt.timedelta(seconds=rescue.OWNED_WAIT_BOUND_SECONDS + 60)
+        for path in (rescue.IOS_TEST_WORKFLOW_PATH, rescue.IOS_SCREENSHOTS_WORKFLOW_PATH):
+            for label in ("glaeda-std-xcode-27.2", "glaeda-sim-xcode-27.2"):
+                with self.subTest(path=path, label=label):
+                    target = rescue.Target(RUN_ID, 1, HEAD, 42, path=path)
+                    queued = [job("ios-simulator-build", labels=[label], created=0)]
+                    self.assertEqual(rescue.past_wait_bound(target, queued, at), "")
+                    verdict, reason = rescue.move_verdict(None, target, now=at, sleep=None, log=None, sources={label})
+                    self.assertEqual(verdict, "deeper", reason)
+                    self.assertIn("own queue", reason)
+
     def test_the_bound_s_escape_leaves_the_minis_with_blacksmith_macos_off(self):
         """past_wait_bound() moves a job only where bot_rerun_leaves_owned() says the bot's re-run leaves the owned
         labels: test-ios.yml from attempt 1 (its picker's retry_runs_on), ci.yml from LAST_OWNED_ATTEMPT (its

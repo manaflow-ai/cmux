@@ -134,6 +134,9 @@ HEALTH_LABELS = (*PROBE_LABELS, "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcp
                  # The size-class overflow pools' Namespace shapes (.github/runner-vocabulary.json).
                  "nscloud-ubuntu-24.04-amd64-2x4", "nscloud-ubuntu-24.04-amd64-16x32",
                  "nscloud-ubuntu-24.04-amd64-32x64")
+# No Namespace macOS label is a pool member: its Tahoe image carries Xcode 26.3 at most, and every macOS 26 job
+# selects the Xcode scripts/ci/xcode-pins.txt pins (27.2), so a job that starts there fails at "Select Xcode"
+# (run 49479338595, runner nsc-runner-bst5ha95ofprs, 2026-12-15).
 # Where Linux overflow goes while the probed label stalls: another Blacksmith
 # Linux size, never GitHub-hosted Ubuntu. Every CI_TRUSTED_RUNNER reader
 # accepts ubuntu-24.04 and the 2 and 4 vCPU labels (docs/ci-runners.md), so it

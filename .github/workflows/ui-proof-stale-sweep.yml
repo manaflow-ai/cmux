@@ -53,13 +53,15 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: feat-cmux-next
+          # ci-infra/stable, where scripts/ci is published from cmux-infra (RFD 0284), not feat-cmux-next's stale copy:
+          # the 2026-12-12 fix that bounds a look-again pending (cmux-infra test_ui_proof_again_pending_bounded.py)
+          # never reached this sweep. And every top-level module, not a hand list: the list missed gate_read.py
+          # (imported by ui_proof_verdict.py and proof_record.py since 2026-12-08), so every sweep died on import
+          # while the job read green (the tee hid the exit) and no stale pending ever turned failure.
+          ref: ci-infra/stable
           sparse-checkout: |
             /.gitmodules
-            scripts/ci/ui_proof_verdict.py
-            scripts/ci/proof_record.py
-            scripts/ci/gh_http.py
-            scripts/ci/deadline_http.py
+            /scripts/ci/*.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The floor script lives on this branch (main), not in feat-cmux-next's sparse checkout above.
@@ -88,4 +90,7 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HOURS: ${{ inputs.hours || '6' }}
-        run: python3 -I scripts/ci/ui_proof_verdict.py sweep --hours "$HOURS" | tee -a "$GITHUB_STEP_SUMMARY"
+        # pipefail: a sweep that dies turns the job red, not the tee's exit 0.
+        run: |
+          set -o pipefail
+          python3 -I scripts/ci/ui_proof_verdict.py sweep --hours "$HOURS" | tee -a "$GITHUB_STEP_SUMMARY"

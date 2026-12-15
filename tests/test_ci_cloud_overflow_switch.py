@@ -17,26 +17,16 @@ import yaml
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The watch's own selector: the repair one-job JIT label first (no Blacksmith minutes, and it keeps working while the
-# probed sizes stall), then its own bounded CI_TRUSTED_RUNNER pick: ephemeral labels only, never a probed size.
 REPAIR_LABEL = "cmux-need-secret-repair"
 SECRET_JIT_LABEL = "cmux-need-secret"
-# The selector written out as the label it resolves to today (CI_REPAIR_SKIP_FLEET=1, CI_TRUSTED_RUNNER outside its
-# list): no variable can move the watch at all.
-WATCH_FROZEN = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}"
-WATCH_SELECTOR = (
-    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-    "vars.CI_REPAIR_SKIP_FLEET != '1' && '" + REPAIR_LABEL + "' || contains(fromJSON('"
-    '["blacksmith-2vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-need-secret"]'
-    "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}"
-)
+WATCH_SELECTOR = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '" + REPAIR_LABEL + "' }}"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import check_repo_variables as check  # noqa: E402
 import cloud_overflow_switch as switch  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_fork_runner_routing import (  # noqa: E402
-    ADVERSARIAL_VARIABLE_VALUES, evaluate_runs_on, parse_expression, runner_label_errors)
+    evaluate_runs_on, parse_expression, runner_label_errors)
 import signing_runner_variables as signing  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "ci-cloud-overflow-probe.yml"
@@ -1391,41 +1381,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(fallback, wait)
         self.assertGreaterEqual(watch["timeout-minutes"], 40 + 60)
 
+    def test_watch_can_publish_health_while_its_old_size_is_stalled(self) -> None:
+        # Run 49427074651: 4 and 8 started while 2 (including the writer), 16 and 32 queued.
+        watch = yaml.safe_load(self.text)["jobs"]["watch"]
+        self.assertNotIn("needs", watch)
+        self.assertEqual(watch["permissions"], {"actions": "write", "contents": "read"})
+        tree = parse_expression(watch["runs-on"][3:-2])
+        label = evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai"})
+        self.assertNotIn(label, switch.HEALTH_LABELS)
+        self.assertEqual(label, REPAIR_LABEL)
+        self.assertEqual(evaluate_runs_on(tree, {"github.repository_owner": "fork"}), "ubuntu-24.04")
+
+        stalled = {f"blacksmith-{size}vcpu-ubuntu-2404" for size in (2, 16, 32)}
+        jobs = [{**(probe_job(6) if size in stalled else probe_job(6, runner_name="live", status="in_progress")),
+                 "name": switch.probe_job_name(size)} for size in switch.HEALTH_LABELS]
+        writer = FakeSwitch()
+        code, out, _ = run_main(BLACKSMITH_STEADY, FakeActions(jobs), writer)
+        self.assertEqual((code, writer.writes), (0, []))
+        self.assertIn("outcome=partial", out)
+        self.assertIn("all_started=false", out)
+        self.assertEqual({size for size, state in writer.health[-1]["labels"].items() if state == "stalled"}, stalled)
+
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
-        # Its own bounded selector, never a single label: on 2026-11-03 the literal
-        # blacksmith-6vcpu-macos-26 was dead and the watch queued 19 minutes (run 41688532704),
-        # so the hosted light rescue it carries ran every 20-25 minutes (cmuxterm-hq#6671).
-        runs_on = re.search(r"name: Watch the probe and switch overflow\n(?:.*\n)*?\s+runs-on: (.*)", self.text).group(1)
-        runs_on, _, comment = runs_on.partition(" # ")
-        if runs_on == WATCH_FROZEN:
-            # Written out: one ephemeral label, never a probed size, read from no variable.
-            self.assertTrue(comment.startswith("ephemeral-required:"), comment)
-            self.assertEqual(runner_label_errors(runs_on), [])
-            self.assertNotIn("blacksmith-2vcpu-ubuntu-2404", switch.PROBE_LABELS)
-            return
+        runs_on = yaml.safe_load(self.text)["jobs"]["watch"]["runs-on"]
         self.assertEqual(runs_on, WATCH_SELECTOR)
-        self.assertTrue(comment.startswith("ephemeral-required:"), comment)
+        self.assertIn(f"runs-on: {runs_on} # ephemeral-required:", self.text)
         self.assertEqual(runner_label_errors(runs_on), [])
-        # Whatever CI_TRUSTED_RUNNER holds (unset, a stray value, a probed size the switch's
-        # alternate failover may write, hosted Ubuntu set by hand), the watch never takes a size
-        # the probes ask for, so it never queues beside a stalled probe and holds the group
-        # (2026-10-28), and never GitHub-hosted Ubuntu: on 2026-10-27 the watch queued 94 minutes
-        # there behind the switch's own failover.
-        tree = parse_expression(runs_on[3:-2])
-        values = {"", *ADVERSARIAL_VARIABLE_VALUES, *switch.PROBE_LABELS, switch.TRUSTED_FAILOVER,
-                  *switch.ALTERNATE_FAILOVERS.values(), "blacksmith-2vcpu-ubuntu-2404",
-                  "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"}
-        for value in sorted(values):
-            # The repair label leads, whatever CI_TRUSTED_RUNNER holds; CI_REPAIR_SKIP_FLEET=1 leaves the pick.
-            self.assertEqual(evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai",
-                                                     "vars.CI_REPAIR_SKIP_FLEET": "",
-                                                     "vars.CI_TRUSTED_RUNNER": value}), REPAIR_LABEL)
-            label = evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai",
-                                            "vars.CI_REPAIR_SKIP_FLEET": "1",
-                                            "vars.CI_TRUSTED_RUNNER": value})
-            with self.subTest(CI_TRUSTED_RUNNER=value):
-                self.assertNotIn(label, switch.PROBE_LABELS)
-                self.assertIn(label, {"blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404"})
         names = set(switch.SWITCHED_VARIABLES) | {switch.RECORD_VARIABLE, switch.OVERRIDES_VARIABLE,
                                                   "CMUX_CI_XCODE_APP_PR"}
         for name in names:
@@ -1437,12 +1418,11 @@ class WorkflowTests(unittest.TestCase):
     def test_the_job_with_the_variable_write_key_runs_on_a_literal_ephemeral_label(self) -> None:
         # The watch mints the GLAEDA_ROUTE_APP_KEY token that writes repository variables. #27022 let
         # CI_CONTROL_RUNNER pick its runner, an owned (reused) Mac for one, so a variable could put that
-        # key on a machine where it outlives the job. Only a literal ephemeral label, or the trusted
-        # selector whose expression bounds CI_TRUSTED_RUNNER to ephemeral labels, may carry it.
+        # key on a machine where it outlives the job. Only literal ephemeral labels may carry the key.
         for name, job in yaml.safe_load(self.text)["jobs"].items():
             if "secrets." not in json.dumps(job) and "create-github-app-token" not in json.dumps(job):
                 continue
-            if job["runs-on"] in (WATCH_SELECTOR, WATCH_FROZEN):
+            if job["runs-on"] == WATCH_SELECTOR:
                 continue
             self.assertNotIn("${{", job["runs-on"], name)
             self.assertTrue(job["runs-on"].startswith(switch.CLOUD_PREFIX), name)

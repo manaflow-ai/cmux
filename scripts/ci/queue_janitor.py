@@ -2441,7 +2441,7 @@ def classify_unclaimed(
         return LostVerdict("skip", f"{evidence}; {why}", f"attempt {attempt} is a bot's re-run, left to the "
                                                          "owned-pool rescue and the orphan pass", pr=pr)
     elif not rescue.bot_rerun_leaves_owned(str(run.get("path") or ""), attempt,
-                                           side_label=rescue.rerun_side_label(os.environ)):
+                                           side_label=rescue.rerun_side_label(os.environ), sources=(leg.pool,)):
         return LostVerdict("skip", f"{evidence}; {why}", f"a re-run of attempt {attempt} would stay on the owned "
                                                          "label; left to the owned-pool rescue", pr=pr)
     if any(job.get("status") == "completed" and job.get("conclusion") == "failure" for job in run_jobs):

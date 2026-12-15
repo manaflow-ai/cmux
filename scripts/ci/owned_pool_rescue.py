@@ -3530,7 +3530,8 @@ def past_wait_bound(target: "Target", jobs: Sequence[Mapping[str, Any]], now: dt
     (bot_rerun_leaves_owned(), with `side_label` from rerun_side_label(): while vars.CI_BLACKSMITH_MACOS is off a
     cmux-next re-run takes that owned label on every attempt; a cmux-next attempt the stall scan moves instead,
     stall_scan())."""
-    if is_delivery_target(target) or not bot_rerun_leaves_owned(target.path, target.attempt, side_label=side_label):
+    if is_delivery_target(target) or not bot_rerun_leaves_owned(
+            target.path, target.attempt, side_label=side_label, sources=(job_pool(job) or "" for job in jobs)):
         return ""
     seen = first_seen or {}
     waits = [(str(job.get("name") or job.get("id")), owned_wait(job, now, seen.get(job.get("id")))) for job in jobs]
@@ -3538,7 +3539,12 @@ def past_wait_bound(target: "Target", jobs: Sequence[Mapping[str, Any]], now: dt
                      for name, waited in sorted(waits) if waited >= OWNED_WAIT_BOUND_SECONDS)
 
 
-def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "") -> bool:
+def ios_keeps_placement(path: str, sources: Iterable[str]) -> bool:
+    return path in (IOS_TEST_WORKFLOW_PATH, IOS_SCREENSHOTS_WORKFLOW_PATH) and any(
+        pr_runner_pool.ios_retry_keeps_pool(label) for label in sources)
+
+
+def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "", sources: Iterable[str] = ()) -> bool:
     """Whether a bot's re-run of failed jobs of `attempt` sends a leg queued on an owned label elsewhere.
 
     queue_janitor.py's unclaimed-leg rule cancels a run whose owned leg no runner claimed within its bound
@@ -3562,7 +3568,7 @@ def bot_rerun_leaves_owned(path: str, attempt: int, *, side_label: str = "") -> 
     - nightly, the UNRESCUED_WORKFLOW_PATHS and any workflow not watched here are a person's call.
     """
     following = attempt + 1
-    if path in OWNED_EVERY_ATTEMPT_PATHS:
+    if path in OWNED_EVERY_ATTEMPT_PATHS or ios_keeps_placement(path, sources):
         return False
     if path == CMUX_NEXT_WORKFLOW_PATH:
         return following > REFUSAL_RESCUE_ATTEMPT and not side_label
@@ -3737,7 +3743,7 @@ def nightly_retry_destinations(api: GitHub, target: Target, sleep: Callable[[flo
 
 # The Blacksmith label a re-run of a picker-routed workflow takes after the picker put attempt 1 on an owned pool
 # (the only placement the sweeper watches): test-ios.yml's jobs read `retry_runs_on` from its runner job, which
-# ios_runner_pool.py sets to SMALL_RUNNER for a persistent placement, whatever vars.CI_BLACKSMITH_MACOS says (a test
+# ios_runner_pool.py sets to SMALL_RUNNER unless ios_keeps_placement() rules out a move first (a test
 # keeps them equal: BotRerunRouteTests). retry_labels()
 # cannot see through a picker output (PICKED_RETRY), so without this every Blacksmith label counted: on
 # 2026-11-16 one Seed DerivedData job queued on blacksmith-12vcpu-macos-26 from 09:33Z held run 43863208774's
@@ -3825,6 +3831,8 @@ def move_verdict(api: GitHub, target: Target, *, now: dt.datetime, sleep: Callab
     """
     if repicks(target):
         return "free", ""
+    if ios_keeps_placement(target.path, sources):
+        return "deeper", "the iOS retry needs the same host runtime and would rejoin its own queue"
     reader = getattr(api, "pool_snapshot", None)
     try:
         snapshot = reader(now) if reader is not None else None

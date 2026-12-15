@@ -3229,7 +3229,7 @@ IOS_XCODE_PIN = ("${{ (startsWith(needs.runner.outputs.label, 'glaeda-') || star
 def ios_route(snap=None, *, lane="test-ios", requested="auto", variable="", ios_owned="1", owned="1",
               slots=None, ios_version="", device_family="", upload="", called="", ios_since=0, measure=None,
               swift_package="", seed_cache="", fork=False, queue_rounds=None, pull_requests_since=0, log=None,
-              blacksmith_on=True):
+              blacksmith_on=True, pr_xcode_app=PR_XCODE):
     calls = []
 
     def measured():
@@ -3241,7 +3241,7 @@ def ios_route(snap=None, *, lane="test-ios", requested="auto", variable="", ios_
     route = ios_pool.resolve(
         lane, requested, variable, ios_owned=ios_owned, owned=owned,
         owned_slots=json.dumps(IOS_SLOTS if slots is None else slots),
-        pr_xcode_app=PR_XCODE, order="", max_queued="",
+        pr_xcode_app=pr_xcode_app, order="", max_queued="",
         ios_version=ios_version, device_family=device_family, upload=upload, called=called,
         swift_package=swift_package, seed_cache=seed_cache, measure=measured, now=NOW, fork=fork,
         queue_rounds=queue_rounds, log=log or (lambda message: None), blacksmith_on=blacksmith_on)
@@ -3733,6 +3733,11 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(holds[4], ios_pool.Hold(2, 2))
         self.assertEqual(holds[5], ios_pool.Hold(1, 1, frozenset({"mini-a"})))
         self.assertEqual(holds[6], ios_pool.Hold())
+        # Retries of an owned Xcode 27.2 run still consume simulator slots.
+        retry = run(5, attempt=2)
+        self.assertEqual(ios_pool.hold(retry, jobs[5], MINI, placed, NOW), holds[5])
+        self.assertEqual(ios_pool.hold(retry, jobs[1], MINI, placed, NOW), ios_pool.Hold())
+        self.assertEqual(ios_pool.charged_sim_jobs(retry, placed, NOW), 2)
         self.assertEqual(holds[7], ios_pool.Hold())
         self.assertEqual(holds[8], ios_pool.Hold(2, 2))
         # The burst alone, all on Blacksmith, holds nothing.
@@ -3849,7 +3854,7 @@ class IOSRouting(unittest.TestCase):
                          list(range(1, ios_pool.MAX_JOB_READS + 1)))
         # A run the markers and age settle on Blacksmith is not read.
         client = Client()
-        ios_pool.run_jobs_read(client, [run(1, 30), run(2, 30)], ios_pool.Placements(frozenset({2})), NOW)
+        ios_pool.run_jobs_read(client, [run(1, 30), run(2, 30, attempt=2)], ios_pool.Placements(frozenset({2})), NOW)
         self.assertEqual(client.paths, ["/actions/runs/2/jobs?filter=latest&per_page=100"])
 
     def test_owned_placements_reads_one_page_of_watch_markers(self):
@@ -4380,6 +4385,38 @@ class IOSBlacksmithSwitch(unittest.TestCase):
         self.assertEqual(json.loads(route.retry_runs_on), SMALL)
         self.assertEqual(route.retry_label, SMALL)
         self.assertEqual(self.blacksmith(route), [SMALL, SMALL])
+
+    def test_xcode_27_2_retries_keep_each_jobs_compatible_pool(self):
+        # Run 49396094576: a retry inherited the original Xcode pin on an
+        # image whose libswiftCore lacked _swift_initBorrow.
+        label = "glaeda-std-xcode-27.2"
+        for enabled in (True, False):
+            for free in (0, 4):
+                for package in ("", "CmuxMobileCore"):
+                    with self.subTest(enabled=enabled, free=free, package=package):
+                        route, calls = ios_route(
+                            pr_xcode_app="/Applications/Xcode_27.2.app", slots={label: 4, IOS_SIM: 2},
+                            measure=lambda: self.live(pool=free, sim=min(free, 2), sim_online=0 if package else 2),
+                            swift_package=package, blacksmith_on=enabled)
+                        self.assertEqual(calls, 1)
+                        self.assertTrue(route.persistent)
+                        self.assertEqual(route.retry_label, label)
+                        # The workflow evaluates retry_runs_on || <job-specific output>.
+                        self.assertEqual(json.loads(route.retry_runs_on or route.package_runs_on), label)
+                        if not package:
+                            for job in (route.build_runs_on, route.sim_runs_on):
+                                self.assertEqual(json.loads(route.retry_runs_on or job), [label, IOS_SIM])
+
+    def test_xcode_27_2_never_bypasses_eligibility_or_targets_an_offline_pool(self):
+        for options in ({"fork": True}, {"owned": "0"}, {"ios_owned": "0"}, {"requested": SMALL},
+                        {"ios_version": "18.0"}, {"measure": lambda: self.live(online=0, sim_online=0)},
+                        {"measure": lambda: self.live(sim_online=0)}):
+            with self.subTest(options=options):
+                route, _ = ios_route(pr_xcode_app="/Applications/Xcode_27.2.app",
+                                     slots={"glaeda-std-xcode-27.2": 4, IOS_SIM: 2},
+                                     **{"measure": self.live, **options})
+                self.assertFalse(route.persistent)
+                self.assertEqual(json.loads(route.retry_runs_on), SMALL)
 
     def test_a_full_pool_with_runners_online_waits_on_the_minis_while_off(self):
         self.assertFalse(ios_route(measure=self.live, variable=SMALL)[0].persistent)  # on: today's default
