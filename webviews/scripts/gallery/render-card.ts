@@ -429,6 +429,10 @@ function galleryCardPlugin(input: {
     // Gallery cards stay self-contained under RenderCard's 1 MiB cap without embedding the JSX artifact runtime.
     "virtual:cmux-artifact-runtime": () => "",
   };
+  const trimHeavyLazyDeps = input.host === "agent-pane" || input.needsPaneCss;
+  const STUB_EMPTY_DEFAULT = "\0cmux-gallery-card/empty-default";
+  const STUB_KATEX = "\0cmux-gallery-card/katex-stub";
+  const STUB_SHIKI_ENGINE = "\0cmux-gallery-card/shiki-engine-stub";
   return {
     name: "cmux-gallery-card",
     enforce: "pre",
@@ -436,6 +440,19 @@ function galleryCardPlugin(input: {
       if (source === CARD_ENTRY_ID) return CARD_ENTRY_ID;
       if (Object.hasOwn(virtualData, source)) return `\0${source}`;
       if (source === "virtual:cmux-gallery/agent-pane.css") return PANE_CSS_PATH;
+      if (trimHeavyLazyDeps) {
+        if (source === "katex") return STUB_KATEX;
+        if (source === "katex/dist/katex.min.css") return "\0cmux-gallery-card/empty-css";
+        if (source.startsWith("@shikijs/langs/") || source.startsWith("@shikijs/themes/")) return STUB_EMPTY_DEFAULT;
+        if (source.startsWith("@shikijs/engine-oniguruma")) return STUB_SHIKI_ENGINE;
+        if (source.endsWith("/icon-picker/generated/emoji-data.json")) return STUB_EMPTY_DEFAULT;
+        if (
+          source === "./chatFonts/faces" ||
+          source.endsWith("/chatFonts/faces") ||
+          source.endsWith("/chatFonts/faces.ts")
+        )
+          return "\0cmux-gallery-card/chat-fonts-stub";
+      }
       return null;
     },
     load(id) {
@@ -447,6 +464,13 @@ function galleryCardPlugin(input: {
           options: input.options,
         });
       }
+      if (id === STUB_EMPTY_DEFAULT) return "export default [];";
+      if (id === "\0cmux-gallery-card/empty-css") return "";
+      if (id === "\0cmux-gallery-card/chat-fonts-stub")
+        return "export async function loadBundledChatFont() { return undefined; }";
+      if (id === STUB_KATEX) return "export default { renderToString: (s) => String(s) };";
+      if (id === STUB_SHIKI_ENGINE)
+        return "export const createOnigurumaEngine = async () => ({}); export const loadWasm = async () => {}; export default {};";
       if (id.startsWith("\0") && Object.hasOwn(virtualData, id.slice(1))) {
         return `export default ${JSON.stringify(virtualData[id.slice(1)]!())};`;
       }
@@ -463,6 +487,9 @@ function galleryCardPlugin(input: {
           kept[input.options.locale] = raw[input.options.locale];
         }
         return JSON.stringify(kept);
+      }
+      if (trimHeavyLazyDeps && id.split("?")[0]?.endsWith("/icon-picker/generated/emoji-data.json")) {
+        return "[]";
       }
       return null;
     },

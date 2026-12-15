@@ -97,6 +97,14 @@ html[data-cmux-card-shell] body {
   min-width: 0;
 }
 
+[data-cmux-card-stage-wrap][data-cmux-card-host="agent-pane"] {
+  padding: 0;
+}
+
+[data-cmux-card-stage-wrap][data-cmux-card-host="agent-pane"] > #root {
+  height: 520px;
+}
+
 [data-cmux-card-stage-wrap][data-cmux-card-component="1"] > #root {
   width: auto;
   max-width: 100%;

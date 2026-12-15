@@ -211,6 +211,7 @@ export async function bootGalleryCard(
 
     const stageWrap = document.createElement("div");
     stageWrap.setAttribute("data-cmux-card-stage-wrap", "1");
+    stageWrap.setAttribute("data-cmux-card-host", entry.host);
     if (config.bare) stageWrap.setAttribute("data-cmux-card-bare", "1");
     if (entry.host === "component") stageWrap.setAttribute("data-cmux-card-component", "1");
 
@@ -257,7 +258,8 @@ export async function bootGalleryCard(
       const right = document.createElement("div");
       right.setAttribute("data-cmux-card-bar-right", "1");
       right.append(logEl);
-      if (entry.host === "component" && variantNames.length > 1) right.append(variantSelect);
+      if ((entry.host === "component" || entry.host === "agent-pane") && variantNames.length > 1)
+        right.append(variantSelect);
       right.append(themeBtn);
       bar.append(left, right);
       app.append(bar);
@@ -334,6 +336,23 @@ export async function bootGalleryCard(
       const ctx = buildContext(currentScheme, darkTheme, lightTheme, recordLog);
       await mountHost(entry.variants[currentVariant], ctx);
       applyCardMediaScheme(currentScheme);
+      if (entry.host === "agent-pane" && variantNames.length > 1) {
+        variantSelect.addEventListener("change", () => {
+          currentVariant = variantSelect.value;
+          const nextVariant = entry.variants[currentVariant] as {
+            snapshot?: unknown;
+            native?: unknown;
+          };
+          if (nextVariant?.native !== undefined) {
+            (globalThis as Record<string, unknown>).cmuxAcpmuxMockNative = nextVariant.native;
+          }
+          const bridge = (window as unknown as { cmuxAcpmuxBridge?: { receive(s: unknown): void } }).cmuxAcpmuxBridge;
+          if (bridge && nextVariant?.snapshot) {
+            bridge.receive(structuredClone(nextVariant.snapshot));
+          }
+          document.documentElement.dataset.galleryVariant = currentVariant;
+        });
+      }
       themeBtn.addEventListener("click", () => {
         currentScheme = currentScheme === "dark" ? "light" : "dark";
         schemeOverriddenByUser = true;
