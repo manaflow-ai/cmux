@@ -122,6 +122,19 @@ public struct WorkspaceScreen: View {
 
     private var source: WorkspaceTabsSource { holder.source(makeSource) }
 
+    @Environment(\.colorScheme) private var appearance
+
+    // On iPadOS 26 the navigation bar changes its symbols, but keeps the window's
+    // glass. Put both controls beside the strip when the page needs different glass.
+    private var stripOwnsButtons: Bool {
+        if #available(iOS 27.0, *) { return false }
+        guard UIDevice.current.userInterfaceIdiom == .pad, splitDetail != nil, horizontalTabs, !showsGrid,
+              let id = source.activeTabID,
+              let tab = source.tabs.first(where: { $0.id == id }),
+              let scheme = tab.toolbarColorScheme(in: appearance) else { return false }
+        return scheme != appearance
+    }
+
     private var tabsTheme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
         theme.metrics.controlsEdge = toolbarPlacement.controlsEdge
@@ -132,6 +145,9 @@ public struct WorkspaceScreen: View {
             theme.metrics.exitSymbol = WorkspaceSplitDetail.toggleSymbol
             theme.metrics.exitLabel = splitDetail.toggleLabel
             theme.metrics.exitHint = ""
+            if stripOwnsButtons {
+                theme.metrics.stripButtonIDs = (exit: "workspace.sidebarToggle", tabs: "workspace.tabs")
+            }
             // The list, on its own opaque ground, covers the page's leading inset while it shows:
             // the zoom and the dock's landing run from the page past it.
             theme.metrics.leadingInsetCovered = splitDetail.listShown.wrappedValue
@@ -186,7 +202,8 @@ public struct WorkspaceScreen: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
-            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
+            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail,
+                                       stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -444,21 +461,9 @@ struct WorkspaceHostBar: ViewModifier {
     let shown: Bool
     /// Beside the list (iPhone Duo's inner display): no Back, the sidebar toggle in its place.
     var splitDetail: WorkspaceSplitDetail? = nil
+    var stripOwnsButtons = false
     @Binding var showsGrid: Bool
     @Binding var requestsCloseAll: Bool
-
-    @Environment(\.colorScheme) private var appearance
-
-    // On iPadOS 26 a navigation bar appearance changes the glyphs but the shared glass
-    // still follows the window. Use the strip's glass only where those appearances differ.
-    private var buttonScheme: ColorScheme? {
-        if #available(iOS 27.0, *) { return nil }
-        guard UIDevice.current.userInterfaceIdiom == .pad, !showsGrid,
-              let id = source.activeTabID,
-              let tab = source.tabs.first(where: { $0.id == id }),
-              let scheme = tab.toolbarColorScheme(in: appearance), scheme != appearance else { return nil }
-        return scheme
-    }
 
     /// Select Tabs supplies its own controls and selection count across the row.
     func showsGridTitle(idiom: UIUserInterfaceIdiom) -> Bool {
@@ -468,7 +473,6 @@ struct WorkspaceHostBar: ViewModifier {
     func body(content: Content) -> some View {
         let showTitle = showsGridTitle(idiom: UIDevice.current.userInterfaceIdiom)
         if shown {
-            let scheme = buttonScheme
             content
                 // On the page the bar shows no title at all: the strip is in its place, and a title (or
                 // a principal item) in the bar's middle is a control of the bar that took the strip's
@@ -484,7 +488,7 @@ struct WorkspaceHostBar: ViewModifier {
                 .toolbar {
                     // The split's detail is its stack's root, so it has no Back: the list's toggle
                     // takes Back's place, on the page and in the grid, as Safari's sidebar button does.
-                    if let splitDetail, !(showsGrid && source.isSelectingTabs) {
+                    if let splitDetail, !stripOwnsButtons, !(showsGrid && source.isSelectingTabs) {
                         ToolbarItem(placement: .topBarLeading) {
                             Button {
                                 source.leaveForList(.toggle)
@@ -492,9 +496,7 @@ struct WorkspaceHostBar: ViewModifier {
                                 Label(splitDetail.toggleLabel, systemImage: WorkspaceSplitDetail.toggleSymbol)
                             }
                             .accessibilityIdentifier("workspace.sidebarToggle")
-                            .modifier(WorkspaceButtonGlass(scheme: scheme))
                         }
-                        .sharedBackgroundVisibility(scheme == nil ? .automatic : .hidden)
                     }
                     if showTitle {
                         ToolbarItem(placement: .principal) {
@@ -514,7 +516,7 @@ struct WorkspaceHostBar: ViewModifier {
                             }
                             .accessibilityIdentifier("tabs.overview.more")
                         }
-                    } else if !showsGrid {
+                    } else if !showsGrid && !stripOwnsButtons {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
                                 // The page's field gives up the keyboard before the zoom turns the
@@ -528,30 +530,9 @@ struct WorkspaceHostBar: ViewModifier {
                                 Label("Tabs", systemImage: "square.on.square")
                             }
                             .accessibilityIdentifier("workspace.tabs")
-                            .modifier(WorkspaceButtonGlass(scheme: scheme))
                         }
-                        .sharedBackgroundVisibility(scheme == nil ? .automatic : .hidden)
                     }
                 }
-        } else {
-            content
-        }
-    }
-}
-
-private struct WorkspaceButtonGlass: ViewModifier {
-    let scheme: ColorScheme?
-
-    func body(content: Content) -> some View {
-        if let scheme {
-            content
-                .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(.circle)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .environment(\.colorScheme, scheme)
         } else {
             content
         }

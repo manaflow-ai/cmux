@@ -94,6 +94,9 @@ public struct TabsKitTheme: Sendable {
         /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
         /// only what sits between them: the paged strip or the address. Top bar only.
         public var hostBar: Bool = false
+        /// The host keeps the native row but delegates the two buttons to the
+        /// strip so all three pieces of glass share the page's appearance.
+        public var stripButtonIDs: (exit: String, tabs: String)?
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// A full-screen bar reserves at least 20 pt. A bar inside a split column can start

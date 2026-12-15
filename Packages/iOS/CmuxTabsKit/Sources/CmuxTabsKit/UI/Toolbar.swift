@@ -290,6 +290,18 @@ struct TabsToolbar: View {
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
             }
+            if showsStrip, hostOwnsSides, let ids = m.stripButtonIDs {
+                // Match the 44-point inline row. The split sidebar already
+                // covers the leading gutter when it is visible.
+                let circle = CGRect(x: 0, y: 0, width: 44, height: 44)
+                let inset: CGFloat = 10
+                exitCircle(circle)
+                    .accessibilityIdentifier(ids.exit)
+                    .position(x: layout.back.minX - (m.leadingInsetCovered ? 0 : inset) + circle.midX, y: row.midY)
+                rightButton(circle)
+                    .accessibilityIdentifier(ids.tabs)
+                    .position(x: layout.right.maxX + inset - circle.midX, y: row.midY)
+            }
             if !hostOwnsSides {
                 backSlot(layout.back)
                     .scaleEffect(collapsed ? 0.8 : 1)
