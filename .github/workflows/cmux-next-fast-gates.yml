@@ -848,9 +848,12 @@ jobs:
       # VM restored this 710 MB cache in 22 s (median of 104; p90 30-39 s). A Freestyle VM (fsr-*) pulled it at about
       # 1 MB/s, and at 600 s the download link expired ("Server failed to authenticate the request"), so the restore
       # failed and the gates installed cold anyway: 605 s median over 84 jobs. An R2 miss on Freestyle still lands here.
+      # Only a real R2 miss lands here. An R2 restore that ran into its own bound says this runner's network is slow
+      # right now, so the gates install cold at once: job 152115724579 (2026-12-14) spent 4 min on R2, then 2 more here,
+      # and this step's orphaned tar then failed the cleanup below.
       - name: Restore the Bun package cache
         id: bun-cache
-        if: ${{ (steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true') && steps.bun-r2.outputs.cache-matched-key == '' && steps.bun-warm.outputs.warm != 'true' && steps.fsr-bun-cache.outputs.hit != 'true' }}
+        if: ${{ (steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true') && steps.bun-r2.outcome == 'success' && steps.bun-r2.outputs.cache-matched-key == '' && steps.bun-warm.outputs.warm != 'true' && steps.fsr-bun-cache.outputs.hit != 'true' }}
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -860,11 +863,15 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # A restore stopped at its bound can leave a half-extracted cache. Bun would trust it, so the install
-      # starts from an empty one instead.
+      # starts from an empty one instead. The extractor that timed-out step started can still be writing here, so
+      # this stops it before the drop and never fails the job (.github/actions/drop-partial-dir).
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-cache.outcome == 'failure' || steps.bun-cache.outcome == 'cancelled' || steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        run: rm -rf ~/.bun/install/cache
+        uses: ./.github/actions/drop-partial-dir
+        with:
+          path: ~/.bun/install/cache
+          env-name: BUN_INSTALL_CACHE_DIR
 
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
       - name: Restore pinned Node from the CI cache bucket
@@ -2272,11 +2279,14 @@ jobs:
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # A restore stopped at its bound can leave a half-extracted cache. Bun would trust it, so the install
-      # starts from an empty one instead.
+      # starts from an empty one instead, and never fails the job (.github/actions/drop-partial-dir).
       - name: Drop a partly restored Bun package cache
         if: ${{ steps.bun-r2.outcome == 'failure' || steps.bun-r2.outcome == 'cancelled' }}
         timeout-minutes: 1
-        run: rm -rf ~/.bun/install/cache
+        uses: ./.github/actions/drop-partial-dir
+        with:
+          path: ~/.bun/install/cache
+          env-name: BUN_INSTALL_CACHE_DIR
 
       - name: Restore pinned Node from the CI cache bucket
         shell: bash

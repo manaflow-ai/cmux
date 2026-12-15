@@ -252,14 +252,19 @@ async fn a_store_over_its_cap_archives_closed_chats_and_compacts_open_ones_in_pl
         }
         // Keep a real prompt through compaction for the held archive candidate.
         if id == "closed-b" {
-            store.append(id, &crate::store::EventRecord {
-                seq: 4,
-                at: 3,
-                dir: "mux".into(),
-                kind: "user_message".into(),
-                msg: json!({"text": "keep this prompt"}),
-                host_seq: None,
-            }).unwrap();
+            store
+                .append(
+                    id,
+                    &crate::store::EventRecord {
+                        seq: 4,
+                        at: 3,
+                        dir: "mux".into(),
+                        kind: "user_message".into(),
+                        msg: json!({"text": "keep this prompt"}),
+                        host_seq: None,
+                    },
+                )
+                .unwrap();
         }
         store.close_log(id);
     }
@@ -289,10 +294,11 @@ async fn a_store_over_its_cap_archives_closed_chats_and_compacts_open_ones_in_pl
         assert!(!relieve.store.is_cold("closed-b"));
         // Expire the in-memory hold and advance the pass clock without sleeping
         // or writing to the store. The same breach must now make progress.
-        relieve.cold_recent.lock().unwrap().note(
-            "closed-b",
-            now_ms().saturating_sub(crate::hub::cold_archive::REARCHIVE_HOLD_MS),
-        );
+        relieve
+            .cold_recent
+            .lock()
+            .unwrap()
+            .note("closed-b", now_ms().saturating_sub(crate::hub::cold_archive::REARCHIVE_HOLD_MS));
         archive.last_pass = Instant::now().checked_sub(STUCK_CHECK_MAX);
         let retry_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
         assert!(relieve.store.is_cold("closed-b"), "eligible chat was never archived");

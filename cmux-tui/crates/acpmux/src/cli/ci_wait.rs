@@ -506,12 +506,17 @@ impl Reader {
         let output = tokio::time::timeout(REQUEST_TIMEOUT, command.output())
             .await
             .map_err(|_| anyhow!("gh api {path}: no answer within {}s", REQUEST_TIMEOUT.as_secs()))?
-            .with_context(|| format!("gh api {path}: run `gh` (sign in with `gh auth login`, or set GH_TOKEN)"))?;
+            .with_context(|| {
+                format!("gh api {path}: run `gh` (sign in with `gh auth login`, or set GH_TOKEN)")
+            })?;
         self.counts.gh = self.counts.gh.saturating_add(1);
         if !output.status.success() {
             let text = String::from_utf8_lossy(&output.stderr).to_string();
             let lower = text.to_ascii_lowercase();
-            if lower.contains("rate limit") || lower.contains("gh-quota: refused") || is_secondary_limit(&lower) {
+            if lower.contains("rate limit")
+                || lower.contains("gh-quota: refused")
+                || is_secondary_limit(&lower)
+            {
                 return Ok(Read::Throttled(daemon_backoff(&text).unwrap_or(DAEMON_SPENT_BACKOFF)));
             }
             bail!("gh api {path}: {}", text.trim().chars().take(200).collect::<String>());

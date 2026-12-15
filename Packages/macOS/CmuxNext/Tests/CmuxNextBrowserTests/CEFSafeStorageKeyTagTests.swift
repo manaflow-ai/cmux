@@ -282,6 +282,21 @@ import Testing
         #expect(CEFKeyTagMigration.run(root: root, target: Self.v10, password: Self.password) == .migrated(rekeyed: 1))
     }
 
+    @Test(arguments: ["Default", "Profile-8"])
+    func prepareKeychainMigratesCookiesAfterLocalStateLoss(directory: String) throws {
+        let root = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = root.appending(path: directory)
+        let cookies = try #require(CEFKeyTagMigration.columns.first { $0.file == "Cookies" })
+        try Self.seed(profile, cookies, rows: [("site", Self.seal(cookies, key: Self.v11, password: Self.password))])
+        let keychain = FakeKeychain(secret: Self.password)
+        #expect(CEFKeyTagMigration.prepareKeychain(item: Self.item, root: root, switches: [], keychain: keychain,
+                                                   productDirName: root.lastPathComponent,
+                                                   applicationSupport: root.deletingLastPathComponent()) == .ownItemExists)
+        let row = try Self.snapshot(profile)["Cookies cookies.encrypted_value"]?["site"]
+        #expect(Self.open(row, cookies, key: Self.v10, password: Self.password) == Self.plaintext(cookies))
+    }
+
     @Test func prepareKeychainReadsThePasswordOnlyWhenARowMoves() throws {
         let root = try Self.root()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -300,10 +315,12 @@ import Testing
     }
 
     @Test func runtimeRunsTheKeyStepBeforeCefInitialize() throws {
-        let runtime = try String(contentsOf: Self.repoRoot.appending(path: "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFRuntime.swift"),
-                                 encoding: .utf8)
-        #expect(runtime.contains("CEFKeyTagMigration.prepareKeychain("))
-        let awaitKeychain = try #require(runtime.range(of: "await keychain.value"))
+        let cef = Self.repoRoot.appending(path: "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF")
+        let runtime = try String(contentsOf: cef.appending(path: "CEFRuntime.swift"), encoding: .utf8)
+        let keychain = try String(contentsOf: cef.appending(path: "CEFKeychainItem.swift"), encoding: .utf8)
+        #expect(runtime.contains("CEFKeychainMigration.prepareForStartup("))
+        #expect(keychain.contains("CEFKeyTagMigration.prepareKeychain("))
+        let awaitKeychain = try #require(runtime.range(of: "await keychain?.value"))
         let finishStart = try #require(runtime.range(of: "try finishStart("))
         #expect(awaitKeychain.lowerBound < finishStart.lowerBound)
     }

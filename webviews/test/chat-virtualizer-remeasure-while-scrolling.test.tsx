@@ -63,18 +63,21 @@ function Harness({
   drawn = DRAWN,
   height = 400,
   renderVirtualItems = false,
+  getItemGap,
   suspend,
 }: {
   probe: Ref<Probe>;
   drawn?: number[];
   height?: number;
   renderVirtualItems?: boolean;
+  getItemGap?: (index: number) => number;
   suspend?: () => never;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLElement[]>([]);
   const handle = useChatVirtualizer({
     count: drawn.length,
+    getItemGap,
     getScrollElement: () => scroller.current,
     estimateSize: () => ESTIMATE,
     getItemKey: (index) => `row-${index}`,
@@ -241,7 +244,8 @@ test("after scrolling settles, only a resize fully above the viewport shifts the
   expect(element.scrollTop).toBe(144);
 });
 
-test("a visible reply growing in scrollback moves the next row before the observer returns", async () => {
+test.each([0, 12])("visible reply growth preserves the %ipx gap before the observer returns", async (gap) => {
+  const getItemGap = gap ? (index: number) => (index === 1 ? gap : 0) : undefined;
   const { createRoot } = await import("react-dom/client");
   const drawn = Array.from({ length: 8 }, () => ESTIMATE);
   const probe: { current: Probe | null } = { current: null };
@@ -251,7 +255,8 @@ test("a visible reply growing in scrollback moves the next row before the observ
   Object.defineProperty(window, "ResizeObserver", { configurable: true, value: ResizeObserver });
   try {
     root = createRoot(document.getElementById("root")!);
-    act(() => root!.render(<Harness probe={probe} drawn={drawn} height={200} />));
+    const props = { probe, drawn, height: 200, getItemGap };
+    act(() => root!.render(<Harness {...props} />));
     const { handle, scroller, rows } = probe.current!;
     const element = scroller!;
     Object.defineProperties(element, { clientHeight: { value: 200 }, scrollHeight: { value: 600 } });
@@ -264,13 +269,13 @@ test("a visible reply growing in scrollback moves the next row before the observ
     });
     const deliver = observers.get(rows[1]!)!;
     const nextTop = () => probe.current!.handle.virtualItems.find((item) => item.index === 3)!.start;
-    expect(nextTop()).toBe(180);
+    expect(nextTop()).toBe(180 + gap);
     drawn[1] = 75;
     drawn[2] = 97;
     act(() => {
       deliver([{ target: rows[1]! }, { target: rows[2]! }]);
       // Check the committed placement before act flushes deferred renders.
-      expect(nextTop()).toBe(232);
+      expect(nextTop()).toBe(232 + gap);
       expect(element.scrollTop).toBe(50);
     });
     // A pending render has installed new virtualizer options but cannot run its layout
@@ -282,13 +287,13 @@ test("a visible reply growing in scrollback moves the next row before the observ
       throw pending;
     };
     await act(async () => {
-      startTransition(() => root!.render(<Harness probe={probe} drawn={drawn} height={200} suspend={suspend} />));
+      startTransition(() => root!.render(<Harness {...props} suspend={suspend} />));
     });
     expect(attempted).toBe(true);
     drawn[1] = 84;
     act(() => {
       deliver([{ target: rows[1]! }]);
-      expect(nextTop()).toBe(241);
+      expect(nextTop()).toBe(241 + gap);
       expect(element.scrollTop).toBe(50);
     });
     drawn[7] = 102;
