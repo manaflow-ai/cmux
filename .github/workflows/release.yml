@@ -543,6 +543,15 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           ./scripts/install-rust-ci.sh
+          # The notices generator fans out cargo tree for several products in
+          # parallel. Resolve cmux-tui's pinned toolchain and both release
+          # targets before that fan-out, otherwise a cold signing Mac lets
+          # rustup processes race while renaming the same downloads.
+          . scripts/lib/rust-targets.sh
+          CMUX_TUI_RUST_TOOLCHAIN="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/{print $2; exit}' cmux-tui/rust-toolchain.toml)"
+          test -n "$CMUX_TUI_RUST_TOOLCHAIN"
+          ensure_rust_toolchain "$CMUX_TUI_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          ensure_rust_targets --toolchain "$CMUX_TUI_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
           CMUX_NODE_BIN="$(command -v node)"
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
           mkdir -p "$npm_config_prefix"
@@ -1450,11 +1459,12 @@ jobs:
           FEEDS: ${{ steps.compose.outputs.feeds }}
         run: |
           set -euo pipefail
-          args=()
+          # Starts with the one flag every run passes, so it is never empty (macOS bash 3.2 aborts on an empty
+          # "${args[@]}" under set -u; scripts/measure/tests/empty-array-bash32.test.py).
+          args=(--optional-immutable 'release-stage/cmux-macos-*.delta')
           for dmg in release-stage/cmux-macos.dmg release-stage/cmux-macos-arm64.dmg release-stage/cmux-macos-x86_64.dmg; do
             [ -f "$dmg" ] && args+=(--immutable "$dmg")
           done
-          args+=(--optional-immutable 'release-stage/cmux-macos-*.delta')
           if compgen -G 'release-stage/remote-daemon-assets/cmuxd-remote-*' >/dev/null; then
             args+=(--immutable 'release-stage/remote-daemon-assets/cmuxd-remote-*')
           fi

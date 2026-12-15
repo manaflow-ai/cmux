@@ -335,9 +335,9 @@ async fn run_on(
     // The daemon this stop ends, by the pid it wrote in its lock: its exit is what the wait below
     // looks for, also when the next daemon takes the lock before the wait sees it free.
     #[cfg(unix)]
-    let stopping = crate::daemon::live_holder_pid(&crate::config::home().join("daemon.lock"));
+    let stopping = crate::daemon::live_holder_owner(&crate::config::home().join("daemon.lock"));
     #[cfg(not(unix))]
-    let stopping: Option<u32> = None;
+    let stopping: Option<crate::daemon::LockOwner> = None;
     let mut params = if keep_agents { json!({}) } else { json!({"endAgents": true}) };
     if let Some(pid) = expected_pid {
         params.set("expectedPid", json!(pid));
@@ -376,11 +376,12 @@ async fn run_on(
     drop(client);
     // The daemon holds its lock until it exits, so a `daemon start` right
     // after this cannot lose the lock to the stopping one.
-    match crate::daemon::wait_for_exit_of(stopping).await {
+    let stopping_pid = stopping.as_ref().map(|owner| owner.pid());
+    match crate::daemon::wait_for_exit_of(stopping.clone()).await {
         crate::daemon::Exited::Released => {}
         // A daemon that still runs still owns its hosts: none is touched.
         crate::daemon::Exited::StillHeld => {
-            let pid = stopping.map(|p| format!(" (pid {p})")).unwrap_or_default();
+            let pid = stopping_pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
             return Err(anyhow!(
                 "the daemon{pid} did not exit after `_acpmux/shutdown`; its agent hosts were not checked"
             ));

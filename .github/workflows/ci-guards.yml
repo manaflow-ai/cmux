@@ -1711,6 +1711,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_next_macos_cascade.py
 
+      - name: Validate owned job waits have a same-tree rescue route
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_job_wait_rescue.py
+
       - name: Validate that no job runs on a GitHub-hosted Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_github_hosted_macos.py
@@ -2459,6 +2463,7 @@ jobs:
           python3 tests/test_ci_live_code_seed_bounds_its_disk.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_compile_ts_runner_fits.py
+          python3 tests/test_ci_pool_build_path_scope.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
           python3 tests/test_ci_decide_skip_unchanged_app.py
@@ -2480,6 +2485,7 @@ jobs:
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_no_retired_gcp_labels.py
           python3 tests/test_ci_overflow_holds_no_secret.py
+          python3 tests/test_ci_overflow_jobs_bring_their_tools.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
@@ -2736,6 +2742,10 @@ jobs:
       - name: Validate the CI quota hold gate stays on optional workflows only
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_quota_hold_gate.py
+
+      - name: Validate the gallery mark-stale step treats a spent API quota as neutral
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_gallery_mark_stale_quota.py
 
       - name: Validate the PR size check and its exclusion allowlist
         if: ${{ !cancelled() && matrix.group == 'ci' }}

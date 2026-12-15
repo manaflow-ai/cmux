@@ -75,8 +75,20 @@ final class NoCloudUITests: XCTestCase {
                 app.swipeUp()
                 pause(0.5)
             }
-            XCTAssertTrue(seen.isEmpty, "\(look): Settings lists no Cloud row (saw \(seen))")
             app.terminate()
+            // The Cloud backend row's place: Settings → Developer.
+            let developer = launch(look, tab: "settings", extra: ["-cmux-mobile-settings-page", "developer"])
+            XCTAssertTrue(developer.tabBars.firstMatch.waitForExistence(timeout: 30))
+            pause(1.5)
+            for step in 0..<4 {
+                attach(developer, "\(look)-settings-developer-\(step)")
+                if developer.descendants(matching: .any)["settings.developer.cloudBackend"].exists { seen.append("settings.developer.cloudBackend") }
+                assertNoCloud(developer, "\(look) Settings > Developer (page \(step))")
+                developer.swipeUp()
+                pause(0.5)
+            }
+            developer.terminate()
+            XCTAssertTrue(seen.isEmpty, "\(look): Settings lists no Cloud row (saw \(seen))")
 
             // The Cloud pages' launch routes land on Settings itself.
             for page in ["cloudMachines", "automations"] {
