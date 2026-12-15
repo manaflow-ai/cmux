@@ -51,12 +51,12 @@ impl EarlyOptions {
 /// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
 /// is dropped before it ended its agent itself.
 #[cfg(unix)]
-pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
+pub(in crate::hub) struct EndGroupOnDrop(pub(in crate::hub) Option<i32>);
 
 #[cfg(unix)]
 impl EndGroupOnDrop {
     /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
-    pub(super) fn disarm(&mut self) {
+    pub(in crate::hub) fn disarm(&mut self) {
         self.0 = None;
     }
 }
