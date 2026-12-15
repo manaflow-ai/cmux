@@ -303,6 +303,7 @@ jobs:
         timeout-minutes: 1
         env:
           MIRROR: ${{ steps.preflight-src.outputs.mirror }}
+          GIT_NO_LAZY_FETCH: "1"
         run: python3 -I .github/scripts/nightly/tooling_skew.py --git-dir "$MIRROR" --rev "$GITHUB_SHA"
       - name: Check out the preflight
         if: github.repository == 'manaflow-ai/cmux' && steps.preflight-src.outputs.ok != 'true'
