@@ -152,10 +152,16 @@ def check_workflow() -> None:
         ran_admit = False
         for step in steps:
             label = f"{where} step {step.get('name', '?')!r}"
-            check(set(step) <= STEP_KEYS, f"{label}: only {sorted(STEP_KEYS)} are allowed (got {sorted(step)})")
             uses = step.get("uses")
+            allowed = STEP_KEYS if uses is None else STEP_KEYS | {"timeout-minutes"}
+            check(set(step) <= allowed, f"{label}: only {sorted(allowed)} are allowed (got {sorted(step)})")
             if uses is not None:
                 check(bool(CHECKOUT.match(str(uses))), f"{label}: only a pinned actions/checkout may run (got {uses})")
+                # The plain checkout must time out before the shadow job does.
+                minutes = step.get("timeout-minutes")
+                job_minutes = job.get("timeout-minutes", 360)
+                check(type(minutes) is int and 1 <= minutes <= 20 and type(job_minutes) is int and minutes < job_minutes,
+                      f"{label}: checkout needs 1-20 minutes and less than the job (got {minutes!r} of {job_minutes!r})")
                 options = step.get("with") or {}
                 check(set(options) <= {"persist-credentials", "submodules"},
                       f"{label}: checkout must take main's default ref (got {sorted(options)})")
