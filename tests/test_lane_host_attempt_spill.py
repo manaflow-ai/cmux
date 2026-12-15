@@ -25,6 +25,7 @@ OWNED_ROUTE = (
     f"|| {LABEL} }}}}"
 )
 MOVED_RERUN_JOBS = {
+    ("ci-guards.yml", "guard-status"),
     ("ci-guards.yml", "workflow-guard-submodule-forward-only"),
     ("ci-guards.yml", "workflow-guard-history"),
     ("ci-guards.yml", "workflow-guard-source-lints"),
@@ -41,9 +42,7 @@ OWNED_CREDENTIALED_JOBS = {
     ("cmux-next-hot-verify.yml", "target"),
     ("cmux-next-hot-verify.yml", "web"),
 }
-LEGACY_RERUN_JOBS = {
-    ("ci-guards.yml", "guard-status"),
-}
+LEGACY_RERUN_JOBS: set[tuple[str, str]] = set()
 # Pending retirement in cmux#81355 (acpmux spec jobs).
 IN_FLIGHT_RETIREMENT = {"cmux-tui-spec.yml"}
 
