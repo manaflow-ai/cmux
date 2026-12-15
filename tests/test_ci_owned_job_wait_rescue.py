@@ -25,6 +25,13 @@ from test_ci_next_macos_cascade import (
 ROOT = Path(__file__).resolve().parents[1]
 HANDBOOK = ROOT / "docs/handbook/owned-job-waits-unrescued.md"
 TARGET_JOBS = ("swift-test", "daemon-test", "generated-files")
+# These are the routes the three jobs used for an unrelated workflow dispatch before the
+# same-tree rescue branch was added.  The rescue branch must stay scoped to that dispatch.
+PRE_RESCUE_ROUTES = {
+    "swift-test": "mac-std",
+    "daemon-test": "mac-std",
+    "generated-files": "mac-gui",
+}
 
 
 class _SameTreePlacementNeeds(_RerunPlacedNeeds):
@@ -77,21 +84,36 @@ def same_tree_context(needs: _SameTreePlacementNeeds | None = None):
 
 
 class OwnedJobWaitRescue(unittest.TestCase):
-    def test_same_tree_attempt_one_uses_placement_blacksmith_for_both_route_copies(self):
+    def test_same_tree_attempt_one_uses_placement_blacksmith_for_swift_test(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        context = same_tree_context(_SameTreePlacementNeeds("swift-test"))
+        self.assertEqual(evaluate(runs_on_of(jobs["swift-test"]), context), SMALL)
+        self.assertEqual(evaluate(env_of(jobs["swift-test"])["CMUX_NEXT_RUNNER"], context), SMALL)
+
+    def test_every_changed_route_copy_has_the_same_tree_rescue_gate(self):
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         for name in TARGET_JOBS:
-            with self.subTest(job=name):
-                context = same_tree_context(_SameTreePlacementNeeds(name))
-                self.assertEqual(evaluate(runs_on_of(jobs[name]), context), SMALL)
-                self.assertEqual(evaluate(env_of(jobs[name])["CMUX_NEXT_RUNNER"], context), SMALL)
+            expressions = (
+                ("runs-on", runs_on_of(jobs[name])),
+                ("CMUX_NEXT_RUNNER", env_of(jobs[name])["CMUX_NEXT_RUNNER"]),
+            )
+            for route_name, expression in expressions:
+                with self.subTest(job=name, route=route_name):
+                    self.assertIn("inputs.same_tree_origin == 'pull_request'", expression)
+                    self.assertIn("inputs.dev_daily", expression)
+                    self.assertIn("inputs.no_reuse", expression)
+                    self.assertIn("needs.macos-placement.outputs.rescue_runner_12", expression)
+                    self.assertIn("needs.macos-placement.outputs.rescue_runner_6", expression)
 
-    def test_unrelated_dispatch_keeps_the_owned_side_lane(self):
+    def test_unrelated_dispatch_keeps_each_pre_rescue_route(self):
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         for name in TARGET_JOBS:
             with self.subTest(job=name):
                 context = same_tree_context(None)
                 context["inputs"].update(PULL_DISPATCH[1])
-                self.assertEqual(evaluate(runs_on_of(jobs[name]), context), SIDE)
+                expected = PRE_RESCUE_ROUTES[name]
+                self.assertEqual(evaluate(runs_on_of(jobs[name]), context), expected)
+                self.assertEqual(evaluate(env_of(jobs[name])["CMUX_NEXT_RUNNER"], context), expected)
 
     def test_handbook_names_this_detector(self):
         text = HANDBOOK.read_text(encoding="utf-8")
