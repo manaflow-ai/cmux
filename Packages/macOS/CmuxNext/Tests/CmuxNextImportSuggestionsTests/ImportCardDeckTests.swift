@@ -142,25 +142,6 @@ struct ImportCardDeckTests {
         #expect(gone.state == .done && gone.primary == nil)
     }
 
-    /// Resume and Try Again start over from 0, not at the fraction the cut-off run had reached.
-    /// The Conductor card imports its workspaces with the Cloud deadline in its text, and once
-    /// done stays offered again while Conductor's data is here.
-    @Test func conductorCardImportsWorkspacesAndOffersItAgain() throws {
-        let finding = ImportFinding(id: "agents.conductor", kind: .conductor, name: "Conductor", count: 3)
-        let card = try #require(Self.deck([finding]).cards().first)
-        #expect(card.id == "agents.conductor" && card.state == .ready)
-        #expect(card.primary?.action == .start && card.primary?.title == ImportSuggestionStrings.importWorkspaces)
-        #expect(card.facts == ImportSuggestionStrings.workspaces(3))
-        #expect(card.benefit == ImportSuggestionStrings.conductor)
-        var job = ImportJob(finding: finding, now: Self.now)
-        job.importedClassic(3, now: Self.now)
-        var ledger = ImportJobLedger()
-        ledger.put(job)
-        let done = try #require(Self.deck([finding], jobs: ledger).cards().first)
-        #expect(done.state == .done && done.status == ImportSuggestionStrings.doneConductor)
-        #expect(done.primary?.action == .start && done.primary?.title == "Import Again")
-    }
-
     @Test func aResumedClassicJobStartsAtZeroProgress() {
         var job = ImportJob(finding: Self.classicAllHere, now: Self.now)
         job.progressed(0.6, now: Self.now)
@@ -224,6 +205,28 @@ struct ImportCardDeckTests {
         #expect(relaunched.job("browser.firefox")?.resumesQuietly == true)
         let card = try #require(Self.deck([], jobs: relaunched).cards().first { $0.id == "browser.chrome" })
         #expect(card.state == .paused && card.primary?.action == .resume)
+    }
+
+    /// A ledger saved by a build that had a source this one dropped (AutoCloud, #76577): that job goes, the paused
+    /// Chrome import next to it stays with its progress.
+    @Test func aJobOfASourceThisBuildDroppedGoesAndTheOthersStay() throws {
+        var ledger = ImportJobLedger()
+        var chrome = ImportJob(finding: Self.chrome, now: Self.now)
+        chrome.finishedStep(1, counts: ImportCounts(), now: Self.now)
+        ledger.put(chrome)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder.importJobs.encode(ledger)) as? [String: Any])
+        var jobs = try #require(json["jobs"] as? [[String: Any]])
+        var gone = try #require(jobs.first)
+        gone["id"] = "cloud.moveThisMac"
+        gone["kind"] = "autoCloud"
+        jobs.insert(gone, at: 0)
+        json["jobs"] = jobs
+        let url = FileManager.default.temporaryDirectory.appending(path: "import-jobs-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        let loaded = ImportJobLedger.load(from: url)
+        #expect(loaded.jobs.map(\.id) == ["browser.chrome"], "the ledger lost the readable jobs: \(loaded.jobs.map(\.id))")
+        #expect(loaded.job("browser.chrome")?.steps.map(\.done) == chrome.steps.map(\.done))
     }
 
     @Test func anUnreadableLedgerStartsEmpty() throws {

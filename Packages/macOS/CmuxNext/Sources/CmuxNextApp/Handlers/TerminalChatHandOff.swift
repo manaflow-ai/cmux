@@ -130,7 +130,7 @@ extension TerminalChatHandler {
             defer { tabs.terminalChat.ends(key) }
             // A terminal that stays (refused, beside its chat, or the chat did not start) shows again in the strip.
             defer { if !closing.done { hold.release(); adoptHold.release() } }
-            let info = gone ? nil : await connection?.readProcessInfo(surface, timeout: .seconds(1))
+            let info = gone ? nil : await connection?.readProcessInfo(surface, timeout: .seconds(1)) // timeout: a liveness sample must not hold the hand-off
             guard gone || info?.foregroundPid != nil else { return "\(MiscHandlerStrings.terminalChatNoAgentProcess)" }
             // The hand-off still waits in its terminal (`acpmux resume-here`, for the chat's turn): no agent runs the
             // conversation there, so nothing is taken. The wait ends with its terminal, and the chat shows as it is.
@@ -295,10 +295,10 @@ extension TerminalChatHandler {
                 guard let (live, _) = services.locateTab(model: tab) else { return } // closed meanwhile
                 if live.dead { return close() }
                 // A read that failed (no answer in 1 s, no connection) says nothing: the report alone never closes it.
-                if let info = await connection?.readProcessInfo(surface, timeout: .seconds(1)), info.foregroundPid != nil,
+                if let info = await connection?.readProcessInfo(surface, timeout: .seconds(1)), info.foregroundPid != nil, // timeout: failed process probes leave the terminal open
                    TerminalProcessInfoRequest.runsNoAgent(info, reported: live.agent?.state, reports: live.agent != nil) { return close() }
                 // The report went first while the agent runs: read again at the tab's next change, at most once a second.
-                await ObservationDeadline(owner: "terminal-chat.over").until({ !reportsOver() }, limit: .seconds(1))
+                await ObservationDeadline(owner: "terminal-chat.over").until({ !reportsOver() }, limit: .seconds(1)) // timeout: poll hand-off completion without blocking the tab
             }
             stays()
         }

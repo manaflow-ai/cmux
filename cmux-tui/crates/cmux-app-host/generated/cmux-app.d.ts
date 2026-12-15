@@ -47,8 +47,11 @@ declare namespace Cmux {
   type Budget = { wall_clock_seconds?: number; vm_minutes?: number; model_spend_usd?: unknown; tool_calls?: number }
   type CatchUp = "latest" | "all" | "none"
   type CellPixelsResult = { width_px: number; height_px: number; resized_terminals: Array<string /* terminal_… */>; failures: Record<string, string> }
+  type ChatLimits = { plan: string | null; windows: Array<Cmux.ChatLimitWindow> }
+  type ChatLimitWindow = { id: string; used_percent: number; resets_at: number | null }
   type ChatState = "working" | "input" | "idle" | "failed" | "lost"
-  type ChatSummary = { id: string; title: string; harness: string | null; state: Cmux.ChatState; unread: boolean; unread_turns: number; pinned: boolean; ci_failing: boolean | null; machine: string | null; cwd: string | null; project: string | null; workspace: string /* workspace_… */ | null; parent: string | null; step: string | null; error: string | null; since_ms: string | null; updated_ms: string | null; created_ms: string | null; pull_requests: Array<string>; branch: string | null; preview?: string | null }
+  type ChatSummary = { id: string; title: string; harness: string | null; state: Cmux.ChatState; unread: boolean; unread_turns: number; pinned: boolean; ci_failing: boolean | null; machine: string | null; cwd: string | null; project: string | null; workspace: string /* workspace_… */ | null; parent: string | null; step: string | null; error: string | null; since_ms: string | null; updated_ms: string | null; created_ms: string | null; pull_requests: Array<string>; branch: string | null; preview?: string | null; family?: string | null; usage?: Cmux.ChatUsage | null; limits?: Cmux.ChatLimits | null }
+  type ChatUsage = { tokens_24h: number | null; cost_usd_24h: number | null; calls_24h: number | null; context_tokens: number | null; context_window: number | null }
   type ChiefAvatarImage = { sha256: string; media_type: "image/gif" | "image/jpeg" | "image/png" | "image/webp"; bytes: number; data: string }
   type ChiefAvatarPage = { chief: string; avatar: Cmux.ChiefAvatarImage | null }
   type ChiefAvatarRef = { sha256: string; media_type: "image/gif" | "image/jpeg" | "image/png" | "image/webp"; bytes: number }
@@ -101,13 +104,6 @@ declare namespace Cmux {
   type CloudRetentionNotice = { kind: "heads_up" | "last_note"; at: number; delete_at: number }
   type CloudRetentionOverrides = { failed_create_hours?: number; never_used_hours?: number; idle_pause_minutes?: number; worked_in_days?: number; heads_up_days?: number; last_note_days?: number; archive_days?: number }
   type CloudRetentionSettings = { tier: string; failed_create_hours: number; never_used_hours: number; idle_pause_minutes: number; worked_in_days: number | null; heads_up_days: number; last_note_days: number; archive_days: number }
-  type CloudSessionActivity = "working" | "needs_attention" | "idle"
-  type CloudSessionId = string
-  type CloudSessionKind = "workspace" | "chat"
-  type CloudSessionMachineState = "running" | "asleep" | "waking" | "unresponsive" | "gone"
-  type CloudSessionScope = "mine" | "team" | "following"
-  type CloudSessionView = { key: string; team: Cmux.TeamId; vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; kind: Cmux.CloudSessionKind; workspace?: Cmux.CloudSessionId; title: string; harness?: string; owner: Cmux.UserId; owner_name: string | null; assignee: Cmux.UserId; assignee_name: string | null; machine_state: Cmux.CloudSessionMachineState; activity: Cmux.CloudSessionActivity; last_activity_at: number; created_at: number; archived: boolean; followers: Array<Cmux.UserId>; follower_count: number; following: boolean; assigned_to_you: boolean; viewers: Array<Cmux.UserId>; can_reassign: boolean; can_archive: boolean; link: string }
-  type CloudSessionVm = string
   type CloudSnapshot = { id: Cmux.SnapshotId; machine: Cmux.MachineId; name: string | null; size_mb: number; status: "creating" | "ready" | "deleting" | "failed"; created_at: number; archive_of?: { machine: Cmux.MachineId; name: string | null; until: number } | null; revision: Cmux.Revision }
   type CloudSurgePreview = { count: number; ttl_seconds: number; provider: string | null; available: boolean; reason: string; estimated_cost_usd: unknown | null }
   type CloudSurgeReceipt = { count: number; ttl_seconds: number; slots: Array<Cmux.CloudSurgeSlot> }
@@ -1791,26 +1787,6 @@ interface CmuxGlobal {
       /** `team.ai_limit.get` (read, scope `team:read`): Monthly AI spending limits: the team default, your own limit and spend this month, and when they reset. Team admins and billing members also get every member's limit and spend, and the team's usage this period against its included amount. */
       get: CmuxOp<{ cursor?: string }, { team: string; default_usd: unknown; is_default: boolean; resets_at: number; me: Cmux.TeamAiLimitMember; members?: Array<Cmux.TeamAiLimitMember>; team_usage?: Cmux.TeamAiUsageLine; next_cursor?: string | null }>
     }
-    cloud: {
-      session: {
-        /** `team.cloud.session.archive` (mutation, scope `team:write`): Archive (or restore) a Cloud workspace or chat on the team's list (its assignee, its owner, or a team owner or admin). Archived sessions show only under Archived. */
-        archive: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; archived: boolean; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.follow` (mutation, scope `team:write`): Follow (or stop following) a teammate's Cloud workspace or chat: it shows under Following in your sidebar. A session assigned to you cannot be followed. */
-        follow: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; follow: boolean; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.get` (read, scope `team:read`): One Cloud workspace or chat of the team, for a member opening its link. A person outside the team is refused auth.forbidden (or team.not_member); a closed or removed one is selector.not_found. */
-        get: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId }, { session: Cmux.CloudSessionView }>
-        /** `team.cloud.session.list` (read, scope `team:read`): The team's Cloud workspaces and chats, most recently active first: yours (mine), everyone's (team, optionally by one member) or the ones you follow (following); archived only with archived=true. */
-        list: CmuxOp<{ scope?: Cmux.CloudSessionScope; by?: Cmux.UserId; archived?: boolean; cursor?: string; limit?: number }, { team: Cmux.TeamId; sessions: Array<Cmux.CloudSessionView>; next_cursor: string | null }>
-        /** `team.cloud.session.publish` (mutation, scope `team:write`): Publish one of your Cloud workspaces or chats to your team (title, machine state, activity). The first publish makes you its owner and assignee; later ones by its owner or assignee update it. A publish never changes the assignee, followers or archived. */
-        publish: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; kind: Cmux.CloudSessionKind; title: string; workspace?: Cmux.CloudSessionId; harness?: string; machine_state: Cmux.CloudSessionMachineState; activity: Cmux.CloudSessionActivity; last_activity_at: number; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.reassign` (mutation, scope `team:write`): Reassign a Cloud workspace or chat to another member of the team (its assignee, its owner, or a team owner or admin). Followers keep following; the previous assignee follows it; turns still spend the owner's plan. */
-        reassign: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; to: Cmux.UserId; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.remove` (mutation, scope `team:write`): Take a closed Cloud workspace or chat off the team's list (its owner or assignee, or a team owner or admin). Its followers stop following it. */
-        remove: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; expected_revision?: string }, Cmux.MutationResult<{ removed: boolean }>>
-        /** `team.cloud.session.viewing` (mutation, scope `team:write`): Say you have a Cloud workspace or chat open (or closed it). Teammates see you among its viewers for 90 s after the last call; the app repeats it every 60 s while it shows. */
-        viewing: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; viewing: boolean; expected_revision?: string }, Cmux.MutationResult<{ viewing: boolean; viewers: Array<Cmux.UserId> }>>
-      }
-    }
     device: {
       /** `team.device.compliance` (read, scope `team:read`): Per managed device: the last status report and whether it is compliant (applied the current policy version, no MDM conflicts). Owners and admins; readable by a customer dashboard through an admin's session or install token. */
       compliance: CmuxOp<Record<string, never>, { team: Cmux.TeamId; policy_version: number; devices: Array<{ device: Cmux.ManagedDevice; status: Cmux.DeviceStatus | null; compliant: boolean; reasons: Array<string> }>; revision: string }>
@@ -1947,9 +1923,9 @@ interface CmuxGlobal {
     /** `window_record.delete` (mutation, scope `window_record:write`) */
     delete: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordDeleteResult>>
     /** `window_record.list` (read, scope `window_record:read`) */
-    list: CmuxOp<{ machine?: string; session?: string }, Array<Cmux.WindowRecordSnapshot>>
+    list: CmuxOp<{ machine?: string; session?: string; part?: string; install_id?: string; window_id?: string; after?: string; limit?: number }, Array<Cmux.WindowRecordSnapshot>>
     /** `window_record.put` (mutation, scope `window_record:write`) */
-    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
+    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record?: Cmux.JsonValue; patch?: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
   }
   workspace: {
     /** `workspace.create` (mutation, scope `workspace:write`) */
@@ -2104,6 +2080,8 @@ interface CmuxSignalMap {
   "media.now_playing": { params: {  }; value: { /** What plays, or null while nothing does. */ track: null | { title: string; artist: string; artwork?: string; playing: boolean; position?: number; duration?: number; rate: number; position_ms: number; can_previous: boolean; can_next: boolean; source?: string } } }
   /** `system_calendar.events`: The next events in the calendars on this Mac (system_calendar.events): the access status, and the events from now through params.days once access is granted. The Mac app pushes system_calendar.changed when EventKit says a calendar changed, so the runtime never polls it; the daemon shares one read among every watcher for 30 s. Scope: any of `system_calendar:read`; pushed by `system_calendar.changed`. */
   "system_calendar.events": { params: { days?: number; limit?: number }; value: { access: "granted" | "denied" | "restricted" | "notDetermined" | "unavailable"; events: Array<{ id: string; title: string; /** Unix ms */ start: number; /** Unix ms */ end: number; allDay: boolean; /** The calendar's title */ calendar: string; /** The calendar's color, #rrggbb */ color?: string; location?: string; url?: string }> } }
+  /** `usage.meter`: Usage per provider (claude, codex, ...) over every chat acpmux lists, here and on peers: tokens, list-price dollars and model calls of the last 24 hours as the harnesses recorded them, and the 5-hour and weekly windows of the account the newest reporting chat runs on. Folded from chat.list, so chat.changed pushes it; never polled. No credential, email or account label. Closed and archived chats are not counted; harnesses other than Claude Code and Codex record no usage (null counts). Scope: any of `chat:read`; pushed by `chat.changed`. */
+  "usage.meter": { params: {  }; value: { providers: Array<{ /** The agent family (claude, codex, gemini, ...), else the harness name. */ provider: string; /** Listed chats of this provider. */ chats: number; /** Of those, the ones working now. */ working: number; /** Tokens of the last 24 hours (input, output, cache read and write); null when no chat recorded any. */ tokens24h: number | null; /** Those tokens at the model catalog's list prices, USD; null when none is priced. */ costUsd24h: number | null; /** Model calls of the last 24 hours. */ calls24h: number | null; /** The plan limits the newest reporting chat carries; null before any chat of this provider reported them (an API key reports none). */ limits: { plan: string | null; windows: Array<{ id: string; usedPercent: number; resetsAtMs: number | null }>; chat: string; reportedAtMs: number | null } | null }>; totals: { chats: number; working: number; tokens24h: number | null; costUsd24h: number | null; calls24h: number | null } } }
   /** `workspace.list`: The workspaces of the current session in sidebar order (workspace.list). The daemon pushes workspace.changed on every tree change, so the runtime never polls it. Scope: any of `workspace:read`; pushed by `workspace.changed`. */
   "workspace.list": { params: { order?: "session" | "personal" }; value: Array<Cmux.WorkspaceSnapshot> }
 }

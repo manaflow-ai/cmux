@@ -6,7 +6,6 @@ import { focusRoute } from "../../ui/focusRoute";
 import { Input } from "../../ui/Input";
 import { Popover } from "../../ui/Popover";
 import { MenuFolderIcon, PlusIcon, SearchIcon } from "./ComposerPickers";
-import { GitHubCloudSetupCard } from "./GitHubCloudSetupCard";
 import { githubCloudSetupStateFromStatus, shouldShowGitHubCloudSetup } from "./githubCloudSetup";
 import { GitHubGlyph, LockIcon } from "./GitHubIcons";
 import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
@@ -141,6 +140,15 @@ export function SourcePicker({
       icon: "github",
       onAction: () => goTo("github"),
     });
+  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, ranked ahead of Cloud machine folders.
+  if (onBrowse)
+    sources.push({
+      id: "browse",
+      label: t("source.folders"),
+      status: t("source.choose"),
+      icon: "folder",
+      onAction: () => finish(onBrowse),
+    });
   if (cloudFolders)
     sources.push({
       id: "folders",
@@ -149,17 +157,8 @@ export function SourcePicker({
       icon: "folder",
       onAction: () => goTo("machines"),
     });
-  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, so the panel chooses one here too.
-  if (cloudFolders && onBrowse)
-    sources.push({
-      id: "browse",
-      label: t("source.folders"),
-      status: t("source.choose"),
-      icon: "folder",
-      onAction: () => finish(onBrowse),
-    });
   // Cloud: a pasted GitHub URL is the chat's repository, cloned on the machine (cloudGitURLFolder).
-  if (cloudFolders)
+  if (cloudFolders || onClone)
     sources.push({
       id: "url",
       label: t("project.gitURL"),
@@ -167,24 +166,6 @@ export function SourcePicker({
       icon: "link",
       onAction: () => goTo("url"),
     });
-  else {
-    if (onBrowse)
-      sources.push({
-        id: "browse",
-        label: t("source.folders"),
-        status: t("source.choose"),
-        icon: "folder",
-        onAction: () => finish(onBrowse),
-      });
-    if (onClone)
-      sources.push({
-        id: "url",
-        label: t("project.gitURL"),
-        status: t("source.clone"),
-        icon: "link",
-        onAction: () => goTo("url"),
-      });
-  }
   if (onEmpty)
     sources.push({
       id: "empty",
@@ -297,9 +278,6 @@ export function SourcePicker({
       <PaletteScope {...step.scope} onBack={back} />
     </>
   );
-  const githubSetup = page === "github" && github ? githubCloudSetupStateFromStatus(github.state.status) : undefined;
-  const showGitHubOnboarding = githubSetup !== undefined && shouldShowGitHubCloudSetup(githubSetup);
-  const githubWant = github ? (githubFullName(typed) ?? githubFolderRepo(current) ?? github.state.missing) : undefined;
 
   return (
     <Popover
@@ -313,6 +291,7 @@ export function SourcePicker({
       label={t("source.title")}
       align="center"
       flip={false}
+      popupSettle="own"
       className="acpmux-add-project-palette ui-glass-material"
       hostGlass={false}
       data-page-glass="the centered project palette draws its own ui-glass-material; its pages change its height, which the App's glass cannot follow"
@@ -333,21 +312,6 @@ export function SourcePicker({
             onSubmit={() => clone.run(query)}
             onBack={back}
           />
-        ) : showGitHubOnboarding && github ? (
-          <>
-            <div className="acpmux-add-project-search">{scope}</div>
-            <GitHubCloudSetupCard
-              compact
-              {...(githubSetup.localAccount ? { localAccount: githubSetup.localAccount } : {})}
-              {...(github.state.connectError ? { error: github.state.connectError } : {})}
-              onChooseApp={() => {
-                if (github.onSetAuthMode) github.onSetAuthMode("app", githubWant);
-                else github.onConnect(githubWant);
-              }}
-              onChooseLocal={() => github.onSetAuthMode?.("local")}
-              onSkip={() => github.onSetAuthMode?.("none")}
-            />
-          </>
         ) : (
           <SourceList
             rows={step.rows}
@@ -555,7 +519,22 @@ function githubRows(
     message = t("source.github.connectedAccount", { account: state.status.account });
   }
   // The repository the person is after rides along with Connect, so it is picked once GitHub hands back.
-  const connectFor = () => github.onConnect(githubFullName(typed) ?? githubFolderRepo(current) ?? state.missing);
+  const wanted = githubFullName(typed) ?? githubFolderRepo(current) ?? state.missing;
+  const connectFor = () => github.onConnect(wanted);
+  const setupState = githubCloudSetupStateFromStatus(state.status);
+  const onboarding = shouldShowGitHubCloudSetup(setupState);
+  const offerLocalLogin =
+    action === "connect" &&
+    github.onSetAuthMode !== undefined &&
+    state.status?.state === "not_connected" &&
+    !ownLogin &&
+    !state.status.pendingApproval &&
+    !state.connecting &&
+    !state.status.connecting;
+  const connectAction = () => {
+    if (onboarding && github.onSetAuthMode) github.onSetAuthMode("app", wanted);
+    else connectFor();
+  };
 
   if (ready && !state.error && typed && !repos.length && state.truncated)
     repos.push({ id: "\0search", label: t("composer.githubSearchOnReturn"), onAction: () => github.onSearch(typed) });
@@ -586,8 +565,19 @@ function githubRows(
     repos.push({
       id: "\0connection",
       label: t(connect ? (status === "source.github.signIn" ? status : "composer.githubConnect") : "project.retry"),
+      ...(connect && offerLocalLogin ? { status: t("githubCloudSetup.recommended") } : {}),
       icon: "github",
-      onAction: connect ? connectFor : action === "refresh" ? github.onOpen : github.onRetry,
+      onAction: connect ? connectAction : action === "refresh" ? github.onOpen : github.onRetry,
+    });
+  }
+  if (offerLocalLogin) {
+    const localAccount = state.status?.localAccount;
+    repos.push({
+      id: "\0localLogin",
+      label: t("githubCloudSetup.local.title"),
+      status: localAccount?.user ? `@${localAccount.user}` : t("cloudRepository.source.local"),
+      icon: "github",
+      onAction: () => github.onSetAuthMode?.("local"),
     });
   }
   return { rows: repos, action: chooseMore, message: state.connectError ?? state.status?.message ?? message };

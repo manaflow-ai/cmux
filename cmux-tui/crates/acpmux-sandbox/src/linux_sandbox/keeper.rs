@@ -61,7 +61,7 @@ impl SupervisorHandle {
 
     fn signal(&self) -> Result<()> {
         let one = 1u64;
-        let size = std::mem::size_of::<u64>();
+        let size = size_of::<u64>();
         // SAFETY: stop is an eventfd and the pointer references one u64.
         let written =
             unsafe { libc::write(self.stop.as_raw_fd(), (&one as *const u64).cast(), size as _) };
@@ -287,7 +287,7 @@ fn validate_handoff_inner(
                 (libc::SO_PROTOCOL, libc::IPPROTO_TCP),
             ] {
                 let mut value: libc::c_int = 0;
-                let mut len = std::mem::size_of_val(&value) as libc::socklen_t;
+                let mut len = size_of_val(&value) as libc::socklen_t;
                 let raw = fd.as_raw_fd();
                 let output = (&mut value as *mut libc::c_int).cast();
                 // SAFETY: fd is live and the correctly sized output buffers are writable.
@@ -327,7 +327,10 @@ fn stat_fd(fd: RawFd) -> Result<(u64, u64)> {
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
         return Err(io::Error::last_os_error().to_string());
     }
-    Ok((stat.st_dev as u64, stat.st_ino as u64))
+    // st_dev and st_ino are u64 on 64-bit Linux, not on every libc target.
+    #[allow(clippy::unnecessary_cast)]
+    let ids = (stat.st_dev as u64, stat.st_ino as u64);
+    Ok(ids)
 }
 fn listener_in_keeper_namespace(fd: RawFd) -> Result<bool> {
     // SAFETY: fd is a live socket; SIOCGSKNS returns a descriptor, not an output buffer.
@@ -359,7 +362,7 @@ fn recv_chunk(fd: RawFd, bytes: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> 
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1 as _;
         msg.msg_control = control.as_mut_ptr().cast();
-        msg.msg_controllen = std::mem::size_of_val(&control) as _;
+        msg.msg_controllen = size_of_val(&control) as _;
         let n = libc::recvmsg(fd, &mut msg, libc::MSG_CMSG_CLOEXEC | libc::MSG_DONTWAIT);
         if n < 0 {
             return Err(io::Error::last_os_error());
@@ -374,7 +377,7 @@ fn recv_chunk(fd: RawFd, bytes: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> 
                 if length < libc::CMSG_LEN(0) as usize {
                     return Err(io::Error::other("invalid handoff control length"));
                 }
-                let count = (length - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<RawFd>();
+                let count = (length - libc::CMSG_LEN(0) as usize) / size_of::<RawFd>();
                 for index in 0..count {
                     fds.push(OwnedFd::from_raw_fd(std::ptr::read_unaligned(
                         libc::CMSG_DATA(header).cast::<RawFd>().add(index),
@@ -420,7 +423,7 @@ async fn handoff(socket: &AsyncFd<UnixStream>) -> Result<(Vec<u8>, Vec<OwnedFd>)
 fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(libc::SIGKILL))
 }
-fn secure_ancestors(path: &std::path::Path) -> Result<()> {
+fn secure_ancestors(path: &Path) -> Result<()> {
     for ancestor in path.ancestors() {
         let metadata = std::fs::symlink_metadata(ancestor).map_err(|e| e.to_string())?;
         if metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
@@ -528,7 +531,7 @@ async fn forward_signals(
 /// then owned by the JoinSet and stops on cancellation or runtime teardown.
 async fn start_service(
     services: &mut JoinSet<io::Result<()>>,
-    future: impl std::future::Future<Output = io::Result<()>> + Send + 'static,
+    future: impl Future<Output = io::Result<()>> + Send + 'static,
 ) -> Result<()> {
     let mut future = Box::pin(future);
     let startup = std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await;

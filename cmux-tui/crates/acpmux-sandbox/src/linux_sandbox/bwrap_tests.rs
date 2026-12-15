@@ -1087,9 +1087,9 @@ case "$bad_ipv6_route" in '') ;; *) fail 48 "non-loopback IPv6 route: observed=<
         .args(args)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .stdin(std::process::Stdio::null())
+        .stdin(Stdio::null())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(20), child.output())
+    let output = tokio::time::timeout(Duration::from_secs(20), child.output())
         .await
         .expect("bwrap test exceeded 20 seconds")
         .unwrap();

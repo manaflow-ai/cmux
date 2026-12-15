@@ -3,11 +3,14 @@ use super::*;
 #[cfg(target_os = "linux")]
 const LOADER_KEYS: &str = "GCONV_PATH GETCONF_DIR GLIBC_TUNABLES HOSTALIASES LD_AUDIT LD_DEBUG LD_DEBUG_OUTPUT LD_DYNAMIC_WEAK LD_HWCAP_MASK LD_LIBRARY_PATH LD_ORIGIN_PATH LD_PRELOAD LD_PROFILE LD_SHOW_AUXV LD_USE_LOAD_BIAS LD_UNKNOWN LOCALDOMAIN LOCPATH MALLOC_ARENA_MAX MALLOC_ARENA_TEST MALLOC_CHECK_ MALLOC_MMAP_MAX_ MALLOC_MMAP_THRESHOLD_ MALLOC_PERTURB_ MALLOC_TCACHE_COUNT MALLOC_TCACHE_MAX MALLOC_TCACHE_UNSORTED_LIMIT MALLOC_TOP_PAD_ MALLOC_TRACE MALLOC_TRIM_THRESHOLD_ NIS_PATH NLSPATH RESOLV_HOST_CONF RES_OPTIONS TMPDIR TZDIR";
 
+/// 2026-12-09: #78608 reworded a comment in remote-chain.sb (a host name out of public text),
+/// which moved this identity from 528b8c36...; the moved identity has been on the base since,
+/// so it is the one kept (moving it back would change every checkpoint's sandbox_profile again).
 #[test]
 fn macos_profile_identity_stays_at_base() {
     assert_eq!(
         platform_profile_id(false),
-        "528b8c366b77a46656baf58240d8d1ce532006631f859e1c261d945ab3bed01e"
+        "da26cdf013958b4f8636f4e4ab6ebfe6a36325ea99f2ac914c0d4e6dcf324ec3"
     );
 }
 

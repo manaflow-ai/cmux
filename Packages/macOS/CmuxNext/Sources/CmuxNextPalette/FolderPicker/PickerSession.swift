@@ -30,7 +30,7 @@ public struct PickerEnvironment {
         locations: [PickerLocation] = [],
         explainer: (any PickerExplainerMemory)? = nil,
         overwrite: any PickerOverwriteConfirming = PalettePageOverwriteConfirmation(),
-        list: @escaping @Sendable (URL, PickerMode, Int) async -> FolderListing = { await FolderListing.read($0, mode: $1, limit: $2) },
+        list: (@Sendable (URL, PickerMode, Int) async -> FolderListing)? = nil,
         fileExists: @escaping @MainActor (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
         createFolder: @escaping @MainActor (URL) throws -> Void = {
             try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: false)
@@ -43,7 +43,10 @@ public struct PickerEnvironment {
         self.locations = locations
         self.explainer = explainer
         self.overwrite = overwrite
-        self.list = list
+        // nil: the folder is read on a background thread. Made here, not as a closure in the default argument: the
+        // copy of an async default-argument closure that a calling module gets does not hop back to its caller's
+        // actor (#76652, `BrowserHostProvider.init`). This one's callee comes back by itself; the body keeps it so.
+        self.list = list ?? { await FolderListing.read($0, mode: $1, limit: $2) }
         self.fileExists = fileExists
         self.createFolder = createFolder
         // nil: open in the default app off the main thread (a public default argument cannot name CmuxNextCompat).

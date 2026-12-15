@@ -691,13 +691,31 @@ async fn only_the_person_issues_a_phone_credential_and_a_new_one_ends_the_old() 
     assert_ne!(new_id, old_id);
     assert!(hub.pairing.device_for(&old_token).is_none(), "the old credential ended");
     assert!(hub.pairing.full_access(&new_id), "the setting moved to the new credential");
-    assert!(!hub.pairing.full_access(&old_id));
+    // The old id is no live credential of its own, though what the phone sent under it reads as
+    // the phone's record now (`Pairing::current_phone`).
+    assert_eq!(hub.pairing.phone_credential(&old_id), None);
+    assert!(hub.pairing.replaced_phone(&old_id));
+    assert!(hub.pairing.full_access(&old_id), "what it sent is the phone's");
     // The old credential ended: its open connection runs nothing more (`server/pairing.rs`
     // `gate`), where the new one runs.
     let r = old.call("session/prompt", marked(prompt(&s))).await;
-    assert_eq!(r["error"]["data"]["reason"], "device.revoked", "the old one: {r}");
+    assert_eq!(r["error"]["data"]["reason"], "device.replaced", "the old one: {r}");
     let r = old.call("_acpmux/workflows", json!({})).await;
-    assert_eq!(r["error"]["data"]["reason"], "device.revoked", "the old one: {r}");
+    assert_eq!(r["error"]["data"]["reason"], "device.replaced", "the old one: {r}");
+    // Its notifications too: a Stop sent on it is refused, never run (`requests.rs`).
+    let stop = Message::notification("session/cancel", json!({"sessionId": s}));
+    old.0.send(stop.to_line()).await.unwrap();
+    let refused = loop {
+        let line = tokio::time::timeout(Duration::from_secs(30), old.1.recv())
+            .await
+            .expect("a notice in time")
+            .expect("the connection stays open");
+        let v: Value = serde_json::from_str(&line).unwrap();
+        if v["method"] == "_acpmux/cancel_refused" {
+            break v;
+        }
+    };
+    assert_eq!(refused["params"]["reason"], "device.replaced", "the old one's Stop: {refused}");
     let mut phone = Client::device(&hub, &new_token, false);
     let r = phone.call("session/prompt", marked(prompt(&s))).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "the new one: {r}");

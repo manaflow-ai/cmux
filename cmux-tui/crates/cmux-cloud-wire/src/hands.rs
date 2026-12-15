@@ -1,4 +1,4 @@
-//! Chief hands (docs/chief-hands.md; backend hand-levels.ts, hand-routes.ts):
+//! Chief hands (cmuxterm-hq docs/design/chief-hands.md; backend hand-levels.ts, hand-routes.ts):
 //! the owner's hands and their permission levels, the requests that wait for
 //! the owner, the user socket's hand frames, and the texts a person's app
 //! signs. Sans-I/O like the rest of this crate: `cmux cloud hands` (cmux-tui

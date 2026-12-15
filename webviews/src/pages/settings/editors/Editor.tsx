@@ -27,37 +27,13 @@ import { TimeRangeEditor } from "./TimeRangeEditor";
 import { ToggleEditor } from "./ToggleEditor";
 import { SearchTemplateEditor } from "./SearchTemplateEditor";
 import { UrlEditor } from "./UrlEditor";
-import {
-  CLOUD_GITHUB_AUTH_MODE_KEY,
-  CLOUD_USE_MY_GITHUB_LOGIN_KEY,
-  CloudGitHubAuthModeEditor,
-  CloudGitHubLoginEditor,
-} from "../components/CloudGitHubRows";
+import { CloudGitHubAuthModeEditor, CloudGitHubLoginEditor } from "../components/CloudGitHubRows";
+import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
 import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
 import type { EditorProps } from "./types";
+import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
 
-const ACCENT_KEY = "appearance.accent";
-const MODE_KEY = "appearance.mode";
-const LIQUID_GLASS_KEY = "appearance.liquidGlass";
 const THEME_FILE_KEY = "appearance.themeFile";
-
-/**
- * The face a row's editor has before it is used (EditorFace.tsx), for the kinds Editor draws as the
- * plain switch or menu: "switch" for a toggle, "menu" for a choice; null for every other editor,
- * which draws itself.
- */
-export function editorFace(row: EditorProps["row"]): "switch" | "menu" | null {
-  if (row.kind === "toggle")
-    return row.key === LIQUID_GLASS_KEY || row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY ? null : "switch";
-  if (row.kind === "choice")
-    return row.key === ACCENT_KEY ||
-      row.key === MODE_KEY ||
-      row.key === DEFAULT_MACHINE_SIZE_KEY ||
-      row.key === CLOUD_GITHUB_AUTH_MODE_KEY
-      ? null
-      : "menu";
-  return null;
-}
 
 /** The editor for a row's kind. Every kind in the schema has one (editors.test.tsx). */
 export function Editor(props: EditorProps): ReactNode {

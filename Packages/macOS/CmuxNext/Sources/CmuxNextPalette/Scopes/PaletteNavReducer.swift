@@ -182,7 +182,8 @@ nonisolated public struct PaletteNavReducer: Sendable {
         if let target = row.drills, graph.contains(target) {
             return push(&state, scope: target, entry: .drill(row.id), query: "")
         }
-        return row.isEnabled ? [.openActions(rowID: row.id)] : []
+        // A plain row takes no Tab: the Actions panel is Cmd-K's and the foot's (Lucas 2026-12-08).
+        return []
     }
 
     private func escape(_ state: inout PaletteNavState) -> [PaletteNavEffect] {

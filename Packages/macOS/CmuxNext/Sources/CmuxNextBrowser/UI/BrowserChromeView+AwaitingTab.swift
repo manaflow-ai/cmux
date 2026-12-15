@@ -12,11 +12,6 @@ extension BrowserChromeView {
     /// ``bind(_:state:)`` they act on the hidden tab. That bind shows the new tab (or the same tab again) as usual.
     /// Nothing happens with no bound tab.
     public func awaitNewTab() {
-        guard let state = boundState, !isAwaitingTab else { return }
-        BrowserChromeTabSwitch(chrome: self).save(into: state)
-        BrowserPageArea(container: contentContainer).leave(tab.contentView, parks: true)
-        addressBar.restore(OmnibarState())
-        isAwaitingTab = true
-        syncToolbarChromeTheme(animated: false)
+        BrowserChromeTabSwitch(chrome: self).awaitNewTab()
     }
 }

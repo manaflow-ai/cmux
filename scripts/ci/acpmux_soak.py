@@ -60,6 +60,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 # The harness: an ACP agent over stdio (JSON-RPC, one object per line) that answers every prompt with
 # its own text. Standard library only, so the soak needs nothing outside scripts/ci.
@@ -182,6 +185,11 @@ class Soak:
             "harnesses": {"soak": {"argv": [sys.executable, "-I", str(agent)]}},
             "store": {"mode": "local"},
         }))
+        # Only this synthetic harness uses the runner's Python as its agent. Its default
+        # updater ran brew upgrade python@3.13 past the Sparkle fence (run 49140538771).
+        choice = self.home / "harness-auto-update.json"
+        choice.write_text(json.dumps({"off": ["soak"]}))
+        choice.chmod(0o600)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ACPMUX_", "CMUX_"))}
         env.update(ACPMUX_HOME=str(self.home), ACPMUX_SOCKET=str(self.home / "acpmux.sock"),
                    HOME=str(root / "home"), XDG_CONFIG_HOME=str(root / "xdg"))
@@ -196,7 +204,7 @@ class Soak:
         call = " ".join(args)[:200]
         # errors="replace": a client killed mid-character must not lose its hang's stderr, or the report.
         proc = subprocess.Popen([self.bin, *args], env=self.env, cwd=self.root / "proj", stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, errors="replace", stdin=subprocess.DEVNULL)
+                                stderr=subprocess.PIPE, text=True, errors="replace", stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             stdout, stderr = proc.communicate(timeout=seconds or self.call_seconds)
         except subprocess.TimeoutExpired:
@@ -215,7 +223,7 @@ class Soak:
                 with self.lock:
                     if self.capture is not None:
                         self.capture.setdefault("error", f"capture failed: {e!r}")
-            proc.kill()
+            terminate_tree(proc)
             try:
                 _, said = proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
@@ -276,7 +284,7 @@ class Soak:
             # A file an earlier soak left in --out is not this capture.
             path.unlink(missing_ok=True)
             if sys.platform == "darwin":
-                done = subprocess.run(["/usr/bin/sample", str(pid), "2", "-mayDie", "-file", str(path)],
+                done = run_bounded(["/usr/bin/sample", str(pid), "2", "-mayDie", "-file", str(path)],
                                       capture_output=True, text=True, timeout=CAPTURE_SECONDS,
                                       stdin=subprocess.DEVNULL)
                 if not path.is_file():
@@ -363,7 +371,7 @@ class Soak:
         """The daemon's startup phases (`daemon status --json` `gauges.startup`): the slow ones, the spawn gate's
         time, or why they could not be read. Outside `cli`: a status that does not answer is not a hang."""
         try:
-            done = subprocess.run([self.bin, "daemon", "status", "--json"], env=self.env, cwd=self.root / "proj",
+            done = run_bounded([self.bin, "daemon", "status", "--json"], env=self.env, cwd=self.root / "proj",
                                   capture_output=True, text=True, errors="replace", timeout=seconds,
                                   stdin=subprocess.DEVNULL)
             phases = json.loads(done.stdout)["gauges"]["startup"]
@@ -497,6 +505,9 @@ def main() -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--app")
     src.add_argument("--dmg")
+    # An app on a volume this run did not attach (the job's one mount of the final DMG): its bin folder is copied
+    # out as from --dmg, and the volume is left attached.
+    src.add_argument("--mounted-app")
     src.add_argument("--acpmux")
     ap.add_argument("--out", default="acpmux-soak")
     ap.add_argument("--chats", type=int, default=8)
@@ -511,6 +522,18 @@ def main() -> int:
             print(f"acpmux-soak: no acpmux at {binary}", file=sys.stderr)
             return 3
         return soak(str(binary), out, a.chats, a.rounds, a.load, a.call_seconds)
+    if a.mounted_app:
+        copy = Path(tempfile.mkdtemp(prefix="acpmux-soak-app-"))
+        try:
+            bin_dir = copy / "bin"
+            try:
+                shutil.copytree(Path(a.mounted_app) / "Contents/Resources/bin", bin_dir, symlinks=True)
+            except OSError as error:
+                print(f"acpmux-soak: cannot copy the bin folder of {a.mounted_app}: {error}", file=sys.stderr)
+                return 3
+            return soak(str(bin_dir / "acpmux"), out, a.chats, a.rounds, a.load, a.call_seconds)
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
     mount = Path(tempfile.mkdtemp(prefix="acpmux-soak-dmg-"))
     copy = Path(tempfile.mkdtemp(prefix="acpmux-soak-app-"))
     try:

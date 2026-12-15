@@ -34,6 +34,7 @@ import { checklistFacts } from "./customizeProgress";
 import { settingsKeys } from "./queries";
 import { loadCards } from "./components/cardModules";
 import type { SettingsStore } from "./store";
+import { releasedCardNow } from "./releaseCards";
 
 /** How long a section's host read counts as fresh: long enough that the read a hover started is
  * the one the click shows (no second read on mount), short enough that the next visit refreshes
@@ -333,7 +334,10 @@ export type SectionRead = {
 export function sectionReads(store: SettingsStore, section: string): SectionRead[] {
   const category = categoryById(section);
   const phase1 = PHASE1_CARDS[category.id];
-  const cards = new Set([...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)]);
+  // A card behind a closed release flag draws nothing, so its data is not read (releaseCards.ts).
+  const cards = new Set(
+    [...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)].filter(releasedCardNow),
+  );
   const actions = phase1 ? phase1.actions : category.actions;
   const reads: SectionRead[] = [];
   // The store's own keys (theme colors, accounts, harnesses) read through its query defaults and
@@ -348,19 +352,27 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
     category.id === "cloud"
   )
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
-  if (cards.has("harnesses") || cards.has("models"))
-    reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
-  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub"))
+  if (cards.has("harnesses") || cards.has("models") || cards.has("chiefs"))
+    reads.push({
+      options: { queryKey: settingsKeys.harnesses },
+      revalidate: false,
+      ...(cards.has("chiefs") ? { paintWhileLoading: true } : {}),
+    });
+  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub") || cards.has("chiefs"))
     reads.push({
       options: { queryKey: settingsKeys.models },
       revalidate: false,
       paintWhileLoading: true,
     });
   if (category.id === "cloud") {
-    reads.push({ options: cloudBillingQuery(store), revalidate: true, paintWhileLoading: true });
-    reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
-    reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
-    reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+    const cmuxAccount = store.getSnapshot().accounts?.cmux;
+    const signedIn = Boolean(cmuxAccount && !cmuxAccount.buttons.some((button) => button.id === "cmux.signIn"));
+    if (signedIn) {
+      reads.push({ options: cloudBillingQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
+      reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+    }
   }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });

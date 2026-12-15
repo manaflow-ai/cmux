@@ -1,11 +1,10 @@
 import { useMemo } from "react";
-import { useExperimentSwitch } from "../../../experiments/switches";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useHeaderState } from "../header/headerState";
 import { useCloudV2Place, type CloudV2Chat } from "../cloudV2Place";
 import { placeActions } from "../place/usePlace";
-import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
+import { useCloudToggleOn } from "./useCloudToggleOn";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
 
 /// Session Info's cloud control for the tab's own chat: where it may run, and Keep Running with the plan's slots when the
@@ -20,7 +19,7 @@ export function useSessionInfoCloud(
   say?: (text: string) => void,
   own?: CloudV2Chat,
 ): SessionInfoCloudControl | undefined {
-  const toggle = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
+  const toggle = useCloudToggleOn();
   const header = useHeaderState();
   const lab = useAutoCloudLab();
   // Cloud v2 (cloudV2Place.ts): the bridge's word of where the chat runs and the move the page runs for it.
@@ -38,7 +37,7 @@ export function useSessionInfoCloud(
   const place = useCloudV2Place(header.place, session, lab, ownChat);
   return useMemo(() => {
     if (!place || !session) return undefined;
-    // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts): off, its choice is not offered.
+    // The app's offered list is authoritative. The legacy Labs argument remains for older payloads.
     const offered = place.modes?.length ? gatedPlaceModes(place.modes, lab) : [];
     const modes = offered.length ? offered : undefined;
     if (!toggle && !modes) return undefined;

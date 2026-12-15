@@ -18,6 +18,10 @@ pub mod h264_profile;
 /// A per-frame size guard any encoder can run (each frame's QP floor from its damage and budget).
 pub mod frame_guard;
 
+/// Ultra's spend ceiling: a QP ceiling that follows the rate, so the encoder spends toward its
+/// frame budget.
+pub mod spend_ceiling;
+
 #[cfg(any(feature = "openh264-source", feature = "openh264-runtime"))]
 pub mod openh264;
 

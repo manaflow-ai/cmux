@@ -151,7 +151,7 @@ fn parses_every_verb() {
 fn refuses_bad_usage_and_never_takes_a_secret_in_argv() {
     for args in [
         &["api-key"][..],
-        &["api-key", "--provider", "google"],
+        &["api-key", "--provider", "unknown"],
         &["api-key", "--provider", "openai", "--key", "sk-x"],
         &["claude", "sk-ant-oat01-x"],
         &["claude", "--token", "sk-ant-oat01-x"],
@@ -249,6 +249,30 @@ fn api_key_stores_under_the_provider_and_calls_key_add() {
         &json!({"provider": "anthropic", "secret": format!("keychain:cmux-model-key/{account}"), "servesCloud": true})
     );
     assert_eq!(value["connection"]["id"], json!("anthropic-key"));
+}
+
+#[test]
+fn openrouter_picker_stores_only_a_local_reference_and_rolls_back_on_failure() {
+    for refuse_add in [false, true] {
+        let daemon = FakeDaemon { refuse_add, ..Default::default() };
+        let keychain = FakeKeychain::default();
+        let key = "fixture-openrouter-key";
+        let result = super::save_openrouter(&io(&daemon, &keychain), key);
+        assert_eq!(result.is_err(), refuse_add);
+        let (account, _, stored) = keychain.stored.borrow()[0].clone();
+        assert_eq!(stored, key);
+        assert!(account.starts_with("openrouter-"));
+        assert_eq!(daemon.methods(), [method::MUX_CONNECTIONS, method::MUX_CONNECTIONS_KEY_ADD]);
+        assert_eq!(
+            daemon.calls.borrow()[1].1,
+            json!({
+                "provider": "openrouter", "servesCloud": false,
+                "secret": format!("keychain:cmux-model-key/{account}")
+            })
+        );
+        assert_eq!(keychain.deleted.borrow().contains(&account), refuse_add);
+        assert!(!format!("{result:?}").contains(key));
+    }
 }
 
 #[test]

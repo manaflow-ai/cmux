@@ -11,6 +11,11 @@ extension BrowserToolbarButtonsView {
     /// responder is the one it had at the open (the page), before a picked row runs and moves it on
     /// (Find in Page to its field).
     public func presentGlass(_ menu: NSMenu, from button: BrowserToolbarButton) {
+        // The Zoom popover ends with Reset Zoom for All Sites.
+        if button == .zoom, let resetAll = resetAllSitesZoomItem() {
+            menu.addItem(.separator())
+            menu.addItem(resetAll)
+        }
         refresh()
         MainRunLoopBlock.perform { [weak self] in self?.openGlass(menu, from: button) }
     }
@@ -27,6 +32,19 @@ extension BrowserToolbarButtonsView {
         row.image = NSImage.menuSymbol("plus.magnifyingglass")
         row.identifier = NSUserInterfaceItemIdentifier("cmux.browser.more.zoom")
         return row
+    }
+
+    /// The Zoom popover's Reset Zoom for All Sites row: every site of every profile back to 100%
+    /// (``SiteZoomLevels/resetAll()``), and a page showing one follows at once. Nil for a tab that keeps
+    /// its own zoom (no zoom per site).
+    func resetAllSitesZoomItem() -> NSMenuItem? {
+        guard let levels = tab?.siteZoomLevels else { return nil }
+        let target = ClosureMenuTarget { [weak levels] in levels?.resetAll() }
+        let item = NSMenuItem(title: Strings.toolbarZoomResetAllSites, action: #selector(ClosureMenuTarget.run), keyEquivalent: "")
+        (item.target, item.representedObject) = (target, target)
+        item.image = NSImage.menuSymbol("arrow.counterclockwise")
+        item.identifier = NSUserInterfaceItemIdentifier("cmux.browser.zoom.resetAllSites")
+        return item
     }
 
     /// The glass More menu while it is open (``presentGlass(_:from:)``), else nil.
@@ -46,15 +64,15 @@ extension BrowserToolbarButtonsView {
             if same { return }
         }
         guard let anchor = nextAnchor, let window = anchor.window else {
-            if sharedAnchorSwitched, let pressed = nextAnchor as? ChromeIconButton {
+            if sharedAnchorSwitched, let pressed = nextAnchor as? any GlassMenuAnchorControl {
                 pressed.pressTracker = nil
                 pressed.isMenuOpen = false
             }
             return
         }
         let glass = GlassMenu(menu: menu)
-        if button == .overflow { glass.chromeStyle = .browserMore }
-        let pressed = anchor as? ChromeIconButton
+        if button == .overflow || button == .zoom { glass.chromeStyle = .browserMore }
+        let pressed = anchor as? any GlassMenuAnchorControl
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass] in
             if let self {
@@ -63,7 +81,7 @@ extension BrowserToolbarButtonsView {
                     self.openGlassButton = nil
                 }
                 let activeAnchor = self.openGlassButton.flatMap { self.anchor(for: $0) }
-                if activeAnchor !== pressed {
+                if activeAnchor !== (pressed as AnyObject?) {
                     pressed?.pressTracker = nil
                     pressed?.isMenuOpen = false
                 }

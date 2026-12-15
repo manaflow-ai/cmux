@@ -154,14 +154,14 @@ function AllSettings({ state }: { state: AgentConfigState }) {
     <>
       <button
         type="button"
-        className="more-options"
+        className="disclosure-row"
         aria-expanded={open}
         aria-controls={id}
         data-open={open ? "" : undefined}
         data-agent-action="all"
         onClick={() => setOpen(!open)}
       >
-        <span className="more-options-label">{t("settingsWindow.agentConfig.all", state.entries.length)}</span>
+        <span className="disclosure-row-label">{t("settingsWindow.agentConfig.all", state.entries.length)}</span>
       </button>
       {open && (
         <div className="rows" id={id} data-agent-entries="">

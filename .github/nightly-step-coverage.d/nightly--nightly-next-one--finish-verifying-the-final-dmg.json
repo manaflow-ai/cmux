@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Finish verifying the final DMG",
+  "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
+}

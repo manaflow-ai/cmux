@@ -125,6 +125,7 @@ extension AgentPaneView {
             }
         }
         installReplyLinks()
+        installRenderActions()
         // The host owns the acpmux socket; its frames reach the page in display-frame batches.
         let pacer = AgentPaneFramePacer(view: self)
         transportPacer = pacer

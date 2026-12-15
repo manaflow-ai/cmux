@@ -20,15 +20,22 @@ extension CEFRuntime {
         let target = BrowserContextMenuTarget.chromium(paramsJSON)
         let location = CGPoint(x: x, y: y)
         let done: (Int?) -> Void = { [weak self, weak tab] id in
+            guard let self else { return }
             // In-tree pages cannot run Chromium's native SavePackageFilePicker (IsInvisiblePageWindow cancels
             // unhandled dialogs, and CEF's OnFileDialog passes filter index 0 which SIGTRAPs SavePackage::Init).
             // Dismiss Chromium's menu and run cmux's download-backed Save Page As panel instead.
             if id == Self.chromiumSavePageCommandID, InTreePages.shared.isActive, let tab {
-                self?.shim?.contextMenuDone(token, -1, 0)
+                self.shim?.contextMenuDone(token, -1, 0)
                 _ = tab.promptSavePage()
                 return
             }
-            self?.shim?.contextMenuDone(token, Int32(id ?? -1), 0)
+            switch BrowserViewSource.contextMenuAction(for: id, target: target, pageURL: tab?.state.url, canOpenInHost: tab?.delegate != nil) {
+            case .openViewSource(let source):
+                self.shim?.contextMenuDone(token, -1, 0)
+                tab?.emit(.openURL(source, .foregroundTab))
+            case .forwardToChromium(let commandID):
+                self.shim?.contextMenuDone(token, Int32(commandID ?? -1), 0)
+            }
         }
         guard tab.delegate != nil else {
             let request = BrowserContextMenuRequest(items: all, target: target, location: location, completion: done)

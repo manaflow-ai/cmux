@@ -20,14 +20,16 @@ enum PaletteLayout {
         static let gap: CGFloat = 12
         static let inset: CGFloat = 8
         // Field (4).
-        static let fieldHeight: CGFloat = 58
-        static let fieldText: CGFloat = 20
+        // 55 with the query 3.5 below the middle: Raycast's query and first header (Lucas 2026-12-08: "fix the
+        // spacing"; measured on a 2x recording).
+        static let fieldHeight: CGFloat = 55
+        static let fieldTextDrop: CGFloat = 3.5
+        // 18, not Yab's 20 (Lucas 2026-12-08: a little smaller).
+        static let fieldText: CGFloat = 18
         static let magnifierGlyph: CGFloat = 20
         // List (5).
         static let rowHeight: CGFloat = 38
         static let rowText: CGFloat = 13.5
-        static let rowCornerRadius: CGFloat = 10
-        static let tileCornerRadius: CGFloat = 5
         static let tileGlyph: CGFloat = 14
         static let favicon: CGFloat = 18
         static let headerText: CGFloat = 12
@@ -41,9 +43,9 @@ enum PaletteLayout {
         static let keyGap: CGFloat = 2
         // Foot (6).
         static let footRoom: CGFloat = 50
-        static let footPill: CGFloat = 34
+        static let footPill: CGFloat = 36
         static let footInset: CGFloat = 8
-        static let footPillPadding: CGFloat = 2
+        static let footPillPadding: CGFloat = 4
         static let footButtonLeading: CGFloat = 14
         static let footButtonTrailing: CGFloat = 12
         static let footKeysTrailing: CGFloat = 5
@@ -122,7 +124,9 @@ enum PaletteLayout {
     static func width(_ experiments: PaletteExperiments) -> CGFloat {
         railWidth(experiments) + listWidth + previewWidth(experiments)
     }
-    /// The field row: 58 pt, and the taller line of a larger text.
+    /// How far the query sits below the field row's middle: 3.5 pt.
+    static var fieldTextDrop: CGFloat { length(Spec.fieldTextDrop) }
+    /// The field row: 55 pt, and the taller line of a larger text.
     static var searchHeight: CGFloat { length(Spec.fieldHeight) + textGrowth(fieldFont) }
     /// Everything under the field: the list and the foot (417 pt). Fixed: it does not change with the result count.
     static var bodyHeight: CGFloat { length(Spec.bodyHeight) }
@@ -142,8 +146,23 @@ enum PaletteLayout {
     static var listInset: CGFloat { length(Spec.inset) }
     /// The list's band: the body less the foot.
     static var listHeight: CGFloat { bodyHeight - footerHeight }
-    /// A row highlight's corner (the selected row, a hovered one, an Actions panel row): 10 pt, continuous.
-    static var rowCornerRadius: CGFloat { corner(Spec.rowCornerRadius) }
+    /// The concentric corner radius of a shape `inset` points inside a shape of radius `outer`
+    /// (`outer - inset`, clamped to `0`, and at most half the shorter side of `size` when given).
+    static func nestedCornerRadius(in outer: CGFloat = cornerRadius, inset: CGFloat, fitting size: CGSize? = nil) -> CGFloat {
+        Metrics.cornerRadius(nestedIn: outer, inset: inset, size: size)
+    }
+    /// The scope chip's inset from the card's top and leading edges: matches the list inset so the chip
+    /// aligns with the rows below and nests concentrically inside the card's corner.
+    static var scopeChipInset: CGFloat { listInset }
+    /// A scope or token chip's corner: concentric with the card's corner across its inset.
+    static func scopeChipCornerRadius(fitting size: CGSize? = nil) -> CGFloat {
+        nestedCornerRadius(inset: scopeChipInset, fitting: size)
+    }
+    /// A row highlight's corner (the selected row, a hovered one, a rail row): concentric with the card's
+    /// corner across the list inset, continuous, clamped to half the row height.
+    static var rowCornerRadius: CGFloat {
+        nestedCornerRadius(inset: listInset, fitting: CGSize(width: max(0, listWidth - listInset * 2), height: rowHeight))
+    }
     /// The card's corner: 26 pt, continuous.
     static var cornerRadius: CGFloat { corner(Spec.cornerRadius) }
     /// Today's panel height (every experiment off).
@@ -161,11 +180,18 @@ enum PaletteLayout {
     static var iconBox: CGFloat { length(Spec.slot) }
     /// The icon column to the text, and between a row's items: 12 pt.
     static var iconGap: CGFloat { length(Spec.gap) }
-    /// An icon tile's corner: 5 pt.
-    static var tileCornerRadius: CGFloat { corner(Spec.tileCornerRadius) }
-    /// A page's favicon in its tile: 18 pt, its corner 0.22 of it.
+    /// The icon tile's inset inside its row highlight: the smaller of its horizontal and vertical gaps.
+    static var tileInset: CGFloat { max(0, min(gutter - listInset, (rowHeight - iconBox) / 2)) }
+    /// An icon tile's corner: concentric with its row highlight across ``tileInset``.
+    static var tileCornerRadius: CGFloat {
+        nestedCornerRadius(in: rowCornerRadius, inset: tileInset, fitting: CGSize(width: iconBox, height: iconBox))
+    }
+    /// A page's favicon in its tile: 18 pt, concentric with the tile across its inset.
     static var faviconSize: CGFloat { length(Spec.favicon) }
-    static var faviconCornerRadius: CGFloat { corner(Spec.favicon * 0.22) }
+    static var faviconCornerRadius: CGFloat {
+        nestedCornerRadius(in: tileCornerRadius, inset: max(0, (iconBox - faviconSize) / 2),
+                           fitting: CGSize(width: faviconSize, height: faviconSize))
+    }
     /// A row glyph's box in its tile: 14 pt.
     static var tileGlyph: CGFloat { length(Spec.tileGlyph) }
 
@@ -198,10 +224,10 @@ enum PaletteLayout {
 
     // MARK: Foot
 
-    /// The foot's pill: 34 pt high, 8 from the card's right and bottom edges.
+    /// The foot's pill: 36 pt high (Raycast's, Lucas 2026-12-08), 8 from the card's right and bottom edges.
     static var footPillHeight: CGFloat { length(Spec.footPill) + textGrowth(rowFont) }
     static var footInset: CGFloat { length(Spec.footInset) }
-    /// The room between the pill's edge and its buttons: 2 pt.
+    /// The room between the pill's edge and its buttons: 4 pt, so a hovered button is Raycast's concentric capsule.
     static var footPillPadding: CGFloat { length(Spec.footPillPadding) }
     static var footButtonLeading: CGFloat { length(Spec.footButtonLeading) }
     static var footButtonTrailing: CGFloat { length(Spec.footButtonTrailing) }
@@ -215,6 +241,8 @@ enum PaletteLayout {
 
     static var actionsMenuWidth: CGFloat { length(Spec.menuWidth) }
     static var actionsMenuCornerRadius: CGFloat { corner(Spec.menuCornerRadius) }
+    /// An Actions panel row's corner: concentric with the Actions panel across the list inset.
+    static var actionsMenuRowCornerRadius: CGFloat { nestedCornerRadius(in: actionsMenuCornerRadius, inset: listInset) }
     static var actionsMenuRowHeight: CGFloat { length(Spec.menuRowHeight) + textGrowth(rowFont) }
     static var actionsMenuSearchHeight: CGFloat { length(Spec.menuSearchHeight) + textGrowth(rowFont) }
     /// The subject line: 10 above its text, 4 below.

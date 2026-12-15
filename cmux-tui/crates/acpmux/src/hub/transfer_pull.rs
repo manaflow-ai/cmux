@@ -49,6 +49,9 @@ use futures::future::BoxFuture;
 
 #[path = "transfer_inline.rs"]
 mod transfer_inline;
+#[path = "transfer_pull_errors.rs"]
+mod transfer_pull_errors;
+pub(super) use transfer_pull_errors::{pull_error, refused, too_old, unanswered, unlisted_refusal};
 
 /// The file in a move's directory naming the target daemon of a hub move.
 pub(super) const TO_HUB: &str = "to-hub";
@@ -112,36 +115,6 @@ pub(super) async fn tell_listed(pages: &mut dyn PageSource, transfer_id: &str) {
     }
 }
 
-pub(super) fn pull_error(what: &str, message: impl std::fmt::Display) -> RpcError {
-    RpcError::new(-32000, format!("transfer.{what}: {message}"))
-}
-
-/// The target's refusal of a move, in its words: the client gives the chat back.
-pub(super) fn refused(why: &str) -> RpcError {
-    pull_error("refused", format!("the target refused the move: {why}"))
-        .with_data(json!({"refused": true, "detail": why}))
-}
-
-/// The hub listed no `daemon` for the whole of [`crate::mesh_retry::UNLISTED_RIDE`], and holds
-/// nothing of its `op`: refused, so the client gives the chat back at once.
-pub(super) fn unlisted_refusal(daemon: &str, op: &str, e: &crate::mesh::HubError) -> RpcError {
-    pull_error(
-        "hub",
-        format!(
-            "the hub has not listed {daemon} for {}s, so it never took the {op}: {}",
-            crate::mesh_retry::UNLISTED_RIDE.as_secs(),
-            e.message
-        ),
-    )
-    .with_data(json!({"refused": true, "code": e.code, "reason": "transfer.hub_unlisted"}))
-}
-
-/// No answer from `daemon` to its `op`: the move stays frozen, its watch ends it.
-pub(super) fn unanswered(daemon: &str, op: &str) -> RpcError {
-    pull_error("unanswered", format!("{daemon} did not answer the {op} in time"))
-        .with_data(json!({"reason": "mesh.move_unanswered", "unknown": true}))
-}
-
 /// The `manifestPull` reference of a manifest written to `dir` for transfer `transfer_id`: the
 /// file the target reads with method `manifest`.
 pub(super) fn write_pulled_manifest(
@@ -165,22 +138,6 @@ pub(super) fn write_pulled_manifest(
         .map_err(|e| RpcError::internal(format!("transfer: manifest: {e}")))?;
     Ok(json!({"transferId": transfer_id, "bytes": text.len(),
               "sha256": crate::sha256::sha256_hex(text.as_bytes())}))
-}
-
-/// The error a source gives for a target that refused a version-2 body (`why`, its refusal):
-/// `Some` when the target is too old to pull a manifest, `None` for any other refusal.
-pub(super) fn too_old(why: &str, host: &str, body_bytes: usize) -> Option<RpcError> {
-    (why.trim() == OLD_VERSION_REFUSAL).then(|| {
-        pull_error(
-            "target_too_old",
-            format!(
-                "the target's acpmux is too old to take a move manifest over 64 KiB ({} KiB); \
-                 update it (`acpmux machine update {host}`) or move a smaller chat",
-                body_bytes.div_ceil(1024)
-            ),
-        )
-        .with_data(json!({"refused": true, "reason": "transfer.target_too_old", "detail": why}))
-    })
 }
 
 /// The manifest `pull` (`{transferId, bytes, sha256}`) names, read page by page from the source
@@ -259,6 +216,16 @@ pub trait PageSource: Send {
         method: &'a str,
         params: Value,
     ) -> BoxFuture<'a, Result<Value, RpcError>>;
+
+    /// [`Self::call`] waited for up to `wait` (a `moveOut` runs a whole move: `transfer_move_out`).
+    fn call_within<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+        _wait: std::time::Duration,
+    ) -> BoxFuture<'a, Result<Value, RpcError>> {
+        self.call(method, params)
+    }
 }
 
 /// How this daemon reaches the source of a hub move, by the source's hub `daemonId`.
@@ -276,15 +243,15 @@ pub(super) fn plain_daemon(id: &str) -> bool {
 fn plain_relative(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
-        && crate::cli::hosts::plain_path(&format!("/{path}"))
+        && crate::hosts::plain_path(&format!("/{path}"))
         && Path::new(path).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 /// The folder a `move` names, checked before anything is made of it.
 fn named_folder(
     folder: &serde_json::Map<String, Value>,
-) -> Result<crate::cli::session_move_plan::Folder, RpcError> {
-    use crate::cli::session_move_plan::Folder;
+) -> Result<crate::session_move_plan::Folder, RpcError> {
+    use crate::session_move_plan::Folder;
     let text = |k: &str| folder.get(k).and_then(Value::as_str).unwrap_or("");
     let bad = |m: &str| RpcError::invalid_params(format!("move: folder {m}"));
     if folder.contains_key("home") {
@@ -317,7 +284,7 @@ fn named_folder(
     if !url_ok {
         return Err(bad("`url` must be an https or ssh git remote"));
     }
-    if branch.starts_with('-') || !crate::cli::hosts::plain_path(&format!("/{branch}")) {
+    if branch.starts_with('-') || !crate::hosts::plain_path(&format!("/{branch}")) {
         return Err(bad("`branch` is not a plain branch name"));
     }
     if !subdir.is_empty() && !plain_relative(subdir) {
@@ -1008,6 +975,9 @@ impl Hub {
         let wait = MOVE_WAIT
             .saturating_add(super::transfer_hub_precopy::STAGE_WAIT)
             .saturating_add(std::time::Duration::from_secs(turn_wait));
+        if let Some(asked) = super::transfer_move_out::first(self, source, &body, wait).await {
+            return asked; // over the pair's circuit: no hub legs, no relay inbox poll
+        }
         match self
             .hub_control(source, crate::mesh_relay_config::MOVE_OUT_OP, body, key, wait)
             .await?
@@ -1070,15 +1040,11 @@ impl Hub {
             }
             let Some(why) = self.mesh_hub_failure() else {
                 // A healthy hub's last read is still a past one: a target that restarted or
-                // joined since is listed by the next. Ask for it before the verdict
-                // (`mesh_book_find_fresh`; no relay, no wait).
-                let named = |machines: &std::collections::BTreeMap<String, String>| {
-                    machines
-                        .iter()
-                        .find(|(key, host)| *key == name || host.eq_ignore_ascii_case(name))
-                        .map(|(key, host)| (key.clone(), host.clone()))
-                };
-                if let Some((key, host)) = self.mesh_book_find_fresh(RELIST_WAIT, named).await {
+                // joined since is listed by the next, and one a read dropped a moment ago (a hub
+                // stall past the row TTL, 2026-12-01 04:48Z) by a read after its heartbeat
+                // backoff. Ask before the verdict (`mesh_book_find_settled`).
+                let within = RELIST_WAIT.max(super::mesh_book::DROPPED_RELIST_WAIT);
+                if let Some((key, host)) = self.mesh_book_find_settled(name, true, within).await {
                     return Ok(json!({"daemonId": key, "host": host}));
                 }
                 return Err(RpcError::not_found(format!(

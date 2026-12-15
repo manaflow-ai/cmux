@@ -140,7 +140,7 @@ fn open_bind_source(path: &Path) -> Result<OwnedFd, String> {
             libc::AT_FDCWD,
             c_path.as_ptr(),
             &how,
-            std::mem::size_of::<OpenHow>(),
+            size_of::<OpenHow>(),
         )
     } as RawFd;
     if raw < 0 {

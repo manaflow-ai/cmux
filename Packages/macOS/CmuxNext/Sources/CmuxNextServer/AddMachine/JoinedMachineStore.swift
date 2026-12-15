@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 public import Observation
 import CmuxNextWakeups
@@ -64,15 +65,19 @@ public final class JoinedMachineStore {
     /// reads the list once. A read still in flight for the old account lands after the emptying and is
     /// dropped (its ticket is older). Event-driven (Observation), no timer.
     public func followAccount(_ account: @escaping @MainActor () -> String?) {
-        withObservationTracking { _ = account() } onChange: { [weak self] in
+        accountTracking = CancellableTracking.track { _ = account() } onChange: { [weak self] in
             // task-owner: one read per account change; the store owns the follow for its life.
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 followAccount(account)
                 await switchedAccount()
             }
-        }
+        }.registration.held
     }
+
+    /// The armed tracking of the account: one at a time (a second ``followAccount(_:)`` replaces the first's), cancelled
+    /// when the store is released.
+    @ObservationIgnored private var accountTracking: CancellableTracking.Held?
 
     /// ``followAccount(_:)``, returning the store (for a lazy property's initializer).
     public func following(account: @escaping @MainActor () -> String?) -> JoinedMachineStore {
@@ -106,8 +111,7 @@ public final class JoinedMachineStore {
         ageTimer.schedule(after: .milliseconds(Int(delay * 1000))) { @MainActor [weak self] in await self?.ageFired() }
     }
 
-    /// A section's window came back into view (the hosts sidebar follows its window's
-    /// occlusion): aging restarts now. A row whose heartbeat passed the window while it was covered
+    /// A section's window came back into view (its occlusion is observed): aging restarts now. A row whose heartbeat passed the window while it was covered
     /// is read at once; otherwise the deadline is the next expiry again.
     /// A section's window was covered: with every section covered the deadline stops now, so a covered
     /// window costs no wakeups at all (``resumeAging()`` starts it again).

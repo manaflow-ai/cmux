@@ -209,12 +209,10 @@ public struct WorkspaceAutoNameReader {
         // The New Tab page is "New Tab", as its tab reads, never its address's host ("newtab"; Lucas 2026-11-14). The live
         // page's address only when there is one: the saved address lags a navigation by up to 500 ms.
         if BrowserNewTabPage.isNewTabPage(url) {
-            return NewWorkspaceName.newTabName
+            return hold.newTabName()
         }
-        for candidate in [page?.title, tab.titleText] {
-            guard let title = clean(candidate), title != clean(url?.absoluteString), title != clean(tab.url) else { continue }
-            return title
-        }
+        if let title = clean(page?.title), title != clean(url?.absoluteString), title != clean(tab.url) { return title }
+        if let title = clean(tab.titleText), title != clean(url?.absoluteString), title != clean(tab.url) { return title }
         return url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
     }
 }

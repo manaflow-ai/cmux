@@ -53,6 +53,9 @@
 //! (even by SIGKILL) and with its handle, its descendants too; a
 //! [`ChildGroup`] gives the same to a `std` or `tokio` command, and a
 //! [`GroupTether`] to a child that leads a group of its own.
+//!
+//! [`pid`] answers whether a process runs, a zombie counted as exited: every
+//! liveness check in the cmux crates goes through it, never a bare `kill(pid, 0)`.
 
 mod child;
 mod command;
@@ -61,6 +64,8 @@ mod exec;
 mod group;
 #[cfg(windows)]
 pub mod job;
+#[cfg(unix)]
+pub mod pid;
 #[cfg(target_vendor = "apple")]
 mod spawn_apple;
 mod stdio;
