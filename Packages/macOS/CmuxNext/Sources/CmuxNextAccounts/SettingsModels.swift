@@ -294,7 +294,7 @@ public final class SettingsModels {
             return nil
         } ?? (kind == "claude-login" || kind == "claude-token" ? "anthropic" : "openai")
         let servesCloud = value["serves_cloud"]?.boolValue ?? value["servesCloud"]?.boolValue ?? false
-        return [
+        var row: [String: JSONValue] = [
             "id": .string(id), "kind": .string(kind), "provider": .string(provider),
             "credentialInstance": text("credential_instance"),
             "keyRevision": text("key_revision"),
@@ -313,6 +313,8 @@ public final class SettingsModels {
             "launchHarness": text("launch_harness"),
             "expiresAt": value["expires_at"] ?? .null,
         ]
+        if value["particle"]?.boolValue == true { row["particle"] = .bool(true) }
+        return .object(row)
     }
 
     // MARK: Watching

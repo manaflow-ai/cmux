@@ -13,17 +13,35 @@ final class ReviewDemoUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(look: String) -> XCUIApplication {
+    private func launch(look: String, language: String = "en", locale: String = "en_US") -> XCUIApplication {
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", locale]
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look]
         // The address capsule this test drives (Settings › Horizontal tabs off).
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
         app.launch()
         return app
+    }
+
+    @MainActor
+    func testWorkspaceTitlesAndVoiceOverUseTheAppLanguage() {
+        let app = launch(look: "light", language: "fr", locale: "fr_FR")
+        defer { app.terminate() }
+        let website = app.buttons["workspace.row.review-ws-web"]
+        XCTAssertTrue(website.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.navigationBars["Espaces de travail"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Espaces"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Réglages"].exists)
+        XCTAssertTrue(website.label.contains("website"))
+        XCTAssertTrue(website.label.contains("Terminé"), website.label)
+        let idle = app.buttons["workspace.row.review-ws-api"]
+        XCTAssertTrue(idle.label.contains("inactif"), idle.label)
+        XCTAssertTrue(idle.label.contains("feature/search"), idle.label)
+        attach(app, "fr-workspaces")
     }
 
     @MainActor

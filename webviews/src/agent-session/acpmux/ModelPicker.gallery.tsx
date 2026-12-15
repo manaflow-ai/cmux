@@ -4,7 +4,7 @@ import type { ChatAccounts } from "./chatAccounts";
 import type { ModelPickerProps } from "./modelPickerLayout";
 import type { UsedLook } from "./quickModelMenuModel";
 import type { Play, PlayContext } from "../../gallery/play";
-import { BUNDLED_MODEL_CATALOG } from "./modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "./bundledModelCatalog";
 import { topModelsFor } from "./topModels";
 import { setModelMenuWidth } from "./modelMenuWidth";
 import { mergeModelCatalog } from "./modelCatalog";
@@ -39,7 +39,17 @@ const update: UpdateOffer = {
 
 /// One outdated agent CLI, as Lawrence's menu had it (msg 48182, 2026-11-23): Claude Code and its Update.
 const oneHarnessUpdate: HarnessUpdates = {
-  rows: [{ harness: "claude", agent: "Claude Code", version: "2.1.4", latest: "2.2.0", update: () => undefined }],
+  rows: [
+    {
+      harness: "claude",
+      agent: "Claude Code",
+      version: "2.1.4",
+      latest: "2.2.0",
+      own: true,
+      update: () => undefined,
+      skip: () => undefined,
+    },
+  ],
   updateAll: () => undefined,
 };
 

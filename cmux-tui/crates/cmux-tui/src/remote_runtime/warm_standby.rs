@@ -256,19 +256,27 @@ pub(crate) enum Armed<T> {
     Cooling(Duration),
 }
 
+/// What every standby dial and warm reconnect of one peer goes by: its routes, and the session,
+/// lane policy and auth each connect request names.
+#[derive(Clone, Copy)]
+pub(crate) struct RouteDial<'a> {
+    pub(crate) routes: &'a [ResolvedRouteCandidate],
+    pub(crate) session: SessionId,
+    pub(crate) lane_policy: LanePolicy,
+    pub(crate) auth: AuthKind,
+}
+
 /// Fills the slot if it is empty, closed (`alive` false) or due its replacement. A new standby
 /// asks the far end to `hold` it unless this peer's far end already answered no hold.
 pub(crate) async fn arm_standby<T: Send + Clone, H: Future<Output = Option<Duration>>>(
     standby: &WarmStandby<T>,
     next: &AtomicUsize,
-    routes: &[ResolvedRouteCandidate],
-    session: SessionId,
-    lane_policy: LanePolicy,
-    auth: AuthKind,
+    dial: RouteDial<'_>,
     attempt: &(impl ReconnectRouteAttempt<T> + ?Sized),
     alive: impl Fn(&T) -> bool,
     hold: impl FnOnce(T) -> H,
 ) -> Result<Armed<T>, ProviderError> {
+    let RouteDial { routes, session, lane_policy, auth } = dial;
     if let Some(left) = standby.refresh_in(&alive).filter(|left| !left.is_zero()) {
         return Ok(Armed::Held(left));
     }
@@ -326,14 +334,12 @@ pub(crate) fn take_standby<T>(
 pub(crate) async fn next_warm_route<T: Send>(
     standby: &WarmStandby<T>,
     next: &AtomicUsize,
-    routes: &[ResolvedRouteCandidate],
+    dial: RouteDial<'_>,
     race: Option<RouteRace>,
-    session: SessionId,
-    lane_policy: LanePolicy,
-    auth: AuthKind,
     attempt: &impl ReconnectRouteAttempt<T>,
     alive: impl Fn(&T) -> bool,
 ) -> Result<(T, Option<T>), ProviderError> {
+    let RouteDial { routes, session, lane_policy, auth } = dial;
     let mut stale = None;
     match standby.take(alive) {
         Some(Ok((index, group))) => {

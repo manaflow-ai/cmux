@@ -42,6 +42,43 @@ test("a start names no chat, carries the typed name and opens the provider's pag
   expect(reply).toEqual({ ok: true, value: { signIn: START } });
 });
 
+test("Antigravity starts Google sign-in in place, opens Google's page and finishes with the pasted code", async () => {
+  const googleStart = {
+    account: "antigravity",
+    loginId: "login-g",
+    url: "https://accounts.google.com/o/oauth2/auth?client_id=test",
+    needsCode: true,
+    expiresAtMs: Date.now() + 60_000,
+    added: false,
+  };
+  const { client, calls } = fake({
+    accountSignInStart: async (...args) => (calls.push(["start", ...args]), googleStart),
+    accountSignInFinish: async (...args) => (
+      calls.push(["finish", ...args]),
+      { signedIn: true, account: "antigravity" }
+    ),
+  });
+  const opened: string[] = [];
+  let refreshed = 0;
+  const via = localAccountSignIn({
+    client: () => client,
+    openURL: (url) => opened.push(url),
+    onSignedIn: () => refreshed++,
+  });
+  const started = await via.run({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
+  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(opened).toEqual([googleStart.url]);
+  expect(started).toEqual({ ok: true, value: { signIn: googleStart } });
+
+  const finished = await via.run({ action: ACCOUNT_ACTIONS.finish, loginId: "login-g", code: "4/0code" });
+  expect(calls).toEqual([
+    ["start", "antigravity", undefined, undefined],
+    ["finish", "login-g", undefined, "4/0code"],
+  ]);
+  expect(finished.ok && finished.value.finished?.signedIn).toBe(true);
+  expect(refreshed).toBe(1);
+});
+
 test("a finish passes Claude's pasted code and, signed in, refreshes the harnesses", async () => {
   const { client, calls } = fake();
   let refreshed = 0;
@@ -101,6 +138,67 @@ test("the login for a harness or its family comes from acpmux's health rows, els
 test("Copilot can start before health loads and respects a configured login", () => {
   expect(loginFor([], [], "copilot")).toBe("cmux harness login copilot");
   expect(loginFor([], [], "github-copilot-cli")).toBe("cmux harness login github-copilot-cli");
-  expect(loginFor([], [], "github-copilot")).toBeUndefined();
+  expect(loginFor([], [], "github-copilot")).toBe("opencode auth login --provider github-copilot");
   expect(loginFor([{ id: "copilot", login: "work login" }], [], "copilot")).toBe("work login");
+});
+
+test("single-login harnesses can sign in before health loads without overriding configured routes", () => {
+  for (const [id, command] of [
+    ["antigravity", "agy acp --login"],
+    ["grok", "grok login --device-auth"],
+    ["gemini", "gemini"],
+    ["pi", "pi-acp --terminal-login"],
+    ["opencode", "opencode auth login"],
+    ["opencode-v2", "opencode2 auth login"],
+    ["cursor", "cursor-agent login"],
+    ["kiro", "kiro-cli login"],
+    ["openclaw", "openclaw onboard"],
+    ["hermes", "hermes model"],
+    ["omp", "omp login"],
+    ["muse", "muse login"],
+    ["deepseek", "dsh web --port 0"],
+  ] as const) {
+    expect(loginFor([], [{ id }], id)).toBe(command);
+    expect(loginFor([], [{ id, auth: { login: "profile login" } }], id)).toBe("profile login");
+    expect(loginFor([{ id, login: "account login" }], [{ id }], id)).toBe("account login");
+    expect(loginFor([], [{ id, family: "unrelated" }], id)).toBeUndefined();
+  }
+  expect(loginFor([], [], "pi")).toBe("pi-acp --terminal-login");
+  // A custom ACP profile with no login of its own signs in through acpmux's ACP sign-in.
+  expect(loginFor([], [{ id: "custom" }], "custom")).toBe("cmux harness login custom");
+  expect(loginFor([], [{ id: "custom", kind: "terminal" }], "custom")).toBeUndefined();
+});
+
+// Add account's Sign In for Factory Droid failed at once with "Sign in to Factory Droid (droid) in a
+// terminal, then check again.": acpmux's health row names no login for an ACP Registry agent, so no
+// command opened. Droid signs in through its own TUI; any other installed ACP harness through
+// acpmux's ACP sign-in.
+test("Factory Droid and any installed ACP Registry agent always have a terminal sign-in", () => {
+  const droid = { id: "factory-droid", family: "factory-droid" };
+  expect(loginFor([{ id: "factory-droid", auth: "signedOut", login: null }], [droid], "factory-droid")).toBe("droid");
+  expect(loginFor([], [droid], "factory-droid")).toBe("droid");
+  expect(loginFor([], [], "factory-droid")).toBe("droid");
+  // acpmux's harness list names no kind for an ACP harness (its default).
+  const registry = { id: "acme-agent", family: "acme-agent" };
+  expect(loginFor([{ id: "acme-agent", login: null }], [registry], "acme-agent")).toBe("cmux harness login acme-agent");
+  // A command acpmux or the profile names still wins.
+  expect(loginFor([{ id: "acme-agent", login: "acme login" }], [registry], "acme-agent")).toBe("acme login");
+  expect(loginFor([], [{ ...registry, auth: { login: "acme auth" } }], "acme-agent")).toBe("acme auth");
+});
+
+test("the ACP sign-in fallback never names a harness that is not an installed ACP agent of its own", () => {
+  // Not installed: Install comes first.
+  expect(loginFor([], [{ id: "acme-agent", kind: "acp", notInstalled: true }], "acme-agent")).toBeUndefined();
+  // A terminal harness or a model router has no ACP sign-in.
+  expect(loginFor([], [{ id: "acme-term", kind: "terminal" }], "acme-term")).toBeUndefined();
+  expect(loginFor([], [{ id: "router", kind: "cmux-router" }], "router")).toBeUndefined();
+  // An endpoint, and a profile of another agent's family, need their own route.
+  expect(loginFor([], [{ id: "gateway", kind: "acp", endpoint: true }], "gateway")).toBeUndefined();
+  expect(loginFor([], [{ id: "claude-work", kind: "acp", family: "claude" }], "claude-work")).toBeUndefined();
+  // No catalog entry, or an id that is no plain word, names nothing.
+  expect(loginFor([], [], "acme-agent")).toBeUndefined();
+  expect(
+    loginFor([], [{ id: "claude-sr2", kind: "claude-stdio", family: "claude-sr2" }], "claude-sr2"),
+  ).toBeUndefined();
+  expect(loginFor([], [{ id: "a b;rm", kind: "acp" }], "a b;rm")).toBeUndefined();
 });

@@ -13,13 +13,14 @@ import Testing
     static let click = PageCallContext(page: "cmux.settings", userGesture: true, gestureEvent: 1)
 
     func looks(_ runs: Runs) -> SettingsLooks {
-        SettingsLooks(cli: { URL(fileURLWithPath: "/bin/cmux") },
-                      settingsFile: { URL(fileURLWithPath: "/tmp/cmux-next.json") },
-                      runCLI: { _, arguments, environment in
-                          runs.arguments.append(arguments)
-                          runs.configFiles.append(environment["CMUX_NEXT_CONFIG_FILE"])
-                          return runs.answer
-                      })
+        let runCLI: SettingsCustomizeLibrary.Runner = { _, arguments, environment in
+            runs.arguments.append(arguments)
+            runs.configFiles.append(environment["CMUX_NEXT_CONFIG_FILE"])
+            return runs.answer
+        }
+        return SettingsLooks(cli: { URL(fileURLWithPath: "/bin/cmux") },
+                             settingsFile: { URL(fileURLWithPath: "/tmp/cmux-next.json") },
+                             runCLI: runCLI)
     }
 
     @Test func galleryAndPreviewReadWithoutAGesture() async throws {
