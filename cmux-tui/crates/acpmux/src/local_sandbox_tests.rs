@@ -35,6 +35,7 @@ fn sample() -> Bound {
         gh_config_dir: "/Users/a/.config/gh".into(),
         xdg_gh_config_dir: "/Users/a/.config/gh".into(),
         folders: vec!["/Users/a/code/lib".into(), "/Users/a/code/app.git".into()],
+        git_dirs: vec!["/Users/a/code/app.git".into()],
         policy_files: Vec::new(),
         api_port: None,
     }
@@ -47,6 +48,12 @@ fn the_profile_gets_every_folder_and_its_params() {
     let profile = &args[1];
     assert!(profile.contains("(subpath (param \"DIR0\"))\n  (subpath (param \"DIR1\"))\n"));
     assert!(!profile.contains(";; @FOLDERS@\n"));
+    assert!(profile.contains(
+        "(regex (string-append \"^\" (param \"GIT_DIR0_RE\") \"/config(\\\\.worktree)?$\"))"
+    ));
+    assert!(profile.contains(
+        "(regex (string-append \"^\" (param \"GIT_DIR0_RE\") \"/modules/.*/hooks(/.*)?$\"))"
+    ));
     assert!(!profile.contains("(remote ip \"*:8443\")"));
     let params: Vec<&str> = args[2..].iter().map(String::as_str).collect();
     for want in [
@@ -64,11 +71,41 @@ fn the_profile_gets_every_folder_and_its_params() {
         "XDG_GH_CONFIG_DIR=/Users/a/.config/gh",
         "DIR0=/Users/a/code/lib",
         "DIR1=/Users/a/code/app.git",
+        "GIT_DIR0_RE=/Users/a/code/app.git",
     ] {
         assert!(params.contains(&want), "{want} in {params:?}");
     }
+    let folder = profile.find("(subpath (param \"DIR0\"))").unwrap();
+    let git_deny = profile.find("(param \"GIT_DIR0_RE\") \"$\"").unwrap();
+    assert!(git_deny > folder, "Git metadata denies must follow folder grants");
+    for writable in ["objects", "refs", "index"] {
+        assert!(
+            !profile.contains(&format!("GIT_DIR0_RE\") \"/{writable}")),
+            "Git {writable} must remain writable"
+        );
+    }
     let with_port = Bound { api_port: Some(8443), ..sample() }.sandbox_args();
     assert!(with_port[1].ends_with("(allow network-outbound (remote ip \"*:8443\"))\n"));
+}
+
+#[test]
+fn each_git_root_gets_protected_code_running_paths() {
+    let bound = Bound {
+        git_dirs: vec!["/Users/a/code/app.git".into(), "/Users/a/code/linked.git".into()],
+        ..sample()
+    };
+    let args = bound.sandbox_args();
+    let profile = &args[1];
+    for (i, root) in ["/Users/a/code/app.git", "/Users/a/code/linked.git"].iter().enumerate() {
+        assert!(profile.contains(&format!("(param \"GIT_DIR{i}_RE\")")));
+        assert!(profile.contains(&format!("GIT_DIR{i}_RE={root}")));
+        assert!(profile.contains(&format!(
+            "(regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"/config(\\\\.worktree)?$\"))"
+        )));
+        assert!(profile.contains(&format!(
+            "(regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"/modules/.*/hooks(/.*)?$\"))"
+        )));
+    }
 }
 
 #[test]

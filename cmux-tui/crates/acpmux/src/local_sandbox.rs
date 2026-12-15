@@ -91,6 +91,8 @@ pub(crate) struct Bound {
     pub(crate) xdg_gh_config_dir: PathBuf,
     /// The chat's other folders (`--add-dir`) and the git folders its folders commit into.
     pub(crate) folders: Vec<PathBuf>,
+    /// Git metadata roots whose code-running files stay read-only inside a writable folder.
+    pub(crate) git_dirs: Vec<PathBuf>,
     /// Settings files and drop-in directories that decide confinement on a later launch.
     pub(crate) policy_files: Vec<PathBuf>,
     /// Claude Code's own API port when it is not one the profile already opens.
@@ -141,6 +143,11 @@ impl Bound {
         let folders: String =
             (0..self.folders.len()).map(|i| format!("  (subpath (param \"DIR{i}\"))\n")).collect();
         profile = profile.replacen(";; @FOLDERS@\n", &folders, 1);
+        for i in 0..self.git_dirs.len() {
+            profile.push_str(&format!(
+                "(deny file-write*\n  (regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"$\"))\n  (regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"/(commondir|gitdir)$\"))\n  (regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"/config(\\\\.worktree)?$\"))\n  (regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"/hooks(/.*)?$\"))\n  (regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"/modules/.*/config(\\\\.worktree)?$\"))\n  (regex (string-append \"^\" (param \"GIT_DIR{i}_RE\") \"/modules/.*/hooks(/.*)?$\")))\n"
+            ));
+        }
         for i in 0..self.policy_files.len() {
             profile.push_str(&format!("(deny file-write* (subpath (param \"POLICY_FILE{i}\")))\n"));
         }
@@ -181,6 +188,9 @@ impl Bound {
         }
         for (i, dir) in self.folders.iter().enumerate() {
             param(format!("DIR{i}"), show(dir));
+        }
+        for (i, dir) in self.git_dirs.iter().enumerate() {
+            param(format!("GIT_DIR{i}_RE"), regex_escape(dir));
         }
         out
     }
@@ -680,9 +690,11 @@ pub(crate) fn bound(args: &[String], cwd: &Path, env: &BTreeMap<String, String>)
         return None;
     }
     let mut folders: Vec<PathBuf> = Vec::new();
+    let mut git_roots: Vec<PathBuf> = Vec::new();
     let added: Vec<PathBuf> = added_dirs(args).iter().map(|d| canonical(&cwd.join(d))).collect();
     for dir in std::iter::once(cwd.clone()).chain(added.iter().cloned()) {
-        for d in std::iter::once(dir.clone()).chain(git_dirs(&dir)) {
+        let discovered_git_dirs = git_dirs(&dir);
+        for d in std::iter::once(dir.clone()).chain(discovered_git_dirs.iter().cloned()) {
             let d = canonical(&d);
             // An added folder that is the home or above it is left out, not the whole home.
             if d != cwd
@@ -691,6 +703,12 @@ pub(crate) fn bound(args: &[String], cwd: &Path, env: &BTreeMap<String, String>)
                 && !folders.contains(&d)
             {
                 folders.push(d);
+            }
+        }
+        for d in discovered_git_dirs {
+            let d = canonical(&d);
+            if !home.starts_with(&d) && !agent_home.starts_with(&d) && !git_roots.contains(&d) {
+                git_roots.push(d);
             }
         }
     }
@@ -750,6 +768,7 @@ pub(crate) fn bound(args: &[String], cwd: &Path, env: &BTreeMap<String, String>)
         gh_config_dir,
         xdg_gh_config_dir,
         folders,
+        git_dirs: git_roots,
         policy_files,
         api_port: url.as_deref().and_then(extra_api_port),
     })
