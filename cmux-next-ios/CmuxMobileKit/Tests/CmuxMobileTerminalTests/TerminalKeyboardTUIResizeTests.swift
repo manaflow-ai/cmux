@@ -25,10 +25,12 @@ import UIKit
         try await Task.sleep(for: TerminalResizeSettle.settle * 2) // test: outlast the resize debounce
     }
 
-    /// Until the session has had `count` resizes (at most 10 s): the settle's
+    /// Until the session has had `count` resizes (at most 20 s): the settle's
     /// debounce runs on the main actor, which a loaded simulator runs late.
+    /// The page hears the keyboard on its own center (`Area.keyboard`), so
+    /// no other test's keyboard takes this one back inside the settle.
     static func untilResized(_ page: Area.Page, count: Int) async throws {
-        try await TerminalPredictionInputTests.waitUntil(10) { page.session.resizes.count >= count }
+        try await TerminalPredictionInputTests.waitUntil(20) { page.session.resizes.count >= count }
     }
 
     /// Until the app's redraw at the new rows is on screen, its cursor drawn

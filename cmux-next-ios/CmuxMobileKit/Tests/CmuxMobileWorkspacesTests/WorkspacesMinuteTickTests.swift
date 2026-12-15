@@ -29,6 +29,31 @@ import UIKit
         return true
     }
 
+    /// A tab's controller that knows when UIKit finished showing it and when it is gone: the
+    /// list's `onAppear` runs as the tab starts to appear, before UIKit's own appearance is
+    /// through, and a tab selected away inside that appearance never told the list it left.
+    final class Tab: UIViewController {
+        private(set) var appeared = false
+        init(_ child: UIViewController? = nil) {
+            super.init(nibName: nil, bundle: nil)
+            guard let child else { return }
+            addChild(child)
+            child.view.frame = view.bounds
+            child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(child.view)
+            child.didMove(toParent: self)
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+        }
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            appeared = false
+        }
+    }
+
     /// How many times the page and its rows were rebuilt.
     private func redrawn(_ counts: [String: Int]) -> Int {
         (counts["ws.list.body"] ?? 0) + (counts["ws.row.body"] ?? 0)
@@ -51,10 +76,14 @@ import UIKit
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let root = Self.list(store, creator, clock: surface, probe: probe)
-        let list = UIHostingController(rootView: NavigationStack { root })
+        let list = Tab(UIHostingController(rootView: NavigationStack { root }))
+        let other = Tab()
         let tabs = UITabBarController()
-        tabs.viewControllers = [list, UIViewController()]
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        tabs.viewControllers = [list, other]
+        // In the test host's scene, as the app's windows are: UIKit runs a tab's appearance there.
+        let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         window.rootViewController = tabs
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -62,6 +91,8 @@ import UIKit
             minute.addTimeInterval(60)
             clock.tick(at: minute)
         }
+        // Shown as UIKit shows a tab: its appearance through, no transition in flight.
+        #expect(await until { list.appeared && tabs.transitionCoordinator == nil }, "the list's tab never finished appearing")
         #expect(await until { surface.isShowing }, "the list on screen holds its clock")
 
         // Showing: the list's times follow the tick (the page reads the clock for its filter and
@@ -72,6 +103,9 @@ import UIKit
 
         // Another tab is selected: the list is alive and off screen, and a tick rebuilds nothing of it.
         tabs.selectedIndex = 1
+        #expect(await until { other.appeared && !list.appeared && tabs.transitionCoordinator == nil },
+                "the other tab never finished appearing")
+        // UIKit is through with the switch: a clock still held now is the product's leak, not timing.
         #expect(await until { !surface.isShowing }, "a list in a tab that is not selected still holds its clock")
         let left = surface.now
         _ = probe.takeCounts()
@@ -87,6 +121,7 @@ import UIKit
 
         // Selected again: the times are the clock's at once.
         tabs.selectedIndex = 0
+        #expect(await until { list.appeared && tabs.transitionCoordinator == nil }, "the list's tab never came back")
         #expect(await until { surface.isShowing })
         #expect(surface.now == minute, "the list came back with the times it left with")
         #expect(await until { redrawn(probe.counts) > 0 }, "the list did not catch up on return: \(probe.counts)")

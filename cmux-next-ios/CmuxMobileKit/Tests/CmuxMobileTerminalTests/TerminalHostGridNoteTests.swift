@@ -86,7 +86,8 @@ import UIKit
     static func makeScreen() async throws -> Screen {
         let session = GridSession()
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "host grid")
-        let screen = TerminalViewController(model: model)
+        // Its own keyboard center: a keyboard another test raises or posts never moves this page.
+        let screen = TerminalViewController(model: model, keyboardNotifications: NotificationCenter())
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = screen
         window.makeKeyAndVisible()
@@ -352,7 +353,7 @@ import UIKit
         let screen = rig.window.screen.bounds
         let shown = CGRect(x: screen.minX, y: screen.maxY - 336, width: screen.width, height: 336)
         let hidden = CGRect(x: screen.minX, y: screen.maxY, width: screen.width, height: 336)
-        let center = NotificationCenter.default
+        let center = rig.screen.keyboardNotifications
         func post(_ name: Notification.Name, _ frame: CGRect) {
             center.post(name: name, object: nil, userInfo: [UIResponder.keyboardFrameEndUserInfoKey: frame,
                                                             UIResponder.keyboardAnimationDurationUserInfoKey: 0.0])

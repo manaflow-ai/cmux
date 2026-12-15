@@ -94,7 +94,7 @@ import UIKit
         let grid = hostGrid ? TerminalHostGridDemoSession(spec: "30x12,tui") : nil
         let session: any TerminalSession = grid ?? tui
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "tui")
-        let host = TerminalTabHost(model: model)
+        let host = TerminalTabHost(model: model, keyboardNotifications: NotificationCenter())
         let insets = EdgeInsets(top: tabInsets.top, leading: 0, bottom: tabInsets.bottom, trailing: 0)
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = UIHostingController(rootView: TerminalTabPage(host: host, insets: insets, isInteractive: true))
@@ -118,7 +118,7 @@ import UIKit
     static func open(_ chrome: TerminalChrome, cursorAtBottom: Bool = false) async throws -> Page {
         let session = TUISession(cursorAtBottom: cursorAtBottom)
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "tui")
-        let screen = TerminalViewController(model: model, chrome: chrome)
+        let screen = TerminalViewController(model: model, chrome: chrome, keyboardNotifications: NotificationCenter())
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = screen
         window.makeKeyAndVisible()
@@ -135,7 +135,11 @@ import UIKit
         return Page(screen: screen, session: session, window: window)
     }
 
-    /// The keyboard as UIKit announces it, shown (`height` > 0) or hidden.
+    /// The keyboard as UIKit announces it, shown (`height` > 0) or hidden, on
+    /// the page's own center: every kit suite runs in this process at once,
+    /// and a keyboard another test raised (a composer it focused) or posted
+    /// on `NotificationCenter.default` hid this one inside the settle, so the
+    /// page sent no resize (CI, 2026-12-15).
     static func keyboard(_ page: Page, height: CGFloat) {
         let bounds = page.window.screen.bounds
         let end = CGRect(x: 0, y: bounds.maxY - height, width: bounds.width, height: max(height, 336))
@@ -144,7 +148,7 @@ import UIKit
             UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
             UIResponder.keyboardAnimationCurveUserInfoKey: 7,
         ]
-        let center = NotificationCenter.default
+        let center = page.screen.keyboardNotifications
         center.post(name: height > 0 ? UIResponder.keyboardWillShowNotification : UIResponder.keyboardWillHideNotification, object: nil, userInfo: info)
         center.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: info)
         page.screen.view.setNeedsLayout()
