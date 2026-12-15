@@ -4,6 +4,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextTabs
 import Foundation
 
 extension CloudHandlers {
@@ -71,9 +72,8 @@ extension CloudHandlers {
                 guard case .moved(let moved) = outcome else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }
                 if options.dryRun { return nil }
                 // The tab stays put (Leo, 2026-12-13: "the view of it should be able to still stay on one mac"); a workspace only without its pane.
-                guard await openMovedInPlace(moved, replacing: tab, services: services) || (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
-                try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
-                return nil
+                guard await openMovedInPlace(moved, replacing: tab, services: services) ? true : (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
+                try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd); return nil
             }
         }
     }
