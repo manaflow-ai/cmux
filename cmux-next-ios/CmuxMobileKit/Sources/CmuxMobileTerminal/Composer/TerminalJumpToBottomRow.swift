@@ -19,38 +19,45 @@ struct TerminalJumpToBottomRow: View {
     }
 
     var body: some View {
-        ZStack {
-            if showsJumpToBottom {
-                Button {
-                    model.scrollToBottom()
-                } label: {
-                    Label("Jump to bottom", systemImage: "arrow.down")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .glassSurface(in: .rect(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
-                }
-                .buttonStyle(.cmuxPressFill)
-                .accessibilityLabel("Scroll to bottom")
-                .accessibilityIdentifier("terminal.jumpToBottom")
-                .padding(.bottom, TerminalDockMetrics.keyRowGap)
-                .frame(maxWidth: .infinity, alignment: .center)
-                // It rises out of the key row: up 14 pt from 92 % and
-                // transparent, on a light spring. Its removal is at once
-                // (the animation below is nil for a hide).
-                .transition(.asymmetric(insertion: .modifier(active: JumpRise(progress: 0), identity: JumpRise(progress: 1)),
-                                        removal: .identity))
+        let shows = showsJumpToBottom
+        // The pill is built with the page and stays in the tree. Inserted when it
+        // showed, its glass, label and button were built on a frame in the middle
+        // of the drag that brought it: 46 ms of the main thread on its first show
+        // and 8 to 17 ms on later ones (iPhone Duo, 120 Hz: 5 dropped-frame events
+        // in a run under a busy agent, 2 without output). Hidden, it is
+        // transparent, takes no touch, is no accessibility element, and the row is
+        // 0 pt tall.
+        ZStack(alignment: .bottom) {
+            Button {
+                model.scrollToBottom()
+            } label: {
+                Label("Jump to bottom", systemImage: "arrow.down")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .glassSurface(in: .rect(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
             }
+            .buttonStyle(.cmuxPressFill)
+            .accessibilityLabel("Scroll to bottom")
+            .accessibilityIdentifier("terminal.jumpToBottom")
+            .padding(.bottom, TerminalDockMetrics.keyRowGap)
+            .frame(maxWidth: .infinity, alignment: .center)
+            // It rises out of the key row: up 14 pt from 92 % and
+            // transparent, on a light spring. Shown with the rise; gone at once
+            // when following starts (a Jump to bottom tap: qa11 wt-fling-c, the
+            // row still drawn after the page reached the bottom, and a row
+            // shrinking over 0.2 s moved the page's inset on every frame of the
+            // jump). Reduce Motion: no animation.
+            .modifier(JumpRise(progress: shows ? 1 : 0))
+            .animation(shows ? Animation.cmuxMobileSnappy.unlessReduceMotion : nil, value: shows)
+            .allowsHitTesting(shows)
+            .accessibilityHidden(!shows)
         }
+        // The row's height changes in one step, outside the rise's animation.
+        .frame(height: shows ? nil : 0, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
             model.controller?.jumpRowHeightChanged(height)
         }
-        // Shown with the rise; gone at once when following starts (a Jump to
-        // bottom tap: qa11 wt-fling-c, the row still drawn after the page
-        // reached the bottom, and a row shrinking over 0.2 s moved the page's
-        // inset on every frame of the jump).
-        // Reduce Motion: no animation.
-        .animation(showsJumpToBottom ? Animation.cmuxMobileSnappy.unlessReduceMotion : nil, value: showsJumpToBottom)
     }
 }
 
