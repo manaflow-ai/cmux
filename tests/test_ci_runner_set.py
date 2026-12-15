@@ -53,9 +53,6 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
-    # RFD 0185 has no Docker-capable owned-Linux label yet (cmux-has-docker has 0 online runners).
-    'cloud-vm-image-contract.yml': ('needs /var/run/docker.sock for docker build; no owned runner gives its runner user Docker (fleet-secret hosts keep it out of group docker), so the job names the Blacksmith Docker label directly until a cmux-has-docker owned runner exists',
-     {'contract'}),
     'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
      {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
