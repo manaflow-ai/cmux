@@ -247,10 +247,10 @@ public final class AuthCoordinator {
         launch: AuthLaunchOptions,
         timeouts: AuthTimeouts = .default,
         clock: any Clock<Duration> = ContinuousClock(),
-        isOnline: @escaping @Sendable () async -> Bool = AuthCoordinator.defaultIsOnline,
-        isTokenStorageAvailable: @escaping @Sendable () async -> Bool = AuthCoordinator.defaultIsTokenStorageAvailable,
+        isOnline: @escaping @Sendable () async -> Bool = { true },
+        isTokenStorageAvailable: @escaping @Sendable () async -> Bool = { true },
         onSessionWillTransition: @escaping @MainActor @Sendable () -> Void = {},
-        onSignedIn: @escaping @Sendable () async -> Void = AuthCoordinator.defaultOnSignedIn,
+        onSignedIn: @escaping @Sendable () async -> Void = {},
         rateLimitTelemetry: StackRateLimitTelemetry = .shared,
         signOutRecorder: (@Sendable (AuthSignOutRecord) -> Void)? = nil
     ) {
@@ -272,13 +272,6 @@ public final class AuthCoordinator {
         self.selectedTeamID = teamSelection.selectedTeamID
         primeSessionState()
     }
-
-    /// Named default async hooks (avoid inline async closure default arguments across modules;
-    /// crash_ratchet.py `async_closure_default_arg`, cx-bsue).
-    public nonisolated static func defaultIsOnline() async -> Bool { true }
-    public nonisolated static func defaultIsTokenStorageAvailable() async -> Bool { true }
-    public nonisolated static func defaultOnSignedIn() async {}
-    public nonisolated static func defaultOnSignedOut(_ accessToken: String?, _ refreshToken: String?) async {}
 
     /// Begin asynchronous session restore. Call once after construction at the
     /// composition root. Idempotent priming already ran in `init`, and repeat
@@ -572,7 +565,7 @@ public final class AuthCoordinator {
     ///   can't hold `signOut()` open. Sleeps on the injected clock so tests
     ///   drive the deadline with virtual time. Defaults to 5 seconds.
     public func signOut(
-        onSignedOut: @escaping @Sendable (_ accessToken: String?, _ refreshToken: String?) async -> Void = AuthCoordinator.defaultOnSignedOut,
+        onSignedOut: @escaping @Sendable (_ accessToken: String?, _ refreshToken: String?) async -> Void = { _, _ in },
         teardownTimeout: Duration = .seconds(5)
     ) async {
         isCapturingSignOutCredentials = true
