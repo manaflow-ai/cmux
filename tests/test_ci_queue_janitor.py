@@ -162,6 +162,25 @@ class PaidPortablePoolSnapshotTests(unittest.TestCase):
         self.assertNotIn("glaeda-linux-x64", snapshot["pools"])
         self.assertEqual(snapshot["label_started"], {owned: iso(2)})
 
+    def test_need_label_queue_and_starts_reach_the_snapshot(self):
+        # runner_pools.py marks a cmux-need-* label dead from these when it started nothing for 15 min while a job
+        # waited: a controller JIT label whose host is down never starts a job. Beside `pools`, whose readers each
+        # assume a macOS, lane or paid label.
+        need = "cmux-need-made-up-shape"
+        run = make_run(event="push", branch="feat-cmux-next")
+        jobs = [
+            {"name": "build", "status": "queued", "labels": [need], "created_at": iso(31)},
+            {"name": "test", "status": "queued", "labels": ["self-hosted", need], "created_at": iso(4)},
+            {"name": "lint", "status": "in_progress", "labels": [need], "created_at": iso(9),
+             "started_at": iso(6), "runner_name": "jit-1"},
+            {"name": "approval", "status": "waiting", "labels": [need], "created_at": iso(60)},
+            {"name": "other", "status": "queued", "labels": ["cmux-needs-x"], "created_at": iso(30)},
+        ]
+        snapshot = janitor.pool_load_snapshot([run], {run["id"]: jobs}, now=NOW)
+        self.assertEqual(snapshot["need"], {need: {"queued": 2, "running": 1, "oldest_queued_minutes": 31}})
+        self.assertNotIn(need, snapshot["pools"])
+        self.assertEqual(snapshot["label_started"], {need: iso(6)})
+
     def test_paid_linux_labels_share_the_rescues_narrow_label_predicate(self):
         run = make_run()
         labels = (LINUX, "blacksmith-2vcpu-linux-2404", "blacksmith-4vcpu-ubuntu-2404-arm")
@@ -201,6 +220,14 @@ class OwnedIdleTests(unittest.TestCase):
         counts = janitor.owned_linux_idle(roster)
         self.assertEqual(counts[self.LABEL], {"online": 5, "busy": 2, "idle": 3})
         self.assertEqual(counts["glaeda-linux-arm64"], {"online": 0, "busy": 0, "idle": 0})
+
+    def test_a_sized_owned_label_is_counted_only_once_a_runner_carries_it(self) -> None:
+        sized = "cmux-linux-16vcpu"
+        counts = janitor.owned_linux_idle([self.runner(busy=False)])
+        self.assertNotIn(sized, counts)
+        roster = [self.runner(busy=False, labels=("self-hosted", sized)), self.runner(busy=True, labels=(sized,)),
+                  self.runner(busy=False, status="offline", labels=(sized,))]
+        self.assertEqual(janitor.owned_linux_idle(roster)[sized], {"online": 2, "busy": 1, "idle": 1})
 
     def test_attaches_counts_to_the_label_pool_entry(self) -> None:
         snapshot = {"pools": {self.LABEL: {"queued": 19, "running": 309, "oldest_queued_minutes": 12}}}
@@ -4274,6 +4301,13 @@ class UnclaimedLegDetectionTests(unittest.TestCase):
 
 
 class UnclaimedLegPlanTests(unittest.TestCase):
+    def test_an_ios_retry_requiring_the_same_host_runtime_keeps_its_queue_position(self):
+        run, jobs = unclaimed_world(path=".github/workflows/test-ios.yml", label="glaeda-std-xcode-27.2",
+                                    name="mobile-core-package")
+        decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("stay on the owned label", decision.note)
+
     def test_run_39652497071_is_cancelled_for_a_blacksmith_re_run_at_the_live_branch_head(self):
         run, jobs = unclaimed_world(age=50)
         decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)

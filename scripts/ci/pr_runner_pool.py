@@ -406,6 +406,10 @@ OWNED_GCP_LINUX = ("cmux-fleet-linux-x64",)
 OWNED_FREESTYLE_LINUX = ("cmux-freestyle-linux-x64",)
 # Every owned Linux label a RUNNER_POOLS pool may lead with, and the janitor counts per label.
 OWNED_POOL_LEAD_LINUX = OWNED_EPHEMERAL_LINUX + OWNED_GCP_LINUX + OWNED_FREESTYLE_LINUX
+# The sized owned Linux labels a RUNNER_POOLS pool lists after its Blacksmith size (cmux-linux-16vcpu). Standing
+# runners would carry them; on 2026-12-14 no runner of the organization or the repository did, yet a pool moved onto
+# one. The janitor's roster counts them (queue_janitor.owned_linux_idle()) and runner_pools.py skips one with none online.
+OWNED_SIZED_LINUX = re.compile(r"^cmux-linux-\d+vcpu$")
 # A warm key (owned_warm_state.py): a main commit's first 12 hex digits, or
 # `pr-<number>` for a kept build of that pull request.
 WARM_KEY = re.compile(r"[0-9a-f]{12}|pr-[1-9][0-9]{0,8}")
@@ -587,6 +591,11 @@ def version_free_class(label: str) -> str:
 def sim_first(label: str) -> bool:
     """glaeda's sim-first simulator label (SIM_FIRST_LABEL): not a pool, but a job queued there can wait too."""
     return bool(SIM_FIRST_LABEL.fullmatch(label or ""))
+
+
+def ios_retry_keeps_pool(label: str) -> bool:
+    """Xcode 27.2 iOS jobs need a host Swift runtime missing from the macOS 26 retry image."""
+    return (persistent(label) or sim_first(label)) and label.endswith("-xcode-27.2")
 
 
 def sim_first_label(pr_xcode_app: str | None) -> str:

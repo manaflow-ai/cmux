@@ -2669,6 +2669,10 @@ path = "tests/test_ci_api_call_log_bootstrap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_api_call_log_node_options.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_media_lint.py"
 lane = "linux-guard"
 
@@ -2887,4 +2891,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_hosted_runner_scan_forks.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_checks_source_mtimes.py"
 lane = "linux-guard"
