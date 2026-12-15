@@ -5,6 +5,7 @@
 import path from "node:path";
 import type { Browser, Page, Request } from "playwright";
 import type { PluginOption } from "vite";
+import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelectors";
 import { installPaintedFrames } from "./paintedFrames";
 
 /** How long a pane waits for its chat's first row before it fails, naming what the page showed. */
@@ -467,11 +468,14 @@ export async function papercutPane(
       );
     } catch (error) {
       const shown = await page
-        .evaluate(() => ({
-          rows: document.querySelectorAll(".acpmux-row[data-row-id]").length,
-          scroller: document.querySelector(".acpmux-scroll") !== null,
-          text: document.body.innerText.slice(0, 300),
-        }))
+        .evaluate(
+          (selector) => ({
+            rows: document.querySelectorAll(selector).length,
+            scroller: document.querySelector(".acpmux-scroll") !== null,
+            text: document.body.innerText.slice(0, 300),
+          }),
+          TRANSCRIPT_ROW,
+        )
         .catch((reason: unknown) => String(reason));
       throw new Error(
         `papercut pane: the chat's first row (${firstRow}) never arrived in ${FIRST_ROW_MS / 1000} s; the page showed ${JSON.stringify(shown)}; it said:\n  ${said.join("\n  ") || "(nothing)"}\n${String(error).slice(0, 300)}`,
