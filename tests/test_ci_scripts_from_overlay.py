@@ -57,6 +57,10 @@ ALLOW = {
     "(steps: *darwin-fallback-steps, #80405), so the same compare with the same result",
     ("cmux-tui-build-package.yml", "build"): "merges the base's macos-stubs only when MACOS_STUBS_REF is set, which "
     "darwin-fallback-plan no longer does",
+    ("nightly-pr-build.yml", "helpers"): (
+        "the merge-ref Nightly driver is intentionally restored with "
+        'git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py'
+    ),
 }
 # language-boundaries.yml runs the checker from the base commit. It also marks a cmux checkout's scripts/ci
 # for nightly.yml's overlay step (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md).
@@ -323,6 +327,23 @@ def reads(step, cwd: str = ".", action_root: str = ".") -> set[str]:
     return out
 
 
+def read_files(step, cwd: str = ".", action_root: str = ".") -> set[str]:
+    """Concrete scripts/ci files a step names, relative to the checkout it reads."""
+    text = "\n".join(line for line in body(step).splitlines()
+                     if not line.lstrip().startswith("#") and not re.match(r"\s*echo\s", line))
+    text = re.sub(r"https?://[^\s\"']+", "URL", text)
+    out = set()
+    for match in re.finditer(r"(?<![\w./-])((?:[\w.-]+/)*scripts/ci/[\w./-]+)", text):
+        raw = match.group(1)
+        if raw.startswith("scripts/ci/"):
+            path = join(cwd, raw)
+        else:
+            path = norm(raw)
+        if path:
+            out.add(path)
+    return out
+
+
 def older_tree_scripts(step) -> bool:
     """nightly.yml's "Add the workflow commit's new step scripts to an older build tree" checks out added
     scripts/ci/nightly-steps files only (none, once commits carry no scripts/ci): not a new tree."""
@@ -330,10 +351,21 @@ def older_tree_scripts(step) -> bool:
     return "git checkout FETCH_HEAD --" in run and "-- scripts/ci/nightly-steps" in run and "uses" not in step
 
 
-def lay(trees: dict, at: str, c: str | None) -> None:
+def tree_record(**overrides) -> dict:
+    record = {"all": False, "base": False, "uncovered": set(), "lays": set(), "spec": None,
+              "providers": []}
+    record.update(overrides)
+    return record
+
+
+def lay(trees: dict, at: str, c: str | None, *, provider: str | None = None,
+        files: set[str] | None = None) -> None:
     """A lay over the tree at AT: unconditional covers every checkout so far; a conditional one covers the checkouts
     that ran under that same condition, and readers under it."""
-    tree = trees.setdefault(at, {"all": False, "base": False, "uncovered": set(), "lays": set(), "spec": None})
+    tree = trees.setdefault(at, tree_record())
+    if provider is not None:
+        tree["providers"].append({"kind": provider, "condition": c, "files": set(files or ())})
+        return
     if c is None:
         tree.update({"all": True, "uncovered": set()})
     else:
@@ -341,6 +373,55 @@ def lay(trees: dict, at: str, c: str | None) -> None:
         # followed by a lay under the condition of the readers they serve: any lay after them covers them.
         tree["uncovered"] = set()
         tree["lays"].add(c)
+
+
+def provider_covers(tree: dict, reader: str | None, files: set[str]) -> bool:
+    """Check the nightly provider chain, including mutually exclusive fallback branches."""
+    providers = tree.get("providers", [])
+    if not providers:
+        return False
+    full = []
+    for provider in providers:
+        offered = provider["files"]
+        if offered and (not files or not files <= offered):
+            continue
+        if offered:
+            return True
+        full.append(provider)
+        condition = provider["condition"]
+        if condition is None or implied(reader, {condition}):
+            return True
+    # Artifact, mirror, and publication-tooling checkout are one fallback chain. One branch succeeding is enough
+    # because each later branch is gated on every earlier branch failing.
+    return len(full) > 1
+
+
+def nightly_scripts_provider(step):
+    """Return (kind, destination, files) for nightly's scripts/ci provider steps."""
+    name = str(step.get("name", ""))
+    run = str(step.get("run", ""))
+    env = step.get("env") or {}
+    destination = norm(env.get("SCRIPTS_DIR"))
+    if name.startswith("Unpack this run's scripts/ci") and re.search(r"\btar\s+-x(?:f\b|\s)", run):
+        return "chain", destination, set()
+    if name.startswith("Read scripts/ci from the host's git mirror"):
+        return "chain", destination, set()
+    if name.startswith("Checkout publication tooling at the workflow commit"):
+        path = norm((step.get("with") or {}).get("path"))
+        return "chain", path, set()
+    if name.startswith("Use local cmux-infra scripts/ci") and "cd .publish-tooling" in run:
+        return "chain", ".publish-tooling", set()
+    if name.startswith("Lay ci-infra/stable's scripts"):
+        return "partial", destination, {
+            join(destination, "scripts/ci/nightly_speed.py"),
+            join(destination, "scripts/ci/ci_process_tree.py"),
+        }
+    return None
+
+
+def source_bootstrap_allowed(name: str, step) -> bool:
+    return (name == "nightly.yml" and step.get("name") == "Check out the build source from the host's git mirror"
+            and "scripts/ci/nightly-source.sh" in str(step.get("run", "")))
 
 
 EXPR_TOKEN = re.compile(r"'(?:''|[^'])*'|\|\||&&|[()]")
@@ -413,7 +494,8 @@ def findings(name: str, text: str) -> list[str]:
         for i, step in enumerate(steps):
             label = step.get("name") or step.get("id") or step.get("uses") or str(i)
             text_ = body(step)
-            if not ("origin main" in text_ or "ci-infra/stable" in text_ or (name, job_name) in ALLOW):
+            if not ("origin main" in text_ or "ci-infra/stable" in text_ or (name, job_name) in ALLOW
+                    or source_bootstrap_allowed(name, step)):
                 for m in FROM_COMMIT.finditer(text_):
                     object_path = m.group("git_object_path")
                     tracked = object_path in TRACKED if object_path else any(t in m.group(0) for t in TRACKED)
@@ -446,9 +528,22 @@ def findings(name: str, text: str) -> list[str]:
                 lay(trees, norm(str((step.get("with") or {}).get("path", "."))), cond(step))
                 continue
             if str(step.get("name", "")).startswith((ANCHOR, LOCAL)):
+                if str(step.get("name", "")).startswith(LOCAL) and "cd .publish-tooling" in text_:
+                    checkouts.setdefault(".publish-tooling", None)
+                    trees.setdefault(".publish-tooling", tree_record(base=True))
+                    lay(trees, ".publish-tooling", cond(step), provider="chain")
+                    continue
                 for at, spec in checkouts.items():
                     if covers_marker(spec):
-                        lay(trees, at, cond(step))
+                        lay(trees, at, cond(step), provider="chain")
+                continue
+            provider = nightly_scripts_provider(step)
+            if provider is not None:
+                kind, at, files = provider
+                checkouts.setdefault(at, None)
+                tree = trees.setdefault(at, tree_record(base=True))
+                tree["base"] = True
+                lay(trees, at, cond(step), provider=kind, files=files)
                 continue
             unpack = ("scripts/ci" in str(step.get("name", "")) and "tar -x" in str(step.get("run", ""))
                       and "GITHUB_WORKSPACE" in str(step.get("run", "")))
@@ -464,18 +559,18 @@ def findings(name: str, text: str) -> list[str]:
                         or re.fullmatch(r"[0-9a-f]{40}", ref):
                     # main, or a fixed older commit: that tree still carries its own scripts/ci.
                     checkouts[at] = None
-                    trees[at] = {"all": True, "base": False, "uncovered": set(), "lays": set()}
+                    trees[at] = tree_record(all=True)
                     continue
                 c = cond(step)
                 if c is None:
                     other_checkouts = {p for p in other_checkouts if not under(p, at)}
                 checkouts[at] = None if unpack else sparse_list(step)
-                trees.setdefault(at, {"all": False, "base": False, "uncovered": set(), "lays": set()})
+                trees.setdefault(at, tree_record())
                 for p, tree in trees.items():
                     if not under(p, at):
                         continue
                     if c is None:
-                        tree.update({"all": False, "base": True, "uncovered": set(), "lays": set()})
+                        tree.update({"all": False, "base": True, "uncovered": set(), "lays": set(), "providers": []})
                     else:
                         tree["uncovered"].add(c)
                 if name == "nightly.yml" and at == "." and not covers_marker(checkouts[at]):
@@ -503,7 +598,10 @@ def findings(name: str, text: str) -> list[str]:
                                 key=len, default=None)
                     if owner is None or owner in other_checkouts:
                         continue  # no cmux checkout holds it (yet)
-                    tree = trees.get(at) or {"all": False, "base": True, "uncovered": set(), "lays": set()}
+                    tree = trees.get(at) or tree_record(base=True)
+                    files = read_files(part, part_cwd, action_root)
+                    if provider_covers(tree, c, files):
+                        continue
                     if not tree["uncovered"] and (tree["all"] or not tree["base"] or implied(c, tree["lays"])):
                         continue
                     why = sorted(map(str, tree["uncovered"])) or sorted(map(str, tree["lays"])) or "none"
@@ -558,6 +656,9 @@ KNOWN_MISSING = {
     "scripts/ci/gh_budget_wait.cjs", "scripts/ci/ios_internal_runner.py", "scripts/ci/job_token_floor.py",
     "scripts/ci/receipt-inputs/static-checks-STEP.txt",
     "scripts/ci/mac_fallback_row.py", "scripts/ci/nightly-steps/decide.cjs", "scripts/ci/owned_spm_scratch.py",
+    # ci-stable 15b4b8c8a41 (cmux-infra ac2639b4) deleted it. ci.yml's delta step copies it under `if ! cp` and
+    # routes the pull request diff when it is gone.
+    "scripts/ci/delta_since_green.py",
 }
 
 
@@ -685,6 +786,84 @@ jobs:
             self.assertTrue(executes_directly([{"run": line}]), line)
         fixed = nightly.replace("/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/language_boundaries.py")
         self.assertEqual(findings("nightly.yml", fixed), [])
+
+    def test_nightly_provider_chain_and_partial_overlay(self) -> None:
+        chain = """on: push
+jobs:
+  publish:
+    steps:
+      - uses: actions/checkout@x
+      - name: Unpack this run's scripts/ci
+        id: run-scripts
+        if: steps.download.outcome == 'success'
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: tar -xf scripts-ci.tar -C "$GITHUB_WORKSPACE/${SCRIPTS_DIR}"
+      - name: Read scripts/ci from the host's git mirror
+        id: mirror-scripts
+        if: steps.run-scripts.outputs.ok != 'true'
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: git archive "$SHA" scripts/ci | tar -x -C "$GITHUB_WORKSPACE/${SCRIPTS_DIR}"
+      - name: Checkout publication tooling at the workflow commit
+        if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        uses: actions/checkout@x
+        with:
+          path: .publish-tooling
+      - run: python3 scripts/ci/release.py
+        working-directory: .publish-tooling
+"""
+        self.assertEqual(findings("nightly.yml", chain), [])
+
+        local = """on: push
+jobs:
+  publish:
+    steps:
+      - uses: actions/checkout@x
+      - uses: actions/checkout@x
+        with:
+          path: .publish-tooling
+      - name: Use local cmux-infra scripts/ci (zero network)
+        run: |
+          case "$GITHUB_JOB:$GITHUB_REF" in
+            publish:*) cd .publish-tooling ;;
+          esac
+          bash -e scripts/ci-infra-local-overlay
+      - run: python3 scripts/ci/release.py
+        working-directory: .publish-tooling
+"""
+        self.assertEqual(findings("nightly.yml", local), [])
+
+        partial = """on: push
+jobs:
+  speed:
+    steps:
+      - uses: actions/checkout@x
+      - name: Lay ci-infra/stable's scripts
+        env:
+          SCRIPTS_DIR: .
+        run: |
+          curl -fsSL -o nightly_speed.py https://example/scripts/ci/nightly_speed.py
+          curl -fsSL -o ci_process_tree.py https://example/scripts/ci/ci_process_tree.py
+      - run: python3 scripts/ci/nightly_speed.py
+      - run: python3 scripts/ci/release.py
+"""
+        self.assertEqual(len(findings("nightly-speed.yml", partial)), 1)
+        self.assertIn("release.py", findings("nightly-speed.yml", partial)[0])
+
+        allowed = """on: push
+jobs:
+  helpers:
+    steps:
+      - uses: actions/checkout@x
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@x
+      - name: Use the merge ref's Nightly driver for the source checkout
+        env:
+          RECIPE_SHA: ${{ github.sha }}
+        run: git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py
+"""
+        self.assertEqual(findings("nightly-pr-build.yml", allowed), [])
 
     def test_nested_local_action_reads_its_checkout(self) -> None:
         nested_lay = """      - name: Lay the fleet client's ci-stable scripts/ci
