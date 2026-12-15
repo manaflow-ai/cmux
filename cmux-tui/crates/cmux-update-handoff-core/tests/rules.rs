@@ -143,3 +143,23 @@ fn the_old_copy_waits_for_shown_past_the_new_copys_cap() {
         (OldState::Quitting, OldAction::HideAndQuit)
     );
 }
+
+#[test]
+fn a_browser_pane_with_its_still_up_never_holds_the_window_nor_shows_in_the_timeout_list() {
+    // The still is the pane's last frame: a hand-off that waits on another pane keeps waiting until the cap, then
+    // swaps and names only the panes with no frame at all (never the browser pane, whose last frame is on screen).
+    let panes = [pane("browser p1", true, false), pane("home", false, false)];
+    assert_eq!(drawn(&panes, 0), Drawn::Wait);
+    assert_eq!(drawn(&panes, DRAWN_CAP_MS - 1), Drawn::Wait);
+    assert_eq!(drawn(&panes, DRAWN_CAP_MS), Drawn::ShowOnTimeout { pending: vec!["home".into()] });
+    // The cap is the 5 s the RFD names.
+    assert_eq!(DRAWN_CAP_MS, 5_000);
+    // A browser pane with no still and no page yet holds the window until the cap and is named.
+    let bare = [pane("browser p1", false, false)];
+    assert_eq!(
+        drawn(&bare, DRAWN_CAP_MS),
+        Drawn::ShowOnTimeout { pending: vec!["browser p1".into()] }
+    );
+    // Its still up, the window swaps at once.
+    assert_eq!(drawn(&[pane("browser p1", true, false)], 0), Drawn::Show);
+}
