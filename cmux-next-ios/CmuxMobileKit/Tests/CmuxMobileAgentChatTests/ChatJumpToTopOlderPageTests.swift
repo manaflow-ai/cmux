@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileModel
 import CmuxMobileSupport
 import SwiftUI
 import Testing
@@ -131,9 +132,15 @@ import UIKit
     /// The one-step jump exists on the list the app runs (`ChatTranscriptList.showOldest` needs the
     /// steady list) and on a chosen route. A unit test gets neither unless it says so: it runs the
     /// classic list (`ChatListEngine.isSteady`) on the default route `pages`.
+    ///
+    /// The list answers its own memory warnings, not the system's: other suites of the full kit
+    /// run post the system's warning, and one landing mid-test spilled the 60 turns to the newest
+    /// 20 (`AgentChatStore.pressureKeep`), so the window started at t100 before any first page.
     private func onTheOneStepJump(_ body: () async throws -> Void) async throws {
         try await ChatListEngine.$steadyInThisTest.withValue(true) {
-            try await ChatJumpTop.$routeInThisTest.withValue(.cut) { try await body() }
+            try await ChatJumpTop.$routeInThisTest.withValue(.cut) {
+                try await ChatListMemoryPressure.$inThisTest.withValue(MemoryPressure(observesSystem: false)) { try await body() }
+            }
         }
     }
 

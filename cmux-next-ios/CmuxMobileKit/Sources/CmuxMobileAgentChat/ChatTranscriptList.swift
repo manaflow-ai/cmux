@@ -14,6 +14,16 @@ import UIKit
 /// (row id, content revision, disclosures, width, text size), and estimated until then. Visible rows
 /// are found by binary search, so a frame costs O(visible rows) and a streamed change
 /// re-sums only the rows below the one that grew.
+/// The memory warnings a transcript list answers. The app's lists answer the system's
+/// (`MemoryPressure.shared`). A unit test that counts the turns its list holds gives its list its
+/// own (`$inThisTest.withValue(MemoryPressure(observesSystem: false))`), around the making of its
+/// transcript: the full kit run has suites that post the system's warning on purpose
+/// (`AgentCardRasterMemoryTests`, `FeedWebLeaseTests`), and each one spilled every other suite's
+/// open list down to `AgentChatStore.pressureKeep` turns mid-test.
+enum ChatListMemoryPressure {
+    @TaskLocal static var inThisTest: MemoryPressure?
+}
+
 @MainActor
 final class ChatTranscriptLayout: UICollectionViewLayout {
     struct Item: Equatable {
@@ -963,7 +973,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             self?.placeMeasure?.forget()
             self?.environmentChanged()
         }
-        MemoryPressure.shared.register(self) { [weak self] in self?.relieveMemoryPressure() }
+        (ChatListMemoryPressure.inThisTest ?? MemoryPressure.shared).register(self) { [weak self] in self?.relieveMemoryPressure() }
         // This list keeps the store's window while it shows it (`spillIfResting`); the store
         // keeps it on its own once the list goes (`AgentChatStore.boundsMemoryOffScreen`).
         if source.pagesHistory { store.shown(by: self) }
