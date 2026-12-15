@@ -236,6 +236,15 @@ KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
 # runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
 # LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
 KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
+# A slot more than this many commits behind the feat-cmux-next tip builds the tip now, on a busy Mac and inside the
+# gap: its build is niced and capped at the slot's cores, so CI on the Mac keeps the rest. Leo, 2026-12-14: "<1min dev
+# build changes!!!! all warm everywhere!!! all self-cleaning everywhere!!!". The same day a one-line edit on a
+# warm Mac slot rebuilt 91 files (edit to running 802 s): its keep-warm had skipped ticks as "host busy" and
+# each of its tip builds took 150-1650 s, so the slot sat whole builds behind the tip it was asked to follow.
+KEEP_WARM_STALE_COMMITS = int(os.environ.get("LOOP_KEEP_WARM_STALE_COMMITS", "2"))
+# After a tip build, a tip that moved during it is built again at once (at most this many builds a tick), instead of
+# waiting up to a whole 600 s tick with the slot behind.
+KEEP_WARM_ROUNDS = int(os.environ.get("LOOP_KEEP_WARM_ROUNDS", "3"))
 
 
 def log(msg: str) -> None:
@@ -3882,6 +3891,20 @@ def refresh_stable_script(checkouts: list[Path] | None = None, stable: Path | No
     return None
 
 
+def commits_behind_tip(p, state) -> int | None:
+    """Commits on origin feat-cmux-next past the slot's built commit (fetched now); None when git cannot say."""
+    built = str(state.get("built_sha") or "")
+    if not built:
+        return None
+    try:
+        run(["git", "-C", str(p["checkout"]), "fetch", "--quiet", "--no-recurse-submodules", "origin",
+             f"+{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}"], check=False, timeout=600)
+        out = git(p, "rev-list", "--count", f"{built}..refs/remotes/origin/{BASE_BRANCH}", check=False)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        return None
+    return int(out) if out.isdigit() else None
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -3979,31 +4002,47 @@ def remote_keep_warm(args) -> int:
             # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
             report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
             continue
-        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
-        if not cpu["startable"]:
-            report.append({"slot": slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
-                                                    f"keep-warm starts under {START_BELOW_RATIO:g} per core"})
-            continue
+        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it,
+        # unless the slot is more than KEEP_WARM_STALE_COMMITS behind the tip (a stale slot makes every lease rebuild
+        # the whole gap on the agent's clock).
         kept = ((state.get("last") or {}).get("ts") or 0) if own else 0
-        if not forced and time.time() - kept < args.gap:
-            report.append({"slot": slot, "skipped": f"kept warm {int((time.time() - kept) / 60)} min ago "
-                                                    f"(every {args.gap // 60} min at most)"})
-            continue
+        gated = ""
+        if not cpu["startable"]:
+            gated = (f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
+                     f"keep-warm starts under {START_BELOW_RATIO:g} per core")
+        elif not forced and time.time() - kept < args.gap:
+            gated = f"kept warm {int((time.time() - kept) / 60)} min ago (every {args.gap // 60} min at most)"
+        if gated:
+            behind = commits_behind_tip(p, state)
+            if behind is None or behind <= KEEP_WARM_STALE_COMMITS:
+                report.append({"slot": slot, "skipped": gated, "behind": behind})
+                continue
+            log(f"slot-{slot}: {behind} commits behind {BASE_BRANCH} (over {KEEP_WARM_STALE_COMMITS}): "
+                f"building the tip past \"{gated}\"")
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        with DiskWatch() as watch:
-            row = refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
-                               owner=KEEP_WARM_OWNER)
-        if watch.tripped is not None:
-            # Stopped for disk, not failed: the next tick with room builds the same target again.
-            fresh = load_state(p)
-            if (fresh.get("last") or {}).get("ok") is False:
-                fresh["last"]["ok"] = None
-                fresh["last"]["stopped"] = "disk"
-                save_state(p, fresh)
-            row["disk_stopped_gb"] = round(watch.tripped, 1)
-        report.append(row)
+        exact = KEEP_WARM_TRACK == "tip" or state.get("track") == "tip"
+        for round_ in range(max(1, KEEP_WARM_ROUNDS)):
+            with DiskWatch() as watch:
+                row = refresh_slot(p, state, exact_tip=exact, owner=KEEP_WARM_OWNER)
+            if watch.tripped is not None:
+                # Stopped for disk, not failed: the next tick with room builds the same target again.
+                fresh = load_state(p)
+                if (fresh.get("last") or {}).get("ok") is False:
+                    fresh["last"]["ok"] = None
+                    fresh["last"]["stopped"] = "disk"
+                    save_state(p, fresh)
+                row["disk_stopped_gb"] = round(watch.tripped, 1)
+            report.append(row)
+            if not exact or watch.tripped is not None or row.get("exit") != 0 or round_ + 1 >= KEEP_WARM_ROUNDS:
+                break
+            # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
+            state = load_state(p)
+            behind = commits_behind_tip(p, state)
+            if not behind or (behind <= KEEP_WARM_STALE_COMMITS and not host_capacity()["cpu"]["startable"]):
+                break
+            log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
