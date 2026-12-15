@@ -36,7 +36,8 @@ it from missing a test:
     gallery zone: any webviews non-code file, any webviews file nothing imports, and the files
     outside webviews/ the gallery server reads (GALLERY_OUTSIDE, the fixture roots) select
     them all. The harness that loads them (GALLERY_HARNESS) and the sweep helpers are pinned
-    by sha256; one edit turns the edges off until it is reviewed again. A test that reads,
+    by sha256; one edit turns the edges off until it is reviewed again (route_status names it, and the
+    pick's step summary prints it). A test that reads,
     spawns, routes, opens another URL or computes an option stays always-run;
   - an input every test loads (EVERY_TEST: webviews/package.json, bun.lock, bunfig, tsconfig,
     the React Compiler config, the preload bunfig loads before every file and what it imports,
@@ -277,6 +278,10 @@ class Selector:
                     and hashlib.sha256((root / f).read_bytes()).hexdigest() == digest}
         self.always = {t for t in self.graph.tests if self.closure(t) & (untracked - reviewed)}
         self.preload = self.closure(PRELOAD)
+        # Why a route edge layer is off or partly off (route_status): a stale pin or a module the graph cannot follow
+        # turned it off, and its tests stay always-run (on a pull request: only the post-merge batch runs them).
+        self.route_off: list[str] = [] if GALLERY_EDGES else [
+            "off by CI_WEBVIEWS_GALLERY_EDGES=0 or CI_WEBVIEWS_NARROW_SELECTION=0"]
         self.gallery: dict[str, set[str]] = self.gallery_stages(untracked - reviewed) if GALLERY_EDGES else {}
         self.always -= set(self.gallery)
         for test, entries in self.gallery.items():
@@ -289,8 +294,25 @@ class Selector:
         self.gallery_outside = [root.rstrip("/") + "/" for root in self.fixture_roots()]
 
     def pinned(self, pins: dict[str, str]) -> bool:
-        return all(f in self.text and hashlib.sha256((self.root / f).read_bytes()).hexdigest() == digest
-                   for f, digest in pins.items())
+        return not self.stale(pins)
+
+    def stale(self, pins: dict[str, str]) -> list[str]:
+        """The pinned files whose content is not the reviewed one (edited since the review, or gone)."""
+        return sorted(f for f, digest in pins.items()
+                      if f not in self.text or hashlib.sha256((self.root / f).read_bytes()).hexdigest() != digest)
+
+    def route_status(self) -> str:
+        """One line on the route edges (gallery stage, sweep and Vite page tests): how many tests they map, and why
+        any layer is off. A stale pin or a module the graph cannot follow turns a layer off without a red; this line
+        is where that shows (the pick's step summary)."""
+        state = f"{len(self.gallery)} browser tests mapped to the pages they load"
+        if not self.route_off:
+            return f"on: {state}"
+        return f"{'off' if not self.gallery else 'partly off'} ({state}): " + "; ".join(self.route_off)
+
+    def _off(self, layer: str, why: str, files: list[str]) -> None:
+        shown = ", ".join(f.removeprefix(WEB) for f in files[:8]) + (f" and {len(files) - 8} more" if len(files) > 8 else "")
+        self.route_off.append(f"{layer} off: {why}: {shown}")
 
     def fixture_roots(self) -> list[str]:
         try:
@@ -301,11 +323,17 @@ class Selector:
 
     def gallery_stages(self, untracked: set[str]) -> dict[str, set[str]]:
         """The always-run tests proven to be gallery stage tests, each with the entry files it opens."""
-        if not self.pinned(GALLERY_HARNESS):
-            return {}
         harness = set(GALLERY_HARNESS)
         base = set().union(*(self.closure(r) for r in GALLERY_ROOTS))
-        if (base & untracked) - harness:
+        stale = self.stale(GALLERY_HARNESS)
+        dynamic = sorted((base & untracked) - harness)
+        if stale:
+            self._off("every route edge", f"{len(stale)} of {len(GALLERY_HARNESS)} GALLERY_HARNESS pins are stale "
+                      "(edited since review; re-review and renew the sha256)", stale)
+        if dynamic:
+            self._off("every route edge", f"{len(dynamic)} modules the import graph cannot follow (a file read, a "
+                      "spawn, a computed import) are in the gallery roots' imports and not in GALLERY_HARNESS", dynamic)
+        if stale or dynamic:
             return {}
         # Entry id to the gallery files with galleryEntryPath's `id: "<id>"` line (more than one: it throws).
         ids: dict[str, set[str]] = {}
@@ -359,10 +387,14 @@ class Selector:
 
     def sweep_edges(self, ids: dict[str, set[str]], untracked: set[str]) -> set[str]:
         """Every gallery entry file and the sweep helpers, or nothing when the helpers' pins or an entry's reach fail."""
-        if not self.pinned(SWEEP_HELPERS):
+        stale = self.stale(SWEEP_HELPERS)
+        if stale:
+            self._off("sweep tests", f"{len(stale)} SWEEP_HELPERS pins are stale", stale)
             return set()
         entries = set().union(*ids.values())
-        if any(self.closure(e) & untracked for e in entries):
+        dynamic = sorted(set().union(*(self.closure(e) & untracked for e in entries)))
+        if dynamic:
+            self._off("sweep tests", "gallery entries reach modules the import graph cannot follow", dynamic)
             return set()
         return entries | set(SWEEP_HELPERS)
 
@@ -377,6 +409,7 @@ class Selector:
                 src = re.search(r"""\bsrc\s*=\s*["']([^"']+)["']""", attrs)
                 if not src:
                     if "type" in attrs and "module" in attrs and re.search(r"\bimport\b", body):
+                        self._off(f"{config.removeprefix(WEB)} page tests", "an inline module script's imports", [page])
                         return None  # an inline module's imports: not followed
                     continue
                 spec = src.group(1).split("?")[0]
@@ -385,10 +418,15 @@ class Selector:
                 target = (os.path.normpath(root + spec) if spec.startswith("/")
                           else os.path.normpath(os.path.join(os.path.dirname(page), spec)))
                 if target not in self.graph.known:
+                    self._off(f"{config.removeprefix(WEB)} page tests", "a page script that is not a known file", [page])
                     return None
                 out.add(target)
         reach = set().union(*(self.closure(f) for f in out))
-        return None if reach & untracked else out
+        if reach & untracked:
+            self._off(f"{config.removeprefix(WEB)} page tests", "its pages reach modules the import graph cannot follow",
+                      sorted(reach & untracked))
+            return None
+        return out
 
     def stage_text(self, f: str, config: str = GALLERY_CONFIG) -> str | None:
         """A stage test's or its helper's text without comments and static imports, or None when it does what no
@@ -620,6 +658,7 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 0
     selector = Selector(args.repo)
+    print(f"webviews affected: route edges {selector.route_status()}", file=sys.stderr)
     selected, why = selector.select(files)
     if not selected:
         print(f"webviews affected: every file runs: {why}", file=sys.stderr)

@@ -573,10 +573,28 @@ HOW_FULL = ("To run every shard, add the `full-ci` label and re-run (into feat-c
             "to `0`.")
 
 
-def summary(cls: str, shards: list[int], count: int, why: str) -> str:
-    """The step summary's section: the class, the rule that fired, and how to get a full run."""
+def summary(cls: str, shards: list[int], count: int, why: str, route: str = "") -> str:
+    """The step summary's section: the class, the rule that fired, how to get a full run, and the route edges' state
+    (webviews_affected.Selector.route_status): off, its browser tests run only in the post-merge batch."""
     head = f"### react-apps-check: {cls or 'pick'}, {len(shards)} of {count} shards ({','.join(map(str, shards))})\n\n"
-    return head + f"Rule: {why}.\n" + ("" if cls == "full" else f"\n{HOW_FULL}\n")
+    return (head + f"Rule: {why}.\n" + ("" if cls == "full" else f"\n{HOW_FULL}\n")
+            + (f"\n{route_line(route)}\n" if route else ""))
+
+
+def route_line(route: str) -> str:
+    if route.startswith("on:"):
+        return f"Route edges {route}."
+    return (f"**Route edges {route}.** Until that is fixed in cmux-infra's webviews_affected.py, those browser tests "
+            "run only in the post-merge batch, never on a pull request.")
+
+
+def route_status(ctx: dict) -> str:
+    """The pick's Selector's route status, or "" when the pick built none (an every-shard rule fired first)."""
+    selector = ctx.get("selector")
+    try:
+        return selector.route_status() if selector is not None else ""
+    except Exception as err:  # noqa: BLE001 - the summary line never fails the pick
+        return f"unknown ({type(err).__name__}: {err})"
 
 
 def files_of(repo: Path, base: str, head: str, count: int, shards: list[int],
@@ -684,12 +702,17 @@ def main(argv: list[str] | None = None) -> int:
             except Exception as err:  # noqa: BLE001 - best-effort handoff, matches ci-web.yml fallback
                 print(f"webviews pr shards: --files-out skipped ({type(err).__name__}: {err})", file=sys.stderr)
     print(f"webviews pr shards: {len(shards)} of {args.count} ({','.join(map(str, shards))}): {why}", file=sys.stderr)
+    route = route_status(ctx)
+    if route:
+        print(f"webviews pr shards: route edges {route}", file=sys.stderr)
     if args.summary and cls:
         with args.summary.open("a") as out:
-            out.write(summary(cls, shards, args.count, why))
+            out.write(summary(cls, shards, args.count, why, route))
     elif args.summary:
         with args.summary.open("a") as out:
             out.write(f"### react-apps-check shards: {len(shards)} of {args.count} ({','.join(map(str, shards))})\n\n{why}.\n")
+            if route:
+                out.write(f"\n{route_line(route)}\n")
             if SAMPLE_WHY in why:
                 out.write("\nThis run samples shards instead of running all of them. To run every shard, add the "
                           "`full-ci` label and re-run; to turn sampling off for every pull request, set the repository "

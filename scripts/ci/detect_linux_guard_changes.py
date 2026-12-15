@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
 from workflow_guard_groups import (  # noqa: E402
+    product_tree_groups,
     GROUPS, GUARD_WORKFLOW, PATH_OWNERS, ROUTING_POLICY_PATHS,
     GuardWorkflowError, groups_for_path, route_direct_paths,
 )
@@ -141,6 +142,8 @@ def classify_test_groups(paths: list[str], *, event: str, macos: str) -> tuple[s
         if plain_documentation(path):
             continue
         owners = groups_for_path(path)
+        if owners is None:
+            owners = product_tree_groups(path)
         if owners is None:
             return GROUPS
         selected.update(owners)
