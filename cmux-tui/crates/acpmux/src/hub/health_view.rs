@@ -400,3 +400,7 @@ impl Hub {
         });
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "health_connection_tests.rs"]
+mod connection_tests;

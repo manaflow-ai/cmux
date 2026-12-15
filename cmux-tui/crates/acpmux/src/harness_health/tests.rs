@@ -478,7 +478,32 @@ fn discovered_harnesses_have_terminal_sign_in_commands() {
     ] {
         assert_eq!(super::builtin_login(family), Some(command), "{family}");
     }
-    assert_eq!(super::builtin_login("github-copilot"), None);
+    // GitHub Copilot (OpenCode) and OpenRouter: the commands the picker's own table runs
+    // (`localAccountSignIn.ts` `terminalLogins`), so their health rows name a Log In too
+    // (the person's Nightly, 2026-12-14: both read `login: null`).
+    assert_eq!(
+        super::builtin_login("github-copilot"),
+        Some("opencode auth login --provider github-copilot")
+    );
+    assert_eq!(super::builtin_login("openrouter"), Some("cmux openrouter login"));
+}
+
+/// A chat's sign-in check sees no cmux connection, so a GitHub Copilot (OpenCode) or OpenRouter
+/// chat with no key of its own is inconclusive there, never signed out: the launch may use a
+/// connection saved in Models (`route_switch.rs`), which only the health check reads.
+#[test]
+fn an_opencode_provider_without_its_own_key_is_not_signed_out_to_a_chat_check() {
+    let home = tempfile::tempdir().unwrap();
+    for family in ["openrouter", "github-copilot"] {
+        let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "argv": ["opencode", "acp"],
+            "family": family,
+            "env": {"HOME": home.path(), "XDG_DATA_HOME": home.path().join("data")},
+        }))
+        .unwrap();
+        let verdict = super::fresh_auth(family, &profile, None);
+        assert!(!matches!(verdict, Ok((Auth::SignedOut, _))), "{family}: {verdict:?}");
+    }
 }
 
 #[test]
