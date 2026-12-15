@@ -266,7 +266,17 @@ impl Projection {
             }
         }
         let mut raw_start: Option<usize> = self.term.is_alternate().then_some(0);
-        for (i, &byte) in bytes.iter().enumerate() {
+        let mut next = 0;
+        while let Some(rest) = bytes.get(next..).filter(|rest| !rest.is_empty()) {
+            // Printable ASCII (most output) a run at a time: it never
+            // switches screens.
+            let run = self.term.print_ascii(rest);
+            if run > 0 {
+                next += run;
+                continue;
+            }
+            let (i, byte) = (next, rest.first().copied().unwrap_or_default());
+            next += 1;
             let was = self.term.is_alternate();
             self.term.advance(byte);
             let now = self.term.is_alternate();
