@@ -396,7 +396,9 @@ function scoreTerm(fields: StaticSearchFields, val: ValueSearchEntry, term: stri
     if (alts) {
       for (const alt of alts) {
         const altScore = ownFieldScore(fields, val, alt);
-        if (altScore > 0) own = Math.max(own, Math.round(altScore * 0.78));
+        // Prefer a whole title ("bg" → "Background") over a word in a longer title.
+        const weight = fields.displayTitle === alt ? 0.9 : 0.78;
+        if (altScore > 0) own = Math.max(own, Math.round(altScore * weight));
       }
     }
   }

@@ -317,7 +317,7 @@
             {
               "key": "app.backgroundReady",
               "title": "Stay Ready in the Background",
-              "summary": "Load cmux files once at login, or keep cmux running after you quit."
+              "summary": "Preload at login or keep cmux running after Quit"
             },
             {
               "key": "app.warnBeforeQuitShortcut",

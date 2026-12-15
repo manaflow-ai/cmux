@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "يعمل مخفيًا بعد الإنهاء ليُفتح فورًا، مقابل استهلاك ذاكرة أكبر"
+            "value" : "تحميل مسبق عند الدخول أو إبقاء cmux بعد الإنهاء"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Radi skriven nakon izlaza da bi se odmah otvorio, uz veću potrošnju memorije"
+            "value" : "Učitaj unaprijed pri prijavi ili ostavi cmux nakon izlaza"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kører skjult efter Afslut for at åbne med det samme, på bekostning af hukommelse"
+            "value" : "Forudindlæs ved login, eller lad cmux køre efter Afslut"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Läuft nach dem Beenden verborgen weiter und öffnet sich sofort, braucht aber mehr Speicher"
+            "value" : "Beim Anmelden vorladen oder nach Beenden weiterlaufen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Runs hidden after Quit to open instantly, using more memory"
+            "value" : "Preload at login or keep cmux running after Quit"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Se ejecuta oculto tras salir para abrirse al instante, a costa de más memoria"
+            "value" : "Precargar al iniciar sesión o seguir activo al salir"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "S’exécute en arrière-plan après Quitter pour s’ouvrir instantanément, au prix de plus de mémoire"
+            "value" : "Précharger à la connexion ou rester actif après Quitter"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Resta nascosto dopo Esci per aprirsi subito, usando più memoria"
+            "value" : "Precarica al login o mantieni cmux attivo dopo Esci"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "終了後も非表示で動作し、すぐに開きます（メモリを多く使用）"
+            "value" : "ログイン時に先読みするか、終了後も cmux を動かし続けます"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ដំណើរការដោយលាក់បន្ទាប់ពីចាកចេញ ដើម្បីបើកភ្លាមៗ ដោយប្រើអង្គចងចាំច្រើនជាង"
+            "value" : "ផ្ទុកជាមុនពេលចូល ឬបន្តដំណើរការ cmux ក្រោយចាកចេញ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "종료 후 숨겨진 채 실행되어 바로 열림, 메모리 사용 증가"
+            "value" : "로그인 시 미리 불러오거나 종료 후에도 cmux 실행 유지"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kjører skjult etter Avslutt for å åpnes med en gang, på bekostning av minne"
+            "value" : "Last inn ved pålogging eller la cmux kjøre etter Avslutt"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Działa w ukryciu po zakończeniu, by otwierać się natychmiast, kosztem pamięci"
+            "value" : "Wczytaj przy logowaniu lub działaj dalej po zamknięciu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Roda oculto depois de Encerrar para abrir na hora, usando mais memória"
+            "value" : "Pré-carregar ao iniciar sessão ou continuar após sair"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Работает скрыто после завершения и открывается мгновенно, ценой памяти"
+            "value" : "Предзагрузка при входе или работа после выхода из cmux"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ทำงานแบบซ่อนหลังจากออกเพื่อเปิดได้ทันที แลกกับการใช้หน่วยความจำ"
+            "value" : "โหลดล่วงหน้าเมื่อเข้าสู่ระบบ หรือให้ cmux ทำงานต่อหลังออก"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Çıkıştan sonra gizli çalışır ve anında açılır, daha fazla bellek pahasına"
+            "value" : "Girişte önceden yükle veya çıktıktan sonra çalıştır"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Працює приховано після завершення, щоб відкриватися миттєво, ціною пам’яті"
+            "value" : "Завантажити при вході або працювати після виходу з cmux"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Chạy ẩn sau khi Thoát để mở ngay lập tức, đổi lại tốn thêm bộ nhớ"
+            "value" : "Tải trước khi đăng nhập hoặc tiếp tục chạy sau khi thoát"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "退出后在隐藏状态下运行，可立即打开，但会占用更多内存"
+            "value" : "登录时预加载，或在退出后继续运行 cmux"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "結束後在隱藏狀態下執行，可立即開啟，但會使用更多記憶體"
+            "value" : "登入時預先載入，或在結束後繼續執行 cmux"
           }
         }
       }

@@ -683,7 +683,7 @@
           },
           "summary": {
             "key": "settings.app.backgroundReady.summary",
-            "text": "Runs hidden after Quit to open instantly, using more memory"
+            "text": "Preload at login or keep cmux running after Quit"
           },
           "kind": "choice",
           "choices": [
