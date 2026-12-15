@@ -1468,19 +1468,51 @@ fn hello_refused_for_its_version_is_a_typed_version_incompatible() {
 /// refusal naming the side to update, not a JSON decode error.
 #[test]
 fn a_response_from_outside_the_range_is_a_typed_version_incompatible() {
+    let newer = protocol::PROTOCOL_MAX + 1;
+    assert_incompatible_hello(newer, newer, protocol::UpdateSide::This, "update cmux");
+}
+
+#[test]
+fn an_unsupported_negotiated_version_is_a_typed_version_incompatible() {
+    assert_incompatible_hello(
+        protocol::PROTOCOL_VERSION,
+        protocol::PROTOCOL_MAX + 1,
+        protocol::UpdateSide::This,
+        "update cmux",
+    );
+    assert_incompatible_hello(
+        protocol::PROTOCOL_VERSION,
+        0,
+        protocol::UpdateSide::Peer,
+        "update machine provider",
+    );
+}
+
+fn assert_incompatible_hello(
+    version: u16,
+    negotiated_version: u16,
+    side: protocol::UpdateSide,
+    action: &str,
+) {
     let socket = TestSocket::bind();
     let listener = socket.listener();
-    let newer = protocol::PROTOCOL_MAX + 1;
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("accept control socket");
         let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
         let request: RequestEnvelope = read_test_frame(&mut reader);
-        let line = format!(
-            "{{\"protocol\":\"cmux.machine-provider\",\"version\":{newer},\"id\":\"{}\",\
-             \"result\":{{\"provider_id\":\"p\",\"provider_name\":\"P\",\"negotiated_version\":{newer}}}}}\n",
-            request.id.as_str()
+        write_test_frame(
+            &mut stream,
+            &serde_json::json!({
+                "protocol": "cmux.machine-provider",
+                "version": version,
+                "id": request.id,
+                "result": {
+                    "provider_id": "p",
+                    "provider_name": "P",
+                    "negotiated_version": negotiated_version,
+                },
+            }),
         );
-        stream.write_all(line.as_bytes()).expect("write newer frame");
     });
     let Err(error) = ProviderClient::connect_authenticated(
         &socket.path,
@@ -1492,7 +1524,7 @@ fn a_response_from_outside_the_range_is_a_typed_version_incompatible() {
     let ProviderClientError::VersionIncompatible(refusal, None) = &error else {
         panic!("expected the typed refusal, got {error:?}");
     };
-    assert_eq!(refusal.update(), protocol::UpdateSide::This);
-    assert_eq!(refusal.action(), "update cmux");
+    assert_eq!(refusal.update(), side);
+    assert_eq!(refusal.action(), action);
     server.join().expect("join fake provider");
 }
