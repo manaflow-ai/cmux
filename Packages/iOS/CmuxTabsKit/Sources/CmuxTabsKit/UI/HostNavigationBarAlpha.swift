@@ -58,12 +58,15 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
             isAccessibilityElement = false
         }
 
-        /// A push or pop runs in this page's navigation controller.
-        private var transitioning: Bool {
+        /// The push or pop running in this page's navigation controller, if one runs.
+        private var transition: UIViewControllerTransitionCoordinator? {
             var responder: UIResponder? = self
             while let current = responder, !(current is UINavigationController) { responder = current.next }
-            return (responder as? UINavigationController)?.transitionCoordinator != nil
+            return (responder as? UINavigationController)?.transitionCoordinator
         }
+
+        /// Waits on a transition to settle before putting the bar back: once it ends.
+        private var settlesAfterTransition = false
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -94,22 +97,37 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
             if newWindow == nil { restore() }
         }
 
-        /// Another write to the bar's alpha is put back to this page's value, unless a push or pop
-        /// runs: then the bar belongs to the transition (a page leaving gives its bar back whole).
+        /// Another write to the bar's alpha is put back to this page's value. While a push or pop
+        /// runs the bar belongs to the transition (a page leaving gives its bar back whole); once it
+        /// ends with this page still in its window (a cancelled back swipe, a page popped off it),
+        /// the bar takes this page's value again.
         func hold(_ bar: UINavigationBar) {
             guard watch == nil else { return }
             HostBarAlphaReading.probe = self
-            watch = bar.observe(\.alpha, options: [.new]) { [weak self] bar, _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.window != nil, bar.alpha != self.target, !self.transitioning else { return }
-                    HostBarAlphaReading.putBack += 1
-                    bar.alpha = self.target
-                }
+            watch = bar.observe(\.alpha, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.putBack() }
             }
+        }
+
+        private func putBack() {
+            guard window != nil, let bar, bar.alpha != target else { return }
+            if let transition {
+                guard !settlesAfterTransition else { return }
+                settlesAfterTransition = true
+                transition.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self else { return }
+                    self.settlesAfterTransition = false
+                    self.putBack()
+                }
+                return
+            }
+            HostBarAlphaReading.putBack += 1
+            bar.alpha = target
         }
 
         /// The page left: the bar is the next page's (or the list's) again, fully shown.
         func restore() {
+            if HostBarAlphaReading.probe === self { HostBarAlphaReading.probe = nil }
             watch?.invalidate()
             watch = nil
             bar?.alpha = 1

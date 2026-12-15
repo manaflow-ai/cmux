@@ -65,6 +65,7 @@ final class DrawerOverHostBarUITests: XCTestCase {
         // Give UIKit's bar a moment to redraw after the event, as the phone did right away.
         let drawer = app.descendants(matching: .any)["tabs.tabDrawer"]
         _ = drawer.waitForExistence(timeout: 5)
+        // The system Back: the bar's first button on a pushed page (as WorkspacePushToolbarMorphUITests reads it).
         let back = app.navigationBars.buttons.element(boundBy: 0)
         let tabs = app.navigationBars.buttons["workspace.tabs"]
         let backShown = back.exists && back.isHittable
@@ -76,10 +77,16 @@ final class DrawerOverHostBarUITests: XCTestCase {
         attach(app, "\(step) \(reading)")
         // The bar's alpha as the page holds it, and the last write it put back (DEBUG builds).
         let probe = app.descendants(matching: .any)["workspace.navPassThrough"]
-        let held = XCTAttachment(string: probe.exists ? (probe.value as? String ?? "?") : "no probe")
+        let line = probe.exists ? (probe.value as? String ?? "?") : "no probe"
+        let held = XCTAttachment(string: line)
         held.name = "\(step) host bar alpha"
         held.lifetime = .keepAlways
         add(held)
+        // The bar's own alpha, as the page reads it (DEBUG builds): 0 under the open drawer, whether
+        // or not the accessibility tree has caught up with UIKit's last layout.
+        if line.contains("barAlpha target=") {
+            XCTAssertTrue(line.contains("alpha=0.0 "), "\(step): the bar is not faded under the open drawer (\(line))")
+        }
         XCTAssertTrue(drawer.exists, "\(step): the drawer closed")
         XCTAssertFalse(backShown || tabsShown, "\(step): the bar's Back or Tabs is over the open drawer (\(reading))")
         XCTAssertTrue(closeHittable, "\(step): the drawer's close button is covered (\(reading))")
@@ -121,7 +128,11 @@ final class DrawerOverHostBarUITests: XCTestCase {
     @MainActor
     private func expectBarBackAfterClose(_ app: XCUIApplication, _ step: String) {
         let close = app.descendants(matching: .any)["tabs.tabDrawer.close"]
-        if close.exists && close.isHittable { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap() }
+        guard close.exists && close.isHittable else {
+            XCTFail("\(step): the drawer's close button is not there to close it")
+            return
+        }
+        close.tap()
         let drawer = app.descendants(matching: .any)["tabs.tabDrawer"]
         _ = drawer.waitForNonExistence(timeout: 5)
         let tabs = app.navigationBars.buttons["workspace.tabs"]
