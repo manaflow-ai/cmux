@@ -1,0 +1,27 @@
+# cargo-fuzz targets for cmux-terminal-find: each asserts the fast find equals the find as it
+# was (`src/reference.rs`). Its own workspace: not built by `cargo test` in cmux-tui.
+#   cd cmux-tui/crates/cmux-terminal-find/fuzz && cargo +nightly fuzz run find_differential -- -max_total_time=300
+# A crash goes to ../tests/fuzz_regressions/find_differential/<sha1>, which the crate's
+# `fuzz_regressions_replay` test replays on every run.
+[package]
+name = "cmux-terminal-find-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+cmux-terminal-find = { path = "..", features = ["reference"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "find_differential"
+path = "fuzz_targets/find_differential.rs"
+test = false
+doc = false
+bench = false

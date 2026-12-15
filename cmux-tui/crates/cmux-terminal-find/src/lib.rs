@@ -38,6 +38,14 @@ pub const MATCH_CAP: usize = 10_000;
 /// The longest snippet a match carries, in characters, centered on the match.
 pub const SNIPPET_CHARS: usize = 160;
 
+/// The find as it was before its fast paths: the oracle of the differential tests and fuzz
+/// targets.
+#[cfg(any(test, feature = "reference"))]
+pub mod reference;
+
+#[cfg(test)]
+mod differential_tests;
+
 #[cfg(test)]
 mod tests;
 

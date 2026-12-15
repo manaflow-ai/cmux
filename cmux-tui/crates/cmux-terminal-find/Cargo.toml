@@ -12,7 +12,12 @@ memchr = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 
+[features]
+# The find as it was before its fast paths (`src/reference.rs`), for the fuzz targets in `fuzz/`.
+reference = []
+
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 serde_json = { workspace = true }
 
 [lints]
