@@ -1,3 +1,4 @@
+import { expect, test } from "bun:test";
 import { isPendingRailRow, pendingTurn } from "./railRows";
 
 test("count-only history rows are identified without treating loaded prompts as placeholders", () => {
