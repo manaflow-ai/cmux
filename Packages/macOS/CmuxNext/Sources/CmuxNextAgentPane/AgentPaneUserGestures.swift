@@ -18,7 +18,9 @@ import CmuxNextCompat
     /// (Leo, 2026-11-06: the send held for that file came back "Not sent: it needs your own key
     /// press or click."). Only the person's own gesture gives it; posted input never does.
     private var lastUpload: TimeInterval?
-    private let now: @MainActor () -> TimeInterval
+    let now: @MainActor () -> TimeInterval
+    /// The person ledger's check of a page-host gesture and the last one a grant spent (``consume(pageGesture:)``).
+    public var personBacks: (@MainActor (TimeInterval) -> Bool)?, spentPageGesture: TimeInterval?
 
     public init(now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.now = now
@@ -132,10 +134,6 @@ import CmuxNextCompat
     }
 
     public var isAvailable: Bool { last.map { now() - $0 <= Self.lifetime } ?? false }
-
-    /// The clock gestures are timed on (the system uptime; tests set it): a credit a gesture left
-    /// (``AgentPaneTransport/startCredit``) is timed on it too.
-    var uptime: TimeInterval { now() }
 
     /// Uses the gesture's scope-add credit (one attach of a session that is not yet the pane's):
     /// true once per recorded gesture; the grant credit stays.
