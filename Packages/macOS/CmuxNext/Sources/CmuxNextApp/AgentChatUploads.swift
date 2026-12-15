@@ -10,10 +10,7 @@ import Foundation
 /// launch). Only folders named as the app names them are deleted.
 @MainActor
 struct AgentChatUploads {
-    private struct Stage { var folder: URL; var file: URL; var name: String; var size: Int; var received: Int; var session: String; var tab: String; var expires: Date }
-    private struct Batch { var session: String; var tab: String; var remaining: [AgentPaneUploadBatchEntry]; var expires: Date }
-    private static var stages: [String: Stage] = [:]
-    private static var batches: [String: Batch] = [:]
+    struct Target { var session: String; var tab: String }
     /// How long an upload is kept: acpmux's `uploadsMaxAgeDays` default for its own (`config.rs`).
     nonisolated static let maximumAge: TimeInterval = 30 * 24 * 60 * 60
     /// The folder under ``root`` that holds a folder per chat (``ChatUploadFolders``).
@@ -41,84 +38,53 @@ struct AgentChatUploads {
         let session = services.agentTabs.session(of: tab).flatMap { ChatUploadFolders.isSessionName($0) ? $0 : nil } ?? "new"
         // An upload stays in its own tab, by its store id (a new tab's provisional id is rekeyed). One begun with no session ("new")
         // goes on once the chat starts (the prompt was sent while it streamed, #28647); another new chat's page never feeds it.
-        let mine = { (made: String, by: String) in services.agentTabs.resolve(by) == tab && (made == session || made == "new") }
-        return stager(root: root, session: session, tab: tab, work: services.work, mine: mine)
+        let mine = { (target: Target) in services.agentTabs.resolve(target.tab) == tab && (target.session == session || target.session == "new") }
+        return stager(root: root, session: session, tab: tab, stages: services.cloud.localUploads, work: services.work, mine: mine)
     }
 
     /// Test and native callers with a local upload root: the same staging state machine, no AppServices tab resolver.
     static func stager(root: URL, session: String, work: BackgroundWork = BackgroundWork()) -> AgentPaneUploadStager {
-        stager(root: root, session: session, tab: "", work: work, mine: { made, _ in made == session || made == "new" })
+        let stages = AgentPaneStagedUploads<Target>(owner: "AgentChatUploads.testStageExpiry")
+        return stager(root: root, session: session, tab: "", stages: stages, work: work, mine: { $0.session == session || $0.session == "new" })
     }
 
-    private static func stager(root: URL, session: String, tab: String, work: BackgroundWork,
-                               mine: @escaping (String, String) -> Bool) -> AgentPaneUploadStager {
+    private static func stager(root: URL, session: String, tab: String, stages: AgentPaneStagedUploads<Target>,
+                               work: BackgroundWork, mine: @escaping (Target) -> Bool) -> AgentPaneUploadStager {
         return { request, sessionID in
-            batches = batches.filter { $0.value.expires >= Date() }
-            guard sessionID == nil || sessionID == session else { return AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed) }
+            let failed = AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed)
+            guard sessionID == nil || sessionID == session else { return failed }
+            await stages.purge(work: work)
             switch request {
             case .begin(let name, let size, let batchToken, let manifest):
-                if let batchToken {
-                    guard let batch = batches[batchToken], mine(batch.session, batch.tab), batch.remaining.first?.name == name, batch.remaining.first?.size == size else { return AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed) }
-                    let remaining = Array(batch.remaining.dropFirst())
-                    if remaining.isEmpty { batches.removeValue(forKey: batchToken) }
-                    else { batches[batchToken] = Batch(session: batch.session, tab: batch.tab, remaining: remaining, expires: Date().addingTimeInterval(10 * 60)) }
+                guard AgentPaneStagedUploads<Target>.acceptsBegin(name: name, size: size, manifest: batchToken == nil ? manifest : nil) else {
+                    return AgentPaneReply.failure(code: "upload_refused", message: AgentChatUploadStrings.failed)
                 }
-                guard size >= 0 else { return AgentPaneReply.failure(code: "upload_refused", message: AgentChatUploadStrings.failed) }
-                if let manifest {
-                    guard manifest.first?.name == name, manifest.first?.size == size,
-                          manifest.allSatisfy({ $0.size >= 0 }) else { return AgentPaneReply.failure(code: "upload_refused", message: AgentChatUploadStrings.failed) }
-                }
+                if let batchToken { guard let batch = stages.batchTarget(batchToken, name: name, size: size), mine(batch) else { return failed } }
                 let token = UUID().uuidString.lowercased(), folder = root.appending(path: "staged-" + token, directoryHint: .isDirectory), file = folder.appending(path: name)
-                guard await AgentPaneStageFiles.make(file, in: folder, work: work) else { return AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed) }
-                stages[token] = Stage(folder: folder, file: file, name: name, size: size, received: 0, session: session, tab: tab, expires: Date().addingTimeInterval(10 * 60))
-                expire(token)
-                var reply: [String: Any] = ["token": token, "size": size, "chunkSize": 512 * 1024]
-                if let manifest, batchToken == nil, manifest.count > 1 {
-                    let id = UUID().uuidString.lowercased()
-                    batches[id] = Batch(session: session, tab: tab, remaining: Array(manifest.dropFirst()), expires: Date().addingTimeInterval(10 * 60))
-                    reply["batchToken"] = id
-                }
+                guard await AgentPaneStageFiles.make(file, in: folder, work: work) else { return failed }
+                let begun = stages.begin(name: name, size: size, batchToken: batchToken, manifest: manifest,
+                                         target: Target(session: session, tab: tab), work: work, token: token) { _ in (file, folder) }
+                if begun == nil { await AgentPaneStageFiles.remove(folder, work: work) }
+                guard let begun else { return failed }
+                var reply: [String: Any] = ["token": begun.token, "size": size, "chunkSize": AgentPaneStagedUploads<Target>.chunkBytes]
+                if let batch = begun.batchToken { reply["batchToken"] = batch }
                 return AgentPaneReply.success(reply)
             case .chunk(let token, let offset, let data):
-                guard var stage = stages[token], mine(stage.session, stage.tab), stage.received == offset, data.count <= stage.size - offset, data.count <= 512 * 1024 else { return AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed) }
-                stage.received += data.count; stage.expires = Date().addingTimeInterval(10 * 60); stages[token] = stage // taken before the write, so no other chunk takes this offset
-                guard await AgentPaneUploadWriter.appendOnce(data, to: stage.file, work: work), stages[token] != nil else { stages[token]?.received = -1; return AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed) }
-                expire(token)
-                return AgentPaneReply.success(["offset": stage.received])
+                guard let received = await stages.chunk(token, offset: offset, data: data, owns: mine, work: work) else { return failed }
+                return AgentPaneReply.success(["offset": received])
             case .finish(let token):
-                guard let stage = stages[token], mine(stage.session, stage.tab), stage.received == stage.size else { return AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed) }
                 let base = session == "new" ? root : ChatUploadFolders(root: root).chat(session)
-                let destination = base.appending(path: UUID().uuidString.lowercased(), directoryHint: .isDirectory).appending(path: "0", directoryHint: .isDirectory).appending(path: stage.name)
-                stages[token]?.received = -1 // claimed: no chunk or second finish takes it meanwhile; a failed one expires
-                guard await AgentPaneStageFiles.place(stage.file, at: destination, removing: stage.folder, work: work) else { return AgentPaneReply.failure(code: "upload_failed", message: AgentChatUploadStrings.failed) }
-                stages.removeValue(forKey: token)
-                return AgentPaneReply.success(["path": destination.path])
-            case .cancel(let token):
-                if let stage = stages[token], mine(stage.session, stage.tab) {
-                    stages.removeValue(forKey: token)
-                    await AgentPaneStageFiles.remove(stage.folder, work: work)
+                let moved = await stages.finish(token, owns: mine, work: work) { staged -> String? in
+                    let destination = base.appending(path: UUID().uuidString.lowercased(), directoryHint: .isDirectory).appending(path: "0", directoryHint: .isDirectory).appending(path: staged.name)
+                    let ok = await AgentPaneStageFiles.place(staged.file, at: destination, removing: staged.file.deletingLastPathComponent(), work: work)
+                    return ok ? destination.path : nil
                 }
+                guard let path = moved ?? nil else { return failed }
+                return AgentPaneReply.success(["path": path])
+            case .cancel(let token):
+                await stages.cancel(token, owns: mine, work: work)
                 return AgentPaneReply.success()
             }
-        }
-    }
-
-    /// Whether `request` continues a stage or batch begun here (before its chat had a session).
-    static func owns(_ request: AgentPaneUploadStageRequest) -> Bool {
-        switch request {
-        case .chunk(let token, _, _), .finish(let token), .cancel(let token): stages[token] != nil
-        case .begin(_, _, let batch, _): batch.map { batches[$0] != nil } ?? false
-        }
-    }
-
-    /// Drops stage `token` and its file once it has had no chunk for ten minutes.
-    private static func expire(_ token: String) {
-        Task { @MainActor in
-            // wakeup-allow: one-shot stage expiry; a later chunk refreshes the expiry date.
-            try? await Task.sleep(for: .seconds(10 * 60))
-            guard let expired = stages[token], expired.expires <= Date() else { return }
-            stages.removeValue(forKey: token)
-            await Task.detached(priority: .utility) { [folder = expired.folder] in try? FileManager.default.removeItem(at: folder) }.value
         }
     }
 

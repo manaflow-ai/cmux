@@ -147,4 +147,57 @@ if (( ${#test_files[@]} == 0 )); then
   exit 1
 fi
 
-exec bun test --isolate "${test_files[@]}" "$@"
+shard_spec=""
+bun_args=()
+while (( $# > 0 )); do
+  case "$1" in
+    --shard)
+      if (( $# < 2 )); then
+        echo "Missing value for --shard" >&2
+        exit 2
+      fi
+      shard_spec="$2"
+      shift 2
+      ;;
+    --shard=*)
+      shard_spec="${1#--shard=}"
+      shift
+      ;;
+    *)
+      bun_args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ -n "$shard_spec" && -f "$WEB_ROOT/scripts/shard-tests.py" ]] && command -v python3 >/dev/null 2>&1; then
+  shard_output_file="$(mktemp "${TMPDIR:-/tmp}/cmux-web-test-shard.XXXXXX")"
+  cleanup_shard_output() {
+    rm -f "$shard_output_file"
+  }
+  trap cleanup_shard_output EXIT HUP INT TERM
+  if ! printf '%s\0' "${test_files[@]}" | python3 "$WEB_ROOT/scripts/shard-tests.py" \
+    --shard "$shard_spec" \
+    --timings "$WEB_ROOT/scripts/test-durations.json" \
+    --nul --stats > "$shard_output_file"; then
+    exit 2
+  fi
+  shard_files=()
+  while IFS= read -r -d '' shard_file; do
+    if [[ -n "$shard_file" ]]; then
+      shard_files+=("$shard_file")
+    fi
+  done < "$shard_output_file"
+  cleanup_shard_output
+  trap - EXIT HUP INT TERM
+
+  if (( ${#shard_files[@]} == 0 )); then
+    exit 0
+  fi
+  exec bun test --isolate "${shard_files[@]}" "${bun_args[@]}"
+fi
+
+if [[ -n "$shard_spec" ]]; then
+  exec bun test --isolate "${test_files[@]}" "--shard=$shard_spec" "${bun_args[@]}"
+fi
+exec bun test --isolate "${test_files[@]}" "${bun_args[@]}"

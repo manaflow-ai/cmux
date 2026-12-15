@@ -1225,8 +1225,20 @@ jobs:
       rc_xl_builder: ${{ steps.rc-xl.outputs.xl_builder }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - &pub-tooling-from-mirror
+        name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
       - name: Checkout the runner picker at the workflow commit
-        if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
+        if: (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         timeout-minutes: 20
         with: &publish-tooling-scripts-ci
@@ -1561,17 +1573,7 @@ jobs:
           c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           mkdir -p .github/actions/mirror-checkout
           git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
-      - &pub-tooling-from-mirror
-        name: Checkout publication tooling at the workflow commit (host git mirror)
-        id: mirror-1
-        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ github.sha }}
-          path: .publish-tooling
-          sparse: scripts
+      - *pub-tooling-from-mirror
       - name: Checkout publication tooling at the workflow commit
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -3383,6 +3385,7 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && !contains(needs.decide.outputs.optional_variants, matrix.variant) && 'true' || 'false' }}
           CMUX_CHANNEL: &sign-channel ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
         run: &nightly-notarize-dmg |
           k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k
           PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run ./scripts/ci/notarize-nightly-dmg.sh \
@@ -6040,7 +6043,10 @@ jobs:
       attempt: ${{ github.run_attempt }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - *pub-tooling-from-mirror
       - name: Checkout pick tooling at the workflow commit
+        if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with: *publish-tooling-scripts-ci
       - name: Take a CI pool token over the routing App (pick-spare-token)
@@ -6575,24 +6581,6 @@ jobs:
         run: bash scripts/ci/nightly-steps/prepare-thin-bundle.sh
       - *verify-shipped-libintl-has-its
       - *verify-nightly-binary-archs
-      - name: Package unsigned app for signer shadow
-        if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
-        run: bash scripts/ci/nightly-steps/prepare-package-app.sh
-      - name: Record unsigned app digest for signer shadow
-        if: *same-if-40
-        env:
-          PREPARED_APP_ARTIFACT: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          NIGHTLY_SHOULD_PUBLISH: "true"
-        run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
-      - name: Sign a copy on the fleet's sign workers (shadow)
-        if: *same-if-40
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: ./.github/actions/nightly-sign-shadow
-        with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          ref: ${{ github.sha }}
-          mode: start
       - &join-bash32-parse
         name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
@@ -6608,13 +6596,6 @@ jobs:
       - name: Install build deps
         if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
-      - name: Finish signer shadow upload before secrets
-        if: *same-if-40
-        continue-on-error: true
-        timeout-minutes: 6
-        uses: ./.github/actions/nightly-sign-shadow
-        with:
-          mode: join
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
@@ -6624,6 +6605,27 @@ jobs:
       - *x57
       - *x58
       - *x59
+      # The shadow signs what x64 signs: the app after the channel identity (x58) and the SSH manifest (x59), so
+      # its bundle id, helper names and server helper match the live app's. Inline (sync), so no process remains
+      # when the cert enters at x61.
+      - name: Package unsigned app for signer shadow
+        if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        run: mkdir -p prepared-app-handoff && tar -C "$(dirname "$CHANNEL_APP_PATH")" -czf prepared-app-handoff/cmux-prepared-app.tar.gz "$(basename "$CHANNEL_APP_PATH")"
+      - name: Record unsigned app digest for signer shadow
+        if: *same-if-40
+        env:
+          PREPARED_APP_ARTIFACT: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
+          NIGHTLY_SHOULD_PUBLISH: "true"
+        run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
+      - name: Sign a copy on the fleet's sign workers (shadow)
+        if: *same-if-40
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          ref: ${{ github.sha }}
+          mode: sync
       - name: Probe the cmux NEXT App ID and profile (read-only)
         if: needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
         continue-on-error: true
@@ -6678,6 +6680,8 @@ jobs:
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: *sign-channel
           CMUX_DEFER_LAUNCH_SMOKES: "true"
+          CMUX_DEFER_DMG_VERIFY: "true"
+          CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
@@ -7066,7 +7070,20 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      - *x1
+      # The builder already has a Mac; a slow optional historical lookup must yield to its local build.
+      - &inline-helper-reuse
+        name: Find an earlier helper with the same inputs
+        id: reuse
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_HELPER_LOOKUP_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ github.token }}
+          CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: '20'
+          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+        run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
       - *one-zig-kept
       - name: Cache Zig packages
         if: *same-if-23
@@ -7333,7 +7350,7 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x1
+      - *inline-helper-reuse
       - *x2
       - *one-zig-kept
       - name: Restore Zig packages

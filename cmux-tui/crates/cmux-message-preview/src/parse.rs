@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::{Image, Piece, Table, append_folded_into, folded};
+use crate::{Image, Piece, Table, append_folded, folded};
 
 /// Bytes that may start Markdown syntax (`*_`#>[]!|<\~-+=`).
 #[inline]
@@ -159,7 +159,7 @@ impl Parser {
     /// Appends `s` directly into `self.words` with runs of whitespace folded to a single space.
     #[inline]
     fn append_folded(&mut self, s: &str) {
-        append_folded_into(&mut self.words, s);
+        append_folded(&mut self.words, s);
     }
 
     fn flush(&mut self) {

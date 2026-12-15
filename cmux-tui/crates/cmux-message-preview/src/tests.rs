@@ -214,3 +214,81 @@ fn linear_inline_caches_match_nested_and_pathological_edge_cases() {
     assert_eq!(parsed_unclosed.text, unclosed_cell.trim());
     assert!(parsed_unclosed.links.is_empty());
 }
+
+/// The original rendering path, retained as a differential oracle.
+fn reference_text(preview: &MessagePreview, words: &Words) -> String {
+    let parts: Vec<String> = preview
+        .pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Words(w) => w.clone(),
+            Piece::Table(t) if t.columns.is_empty() => words.untitled_table.clone(),
+            Piece::Table(t) => words.table.replace("{}", &t.columns.join(" / ")),
+        })
+        .collect();
+    let joined = parts.join(" ");
+    let mut line = String::with_capacity(joined.len());
+    let mut space = false;
+    for ch in joined.chars() {
+        if ch.is_whitespace() {
+            space = !line.is_empty();
+        } else {
+            if space {
+                line.push(' ');
+            }
+            space = false;
+            line.push(ch);
+        }
+    }
+    if !line.is_empty() || preview.images.is_empty() {
+        line
+    } else if preview.images.len() == 1 {
+        words.image.clone()
+    } else {
+        words.images.replace("{}", &preview.images.len().to_string())
+    }
+}
+
+#[test]
+fn rendering_preserves_folded_words_and_custom_table_templates() {
+    let templates = [
+        Words::english(),
+        Words::japanese(),
+        Words {
+            table: " \t{} \u{2003} {} \n".into(),
+            untitled_table: "\t\u{00a0}".into(),
+            image: " image ".into(),
+            images: "{}  pictures {}".into(),
+        },
+        Words {
+            table: "\u{3000}".into(),
+            untitled_table: " custom \n label ".into(),
+            image: "".into(),
+            images: " many ".into(),
+        },
+    ];
+    let inputs = [
+        "",
+        " \t\u{2003}\r\n",
+        "é \u{00a0} 中 \u{2028} 😀",
+        "**Hello** [world](https://x) \u{2003} ![pic](/p.png)",
+        "| A | B |\n|---|---|\n| 1 | 2 |",
+        "| | |\n|---|---|\n| ![p](/p.png) | 2 |",
+        "before\n| A | B |\n|---|---|\n| 1 | 2 |\nafter",
+        "first\n| A | B |\n|---|---|\n| 1 | 2 |\nsecond\n| C | D |\n|---|---|\n| 3 | 4 |\nlast",
+        "![one](/one.png)",
+        "![one](/one.png) ![two](/two.png)",
+    ];
+    for input in inputs {
+        let preview = MessagePreview::new(input);
+        for words in &templates {
+            assert_eq!(preview.text(words), reference_text(&preview, words), "{input:?}");
+        }
+    }
+    for case in cases() {
+        let preview = MessagePreview::new(&case.markdown);
+        for words in &templates {
+            assert_eq!(preview.text(words), reference_text(&preview, words), "{:?}", case.markdown);
+        }
+    }
+}
