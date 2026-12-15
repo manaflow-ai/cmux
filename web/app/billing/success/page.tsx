@@ -60,8 +60,7 @@ export default async function BillingSuccessPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   if (!isStripeBillingConfigured()) redirect("/pricing?billing=unavailable");
-  const params = await searchParams;
-  const requestHeaders = await headers();
+  const [params, requestHeaders] = await Promise.all([searchParams, headers()]);
   const sessionId = firstParam(params.session_id);
   if (!sessionId) redirect("/pricing?billing=error");
 
@@ -89,6 +88,11 @@ export default async function BillingSuccessPage({
     trustedNativeCallbackScheme(session.metadata?.nativeCallbackScheme) ??
     requestedScheme;
   const subscription = expandedSubscription(session);
+  // Start loading localized copy in parallel with the DB subscription check
+  // so i18n message resolution never sits serially behind RDS/Stripe I/O.
+  const localizedPromise = billingSuccessMessages(requestHeaders);
+  localizedPromise.catch(() => undefined);
+
   let recordedSubscription: Awaited<
     ReturnType<typeof latestStripeSubscriptionForSession>
   > = null;
@@ -108,7 +112,7 @@ export default async function BillingSuccessPage({
   if (!active) redirect("/pricing?welcome=pending");
 
   const email = purchaseEmail(session) ?? "";
-  const { locale, messages } = await billingSuccessMessages(requestHeaders);
+  const { locale, messages } = await localizedPromise;
   const openCmuxHref = appPricingNativeReturnURL(
     new URL("/handler/after-sign-in", requestOrigin(request)),
     nativeCallbackHrefForScheme(scheme),
