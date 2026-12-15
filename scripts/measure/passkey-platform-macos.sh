@@ -41,9 +41,14 @@ else
   # The build worker's HOME contains the step id, which can make lane-gh's
   # broker socket exceed macOS's AF_UNIX path limit. Keep this helper's cache
   # under the already-short per-step temp directory while retaining the
-  # worker's controller environment.
+  # worker's controller environment. The worker mounts the real broker at the
+  # long HOME path, so expose it through a short symlink before invoking ci.
   export XDG_CACHE_HOME="$work/ci-cache"
   mkdir -p "$XDG_CACHE_HOME"
+  broker="${LANE_GH_SOCKET:-$HOME/.cache/lane-gh/broker.sock}"
+  mkdir -p "$work/lane-gh"
+  ln -s "$broker" "$work/lane-gh/broker.sock"
+  export LANE_GH_SOCKET="$work/lane-gh/broker.sock"
   "$ci" artifact "$source_arg" "$work/app.zip" || exit 3
   ditto -x -k "$work/app.zip" "$work/app" || exit 3
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
