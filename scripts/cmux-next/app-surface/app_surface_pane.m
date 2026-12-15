@@ -158,7 +158,7 @@ static int marker_in(IOSurfaceRef s, size_t x, size_t y_from_bottom)
     if ((self = [super init]))
     {
         self.name = @"app surface";
-        _host = cmux_app_surface_host_new(DOOM_W, DOOM_H, 3);
+        _host = cmux_app_surface_host_new(DOOM_W, DOOM_H, 4);
         CmuxAppSurfaceHost *host = _host;
         __weak SurfacePane *weak = self;
         [NSThread detachNewThreadWithBlock:^{

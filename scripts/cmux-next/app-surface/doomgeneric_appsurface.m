@@ -285,7 +285,9 @@ void DG_DrawFrame(void)
 {
     in_draw = 1;
     uint32_t *px = (uint32_t *)DG_ScreenBuffer;
-    probe_pending = 0;
+    // A probe frame that went nowhere (every buffer still on screen) stays pending and is drawn again.
+    if (pane ? pane_frame_open : px != scratch)
+        probe_pending = 0;
     make_opaque(px, (size_t)W * H);
     paint_marker(px, W);
     if (pane)
@@ -322,16 +324,24 @@ void DG_SleepMs(uint32_t ms)
     for (;;)
     {
         if (probe_pending && I_VideoBuffer)
+        {
+            if (pane && !pane_frame_open)
+                pane_open_frame();  // a buffer may have come off screen since
+            else if (!pane && DG_ScreenBuffer == (pixel_t *)scratch)
+                window_open_frame();
             I_FinishUpdate();  // the last frame again, with the marker flipped
+        }
         uint64_t now = cmux_app_surface_now_ns();
         if (now >= end)
             return;
         uint32_t left = (uint32_t)((end - now + 999999ull) / 1000000ull);
+        if (probe_pending && left > 1)
+            left = 1;  // retry the probe frame within a millisecond
         if (pane)
             pane_pump(left);
         else
             window_pump([NSDate dateWithTimeIntervalSinceNow:left / 1000.0]);
-        if (!probe_pending)
+        if (!probe_pending && cmux_app_surface_now_ns() >= end)
             return;
     }
 }
