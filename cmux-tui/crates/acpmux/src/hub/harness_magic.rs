@@ -40,38 +40,7 @@ pub(crate) use registry::FEATURES;
 #[path = "harness_magic_registry.rs"]
 pub(super) mod registry;
 
-/// The features the shared gate reads off unless their setting is `true` (opinionated nudges).
-pub(crate) const DEFAULT_OFF: &[&str] = &[super::sidecars::FEATURE];
-
-pub(crate) use crate::harness_magic_keys::{env_key, setting_key};
-
-/// Whether `feature` is on, given the settings file (`doc`, `None` when missing or unreadable)
-/// and an environment lookup: on unless its setting is `false` or its kill switch is `0`,
-/// `false` or `off`; a [`DEFAULT_OFF`] feature is off unless its setting is `true`.
-pub(crate) fn enabled_in(
-    feature: &str,
-    doc: Option<&Value>,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> bool {
-    if let Some(v) = env(&env_key(feature)) {
-        let v = v.trim().to_ascii_lowercase();
-        if matches!(v.as_str(), "0" | "false" | "off" | "no") {
-            return false;
-        }
-    }
-    doc.and_then(|d| crate::user_settings::value(d, &setting_key(feature)))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(!DEFAULT_OFF.contains(&feature))
-}
-
-/// Whether `feature` is on now (the settings file read at each call, as every daemon setting is).
-pub(crate) fn enabled(feature: &str) -> bool {
-    let doc = match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => Some(doc),
-        _ => None,
-    };
-    enabled_in(feature, doc.as_ref(), &|k| std::env::var(k).ok())
-}
+pub(crate) use crate::harness_magic_keys::{enabled, enabled_in, env_key, setting_key};
 
 /// The features of `features` that are on, in their order (by the shared default gate).
 #[cfg(test)]

@@ -37,47 +37,224 @@ struct RenderTapQueue {
     receiver_alive: bool,
 }
 
+const INLINE_BITSET_WORDS: usize = 2;
+#[cfg(test)]
+const INLINE_BITSET_ROWS: usize = INLINE_BITSET_WORDS * 64;
+
+/// 64-bit word bitset for coalesced dirty row indices.
+///
+/// Covers rows `0..128` inline with zero heap allocation (standard terminal
+/// heights) and spills lazily into `overflow` for taller viewports up to
+/// `u16::MAX`. Extracting sorted rows uses `u64::trailing_zeros()` SWAR
+/// iteration (`word &= word - 1`), skipping clean 64-row bands in one check.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct DirtyRowBitset {
+    inline: [u64; INLINE_BITSET_WORDS],
+    overflow: Vec<u64>,
+}
+
+impl DirtyRowBitset {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    fn insert(&mut self, row: u16) {
+        let idx = usize::from(row);
+        let word_idx = idx >> 6;
+        let bit = 1u64 << (idx & 63);
+        if word_idx < INLINE_BITSET_WORDS {
+            self.inline[word_idx] |= bit;
+        } else {
+            let overflow_idx = word_idx - INLINE_BITSET_WORDS;
+            if overflow_idx >= self.overflow.len() {
+                self.overflow.resize(overflow_idx + 1, 0);
+            }
+            self.overflow[overflow_idx] |= bit;
+        }
+    }
+
+    #[inline]
+    fn extend_rows(&mut self, rows: &[u16]) {
+        for &row in rows {
+            self.insert(row);
+        }
+    }
+
+    #[inline]
+    fn contains(&self, row: u16) -> bool {
+        let idx = usize::from(row);
+        let word_idx = idx >> 6;
+        let bit = 1u64 << (idx & 63);
+        if word_idx < INLINE_BITSET_WORDS {
+            (self.inline[word_idx] & bit) != 0
+        } else {
+            self.overflow.get(word_idx - INLINE_BITSET_WORDS).is_some_and(|&word| (word & bit) != 0)
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        (self.inline[0] | self.inline[1]) == 0 && self.overflow.iter().all(|&word| word == 0)
+    }
+
+    #[inline]
+    fn count_ones(&self) -> usize {
+        let mut total = (self.inline[0].count_ones() + self.inline[1].count_ones()) as usize;
+        for &word in &self.overflow {
+            total += word.count_ones() as usize;
+        }
+        total
+    }
+
+    /// True iff `rows` is strictly increasing and contains the exact same row
+    /// indices as this bitset. Avoids allocating a materialized `Vec<u16>` when
+    /// the latest frame already subsumes every earlier coalesced row.
+    fn matches_sorted_unique(&self, rows: &[u16]) -> bool {
+        if rows.len() != self.count_ones() {
+            return false;
+        }
+        let mut prev: Option<u16> = None;
+        for &row in rows {
+            if prev.is_some_and(|p| row <= p) || !self.contains(row) {
+                return false;
+            }
+            prev = Some(row);
+        }
+        true
+    }
+
+    fn to_sorted_vec(&self) -> Vec<u16> {
+        let mut out = Vec::with_capacity(self.count_ones());
+        for (idx, &word) in self.inline.iter().enumerate() {
+            push_word_bits(&mut out, word, (idx as u16) << 6);
+        }
+        for (idx, &word) in self.overflow.iter().enumerate() {
+            push_word_bits(&mut out, word, ((idx + INLINE_BITSET_WORDS) as u16) << 6);
+        }
+        out
+    }
+
+    #[cfg(test)]
+    fn overflow_len_words(&self) -> usize {
+        self.overflow.len()
+    }
+
+    #[cfg(test)]
+    fn overflow_capacity_words(&self) -> usize {
+        self.overflow.capacity()
+    }
+}
+
+#[inline]
+fn push_word_bits(out: &mut Vec<u16>, mut word: u64, base: u16) {
+    while word != 0 {
+        let bit = word.trailing_zeros() as u16;
+        out.push(base + bit);
+        word &= word - 1;
+    }
+}
+
+/// Dirty state accumulated across coalesced frames for one render tap.
+enum CoalescedDirty {
+    /// No frame coalesced onto `latest` yet; `latest.frame.dirty` and
+    /// `latest.frame.dirty_rows` are already exact (zero allocation on the
+    /// keeping-up path).
+    Unmodified,
+    /// Full-viewport damage (or a size change) occurred; every row
+    /// `0..latest.frame.size.1` is dirty, materialized at most once on drain.
+    Full,
+    /// Partial row damage accumulated across multiple frames in a 64-bit word
+    /// bitset (zero sorting, zero deduping, zero heap alloc for <=128 rows).
+    Partial(DirtyRowBitset),
+}
+
 struct PendingRenderFrame {
     latest: Arc<SurfaceRenderFrame>,
-    dirty: Dirty,
-    dirty_rows: Vec<u16>,
+    dirty: CoalescedDirty,
 }
 
 impl PendingRenderFrame {
     fn new(latest: Arc<SurfaceRenderFrame>) -> Self {
-        Self { dirty: latest.frame.dirty, dirty_rows: latest.frame.dirty_rows.clone(), latest }
+        Self { latest, dirty: CoalescedDirty::Unmodified }
     }
 
     /// Replace the immutable snapshot while retaining every row damaged since
-    /// the tap last drained. Only damage metadata is copied on this hot path.
+    /// the tap last drained. Only bitset ORs run on this hot path.
     fn coalesce(&mut self, latest: Arc<SurfaceRenderFrame>) {
-        if self.dirty == Dirty::Full
+        let prev_full = matches!(self.dirty, CoalescedDirty::Full)
+            || (matches!(self.dirty, CoalescedDirty::Unmodified)
+                && self.latest.frame.dirty == Dirty::Full);
+        if prev_full
             || latest.frame.dirty == Dirty::Full
             || self.latest.frame.size != latest.frame.size
         {
-            self.dirty = Dirty::Full;
-            self.dirty_rows = (0..latest.frame.size.1).collect();
-        } else {
-            self.dirty_rows.extend(latest.frame.dirty_rows.iter().copied());
-            self.dirty_rows.sort_unstable();
-            self.dirty_rows.dedup();
-            self.dirty =
-                if self.dirty_rows.is_empty() { latest.frame.dirty } else { Dirty::Partial };
+            self.dirty = CoalescedDirty::Full;
+            self.latest = latest;
+            return;
+        }
+        match &mut self.dirty {
+            CoalescedDirty::Unmodified => {
+                if self.latest.frame.dirty_rows.is_empty() && latest.frame.dirty_rows.is_empty() {
+                    self.latest = latest;
+                    return;
+                }
+                let mut bitset = DirtyRowBitset::new();
+                bitset.extend_rows(&self.latest.frame.dirty_rows);
+                bitset.extend_rows(&latest.frame.dirty_rows);
+                self.dirty = CoalescedDirty::Partial(bitset);
+            }
+            CoalescedDirty::Partial(bitset) => {
+                bitset.extend_rows(&latest.frame.dirty_rows);
+                if bitset.is_empty() {
+                    self.dirty = CoalescedDirty::Unmodified;
+                }
+            }
+            CoalescedDirty::Full => {}
         }
         self.latest = latest;
     }
 
     /// Materialize one coalesced frame when the receiver drains. A tap that
-    /// keeps up returns the original shared frame without cloning row state.
+    /// keeps up (or whose latest frame already subsumes every earlier dirty
+    /// row) returns the original shared frame without cloning row state.
     fn into_frame(self) -> Arc<SurfaceRenderFrame> {
-        if self.dirty == self.latest.frame.dirty && self.dirty_rows == self.latest.frame.dirty_rows
-        {
-            return self.latest;
+        match self.dirty {
+            CoalescedDirty::Unmodified => self.latest,
+            CoalescedDirty::Full => {
+                let rows = self.latest.frame.size.1;
+                let latest_matches_full = self.latest.frame.dirty == Dirty::Full
+                    && self.latest.frame.dirty_rows.len() == usize::from(rows)
+                    && self
+                        .latest
+                        .frame
+                        .dirty_rows
+                        .iter()
+                        .enumerate()
+                        .all(|(idx, &row)| usize::from(row) == idx);
+                if latest_matches_full {
+                    return self.latest;
+                }
+                let mut combined = (*self.latest).clone();
+                combined.frame.dirty = Dirty::Full;
+                combined.frame.dirty_rows = (0..rows).collect();
+                Arc::new(combined)
+            }
+            CoalescedDirty::Partial(bitset) => {
+                if bitset.is_empty() {
+                    return self.latest;
+                }
+                if self.latest.frame.dirty == Dirty::Partial
+                    && bitset.matches_sorted_unique(&self.latest.frame.dirty_rows)
+                {
+                    return self.latest;
+                }
+                let mut combined = (*self.latest).clone();
+                combined.frame.dirty = Dirty::Partial;
+                combined.frame.dirty_rows = bitset.to_sorted_vec();
+                Arc::new(combined)
+            }
         }
-        let mut combined = (*self.latest).clone();
-        combined.frame.dirty = self.dirty;
-        combined.frame.dirty_rows = self.dirty_rows;
-        Arc::new(combined)
     }
 }
 
@@ -369,3 +546,7 @@ pub(super) struct InitialGraphicsSnapshot {
 
 #[cfg(test)]
 pub(super) type FrameProducerTestHook = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
+#[cfg(test)]
+#[path = "render_tap_tests.rs"]
+mod tests;
