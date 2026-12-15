@@ -53,7 +53,7 @@ cmux workspace import-classic
 
 - Press Cmd+Shift+P for the command palette. Every action in the app is there, with its shortcut.
 - Open Home and ask Chief for what you want in plain words.
-- Press Cmd+, for Settings. Every setting is also a key in ~/.config/cmux/cmux-next.json.
+- Press Cmd+, for Settings. On macOS the default NEXT settings file is ~/.config/cmux-next/cmux-next.json; tagged builds can use a separate file.
 - Run cmux --help in a cmux terminal. The CLI can do everything the palette can.
 
 ## Next

@@ -109,16 +109,17 @@ fn a_slow_foreground_command_is_rewritten_into_a_daemon_task_start() {
 }
 
 /// The two chats that would not hibernate (2026-11-22): a background subagent blocked in a
-/// foreground `glaeda-gh wait` for 40 and 90 minutes, a bash under an idle harness. The wait
+/// foreground `cmux-gh wait` for 40 and 90 minutes, a bash under an idle harness. The wait
 /// now starts as a daemon task, still marked as that subagent's, so its end reaches it or its
 /// lead and the harness can hibernate meanwhile.
 #[cfg(unix)]
 #[test]
 fn a_subagents_foreground_ci_wait_is_rewritten_into_a_daemon_task_start() {
     for command in [
-        "timeout 5500 glaeda-gh wait pr o/r#45270 --until done --sha 641e4a7 --timeout 5400 \
+        "timeout 5500 cmux-gh wait pr o/r#45270 --until done --sha 641e4a7 --timeout 5400 \
 --max 5400 2>&1 | grep -v 'WARNING: the daemon' | tail -25",
-        "timeout 2500 glaeda-gh wait pr o/r#17815 --until merged --timeout 2400 2>&1 | tail -15",
+        "timeout 2500 cmux-gh wait pr o/r#17815 --until merged --timeout 2400 2>&1 | tail -15",
+        "cmux-gh wait run o/r/7",
         "glaeda-gh wait run o/r/7",
         "lane-gh call ci_wait o/r '{\"id\":3}'",
     ] {
@@ -147,18 +148,19 @@ fn a_subagents_foreground_ci_wait_is_rewritten_into_a_daemon_task_start() {
 #[test]
 fn a_wait_with_a_short_bound_is_a_read() {
     for command in [
-        "timeout 300 glaeda-gh wait pr o/r#1 --until done --sha abc --timeout 60 --json",
+        "timeout 300 cmux-gh wait pr o/r#1 --until done --sha abc --timeout 60 --json",
+        "cmux-gh wait pr o/r#1 --max=30",
         "glaeda-gh wait pr o/r#1 --max=30",
-        "glaeda-gh wait run o/r/7 --timeout 2m",
-        "glaeda-gh wait --help",
+        "cmux-gh wait run o/r/7 --timeout 2m",
+        "cmux-gh wait --help",
     ] {
         assert_eq!(slow_reason(command), None, "{command}");
     }
     for command in [
-        "glaeda-gh wait pr o/r#1",
-        "glaeda-gh wait pr o/r#1 --timeout 600",
-        "glaeda-gh wait run o/r/7 --timeout 30m",
-        "glaeda-gh status",
+        "cmux-gh wait pr o/r#1",
+        "cmux-gh wait pr o/r#1 --timeout 600",
+        "cmux-gh wait run o/r/7 --timeout 30m",
+        "cmux-gh status",
     ] {
         assert_eq!(slow_reason(command).is_some(), command.contains(" wait "), "{command}");
     }
@@ -169,7 +171,7 @@ fn a_wait_with_a_short_bound_is_a_read() {
 #[test]
 fn with_the_slow_switch_off_a_slow_foreground_command_runs_as_asked() {
     let off = TaskCli { slow: false, ..cli() };
-    for command in ["cargo test -p acpmux", "glaeda-gh wait pr o/r#1", "tail -f log"] {
+    for command in ["cargo test -p acpmux", "cmux-gh wait pr o/r#1", "tail -f log"] {
         assert_eq!(decide(&foreground(command), None, &off), None, "{command}");
         assert_eq!(decide(&foreground(command), Some(Route::Direct), &off), None, "{command}");
     }

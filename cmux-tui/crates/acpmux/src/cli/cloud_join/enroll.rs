@@ -80,6 +80,10 @@ pub(crate) enum EnrollOutcome {
     /// A relay the person set up holds config.json (a `tokenCommand`, a credential of its own,
     /// another hub's): no sign-in join replaces it, so none is made.
     OwnRelay,
+    /// The machine is pinned to a team (`TEAM_PIN_FILE`, written by the fleet's own join) and the
+    /// sign-in acts in another: no sign-in join is made, moved or left, so the machine stays in its
+    /// team.
+    TeamPinned,
     /// The hub did not answer, refused, or another join held this machine: nothing changed.
     Unavailable,
 }
@@ -214,6 +218,21 @@ fn enroll_name(build_tag: Option<&str>) -> String {
 
 /// A sign-out's leave, marked before it starts and cleared when it is done (or a sign-in comes).
 pub(super) const LEAVE_FILE: &str = "machine-join.leave.json";
+
+/// The team this machine belongs in, whoever signs the app in: `{"teamId": "team_..."}`, written by
+/// a team join (a team enrollment token). A machine the app's sign-in joined into a person's
+/// team instead is unreachable from its team's machines over the hub (`machine.unknown`). A
+/// sign-in in another team joins nothing here: a machine's name and route come from its own
+/// join, never from whoever is signed in on it.
+pub(crate) const TEAM_PIN_FILE: &str = "machine-join.team-pin.json";
+
+/// The team `TEAM_PIN_FILE` pins this machine to, if any. An unreadable pin reads as none.
+pub(crate) fn pinned_team(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(home.join(TEAM_PIN_FILE)).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    let team = value.get("teamId")?.as_str()?.trim();
+    (!team.is_empty()).then(|| team.to_owned())
+}
 
 /// Queues `record`'s hub row, which the hub did not revoke, so it is revoked later; with
 /// `retry`, with its credential, so its own revoke is asked again. Never a match on the node key
@@ -425,6 +444,19 @@ pub(super) async fn enroll_at(
 ) -> EnrollOutcome {
     // No account: a join made now would be no one's, and one here is not known to be this one's.
     let Some(account) = user_id else { return EnrollOutcome::OwnerUnknown };
+    // A machine pinned to its fleet team stays there: a sign-in acting in another team (or naming
+    // none) neither joins it, moves its join, nor leaves one. Checked before anything is written.
+    if let Some(pinned) = pinned_team(home) {
+        let asked = port.person_team();
+        if asked.as_deref() != Some(pinned.as_str()) {
+            tracing::warn!(
+                pinned = %pinned,
+                asked = asked.as_deref().unwrap_or("none"),
+                "sign-in enroll: this machine is pinned to its team ({TEAM_PIN_FILE}); a sign-in in another team does not join it"
+            );
+            return EnrollOutcome::TeamPinned;
+        }
+    }
     // When this sign-in asked, before any wait: a sign-out after it, whose intent waits for the
     // lock this enroll holds, is still recorded.
     let asked_at = now_ms();

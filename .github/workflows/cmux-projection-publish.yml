@@ -40,17 +40,10 @@ env:
   TRIPLE: x86_64-unknown-linux-gnu
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-projection-publish
-      public: true
-
   build:
     if: github.repository == 'manaflow-ai/cmux'
     name: build cmux-projection
-    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker).
+    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and agent-host runners, which have no Docker).
     # As backend.yml's Docker jobs ask: cmux-has-docker alone is not in .github/live-runner-labels.txt (tests/test_ci_runs_on_live_set.py), and a runner gets cmux-has-netem only beside a Docker daemon its user can use.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 60
@@ -58,7 +51,6 @@ jobs:
     outputs:
       commit: ${{ steps.pick.outputs.commit }}
       sha256: ${{ steps.build.outputs.sha256 }}
-    needs: ci-infra-overlay
     steps:
       - name: Pick the commit
         id: pick
@@ -72,6 +64,7 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ steps.pick.outputs.commit }}
           path: src
@@ -81,18 +74,17 @@ jobs:
       # (DEFAULT_COMMIT) can predate a helper the Build step sources (scripts/ci/cargo-mem-env.sh
       # was added after 7cf04b4c, and sourcing it from src/ failed the build, run 46420565054).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           path: ci-tools
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # The Build step sources the helpers from ci-tools/scripts/ci, so the ci-stable overlay goes there too.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./ci-tools/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: ci-tools/scripts/ci
+          path: "ci-tools/scripts/ci"
       - name: Build
         id: build
         shell: bash
@@ -140,7 +132,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -148,10 +140,8 @@ jobs:
           path: out
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Upload to R2 (write-once)
         env:

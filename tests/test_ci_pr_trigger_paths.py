@@ -161,7 +161,9 @@ class DerivedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for relative in (router.MAP, "scripts/ci/classic-auto-deploy.json", "scripts/ci/classic_api_guard.py",
-                             ".github/workflows/classic-api-guard.yml"):
+                             ".github/workflows/classic-api-guard.yml",
+                             # The job lays ci-stable with this action, so the decider derives its path (RFD 0284).
+                             ".github/actions/ci-infra-lay/action.yml"):
                 (root / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / relative, root / relative)
             data = json.loads((root / router.MAP).read_text())

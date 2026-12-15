@@ -546,7 +546,7 @@ async fn open_socket(
     let (tcp, via) = crate::egress::connect_tcp(&host, port, secure, &egress)
         .await
         .map_err(|error| SignalingError::Connect(error.to_string()))?;
-    if let crate::egress::Via::Proxy(hop) = via {
+    if let crate::egress::Via::Proxy(ref hop) = via {
         tracing::info!(%hop, host, "signaling through the proxy");
     }
     // Nagle off: offers, answers and candidates are small messages sent in
@@ -559,10 +559,12 @@ async fn open_socket(
     } else {
         tokio_tungstenite::Connector::Plain
     };
-    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
+    let (socket, _) = tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
         .await
-        .map(|(socket, _)| socket)
-        .map_err(connect_error)
+        .map_err(connect_error)?;
+    // After the handshake: the verifier has marked a TLS-inspected host by now.
+    crate::egress::note(&host, crate::egress::PathKind::of(&via, &host));
+    Ok(socket)
 }
 
 /// The Mac helper's standby socket (PROTOCOL.md "Starting cmux from a phone"):

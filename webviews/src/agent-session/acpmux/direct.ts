@@ -1,3 +1,4 @@
+import { isEffortOption } from "./heldOptions";
 import { HOOK_RUN, hookRunOf } from "./conversation/hookRun";
 import type { InspectorHistory } from "./InspectorTiming";
 import type { BrowserWorkspaces } from "./browser/workspaces";
@@ -14,6 +15,7 @@ import {
   type BrowserDeviceIdentity,
 } from "./browserDevice";
 import { pageAttention } from "./attention";
+import { ScrollStormGate } from "./direct/scrollStormGate";
 import { pageScrollQuiet } from "./scrollQuiet";
 import { replyRowKey } from "./replyRowKey";
 import { sentFrom, type SentFrom } from "./conversation/sentFromHarness";
@@ -206,7 +208,7 @@ import { startedCardsShown } from "./started/startedSessions";
 import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
 import { OfferChildren } from "./offer/offerChildren";
-import type { OfferPicks } from "./offer/offerChoice";
+import { resolveOfferStart, type OfferPicks } from "./offer/offerChoice";
 import { errorMessage, startCancelled, knownRefusalText, switchFailedText } from "./transportErrors";
 import { failedSendText, heldSendNotice, retryHelps, sendCause, sendRetriesItself } from "./sendFailure";
 import {
@@ -346,6 +348,14 @@ import {
   journalEndOf,
 } from "./direct/records";
 import {
+  OLDER_REST_WINDOW_TURNS,
+  OLDER_WINDOW_TURNS,
+  TURN_WINDOW_CAPABILITY,
+  TurnWindowCursors,
+  windowReplyAsPage,
+} from "./direct/turnWindow";
+import { composerSettingsSnapshot } from "./composerSettings";
+import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
   HELD_IN_VIEW,
@@ -385,6 +395,7 @@ import {
 } from "./direct/toolItems";
 import { permissionFromMessage } from "./direct/permissions";
 import { SealedPages, type SealedPageAsk } from "./direct/sealedPages";
+import { ownQueue } from "./conversation/queuedMessages";
 import {
   queuedEntry,
   withSystem,
@@ -3319,7 +3330,7 @@ export class AcpmuxDirectClient {
     this.queueAuthors.clear();
     this.queueEdited.clear();
     // Held text was the old chat's.
-    this.heldTextReads.clear();
+    this.queueTextReads.clear();
     this.forkedAtSeq = undefined;
     this.runChanges = [];
     this.runChangeRows.clear();
@@ -7393,8 +7404,8 @@ export class AcpmuxDirectClient {
       this.queueAuthors,
       this.queueEdited,
     );
-    // A held prompt older than the page shows its list preview: read its record.
-    this.fetchHeldText();
+    // A queued prompt older than the page shows its list preview: read its record.
+    this.fetchQueueText();
     // acpmux holds nothing older: no more history. A settled page laid on drawn rows left older
     // records to history reads. A forward page's `hasMore` is about records past it.
     const appendSkippedOlder = Boolean(append && page.some((event) => event.seq < (this.firstSeq ?? 0)));
@@ -7760,7 +7771,7 @@ export class AcpmuxDirectClient {
       if (session.queue) {
         if (watch) watch.latestSummary = { session, seq: typeof params?.seq === "number" ? params.seq : undefined };
         this.queue = mergeQueue(this.queue, session.queue, this.queueAuthors, this.queueEdited);
-        this.fetchHeldText();
+        this.fetchQueueText();
       }
       // The machine of a chat shown from the Mac's copy is back: read it now (an attach of a recreated
       // session replaces the copy). A row naming another session while down leaves no old copy on screen.
@@ -7796,6 +7807,7 @@ export class AcpmuxDirectClient {
     }
     // While any renderer chat scrolls (scrollQuiet.ts), other chats' changes wait for rest and draw in
     // one snapshot, so wheel frames stay the scrolled chat's. A New Tab page too.
+    if (!rebuilt && !this.following && this.scrollStorm.holdIfScrolling(false, "session changed", false)) return;
     if (!rebuilt && session.sessionId !== this.selectedSessionId && this.holdForScroll()) return;
     // A shown chat draws others' changes at most every OTHER_CHATS_DRAW_MS, never mid-scroll
     // (`drawOtherChats`). Chats it started or offers (App.tsx `spawnedSessions`), the one to reopen, a
@@ -7842,6 +7854,9 @@ export class AcpmuxDirectClient {
 
   /// The pending hold of other chats' changes during a scroll; one at a time.
   private scrollHold?: () => void;
+  private readonly scrollStorm = new ScrollStormGate(pageScrollQuiet, (reason) => {
+    if (!this.closed) this.emitInFrame(reason);
+  });
   private holdForScroll(): boolean {
     if (this.scrollHold) return true;
     const quiet = pageScrollQuiet();
@@ -8073,6 +8088,7 @@ export class AcpmuxDirectClient {
   /// The pane's transcript follows its latest row, or the reader scrolled away (VirtualTranscript `following`).
   setFollowing(following: boolean): void {
     this.following = following;
+    if (following) this.scrollStorm.flushNow();
     // Scrolled up in a chat with drawn rows: records after the last followed one are new
     // (`placeScrolledSince`). A chat still opening has no place.
     const sessionId = this.selectedSessionId;
@@ -8814,6 +8830,12 @@ export class AcpmuxDirectClient {
     this.cancelOlderPaging();
   }
 
+  /// The record row `id` of the shown chat was made by: a kept place carries it, so a reopen reads the
+  /// page around it (`loadThrough`) instead of drawing the newest page and paging up to it.
+  rowSeq(id: string): number | undefined {
+    return this.rows.madeAt(id);
+  }
+
   /// Transcript's end is not the chat's.
   hasNewerLeft(): boolean {
     return this.newerLeft !== undefined;
@@ -8941,9 +8963,67 @@ export class AcpmuxDirectClient {
     return true;
   }
 
+  /// Holds the record `seq` a reopened chat's kept place was made by, before the chat draws
+  /// (TanStackTranscript `openAround`): far above the held records, the pages either side of it
+  /// become the window (`jumpAround`), one round trip each way at once; near, the older pages come in
+  /// as a rail jump's do (`loadThrough`). True once held.
+  async openAround(seq: number): Promise<boolean> {
+    const generation = this.selectionGeneration;
+    if (this.firstSeq !== undefined && this.firstSeq <= seq) return true;
+    if (await this.jumpAround(seq))
+      return generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
+    return generation === this.selectionGeneration && this.loadThrough(seq);
+  }
+
+  /// A place far above the held records (a reopened chat's kept place):
+  /// the page from `seq` on and the page before it, read in parallel, become the window from the first
+  /// whole turn above `seq`, newer left (`newerLeft`), so `loadNewer`/`returnToLatest` bring the rest.
+  /// False when near (the walk is a page or two), unwindowable, or the read missed `seq`.
+  private async jumpAround(seq: number): Promise<boolean> {
+    const sessionId = this.selectedSessionId;
+    const first = this.firstSeq;
+    if (!sessionId || first === undefined || first - seq <= HELD_RECORDS) return false;
+    if (this.replayThrough !== undefined || this.chatRows.holds(sessionId) || (this.events[0]?.seq ?? 1) < 1)
+      return false;
+    const generation = this.selectionGeneration;
+    const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
+    // A failed prior page only costs room above.
+    const before = this.typed("_acpmux/events", {
+      sessionId,
+      beforeSeq: seq,
+      limit: OLDER_REST_PAGE_RECORDS,
+      maxBytes: OLDER_REST_PAGE_BYTES,
+      kinds,
+    }).catch(() => undefined);
+    let result: any;
+    try {
+      result = await this.typed("_acpmux/events", {
+        sessionId,
+        afterSeq: seq - 1,
+        limit: OLDER_REST_PAGE_RECORDS,
+        maxBytes: OLDER_REST_PAGE_BYTES,
+        kinds,
+      });
+    } catch {
+      return false;
+    }
+    const prior = await before;
+    if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+    // Only what lies before the held records: a page reaching them is near, and the walk folds onto them.
+    const held = this.firstSeq ?? first;
+    const page = [...records(prior?.events), ...records(result?.events)]
+      .filter((event) => event.seq > 0 && event.seq < held)
+      .sort((a, b) => a.seq - b.seq);
+    // The row's own record, else the first one after it the read kept (a kind it leaves out).
+    const target = page.find((event) => event.seq >= seq)?.seq;
+    return target !== undefined && this.jumpWindow(page, target, true);
+  }
+
   /// Rail jump over a window above (`loadThrough`): the prompt's page becomes the window, newer left
   /// (`newerLeft`). False if near, or unwindowable (replay, native history, store): merge instead.
-  private jumpWindow(page: readonly EventRecord[], seq: number): boolean {
+  /// `above`: keep the page's whole turns above the target's too (a reopened place, `jumpAround`), so the
+  /// rows over the reader's are there on the first frame instead of paging in under it.
+  private jumpWindow(page: readonly EventRecord[], seq: number, above = false): boolean {
     const first = this.firstSeq;
     const sessionId = this.selectedSessionId;
     if (first === undefined || !sessionId || first - seq <= HELD_RECORDS) return false;
@@ -8952,8 +9032,10 @@ export class AcpmuxDirectClient {
     const sorted = [...page].sort((a, b) => a.seq - b.seq);
     const targetIdx = sorted.findIndex((event) => event.seq === seq);
     if (targetIdx < 0) return false;
-    let startIdx = targetIdx;
-    if (!startsTurn(sorted[targetIdx]!)) {
+    let startIdx = above ? sorted.findIndex((event, at) => at <= targetIdx && startsTurn(event)) : targetIdx;
+    if (above) {
+      if (startIdx < 0) return false;
+    } else if (!startsTurn(sorted[targetIdx]!)) {
       startIdx = -1;
       for (let i = targetIdx - 1; i >= 0; i -= 1) {
         if (startsTurn(sorted[i]!)) {
@@ -9205,6 +9287,7 @@ export class AcpmuxDirectClient {
 
   /// Snapshots once per display frame.
   private emitInFrame(connection: string, streamGrew = false): void {
+    if (this.scrollStorm.holdIfScrolling(this.following, connection, streamGrew)) return;
     const schedule = AcpmuxDirectClient.scheduleFrame;
     if (!schedule) return this.emit(connection);
     const scheduled = this.frameSnapshot !== undefined;
@@ -9699,22 +9782,12 @@ export class AcpmuxDirectClient {
           next === undefined
             ? entry
             : keepStopHold(
-                withSystem(
-                  queuedEntry(
-                    entry.id,
-                    entry.prompt,
-                    entry.id === next,
-                    false,
-                    entry.images,
-                    entry.message,
-                    entry.author,
-                    entry.inlineParts,
-                    entry.retry,
-                    entry,
-                    entry.inbox,
-                  ),
-                  entry.system,
-                ),
+                {
+                  ...entry,
+                  next: entry.id === next ? true : undefined,
+                  sending: undefined,
+                  heldByStop: undefined,
+                },
                 // Sent now, it is no longer held (hub/queue.rs `put_next`).
                 entry.id === next ? undefined : entry,
               ),
@@ -12316,6 +12389,7 @@ export class AcpmuxDirectClient {
       if (this.attachedGeneration === this.selectionGeneration) drawn.attached = true;
       if (this.drewKeptTail) drawn.tail = true;
     }
+    this.scrollStorm.release();
     this.hiddenEmit = undefined;
     acpmuxPerf.timed("client.emit", () => this.emitNow(connection));
   }
@@ -12442,7 +12516,7 @@ export class AcpmuxDirectClient {
           model: text(summary.model),
           // From Claude Code's last init line.
           ...(start ? { sessionStart: start } : {}),
-          effort: effort?.currentValue,
+          effort: effort?.currentValue ?? (!summary.configOptions ? text(summary.effort) : undefined),
           pendingEffort: text(summary.pendingEffort),
           // `audio` iff takesAudio.
           promptCapabilities: summary.agentCapabilities?.promptCapabilities && {
@@ -12606,9 +12680,7 @@ export class AcpmuxDirectClient {
     this.observeWorking(working);
     // Not working: no Stop pending, event or not.
     if (!working && this.replayThrough === undefined) this.stoppingEnded();
-    const effort = (summary?.configOptions ?? []).find(
-      (option: any) => option.category === "thought_level" || option.id === "reasoning_effort",
-    );
+    const effort = (summary?.configOptions ?? []).find((option: any) => !!option && isEffortOption(option));
     this.placeScrolledSince();
     this.placeSince();
     // Store chats: rows/chatSource.ts.
@@ -12782,6 +12854,7 @@ export class AcpmuxDirectClient {
       commands: this.commands,
       canLoadOlder,
       ...(noOlderTurns ? { noOlderTurns: true } : {}),
+      ...(this.pagesByTurnWindow() ? { turnWindowHistory: true } : {}),
       ...(earlierPrompts.length ? { earlierPrompts } : {}),
       ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
@@ -14364,30 +14437,57 @@ export class AcpmuxDirectClient {
   }
   /// Owner's Approve/Decline (`_acpmux/queue_approve`/`queue_decline`) of a waiting guest prompt
   /// (conversation/QueuedMessageCard.tsx); rejects on refusal.
-  /// Held prompts shown `updating` (no record at the current revision) get one `_acpmux/queue_get`
-  /// each, never older than the pane's. Without `queueGet` the card stays Updating, never approvable.
-  /// Reads key on `generation:promptId:listedRevision` (cleared with the session) and stay after
-  /// settling: a failure retries only on a newer listed revision. Reads for a left selection drop;
-  /// a live record wins.
-  private heldTextReads = new Set<string>();
-  private fetchHeldText(): void {
+  /// Recover the full prompt when its record predates the attached transcript page. A live record
+  /// wins. For guest approvals, the read must also carry the current revision.
+  // In-flight requests coalesce. A failed read can retry on a later listing without
+  // asking on every streamed change when the daemon is unavailable.
+  private queueTextReads = new Map<string, number>();
+  private fetchQueueText(): void {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
     if (!sessionId || !this.queueGet) return;
-    const key = (entry: QueuedPrompt) => `${generation}\u0000${entry.id}\u0000${entry.listedRevision ?? -1}`;
-    const wanted = this.queue.filter(
-      (entry) => entry.awaitingOwner && entry.updating && !this.heldTextReads.has(key(entry)),
-    );
+    const wanted = [
+      ...this.queue.filter((entry) => entry.awaitingOwner && entry.updating),
+      ...ownQueue(this.queue).filter((entry) => entry.previewOnly),
+    ];
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
-      this.heldTextReads.add(key(entry));
+      const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
+      if ((this.queueTextReads.get(key) ?? 0) > Date.now()) continue;
+      this.queueTextReads.set(key, Infinity);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
         .then((record: Record<string, any> | undefined) => {
           if (!current() || !record) return;
-          this.installHeldRecord(entry.id, record);
+          if (entry.awaitingOwner) this.installHeldRecord(entry.id, record);
+          else this.installQueueText(entry, record);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          if (!current()) return;
+          const incomplete = this.queue.some(
+            (row) => row.id === entry.id && row.prompt === entry.prompt && (row.previewOnly || row.updating),
+          );
+          if (incomplete) this.queueTextReads.set(key, Date.now() + 1000);
+          else this.queueTextReads.delete(key);
+        });
     }
+  }
+  private installQueueText(listed: QueuedPrompt, record: Record<string, any>): void {
+    if (typeof record.text !== "string" || record.awaitingOwner === true || record.promptId !== listed.id) return;
+    const index = this.queue.findIndex(
+      (entry) => entry.id === listed.id && entry.previewOnly && entry.prompt === listed.prompt && !entry.awaitingOwner,
+    );
+    if (index < 0) return;
+    const { previewOnly: _previewOnly, ...entry } = this.queue[index]!;
+    const inlineParts = recordedPromptParts(record, entry.inlineParts);
+    const queue = this.queue.slice();
+    queue[index] = {
+      ...entry,
+      prompt: record.text,
+      ...(inlineParts ? { inlineParts } : {}),
+    };
+    this.queue = queue;
+    this.emit();
   }
   /// Installs a `queue_get` record (text, images, parts, revision) unless the pane's is as new.
   private installHeldRecord(promptId: string, msg: Record<string, any>): void {
@@ -14659,8 +14759,9 @@ export class AcpmuxDirectClient {
   }
   /// Start on an offer's chip: starts the chat in `cwd` hidden, answers the offer (acpmux parents
   /// it to `sessionId`), then sends the prompt; a refused answer ends it. Returns the new chat.
-  /// `picks` (offer/offerChoice.ts): agent is the offer's, else the picks', else default; a picked
-  /// effort or mode goes under its own gesture ticket first, and a refusal ends the start.
+  /// `picks` (offer/offerChoice.ts): agent and model follow the person's Options picks, else the
+  /// offer's, else this chat's own agent and active model; a picked effort or mode goes under its
+  /// own gesture ticket first, and a refusal ends the start.
   /// A repo tour's first task (repoTour/TourCard.tsx Start) starts the same with no offer; with
   /// `side`, acpmux tags it a side chat and `opened` shows it first. Trust restarts a trust question.
   async startTask(
@@ -14680,10 +14781,18 @@ export class AcpmuxDirectClient {
     void this.promptUnseen(sessionId, prompt);
     return sessionId;
   }
-  async startOffer(sessionId: string, offer: AcpmuxSessionOffer, cwd: string, picks: OfferPicks = {}): Promise<string> {
-    const params = newSessionParams({ cwd }, offer.harness ?? picks.harness, false, picks.model ?? offer.model);
+  async startOffer(
+    sessionId: string,
+    offer: AcpmuxSessionOffer,
+    cwd: string,
+    picks: OfferPicks = {},
+    opened?: (sessionId: string) => unknown,
+  ): Promise<string> {
+    const suggesting = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    const target = resolveOfferStart(offer, picks, suggesting);
+    const params = newSessionParams({ cwd }, target.harness, false, target.model);
     // Trust starts the offer again.
-    const again = () => void this.startOffer(sessionId, offer, cwd, picks).catch(() => undefined);
+    const again = () => void this.startOffer(sessionId, offer, cwd, picks, opened).catch(() => undefined);
     const started = await this.newSession(params, again);
     const child = started?.sessionId;
     if (!child) throw new Error(translate("offer.failed"));
@@ -14730,6 +14839,7 @@ export class AcpmuxDirectClient {
       this.discard(String(child));
       throw error;
     }
+    await Promise.resolve(opened?.(String(child))).catch(() => undefined);
     void this.promptUnseen(String(child), offer.prompt);
     return String(child);
   }
@@ -14959,10 +15069,15 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/agent_login/cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
   /// Starts an account sign-in (`_acpmux/account/sign_in`): GitHub's on chat `sessionId`'s machine
-  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
-  /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
-  /// one-time code, shown on its card only.
-  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account or
+  /// Antigravity's Google sign-in on this Mac (`name`: a new Claude/ChatGPT account's typed name;
+  /// the daemon lists it only once signed in). Returns the page and any one-time code, shown on
+  /// its card only.
+  accountSignInStart(
+    family: "github" | "claude" | "codex" | "antigravity",
+    sessionId?: string,
+    name?: string,
+  ): Promise<unknown> {
     return this.request("_acpmux/account/sign_in", {
       family,
       ...(sessionId ? { sessionId } : {}),
@@ -15019,13 +15134,49 @@ export class AcpmuxDirectClient {
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
   /// next), `send_now` or `interrupt`. `ok` is false when it no longer waits.
+  /// When a non-steering harness's `steer` or `interrupt` will stop the running turn, enters the
+  /// same optimistic stopping state as Stop immediately so the UI responds before the cancel RPC
+  /// finishes (rolling back if acpmux refuses or the call fails).
   async editQueued(promptId: string, edit: QueueEdit): Promise<{ ok: boolean }> {
-    if (!this.actingSessionId) return { ok: false };
-    return this.request("_acpmux/queue_edit", {
-      sessionId: this.actingSessionId,
-      promptId,
-      ...edit,
-    });
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return { ok: false };
+    const optimisticStop =
+      sessionId === this.selectedSessionId &&
+      this.turnOpen &&
+      !this.stopAffectsRunningTurn() &&
+      this.stoppingAfterSeq === undefined &&
+      (edit.op === "interrupt" || (edit.op === "steer" && this.summary?.steering === false));
+    const stopSeq = optimisticStop ? this.lastSeq : undefined;
+    if (optimisticStop) {
+      this.interrupting = promptId;
+      this.stoppingAfterSeq = stopSeq;
+      this.emit();
+    }
+    const rollbackStop = () => {
+      if (!optimisticStop || this.selectedSessionId !== sessionId) return;
+      let changed = false;
+      if (this.stoppingAfterSeq === stopSeq) {
+        this.stoppingAfterSeq = undefined;
+        changed = true;
+      }
+      if (this.interrupting === promptId) {
+        this.interrupting = undefined;
+        changed = true;
+      }
+      if (changed) this.emit();
+    };
+    try {
+      const result = await this.request("_acpmux/queue_edit", {
+        sessionId,
+        promptId,
+        ...edit,
+      });
+      if ((result as { ok?: boolean } | null)?.ok !== true) rollbackStop();
+      return result as { ok: boolean };
+    } catch (error) {
+      rollbackStop();
+      throw error;
+    }
   }
   /// Answers a permission: `optionId` picks an option (absent cancels), `answers` carries a
   /// question's harness-shaped answers (question/model.ts `reply`). An option pick or answer first
@@ -15981,6 +16132,10 @@ export class AcpmuxDirectClient {
     const wanted = sessionIds.filter((sessionId) => {
       if (!sessionId || sessionId === this.selectedSessionId || this.readingAhead.has(sessionId)) return false;
       if (this.listedCold(sessionId)) return false;
+      // A chat this page opened keeps its own tail, which `rememberReadAhead` never replaces. One read
+      // ahead before it was opened still had `readAheadAt`, so each transcript move re-read its whole
+      // newest page (up to 256 KiB, `readAheadOn` has no read-ahead tail to add to) and dropped it.
+      if (keptTail(sessionId) && !readAheadTail(sessionId)) return false;
       const nothingAt = this.readAheadNothing.get(sessionId);
       if (nothingAt !== undefined && nothingAt === transcriptSeq(this.sessions.find((s) => s.sessionId === sessionId)))
         return false;
@@ -18457,10 +18612,16 @@ export class AcpmuxDirectClient {
   }
   /// `_acpmux/events` for an older page: a page read before that cannot change answers from
   /// memory (`sealedPages`), else it is read and kept if it cannot change.
-  private sealedEvents(ask: SealedPageAsk & { kinds: string[] }, deadline?: number): Promise<any> {
+  /// `sent` is what goes to the daemon when it differs from the key (a turn window sends its cursor, not
+  /// `beforeSeq`).
+  private sealedEvents(
+    ask: SealedPageAsk & { kinds: string[] },
+    deadline?: number,
+    sent: SealedPageAsk & { kinds: string[] } = ask,
+  ): Promise<any> {
     const kept = this.sealedPages.get(ask);
     if (kept) return Promise.resolve(kept);
-    return this.typed("_acpmux/events", ask, deadline).then((result: any) => {
+    return this.typed("_acpmux/events", sent, deadline).then((result: any) => {
       this.sealedPages.note(ask, result);
       return result;
     });
@@ -18473,15 +18634,36 @@ export class AcpmuxDirectClient {
       ahead!.pages.delete(before);
       return kept;
     }
-    return this.sealedEvents({
-      sessionId,
-      beforeSeq: before,
+    const caps = {
       limit: rest ? OLDER_REST_PAGE_RECORDS : OLDER_PAGE_RECORDS,
       maxBytes: rest ? OLDER_REST_PAGE_BYTES : OLDER_PAGE_BYTES,
       // "transcript" omits preset approvals (paging.rs); locally they come with the older page
       // that holds them.
       kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+    };
+    if (!this.pagesByTurnWindow()) return this.sealedEvents({ sessionId, beforeSeq: before, ...caps });
+    // Whole turns before `before` (direct/turnWindow.ts); the reply's cursor chains the next read. A window
+    // read before was answered from memory too (`sealedPages`, keyed by its turns and cursor, sealed by
+    // `before`), so the revisit win of #72336 holds with windows on.
+    const cursors = this.turnWindowCursors;
+    const ask = {
+      sessionId,
+      turns: rest ? OLDER_REST_WINDOW_TURNS : OLDER_WINDOW_TURNS,
+      cursor: cursors.before(sessionId, before),
+      ...caps,
+    };
+    return this.sealedEvents({ ...ask, beforeSeq: before }, undefined, ask).then((result: any) => {
+      cursors.note(sessionId, records(result?.events)[0]?.seq, result?.cursor);
+      return windowReplyAsPage(result);
     });
+  }
+  /// Cursors of `turn-window-v1` replies (direct/turnWindow.ts), for the chat open now.
+  private turnWindowCursors = new TurnWindowCursors();
+  /// Whether older pages read whole-turn windows: the optional `boundedChatWindow` setting must be on and
+  /// the daemon must offer `turn-window-v1` (#71241). Without either, the `beforeSeq` page and whole-chat
+  /// scrollbar remain (snapshot `turnWindowHistory`).
+  private pagesByTurnWindow(): boolean {
+    return composerSettingsSnapshot().boundedChatWindow && this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
   }
   /// After an older read, reads OLDER_AHEAD_PAGES ahead for `olderPage`; failed pages are
   /// reread on ask.
@@ -19443,6 +19625,7 @@ export class AcpmuxDirectClient {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.showChanged);
     this.scrollHold?.();
     this.scrollHold = undefined;
+    this.scrollStorm.release();
     this.stopAttention?.();
     this.stopAttention = undefined;
     if (typeof window !== "undefined") {

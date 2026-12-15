@@ -6,7 +6,7 @@ name: cmux-next live-code seed
 # key. Any Mac's first `cmux live start --swift` (build.sh) then fetches the seed of its commit, or its nearest
 # ancestor's, from the bucket's public URL with no key, and compiles what differs instead of the whole app.
 #
-# It runs on the feat-cmux-next tip at most once per HOLD window (base-coalesce.yml), which is the commit the
+# It runs on the feat-cmux-next tip at most once per 20-minute window (base-coalesce.yml), which is the commit the
 # NIGHTLY train builds from, and on a dispatch for any commit. The job takes one pool Mac like every other NEXT
 # Mac job (the RUNNER_POOLS label, no custom label) and is packed by the pool's own cores/RAM slots, never a
 # whole Mac (RFD 0106).
@@ -34,8 +34,13 @@ env:
 # a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
 # the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
 # tests/test_ci_push_runs_coalesce.py.
+# Ten lanes, by the run number's last digit, and a 20-minute window (2026-12-13): with one group and a 60-minute window,
+# each seed ran 61 to 117 min (runs 49115447246, 49104926050) and held the group throughout, so the base got a seed
+# verdict about once every 60 to 100 min (11:43, 11:54, 13:36, 14:29, 15:31Z) and none at all from 15:31 to 17:00Z.
+# Now one run starts per window and a lane is free at each (10 x 20 min > the slowest run), so a verdict lands within
+# 30 min. Each lane keeps one pending run a newer push replaces (RFD 0045). tests/test_ci_base_verdict_cadence.py.
 concurrency:
-  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-live-code-seed-run-push-{0}', github.ref) || format('cmux-next-live-code-seed-run-{0}', github.run_id) }}
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-live-code-seed-run-push-{0}-lane-{1}', github.ref, (endsWith(format('{0}', github.run_number), '1') && '1' || endsWith(format('{0}', github.run_number), '2') && '2' || endsWith(format('{0}', github.run_number), '3') && '3' || endsWith(format('{0}', github.run_number), '4') && '4' || endsWith(format('{0}', github.run_number), '5') && '5' || endsWith(format('{0}', github.run_number), '6') && '6' || endsWith(format('{0}', github.run_number), '7') && '7' || endsWith(format('{0}', github.run_number), '8') && '8' || endsWith(format('{0}', github.run_number), '9') && '9' || '0')) || format('cmux-next-live-code-seed-run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +51,9 @@ jobs:
     uses: ./.github/workflows/base-coalesce.yml
     with:
       key: cmux-next-live-code-seed
-      hold_minutes: 60
+      hold_minutes: 20
+      # A failed window is not seeded again inside it: the next window, at most 20 min away, builds a newer tip.
+      retries: 0
       no_coalesce: ${{ format('{0}', vars.NEXT_LIVE_CODE_SEED_COALESCE) == '0' }}
 
   # The seed's placement (scripts/ci/side_lane_placement.py), as nightly-next-launch-smoke.yml's pick: an idle
@@ -108,7 +115,9 @@ jobs:
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the live code build
     concurrency:
-      group: cmux-next-live-code-seed-${{ github.ref }}
+      # One per run-number lane, as the workflow's group: one group for all lanes would queue the seeds and a newer
+      # pending seed job would replace (cancel) the older one.
+      group: cmux-next-live-code-seed-${{ github.ref }}-${{ (endsWith(format('{0}', github.run_number), '1') && '1' || endsWith(format('{0}', github.run_number), '2') && '2' || endsWith(format('{0}', github.run_number), '3') && '3' || endsWith(format('{0}', github.run_number), '4') && '4' || endsWith(format('{0}', github.run_number), '5') && '5' || endsWith(format('{0}', github.run_number), '6') && '6' || endsWith(format('{0}', github.run_number), '7') && '7' || endsWith(format('{0}', github.run_number), '8') && '8' || endsWith(format('{0}', github.run_number), '9') && '9' || '0') }}
       cancel-in-progress: false
     # The place job's live route on attempt 1 (an idle owned Mac's side label, else a free Blacksmith slot),
     # then the side label while Blacksmith macOS is off (docs/ci/cmux-next-workflow-notes.md#note-350), else the pool.
@@ -122,6 +131,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
@@ -134,6 +144,7 @@ jobs:
       # (tests/test_ci_infra_overlay_steps.py).
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -222,13 +233,32 @@ jobs:
           export CMUX_LIVE_CODE_SEED_DERIVED_DATA="$RUNNER_TEMP_DIR/live-seed-dd"
           export CMUX_LIVE_CODE_SEED_OUT="$RUNNER_TEMP_DIR/live-seed-out"
           export CMUX_SEED_LOCAL_CACHE="$RUNNER_TEMP_DIR/live-seed-cache"
+          # The seed's bytes leave the Mac whether the step passes or fails. A seed is ~14 GiB of DerivedData plus an
+          # archive of up to ~15 GiB. On 2026-12-14 a seed on a pool Mac hit a full disk ("3493 MiB free for its
+          # archive, 15002 MiB needed"), its worker died (exit 134), and the rm at the end never ran. That left 18 GiB
+          # behind in the runner's temp dir and TMPDIR, at 0 GiB free, on a Mac its other runners share.
+          # Detector: tests/test_ci_live_code_seed_bounds_its_disk.py.
+          seed_cleanup() {
+            rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$RUNNER_TEMP_DIR"/live-seed-readback.* \
+              "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT" "$CMUX_SEED_LOCAL_CACHE"
+          }
+          trap seed_cleanup EXIT
+          # Room first: the DerivedData and its archive coexist at the save (the readback starts after the
+          # DerivedData is gone, below). Refuse before 40 minutes of build rather than fill a shared Mac.
+          need_gib="${CMUX_LIVE_CODE_SEED_NEED_GIB:-32}"
+          free_gib="$(df -Pk "$RUNNER_TEMP_DIR" | awk 'NR==2 {print int($4 / 1048576)}')"
+          if [ "${free_gib:-0}" -lt "$need_gib" ]; then
+            echo "::error::the live code seed needs ${need_gib} GiB free under the runner temp dir; this Mac has ${free_gib} GiB"; exit 1
+          fi
           bash scripts/live-code/seed.sh build HEAD | tee "$RUNNER_TEMP_DIR/seed.log"
-          # seed.sh falls back to a Mac-local seed without credentials: here that is a failure.
-          if grep -q "not saved to R2" "$RUNNER_TEMP_DIR/seed.log"; then
+          # seed.sh falls back to a Mac-local seed without credentials, and r2-cache.sh skips an archive it has no
+          # room for ("r2-cache: KEY not saved: N MiB free"): either is a seed not in R2, a failure here.
+          if grep -qE "not saved( to R2|:)" "$RUNNER_TEMP_DIR/seed.log"; then
             echo "::error::the live code seed was not saved to R2"; exit 1
           fi
           rev="$(git rev-parse HEAD)"
+          # The seed is in R2: its local DerivedData is not needed for the readback.
+          rm -rf "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT"
           # Read it back the way any Mac does (public URL, no key): this proves the upload.
           rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_SEED_LOCAL_CACHE"
           env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY bash scripts/live-code/seed.sh restore "$RUNNER_TEMP_DIR/live-seed-readback" "$rev"
-          rm -rf "$RUNNER_TEMP_DIR/live-seed-readback" "$CMUX_LIVE_CODE_SEED_DERIVED_DATA" "$CMUX_LIVE_CODE_SEED_OUT"

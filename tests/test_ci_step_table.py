@@ -731,6 +731,68 @@ class NightlyGateTest(unittest.TestCase):
         self.assertIn("new_red_only.sh", run)
         self.assertIn("scripts/ci/new_red_only.sh", t.steps["persisted-formats"].inputs)
 
+    def test_startup_timings_unit_gate_routes_its_own_inputs(self) -> None:
+        table = ci_steps.load()
+        name = "cmux-startup-timings-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertIn("cargo test --locked -p cmux-startup-timings --lib", step.run)
+        for path in ("cmux-tui/crates/cmux-startup-timings/Cargo.toml",
+                     "cmux-tui/crates/cmux-startup-timings/src/lib.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/startup_timings_tests.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/restore_progress.rs",
+                     "cmux-tui/crates/cmux-startup-timings/src/restore_progress_tests.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/startup_timings.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/restore_progress.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/restore_progress_tests.rs",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     "ci/steps.d/cmux-startup-timings-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-tui-core/src/mux.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
+    def test_acpmux_client_gate_routes_client_and_list_records(self) -> None:
+        table = ci_steps.load()
+        name = "acpmux-client-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo test --locked -p acpmux-client --lib --test ffi", step.run)
+        self.assertIn("--features tokio", step.run)
+        for path in ("cmux-tui/crates/acpmux-client/src/lib.rs",
+                     "cmux-tui/crates/acpmux-client/tests/ffi.rs",
+                     "cmux-tui/crates/acpmux-list-types/src/lib.rs",
+                     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     ".cargo/config.toml", "ci/steps.d/acpmux-client-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs",
+                     "cmux-tui/crates/cmux-view-rows/src/lib.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
+    def test_view_rows_unit_gate_routes_its_crate_and_build_inputs(self) -> None:
+        table = ci_steps.load()
+        name = "cmux-view-rows-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo test --locked -p cmux-view-rows --lib", step.run)
+        for path in ("cmux-tui/crates/cmux-view-rows/src/lib.rs",
+                     "cmux-tui/crates/cmux-view-rows/tests/nested/case.rs",
+                     "cmux-tui/crates/cmux-view-rows/Cargo.toml",
+                     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     ".cargo/config.toml", "ci/steps.d/cmux-view-rows-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
     def test_a_landing_head_runs_only_the_nightly_steps_it_routes(self) -> None:
         start, why, (jobs, only) = self.landing(["cmux-tui/Cargo.lock", "web/app/page.tsx"])
         self.assertIn("pr-pipeline.yml", start)
@@ -744,7 +806,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -877,7 +939,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -947,6 +1009,10 @@ PIPELINE_LINUX_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "'cmux-linux' }}"
 PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                                 + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
+# The kit gate (cmux-infra pr_router.py kit_gate, tests/test_ci_pr_kit_route.py): a same-repo landing pull request
+# whose change routes ios-kit runs those two jobs anyway (cmux#72470 had taken every pull request off them).
+PIPELINE_KIT_ON_A_PULL_REQUEST = ("(github.event_name == 'pull_request' && inputs.kit && "
+                                  "github.event.pull_request.head.repo.full_name == github.repository)")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
@@ -2007,7 +2073,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks", "wire-manifest-current"}  # wire-manifest-current: the manifest snapshot tests on the PR that changes a protocol (#81431 merged a stale spec/wire/acpmux.json); #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks", "wire-manifest-current", "acpmux-protocol-ir-landing"}  # acpmux-protocol-ir-landing: the protocol IR check on the PR that moves a JsonSchema type (#77179 merged a stale spec/acpmux-protocol.json); wire-manifest-current: the manifest snapshot tests on the PR that changes a protocol (#81431 merged a stale spec/wire/acpmux.json); #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -2477,7 +2543,8 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
             "jobs": "${{ needs.route.outputs.table || '' }}",
             "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
-            "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}"})
+            "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}",
+            "kit": "${{ needs.route.outputs.kit == 'true' }}"})
 
     def test_browser_suites_run_on_a_pr_only_with_full_ci(self) -> None:
         """NOW's pr_verdict, 2026-11-26 08:57Z: `pr router / pr pipeline / web-browser` ended 3 of the newest 20 PR
@@ -2540,8 +2607,8 @@ class PipelineTest(unittest.TestCase):
             if name in splits:
                 table_job, only = splits[name]
                 with self.subTest(split=name):
-                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_NO_PULL_REQUEST} && "
-                                                f"(inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{table_job}')) }}}}")
+                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_KIT_ON_A_PULL_REQUEST} || ({PIPELINE_NO_PULL_REQUEST} && "
+                                                f"(inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{table_job}'))) }}}}")
                     runs = [s["run"] for s in job["steps"] if f"ci/run run --job {table_job} " in s.get("run", "")]
                     self.assertEqual(runs, [f'ci/run run --job {table_job} ${{PATHS_FILE:+--paths-file "$PATHS_FILE"}} '
                                             f'--only {" ".join(only)}'])
@@ -2560,7 +2627,8 @@ class PipelineTest(unittest.TestCase):
                     # The land tier (#54886's condition and label guard): runs only at the head handed to land.
                     deferred = "!inputs.defer_web_browser && " if name == "web-browser" else ""
                     tier = PIPELINE_LINUX_LAND_TIER if name == "linux" else PIPELINE_HEAVY_LAND_TIER
-                    never = f"{PIPELINE_NO_PULL_REQUEST} && " if name in PIPELINE_NEVER_ON_A_PULL_REQUEST else ""
+                    never = (f"{PIPELINE_KIT_ON_A_PULL_REQUEST} || {PIPELINE_NO_PULL_REQUEST} && "
+                             if name in PIPELINE_NEVER_ON_A_PULL_REQUEST else "")
                     self.assertEqual(job["if"], f"${{{{ {never}{deferred}({routed}) && {tier} && {PIPELINE_LABEL_GUARD} }}}}")
                 else:
                     self.assertEqual(job["if"], f"${{{{ {routed} }}}}")
@@ -4361,20 +4429,54 @@ class BaseLinuxShards(unittest.TestCase):
         coalesce = wf["jobs"]["coalesce"]
         self.assertEqual(coalesce["uses"], "./.github/workflows/base-coalesce.yml")
         self.assertEqual(coalesce["with"]["key"], "cmux-next-base-linux")
-        self.assertEqual(coalesce["with"]["hold_minutes"], 30)
+        self.assertEqual(coalesce["with"]["hold_minutes"], 20)
         self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
 
         linux = wf["jobs"]["linux"]
-        # ci-infra-overlay lays cmux-infra's scripts/ci copy before the job reads it (RFD 0284 step 2, #78543); it
-        # gates nothing, so coalesce stays the one job that decides whether the window runs.
+        # coalesce is the one job that decides whether the window runs.
         needs = [linux["needs"]] if isinstance(linux["needs"], str) else linux["needs"]
         self.assertIn("coalesce", needs)
-        self.assertLessEqual(set(needs), {"coalesce", "ci-infra-overlay"}, needs)
+        self.assertEqual(set(needs), {"coalesce"}, needs)
         self.assertIn("needs.coalesce.outputs.run != 'false'", linux["if"])
 
         record = wf["jobs"]["record"]
         self.assertEqual(record["needs"], ["coalesce", "linux"])
         self.assertIn("needs.coalesce.outputs.run != 'false'", record["if"])
+
+class TerminalFindRelocationGateTest(unittest.TestCase):
+    def test_only_complete_wait_pattern_layouts_reach_cargo(self) -> None:
+        run = ci_steps.load().steps["cmux-next-terminal-find"].run
+        names = ("wait_pattern.rs", "wait_pattern_tests.rs")
+        paths = [Path("cmux-tui/crates") / crate / "src" / name
+                 for crate in ("cmux-tui-core", "cmux-terminal-find") for name in names]
+        for mask in range(16):
+            with self.subTest(mask=mask), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "cmux-tui").mkdir()
+                for index, path in enumerate(paths):
+                    if mask & (1 << index):
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).touch()
+                marker = root / "invoked"
+                cargo = root / "cargo"
+                cargo.write_text(
+                    '#!/bin/sh\n'
+                    'touch "$MARKER"\n'
+                    'printf "%s\\n" '
+                    '"test wait_pattern::tests::an_invalid_pattern_says_why_on_one_line ... ok" '
+                    '"test wait_pattern::tests::w4j_anchors_match_at_each_line_unless_the_pattern_turns_multi_line_off ... ok"\n'
+                )
+                cargo.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", "-c", run], cwd=root,
+                    env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                         "MARKER": str(marker)},
+                    capture_output=True, text=True, timeout=10,
+                )
+                valid = mask in (3, 12)
+                self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                self.assertEqual(marker.exists(), valid, "invalid layout must fail before Cargo")
+
 
 if __name__ == "__main__":
     unittest.main()

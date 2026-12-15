@@ -89,9 +89,32 @@ fn unasked(e: &anyhow::Error) -> bool {
 
 /// The receipt's `errorCode` for a target's refusal: the daemon's own code, the `transfer.WHAT`
 /// its message begins with.
+/// Named chats to move, or the calling chat from `ACPMUX_SESSION_ID` / `ACPMUX_SESSION_NAME`
+/// when an agent runs `session move` on itself without naming a session.
+pub(super) fn own(sessions: &[String]) -> Vec<String> {
+    sessions_or_own_with(sessions, |k| std::env::var(k).ok())
+}
+
+pub(super) fn sessions_or_own_with(
+    sessions: &[String],
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    if !sessions.is_empty() {
+        return sessions.to_vec();
+    }
+    ["ACPMUX_SESSION_ID", "ACPMUX_SESSION_NAME"]
+        .into_iter()
+        .find_map(env)
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .into_iter()
+        .collect()
+}
+
 pub(super) fn refusal_code(e: &anyhow::Error) -> Option<&'static str> {
     let message = e.downcast_ref::<crate::client::DaemonError>()?.0.message.as_str();
     [
+        "transfer.auth",
         "transfer.harness",
         "transfer.exists",
         "transfer.stale_epoch",

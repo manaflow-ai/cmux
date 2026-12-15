@@ -44,6 +44,7 @@ mod agent_login;
 mod agent_messages;
 mod app_assets;
 mod app_reply;
+mod artifacts;
 #[cfg(test)]
 mod attach_latency_bench;
 pub(crate) mod bg_rearm;
@@ -1353,7 +1354,7 @@ use unix_bind::tighten_socket_dir;
 #[cfg(unix)]
 pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
-#[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
+#[cfg(all(unix, feature = "tailnet"))] // its one user is the tailnet ingress
 pub(crate) use crate::accept_errors::accept_ends_listener;
 pub(crate) use crate::accept_errors::accept_retry_delay;
 

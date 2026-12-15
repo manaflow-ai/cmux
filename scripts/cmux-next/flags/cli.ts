@@ -82,11 +82,11 @@ const ONBOARDING_SEED_FLAGS = [
   {
     key: "onboarding-mobile-qr-release",
     kind: "boolean",
-    description: "Shows the iOS QR screen (TestFlight) after Computer Use in cmux-next onboarding.",
+    description: "Shows the iOS QR screen (App Store) after Computer Use in cmux-next onboarding.",
     owner: "lawrencecchen",
     reviewBy: "2027-03-07",
     tags: ["onboarding", "ios"],
-    defaultValue: false
+    defaultValue: true
   },
   {
     key: "onboarding-cloud-release",

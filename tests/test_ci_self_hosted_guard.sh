@@ -1045,10 +1045,11 @@ check_no_github_hosted_runners() {
   local -a exceptions=(
     # #80333 (Leo): the pull request router and its ci-infra overlay read run hosted, so the five-minute gate the land
     # queue waits on never queues behind the shared cmux-linux backlog; non-PR callers keep the reserved gate labels.
-    "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
-    "ci-infra-overlay.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.public && !contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"workflow_run\",\"merge_group\",\"check_run\"]'), github.event_name) && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+    "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)"
     # Paths-filtered smoke test for .github/actions/ci-infra-lay (public repo, no secrets; runs only when the action changes).
     "ci-infra-lay-smoke.yml:    runs-on: ubuntu-24.04"
+    # Root PR router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "ci.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: root PR router runs hosted so PRs never wait behind the shared pool"
     # npm trusted publishing and --provenance accept only GitHub-hosted runners.
     "tui-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
     "relay-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
@@ -1082,17 +1083,20 @@ check_no_github_hosted_runners() {
     # spill or owned label may pick its runner (tests/test_ci_fork_runner_routing.py, outsider-triggered rows): a
     # fork's code never reaches the fleet. It holds a read-only token, no secret, and runs base tooling only (#79808).
     "backend-migrations.yml:    runs-on: ubuntu-24.04 # github-hosted-required: pull_request_target runs a fork's pull request"
+    # Short PR private-names gate runs hosted on pull_request so PRs never queue behind the shared pool.
+    "private-names.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR private-names check runs hosted so PRs never wait behind the shared pool"
     # Dispatch-only Intel compatibility leg; Blacksmith has no Intel macOS image.
     # GitHub retired macos-14, so it is no longer an exception (#17068).
     "ci-macos-compat.yml:          - os: macos-15-intel"
+    # Short PR path router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "cmux-next.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR path router runs hosted so PRs never wait behind the shared pool"
     # The nightly publishers' operator switch: `vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04'` only compares the
     # variable with that word (cmux#40221); equal, the publishers take the one-job cmux-need-secret-nightly VM. No
     # branch picks a GitHub-hosted label (scripts/ci/check_no_hosted_runs_on.py reads the expression).
     "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
     "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
     # PR routing runs hosted on pull_request so land-queue checks never wait behind the shared cmux-linux queue.
-    "ci-infra-overlay.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.public && !contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"workflow_run\",\"merge_group\",\"check_run\"]'), github.event_name) && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
-    "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
+    "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # github-hosted-required: the land queue's five-minute gate never waits behind the shared pool (cmux#80333)"
     # The operator's hosted signing switch on nightly.yml's six signing and publishing jobs (Leo, 2026-11-10:
     # "It's fine to sign on GitHub hosted tonight"). Unset, they keep the trusted signer.
   )
@@ -1676,6 +1680,9 @@ PYTHON
       content="${content/"$next_repository_guard"/}"
       content="${content/"$nightly_main_trusted_selector"/}"
       content="${content/"$nightly_next_side_selector"/}"
+    elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-classic-handoff.yml" ]]; then
+      # Ignore only the repository comparison; scan both runner choices.
+      content="${content/"$next_repository_guard"/}"
     fi
     # A pull request workflow keeps the exemption only while its fork pull
     # request branch comes first on the line; base autofix runs on push only.
@@ -1932,24 +1939,49 @@ pr_concurrency_cancels_superseded_runs() {
   ' "$file" || return 1
   for event in $events; do
     EVENT="$event" awk '
+      function cancels(value, ev) {
+        if (value == "true") return 1
+        if (value == "${{ github.event_name == \047" ev "\047 }}") return 1
+        # A base-branch push run is never cancelled (#75068); every other event is.
+        if (ev != "push" && value == "${{ github.event_name != \047push\047 }}") return 1
+        # `event == X || more` is true for every X event whatever `more` says:
+        # `||` binds loosest, so extra disjuncts only add cancellation.
+        if (index(value, "${{ github.event_name == \047" ev "\047 || ") == 1 &&
+            gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) return 1
+        return 0
+      }
+      # Whether the whole of S is one parenthesized group, as in `(a || b)` and not `(a) && (b)`.
+      function wrapped(s,    i, c, depth) {
+        if (substr(s, 1, 1) != "(" || substr(s, length(s), 1) != ")") return 0
+        depth = 0
+        for (i = 1; i <= length(s); i++) {
+          c = substr(s, i, 1)
+          if (c == "(") depth++
+          else if (c == ")") { depth--; if (depth == 0 && i < length(s)) return 0 }
+        }
+        return depth == 0
+      }
       /^concurrency:/ { in_block=1; next }
       in_block && /^[^[:space:]]/ { in_block=0 }
-      in_block && /^[[:space:]]+cancel-in-progress:[[:space:]]*true[[:space:]]*$/ { ok=1 }
       in_block && /^[[:space:]]+cancel-in-progress:/ {
         value=$0
         sub(/^[[:space:]]+cancel-in-progress:[[:space:]]*/, "", value)
         sub(/[[:space:]]+$/, "", value)
-        if (value == "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 }}") ok=1
-        # A base-branch push run is never cancelled (#75068); every other event is.
-        if (ENVIRON["EVENT"] != "push" && value == "${{ github.event_name != \047push\047 }}") ok=1
-        # `event == X || more` is true for every X event whatever `more` says:
-        # `||` binds loosest, so extra disjuncts only add cancellation.
-        if (index(value, "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 || ") == 1 &&
-            gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) ok=1
-        # Recognize only the CI workflow label exception: synchronize still
-        # cancels the old head. Extra clauses could suppress that cancellation.
-        if (ENVIRON["EVENT"] == "pull_request" &&
-            value == "${{ github.event_name == \047pull_request\047 && github.event.action != \047labeled\047 && github.event.action != \047unlabeled\047 }}") ok=1
+        if (cancels(value, ENVIRON["EVENT"])) ok=1
+        # Recognize only the label exception (#78846): a labeled or unlabeled
+        # event joins the group without cancelling, while synchronize still
+        # cancels the old head. `A && <exception>` cancels a push exactly when
+        # A does (`A` may be one parenthesized group); with no A it is `true`.
+        # Any other clause could suppress that cancellation.
+        labels = "github.event.action != \047labeled\047 && github.event.action != \047unlabeled\047 }}"
+        if (value == "${{ " labels) ok=1
+        suffix = " && " labels
+        if (index(value, "${{ ") == 1 && length(value) > length(suffix) + 4 &&
+            substr(value, length(value) - length(suffix) + 1) == suffix) {
+          inner = substr(value, 5, length(value) - 4 - length(suffix))
+          if (wrapped(inner)) inner = substr(inner, 2, length(inner) - 2)
+          if (cancels("${{ " inner " }}", ENVIRON["EVENT"])) ok=1
+        }
       }
       END { exit !ok }
     ' "$file" || return 1
@@ -2037,6 +2069,15 @@ on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request_tar
 on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ github.event_name != 'push' }}~accept
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'pull_request' }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'push' && false }}~reject
+on:\n  pull_request:~ci-${{ github.ref }}~${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ (github.event_name != 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request' || inputs.x == 'y' && github.ref != 'refs/heads/main') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') && (false) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' && false }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ false && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event.action != 'synchronize' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
 CASES
   rm -f "$probe"
 

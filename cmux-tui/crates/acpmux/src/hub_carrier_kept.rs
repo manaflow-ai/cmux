@@ -183,8 +183,9 @@ impl HubCarrier {
     ) -> Option<KeptOpen> {
         // A private route first; else a punched connection (`hub_carrier_punch.rs`), which a
         // first dial never waits for: it starts one and rides the relay.
-        let path = match self.direct_address(daemon).await {
-            Some(address) => Path::Direct(address),
+        // A bulk dial may ride the calls lane's punched circuit (`PUNCHED_LANE`).
+        let (path, lane) = match self.direct_address(daemon).await {
+            Some(address) => (Path::Direct(address), lane),
             None => self.punch_path(daemon, lane)?,
         };
         let address = path;
@@ -548,3 +549,32 @@ impl HubCarrier {
         Ok(self.carry_plain(secure))
     }
 }
+
+/// Whether a kept circuit's open that came to `opened` is dialed once more on a fresh circuit.
+/// Only when the far service never answered at all ([`mux::UNANSWERED`]): no refusal, no error,
+/// no admission. Only with no early bytes, so nothing the stream sent can reach the service
+/// twice. And only for a service whose admission asks no person (the acpmux listener, echo, the
+/// iroh address, a punch's offer): a fresh open of any other service could ask the far
+/// machine's owner for consent a second time, so its unanswered open stays the dial's answer.
+pub(super) fn unanswered_retries(
+    hello: &[u8],
+    early: &[u8],
+    opened: &Result<Result<HubStream, ServiceRefusal>, mux::OpenFailed>,
+) -> bool {
+    let unanswered = matches!(
+        opened,
+        Ok(Err(refusal)) if refusal.reason == "service.bad_answer" && refusal.message == mux::UNANSWERED
+    );
+    unanswered
+        && early.is_empty()
+        && matches!(
+            named_service(hello),
+            Some(Ok(CircuitService::Acpmux
+                | CircuitService::Echo
+                | CircuitService::IrohAddr
+                | CircuitService::DirectOffer))
+        )
+}
+
+/// Why a dial left its kept circuit for a fresh one after [`unanswered_retries`].
+pub(super) const UNANSWERED_FRESH: &str = "the kept circuit's open went unanswered";

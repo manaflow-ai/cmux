@@ -71,8 +71,10 @@ fn curated_json(model: &HarnessModel, catalog: &Catalog) -> Value {
     v
 }
 
-/// A reported model, with the catalog's metadata when `models` describes its id.
+/// A reported model, with the catalog's metadata when `models` describes its id. A name that is
+/// only the id's slug reads by the catalog's name for that slug ([`slug_name`]).
 fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
+    let name = slug_name(id, name, catalog).unwrap_or(name.as_str());
     let mut v = json!({"id": id, "name": name, "curated": false});
     if let (Some(out), Some(Ok(Value::Object(extra)))) =
         (v.as_object_mut(), catalog.models.get(id).map(serde_json::to_value))
@@ -84,6 +86,23 @@ fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
         }
     }
     v
+}
+
+/// The catalog's name for a model an agent names by its bare slug: Cursor reports
+/// `claude-opus-5-5[context=300k,effort=medium,fast=false]` named "claude-opus-5-5"
+/// (cursor-agent 2026.12.10). Only when the name is the id less a `[...]` variant, and some
+/// `<provider>/<slug>` in the catalog's models names it; a first-party key (one `/`) wins.
+fn slug_name<'a>(id: &str, name: &str, catalog: &'a Catalog) -> Option<&'a str> {
+    let slug = id.split_once('[').map_or(id, |(base, _)| base);
+    if name != slug || slug.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let mut found = catalog
+        .models
+        .iter()
+        .filter(|(key, _)| key.rsplit_once('/').is_some_and(|(_, last)| last == slug));
+    let first = found.clone().find(|(key, _)| key.matches('/').count() == 1);
+    first.or_else(|| found.next()).map(|(_, info)| info.name.as_str()).filter(|n| !n.is_empty())
 }
 
 /// The reasoning levels the agent's model list names on each row that declares
@@ -334,7 +353,9 @@ impl Hub {
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let probe_errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        // The base's store: a failed probe bars update-only Codex models whether or not it is
+        // being retried (only the picker's status reads the retry overlay).
+        let probe_errors = self.probe_failures_raw();
         let catalog = self.catalog.current();
         let health = self.health.rows();
         let mut out = Vec::new();
@@ -417,6 +438,7 @@ impl Hub {
             }
             if let Some(acp) = &acp {
                 add_variant_efforts(&mut models, &acp.efforts);
+                super::meta_fast::add_fast(&mut models, &acp.fast);
             }
             if super::muse_effort::native(&profile.argv) {
                 super::muse_effort::catalog(&mut models);
@@ -446,8 +468,20 @@ impl Hub {
             if let Some(top) = top {
                 entry.set("topModels", json!(top));
             }
-            if let Some(reason) = probe_errors.get(name) {
+            let (probe_error, confirmed, checking) = self.probe_view(name);
+            if let Some(reason) = probe_error {
+                // A sign-in the agent's login clears: the picker offers that login.
+                if crate::recovery::probe_wants_sign_in(&reason) {
+                    entry.set("probeSignIn", json!(true));
+                }
                 entry.set("probeError", json!(reason));
+                if confirmed {
+                    // A chat start was refused (sign-in): it stands until an answer, never checking.
+                    entry.set("probeErrorConfirmed", json!(true));
+                }
+            } else if checking {
+                // A failed probe is being retried (`probe_retry.rs`): unknown, not unavailable.
+                entry.set("probeChecking", json!(true));
             }
             if let Some(curated) = &curated {
                 entry.set("catalog", harness_catalog_json(curated));

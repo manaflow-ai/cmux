@@ -60,6 +60,11 @@ path = "tests/test_agent_pane_live_state.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_preflight.py"
+lane = "manual"
+reason = "Runs automatically via python-tests-reading-changes when agent-preflight files change; run locally with python3 tests/test_agent_preflight.py"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "linux-guard"
 
@@ -276,6 +281,11 @@ path = "tests/test_clippy_base_seed_due.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_code_index_module_maps.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_code_index_module_maps.py"
+
+[[test]]
 path = "tests/test_commit_authors.py"
 lane = "linux-guard"
 
@@ -473,6 +483,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_test_host.py"
 
 [[test]]
+path = "tests/test_formal_rows_tlc.py"
+lane = "manual"
+reason = "Run python3 tests/test_formal_rows_tlc.py after changing plans/cmux-next/formal/run-rows-tlc.sh. The changed-test gate exercises edits to this test; permanent affected-source routing is pending."
+
+[[test]]
 path = "tests/test_format_post_edit.py"
 lane = "linux-guard"
 
@@ -548,6 +563,10 @@ reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it
 path = "tests/test_group_reaper.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_group_reaper.py"
+
+[[test]]
+path = "tests/test_guard_base_lays_tests_over_tests.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_guard_delta.py"
@@ -992,6 +1011,10 @@ path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
 
 [[test]]
+path = "tests/test_onboarding_splash_lead_in_parity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_one_agent_cursor.py"
 lane = "linux-guard"
 
@@ -1187,6 +1210,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_rc_tui_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_react_apps_shard_fail_fast.py"
 lane = "linux-guard"
 
 [[test]]

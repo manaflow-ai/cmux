@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "instant-send", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "instant-send", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames).union(chiefWithoutMacNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -495,6 +495,7 @@ struct DemoDriver {
         case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
         case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
+        case _ where Self.chiefWithoutMacNames.contains(name): await chiefWithoutMac(name)
         case _ where Self.pairingLaunchNames.contains(name): await pairingLaunch(name)
         default: break
         }
@@ -951,7 +952,12 @@ struct DemoDriver {
         await until(30) { model.connectionState.isAttached }
         await until(20) { model.debugState != "-" && !model.debugState.contains("draws=0 ") }
         await pause(1.5)
-        model.composerText = #"clear; for i in 0 1 2 3 4 5 6 7; do printf "\e[4${i}m   "; done; printf "\e[0m\n"; "#
+        // pair-e2e's terminal leg (`-cmux-mobile-terminal-e2e`) relaunches the phone to read what the Mac
+        // printed while it was gone: the colour rows' `clear` erased exactly that (run 20261211T164942Z-30540),
+        // so that leg gets the rows without it. (Without the rows at all, the leg's first typed line never
+        // reached the Mac: run 20261211T174357Z-28078.)
+        let clear = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-terminal-e2e") ? "" : "clear; "
+        model.composerText = clear + #"for i in 0 1 2 3 4 5 6 7; do printf "\e[4${i}m   "; done; printf "\e[0m\n"; "#
             + #"for i in 0 1 2 3 4 5 6 7; do printf "\e[10${i}m   "; done; printf "\e[0m\n"; "#
             + #"printf "\e[31mred \e[32mgreen \e[33myellow \e[34mblue \e[35mmagenta \e[36mcyan \e[1;37mbold\e[0m \e[2mfaint\e[0m\n""#
         model.send()
@@ -1117,17 +1123,14 @@ struct DemoDriver {
         await pause(2.0)
     }
 
-    /// The Chief tab (its root is the conversation), send (receipt, Chief's tapback, typing,
-    /// reply), tapback Chief's reply, send again, scroll.
+    /// The Chief tab (its root is the conversation), send (receipt, typing, reply), send
+    /// again, scroll. The iPhone offers no tapbacks (`ConversationFeatures.iOSTapbacks`).
     private func chief() async {
         let hook = ChiefDemoHook.shared
         shell.tab = .chief
         await pause(2.4)
         hook.lab("send thanks! what's the status?")
-        await pause(6.5)
-        // The tapback bar has no lab verb upstream; react through the store.
-        hook.react("thumbsup")
-        await pause(2.2)
+        await pause(8.7)
         hook.lab("send yes, allow it")
         await pause(6.5)
         hook.scroll(toTop: true)

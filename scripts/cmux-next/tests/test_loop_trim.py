@@ -196,5 +196,25 @@ class DiskAdmission(unittest.TestCase):
         self.assertTrue(state["disk"]["low"])
 
 
+    def test_keep_warm_admits_between_stop_bound_and_floor_and_refuses_below_stop_bound(self):
+        # A lean 228 GiB Mac mini at 37-39.3 GiB free logged "building anyway" above DISK_STOP_GB (30),
+        # then require_disk_room refused it under DISK_FLOOR_GB (40), leaving the slot permanently unhealthy.
+        alarm = []
+        phases = {}
+        state = {}
+        between = loop.DISK_STOP_GB + 1
+        with patch.object(loop, "trim_slot"), patch.object(loop, "trim_shared"), \
+                patch.object(loop, "free_gb", return_value=between), \
+                patch.object(loop, "disk_alarm", side_effect=lambda free, report: alarm.append(free)):
+            result = loop.require_disk_room({"slot": "a"}, state, phases, owner=loop.KEEP_WARM_OWNER)
+        self.assertTrue(result["low"])
+        self.assertEqual(alarm, [between])
+        with patch.object(loop, "trim_slot"), patch.object(loop, "trim_shared"), \
+                patch.object(loop, "free_gb", return_value=loop.DISK_STOP_GB - 1), \
+                patch.object(loop, "disk_alarm"):
+            with self.assertRaises(loop.DiskAdmissionRefused):
+                loop.require_disk_room({"slot": "a"}, state, phases, owner=loop.KEEP_WARM_OWNER)
+
+
 if __name__ == "__main__":
     unittest.main()

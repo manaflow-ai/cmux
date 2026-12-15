@@ -8,7 +8,13 @@ docs/ci/nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md
 """
 from __future__ import annotations
 
+import base64
+import datetime as dt
+import gzip
+import json
 import os
+import re
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -39,11 +45,20 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         sha = git(ROOT, "rev-parse", "HEAD")
         objects = git(ROOT, "rev-parse", "--path-format=absolute", "--git-path", "objects")
-        for layout in ("mirror", "sparse", "picker"):
-            job = "pick-nightly-build-runner" if layout == "picker" else "runner-preflight"
+        for layout in ("mirror", "sparse", "picker", "signer", "smoke"):
+            job = {"picker": "pick-nightly-build-runner", "signer": "pick-nightly-next-signer",
+                   "smoke": "nightly-next-one"}.get(
+                layout, "runner-preflight")
             steps = jobs[job]["steps"]
-            overlay = next(s for s in steps if s.get("name", "").startswith("Use local cmux-infra scripts/ci"))
-            self.assertFalse(overlay.get("continue-on-error"))
+            # The signer uses checked-in scripts directly (#79728). Exercise its actual pick before ci-stable.
+            if layout == "smoke":
+                step = next(s for s in steps if "launch-smoke-gate.sh" in s.get("run", ""))
+            elif layout == "signer":
+                step = next(s for s in steps if s.get("id") == "pick")
+                self.assertTrue(step.get("continue-on-error"))
+            else:
+                step = next(s for s in steps if s.get("name", "").startswith("Use local cmux-infra scripts/ci"))
+                self.assertFalse(step.get("continue-on-error"))
             with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 workspace = root / "workspace"
@@ -59,8 +74,8 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 # The fixture reads this checkout's objects, never a remote or the runner's repository.
                 env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = objects
 
-                def run(*args, cwd=workspace, stdin=None):
-                    result = subprocess.run(args, cwd=cwd, env=env, input=stdin, text=True, capture_output=True, timeout=15)
+                def run(*args, cwd=workspace, stdin=None, timeout=15):
+                    result = subprocess.run(args, cwd=cwd, env=env, input=stdin, text=True, capture_output=True, timeout=timeout)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     return result.stdout
 
@@ -69,30 +84,41 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     git_fixture_env.init_repo(root / "cmux.git", "--bare", cwd=root, env=env)
                     (root / "cmux.git/glaeda-verified").touch()
                     read = next(s for s in steps if s.get("id") == "preflight-src")
-                    self.assertLess(steps.index(read), steps.index(overlay))
+                    self.assertLess(steps.index(read), steps.index(step))
                     # Keep a runner's real Linux mirror out of this isolated replay.
                     command = read["run"].replace("/var/lib/cmux-git", '"$RUNNER_TEMP/no-linux-mirror"')
                     self.assertIn("git mirror", run("bash", "-eo", "pipefail", "-c", command))
                     self.assertIn("ok=true", (root / "out").read_text().splitlines())
                 else:
-                    action = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
-                    self.assertLess(steps.index(action), steps.index(overlay))
+                    action = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@")
+                                  and (layout != "smoke" or s.get("with", {}).get("path") == ".publish-tooling"))
+                    self.assertLess(steps.index(action), steps.index(step))
                     inputs = action["with"]
                     self.assertEqual(inputs["ref"], "${{ github.sha }}")
                     checkout = workspace / inputs.get("path", "")
-                    self.assertEqual(checkout, workspace / ".publish-tooling" if layout == "picker" else workspace)
+                    self.assertEqual(checkout, workspace / ".publish-tooling" if layout in ("picker", "signer", "smoke") else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
                     cone = "--no-cone" if str(inputs.get("sparse-checkout-cone-mode")).lower() == "false" else "--cone"
                     run("git", "sparse-checkout", "set", cone, "--stdin", cwd=checkout, stdin=inputs["sparse-checkout"])
                     run("git", "checkout", "-q", "--detach", sha, cwd=checkout)
 
+                if layout == "smoke":
+                    self.check_launch_smoke(checkout, env, run, step["run"])
+                    continue
+                if layout == "signer":
+                    self.check_signer(checkout, env, run, step["run"])
+                    continue
+
                 script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
                 target = checkout / "scripts/ci" / script
                 original = target.read_bytes()
-                command = ("bash", "-eo", "pipefail", "-c", overlay["run"])
+                command = ("bash", "-eo", "pipefail", "-c", step["run"])
+                # The runner starts the step in its working-directory (the picker's .publish-tooling checkout).
+                wd = str(step.get("working-directory") or "").replace("${{ github.workspace }}", "").strip("/")
+                step_cwd = workspace / wd if wd else workspace
                 env["CI_INFRA_PIN"] = "1" * 40
                 self.assertTrue((checkout / SCRIPT).is_file(), f"{job} did not stage {SCRIPT}")
-                self.assertIn("no local copy", run(*command))
+                self.assertIn("no local copy", run(*command, cwd=step_cwd))
                 self.assertEqual(target.read_bytes(), original)
                 del env["CI_INFRA_PIN"]
                 # A reused picker workspace can also have a stale copy at the root.
@@ -105,7 +131,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 source = host / "scripts/ci" / script
                 source.parent.mkdir(parents=True)
                 source.write_text("local overlay")
-                run(*command)
+                run(*command, cwd=step_cwd)
                 self.assertEqual(target.read_text(), "local overlay")
                 self.assertEqual(stale_target.read_text(), "unrelated")
 
@@ -114,7 +140,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 if layout != "picker":
                     env["GITHUB_JOB"] = "decide"
                 target.write_bytes(original)
-                run(*command)
+                run(*command, cwd=step_cwd)
                 self.assertEqual(target.read_text(), "local overlay")
                 env.update(GITHUB_JOB=job, GITHUB_REF="refs/heads/nightly-next")
 
@@ -124,11 +150,109 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 for state in ("broken", "missing"):
                     if state == "missing":
                         required.unlink()
-                    result = subprocess.run(command, cwd=workspace, env=env, capture_output=True, timeout=10)
+                    result = subprocess.run(command, cwd=step_cwd, env=env, capture_output=True, timeout=10)
                     self.assertNotIn(result.returncode, (0, 47), state)
                 if layout == "picker":
-                    env["GITHUB_REF"] = "refs/heads/main"  # This ref intentionally skips checkout.
-                    run(*command)
+                    # Another ref skips the checkout, so the step is gated on the same ref condition
+                    # as the checkout (after stripping the host-mirror fallback guard on actions/checkout).
+                    action_if = re.sub(
+                        r"\s*&&\s*steps\.mirror-1\.outputs\.served\s*!=\s*'true'$",
+                        "",
+                        str(action.get("if") or ""),
+                    )
+                    if action_if.startswith("(") and action_if.endswith(")"):
+                        action_if = action_if[1:-1]
+                    self.assertEqual(step.get("if"), action_if)
+                    self.assertIn("refs/heads/nightly-next", step["if"])
+
+    def check_launch_smoke(self, checkout, env, run, command):
+        # The signer smokes through its own sparse copy before any CI overlay can fill missing files.
+        # Use the fresh-home suite's fake bundle, console session and image in place of macOS.
+        fixture = runpy.run_path(str(ROOT / "tests/test_fresh_home_launch_smoke.py"))
+        root = Path(env["RUNNER_TEMP"])
+        ci = checkout / "scripts/ci"
+        app = fixture["make_app"](root / "mount", "healthy")
+        fixture["write_executable"](root / "defaults", fixture["DEFAULTS"])
+        (root / "defaults-store").mkdir()
+        env.update(CHANNEL_DMG_PREFIX="fixture", STUB_APP=str(app), FAKE_DEFAULTS_DIR=str(root / "defaults-store"),
+                   CMUX_FRESH_SMOKE_DEFAULTS_TOOL=str(root / "defaults"), CMUX_FRESH_SMOKE_LOCK_DIR=str(root),
+                   CMUX_FRESH_SMOKE_DIAGNOSTIC_DIR=str(root / "diagnostics"), CMUX_FRESH_SMOKE_SKIP_SESSION_CHECK="1",
+                   CMUX_FRESH_SMOKE_LAUNCH_TIMES_WAIT="0")
+        dmg = Path(env["GITHUB_WORKSPACE"]) / "final-dmg/fixture-arm64.dmg"
+        dmg.parent.mkdir()
+        dmg.touch()
+        (ci / "acpmux_soak.py").write_text('print("fixture soak")\n')
+        # Keep the gate's real script path and arms. As on macOS, Python execs the app in place.
+        fixture["write_executable"](ci / "frame-pacing/console-session.sh", """#!PYTHON
+import os, sys
+from pathlib import Path
+assert sys.argv[1:3] == ["python3", "-I"] and sys.argv[4] == "--dmg"
+sys.path.insert(0, str(Path(sys.argv[3]).parent))
+import fresh_home_launch_smoke as smoke
+assert Path(smoke.__file__).samefile(sys.argv[3])
+smoke.screenshot = lambda out: None  # A fixture has no desktop to capture.
+smoke.self_responsible = lambda argv: [
+    sys.executable, "-I", "-S", "-c", "import os,sys; os.execv(sys.argv[1], sys.argv[1:])", *argv]
+sys.exit(smoke.main(["--app", os.environ["STUB_APP"], "--seconds", "0", "--seeded-seconds", "0",
+                     "--startup-timeout", "10", *sys.argv[6:]]))
+""")
+        log = run("bash", "-eo", "pipefail", "-c", command, timeout=45)
+        self.assertIn("New Tab action: created", log)
+        self.assertIn("launch smoke passed", log)
+        report = json.loads((root / "launch-smoke/attempt-1/report.json").read_text())
+        self.assertIsNone(report["screenshot"])
+        self.assertEqual(report["empty_home_new_tab"], "created")
+        self.assertEqual(report["arms"]["seeded"]["verdict"], "pass")
+        self.assertFalse(Path(report["root"]).exists())
+
+    def check_signer(self, checkout, env, run, command):
+        # Earlier pick B has finished, but its build is not listed. Replaying on the newer
+        # census gives it A instead and wrongly queues this build on B (run 49109905917).
+        label = "glaeda-trusted-next-signing"
+        runners = [{"id": i, "name": name, "os": "macOS", "status": "online", "busy": False,
+                    "labels": [{"name": label}, {"name": "glaeda-runner-" + name}]}
+                   for i, name in enumerate(("a-glaeda", "b-glaeda"), 1)]
+        census = {"schema": "runner-state/v1", "repository": env["GITHUB_REPOSITORY"], "complete": True,
+                  "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(), "repository_runners": runners,
+                  "runner_groups": {"glaeda-minis": []}, "scale_sets": {}}
+        env.update(SPARE_READ_TOKEN="spare", GITHUB_TOKEN="fixture", GITHUB_RUN_ID="2", NIGHTLY_NEXT_SIGNER_ORDER="a,b",
+                   CI_RUNNER_STATE=base64.b64encode(gzip.compress(json.dumps(census).encode())).decode())
+        # Only the transport is a fixture. Run the workflow's own command and sparse helper.
+        transport = checkout / "scripts/ci/deadline_http.py"
+        self.assertTrue(transport.is_file())
+        with transport.open("a") as file:
+            file.write("""
+def request(req, timeout, **kwargs):
+    import json, os
+    path = req.full_url.split("?")[0]
+    if path.endswith("/actions/jobs/11/logs"):
+        assert "Authorization" not in req.headers and kwargs["follow_redirects"]
+        assert kwargs["max_bytes"] == 4_000_000 and timeout <= 10
+        if req.get_header("Authorization") == "Bearer spare":
+            return 403, b"forbidden", {}
+        assert req.get_header("Authorization") == "Bearer fixture"
+        if os.environ.get("LOG_MISSING"):
+            return 404, b"missing", {}
+        return 200, b'nightly-next signer: host=b pin=["glaeda-trusted-next-signing","glaeda-runner-b-glaeda"]', {}
+    if path.endswith("/nightly.yml/runs"):
+        data = {"workflow_runs": [{"id": 1, "head_branch": "nightly-next", "event": "push", "status": "in_progress"}]}
+    else:
+        earlier = path.endswith("/runs/1/jobs")
+        data = {"jobs": [{"id": 11 if earlier else 12, "name": "pick-nightly-next-signer",
+                          "started_at": "2026-12-13T12:00:00Z", "status": "completed" if earlier else "in_progress"}]}
+    return 200, json.dumps(data).encode(), {}
+""")
+        # A stale root checkout must never win over the sparse checkout.
+        stale = Path(env["GITHUB_WORKSPACE"]) / "scripts/ci/nightly_next_signer_pick.py"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("raise SystemExit(47)")
+        output = Path(env["GITHUB_OUTPUT"])
+        for missing, host in (("", "a"), ("1", "b")):
+            env["LOG_MISSING"] = missing
+            output.write_text("")
+            log = run("bash", "-eo", "pipefail", "-c", command)
+            self.assertIn(f"host={host}", output.read_text().splitlines(), log)
+            self.assertEqual("earlier pick 11 took" in log, not missing, log)
 
 
 if __name__ == "__main__":

@@ -100,9 +100,9 @@ extension RootTab {
     var title: String {
         switch self {
         case .chief: "Chief"
-        case .workspaces: "Workspaces"
+        case .workspaces: MobileNavigationText.workspacesTab
         case .feed: "Feed"
-        case .settings: "Settings"
+        case .settings: MobileNavigationText.settings
         case .search: "Search"
         }
     }

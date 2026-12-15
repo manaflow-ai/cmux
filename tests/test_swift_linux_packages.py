@@ -239,6 +239,8 @@ def check_mac_fallback_args(failures: list[str]) -> None:
     try:
         (scratch / "scripts/ci").mkdir(parents=True)
         shutil.copy(ROOT / "scripts/ci/timeout.sh", scratch / "scripts/ci/timeout.sh")
+        # The step judges each row with mac_fallback_row.py (passed, failed or no-runner); without it every row reads failed.
+        shutil.copy(ROOT / "scripts/ci/mac_fallback_row.py", scratch / "scripts/ci/mac_fallback_row.py")
         # The fetch writes a client that records its arguments, one JSON line per submission.
         (scratch / "scripts/ci/fleet_client_fetch.py").write_text(
             "import pathlib, sys\n"
@@ -290,12 +292,59 @@ def check_mac_fallback_args(failures: list[str]) -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def check_listed_fleet_priority(failures: list[str]) -> None:
+    """The listed group's fleet suites, run with a stand-in client: a base push asks the fleet's base-verdict
+    class, a pull request keeps pr. At pr, base runs' listed suites sat "still queued after 10/20/30 min (class
+    light)" behind the pull request backlog and ended exit 124 having run nothing (run 49140765464 at ce643ef6),
+    so each base run held the workflow's concurrency group for about an hour while every newer push replaced the
+    one pending run, which then ended cancelled with no jobs (runs 49141611474 to 49147332816)."""
+    import json
+    import yaml
+
+    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-linux-packages"]
+    step = next((st for st in job["steps"] if st.get("id") == "fleet-suites"), None)
+    if step is None:
+        failures.append(f"{WORKFLOW.name}: the listed group has no fleet-suites step")
+        return
+    if "EVENT_NAME" not in (step.get("env") or {}):
+        failures.append(f"{WORKFLOW.name}: the fleet-suites step has no EVENT_NAME, so it cannot tell a base push")
+    scratch = Path(tempfile.mkdtemp(prefix="swift-listed-fleet-"))
+    try:
+        (scratch / "scripts/ci").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/ci/timeout.sh", scratch / "scripts/ci/timeout.sh")
+        (scratch / "scripts/ci/swift-linux-packages.txt").write_text("Packages/Shared/Listed ListedTests\n")
+        (scratch / "client").mkdir()
+        (scratch / "client/ci-client.py").write_text(
+            "import json, os, sys\nopen(os.environ['FAKE_CLIENT_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        (scratch / "tmp").mkdir()
+        log = scratch / "client.log"
+        env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(scratch / "tmp"), "HOME": str(scratch),
+               "GITHUB_STEP_SUMMARY": str(scratch / "summary.md"), "GITHUB_WORKSPACE": str(scratch),
+               "JOB_STARTED_AT": str(int(time.time())), "JOB_MINUTES": "45", "HEAD_SHA": "0" * 40,
+               "CLIENT": str(scratch / "client"), "LISTED_ROWS": "*", "CMUX_CI_CONTROLLER": "http://controller.invalid"}
+        for event, want in (("push", "base-verdict"), ("pull_request", "pr")):
+            log.unlink(missing_ok=True)
+            r = subprocess.run(["bash", "-uo", "pipefail", "-c", step["run"]], cwd=scratch,
+                               env={**env, "EVENT_NAME": event}, capture_output=True, text=True, timeout=120)
+            sent = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            if r.returncode != 0 or len(sent) != 1:
+                failures.append(f"fleet-suites on a {event} sent {len(sent)} of 1 suites (exit {r.returncode}): "
+                                f"{r.stdout[-600:]}{r.stderr[-600:]}")
+            for argv in sent:
+                got = argv[argv.index("--priority") + 1] if "--priority" in argv else None
+                if got != want:
+                    failures.append(f"fleet-suites on a {event} asked --priority {got}, not {want}: {argv}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def main() -> int:
     failures: list[str] = []
     check_rows(failures)
     check_workflow(failures)
     check_script(failures)
     check_mac_fallback_args(failures)
+    check_listed_fleet_priority(failures)
     for f in failures:
         print(f"FAIL: {f}")
     if failures:

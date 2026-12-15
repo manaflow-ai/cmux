@@ -159,6 +159,23 @@ class IdleRelease(unittest.TestCase):
         self.assertEqual(rows[0]["idle_s"], 120)
         self.assertIsNone(rows[1]["holder"])
 
+    def test_dev_apps_reads_an_ios_live_pairs_own_lease(self):
+        pair = self.home / "ios-live/pairs/1"
+        (pair / "lease").mkdir(parents=True)
+        (pair / "lease/owner.json").write_text(json.dumps({"owner": "dev@phone", "since": NOW - 600,
+                                                           "until": NOW + 600}))
+        leased = pair / "mac-dd/Build/Products/Debug/cmux DEV livepair-h-1.app"
+        unleased = self.home / "ios-live/pairs/2/mac-dd/Build/Products/Debug/cmux DEV livepair-h-2.app"
+        ps = "\n".join([f"  201 Fri Dec 11 06:00:00 2026 {leased}/Contents/MacOS/cmux DEV",
+                        f"  202 Fri Dec 11 06:00:00 2026 {unleased}/Contents/MacOS/cmux DEV"])
+        rows = loop.dev_apps([], ps)
+        self.assertEqual([(r["pid"], r["kind"], r["holder"]) for r in rows],
+                         [(201, "ios-live", "dev@phone"), (202, "ios-live", None)])
+        self.assertEqual(rows[0]["lease_id"], "ios-live:pairs/1")
+        self.assertIsNone(rows[1]["lease_id"])
+        (pair / "lease/owner.json").write_text(json.dumps({"owner": "dev@phone", "until": NOW - 1}))
+        self.assertIsNone(loop.dev_apps([], ps)[0]["lease_id"])  # an expired lease holds nothing
+
 
 if __name__ == "__main__":
     unittest.main()

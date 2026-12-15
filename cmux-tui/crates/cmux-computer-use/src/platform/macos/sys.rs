@@ -340,16 +340,26 @@ impl Cf {
         string_of(self.0)
     }
 
+    /// Whether the value is an array, including an empty array.
+    pub fn is_array(&self) -> bool {
+        // SAFETY: CFArrayGetTypeID takes no arguments.
+        self.type_id() == unsafe { CFArrayGetTypeID() }
+    }
+
+    /// The items of a CFArray, retained as the iterator reaches them.
+    /// The borrowed array remains live for the whole iterator.
+    pub fn iter_items(&self) -> impl Iterator<Item = Cf> + '_ {
+        // SAFETY: only read the count from a CFArray.
+        let n = unsafe { if self.is_array() { CFArrayGetCount(self.0) } else { 0 } };
+        (0..n).filter_map(move |i| {
+            // SAFETY: self is the live array and i is within its count.
+            Cf::retained(unsafe { CFArrayGetValueAtIndex(self.0, i) })
+        })
+    }
+
     /// The items of a CFArray, retained.
     pub fn items(&self) -> Vec<Cf> {
-        // SAFETY: checked to be a CFArray before indexing.
-        unsafe {
-            if self.type_id() != CFArrayGetTypeID() {
-                return Vec::new();
-            }
-            let n = CFArrayGetCount(self.0);
-            (0..n).filter_map(|i| Cf::retained(CFArrayGetValueAtIndex(self.0, i))).collect()
-        }
+        self.iter_items().collect()
     }
 
     /// The values of a CFDictionary, retained (empty for anything else).
@@ -537,9 +547,33 @@ pub fn paused_by_kernel(pid: i32) -> bool {
     n == size && super::roles::paused_by_kernel(info.pbi_flags)
 }
 
+/// The scheduler priority of `pid`'s threads (`pti_priority`): 4 is the
+/// background band macOS puts a napping app in, 31 and up a normal app. One
+/// `proc_pidinfo`; `None` when it cannot be read.
+pub fn task_priority(pid: i32) -> Option<i32> {
+    // SAFETY: a zeroed plain C struct and its exact size.
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_taskinfo>() as libc::c_int;
+    // SAFETY: the buffer is `info`, `size` bytes, alive for the call.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTASKINFO,
+            0,
+            (&mut info as *mut libc::proc_taskinfo).cast(),
+            size,
+        )
+    };
+    (n == size).then_some(info.pti_priority)
+}
+
 /// A symbol looked up at run time (private or obsoleted API).
 pub fn symbol(name: &CStr) -> Option<*mut c_void> {
     // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name.
     let p = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     (!p.is_null()).then_some(p)
 }
+
+#[cfg(test)]
+#[path = "sys_tests.rs"]
+mod tests;

@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useRef, useState } from "react";
 import { Input } from "../../../ui/Input";
 import { categoryById, homes } from "../categories";
-import { useSettingsState, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import {
   checklistGroups,
   filterGroups,
@@ -55,7 +55,16 @@ const GROUP_TITLE: Record<ChecklistGroupId, string> = {
 
 export function CustomizeChecklistCard() {
   const store = useStore();
-  const state = useSettingsState();
+  const state = useSettingsSelector(
+    (s) => ({
+      rows: s.rows,
+      managed: s.managed,
+      connected: s.connected,
+      readable: s.readable,
+      devBuild: s.host?.dev_build === true,
+    }),
+    shallowEqual,
+  );
   const queryClient = useQueryClient();
   const library = useQuery(libraryQuery(store));
   const standup = useQuery(standupQuery(store));
@@ -63,7 +72,7 @@ export function CustomizeChecklistCard() {
   const working = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const devBuild = state.host?.dev_build === true;
+  const { devBuild } = state;
   const rows = useMemo(() => {
     const shown = (row: (typeof schema.rows)[number]) => {
       const home = homes.get(row.key);
@@ -77,9 +86,9 @@ export function CustomizeChecklistCard() {
   }, [devBuild]);
   const groups = checklistGroups({
     rows,
-    value: (key) => valueOf(state, key),
+    value: (key) => valueOf(store.getSnapshot(), key),
     locked: (key) => {
-      const managed = managedOf(state, key);
+      const managed = managedOf(store.getSnapshot(), key);
       if (managed) return managedText(managed);
       if (busy) return t("settingsPage.customizeChecklist.busy");
       if (!state.connected || !state.readable) return t("settingsPage.customizeChecklist.connecting");

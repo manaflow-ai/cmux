@@ -96,6 +96,7 @@ jobs:
             git -C "$GITHUB_WORKSPACE" clean -ffdxq
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |

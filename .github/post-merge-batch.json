@@ -611,6 +611,7 @@
         "tests/test_ci_affected_jobs.py",
         "webviews/src/pages/shared/generated/pageRouter.ts",
         ".github/actions/ghostty-zig-packages/**",
+        ".github/actions/ci-infra-lay/**",
         ".github/workflows/nightly.yml",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json",
@@ -735,7 +736,8 @@
         ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py",
         "schemas/settings/source/agent-pane-display.json",
         "scripts/ci/**",
-        "schemas/theme/theme-sides.json"
+        "schemas/theme/theme-sides.json",
+        ".github/actions/ci-infra-lay/**"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },

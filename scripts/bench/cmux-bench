@@ -508,24 +508,37 @@ def cmd_for_paths(argv: list[str]) -> int:
 
 
 def _base_dirs(plan: dict) -> list[str]:
-    """The top folders a base run needs: scripts/ and docs/ (the bench tooling and its map), each matched path's,
-    and each path a bench command names. A sparse worktree of these takes seconds; the whole tree takes ~30."""
+    """The top folders a base run needs: scripts/, docs/ and ci/ (the bench tooling, its map and ci/steps.toml), each matched path's,
+    and each path a bench command names (including `cd <dir>`). A sparse worktree of these takes seconds; the whole
+    tree takes ~30."""
     from benchlib import relevance
 
-    dirs = {"scripts", "docs"}
+    # ci/: the bench tooling's own map reads ci/steps.toml (relevance.STEPS). A base without it loaded a fraction of
+    # the rules and ran the self-bench ~30% faster than any head (cmux#84455: 0.17 s at head, red against its base).
+    dirs = {"scripts", "docs", "ci"}
     for ar in plan["areas"]:
         if not ar.get("run"):
             continue
         dirs.update(p.split("/", 1)[0] for p in ar.get("paths") or () if "/" in p)
         for cmd in ar["run"]:
-            dirs.update(t.split("/", 1)[0] for t in cmd.split() if "/" in t and not t.startswith(("/", "-"))
-                        and (relevance.ROOT / t.split("/", 1)[0]).is_dir())
+            tokens = cmd.split()
+            for i, t in enumerate(tokens):
+                if t == "cd" and i + 1 < len(tokens):
+                    top = tokens[i + 1].split("/", 1)[0]
+                    if top and not top.startswith(("/", "-")) and (relevance.ROOT / top).is_dir():
+                        dirs.add(top)
+                if "/" in t and not t.startswith(("/", "-")):
+                    top = t.split("/", 1)[0]
+                    if (relevance.ROOT / top).is_dir():
+                        dirs.add(top)
     return sorted(dirs)
 
 
 def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
     """A detached sparse worktree of REF (only DIRS, cone mode) in a fresh temp directory, or None and why
-    (fail open)."""
+    (fail open). Symlinks untracked node_modules from the main checkout so JS/TS benches (`cd webviews && bun ...`)
+    can run at HEAD^1 without reinstalling dependencies (without this, base runs crash on missing packages and leave
+    slow shared runners falsely marked regressed against the nightly baseline, cmux#79375)."""
     import shutil
     import tempfile
 
@@ -541,6 +554,16 @@ def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
             subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
             shutil.rmtree(tmp, ignore_errors=True)
             return None, (res.stderr.strip().splitlines() or [f"exit {res.returncode}"])[-1][:200]
+    base_path = Path(tmp)
+    for sub in ("", *dirs):
+        src_nm = (relevance.ROOT / sub / "node_modules") if sub else (relevance.ROOT / "node_modules")
+        dst_dir = (base_path / sub) if sub else base_path
+        dst_nm = dst_dir / "node_modules"
+        if src_nm.is_dir() and dst_dir.is_dir() and not dst_nm.exists():
+            try:
+                dst_nm.symlink_to(src_nm)
+            except OSError:
+                pass
     return tmp, ""
 
 
@@ -563,7 +586,12 @@ def _report_runs(results: list[dict], markdown: bool, as_json: bool) -> int:
                     base_s += " at base, this runner"
                 reps = ", ".join(f"{x:.3f}" for x in r.get("repeats_s") or [])
                 budget += f" / baseline {base_s} ({r['verdict']}; repeats {reps or '-'})"
-            line = f"{r['status']:12s} {took}{budget}  {r['cmd']}" + (f"  ({r['detail']})" if r["detail"] else "")
+                if r.get("base_s") is not None and r.get("baseline_source") != "base":
+                    breps = ", ".join(f"{x:.3f}" for x in r.get("base_repeats_s") or [])
+                    budget += (f" / base {r['base_s']:.3f} s on this runner (repeats {breps}; red above "
+                               f"{r['base_limit_s']:.3f} s)")
+            note = "; ".join(x for x in (r.get("detail"), r.get("base_detail")) if x)
+            line = f"{r['status']:12s} {took}{budget}  {r['cmd']}" + (f"  ({note})" if note else "")
             print(("- " if markdown else "  ") + line)
     for r in results:
         if r["status"] in (relevance.MISSING, relevance.ERROR, relevance.TIMEOUT):
@@ -574,16 +602,25 @@ def _report_runs(results: list[dict], markdown: bool, as_json: bool) -> int:
                   f"({', '.join(r['areas'])})", file=sys.stderr)
         elif r.get("verdict") == "over-nightly-base-too":
             print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
-                  f"the {r['baseline_area']} nightly baseline {r['baseline_s']} s, but within 15% of its base on this "
-                  f"runner ({r['base_s']} s; base repeats {r['base_repeats_s']}): this runner is slow, not the "
-                  f"change, so this is a notice, not a red", file=sys.stderr)
+                  f"the {r['baseline_area']} nightly baseline {r['baseline_s']} s, but within the noise band of its "
+                  f"base on this runner ({r['base_s']} s, red above {r['base_limit_s']} s; base repeats "
+                  f"{r['base_repeats_s']}): this runner is slow, not the change, so this is a notice, not a red",
+                  file=sys.stderr)
+        elif r.get("verdict") == "base-not-measured":
+            print(f"::warning title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
+                  f"the {r['baseline_area']} nightly baseline {r['baseline_s']} s, but {r.get('base_detail')}; a "
+                  f"nightly value from another host is not a red alone (fail open)", file=sys.stderr)
         elif r.get("verdict") == "slower-than-base":
-            print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is more than 15% over "
-                  f"its base on this runner ({r['baseline_s']} s; base repeats {r['base_repeats_s']}); no nightly "
-                  f"baseline for this machine class, so this is a notice, not a red", file=sys.stderr)
+            print(f"::notice title=Bench vs base::{r['cmd']}: every repeat ({r['repeats_s']}) is over its base on "
+                  f"this runner ({r['baseline_s']} s, red above {r['base_limit_s']} s; base repeats "
+                  f"{r['base_repeats_s']}); no nightly baseline for this machine class, so this is a notice, not a "
+                  f"red", file=sys.stderr)
         elif r["status"] == relevance.REGRESSED:
+            extra = f" ({r['base_detail']})" if r.get("base_detail") else ""
             print(f"cmux-bench: for-paths: {r['cmd']}: every repeat ({r['repeats_s']}) is over the "
-                  f"{r['baseline_area']} baseline {r['baseline_s']} s by more than 15%", file=sys.stderr)
+                  f"{r['baseline_area']} baseline {r['baseline_s']} s by more than 15% and over its base on this "
+                  f"runner ({r.get('base_s')} s; base repeats {r.get('base_repeats_s')}) by more than its noise "
+                  f"band (red above {r.get('base_limit_s')} s){extra}", file=sys.stderr)
     return 1 if over else 0
 
 

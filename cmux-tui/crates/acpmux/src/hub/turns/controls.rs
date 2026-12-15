@@ -213,6 +213,13 @@ impl Hub {
         mode_id: &str,
         granted: bool,
     ) -> Result<Value, RpcError> {
+        let config_only = session.read_meta(|meta| {
+            meta.modes.as_ref().is_none_or(Value::is_null)
+                && super::permission_modes::config_modes(meta.config_options.as_deref()).is_some()
+        });
+        if config_only {
+            return self.set_config_as(session, "mode", json!(mode_id), granted).await;
+        }
         // The mode the chat already records (a start's, a wake's or a policy's set of the same
         // mode), read before the harness's answer writes it: the harness is still told, but the
         // log gets no `mode` record (idle-gpu-disk). Only a declared mode: a harness's undeclared
@@ -312,6 +319,10 @@ impl Hub {
         };
         let r = if config_id == "effort"
             && let Some(answer) = self.set_muse_effort(session, &value).await?
+        {
+            answer
+        } else if config_id == "effort"
+            && let Some(answer) = self.set_meta_effort(session, &value).await?
         {
             answer
         } else {
@@ -430,21 +441,13 @@ impl Hub {
             return Ok(json!({"applied": applied}));
         }
         // Prefer the config option named "model" when the agent exposes one.
-        let has_model_option = session
-            .meta()
-            .config_options
-            .as_deref()
-            .and_then(Value::as_array)
-            .map(|opts| opts.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")))
-            .unwrap_or(false);
-        if has_model_option {
+        // Read `session.meta()` once so a concurrent config_options update cannot clear the
+        // "model" entry between checking for it and resolving it.
+        let model_option = {
             let meta = session.meta();
-            let option = meta
-                .config_options
-                .as_deref()
-                .and_then(Value::as_array)
-                .and_then(|opts| opts.iter().find(|o| o["id"] == "model"))
-                .unwrap();
+            model_config_option(meta.config_options.as_deref()).cloned()
+        };
+        if let Some(option) = model_option.as_ref() {
             let value = Value::String(
                 crate::model_catalog::resolve(option, model_id)
                     .map_err(RpcError::invalid_params)?,
@@ -531,5 +534,33 @@ impl Hub {
         // Its running Claude Code takes the name too (`live_name.rs`).
         self.rename_live_claude(session);
         Ok(())
+    }
+}
+
+/// Returns the `"model"` config option from a session's `config_options` array, if present.
+fn model_config_option(config_options: Option<&Value>) -> Option<&Value> {
+    config_options
+        .and_then(Value::as_array)
+        .and_then(|opts| opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model")))
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod controls_tests {
+    use super::*;
+
+    #[test]
+    fn model_config_option_handles_missing_cleared_and_malformed_entries() {
+        assert!(model_config_option(None).is_none());
+        assert!(model_config_option(Some(&json!(null))).is_none());
+        assert!(model_config_option(Some(&json!([]))).is_none());
+        assert!(model_config_option(Some(&json!([null, 42, {"id": 7}, {"id": "mode"}]))).is_none());
+
+        let opts = json!([
+            null,
+            {"id": "mode", "currentValue": "auto"},
+            {"id": "model", "currentValue": "sonnet"}
+        ]);
+        let found = model_config_option(Some(&opts)).expect("model option");
+        assert_eq!(found["currentValue"], "sonnet");
     }
 }
