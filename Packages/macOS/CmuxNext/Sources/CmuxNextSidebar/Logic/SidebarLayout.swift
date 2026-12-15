@@ -185,6 +185,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
         var firstSection = true, statusShown = false, statusListed = false
         var projectsHeaded = false, recentsPlaced = false
+        var addMachinePlaced = false
         // Projects' "Show N more" and the Recents list, once, right after the last computer's rows.
         func placeRecents() {
             guard let recents, !recentsPlaced else { return }
@@ -193,9 +194,16 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             Self.appendRecents(recents, firstRow: rows.isEmpty, options: o, metrics: m, to: &rows, y: &y)
             if rows.count != before { firstSection = false }
         }
+        func placeAddMachine() {
+            guard recents == nil, !addMachinePlaced else { return }
+            addMachinePlaced = true
+            Self.appendAddMachine(sections, metrics: m, to: &rows, y: &y)
+            firstSection = false
+        }
         for (sectionIndex, section) in sections.enumerated() {
             if let lastMachine, sectionIndex > lastMachine {
                 placeRecents()
+                placeAddMachine()
                 let before = y
                 chats.placeEarlier(&y)
                 // History drawn above: the sections after it no longer start the list.
@@ -497,6 +505,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             openGapIfNeeded(section: section.id, group: nil, index: nodes.count)
         }
         placeRecents()
+        placeAddMachine()
         chats.placeEarlier(&y)
         y += m.bottomPadding
         var layout = SidebarLayout(

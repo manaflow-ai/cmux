@@ -14,6 +14,7 @@ enum Strings {
     static var closeRefused: String { String(localized: "sidebar.close.refused", defaultValue: "The workspace could not be closed.", bundle: .localizedModule) }
     static var dismissCard: String { String(localized: "sidebar.card.dismiss", defaultValue: "Dismiss", bundle: .localizedModule) }
     static var newWorkspace: String { String(localized: "sidebar.newWorkspace", defaultValue: "New Workspace", bundle: .localizedModule) }
+    static var addMachine: String { String(localized: "sidebar.addMachine", defaultValue: "Add Machine…", bundle: .localizedModule) }
     /// This Mac's machine header button: its tooltip and VoiceOver label.
     static var shareScreen: String { String(localized: "sidebar.machine.shareScreen", defaultValue: "Share screen", bundle: .localizedModule) }
     static var sharingScreen: String { String(localized: "sidebar.machine.sharingScreen", defaultValue: "Sharing screen", bundle: .localizedModule) }

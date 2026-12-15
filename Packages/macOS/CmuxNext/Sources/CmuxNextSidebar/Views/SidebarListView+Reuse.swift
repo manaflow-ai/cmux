@@ -104,8 +104,9 @@ extension SidebarListViewComponents {
                 guard let self else { return false }
                 return SidebarFoldAction(list: self).toggle(key)
             }
-        case (.listHeader, let view as ListHeaderRowView):
-            view.screenButton.onPress = { [weak self] in self?.model.send(.shareScreen(.local)) }
+        case let (.listHeader(header), view as ListHeaderRowView):
+            view.screenButton.onPress = header == .projects ? { [weak self] in self?.model.send(.shareScreen(.local)) } : nil
+            view.addMachineButton.onPress = header == .addMachine ? { [weak self] in self?.onAddMachine?() } : nil
         case let (.section(sectionID), view as SectionHeaderRowView):
             if case let .machine(machine) = sectionID {
                 view.allowsAdd = true
