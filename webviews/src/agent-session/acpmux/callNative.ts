@@ -1,9 +1,10 @@
 import { postNative } from "./native";
 import { pageClientLink, whenPageClientBack } from "./sendWhenReady";
 
-/// The page's own actions a send makes, which wait for the page's next client while it is away
-/// (sendWhenReady.ts `pageClientLink`) instead of going to the app, which has none of them.
-const WAITS_FOR_CLIENT = new Set(["chat.send"]);
+/// The page's own chat lifecycle/send actions, which wait for the page's client while it is
+/// connecting or away (sendWhenReady.ts `pageClientLink`) instead of going to the app, which has
+/// none of them.
+const WAITS_FOR_CLIENT = new Set(["chat.new", "chat.send", "chat.select"]);
 
 export function callNative<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   const direct = window.cmuxAcpmuxActions?.[method];

@@ -1889,13 +1889,25 @@ export function NewTabScreen(props: Props) {
     );
   }, [readyField, inputToken]);
 
+  // A URL submitted in `#nt-boot` opens via the host immediately; prompts wait until handshake
+  // delivers `startCwd`/`runMode`/`lastAgent` and, when no cached harness is known yet, until
+  // acpmux's initial catalog arrives (so a cold tab never falsely jumps to Harness Setup).
+  const bootSubmitsAddress =
+    pendingBootSubmit !== null &&
+    !pendingBootSubmit.cmd &&
+    !shell &&
+    isAddress(typed.trim(), home, commandNames.leading);
+  const bootSubmitWaitsForHost =
+    pendingBootSubmit !== null &&
+    !bootSubmitsAddress &&
+    (props.startPending === true || (!harness && !harnessesListed && snapshot.connection === "connecting"));
   useEffect(() => {
-    if (!pendingBootSubmit) return;
+    if (!pendingBootSubmit || bootSubmitWaitsForHost) return;
     const pending = pendingBootSubmit;
     setPendingBootSubmit(null);
     if (pending.cmd) askNow.current();
     else submitNow.current(pending.alt);
-  }, [pendingBootSubmit]);
+  }, [pendingBootSubmit, bootSubmitWaitsForHost]);
 
   // MarkdownField owns the contenteditable's sizing and scroll; `.nt-field` gives the geometry.
   // Focus on screen appearance (in the commit, so an adopted spare has focus before the next key) and Cmd-L (FOCUS_LOCATION_EVENT) only, so updates or clicks never move the caret or restart its blink.
