@@ -574,6 +574,25 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                             if succeeds.is_empty() { "-".into() } else { succeeds.join(", ") },
                         );
                     }
+                    for row in v["mesh"].as_array().into_iter().flatten() {
+                        let roles: Vec<&str> = row["roles"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|r| r["address"].as_str())
+                            .collect();
+                        println!(
+                            "{}/{}\troles: {}\tvia: hub",
+                            row["host"].as_str().unwrap_or_default(),
+                            row["name"].as_str().unwrap_or_default(),
+                            roles.join(", "),
+                        );
+                    }
+                    if let Some(why) = v["meshError"].as_str() {
+                        eprintln!("other machines' roles not known: the hub read failed: {why}");
+                    } else if v["meshRead"] == Value::Bool(false) {
+                        eprintln!("other machines' roles not known: no hub book read yet");
+                    }
                 }
                 "claim" => println!(
                     "{} holds {}",
