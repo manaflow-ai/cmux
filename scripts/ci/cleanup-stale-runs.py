@@ -468,10 +468,16 @@ def main() -> int:
     # One read per commit in the inventory: on 2026-11-22 the report-only schedule read commits/{sha}/pulls for 227
     # old runs of 19 commits, twice an hour, from the GITHUB_TOKEN hour the production promote gates read. A pull
     # request that closes during the pass only shows in the next one, and cleanup reads again before it acts.
+    # It also stops once MAX_ACTIONS runs are eligible: the report names, and cleanup acts on, only those first ones,
+    # in listing order. On 2026-12-13 (run 49157815002) it read 89 commits to name 82 eligible runs and printed 25.
     commit_prs: dict[str, list[dict[str, Any]]] = {}
+    full = False
     try:
         for status in ("queued", "in_progress"):
             for run in janitor.runs(status):
+                if len(eligible) >= max_actions:
+                    full = True
+                    break
                 if not may_be_eligible(run, now=now, min_age_seconds=min_age_minutes * 60):
                     continue
                 sha = run.get("head_sha", "")
@@ -486,7 +492,7 @@ def main() -> int:
         return 1
 
     mode = "CLEANUP" if cleanup_requested else "DRY-RUN"
-    print(f"stale-run-janitor: {mode}; eligible={len(eligible)}; limit={max_actions}")
+    print(f"stale-run-janitor: {mode}; eligible={len(eligible)}{'+' if full else ''}; limit={max_actions}")
     if not cleanup_requested:
         for run, reason in eligible[:max_actions]:
             print(f"would process run {run.get('id')} ({run.get('status')}, {reason})")

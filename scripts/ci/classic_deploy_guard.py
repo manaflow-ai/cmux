@@ -13,6 +13,12 @@ listed in `deploy_guard.teammates` (classic is their product: Leo, 2026-11-04, "
 to merge wherever"). Anything else is refused: our lanes' pull requests without the label, outside contributors,
 bots and direct pushes. Unreadable answers refuse too.
 
+The label counts only when a person put it there: the pull request's last `labeled` event for it (read from its
+issue events, with no `unlabeled` after it) must name a `User` actor, not acting through a GitHub App, whose login
+and immutable id are Leo's (`deploy_guard.label_adders`) or a teammate's. On 2026-12-13 an agent's GitHub App
+(a Bot actor) added the label to #60711 sixteen minutes after its merge, and the guard took that for Leo's OK. A
+label whose adder cannot be read refuses too.
+
 `check` exits 1 on a refusal; .github/workflows/classic-deploy-guard.yml then runs `cancel`, which cancels the
 Vercel production deployment of that commit while it is still queued or building, and docs-channels.yml does not
 deploy. When `check` passes a push, the workflow runs `ensure`: Vercel's Git integration skipped most main pushes
@@ -82,6 +88,7 @@ FINISHED = frozenset({"READY", "ERROR", "CANCELED"})
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from classic_api_guard import glob_regex  # noqa: E402  (one glob dialect for every classic guard)
+import github_api  # noqa: E402
 
 
 class Unreadable(RuntimeError):
@@ -114,17 +121,69 @@ def deployed_paths(config: dict, paths: Iterable[str]) -> list[str]:
     return [p for p in paths if any(r.match(p) for r in include) and not any(r.match(p) for r in exclude)]
 
 
-def approval(config: dict, pr: dict) -> str | None:
-    """Why PR may redeploy classic, or None."""
+def _person(guard: dict, actor: dict | None) -> str | None:
+    """The login of ACTOR when it is a person who may approve classic changes (label_adders or teammates), or None."""
+    actor = actor or {}
+    if actor.get("type") != "User":
+        return None
+    for who in [*guard.get("label_adders", []), *guard.get("teammates", [])]:
+        if actor.get("login") == who["login"] and actor.get("id") == who["id"]:
+            return who["login"]
+    return None
+
+
+def label_adder(guard: dict, events: list[dict]) -> tuple[str | None, str]:
+    """(approver login, or None; who added it) from a pull request's issue EVENTS: the last `labeled` event of the
+    guard's label, which must not be followed by an `unlabeled` one. An event made through a GitHub App
+    (performed_via_github_app) is the App's, whatever user it names."""
+    last: dict | None = None
+    for event in events:
+        if str((event.get("label") or {}).get("name")) != guard["label"]:
+            continue
+        if event.get("event") == "labeled":
+            last = event
+        elif event.get("event") == "unlabeled":
+            last = None
+    if last is None:
+        return None, "no labeled event"
+    actor = last.get("actor") or {}
+    login = str(actor.get("login"))
+    if last.get("performed_via_github_app"):
+        app = (last.get("performed_via_github_app") or {}).get("slug")
+        return None, f"{login} through the GitHub App {app}"
+    who = _person(guard, actor)
+    return who, (login if who else f"{login} ({actor.get('type')}), who is not in deploy_guard.label_adders "
+                 "or teammates")
+
+
+def approval(config: dict, pr: dict, events_of: Callable[[int], list[dict]] | None = None) -> str | None:
+    """Why PR may redeploy classic, or None. EVENTS_OF(number) reads the pull request's issue events: the label
+    approves only when a person in label_adders or teammates added it."""
+    approved, _ = approval_why(config, pr, events_of)
+    return approved
+
+
+def approval_why(config: dict, pr: dict,
+                 events_of: Callable[[int], list[dict]] | None = None) -> tuple[str | None, str]:
+    """(why PR may redeploy classic, or None; why a carried label did not count, or "")."""
     guard = config["deploy_guard"]
-    labels = {str(label.get("name")) for label in pr.get("labels") or []}
-    if guard["label"] in labels:
-        return f"#{pr.get('number')} carries Leo's `{guard['label']}` label"
+    number = pr.get("number")
     user = pr.get("user") or {}
     for mate in guard.get("teammates", []):
         if user.get("login") == mate["login"] and user.get("id") == mate["id"] and user.get("type") != "Bot":
-            return f"#{pr.get('number')} is teammate {mate['login']}'s classic work"
-    return None
+            return f"#{number} is teammate {mate['login']}'s classic work", ""
+    labels = {str(label.get("name")) for label in pr.get("labels") or []}
+    if guard["label"] not in labels:
+        return None, ""
+    if events_of is None:
+        return None, f"who added `{guard['label']}` to #{number} was not read"
+    try:
+        who, by = label_adder(guard, events_of(int(number)))
+    except Exception as exc:  # noqa: BLE001  (an unread adder cannot show a person approved)
+        return None, f"who added `{guard['label']}` to #{number} could not be read ({exc})"
+    if who:
+        return f"#{number} carries the `{guard['label']}` label {who} added", ""
+    return None, f"#{number}'s `{guard['label']}` label was added by {by}, not by a person who may approve"
 
 
 def merged_pr(pulls: list[dict], sha: str, branch: str) -> dict | None:
@@ -139,7 +198,8 @@ def merged_pr(pulls: list[dict], sha: str, branch: str) -> dict | None:
 
 
 def judge(config: dict, commits: list[str], files_of: Callable[[str], list[str]],
-          pulls_of: Callable[[str], list[dict]], branch: str = "main") -> tuple[list[str], list[str]]:
+          pulls_of: Callable[[str], list[dict]], branch: str = "main",
+          events_of: Callable[[int], list[dict]] | None = None) -> tuple[list[str], list[str]]:
     """(refusals, notices) for COMMITS landing on BRANCH. Any exception from a reader is a refusal.
 
     Every commit is judged by its own changed paths, a rename's old and new name both: never by whether a path
@@ -165,9 +225,12 @@ def judge(config: dict, commits: list[str], files_of: Callable[[str], list[str]]
             refusals.append(f"{sha[:12]} changes {shown} with no pull request merged into {branch} behind it "
                             "(a direct push)")
             continue
-        why = approval(config, pr)
+        why, not_counted = approval_why(config, pr, events_of)
         if why:
             notices.append(f"{sha[:12]} changes {shown}: approved, {why}")
+        elif not_counted:
+            refusals.append(f"{sha[:12]} (#{pr.get('number')} by {(pr.get('user') or {}).get('login')}) changes "
+                            f"{shown}: {not_counted}")
         else:
             refusals.append(f"{sha[:12]} (#{pr.get('number')} by {(pr.get('user') or {}).get('login')}) changes "
                             f"{shown} without Leo's `{config['deploy_guard']['label']}` label")
@@ -176,68 +239,29 @@ def judge(config: dict, commits: list[str], files_of: Callable[[str], list[str]]
 
 # --- GitHub and Vercel readers -------------------------------------------------------------------------------------
 
-# How long one request may wait for a rate limit to reset, and how many times it retries, before it refuses as
-# unreadable. The refused deploy is cancelled only while Vercel still builds it, so the wait stays short. Every wait
-# is at least RATE_LIMIT_MIN_WAIT_S, so a "retry-after: 0" answer cannot spin.
-RATE_LIMIT_WAIT_S = 120.0
-RATE_LIMIT_RETRIES = 3
-RATE_LIMIT_MIN_WAIT_S = 1.0
+# The shared client waits through a full GitHub installation-budget window,
+# while job_deadline.py refuses a reset that would run into the runner's kill.
+RATE_LIMIT_WAIT_S = github_api.DEFAULT_MAX_WAIT_S
+RATE_LIMIT_RETRIES = github_api.DEFAULT_RETRIES
+RATE_LIMIT_MIN_WAIT_S = github_api.MIN_WAIT_S
 
 
 def _http_error_detail(exc: urllib.error.HTTPError) -> tuple[str, float | None]:
     """What GitHub said with an HTTP error (its message and rate-limit headers), and how long its rate limit asks
     to wait (None when it is not a rate limit). From 2026-11-24 every push run failed on "HTTP Error 403:
     Forbidden" alone, with Actions: read granted, and the log could not show why."""
-    headers = exc.headers or {}
-    try:
-        body = exc.read().decode("utf-8", "replace")
-    except Exception:  # noqa: BLE001
-        body = ""
-    try:
-        message = str(json.loads(body).get("message") or "")
-    except (ValueError, AttributeError):
-        message = body.strip()[:300]
-    remaining, reset, retry_after = (headers.get("x-ratelimit-remaining"), headers.get("x-ratelimit-reset"),
-                                     headers.get("retry-after"))
-    detail = f"{exc}: {message or 'no message'}"
-    if remaining is not None:
-        detail += f" (x-ratelimit-remaining {remaining}, resource {headers.get('x-ratelimit-resource') or '?'})"
-    wait = None
-    if exc.code in (403, 429):
-        if retry_after and retry_after.strip().isdecimal() and retry_after.strip().isascii():
-            wait = max(RATE_LIMIT_MIN_WAIT_S, float(retry_after))
-        elif remaining == "0" and reset and reset.strip().isdecimal() and reset.strip().isascii():
-            wait = max(0.0, float(reset) - time.time()) + RATE_LIMIT_MIN_WAIT_S
-        elif "rate limit" in message.lower():
-            wait = 60.0
+    detail, wait, _ = github_api.http_error_detail(exc)
     return detail, wait
 
 
 def _request(url: str, token: str | None, method: str = "GET", accept: str = "application/vnd.github+json",
              timeout: float = 30, sleep: Callable[[float], None] = time.sleep, body: object = None) -> object:
-    headers = {"Accept": accept, "User-Agent": "classic-deploy-guard"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    data = b"" if method == "PATCH" else None
-    if body is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(body).encode()
-    waited, retries = 0.0, 0
-    while True:
-        request = urllib.request.Request(url, method=method, headers=headers, data=data)
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.loads(response.read() or b"null")
-        except urllib.error.HTTPError as exc:
-            detail, wait = _http_error_detail(exc)
-            if wait is not None and retries < RATE_LIMIT_RETRIES and waited + wait <= RATE_LIMIT_WAIT_S:
-                print(f"::notice::{method} {url.split('?')[0]}: rate limited ({detail}); retrying in {wait:.0f} s")
-                sleep(wait)
-                waited, retries = waited + wait, retries + 1
-                continue
-            raise Unreadable(f"{method} {url.split('?')[0]}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-            raise Unreadable(f"{method} {url.split('?')[0]}: {exc}") from exc
+    try:
+        return github_api.request_json(url, token, method=method, accept=accept, timeout=timeout,
+                                       sleep=sleep, body=body, user_agent="classic-deploy-guard",
+                                       max_wait_s=RATE_LIMIT_WAIT_S, retries=RATE_LIMIT_RETRIES)
+    except github_api.ApiError as exc:
+        raise Unreadable(str(exc)) from exc
 
 
 class GitHub:
@@ -292,6 +316,18 @@ class GitHub:
         if len(commits) < total:
             raise Unreadable(f"the range lands {total} commits; compare listed {len(commits)}")
         return commits
+
+    def issue_events(self, number: int) -> list[dict]:
+        """Every issue event of pull request NUMBER, oldest first (the label events name who added a label)."""
+        events: list[dict] = []
+        for page in range(1, 31):
+            batch = self.get(f"issues/{int(number)}/events?per_page=100&page={page}")
+            if not isinstance(batch, list):
+                raise Unreadable(f"#{number}'s issue events returned no list")
+            events.extend(batch)
+            if len(batch) < 100:
+                return events
+        raise Unreadable(f"#{number} has more issue events than this reads")
 
     def files(self, sha: str) -> list[str]:
         paths: list[str] = []
@@ -626,7 +662,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         reader = GitFiles(Path.cwd(), github)
         reader.prefetch(args.after, len(commits))
-        refusals, notices = judge(config, commits, reader.files, github.pulls, args.branch)
+        refusals, notices = judge(config, commits, reader.files, github.pulls, args.branch, github.issue_events)
         print(f"::notice::Changed files of {len(commits)} commits: {reader.from_git} from git, {reader.from_rest} "
               "from REST")
         for line in notices:
@@ -635,8 +671,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::Refused classic deploy: {line}")
         if refusals:
             print(f"::error::A deploy of classic cmux.com from {args.branch} needs Leo's "
-                  f"`{config['deploy_guard']['label']}` label on the pull request (or a teammate's own classic "
-                  "pull request); scripts/ci/classic-auto-deploy.json lists what deploys.")
+                  f"`{config['deploy_guard']['label']}` label on the pull request, added by Leo himself (or a "
+                  "teammate's own classic pull request); a label an agent or App adds does not count. "
+                  "scripts/ci/classic-auto-deploy.json lists what deploys.")
             return 1
         return 0
 
