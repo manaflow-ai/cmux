@@ -65,9 +65,10 @@ FlowSuite flow: `terminal-scroll-while-streaming`.
 ### Jump to bottom showed blank rows above the composer
 
 Before, with the busy agent, every Jump to bottom ended on frames whose last rows were the
-page's background: 4 to 9 blank frames per run on the simulator (3 taps), and 16 to 21 with
-`cat`. Nothing else was wrong in the agent case: no misplaced frame in about 47,000 row
-comparisons per run, no reader's row moved, every gesture ended in the right state.
+page's background: 5 to 12 blank frames per run on the simulator (3 taps under the flood, 4
+runs), and 20 to 21 with `cat`. Nothing else was wrong in the agent case: no misplaced frame
+in about 64,000 row comparisons per run, no reader's row moved, every gesture ended in the
+right state.
 
 Two causes, both the same fact: while output streams, the page knows rows a display frame or
 more before the frame that draws them is on screen.
@@ -100,8 +101,9 @@ more before the frame that draws them is on screen.
 
 ### Not found on the simulator
 
-- No scroll offset fighting auto-follow: a reader's rows never moved (0 of about 16,000
-  frames checked per run), and a drag or a fling is never touched by `applyScroll`.
+- No scroll offset fighting auto-follow: a reader's rows never moved (0 of the 500 to 600
+  frames a run spends resting on scrolled-to rows), and a drag or a fling is never touched by
+  `applyScroll`.
 - No relayout or redraw of the grid on the main thread per chunk: with the frame log on, the
   main thread's work per frame under the agent's flood is p95 1.2 ms while a finger or a fling
   owns the page, 0.3 ms while reading, 2.6 ms while following (the row read that places each
@@ -118,5 +120,5 @@ more before the frame that draws them is on screen.
 - **`cat` at 10 Mbit/s.** At about 290 new rows per display frame with the scrollback at its
   limit, a page of rows is pruned every other frame and consecutive frames share no row, so a
   frame cannot be placed by its pixels and Jump to bottom still shows single blank frames
-  (3 to 8 in a run, from 16 to 21). The agent's cases do not go there: the long session, pruned
+  (3 to 8 in a run, from 20 to 21). The agent's cases do not go there: the long session, pruned
   10 times while the gestures run, shows none.
