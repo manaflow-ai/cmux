@@ -1146,27 +1146,79 @@ export function SplashBezelBounceStage({
     // The app's timeline zero on the frame clock, and whether the app let this stage go on from the banner.
     let joinOriginTs = 0;
     let joinResumed = false;
+    const MAX_VISIBLE_BREAK_STEP_MS = 50;
     const stageEl = stageRef.current;
     const setStageSeen = (seen: boolean) => {
       if (!stageEl) return;
       if (seen) stageEl.style.removeProperty("opacity");
-      else stageEl.style.opacity = "0";
+      // Keep non-zero opacity (< 0.5/1023, visually invisible even on 10-bit displays) so WebKit
+      // never classifies the stage as occluded and throttles `requestAnimationFrame` to 1 Hz.
+      else stageEl.style.opacity = "0.0005";
     };
+    let pendingReveal = false;
+    let pendingResumeHeldMs: number | null = null;
+    let rafId = 0;
+    let loopRunning = false;
+
+    const scheduleNextFrame = () => {
+      if (loopRunning || disposed) return;
+      loopRunning = true;
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const restartFrameLoop = () => {
+      if (disposed) return;
+      if (loopRunning) {
+        cancelAnimationFrame(rafId);
+        loopRunning = false;
+      }
+      scheduleNextFrame();
+    };
+
     const revealJoinedStage = () => {
-      if (disposed || joinStep === 3) return;
+      if (disposed) return;
+      if (joinStep === 0) {
+        pendingReveal = true;
+        setStageSeen(true);
+        return;
+      }
+      if (joinStep === 3) return;
       const ts = performance.now();
       joinStep = 3;
       setStageSeen(true);
       frameReport.startLagMs = ts - wallOriginTs - joinShowAt;
       frameReport.lastTs = ts;
+      restartFrameLoop();
     };
     // The app has this stage on screen: the timeline goes on. `heldMs` is how long the app says the stage
     // waited on the banner (0 for a takeover in time); the app starts the rest of the sounds on the same count.
     const resumeJoinedStage = (heldMs?: number) => {
-      if (disposed || joinStep === 0 || joinResumed) return;
+      if (disposed) return;
+      if (joinStep === 0) {
+        pendingResumeHeldMs = typeof heldMs === "number" ? heldMs : 0;
+        return;
+      }
+      if (joinResumed) return;
       joinResumed = true;
+      const nowTs = performance.now();
       if (wallOriginTs && typeof heldMs === "number" && heldMs > 0) wallOriginTs += heldMs;
+      if (wallOriginTs && nowTs - wallOriginTs > JOIN_HOLD_AT) {
+        wallOriginTs = nowTs - JOIN_HOLD_AT;
+      }
+      if (joinStep === 3) {
+        frameReport.lastTs = nowTs;
+      }
+      restartFrameLoop();
     };
+
+    // Register takeover hooks up front so an early limit takeover while `splashIntroMounted` is
+    // still in flight buffers cleanly instead of no-oping and freezing the stage on the banner.
+    const splashWindowHooks = window as {
+      __cmuxSplashReveal?: () => void;
+      __cmuxSplashResume?: (heldMs?: number) => void;
+    };
+    splashWindowHooks.__cmuxSplashReveal = revealJoinedStage;
+    splashWindowHooks.__cmuxSplashResume = resumeJoinedStage;
 
     const completeIntroHandoff = (ts: number) => {
       if (introHandedOff) return;
@@ -1197,7 +1249,7 @@ export function SplashBezelBounceStage({
       // While the app's opening terminal plays the intro, the stage and the controls are clear until the
       // app answers: the app shows this page with its answer, and a joined stage stays unseen for longer.
       // With no such terminal (a replay) the stage is on screen already and stays so.
-      if (leadInRef.current) {
+      if (leadInRef.current && !pendingReveal) {
         setStageSeen(false);
         stageEl?.parentElement?.setAttribute("data-splash-join", "wait");
       }
@@ -1206,21 +1258,29 @@ export function SplashBezelBounceStage({
         introStartPending = false;
         const nowTs = performance.now();
         introBeginMs = nowTs;
+        wallOriginTs = (typeof epochMs === "number" ? nowTs + (epochMs - Date.now()) : nowTs) - simTRef.current;
+        joinOriginTs = wallOriginTs;
         if (joinAt !== undefined) {
           joinStep = 1;
           joinShowAt = joinAt;
-          setStageSeen(false);
-          const hooks = window as { __cmuxSplashReveal?: () => void; __cmuxSplashResume?: (heldMs?: number) => void };
-          hooks.__cmuxSplashReveal = revealJoinedStage;
-          hooks.__cmuxSplashResume = resumeJoinedStage;
+          if (!pendingReveal) setStageSeen(false);
           // The page's own controls (Skip, sound, language) come in now, around the app's terminal.
           stageEl?.parentElement?.setAttribute("data-splash-join", "true");
+          if (pendingReveal) {
+            pendingReveal = false;
+            revealJoinedStage();
+          }
+          if (pendingResumeHeldMs !== null) {
+            const bufferedHeldMs = pendingResumeHeldMs;
+            pendingResumeHeldMs = null;
+            resumeJoinedStage(bufferedHeldMs);
+          }
         } else {
+          pendingReveal = false;
+          pendingResumeHeldMs = null;
           setStageSeen(true);
           stageEl?.parentElement?.removeAttribute("data-splash-join");
         }
-        wallOriginTs = (typeof epochMs === "number" ? nowTs + (epochMs - Date.now()) : nowTs) - simTRef.current;
-        joinOriginTs = wallOriginTs;
         scheduleNextFrame();
       };
       askApp("splashIntroMounted", { cues }).then(
@@ -1237,16 +1297,7 @@ export function SplashBezelBounceStage({
     windowRevealed = false;
     renderAt(0);
 
-    let rafId = 0;
-    let loopRunning = false;
-
-    const scheduleNextFrame = () => {
-      if (loopRunning) return;
-      loopRunning = true;
-      rafId = requestAnimationFrame(tick);
-    };
-
-    const tick = (ts: number) => {
+    function tick(ts: number) {
       loopRunning = false;
       if (!mountTs) mountTs = ts;
 
@@ -1293,6 +1344,18 @@ export function SplashBezelBounceStage({
           // banner, and the waiting cursor goes on turning with the app's.
           if (!joinResumed && nextT > JOIN_HOLD_AT) nextT = JOIN_HOLD_AT;
           joinHeldMs = Math.max(0, ts - joinOriginTs - nextT);
+        }
+        // Never let a WebKit paint or GC stall jump across BREAK_STARTED_AT and swallow the falling
+        // domino glyphs off-screen in a single frame.
+        const activelyPlaying = joinStep === 0 || (joinStep === 3 && joinResumed);
+        if (activelyPlaying) {
+          if (prevT < BREAK_STARTED_AT && nextT > BREAK_STARTED_AT) {
+            nextT = BREAK_STARTED_AT;
+            wallOriginTs = ts - nextT;
+          } else if (prevT >= BREAK_STARTED_AT && nextT - prevT > MAX_VISIBLE_BREAK_STEP_MS) {
+            nextT = prevT + MAX_VISIBLE_BREAK_STEP_MS;
+            wallOriginTs = ts - nextT;
+          }
         }
 
         if (!typingFinishedSent && nextT >= RETURN_AT) {
@@ -1344,15 +1407,15 @@ export function SplashBezelBounceStage({
       } else {
         wallOriginTs = 0;
       }
-    };
+    }
 
     scheduleNextFrame();
     return () => {
       disposed = true;
       setStageSeen(true);
       stageEl?.parentElement?.removeAttribute("data-splash-join");
-      delete (window as { __cmuxSplashReveal?: () => void }).__cmuxSplashReveal;
-      delete (window as { __cmuxSplashResume?: () => void }).__cmuxSplashResume;
+      if (splashWindowHooks.__cmuxSplashReveal === revealJoinedStage) delete splashWindowHooks.__cmuxSplashReveal;
+      if (splashWindowHooks.__cmuxSplashResume === resumeJoinedStage) delete splashWindowHooks.__cmuxSplashResume;
       cancelAnimationFrame(rafId);
       loopRunning = false;
       if (lastIdleNotified) {

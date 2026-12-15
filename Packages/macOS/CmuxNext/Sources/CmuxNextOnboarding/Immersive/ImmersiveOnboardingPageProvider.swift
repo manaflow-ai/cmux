@@ -90,7 +90,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         let importerModel = state.model.importer
         let shouldSendImporter = isOverlay
             && (state.stage == .importData
-                || (state.stage == .permissions && importerModel.phase != .idle))
+                || ((state.stage == .permissions || state.stage == .mobileQR) && importerModel.phase != .idle))
         let importerPayload: OnboardingPageState.Importer? = shouldSendImporter
             ? OnboardingPageState.importer(importerModel, importImages, installedBrowsersOnly: true)
             : nil

@@ -195,7 +195,7 @@ final class SplashIntroTakeover {
         })
         // The page's frame normally comes within a few frames. A view that presents no frame (a hidden app)
         // would keep the terminal up and the page's timeline held: this limit ends the takeover without it.
-        showLimit.schedule(after: .milliseconds(300), reason: "introTakeoverFrameLimit") { @MainActor [weak self] in
+        showLimit.schedule(after: .milliseconds(650), reason: "introTakeoverFrameLimit") { @MainActor [weak self] in
             self?.finishTakeover()
         }
     }

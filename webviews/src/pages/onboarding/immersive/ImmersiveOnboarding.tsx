@@ -783,7 +783,8 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
 }
 
 function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
-  const qrUrl = state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://testflight.apple.com/join/FFa4a52f";
+  const qrUrl =
+    state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://apps.apple.com/us/app/cmux/id6783338052";
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
@@ -794,7 +795,7 @@ function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send
             {tr(
               strings,
               "onboarding.imm.mobile.sub",
-              "Scan with your iPhone camera to join the cmux TestFlight beta and follow agents away from your desk.",
+              "Scan with your iPhone camera to get cmux on the App Store and follow agents away from your desk.",
             )}
           </p>
         </div>

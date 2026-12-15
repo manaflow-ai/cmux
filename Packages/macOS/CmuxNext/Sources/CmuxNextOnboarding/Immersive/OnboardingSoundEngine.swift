@@ -109,7 +109,9 @@ public final class OnboardingSoundEngine {
     private var keystrokeCounter: Int = 0
     private var splashKeystrokeCounter: Int = 0
     private var cursorBlinkCounter: Int = 0
+    private nonisolated static let cachedSFXBank = Mutex<LoadedSFXBank?>(nil)
     private var hasStartedSampleLoad = false
+    private var pendingPlayCues: [(cue: Cue, at: TimeInterval)] = []
     private var ringOutTask: Task<Void, Never>?
     private var wetIdleTask: Task<Void, Never>?
 
@@ -125,6 +127,14 @@ public final class OnboardingSoundEngine {
     }
 
     private func preloadTypingSamplesIfNeeded() {
+        if let cached = Self.cachedSFXBank.withLock({ $0 }) {
+            hasStartedSampleLoad = true
+            tactile.setBundledSamples(cached)
+            hasLoadedSamples = true
+            splashPlanBox.submit(synth: synth, tactile: tactile, engine: engineBox)
+            notifySplashReadyIfNeeded()
+            return
+        }
         guard !hasStartedSampleLoad else { return }
         hasStartedSampleLoad = true
         let tactileCore = tactile
@@ -134,6 +144,7 @@ public final class OnboardingSoundEngine {
         // task-owner: one-shot background read of bundled SFX WAV files into memory; exits once loaded.
         Task.detached(priority: .userInitiated) { [weak self] in
             let loaded = Self.loadBundledSFXSamples()
+            Self.cachedSFXBank.withLock { $0 = loaded }
             tactileCore.setBundledSamples(loaded)
             // An intro that began before its samples were in memory: its cues go in now.
             planBox.submit(synth: synthCore, tactile: tactileCore, engine: box)
@@ -213,7 +224,15 @@ public final class OnboardingSoundEngine {
         ringOutTask?.cancel()
         ringOutTask = nil
         preloadTypingSamplesIfNeeded()
+        if isRunning, !engineBox.isEngineRunning {
+            // CoreAudio stopped the graph (hardware route switch / wake); rebuild cleanly.
+            stop()
+        }
         guard !isRunning, !isStarting else {
+            // Restore mixer output in case `finishAndStopAfterRingOut()` was mid-fade when onboarding reopened.
+            let vol: Float = isMuted ? 0 : 0.85
+            let box = engineBox
+            audioQueue.async { box.setVolume(vol) }
             notifySplashReadyIfNeeded()
             return
         }
@@ -221,16 +240,23 @@ public final class OnboardingSoundEngine {
         didFinishAudioBoot = false
         startGeneration &+= 1
         let gen = startGeneration
+        engineBox.beginGeneration(gen)
+        startEngineOnAudioQueue(gen: gen, attempt: 0)
+    }
+
+    private func startEngineOnAudioQueue(gen: UInt64, attempt: Int) {
         let muted = isMuted
         let synthCore = synth
         let tactileCore = tactile
         let box = engineBox
         let planBox = splashPlanBox
         let log = logger
+        let queue = audioQueue
 
         // Build, prepare, and start CoreAudio strictly off `@MainActor` so HAL bring-up and
         // `AVAudioUnitReverb` instantiation never stall initial Splash animation frames.
-        audioQueue.async { [weak self] in
+        queue.async { [weak self] in
+            guard box.isCurrentGeneration(gen) else { return }
             let engine = AVAudioEngine()
             // Guard against 0-channel / 0-Hz hardware formats (headless Mac, virtual drivers,
             // mid-switch Bluetooth) which otherwise raise an uncatchable Obj-C NSException.
@@ -238,11 +264,22 @@ public final class OnboardingSoundEngine {
             guard hwFormat.sampleRate > 0,
                   hwFormat.channelCount > 0,
                   let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2) else {
+                if attempt == 0 {
+                    queue.asyncAfter(deadline: .now() + .milliseconds(180)) { [weak self] in
+                        guard box.isCurrentGeneration(gen) else { return }
+                        MainDelivery().run { [weak self] in
+                            guard let self, self.startGeneration == gen, self.isStarting else { return }
+                            self.startEngineOnAudioQueue(gen: gen, attempt: 1)
+                        }
+                    }
+                    return
+                }
                 MainDelivery().run { [weak self] in
                     guard let self, self.startGeneration == gen else { return }
                     self.isStarting = false
                     self.isRunning = false
                     self.didFinishAudioBoot = true
+                    self.pendingPlayCues.removeAll()
                     self.notifySplashReadyIfNeeded()
                 }
                 return
@@ -294,18 +331,30 @@ public final class OnboardingSoundEngine {
             do {
                 try engine.start()
             } catch {
-                log.debug("Onboarding audio unavailable: \(error.localizedDescription, privacy: .public)")
+                log.debug("Onboarding audio start attempt \(attempt) failed: \(error.localizedDescription, privacy: .public)")
+                if attempt == 0 {
+                    queue.asyncAfter(deadline: .now() + .milliseconds(180)) { [weak self] in
+                        guard box.isCurrentGeneration(gen) else { return }
+                        MainDelivery().run { [weak self] in
+                            guard let self, self.startGeneration == gen, self.isStarting else { return }
+                            self.startEngineOnAudioQueue(gen: gen, attempt: 1)
+                        }
+                    }
+                    return
+                }
                 MainDelivery().run { [weak self] in
                     guard let self, self.startGeneration == gen else { return }
                     self.isStarting = false
                     self.isRunning = false
                     self.didFinishAudioBoot = true
+                    self.pendingPlayCues.removeAll()
                     self.notifySplashReadyIfNeeded()
                 }
                 return
             }
 
-            box.install(engine, eq: eq, reverb: reverb, generation: gen)
+            let graph = AudioEngineBox.Graph(engine: engine, eq: eq, reverb: reverb)
+            guard box.install(graph, generation: gen) else { return }
             // An intro that began before the engine ran: its cues go in now, each at its own time.
             planBox.submit(synth: synthCore, tactile: tactileCore, engine: box)
 
@@ -327,8 +376,32 @@ public final class OnboardingSoundEngine {
                 self.audioQueue.async {
                     box.setVolume(vol)
                 }
+                planBox.submit(synth: synthCore, tactile: tactileCore, engine: box)
                 self.notifySplashReadyIfNeeded()
+                self.flushPendingPlayCues()
             }
+        }
+    }
+
+    private func queuePendingCueIfWorthKeeping(_ cue: Cue) {
+        switch cue {
+        case .hover, .cardShimmer, .keystroke, .cursorBlink, .typingSplash, .terminalPrint, .bezelDrop:
+            return
+        default:
+            let now = ProcessInfo.processInfo.systemUptime
+            pendingPlayCues.removeAll { now - $0.at > 1.5 }
+            if pendingPlayCues.count >= 6 { pendingPlayCues.removeFirst() }
+            pendingPlayCues.append((cue, now))
+        }
+    }
+
+    private func flushPendingPlayCues() {
+        let queued = pendingPlayCues
+        pendingPlayCues.removeAll()
+        guard !queued.isEmpty, isRunning, !isMuted else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        for entry in queued where now - entry.at <= 1.5 {
+            play(entry.cue)
         }
     }
 
@@ -353,6 +426,8 @@ public final class OnboardingSoundEngine {
     /// `joining`: these cues add to a timeline that already plays (the wake the opening terminal started
     /// before the page was up), so what sounds now rings on and what still waits is kept.
     public func scheduleSplashCues(_ cues: [SplashCue], epochMs: Double, joining: Bool = false) {
+        ringOutTask?.cancel()
+        ringOutTask = nil
         // What still waits for the engine or the samples, on the new timeline's clock.
         let waiting: [SplashCuePlan.Item] = splashPlanBox.plan.withLock { pending in
             defer { pending = nil }
@@ -395,6 +470,10 @@ public final class OnboardingSoundEngine {
         splashPlanBox.plan.withLock { $0 = SplashCuePlan(items: items, epochMs: epochMs) }
         if !isRunning, !isStarting {
             start()
+        } else if isRunning {
+            let vol: Float = isMuted ? 0 : 0.85
+            let box = engineBox
+            audioQueue.async { box.setVolume(vol) }
         }
         splashPlanBox.submit(synth: synth, tactile: tactile, engine: engineBox)
 
@@ -437,7 +516,10 @@ public final class OnboardingSoundEngine {
 
     public func stop() {
         splashPlanBox.plan.withLock { $0 = nil }
+        pendingPlayCues.removeAll()
         startGeneration &+= 1
+        let stopGen = startGeneration
+        engineBox.invalidate(nextGeneration: stopGen)
         ringOutTask?.cancel()
         ringOutTask = nil
         wetIdleTask?.cancel()
@@ -450,7 +532,7 @@ public final class OnboardingSoundEngine {
         notifySplashReadyIfNeeded()
         let box = engineBox
         audioQueue.async {
-            box.stopAndClear()
+            box.stopAndClear(upToGeneration: stopGen)
         }
     }
 
@@ -522,12 +604,14 @@ public final class OnboardingSoundEngine {
     public func play(_ cue: Cue) {
         guard !isMuted else { return }
         if isRunning, !engineBox.isEngineRunning {
-            // Hardware route switch stopped the graph (e.g. Bluetooth / HDMI); rebuild lazily.
+            // Hardware route switch stopped the graph (e.g. Bluetooth / HDMI); rebuild and replay cue.
             stop()
+            queuePendingCueIfWorthKeeping(cue)
             start()
             return
         }
         if !isRunning {
+            queuePendingCueIfWorthKeeping(cue)
             if !isStarting {
                 start()
             }
@@ -794,9 +878,16 @@ public final class OnboardingSoundEngine {
 
 /// Thread-safe holder for the live `AVAudioEngine` and wet bus effects mutated under lock.
 nonisolated final class AudioEngineBox: Sendable {
+    /// Single-region transfer container so Swift 6 `sending` receives the attached graph as one unit.
+    struct Graph {
+        let engine: AVAudioEngine
+        let eq: AVAudioUnitEQ
+        let reverb: AVAudioUnitReverb
+    }
+
     /// The engine and wet-bus nodes as the lock holds them. `AVAudioEngine`, `AVAudioUnitEQ`, and
-    /// `AVAudioUnitReverb` are not `Sendable`; held this way via `sending` parameters, no region is merged.
-    // crash-allow: the engine and its attached nodes come in through `sending` (no other owner) and are only used under the lock.
+    /// `AVAudioUnitReverb` are not `Sendable`; held this way via a single `sending` graph, no region is merged.
+    // crash-allow: the engine and its attached nodes come in through one `sending` graph (no other owner) and are only used under the lock.
     private struct HeldEngine: @unchecked Sendable {
         let engine: AVAudioEngine
         let eq: AVAudioUnitEQ
@@ -806,6 +897,8 @@ nonisolated final class AudioEngineBox: Sendable {
     private struct Slot {
         var held: HeldEngine?
         var generation: UInt64 = 0
+        var latestGeneration: UInt64 = 0
+        var accepting = false
         var wetBusActive = false
         var wetGeneration: UInt64 = 0
     }
@@ -813,17 +906,41 @@ nonisolated final class AudioEngineBox: Sendable {
     private let slot = Mutex(Slot())
 
     var isEngineRunning: Bool {
-        slot.withLock { $0.held?.engine.isRunning ?? false }
+        slot.withLock { $0.accepting && ($0.held?.engine.isRunning ?? false) }
     }
 
-    func install(_ next: sending AVAudioEngine, eq: sending AVAudioUnitEQ, reverb: sending AVAudioUnitReverb, generation: UInt64) {
-        let incoming = HeldEngine(engine: next, eq: eq, reverb: reverb)
+    func beginGeneration(_ generation: UInt64) {
         slot.withLock { state in
+            state.latestGeneration = max(state.latestGeneration, generation)
+        }
+    }
+
+    func isCurrentGeneration(_ generation: UInt64) -> Bool {
+        slot.withLock { $0.latestGeneration == generation }
+    }
+
+    func invalidate(nextGeneration: UInt64) {
+        slot.withLock { state in
+            state.accepting = false
+            state.latestGeneration = max(state.latestGeneration, nextGeneration)
+        }
+    }
+
+    @discardableResult
+    func install(_ next: sending Graph, generation: UInt64) -> Bool {
+        let incoming = HeldEngine(engine: next.engine, eq: next.eq, reverb: next.reverb)
+        return slot.withLock { state in
+            guard generation == state.latestGeneration else {
+                incoming.engine.stop()
+                return false
+            }
             state.held?.engine.stop()
             state.held = incoming
             state.generation = generation
+            state.accepting = true
             state.wetBusActive = false
             state.wetGeneration &+= 1
+            return true
         }
     }
 
@@ -861,11 +978,13 @@ nonisolated final class AudioEngineBox: Sendable {
         }
     }
 
-    func stopAndClear() {
+    func stopAndClear(upToGeneration: UInt64) {
         slot.withLock { state in
+            guard state.generation < upToGeneration else { return }
             state.held?.engine.mainMixerNode.outputVolume = 0
             state.held?.engine.stop()
             state.held = nil
+            state.accepting = false
             state.wetBusActive = false
         }
     }

@@ -120,26 +120,28 @@ final class OnboardingCalculatorDemoController {
         overlay.place(at: CGPoint(x: 24, y: Self.padY + 158))
         overlay.setCursorOpacity(1, duration: reduced ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
 
-        // Rigid, human-varied 1,283 × 213 = 273,279: crisp snaps with randomized human speeds and natural pauses.
+        // Calm, human-paced 1,283 × 213 = 273,279: smooth glides that land cleanly before each press,
+        // with natural variation between adjacent digits and deliberate beats on operators.
         let steps: [(key: String, display: String, expr: String, op: String?, speed: ClosedRange<Double>, press: ClosedRange<Int>, pause: ClosedRange<Int>)] = [
-            ("1", "1",         "",          nil, 1.45...1.75, 32...44,  12...36),
-            ("2", "12",        "",          nil, 2.75...3.40, 26...38,   8...26),
-            ("8", "128",       "",          nil, 2.40...3.10, 28...40,  28...76),
-            ("3", "1,283",     "",          nil, 1.85...2.35, 34...46,  90...165),
-            ("×", "1,283×",    "",          "×", 1.50...1.90, 42...56, 125...215),
-            ("2", "1,283×2",   "",          nil, 1.65...2.15, 28...40,   6...22),
-            ("1", "1,283×21",  "",          nil, 2.85...3.55, 24...36,  14...42),
-            ("3", "1,283×213", "",          nil, 2.20...2.85, 34...48, 135...215),
-            ("=", "273,279",   "1,283×213", nil, 1.70...2.10, 48...62, 140...175),
+            ("1", "1",         "",          nil, 0.90...1.05, 58...76,   95...140),
+            ("2", "12",        "",          nil, 1.25...1.45, 52...68,   80...120),
+            ("8", "128",       "",          nil, 1.05...1.25, 56...74,  110...155),
+            ("3", "1,283",     "",          nil, 0.95...1.15, 62...80,  185...245),
+            ("×", "1,283×",    "",          "×", 0.88...1.05, 68...88,  210...275),
+            ("2", "1,283×2",   "",          nil, 0.95...1.15, 54...70,   80...120),
+            ("1", "1,283×21",  "",          nil, 1.25...1.45, 52...68,   95...135),
+            ("3", "1,283×213", "",          nil, 1.05...1.25, 62...80,  195...260),
+            ("=", "273,279",   "1,283×213", nil, 0.88...1.05, 74...92,  210...260),
         ]
 
         let animated = !reduced
         for step in steps {
             guard !Task.isCancelled, window === win else { return false }
             let center = Self.keyCenters[step.key] ?? CGPoint(x: Self.padX + 120, y: Self.padY + 260)
-            let jitter = animated ? CGPoint(x: .random(in: -5.5...5.5), y: .random(in: -5.5...5.5)) : .zero
+            let jitter = animated ? CGPoint(x: .random(in: -4.5...4.5), y: .random(in: -4.5...4.5)) : .zero
             let glideSec = overlay.glide(to: CGPoint(x: center.x + jitter.x, y: center.y + jitter.y), animated: animated, speed: .random(in: step.speed))
-            await OnboardingClock.pause(milliseconds: animated ? max(52, Int(round(glideSec * 920))) : 70)
+            let landDelayMs = animated ? max(110, Int(round(glideSec * 1000))) + Int.random(in: 24...48) : 70
+            await OnboardingClock.pause(milliseconds: landDelayMs)
             guard !Task.isCancelled, window === win else { return false }
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: card.activeOperatorID)
             overlay.pulseClick(animated: animated); onClick()
@@ -147,7 +149,7 @@ final class OnboardingCalculatorDemoController {
             guard !Task.isCancelled, window === win else { return false }
             card.setReadout(display: step.display, expression: step.expr)
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: step.op)
-            await OnboardingClock.pause(milliseconds: Int.random(in: 22...36))
+            await OnboardingClock.pause(milliseconds: Int.random(in: 36...56))
             guard !Task.isCancelled, window === win else { return false }
             card.setKeyState(pressedKeyID: nil, activeOperatorID: step.op)
             await OnboardingClock.pause(milliseconds: Int.random(in: step.pause))

@@ -46,11 +46,11 @@ nonisolated final class SplashPlanBox: Sendable {
             let delay = max(0, -lateMs) / 1000
             switch item.kind {
             case .wake:
-                // A long chord: still worth its bloom a little late.
-                guard lateMs <= 400 else { skipped += 1; continue }
+                // A long chord: still worth its bloom when CoreAudio HAL or Bluetooth takes >400ms to wake.
+                guard lateMs <= 1200 else { skipped += 1; continue }
                 wet.append(contentsOf: OnboardingSoundEngine.angelicWakeVoices.map { $0.delayed(by: delay) })
             case .keystroke(let index):
-                guard lateMs <= 60 else { skipped += 1; continue }
+                guard lateMs <= 90 else { skipped += 1; continue }
                 let key = OnboardingSoundEngine.splashKeystroke(index)
                 if !tactile.triggerKeystrokeSample(index: index, rate: key.rate, gain: key.gain, pan: key.pan, delay: delay) {
                     tactile.triggerThock(
@@ -66,7 +66,7 @@ nonisolated final class SplashPlanBox: Sendable {
                 }
                 wet.append(key.halo.delayed(by: delay))
             case .returnKey:
-                guard lateMs <= 60 else { skipped += 1; continue }
+                guard lateMs <= 120 else { skipped += 1; continue }
                 if !tactile.triggerReturnSample(gain: 0.44, pan: 0.08, delay: delay) {
                     tactile.triggerThock(
                         startFreq: 165.0,
@@ -80,10 +80,10 @@ nonisolated final class SplashPlanBox: Sendable {
                     )
                 }
             case .textBreak:
-                guard lateMs <= 120 else { skipped += 1; continue }
+                guard lateMs <= 450 else { skipped += 1; continue }
                 _ = tactile.triggerTextBreakSample(gain: 0.22, delay: delay)
             case .swoosh:
-                guard lateMs <= 80 else { skipped += 1; continue }
+                guard lateMs <= 300 else { skipped += 1; continue }
                 tactile.triggerCleanSwoosh(span: 0.46, amp: 0.36, delay: delay)
             }
         }
