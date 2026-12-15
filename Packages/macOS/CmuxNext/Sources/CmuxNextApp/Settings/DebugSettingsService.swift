@@ -31,7 +31,7 @@ import CmuxNextSettingsWindow
 import CmuxNextSidebar
 import CmuxNextTabs
 import CmuxNextWorkspaceNaming
-import Foundation
+import CmuxNextControl
 
 /// Every tunable the app declares, by module. One list, so the window, the
 /// store's validation and the exports agree.
