@@ -182,25 +182,22 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
     let now = now_ms();
     let finished = Arc::new(inventory::FinishedMemo::load(store.finished_path()));
     let started = std::time::Instant::now();
-    let spent = || started.elapsed() >= BUDGET;
-    for (common, paths) in repositories {
-        if spent() {
-            report.errors.push(format!(
-                "{}: not read, the pass spent its {} s",
-                common.display(),
-                BUDGET.as_secs()
-            ));
-            continue;
-        }
-        let scanned = if paths.is_empty() {
-            inventory::scan_guarded(&common, &[], Arc::clone(&finished), &*options.guarded)
-        } else {
-            inventory::scan_paths(&common, &[], Arc::clone(&finished), &*options.guarded, &paths)
-        };
+    let deadline = started + BUDGET;
+    let scanned_repos =
+        inventory::scan_repos(&repositories, &finished, &*options.guarded, deadline);
+    for ((common, _), scanned) in repositories.into_iter().zip(scanned_repos) {
         let repo = match scanned {
-            Ok(repo) => repo,
-            Err(error) => {
+            inventory::RepoScanOutcome::Ready(repo) => repo,
+            inventory::RepoScanOutcome::Error(error) => {
                 report.errors.push(format!("{}: {error}", common.display()));
+                continue;
+            }
+            inventory::RepoScanOutcome::TimedOut => {
+                report.errors.push(format!(
+                    "{}: not read, the pass spent its {} s",
+                    common.display(),
+                    BUDGET.as_secs()
+                ));
                 continue;
             }
         };

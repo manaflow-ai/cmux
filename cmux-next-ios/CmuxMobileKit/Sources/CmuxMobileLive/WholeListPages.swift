@@ -91,20 +91,48 @@ extension WorkspaceSync {
     /// and `resume` is gone on from only when it is a snapshot's.
     nonisolated static func wholeList(params: Data, pages: Bool, snapshots: Bool = false, first held: Data? = nil,
                                       resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
+                                      catchUpLater: Bool = false,
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
+        // The session timeline (manaflow.ai accounts): the same read, with each request timed.
+        guard let timeline = WorkspaceListTimeline.begin(macID: macID, resumed: resume != nil, snapshots: snapshots, window: window) else {
+            return try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
+                                           window: window, catchUpLater: catchUpLater, saved: saved, firstRows: firstRows, request: request)
+        }
+        timeline.bundled(held)
+        do {
+            let whole = try await WorkspaceListTimeline.$observing.withValue(true) {
+                try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
+                                        window: window, catchUpLater: catchUpLater, saved: saved, firstRows: timeline.firstRows(firstRows),
+                                        request: timeline.request(request))
+            }
+            timeline.ended(nil)
+            return whole
+        } catch {
+            timeline.ended(error)
+            throw error
+        }
+    }
+
+    /// ``wholeList(params:pages:snapshots:first:resume:macID:window:saved:firstRows:request:)``'s read.
+    nonisolated static func readWholeList(params: Data, pages: Bool, snapshots: Bool, first held: Data?,
+                                          resume: WholeListResume?, macID: String, window: Int,
+                                          catchUpLater: Bool = false,
+                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
+                                          firstRows: (@Sendable (Data) async -> Void)?,
+                                          request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else {
             // A Mac that makes snapshots answers a whole tree past the frame cap `too_large`
             // (`cap_whole_list_reply`, only to a phone that declared the capability): read it as pages.
             let reply = try await request(params)
             guard snapshots, isTooLarge(reply) else { return reply }
             return try await snapshotList(params: params, first: nil, resume: resume, macID: macID, window: window,
-                                          saved: saved, firstRows: firstRows, request: request)
+                                          catchUpLater: catchUpLater, saved: saved, firstRows: firstRows, request: request)
         }
         if snapshots {
             return try await snapshotList(params: params, first: held, resume: resume, macID: macID, window: window,
-                                          saved: saved, firstRows: firstRows, request: request)
+                                          catchUpLater: catchUpLater, saved: saved, firstRows: firstRows, request: request)
         }
         // Pages of a snapshot are not pages of the live list: such a read starts over here.
         var resume = resume?.macID == macID && resume?.snapshot == nil ? resume : nil
@@ -202,6 +230,8 @@ extension WorkspaceSync {
     ///
     /// The changes made while the pages were read come after them, as one catch-up from the cursor
     /// the first page gave (`since: {epoch, seq}`), merged into the joined tree (``mergeCatchUp(joined:catchUp:snapshotRevision:)``).
+    /// With `catchUpLater` (a bind's read, which a refresh follows at once) the read ends at its last
+    /// page instead, and the joined tree keeps that cursor for the refresh's catch-up.
     ///
     /// A daemon keeps a snapshot for a short while after its last page: a page it no longer holds
     /// (`snapshot_expired`) starts the read again from a new snapshot, at most `wholeListAttempts`
@@ -224,6 +254,7 @@ extension WorkspaceSync {
     /// what it serves) is not one this read can go on from, and the first page is asked again.
     nonisolated static func snapshotList(params: Data, first held: Data?,
                                          resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
+                                         catchUpLater: Bool = false,
                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
                                          firstRows: (@Sendable (Data) async -> Void)?,
                                          request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
@@ -346,6 +377,12 @@ extension WorkspaceSync {
             // catch-up says nothing changed since.
             let joined: Data = start.joined(rows)
             guard let epoch = start.epoch, let seq = start.seq else { return joined }
+            // A bind's read ends here: the tree keeps the place the snapshot's first page gave, and the
+            // refresh that follows the bind asks what changed past it (`WorkspaceSync.catchUp`). Asked
+            // here, a large catch-up held every row back: after the Mac's daemon restarted, 254 KB of
+            // rows that changed while it restored them took 18 to 46 s on the bound channel, after 7 s
+            // of pages (2026-12-13).
+            if catchUpLater { return start.joined(rows, place: (epoch, seq)) }
             let since: [String: Any] = ["epoch": epoch, "seq": seq]
             let asked: [String: Any] = ["since": since, "limit": wholeListPageLimit]
             let catchUpParams: Data = try JSONSerialization.data(withJSONObject: asked)
@@ -486,7 +523,9 @@ extension WorkspaceSync {
     /// keep their order after it), takes its `groups` when it has them, and takes its revisions,
     /// registry and generation. The tree holds the snapshot's revision (`snapshotRevision`) only
     /// when the catch-up changed nothing: then the tree is the one the daemon holds at that revision.
-    /// Anything else (`since_stale`, an error, a reply that is not one) leaves `joined` as it is.
+    /// It also takes the delta's cursor (`epoch`, `seq`): the place the next catch-up starts from.
+    /// Anything else (`since_stale`, an error, a reply that is not one) leaves `joined` as it is,
+    /// with no cursor.
     nonisolated static func mergeCatchUp(joined: Data, catchUp: Data, snapshotRevision: String?) -> Data {
         guard var whole = (try? JSONSerialization.jsonObject(with: joined)) as? [String: Any] else { return joined }
         guard let reply = (try? JSONSerialization.jsonObject(with: catchUp)) as? [String: Any],
@@ -495,6 +534,14 @@ extension WorkspaceSync {
         guard delta["delta"] as? Bool == true else { return joined }
         let wrapped: [String: Any]? = whole["data"] as? [String: Any]
         var fields: [String: Any] = wrapped ?? whole
+        mergeDelta(delta, into: &fields, snapshotRevision: snapshotRevision)
+        if wrapped != nil { whole["data"] = fields } else { whole = fields }
+        return (try? JSONSerialization.data(withJSONObject: whole)) ?? joined
+    }
+
+    /// ``mergeCatchUp(joined:catchUp:snapshotRevision:)`` on a tree's fields (`workspaces`, `groups`,
+    /// the revisions) and a `delta` reply's: what `WorkspaceProjection` merges into the rows it holds.
+    nonisolated static func mergeDelta(_ delta: [String: Any], into fields: inout [String: Any], snapshotRevision: String?) {
         var rows: [[String: Any]] = fields["workspaces"] as? [[String: Any]] ?? []
         let changed: [[String: Any]] = delta["changed"] as? [[String: Any]] ?? []
         let removed: [Int] = delta["removed"] as? [Int] ?? []
@@ -553,8 +600,14 @@ extension WorkspaceSync {
         } else if still, let snapshotRevision {
             fields["tree_revision"] = snapshotRevision
         }
-        if wrapped != nil { whole["data"] = fields } else { whole = fields }
-        return (try? JSONSerialization.data(withJSONObject: whole)) ?? joined
+        // The cursor the catch-up gave: the tree is the Mac's at it, so the next list asks only
+        // what changed past it (`WorkspaceProjection.cursor`), not the whole tree again.
+        fields.removeValue(forKey: "epoch")
+        fields.removeValue(forKey: "seq")
+        if let epoch = delta["epoch"] as? String, let seq = delta["seq"] as? Int {
+            fields["epoch"] = epoch
+            fields["seq"] = seq
+        }
     }
 
     /// One `list-workspaces` page's reply.
@@ -616,7 +669,9 @@ extension WorkspaceSync {
 
         /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole
         /// tree: with `treeRevision` when the pages were all read at it, else with none.
-        func joined(_ rows: [[String: Any]], treeRevision: String? = nil) -> Data {
+        /// With `place` (the snapshot's cursor, its first page's `epoch` and `seq`), the tree keeps it:
+        /// the rows are the Mac's as of that place, and the next catch-up starts from it.
+        func joined(_ rows: [[String: Any]], treeRevision: String? = nil, place: (epoch: String, seq: Int)? = nil) -> Data {
             var seen: Set<String> = []
             var unique: [[String: Any]] = []
             unique.reserveCapacity(rows.count)
@@ -629,6 +684,10 @@ extension WorkspaceSync {
             fields["workspaces"] = unique
             for key in ["next", "total", "tree_revision", "page_tree_revision", "snapshot", "epoch", "seq"] { fields.removeValue(forKey: key) }
             if let treeRevision { fields["tree_revision"] = treeRevision }
+            if let place {
+                fields["epoch"] = place.epoch
+                fields["seq"] = place.seq
+            }
             var whole = object
             if wrapped { whole["data"] = fields } else { whole = fields }
             return (try? JSONSerialization.data(withJSONObject: whole)) ?? Data()

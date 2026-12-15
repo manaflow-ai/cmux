@@ -5,6 +5,7 @@ import { useComposerListBox } from "./backdropLayerModel";
 import { BoltIcon } from "./BoltIcon";
 import { COMPOSER_LABELS } from "./composerModel";
 import { useT } from "./i18n";
+import { useToolMentionTiles } from "./toolMentionTileStore";
 import { Icon } from "./icons/Icon";
 import { shownName, type SlashCommand, type SlashMatch, isFastCommand } from "./slashCommands";
 import {
@@ -46,6 +47,7 @@ export function SlashMenu({
   onPick(command: SlashCommand): void;
 }) {
   const t = useT();
+  useToolMentionTiles();
   const list = useRef<HTMLDivElement>(null);
   // Above the composer's box, or past the window's edge when the pane has no room there (cx-6k6cg).
   // The list draws out of the box (backdropLayer.tsx): the box is what it stands beside.

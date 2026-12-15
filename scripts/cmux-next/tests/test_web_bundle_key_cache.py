@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""web-bundle-key.py's digest cache (DigestCache): a hit returns what a read would, and any write is seen, even one
+that keeps the size and puts the mtime back (ctime moves). Run: python3 scripts/cmux-next/tests/test_web_bundle_key_cache.py"""
+import importlib.util
+import os
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SPEC = importlib.util.spec_from_file_location("web_bundle_key", os.path.join(HERE, "..", "web-bundle-key.py"))
+
+
+def load(cache_dir):
+    os.environ["CMUX_WEB_BUNDLE_KEY_CACHE"] = cache_dir
+    module = importlib.util.module_from_spec(SPEC)
+    SPEC.loader.exec_module(module)
+    return module
+
+
+class DigestCacheTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, "root")
+        os.makedirs(self.root)
+        self.file = os.path.join(self.root, "a.txt")
+        with open(self.file, "w") as f:
+            f.write("one")
+        old = time.time() - 60
+        os.utime(self.file, (old, old))
+        self.cache = os.path.join(self.tmp.name, "cache")
+
+    def tearDown(self):
+        os.environ.pop("CMUX_WEB_BUNDLE_KEY_CACHE", None)
+        self.tmp.cleanup()
+
+    def fresh(self, racy_ns=0):
+        # setUp's utime moved the file's ctime to now, so the default racy-clean window would keep it out of the cache.
+        m = load(self.cache)
+        m.DigestCache.RACY_NS = racy_ns
+        m.DIGESTS.bind(self.root)
+        return m
+
+    def test_hit_matches_read_and_survives_a_new_process(self):
+        m = self.fresh()
+        want = m._read_digest(self.file)
+        self.assertEqual(m.file_digest(self.file), want)
+        m.DIGESTS.save()
+        m2 = self.fresh()
+        self.assertIn(os.path.abspath(self.file), m2.DIGESTS.entries)
+        self.assertEqual(m2.file_digest(self.file), want)
+
+    def test_same_size_write_with_mtime_put_back_is_seen(self):
+        m = self.fresh()
+        m.file_digest(self.file)
+        m.DIGESTS.save()
+        st = os.stat(self.file)
+        time.sleep(0.01)
+        with open(self.file, "w") as f:
+            f.write("two")
+        os.utime(self.file, ns=(st.st_atime_ns, st.st_mtime_ns))
+        m2 = self.fresh()
+        self.assertEqual(m2.file_digest(self.file), m2._read_digest(self.file))
+
+    def test_a_just_written_file_is_not_remembered(self):
+        with open(self.file, "w") as f:
+            f.write("racy")
+        m = self.fresh(racy_ns=2_000_000_000)
+        m.file_digest(self.file)
+        self.assertNotIn(os.path.abspath(self.file), m.DIGESTS.entries)
+
+    def test_off_reads_every_time(self):
+        m = load("0")
+        m.DIGESTS.bind(self.root)
+        self.assertIsNone(m.DIGESTS.path)
+        self.assertEqual(m.file_digest(self.file), m._read_digest(self.file))
+
+
+if __name__ == "__main__":
+    unittest.main()

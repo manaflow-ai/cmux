@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Prepare nightly release notes and appcast summaries",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly release notes and appcast summaries"
+}

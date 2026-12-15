@@ -38,6 +38,7 @@ import argparse
 import datetime
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
@@ -60,7 +61,9 @@ VM_SERVICES = ("cmux-vm-production", "cmux-vm-staging")
 SERVICES = ("cmux-platform-production", "cmux-platform-staging", "cmux-platform-development") + VM_SERVICES
 PAGES = base.PAGES
 MAX_ROWS = base.MAX_ROWS
-ID_INPUT = re.compile(r"^(vm|team)_[A-Za-z0-9_-]{1,64}$")
+# `m_...` is a Cloud v2 machine (cmux-platform workers/cmux-cloud-v2, mounted in the platform Worker, so its lines are
+# in the same Workers Logs): it names itself in `machine`, as a vm_ line does.
+ID_INPUT = re.compile(r"^(vm|team|m)_[A-Za-z0-9_-]{1,64}$")
 # `team_of:vm_...` reads the team that the machine's own lines name. A team read needs the platform's team id, and the
 # id a caller holds can be another namespace's: run 46158958288 (staging, 2026-11-28 15:16Z) read team_968c... and
 # scanned 0 events (hq#37691) while vm_f53516...'s own lines named a different team (h:b32ab6f3bd99, hq#37638), so the
@@ -261,6 +264,11 @@ PLATFORM_MSGS = frozenset({
     "cloud.submit.cut_off",
     "cloud.usage.report_failed",
     "cloud.usage.reported",
+    # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
+    # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
+    # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    "cloud.v2.owner_resume",
+    "cloud.v2.resume",
     "cloud.verify.slow",
     "cloud.wake_echo.note_failed",
     "cloud.wake_served.note_failed",
@@ -387,6 +395,7 @@ PLATFORM_MSGS = frozenset({
     "mcp_servers.connect_started",
     "mcp_servers.oauth_failed",
     "mcp_servers.removed",
+    "memory.error",
     "mesh.device.delete_pending",
     "mesh.device.delete_refused",
     "mesh.device.enrolled",
@@ -639,7 +648,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "driver_ms": INT, "find_ms": INT, "exec_ms": INT, "calls": INT, "reused": INT, "own_ms": INT,
                  "rate_ms": INT, "read_ms": INT, "connect_ms": INT, "upstream_ms": INT,
                  # cloud.guest.up (cmux-platform GuestReach.ts): the came-up probe's tries until the guest answered.
-                 "tries": INT}
+                 "tries": INT,
+                 # cloud.v2.owner_resume and cloud.v2.resume (cmux-platform#3676): a wake's steps, each in ms.
+                 "call_ms": INT, "join_ms": INT, "bind_ms": INT, "vm_api_ms": INT, "provider_ms": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
@@ -647,7 +658,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 # refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
 # cloud.pause.watchdog_hold `rehold` (a retry's second hold); cloud.guest.up `resumed` and `answered`.
 PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
-                "rehold", "resumed", "answered")
+                "rehold", "resumed", "answered",
+                # cloud.v2.resume: the wake was asked again after a draw of credits.
+                "credits")
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
@@ -1169,6 +1182,9 @@ WORK_MACHINE_POLICIES = frozenset({"current", "aggressive", "turn_end", "deploym
 # cmux-platform Authority.ts authorityCall: the TeamDO/DomainDO call a mesh.authority.unavailable names. "member_role"
 # reads as an id (the `member_` prefix) to base.typed, so the op prints only as one of these fixed words.
 MESH_AUTHORITY_OPS = frozenset({"member_role", "sign_in_rules", "sso_session", "domain_owner"})
+# memory.error op: the request method when the credential or membership check failed (upper case, so TOKEN
+# drops it), else the store route that failed.
+MEMORY_ERROR_OPS = frozenset({"GET", "PUT", "POST", "DELETE", "HEAD", "tree", "watch", "batch", "history", "file"})
 
 
 def work_machine(j):
@@ -1591,6 +1607,58 @@ def machine_event(j):
     return out
 
 
+# Cloud v2's own JSON lines (cmux-platform workers/cmux-cloud-v2): the model route probe of a chat start
+# (modelAccess.ts: `cv2.model_access.refused` when its route never answered, `cv2.model_access.edge_kick` when it
+# kicked the guest's resolver) and the durable idle sweep (idlePause.ts: `cv2.idle.*`). Nobody could read them: a
+# move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
+# and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
+CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
+                        "cv2.idle.error", "cv2.before_session"})
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature")
+CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
+CV2_WHY_MAX = 8
+
+
+def cv2_host_kind(host):
+    """Which kind of name the route's host is: none, the platform's internal edge name, or another; never the name."""
+    if not isinstance(host, str) or host in ("", "none"):
+        return "none"
+    return "cmux_internal" if host.endswith(".cmux.internal") else "other"
+
+
+def cv2_event(j):
+    """A Cloud v2 line: its event, the machine hashed, typed counters and tokens, and the route host's facts as kinds."""
+    out = {"event": j["event"]}
+    machine = base.typed(ID, j.get("machine"))
+    if machine is not None:
+        out["machine"] = machine
+    for k in CV2_INTS:
+        v = base.typed(INT, j.get(k))
+        if v is not None:
+            out[k] = v
+    for k in CV2_TOKENS:
+        v = base.typed(TOKEN, j.get(k))
+        if v is not None:
+            out[k] = v
+    why = j.get("why")
+    if isinstance(why, str):
+        words = [base.typed(TOKEN, w) for w in why.split(",")[:CV2_WHY_MAX]]
+        if words and all(w is not None for w in words):
+            out["why"] = words
+    # The guest's view of the route's host (modelAccess.ts readEdge: host, addr, curl, hosts, up as strings): kinds and
+    # numbers leave, the name and the address stay on the machine.
+    if "host" in j:
+        out["host_kind"] = cv2_host_kind(j.get("host"))
+    if isinstance(j.get("addr"), str):
+        out["addr_kind"] = edge_dns_addr_kind(j["addr"])
+    for k, name in (("curl", "curl"), ("hosts", "hosts_lines"), ("up", "up_s")):
+        v = j.get(k)
+        if isinstance(v, str) and CV2_DIGITS.match(v):
+            out[name] = int(v)
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1603,6 +1671,8 @@ def public_log(j):
         return machine_event(j), None
     if "msg" not in j and j.get("event") in CENSUS_EVENTS:
         return census_event(j), None
+    if "msg" not in j and j.get("event") in CV2_EVENTS:
+        return cv2_event(j), None
     if "msg" not in j and "event" not in j and j.get("forum") in FORUM_ROWS:
         return forum_row(j), None
     msg = j.get("msg")
@@ -1643,6 +1713,8 @@ def public_log(j):
             out["power"] = power
     if msg == "mesh.authority.unavailable" and "op" in j:
         out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MESH_AUTHORITY_OPS else "other"
+    if msg == "memory.error" and "op" in j:
+        out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MEMORY_ERROR_OPS else "other"
     if msg == "cloud.create.trace":
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:
@@ -1877,7 +1949,8 @@ def unique_identity_fields(pairs):
 
 def id_kind(ident):
     m = ID_INPUT.fullmatch(ident) if isinstance(ident, str) else None
-    return m.group(1) if m else None
+    # A Cloud v2 machine (m_...) is a machine read: its lines name it in the machine fields.
+    return ("vm" if m.group(1) == "m" else m.group(1)) if m else None
 
 
 def identity_values(event, keys):
@@ -2115,7 +2188,7 @@ def count_totals(by_needle, days):
     return head, out[:MAX_ROWS]
 
 
-def count_main(args, service, needles):
+def count_main(args, service, needles, gaps=False):
     """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
     raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
     try:
@@ -2141,6 +2214,8 @@ def count_main(args, service, needles):
     def read(a, b, needle):
         return fetch(token, service, a, b, needle)
 
+    if gaps:
+        needles = list(GAP_KINDS)
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2150,13 +2225,108 @@ def count_main(args, service, needles):
             reads += n
             cut += c
         by_needle[needle] = (events, reads, cut)
-    head, rows = count_totals(by_needle, days)
+    if gaps:
+        per, rows = gap_rows(by_needle)
+        head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "kept_any": bool(rows),
+                "rows_cut": False}
+    else:
+        head, rows = count_totals(by_needle, days)
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pointer = base.private_upload(private_token, {
-        "service": service, "id_kind": COUNT, "id": COUNT, "range_utc": [started, days],
+        "service": service, "id_kind": GAPS if gaps else COUNT, "id": GAPS if gaps else COUNT, "range_utc": [started, days],
         "truncated": any(v[2] for v in by_needle.values()), **head}, rows)
     print(json.dumps({"row_count": len(rows), "pointer": pointer}))
     return 0
+
+
+GAPS = "gaps"
+# `gaps`: each machine's pauses and wakes over whole days, for the RFD 0017 pause-policy replay (Leo, 2026-12-04: "say
+# like some sort of exponential or whtaever good timing heuristics for how paused and how resumed things go"). Each
+# machine is a row named only by its index in the run; its events are seconds since the previous one and a one-letter
+# kind, so no id, team or clock time leaves the run. A wake with `paused_for_ms` uses that logged pause duration even
+# when failed starts were interleaved. The needles are fixed: every pause (CloudCore tells its pausing notice before
+# each pause call), each wake the platform logs with the machine, a person's first reply after a start, and the
+# provider's failed start calls (a capacity refusal is one).
+GAP_KINDS = {
+    "cloud.machine.pausing_told": "p",
+    "cloud.machine.woken_behind_ledger": "i",
+    "cloud.machine.ledger_wake": "l",
+    "cloud.machine.exec_wake": "e",
+    "cloud.parked_wake": "k",
+    "cloud.parked_wake_failed": "K",
+    "cloud.start.first_reply": "s",
+    "cloud.machine.person_pause_rewoken": "r",
+    "cloud provider call failed": "f",
+}
+GAPS_EVENTS_PER_ROW = 2500
+CAPACITY_TEXT = re.compile(
+    r"capacity|HTTP\s+429|QueueFull|queue[ _-]*full|no[ _-]+room|provider[._ -]+unavailable|"
+    r"startVm\s+\(\s*no response\s*\)", re.IGNORECASE)
+
+
+def gap_event(e, needle):
+    """(machine id, ms, kind, pause_ms) of one event, or None when it is ambiguous or malformed."""
+    j = base.console_line(e)
+    if not isinstance(j, dict) or j.get("msg") != needle:
+        return None
+    machine_values = identity_values(e, ID_KEYS["vm"])
+    if (not machine_values or any(value != machine_values[0] for value in machine_values[1:]) or
+            not isinstance(machine_values[0], str) or id_kind(machine_values[0]) != "vm"):
+        return None
+    machine = machine_values[0]
+    ts = base.dig(e, "timestamp")
+    if ts is None:
+        ts = base.dig(e, "$metadata", "timestamp")
+    if (not isinstance(ts, (int, float)) or isinstance(ts, bool) or not math.isfinite(ts) or ts < 0):
+        return None
+    kind = GAP_KINDS[needle]
+    pause_ms = None
+    if kind == "f":
+        if j.get("op") != "start":
+            return None
+        # A capacity refusal is `F` (cmux-vm's 429, a full create queue, no room, or a start the provider did not
+        # answer: production 2026-11-27..12-04 logged these as cloud.provider.unavailable with that text); any other
+        # failed start call is `f`.
+        code, error = j.get("code"), j.get("error")
+        text = f"{code if isinstance(code, str) else ''} {error if isinstance(error, str) else ''}"
+        kind = "F" if CAPACITY_TEXT.search(text) else "f"
+    elif kind in ("i", "l", "e", "k") and j.get("ok") is False:
+        kind = kind.upper()
+    if kind == "i":
+        value = j.get("paused_for_ms")
+        if (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0):
+            pause_ms = int(value)
+    return machine, int(ts), kind, pause_ms
+
+
+def gap_rows(by_needle):
+    """(per-needle counts, rows): each machine's events in time order, as `<seconds since previous><kind>` tokens."""
+    per, seen, timelines = {}, set(), {}
+    for needle, (events, reads, cut) in by_needle.items():
+        kept = 0
+        for e in events:
+            eid = base.dig(e, "$metadata", "id")
+            if isinstance(eid, str):
+                if eid in seen:
+                    continue
+                seen.add(eid)
+            g = gap_event(e, needle)
+            if g is None:
+                continue
+            kept += 1
+            timelines.setdefault(g[0], []).append((g[1], g[2], g[3]))
+        per[needle] = {"events": kept, "reads": reads, "chunks_cut": cut}
+    rows = []
+    for index, (_, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _, _ in kv[1]))):
+        evs.sort()
+        prev, toks = evs[0][0], []
+        for t, k, pause_ms in evs:
+            delta = pause_ms if pause_ms is not None else t - prev
+            toks.append(f"{delta // 1000}{k}")
+            prev = t
+        for part in range(0, len(toks), GAPS_EVENTS_PER_ROW):
+            rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW])})
+    return per, rows
 
 
 def query(token, service, frm, to, offset=None, needle=None):
@@ -2221,16 +2391,22 @@ def main():
     ident = given(args.ident, "id")
     team_of = TEAM_OF.fullmatch(ident) if isinstance(ident, str) else None
     resolve_from = team_of.group(1) if team_of else None
-    kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
-    if service in VM_SERVICES and kind not in (WINDOW, COUNT):
-        sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
-    if kind is None:
-        sys.exit("id: an exact vm_ or team_ id, team_of:vm_..., `window` or `count`, is required")
     needles = [n.strip() for n in given(args.needles, "needles").split(",") if n.strip()]
     if not needles:
         sys.exit("needles: at least one search term is required")
     if any(not base.NEEDLE_OK.match(n) for n in needles):
         sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
+    if ident == GAPS:
+        if service in VM_SERVICES:
+            sys.exit("id: `gaps` reads cmux-platform's own lines")
+        if needles != [GAPS]:
+            sys.exit("needles: `gaps` requires the fixed literal `gaps`")
+        return count_main(args, service, [], gaps=True)
+    kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
+    if service in VM_SERVICES and kind not in (WINDOW, COUNT):
+        sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
+    if kind is None:
+        sys.exit("id: an exact vm_, m_ or team_ id, team_of:vm_..., `window` or `count`, is required")
     if kind == COUNT:
         if len(needles) > COUNT_NEEDLES_MAX or not all(count_needle_ok(n) for n in needles):
             sys.exit(f"needles: a count takes 1-{COUNT_NEEDLES_MAX} of the reader's own msg literals")

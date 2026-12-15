@@ -603,17 +603,21 @@ async fn status(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
     {
         return reply;
     }
-    let status = outbox_status(hub, id, params).await?;
-    match hub.outbox.get(id) {
-        Some(delivery) if delivery.settled() => {
-            Ok(relayed_status(hub, conn, &delivery, status).await)
-        }
-        _ => Ok(status),
+    let (status, settled) = outbox_status(hub, id, params).await?;
+    if settled {
+        Ok(relayed_status(hub, conn, status).await)
+    } else {
+        Ok(status)
     }
 }
 
 /// `_acpmux/send_status` of an outbox delivery `id`, waiting up to `waitMs` for it to settle.
-async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value, RpcError> {
+/// Return the receipt and its settled flag from one observation of the book.
+async fn outbox_status(
+    hub: &Arc<Hub>,
+    id: &str,
+    params: &Value,
+) -> Result<(Value, bool), RpcError> {
     let wait = params.get("waitMs").and_then(Value::as_u64).unwrap_or(0).min(MAX_STATUS_WAIT_MS);
     // `firstAttempt`: also end once an attempt failed and the delivery waits for its retry (a
     // peer that is down), while its attempt is a hub probe (`hub_waiting`), or while no attempt
@@ -625,16 +629,25 @@ async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value
     let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
     loop {
         let changed = hub.outbox.changed.notified();
-        let delivery = hub.outbox.get(id).ok_or_else(|| {
-            RpcError::invalid_params(format!("no delivery {id}"))
-                .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
-        })?;
-        let retrying = first
-            && (delivery.state == State::Queued
-                && (delivery.attempts > 0 || hub.outbox_attempts.available_permits() == 0)
-                || hub_waiting(&delivery));
-        if delivery.settled() || retrying || tokio::time::Instant::now() >= deadline {
-            return Ok(delivery.status());
+        // Unrelated outbox changes may wake this waiter. Inspect the record by reference and
+        // build the compact receipt only when we have an answer, never copy a full delivery.
+        let reply = hub
+            .outbox
+            .with_delivery(id, |delivery| {
+                let settled = delivery.settled();
+                let retrying = first
+                    && (delivery.state == State::Queued
+                        && (delivery.attempts > 0 || hub.outbox_attempts.available_permits() == 0)
+                        || hub_waiting(delivery));
+                (settled || retrying || tokio::time::Instant::now() >= deadline)
+                    .then(|| (delivery.status(), settled))
+            })
+            .ok_or_else(|| {
+                RpcError::invalid_params(format!("no delivery {id}"))
+                    .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
+            })?;
+        if let Some(reply) = reply {
+            return Ok(reply);
         }
         let _ = tokio::time::timeout_at(deadline, changed).await;
     }
@@ -650,15 +663,10 @@ fn hub_waiting(delivery: &Delivery) -> bool {
     !delivery.settled() && delivery.relay_post.is_some() && delivery.error.is_some()
 }
 
-/// `own`, the status of `delivery`, or, once the mesh relay took it, the hub's message's: `own`
-/// when the hub does not answer.
-async fn relayed_status(
-    hub: &Arc<Hub>,
-    conn: &Arc<Conn>,
-    delivery: &Delivery,
-    own: Value,
-) -> Value {
-    let relayed = delivery.accepted.as_ref().and_then(|a| a.get("relayDeliveryId"));
+/// The local receipt, or, once the mesh relay took it, the hub's message's receipt.
+/// Use the same local snapshot for the relay metadata and fallback.
+async fn relayed_status(hub: &Arc<Hub>, conn: &Arc<Conn>, own: Value) -> Value {
+    let relayed = own.pointer("/accepted/relayDeliveryId");
     let (Some(relay), Some(mesh)) = (relayed.and_then(Value::as_str), hub.mesh.get()) else {
         return own;
     };
@@ -667,7 +675,7 @@ async fn relayed_status(
             // What `acpmux send` reads of an acceptance: whether it steered, and the session.
             if let (Some(accepted), Some(kept)) = (
                 status.get_mut("accepted").and_then(Value::as_object_mut),
-                delivery.accepted.as_ref(),
+                own.get("accepted"),
             ) {
                 for key in ["steer", "sessionId"] {
                     if let Some(v) = kept.get(key).filter(|v| !v.is_null()) {
@@ -675,9 +683,9 @@ async fn relayed_status(
                     }
                 }
             }
-            status.set("deliveryId", json!(delivery.id));
+            status.set("deliveryId", own.get("deliveryId").cloned().unwrap_or(Value::Null));
             status.set("relayDeliveryId", json!(relay));
-            status.set("target", json!(delivery.target));
+            status.set("target", own.get("target").cloned().unwrap_or(Value::Null));
             status
         }
         Err(_) => own,

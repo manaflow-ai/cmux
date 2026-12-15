@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-next-signer",
+  "step": "Mint a live runner read token for the pick (pick-live-runners-token)",
+  "nightly_only": "The Nightly signer picker reads the live runner inventory to choose an available signing Mac. Pull requests do not select a Nightly signer or receive the routing App credentials."
+}

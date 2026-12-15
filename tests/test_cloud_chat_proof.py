@@ -54,7 +54,9 @@ class CloudChatProofTests(unittest.TestCase):
     def run_proof(self, *, backend_name="staging", backend=None, environment=None, wrong_bundle=False,
                   signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
-                  cache=False, secret_exit=0, shipped=False, codex_import=None, owner_stop_exit=0, owner_pids=(),
+                  cache=False, secret_exit=0, cli_takes_login=True, shipped=False, codex_import=None,
+                  other_machines=(), resuming_kills=None, owner_stop_exit=0, owner_pids=(),
+                  list_failure=None, no_start_id=False, changed_machines=None,
                   owner_survives=False, model_stub=False, fixture_failure=False, cut_off_fixture=False,
                   browser_events=None, stub_log_rows=()):
         calls = []
@@ -98,10 +100,12 @@ class CloudChatProofTests(unittest.TestCase):
                 import plistlib
                 (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.cmuxterm.app.nightly"}))
 
+            listings = 0
             chats = []
             fixture = {"exists": False, "installed": False}
 
             def bridge_run(command, env, timeout, input=None):
+                nonlocal listings
                 # Cloud v2's command line (#75040), beside the app's `cmux`: it signs in with this app's token
                 # command and never gets this runner's model or GitHub login.
                 self.assertEqual(json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"]),
@@ -117,7 +121,7 @@ class CloudChatProofTests(unittest.TestCase):
                 if command[1] == "mcp":
                     self.assertTrue(model_stub)
                     request = json.loads(input.splitlines()[-1])
-                    self.assertEqual(request["params"], {"name": "machine_create", "arguments": {"name": "proof-test"}})
+                    self.assertEqual(request["params"], {"name": "machine_create", "arguments": {"name": "ccp-999"}})
                     calls.append(["bridge", "machine_create"])
                     fixture["exists"] = not fixture_failure
                     if cut_off_fixture:
@@ -131,7 +135,7 @@ class CloudChatProofTests(unittest.TestCase):
                 calls.append(words)
                 code, value = 0, None
                 if words[1] == "start-chat" and cut_off_chat:
-                    chats.append({"thread_id": "thread-proof", "machine_id": "machine-proof", "title": "proof-test"})
+                    chats.append({"thread_id": "thread-proof", "machine_id": "machine-proof", "title": "ccp-999"})
                     signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
                     self.fail("the cut-off handler must end the proof")
                 elif words[1] == "start-chat":
@@ -165,9 +169,11 @@ class CloudChatProofTests(unittest.TestCase):
                         self.assertIn("--no-model-login", rest)
                         rest = rest[:2] + rest[4:]
                         rest.remove("--no-model-login")
-                    self.assertEqual(rest, ["--agent", agent, "--title", "proof-test", "--no-github-login", "--wait",
+                    self.assertEqual(rest, ["--agent", agent, "--title", "ccp-999", "--no-github-login", "--wait",
                                             "--timeout", "600", "--json"])
-                    chats.append({"thread_id": "thread-proof", "machine_id": "machine-proof", "title": "proof-test"})
+                    if no_start_id:
+                        return subprocess.CompletedProcess(command, 1, "", "start unavailable")
+                    chats.append({"thread_id": "thread-proof", "machine_id": "machine-proof", "title": "ccp-999"})
                     value = {"thread_id": "thread-proof", "machine_id": "machine-proof", "reply": answer,
                              "stages": {"machine_ms": 1, "turn_ms": 2}, **({"folder": folder_answer} if folder_answer else {})}
                 elif words[1] == "exec":
@@ -204,13 +210,29 @@ class CloudChatProofTests(unittest.TestCase):
                     # Cloud v2's own sign-in read (no token in its answer): what a shipped build names its user by.
                     value = {"signed_in": signed_in, "user_id": "stack-user-1", "team_id": "team-1"}
                 elif words[1:3] == ["machines", "list"]:
-                    value = {"machines": [{"machine_id": "machine-other", "name": "another-run"}] + (
-                        [{"machine_id": "machine-proof", "name": "proof-test"}] if fixture["exists"] else [])}
+                    listings += 1
+                    if list_failure == "machines":
+                        return subprocess.CompletedProcess(command, 1, "", "list failed")
+                    if list_failure == "invalid machines":
+                        return subprocess.CompletedProcess(command, 0, "{}", "")
+                    rows = changed_machines if listings > 1 and changed_machines is not None else other_machines
+                    rows = [{"state": "ready", "keep": False, "pooled": False,
+                             "last_active_at": row.get("created_at"), **row} for row in rows]
+                    value = {"machines": [*rows, {"machine_id": "machine-other", "name": "another-run"}] + (
+                        [{"machine_id": "machine-proof", "name": "ccp-999"}] if fixture["exists"] else [])}
                 elif words[1] == "chats":
                     self.assertEqual(words[2:], ["--json"])
+                    if list_failure == "chats":
+                        return subprocess.CompletedProcess(command, 1, "", "list failed")
+                    if list_failure == "invalid chats":
+                        return subprocess.CompletedProcess(command, 0, '{"chats": {}}', "")
                     value = {"chats": chats + [{"thread_id": "t-other", "machine_id": "machine-other", "title": "another-run"}]}
                 elif words[1:3] == ["machines", "delete"]:
-                    self.assertEqual(words[3:], ["machine-proof", "--json"])
+                    self.assertIn(words[3], {"machine-proof", *(row["machine_id"] for row in other_machines)})
+                    if (resuming_kills or {}).get(words[3], 0):
+                        resuming_kills[words[3]] -= 1
+                        return subprocess.CompletedProcess(command, 1, json.dumps({
+                            "error": "machine is resuming", "code": "machine.busy"}), "")
                     code = cleanup_exit
                     value = {"deleted": code == 0}
                 else:
@@ -234,7 +256,7 @@ class CloudChatProofTests(unittest.TestCase):
                 # The token reaches the CLI on `cloud secret set`'s stdin only, never its environment or argv.
                 self.assertNotIn(claude_login_cache.TOKEN_ENV, env)
                 self.assertFalse(any(FAKE_TOKEN in word for word in command))
-                self.assertEqual(env["CMUX_SOCKET_PATH"], "/tmp/cmux-debug-proof-test.sock")
+                self.assertEqual(env["CMUX_SOCKET_PATH"], "/tmp/cmux-debug-ccp-999.sock")
                 # The Codex login reaches only the import's file, never a CLI's environment or argv.
                 self.assertNotIn("CODEX_AUTH_JSON", env)
                 self.assertFalse(any(FAKE_CODEX_AUTH in word for word in command))
@@ -308,15 +330,7 @@ class CloudChatProofTests(unittest.TestCase):
                 elif words == ["vm", "token", "revoke", "--json"]:
                     value = {"revoked": True, "removed": True}
                 elif words == ["cloud", "list-machines", "--json"]:
-                    # The app's own sign-in (CloudHandlers.listAccount): what a shipped build names its user by.
-                    value = {"loaded": signed_in, "account": {"signed_in": signed_in, "user_id": "stack-user-1", "team_id": "team-1"},
-                             "machines": [
-                        {"machine_id": "machine-proof", "title": "proof-test"},
-                        {"machine_id": "machine-other", "title": "another-run"}]}
-                elif words == ["cloud", "kill-machine", "--target", "machine:machine-proof",
-                               "--json", "--confirm"]:
-                    # A cut-off proof also asks the v1 list for machines named after its run.
-                    value = {"deleted": True}
+                    return subprocess.CompletedProcess(command, 1, "", "cloudListMachines unavailable")
                 elif words == ["app", "quit", "--json"]:
                     value = {"quitting": True}
                 elif words == ["daemon", "stop"]:
@@ -329,7 +343,7 @@ class CloudChatProofTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, code,
                                                    json.dumps({"result": value}), "")
 
-            argv = [str(SCRIPT), "--app", str(app), "--tag", "proof-test",
+            argv = [str(SCRIPT), "--app", str(app), "--tag", "ccp-999",
                     "--prompt", "Return the marker.", "--agent", agent,
                     "--cloud-backend", backend_name, "--expected-api-origin", expected_api,
                     "--evidence", str(evidence_path)] + (["--from-folder"] if from_folder else []) \
@@ -377,7 +391,7 @@ class CloudChatProofTests(unittest.TestCase):
                 # An owner that survives its own process's SIGKILL fails the proof before any launch.
                 self.assertEqual(launch.call_count, 0)
                 return stopped.exception.code, json.loads(evidence_path.read_text()), calls
-            expected_launch = ["/usr/bin/open", "-W", "-g", "-n", "--env", "CMUX_NEXT_SOCKET_PATH=/tmp/cmux-debug-proof-test.sock",
+            expected_launch = ["/usr/bin/open", "-W", "-g", "-n", "--env", "CMUX_NEXT_SOCKET_PATH=/tmp/cmux-debug-ccp-999.sock",
                                "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"]
             if codex:
                 # The import ran once, before the launch, on the job's Codex login, and was cleared after the quit.
@@ -451,26 +465,33 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertIn(["bridge", "machines", "delete", "machine-proof", "--json"], calls)
 
     def test_browser_title_comes_from_the_completed_calls_terminal(self):
-        def events(url, tool_id="browser-1", status="completed"):
+        def events(url, tool_id="browser-1", status="completed", terminal_id="term-1", output_terminal_id=None):
+            output_terminal_id = output_terminal_id or terminal_id
             return [
                 {"t": "tool", "id": "browser-1", "status": "pending", "title": "Example Domain",
                  "input": {"command": f"agent-browser open {url}"}},
                 {"t": "tool", "id": "browser-1", "status": status,
-                 "content": [{"type": "terminal", "terminalId": "term-1"}]},
-                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Example "},
-                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Domain\r\n"},
+                 "content": [{"type": "terminal", "terminalId": terminal_id}]},
+                {"t": "tool_output", "id": tool_id, "terminalId": output_terminal_id, "data": "Example "},
+                {"t": "tool_output", "id": tool_id, "terminalId": output_terminal_id, "data": "Domain\r\n"},
             ]
 
         # Cloud v2's raw chat events carry the protocol's ToolStatus (pending, running, done, failed):
         # its machine maps ACP's "completed" to "done" (cloud-ts/apps/machine/src/agents/map.ts toolStatus).
-        for tool_id, status, passed in (("browser-1", "completed", True),
-                                        ("browser-1", "done", True),
-                                        ("other-1", "completed", False),
-                                        ("other-1", "done", False),
-                                        ("browser-1", "running", False),
-                                        ("browser-1", "failed", False)):
-            with self.subTest(tool_id=tool_id, status=status):
-                code, evidence, _ = self.run_proof(browser_events=lambda url: events(url, tool_id, status))
+        for tool_id, status, terminal_id, output_terminal_id, passed in (
+                ("browser-1", "completed", "term-1", "term-1", True),
+                ("browser-1", "done", "term-1", "term-1", True),
+                ("other-1", "completed", "term-1", "term-1", True),
+                ("other-1", "done", "term-1", "term-1", True),
+                ("other-1", "completed", "term-1", "other-term", False),
+                ("other-1", "done", "term-1", "other-term", False),
+                ("browser-1", "running", "term-1", "term-1", False),
+                ("browser-1", "failed", "term-1", "term-1", False)):
+            with self.subTest(tool_id=tool_id, status=status, terminal_id=terminal_id,
+                              output_terminal_id=output_terminal_id):
+                code, evidence, _ = self.run_proof(
+                    browser_events=lambda url: events(url, tool_id, status, terminal_id, output_terminal_id)
+                )
                 proof = next(step["browser_proof"] for step in evidence["steps"]
                              if step["step"] == "cloud browser event proof")
                 self.assertEqual(code == 0, passed)
@@ -642,7 +663,7 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertTrue(any(words[:3] == ["cloud", "secret", "rm"] for words in calls))
 
     def test_cache_claude_login_refuses_without_a_setup_token_login(self):
-        argv = [str(SCRIPT), "--app", "/Applications/Cloud Proof.app", "--tag", "proof-test", "--cloud-backend",
+        argv = [str(SCRIPT), "--app", "/Applications/Cloud Proof.app", "--tag", "ccp-999", "--cloud-backend",
                 "staging", "--expected-api-origin", STAGING_API, "--evidence", "/dev/null", "--cache-claude-login"]
         for value in ("", "not-a-login", "sk-ant-api03-" + "x" * 40):
             with self.subTest(value=value), patch.object(sys, "argv", argv), \
@@ -796,6 +817,86 @@ class CloudChatProofTests(unittest.TestCase):
         kills = [words for words in calls if words[:3] == ["bridge", "machines", "delete"]]
         self.assertEqual(kills, [["bridge", "machines", "delete", "machine-proof", "--json"]])
         self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN, "a second signal does not cut the cleanup short")
+
+    def test_cleanup_fails_after_known_delete_when_discovery_is_incomplete(self):
+        for failure in ("chats", "machines", "invalid chats", "invalid machines"):
+            with self.subTest(failure=failure):
+                code, evidence, calls = self.run_proof(list_failure=failure)
+                self.assertEqual(code, 1)
+                self.assertEqual(evidence["machine_cleanup"], "failed")
+                self.assertIn(["bridge", "machines", "delete", "machine-proof", "--json"], calls)
+
+    def test_failed_discovery_without_a_machine_keeps_cleanup_pending_for_workflow(self):
+        for failure in ("chats", "machines", "invalid chats", "invalid machines"):
+            with self.subTest(failure=failure):
+                code, evidence, calls = self.run_proof(list_failure=failure, no_start_id=True)
+                self.assertEqual(code, 1)
+                self.assertEqual(evidence["machine_cleanup"], "failed")
+                self.assertFalse(any(words[:3] == ["bridge", "machines", "delete"] for words in calls))
+
+    def test_cut_off_proof_reports_partial_lookup_even_after_matching_chat_delete(self):
+        code, evidence, calls = self.run_proof(list_failure="machines", cut_off_chat=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(evidence["machine_cleanup"], "failed")
+        self.assertIn(["bridge", "machines", "delete", "machine-proof", "--json"], calls)
+
+    def test_stale_machine_scan_reports_unknown_and_does_not_guess(self):
+        _, evidence, _ = self.run_proof(list_failure="machines")
+        self.assertEqual(evidence["stale_proof_machines"], {"found": None, "left": None})
+
+    def test_recheck_skips_a_renamed_leak(self):
+        import time as real_time
+        old = real_time.time() - 3 * 3600
+        rows = ({"machine_id": "vm-stale-1", "name": "ccp-111", "created_at": old},
+                {"machine_id": "vm-stale-2", "name": "ccp-222", "created_at": old + 1})
+        code, _, calls = self.run_proof(other_machines=rows, changed_machines=({**rows[1], "name": "repurposed"},))
+        self.assertEqual(code, 0)
+        self.assertIn(["bridge", "machines", "delete", "vm-stale-1", "--json"], calls)
+        self.assertNotIn(["bridge", "machines", "delete", "vm-stale-2", "--json"], calls)
+
+    def test_clears_only_earlier_proof_runs_stale_machines_before_making_one(self):
+        import time as real_time
+        old = real_time.time() - 3 * 3600
+        others = (
+            {"machine_id": "vm-stale-1", "name": "ccp-111", "created_at": old},
+            {"machine_id": "vm-stale-2", "name": "ccp-222", "created_at": old + 60, "state": "paused"},
+            {"machine_id": "vm-fresh", "name": "ccp-333", "created_at": real_time.time() - 600},
+            {"machine_id": "vm-kept", "name": "ccp-2220", "created_at": old, "keep": True},
+            {"machine_id": "vm-pool", "name": "ccp-2221", "created_at": old, "pooled": True},
+            {"machine_id": "vm-active", "name": "ccp-2222", "created_at": old, "last_active_at": real_time.time()},
+            {"machine_id": "vm-busy", "name": "ccp-2223", "created_at": old, "state": "busy"},
+            {"machine_id": "vm-incomplete", "name": "ccp-7770", "created_at": old, "last_active_at": None},
+            {"machine_id": "vm-zero", "name": "ccp-2224", "created_at": 0},
+            {"machine_id": "vm-undated", "name": "ccp-444"},
+            {"machine_id": "vm-gone", "name": "ccp-555", "created_at": old, "state": "deleting"},
+            {"machine_id": "vm-person", "name": "ccp-666-mine", "created_at": old},
+            {"machine_id": "vm-matrix", "name": "cwm-777-prod", "created_at": old},
+            {"machine_id": "vm-own-run", "name": "ccp-999", "created_at": old},
+        )
+        code, evidence, calls = self.run_proof(other_machines=others)
+        self.assertEqual(code, 0)
+        self.assertNotIn(["cloud", "list-machines", "--json"], calls)
+        start = next(i for i, words in enumerate(calls) if words[:2] == ["bridge", "start-chat"])
+        before = [words[3] for words in calls[:start] if words[:3] == ["bridge", "machines", "delete"]]
+        self.assertEqual(before, ["vm-stale-1", "vm-stale-2"], "only earlier runs' stale ccp- machines")
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 2, "left": 0})
+        after = [words[3] for words in calls[start:] if words[:3] == ["bridge", "machines", "delete"]]
+        self.assertEqual(after, ["machine-proof", "vm-own-run"], "Cloud v2 owns the run's cleanup after the bridge chat")
+
+    def test_a_resuming_leak_is_asked_again_until_it_goes(self):
+        import time as real_time
+        others = ({"machine_id": "vm-stale-1", "name": "ccp-111", "created_at": real_time.time() - 3 * 3600},)
+        code, evidence, calls = self.run_proof(other_machines=others, resuming_kills={"vm-stale-1": 4})
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 1, "left": 0})
+        self.assertEqual(sum(words[3] == "vm-stale-1" for words in calls if words[:3] == ["bridge", "machines", "delete"]), 5)
+
+    def test_a_leak_still_resuming_past_the_bound_is_reported_not_fatal(self):
+        import time as real_time
+        others = ({"machine_id": "vm-stale-1", "name": "ccp-111", "created_at": real_time.time() - 3 * 3600},)
+        code, evidence, _ = self.run_proof(other_machines=others, resuming_kills={"vm-stale-1": 10_000})
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 1, "left": 1})
 
     def test_reply_does_not_pass_until_own_launch_helper_confirms_app_exit(self):
         code, evidence, _ = self.run_proof(app_exits=False)

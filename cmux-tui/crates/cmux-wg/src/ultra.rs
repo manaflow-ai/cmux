@@ -438,6 +438,8 @@ pub struct UltraCounters {
     pub data_bytes: AtomicU64,
     /// Times Auto turned the repair data on.
     pub auto_on: AtomicU64,
+    /// The repair data's turns, on or off, numbered and kept ([`RepairState`]).
+    pub repair: tokio::sync::watch::Sender<pass::RepairTurns>,
 }
 
 /// A snapshot of [`UltraCounters`].
@@ -814,6 +816,8 @@ pub(crate) struct UltraUnderlay {
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
+    /// The pacer holds data it will release on its own clock ([`UltraUnderlay::hold_bulk`]).
+    holding: bool,
     received: Kept,
     /// Rebuild from parity: on when this side sends FEC or the peer does.
     /// While off, only datagrams Auto's floor protects are kept.
@@ -858,6 +862,7 @@ impl UltraUnderlay {
             window: InboundLoss::default(),
             unread: LossSample::default(),
             group: None,
+            holding: false,
             received: Kept::default(),
             pending: VecDeque::new(),
             trusted: Vec::new(),
@@ -868,12 +873,6 @@ impl UltraUnderlay {
             counters,
             tapped_parity: Vec::new(),
         }
-    }
-
-    /// Measurement only: the parity datagrams `poll_recv` consumed since the
-    /// last call, by wire size (empty unless a receive tap is set).
-    pub(crate) fn take_tapped_parity(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.tapped_parity)
     }
 
     /// Carry on over a new carrier after a network change; the mode stays.
@@ -935,7 +934,7 @@ impl UltraUnderlay {
     }
 
     /// Take the peer's latest report of its loss on the way in, and return
-    /// whether to tell the peer this side loses more than 1 % on the way in
+    /// whether to tell the peer this side loses media on the way in (media's line)
     /// ([`InboundLoss::report`]).
     pub(crate) fn trade_loss(&mut self, peer_lossy: bool) -> bool {
         self.fold_loss();
@@ -1068,7 +1067,7 @@ impl UltraUnderlay {
     /// True when this turned repair on (the mode was off): the tunnel's TCP
     /// then stops counting losses of what was already in flight as
     /// congestion ([`crate::tcp_stack::TcpStack::link_repairs_losses`]).
-    pub(crate) fn set_mode(&mut self, mode: UltraMode) -> bool {
+    pub(super) fn switch_mode(&mut self, mode: UltraMode) -> bool {
         let mode = mode.normalized();
         if mode == self.mode {
             return false;
@@ -1109,11 +1108,6 @@ impl UltraUnderlay {
         if let Some((index, _)) = self.staged {
             self.meter.off_path(index, counters);
         }
-    }
-
-    /// Auto turned the repair data on.
-    pub(crate) fn count_auto_on(&self) {
-        UltraCounters::add(&self.counters.auto_on, 1);
     }
 
     fn on_parity(&mut self, datagram: &[u8], origin: Origin) {
@@ -1285,7 +1279,7 @@ impl Underlay for UltraUnderlay {
     /// The driver flushes at the end of every pass: a pass's datagrams are
     /// one group, so its parity leaves right behind them.
     fn flush(&mut self) {
-        self.close_group();
+        self.end_pass();
         self.inner.flush();
     }
 
@@ -1386,6 +1380,10 @@ impl Underlay for UltraUnderlay {
         self.inner.peer_hint()
     }
 }
+
+#[path = "ultra_pass.rs"]
+mod pass;
+pub use pass::{RepairState, RepairWatch, RepairWhy};
 
 #[cfg(test)]
 #[path = "ultra_tests.rs"]

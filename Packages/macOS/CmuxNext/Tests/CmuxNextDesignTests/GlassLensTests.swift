@@ -1,13 +1,14 @@
 import AppKit
 @testable import CmuxNextDesign
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 import CmuxNextDesignTokens
 
 /// The glass mode pages draw and the theme that carries it (plans/cmux-next/glass-lens-DESIGN.md):
 /// the Debug choice `glass.lens` unless Reduce Transparency or Low Power Mode make it plain, sent as `glass`
 /// in the theme payload and set as `data-glass` by the bootstrap, which also defines the backdrop push.
-@MainActor @Suite struct GlassLensTests {
+@MainActor @Suite(.designSettingsHeld) struct GlassLensTests {
     /// Leo 2026-10-21: the lens is a toggle to see and feel; the palette flips it on and off.
     @Test func theToggleTurnsTheLensOnFromPlainAndOffFromEitherRefractingMode() {
         #expect(GlassLensMode.plain.lensToggled == .lens)

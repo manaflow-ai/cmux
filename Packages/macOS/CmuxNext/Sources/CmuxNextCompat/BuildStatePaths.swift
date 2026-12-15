@@ -98,7 +98,7 @@ public nonisolated struct BuildStatePaths: Sendable, Equatable {
     public var keysAuditFile: URL { configDirectory.appendingPathComponent("keys.json", isDirectory: false) }
     /// The automations store (cmux-automations).
     public var automationsDirectory: URL { configDirectory.appendingPathComponent("automations", isDirectory: true) }
-    /// The person's own views app (`CustomizeFolder`, cmux-customize). Shared builds keep their rule
+    /// The person's own views app (cmux-customize). Shared builds keep their rule
     /// (`CMUX_CUSTOMIZE_DIR`, `XDG_CONFIG_HOME`, `~/.config/cmux-next/customize`); this is that rule's default.
     public var customizeDirectory: URL { configDirectory.appendingPathComponent("customize", isDirectory: true) }
     /// The person's own agent skills (acpmux `user_skills_dir`).

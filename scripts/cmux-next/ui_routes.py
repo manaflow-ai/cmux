@@ -67,6 +67,38 @@ def pick(table: dict, changed: list[str]) -> tuple[dict | None, list[str]]:
     return best, best_paths
 
 
+# Filename hints that narrow a Settings change from the default General tab to the section the change renders on.
+SETTINGS_VARIANT_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("sidebar", ("workspacerow", "sidebar")),
+    ("browser", ("choiceset", "toolbarbutton", "siteengine", "browser")),
+    ("appearance", ("visualchoice", "theme", "accent", "background", "wallpaper", "backdrop", "density", "textsize", "appearance")),
+    ("notifications", ("notification", "sound")),
+    ("tabs", ("tabbar", "chromestyle", "splitsizing")),
+    ("chat", ("chatroot", "composer")),
+    ("terminal", ("ghostty", "terminal")),
+    ("editor", ("codeeditor", "fontpicker", "fontpreview")),
+    ("agents", ("agentharness", "agenttool", "agentskill", "agenthook", "mcpserver", "worktreesetup")),
+    ("keyboard", ("keyboard", "shortcut")),
+)
+
+
+def pick_target(table: dict, changed: list[str]) -> tuple[dict | None, str | None, list[str]]:
+    """(route entry, ROUTE[/VARIANT] target, matched paths) for CHANGED. When the matched route is `settings`,
+    narrows to a section variant if the changed filenames name a specific Settings section."""
+    entry, paths = pick(table, changed)
+    if entry is None:
+        return None, None, []
+    target = entry["id"]
+    if target == "settings":
+        variants = entry.get("variants") or {}
+        names = [Path(p).name.lower() for p in paths]
+        for variant, hints in SETTINGS_VARIANT_HINTS:
+            if variant in variants and any(any(hint in name for hint in hints) for name in names):
+                target = f"settings/{variant}"
+                break
+    return entry, target, paths
+
+
 def touches_chief(table: dict, changed: list[str]) -> bool:
     """Whether the change touches a path the Chief route covers (a look on Chief Home is then the right screen)."""
     return bool(matched(route(table, CHIEF), changed))
@@ -124,8 +156,13 @@ def expand(table: dict, target: str, debug: bool = False) -> tuple[str, list[dic
         entry = route(table, route_id)
     key, spec, count = _variant(entry, name)
     shown = key.replace("{n}", str(count)) if count is not None else key
+    target = f"{entry['id']}/{shown}" if shown else entry["id"]
+    route_steps = [*(entry.get("steps") or []), *(spec.get("steps") or [])]
+    if any("terminal_workspace" in step for step in route_steps):
+        # The CLI reads the workspace ID from the app, then targets the selected pane for splits.
+        return target, [{"cmux": ["ui", "goto", target, "--no-verify"], "wait": 0.0}], []
     steps, skipped = [], []
-    for step in [*(entry.get("steps") or []), *(spec.get("steps") or [])]:
+    for step in route_steps:
         times = range(1, count + 1) if step.get("each") and count else [None]
         for index in times:
             fill = (lambda s: s.replace("{i}", str(index))) if index is not None else (lambda s: s)
@@ -138,14 +175,14 @@ def expand(table: dict, target: str, debug: bool = False) -> tuple[str, list[dic
                 skipped.append(made.get("rpc") or " ".join(made["cmux"]))
                 continue
             steps.append(made)
-    return f"{entry['id']}/{shown}" if shown else entry["id"], steps, skipped
+    return target, steps, skipped
 
 
 def main(argv: list[str]) -> int:
     if len(argv) >= 2 and argv[0] == "pick":
         table = load()
-        entry, paths = pick(table, argv[1:])
-        print(json.dumps({"route": entry and entry["id"], "matched_paths": paths,
+        entry, target, paths = pick_target(table, argv[1:])
+        print(json.dumps({"route": entry and entry["id"], "target": target, "matched_paths": paths,
                           "touches_chief": touches_chief(table, argv[1:])}, indent=2))
         return 0
     if len(argv) == 2 and argv[0] == "steps":

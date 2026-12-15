@@ -7,7 +7,7 @@ use std::io::Write;
 async fn takeover_waits_for_the_watched_tail_gate() {
     use crate::config::{Config, StoreMode};
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -83,7 +83,7 @@ async fn a_watched_batch_the_journal_refused_is_read_again() {
     use crate::config::{Config, StoreMode};
     use crate::store::REFUSE_APPENDS;
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -138,7 +138,7 @@ async fn a_watched_batch_the_journal_refused_is_read_again() {
 async fn a_watched_prompt_after_a_restart_hides_only_its_tools_note() {
     use crate::config::{Config, StoreMode};
 
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -185,7 +185,7 @@ async fn a_watched_prompt_after_a_restart_hides_only_its_tools_note() {
 /// A watched Claude chat in a hub of its own, for the queue and delivery tests below.
 async fn queue_hub(name: &str) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

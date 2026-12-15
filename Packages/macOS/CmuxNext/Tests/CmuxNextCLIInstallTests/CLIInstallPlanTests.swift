@@ -136,4 +136,23 @@ struct CLIInstallPlanTests {
         await #expect(throws: CLIPathInstaller.Failure.destinationInsideApp(path: entry.path)) { try await installer.uninstall() }
         #expect(!FileManager.default.fileExists(atPath: entry.path))
     }
+
+    @Test func launchOfferSkipsDevSideInstanceAndDebugBuilds() {
+        for shipping in ["com.cmuxterm.app", "com.cmuxterm.app.nightly", "com.cmuxterm.app.rc", "com.cmuxterm.app.staging"] {
+            #expect(CLIInstallReport.allowsLaunchOffer(bundleID: shipping, isDebugBuild: false))
+            #expect(!CLIInstallReport.allowsLaunchOffer(bundleID: shipping, isDebugBuild: true))
+        }
+        for suppressed in [
+            "com.cmuxterm.app.debug",
+            "com.cmuxterm.app.debug.next",
+            "com.cmuxterm.app.debug.pr-123",
+            "com.cmuxterm.app.staging.pr-123",
+            "com.cmuxterm.app.nightly.side-try-cmux-1a2b3c",
+            "com.cmuxterm.app.nightly.side-pr-1-1a2b3c-f9a8b7c",
+            "",
+        ] {
+            #expect(!CLIInstallReport.allowsLaunchOffer(bundleID: suppressed, isDebugBuild: false), "\(suppressed) should not offer CLI install at launch")
+        }
+        #expect(!CLIInstallReport.allowsLaunchOffer(bundleID: nil, isDebugBuild: false))
+    }
 }

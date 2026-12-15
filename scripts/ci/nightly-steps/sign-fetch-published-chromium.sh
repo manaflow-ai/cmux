@@ -15,7 +15,7 @@
 # 270 MB framework out (Lawrence, relayed by Leo: "if chromium version doesn't change, update doesnt have to
 # include chromium parts").
 #
-# Best effort on feed failures: with no copy, sign-cef.sh signs as before. Cleanup and background errors stop signing.
+# Failed or timed-out fetches fall back to fresh signing after their process group has stopped.
 # Every network call is bounded.
 set -uo pipefail
 
@@ -26,6 +26,7 @@ if [[ -z "${RUNNER_TEMP:-}" || "$out" != "$RUNNER_TEMP/cef-reuse" ]]; then
   exit 2
 fi
 state="$out.state"
+cancelled="$state/published-chromium.cancelled"
 background_build="$(dirname "$0")/../background_build.py"
 clear_output() {
   if ! rm -rf -- "$out" || [[ -e "$out" || -L "$out" ]]; then
@@ -41,10 +42,22 @@ case "$mode" in
     exit 0 ;;
   join)
     [[ -d "$state" ]] || exit 0
+    # The one-Mac publisher can join before the stray-process guard and again at Codesign.
+    if [[ -d "$cancelled" && ! -L "$cancelled" ]]; then
+      clear_output || exit 1
+      exit 0
+    fi
     result=0
-    python3 "$background_build" join --state "$state" published-chromium --timeout 300 || result=$?
-    python3 "$background_build" stop --state "$state" || result=1
-    exit "$result" ;;
+    python3 "$background_build" join --state "$state" published-chromium --timeout 300 --cancel-on-failure || result=$?
+    case "$result" in
+      0) exit 0 ;;
+      3|124)
+        clear_output || exit 1
+        mkdir -- "$cancelled" || exit 1
+        echo "::warning::no published Chromium framework to reuse; signing the embedded one"
+        exit 0 ;;
+      *) exit 1 ;;  # The helper did not confirm the writer stopped.
+    esac ;;
   fetch) clear_output || exit 1 ;;
   *) echo "usage: sign-fetch-published-chromium.sh start|join|fetch <out-dir>" >&2; exit 2 ;;
 esac
@@ -80,8 +93,27 @@ PY
 )" || skip "$feed_url has no full archive"
 case "$dmg_url" in https://*) ;; *) skip "the feed's archive is not https: $dmg_url" ;; esac
 
-curl -fsSL --retry 3 --max-time 600 -A "cmux-cef-reuse/1" -o "$work/app.dmg" "$dmg_url" ||
-  skip "could not download $dmg_url"
+# The DMG (about 300 MB, files-next.cmux.com, not cached at the edge) is immutable per URL. The green run 49015880341
+# fetched it in 31 s; run 49016452800 ran past the 300 s join. So it is kept on the runner (a rerun or the next tick on
+# the same build never downloads twice) and a download that crawls (under 2 MB/s for 15 s) is cut and resumed with a
+# range request instead of crawling on, all inside one 270 s budget (the join waits 300 s).
+cache="${CMUX_CEF_REUSE_CACHE:-${HOME:-$work}/.cache/cmux-cef-reuse}"
+mkdir -p "$cache" 2>/dev/null || cache="$work"
+dmg="$cache/$(printf '%s' "$dmg_url" | shasum -a 256 | cut -c1-16).dmg"
+if [[ ! -s "$dmg" ]]; then
+  deadline=$(( SECONDS + 270 ))
+  for attempt in 1 2 3 4 5 6 7 8; do
+    left=$(( deadline - SECONDS ))
+    (( left > 5 )) || break
+    curl -fsSL -C - --speed-limit 2000000 --speed-time 15 --connect-timeout 15 --max-time "$left" \
+      -A "cmux-cef-reuse/1" -o "$dmg.part" "$dmg_url" && { mv "$dmg.part" "$dmg"; break; }
+    echo "published Chromium download attempt $attempt stopped after $(( SECONDS - (deadline - 270) )) s ($(stat -f %z "$dmg.part" 2>/dev/null || echo 0) bytes so far); resuming" >&2
+  done
+fi
+[[ -s "$dmg" ]] || skip "could not download $dmg_url"
+# Older copies are dropped; the part file of a stopped download stays for the next try.
+find "$cache" -maxdepth 1 -name "*.dmg" -mmin +180 -delete 2>/dev/null || true
+cp -c "$dmg" "$work/app.dmg" 2>/dev/null || ln -s "$dmg" "$work/app.dmg"
 mkdir "$mnt"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$work/app.dmg" ||
   skip "could not attach $dmg_url"
@@ -104,8 +136,8 @@ if [[ -f "$prior_pin" && ! -L "$prior_pin" && -n "${CHANNEL_BUNDLE_ID:-}" ]] &&
     -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "7WLXT3NR37"' \
     "$app" >/dev/null 2>&1; then
   signature="$(/usr/bin/codesign -dv --verbose=2 "$app" 2>&1 || true)"
-  if grep -Fxq "Identifier=$CHANNEL_BUNDLE_ID" <<< "$signature" &&
-    grep -Fxq 'TeamIdentifier=7WLXT3NR37' <<< "$signature"; then
+  if grep -Fxq "Identifier=$CHANNEL_BUNDLE_ID" < <(printf '%s\n' "$signature") &&
+    grep -Fxq 'TeamIdentifier=7WLXT3NR37' < <(printf '%s\n' "$signature"); then
     cp "$prior_pin" "$work/copy/cef-runtime.json"
   else
     echo "no trusted Chromium runtime pin: published app has another identity" >&2

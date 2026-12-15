@@ -123,6 +123,8 @@ export interface Env {
   readonly AXIOM_DATASET?: string
   /** `false` (or 0, off, no) is the remote kill switch: the route drops every batch and `/v1/health` says so. Default true. */
   readonly TELEMETRY_ENABLED?: string
+  /** The verbose session timeline's own switch (telemetry.ts `timelineEnabled`): unset is on everywhere but production, where only `true` turns it on. */
+  readonly TIMELINE_ENABLED?: string
   /** The sample dial `/v1/health` advertises for the phone's own sampling of successes (default 1: every one). */
   readonly TELEMETRY_SAMPLE_EVERY?: string
   /** Telemetry batches per install id (and per signed-in user) per minute. */

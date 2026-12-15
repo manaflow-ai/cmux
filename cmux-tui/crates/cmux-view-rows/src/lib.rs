@@ -267,12 +267,30 @@ impl<K: Eq + Hash + Clone, R: Clone + PartialEq> Window<K, R> {
     }
 }
 
-/// The minimal edit from `base` to `new`, in O(n log n): the kept rows keep their places along one
-/// longest increasing run of their new indices, and only the others move.
+/// The minimal edit from `base` to `new`: O(n) for stable key order, otherwise O(n log n).
+/// The kept rows keep their places along one longest increasing run of their new indices,
+/// and only the others move.
 fn edit_between<K: Eq + Hash + Clone, R: Clone + PartialEq>(
     base: &Rows<K, R>,
     new: &Rows<K, R>,
 ) -> Edit<K, R> {
+    // Stable key order needs no position lookup or increasing-subsequence search.
+    if base.keys == new.keys {
+        let mut changed = Vec::new();
+        for (at, (before, (key, row))) in base.rows.iter().zip(new.iter()).enumerate() {
+            if before != row {
+                changed.push(Placed { at, key: key.clone(), row: row.clone() });
+            }
+        }
+        return Edit {
+            removed: Vec::new(),
+            moved: Vec::new(),
+            inserted: Vec::new(),
+            changed,
+            count: new.len(),
+        };
+    }
+
     let mut removed = Vec::new();
     // The kept rows in base order, each from its base index to its new index.
     let mut kept = Vec::new();

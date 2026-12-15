@@ -70,7 +70,7 @@ final class OpenLog: @unchecked Sendable {
 
 /// A native browser tab's `localhost:<port>` reaches the Mac's loopback through
 /// this iPhone's own listener: the request goes over the link, the reply comes back.
-@MainActor @Suite(.serialized) struct LocalhostForwarderTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct LocalhostForwarderTests {
     func fetch(_ port: UInt16, path: String = "/", origin: String? = nil) async -> (status: Int, body: String)? {
         let session = URLSession(configuration: .ephemeral)
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)

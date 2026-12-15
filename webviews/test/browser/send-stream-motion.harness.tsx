@@ -5,19 +5,15 @@
 // can be made a lot smoother ... what is satisfying at 120 hertz? That's what we want to aim at."
 //
 // The real VirtualTranscript over a chat's history, followed at its latest row, with a stand-in for
-// the docked composer over its foot (as streaming-text.harness.tsx draws it). `run()` plays one
-// scripted turn on timers, as a socket's events land: the reader sends (the composer's card shrinks
-// from three lines to one in the same commit, `sends` counts one), acpmux's echo brings the prompt's
-// row and the running turn's live line, then the reply streams fast (a Markdown reply with headings,
-// lists, a code block and a table, 24 characters every 16 ms: 1,500 a second, about 20 lines) and the turn ends with its summary.
+// the docked composer (as streaming-text.harness.tsx). `run()` plays one scripted turn on timers:
+// the reader sends (the composer card shrinks from three lines to one in the same commit), acpmux's
+// echo brings the prompt row and the live line, then a Markdown reply streams at 24 characters
+// every 16 ms and the turn ends with its summary.
 //
-// The page draws only when the test begins a frame (Chromium's BeginFrame control, one every 8.33 ms
-// of wall time), so its frames are a 120 Hz display's. Each frame is sampled after its layout, before
-// it paints (a ResizeObserver on a sentinel the frame callback resizes): the thread's visual top (its
-// box with the follow motion's `translate`), that translate, the scroll offset and how far it rests
-// from the end. The URL picks the follow motion's arm (`?arm=`), the host's motion switch
-// (`?motion=off`) and the frames' own clock for the page (`?clock=frames`, frameClock.ts).
-// First: with `?clock=frames` the page's timers and clock follow the drawn frames (frameClock.ts).
+// The page draws only when the test begins a frame (Chromium BeginFrame, one per 8.33 ms), so its
+// frames are a 120 Hz display's. Each frame is sampled after layout, before paint (a ResizeObserver
+// on a sentinel). URL params: `?arm=` picks the follow motion's arm, `?motion=off` the host's motion
+// switch, `?clock=frames` makes timers follow drawn frames (frameClock.ts).
 import "./frameClock";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -52,16 +48,16 @@ import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelecto
 
 const query = new URLSearchParams(location.search);
 const arm = query.get("arm");
-// `liveTurnWork=runs`: the arm of live-turn-work for a test of a finished run in a running turn
-// (test/support/liveTurnRuns.ts). This page loads when open120Hz makes it, before an init script can run.
+// `liveTurnWork=runs`: arm of live-turn-work for a finished run in a running turn
+// (test/support/liveTurnRuns.ts). Read at load, before an init script can run.
 const liveTurnWork = query.get("liveTurnWork");
 if (arm || liveTurnWork)
   globalThis.cmuxExperiments = {
     ...(arm ? { "follow-motion": arm } : {}),
     ...(liveTurnWork ? { "live-turn-work": liveTurnWork } : {}),
   };
-// The page measures the motion itself: a loaded runner's frames never turn the chat's minimal motion
-// on under it (frameBudget.ts FULL_MOTION), unless `?budget=on` asks for the product's budget.
+// Measure the motion itself: a loaded runner never turns minimal motion on (frameBudget.ts
+// FULL_MOTION), unless `?budget=on` asks for the product's budget.
 if (query.get("budget") !== "on") document.documentElement.setAttribute("data-chat-motion", "full");
 else Object.assign(window, { cmuxFrameBudget: "on" });
 if (query.get("motion") === "off") {
@@ -70,9 +66,9 @@ if (query.get("motion") === "off") {
 }
 
 const expanded = new Set<string>();
-/// `?family=claude`: the session's harness family, which picks how a finished turn folds (turnFoldStyle.ts).
+/// `?family=claude`: the harness family, which picks how a finished turn folds (turnFoldStyle.ts).
 const agentFamily = query.get("family") ?? undefined;
-/// `?history=N`: the chat's history has N finished turns (three rows each), 7 by default.
+/// `?history=N`: N finished turns of history (three rows each), 7 by default.
 const historyTurns = Number(query.get("history")) || undefined;
 
 type PaneState = { rows: AcpmuxRow[]; working: boolean; sends: number; card: number };
@@ -126,16 +122,16 @@ export type Sample = {
   /// The frame's time (rAF), ms.
   t: number;
   phase: Phase;
-  /// The thread's visual top in the viewport, px (scroll offset and translate both move it).
+  /// The thread's visual top in the viewport, px (scroll and translate both move it).
   top: number;
-  /// The follow motion's translate on the thread, px (how far the drawn rows trail their layout).
+  /// The follow motion's translate on the thread, px (how far drawn rows trail layout).
   lag: number;
   scrollTop: number;
-  /// How far the scroll offset rests from the scroller's end, px.
+  /// Scroll offset's distance from the scroller's end, px.
   fromEnd: number;
-  /// How far the reply's newest line ends over the composer card's top, px (negative: under it).
+  /// How far the reply's newest line ends over the composer card's top, px (negative: under).
   tail: number;
-  /// The reply's text drawn this frame (every segment), in characters.
+  /// The reply's drawn text this frame, in characters.
   length: number;
   /// With `?rows=1` (turn-transition-jumps.test.ts): every mounted row.
   rows?: RowSample[];
@@ -143,26 +139,26 @@ export type Sample = {
   composer?: number;
   /// With `?rows=1`: the scroller's lower edge in the viewport, px.
   viewBottom?: number;
-  /// With `?rows=1`, once the tool-toggle turn's call is drawn: its line's top in the viewport (px),
-  /// whether it is open, and its details' box: top and height as drawn this frame (0 when none).
+  /// With `?rows=1`, once the tool-toggle call is drawn: its line's top (px), whether it is open,
+  /// and its details' top and height this frame (0 when none).
   line?: { top: number; open: boolean; bodyTop: number; body: number };
-  /// When the frame's step began (the scripted event that named it, on the page's clock), ms.
+  /// When the frame's step began (the scripted event naming it, page clock), ms.
   eventAt: number;
-  /// When the reader's scripted wheel landed, once it has (`run`'s `wheel`), ms.
+  /// When the reader's scripted wheel landed (`run`'s `wheel`), ms.
   wheeledAt?: number;
-  /// When the reader scrolled back down to the latest row, once they have (`wheel.backMs`), ms.
+  /// When the reader scrolled back to the latest row (`wheel.backMs`), ms.
   backAt?: number;
-  /// Finite animations running this frame, anywhere in the transcript (a looping shimmer is no motion).
+  /// Finite animations running this frame in the transcript (a looping shimmer is no motion).
   animations: number;
-  /// Animations started since the run began (CSS animations and Web Animations), cumulative.
+  /// Animations started since the run began (CSS and Web Animations), cumulative.
   started: number;
-  /// The text the reader reads while following: the newest reply row's text box, by row id, and its
-  /// top in the viewport where this frame paints it (px). A fold above it moves it as a scroll does.
+  /// The newest reply row's text box, by row id, and its top in the viewport as painted this
+  /// frame (px). A fold above it moves it as a scroll does.
   reader?: { id: string; top: number };
 };
 
-/// One drawn row in a frame: its id, its box in the viewport, its ink's opacity (the row's and its
-/// presentation child's, as drawn this frame) and whether an animation runs on it or inside it.
+/// One drawn row: its id, viewport box, ink opacity (row and presentation child) and whether an
+/// animation runs on or inside it.
 export type RowSample = {
   id: string;
   top: number;
@@ -171,20 +167,20 @@ export type RowSample = {
   animating: boolean;
   /// Whether the row's box crosses the scroller's view.
   inView: boolean;
-  /// Whether a finite animation runs on it or inside it (a looping shimmer is not counted).
+  /// Whether a finite animation runs on or inside it (a looping shimmer is not counted).
   moving: boolean;
   /// The row's first words, for the report.
   text: string;
-  /// The row's top in the thread's layout, px: where it lies in the thread, no translate.
+  /// The row's top in the thread's layout, px, without translate.
   layoutTop?: number;
-  /// How far a translate on the row draws it from its layout this frame (a fold's or a glide's), px.
+  /// How far a translate (a fold's or glide's) draws the row from its layout, px.
   offset?: number;
-  /// How much of the row's foot a clip-path cuts off this frame (its bottom inset), px; 0 with none.
+  /// How much of the row's foot a clip-path cuts (bottom inset), px; 0 with none.
   clip?: number;
 };
 
 /// The bottom inset of a computed `clip-path: inset(...)`, px (0 for none or another shape). The
-/// computed value drops a side that repeats another: one to four lengths, as a margin has.
+/// computed value drops repeated sides: one to four lengths, as a margin has.
 function bottomInset(clipPath: string): number {
   const inside = /^inset\(([^)]*)\)/.exec(clipPath)?.[1];
   if (!inside) return 0;
@@ -193,21 +189,20 @@ function bottomInset(clipPath: string): number {
 }
 
 const sampleRows = query.get("rows") === "1";
-/// `?rows=end` (send-stream-motion.test.ts): the rows only from the turn's end on, on the frame's one
-/// sampler, so the frames before it read as they always did; the frame before the end gets its rows
-/// as the end step begins (nothing has drawn since that frame).
+/// `?rows=end` (send-stream-motion.test.ts): rows only from the turn's end on, on the frame's one
+/// sampler; the frame before the end gets its rows as the end step begins.
 const rowsAtEnd = query.get("rows") === "end";
 const endPhase = (name: string) => name === "end" || name === "after";
-// `?tailGlide=`: how the rows under a change move (tailGlide.ts looks), for the arms' numbers.
+// `?tailGlide=`: how rows under a change move (tailGlide.ts looks).
 const tailLook = query.get("tailGlide");
 if (tailLook) document.documentElement.setAttribute("data-tail-glide", tailLook);
-// `?liveSwap=`: how the live line hands its words over to a call (conversation.css `data-live-swap`).
+// `?liveSwap=`: how the live line hands its words to a call (conversation.css `data-live-swap`).
 const liveSwap = query.get("liveSwap");
 if (liveSwap) document.body.setAttribute("data-live-swap", liveSwap);
-// `?liveEdge=`: where the live line clips its rolling words under its soft edge (conversation.css `data-live-edge`).
+// `?liveEdge=`: where the live line clips its rolling words (conversation.css `data-live-edge`).
 const liveEdge = query.get("liveEdge");
 if (liveEdge) document.body.setAttribute("data-live-edge", liveEdge);
-// `?foldLook=`: how a reader's toggle folds (fold.ts FoldLook), for the looks' numbers.
+// `?foldLook=`: how a reader's toggle folds (fold.ts FoldLook).
 const foldLookParam = query.get("foldLook");
 if (foldLookParam) document.documentElement.setAttribute("data-fold-look", foldLookParam);
 
@@ -251,7 +246,7 @@ function rowSamples(scroller: HTMLElement, thread: HTMLElement): RowSample[] {
   return out;
 }
 
-/// The tool-toggle turn's call line and its details this frame (Sample `line`).
+/// The tool-toggle call line and its details this frame (Sample `line`).
 function lineSample(): Sample["line"] {
   const line = document.querySelector<HTMLElement>(`[data-tool-id="${TOGGLE_CALL_ID}"][aria-expanded]`);
   if (!line) return undefined;
@@ -265,9 +260,9 @@ function lineSample(): Sample["line"] {
   };
 }
 
-/// Whether an animation ends on its own (a looping shimmer never does, and is no motion).
+/// Whether an animation ends on its own (a looping shimmer never does).
 const finite = (animation: Animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity);
-/// Animations started since the run began: every CSS animation, and every Web Animation.
+/// Animations started since the run began: CSS animations and Web Animations.
 let started = 0;
 document.addEventListener("animationstart", () => (started += 1), true);
 const animate = Element.prototype.animate;
@@ -279,14 +274,14 @@ Element.prototype.animate = function (this: Element, ...args: Parameters<Element
 const samples: Sample[] = [];
 let phase: Phase = "idle";
 let eventAt = 0;
-/// When the reader's scripted wheel landed (`run`'s `wheel`), on the page's clock.
+/// When the reader's scripted wheel landed (`run`'s `wheel`), page clock.
 let wheeledAt: number | undefined;
-/// When the reader scrolled back down to the latest row (`run`'s `wheel.backMs`).
+/// When the reader scrolled back to the latest row (`run`'s `wheel.backMs`).
 let backAt: number | undefined;
 let sampling = false;
 
-// The frame callback resizes a sentinel; its ResizeObserver runs after this frame's layout, after
-// every other frame callback (React's commits, the follow motion's step), before paint.
+// The frame callback resizes a sentinel; its ResizeObserver runs after layout and every other
+// frame callback (React commits, follow step), before paint.
 const sentinel = document.createElement("div");
 Object.assign(sentinel.style, { position: "fixed", left: "0", top: "0", height: "1px", visibility: "hidden" });
 document.body.append(sentinel);
@@ -301,8 +296,8 @@ const sampleFrame = () => {
   let length = 0;
   for (const answer of document.querySelectorAll<HTMLElement>(`.acpmux-row[data-row-id^="${ANSWER_ID}"] .cv-md`))
     length += answer.textContent?.length ?? 0;
-  // The reply's newest drawn line, over the composer card's top (the strip's held room over the
-  // card is clear): its last text's last line box.
+  // The reply's newest drawn line over the composer card's top (the strip's held room is clear):
+  // its last text's last line box.
   let bottom = Number.NaN;
   const answers = document.querySelectorAll<HTMLElement>(`.acpmux-row[data-row-id^="${ANSWER_ID}"] .cv-md`);
   const newest = answers[answers.length - 1];
@@ -344,12 +339,12 @@ const sampleFrame = () => {
     }),
   });
 };
-// A row sample reads the rows where the frame paints them: its observer comes after the
-// transcript's own (made at its mount), which places the rows under a row that grew this frame.
+// Row samples read rows as painted: this observer follows the transcript's own (made at mount),
+// which places rows under a row that grew this frame.
 if (!sampleRows) new ResizeObserver(sampleFrame).observe(sentinel);
 let lateSampler: ResizeObserver | undefined;
-/// `?load=N`: each frame's callback holds the main thread N ms, as a page under heavy load does (a
-/// long transcript's commits, other panes): frames miss their slots on the wall clock.
+/// `?load=N`: each frame's callback holds the main thread N ms, as a heavily loaded page does:
+/// frames miss their wall-clock slots.
 const loadMs = Number(query.get("load")) || 0;
 const tick = (t: number) => {
   frameAt = t;
@@ -365,9 +360,8 @@ const tick = (t: number) => {
 };
 requestAnimationFrame(tick);
 
-/// A pointer's click on `target` at its middle: press, release and click, as a mouse delivers them, so
-/// the transcript's press and click handlers both see it (`moved`: px the pointer travels between
-/// press and release, as a hand that drags a little does).
+/// Click `target` at its middle: press, release, click, so the transcript's press and click
+/// handlers both see it (`moved`: px the pointer travels between press and release).
 export function clickLine(target: HTMLElement, moved = 0) {
   const box = target.getBoundingClientRect();
   const x = box.left + Math.min(40, box.width / 2);
@@ -383,8 +377,7 @@ export function clickLine(target: HTMLElement, moved = 0) {
   target.dispatchEvent(new MouseEvent("click", { ...at(moved), buttons: 0, detail: 1 }));
 }
 
-/// The tool-toggle turn's click on its call's line (scriptedTurn.ts TOGGLE_CALL_ID), or a 12 px drag
-/// across it.
+/// Click the tool-toggle call's line (scriptedTurn.ts TOGGLE_CALL_ID), or drag 12 px across it.
 const act = (action: "toggle" | "drag") => {
   const line = document.querySelector<HTMLElement>(`[data-tool-id="${TOGGLE_CALL_ID}"][aria-expanded]`);
   if (line) clickLine(line, action === "drag" ? 12 : 0);
@@ -409,10 +402,9 @@ async function run({
   chars?: number;
   everyMs?: number;
   settleMs?: number;
-  /// The reader wheels up `px` px, `afterMs` after the step `at` begins (row-arrival-settle.test.ts:
-  /// their input holds every motion where it is drawn): a wheel event on the transcript, then the
-  /// scroll it makes, in one task, as a wheel the page does not cancel scrolls. With `backMs`, the
-  /// reader wheels back down to the latest row that long after (chat-scroll-back-still.test.ts).
+  /// The reader wheels up `px` px, `afterMs` after step `at` begins (row-arrival-settle.test.ts):
+  /// a wheel event then its scroll in one task, as an uncancelled wheel scrolls. With `backMs`,
+  /// they wheel back down to the latest row that long after (chat-scroll-back-still.test.ts).
   wheel?: { at: string; afterMs: number; px: number; backMs?: number };
 }) {
   await loadHighlightedCode();
@@ -484,33 +476,31 @@ async function run({
 /// What `heldFold` did besides its frames, for the test's report.
 export type HeldFold = {
   samples: Sample[];
-  /// How far up the reader wheeled, px, and when (the page's clock, ms).
+  /// How far up the reader wheeled, px, and when (page clock, ms).
   px: number;
   wheeledAt: number;
-  /// When the reader clicked the run's line, and the line then: its words, its box, whether it was
+  /// When the reader clicked the run's line, and the line then: words, box, whether it was
   /// closed, and whether it is open at the end.
   clickedAt: number;
   line?: { text: string; top: number; bottom: number; closed: boolean; opened: boolean };
   /// The scroller's box and the composer card's top at the click, px.
   view: { top: number; bottom: number; composer: number };
-  /// The turn's rows at the click, in thread order: id, top, height and first words.
+  /// The turn's rows at the click, in thread order: id, top, height, first words.
   rows: string[];
 };
 
-/// How far under the view's end the reader's wheel leaves the live line's foot, px: a small scroll up.
+/// How far under the view's end the wheel leaves the live line's foot, px: a small scroll up.
 const HELD_FOOT_UNDER_PX = 24;
 
 /// A reader opens a finished run while the running turn's live line is held (held-live-line-fold-
-/// browser.test.ts). The turn comes as a socket's events bring it, as `run`'s scripted turns do
-/// (scriptedTurn.ts: rows `put` and drawn in the next frame, the replies streamed 24 characters every
-/// 16 ms), so the view follows it from the prompt on: a reply streams, three calls run and finish one
-/// after another in one row (a finished run, a closed line), a longer reply streams, then, after a
-/// rest, one more call starts and, after another rest, finishes. That call's row lands above the live
-/// line, so the follow chase draws the thread back and the live line holds still against it
-/// (pinnedLiveLine.ts), as in chat-scroll-back-still's `arrive-tool` turn. 16 ms into that chase the
-/// reader wheels up, just far enough that the live line's foot goes under the view's end: the line is
-/// held where it is drawn. Then they click the first run's line, which is in view over the composer.
-/// No experiment arm is set here: the page draws the look the app ships.
+/// browser.test.ts). The turn arrives as socket events, as in scriptedTurn.ts (rows `put`, drawn
+/// next frame, 24 characters every 16 ms): a reply streams, three calls run and finish in one row,
+/// a longer reply streams, then after a rest one more call starts and, after another, finishes.
+/// That call's row lands above the live line, so the follow chase draws the thread back and the
+/// live line holds still (pinnedLiveLine.ts), as in chat-scroll-back-still's `arrive-tool`. 16 ms
+/// into the chase the reader wheels up just far enough that the live line's foot goes under the
+/// view's end, then clicks the first run's line, in view over the composer. No experiment arm is
+/// set: the page draws the shipped look.
 async function heldFold({ settleMs = 450 }: { settleMs?: number } = {}): Promise<HeldFold> {
   await loadHighlightedCode();
   // fixed-wait: the history's rows measure over the first frames
@@ -522,8 +512,8 @@ async function heldFold({ settleMs = 450 }: { settleMs?: number } = {}): Promise
   if (sampleRows && !lateSampler) (lateSampler = new ResizeObserver(sampleFrame)).observe(sentinel);
   sampling = true;
   const base = history(historyTurns);
-  // The turn happens now, after the chat was opened: a row from before the open never enters
-  // (openBreakpoint.ts). The script's times stay relative to its prompt at 100_000.
+  // The turn happens after the chat was opened: a row from before the open never enters
+  // (openBreakpoint.ts). Script times stay relative to its prompt at 100_000.
   const now = Date.now() - 100_000;
   const paragraphs = REPLY.split("\n\n");
   const prompt = {
@@ -533,7 +523,7 @@ async function heldFold({ settleMs = 450 }: { settleMs?: number } = {}): Promise
     kind: "user",
     text: "Why does the relay fall over?",
   } as AcpmuxRow;
-  /// The turn's rows after the prompt, by id in order; `emit` draws them in the next frame.
+  /// The turn's rows after the prompt, by id in order; `emit` draws them next frame.
   const turn = new Map<string, AcpmuxRow>();
   let version = 0;
   let scheduled = false;
@@ -606,11 +596,11 @@ async function heldFold({ settleMs = 450 }: { settleMs?: number } = {}): Promise
     // fixed-wait: the agent reads the result before its next call
     await wait(100);
   }
-  // Two paragraphs: a reply to the reader, never a short note that joins the runs around it
+  // Two paragraphs: a reply to the reader, not a short note that joins neighboring runs
   // (turns.ts `mergeShortNotes`), and tall enough that the first run's line stays over the composer.
   step("segment");
   await stream(`${ANSWER_ID}-2`, 100_010, `${paragraphs[1]!}\n\n${paragraphs[0]!}`);
-  // fixed-wait: every motion of the rows that came ends before the next event, as an arrival turn's does
+  // fixed-wait: every motion of the arrived rows ends before the next event, as an arrival turn's does
   await wait(ARRIVAL_QUIET_MS);
   step("begin");
   put(activity("held-run-b", 100_011, [call("held-run-b", 0, "Read retry.ts", "read", "in_progress")]));
@@ -620,7 +610,7 @@ async function heldFold({ settleMs = 450 }: { settleMs?: number } = {}): Promise
   step("land");
   put(activity("held-run-b", 100_011, [call("held-run-b", 0, "Read retry.ts", "read", "completed")]));
   emit();
-  // fixed-wait: the reader's wheel lands 16 ms into the chase, as chat-scroll-back-still's does
+  // fixed-wait: the wheel lands 16 ms into the chase, as chat-scroll-back-still's does
   await wait(16);
   const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
   const live = document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${LIVE_THINKING}"]`);
@@ -630,8 +620,8 @@ async function heldFold({ settleMs = 450 }: { settleMs?: number } = {}): Promise
   scroller.scrollTop -= px;
   wheeledAt = performance.now();
   step("wheel");
-  // fixed-wait: the reader reads for a moment before they click; the click, the fold and the frames
-  // after it all come before their input goes quiet (userScroll.ts USER_SCROLL_INTENT_MS, 1 s)
+  // fixed-wait: the reader reads before clicking; the click, fold and frames after it all come
+  // before input goes quiet (userScroll.ts USER_SCROLL_INTENT_MS, 1 s)
   await wait(200);
   step("click");
   const view = scroller.getBoundingClientRect();

@@ -144,6 +144,39 @@ fn a_one_shot_call_runs_on_one_worker_not_one_per_core() {
     }
     // The word rule still wins: a stdio MCP server keeps its two.
     assert_eq!(workers_of(&["forum-mcp"]), Some(MCP_WORKERS));
+    // Short-lived client/metadata commands also run on one worker instead of one per core.
+    for args in [
+        &["daemon", "status"][..],
+        &["daemon", "handoff-check"],
+        &["capabilities"],
+        &["models"],
+        &["harnesses"],
+        &["cancel", "worker"],
+        &["gh-read", "repos/o/r/pulls/1"],
+    ] {
+        assert_eq!(workers_of(args), Some(ONE_SHOT_WORKERS), "{args:?}");
+    }
+}
+
+#[test]
+fn bare_version_fast_path_and_help_detection_match_clap() {
+    assert!(is_bare_version_call(&os(&["--version"])));
+    assert!(is_bare_version_call(&os(&["-V"])));
+    assert!(!is_bare_version_call(&os(&[])));
+    assert!(!is_bare_version_call(&os(&["ls", "--version"])));
+    assert!(!is_bare_version_call(&os(&["--json", "--version"])));
+
+    // Exact parity between fast-path output and clap's DisplayVersion formatting.
+    let expected = format!("acpmux {}\n", crate::hub::version_line());
+    let rendered = Cli::command().name("acpmux").render_version();
+    assert_eq!(rendered, expected);
+
+    // Help detection triggers once before `--` and ignores flags after `--`.
+    assert!(wants_help(&os(&["acpmux", "--help"]), 1));
+    assert!(wants_help(&os(&["acpmux", "ls", "-h"]), 1));
+    assert!(wants_help(&os(&["acpmux", "help", "ls"]), 1));
+    assert!(!wants_help(&os(&["acpmux", "ls"]), 1));
+    assert!(!wants_help(&os(&["acpmux", "send", "w", "--", "--help"]), 1));
 }
 
 /// The client bound kind each command line runs with (`one_shot_kind`), parsed as `main` does.

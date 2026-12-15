@@ -58,6 +58,22 @@ pub(crate) async fn run(
 
 /// Stop and start the daemon while keeping hosted agents for handoff.
 pub(crate) async fn restart(json_out: bool) -> Result<()> {
+    // Linux: a daemon with no `acpmux.service` restarts into a newly installed unit, out of
+    // whatever cgroup started it (`daemon_service::adopt_into_unit`).
+    let default_home = std::env::var_os("ACPMUX_HOME").is_none();
+    if let Some(installed) = tokio::task::spawn_blocking(move || {
+        crate::daemon_service::adopt_into_unit(&crate::daemon_service::Here, default_home)
+    })
+    .await?
+    {
+        let report = installed?;
+        if json_out {
+            print_json(&json!({"restarted": true, "unitInstalled": report.json()}));
+        } else {
+            println!("restarted into a newly installed acpmux.service: {}", report.line());
+        }
+        return Ok(());
+    }
     // A daemon started with `--listen`/`--token` keeps those values only in
     // memory for that run. Refuse an unsaved token before stopping; save only
     // the bound listener when the configured credential already matches.
