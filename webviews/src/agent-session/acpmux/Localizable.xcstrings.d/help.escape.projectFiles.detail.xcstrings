@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "help.escape.projectFiles.detail": {
+      "comment": "/help sheet: sandbox escape-list detail for project files.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Build scripts, proc macros, package scripts, Makefiles, tests, submodule hooks, and .envrc can run outside the sandbox."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

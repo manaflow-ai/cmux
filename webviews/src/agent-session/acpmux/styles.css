@@ -280,6 +280,9 @@
 .acpmux-help-sheet .acpmux-help-label{padding:var(--grid-gap,8px) var(--ui-row-padding-inline) var(--grid-base,4px);color:var(--menu-label-color,var(--acpmux-composer-dim));-webkit-user-select:none;user-select:none}
 .acpmux-help-list>[data-listbox-header]:first-child .acpmux-help-label{padding-top:calc(var(--grid-base,4px) / 2)}
 .acpmux-help-row[data-help-kind="key"] .acpmux-slash-name{flex:1 1 0}
+.acpmux-help-row[data-help-kind="note"]{align-items:flex-start;height:auto;min-height:var(--ui-row-height);padding-top:var(--ds-space-2,8px);padding-bottom:var(--ds-space-2,8px);white-space:normal}
+.acpmux-help-row[data-help-kind="note"] .acpmux-slash-name{flex:0 1 38%;overflow:visible;text-overflow:clip;white-space:normal;font-weight:var(--weight-emphasis,600)}
+.acpmux-help-note-detail{flex:1 1 0;min-width:0;color:var(--acpmux-composer-dim);white-space:normal}
 .acpmux-help-keys{flex:none;display:flex;gap:var(--ds-space-2)}
 .acpmux-import-input{display:none}
 /* New tab page (NewTabPage.tsx, #16620): one field with a Terminal | Browser | Agent switch
