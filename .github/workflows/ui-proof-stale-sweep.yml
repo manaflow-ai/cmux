@@ -47,6 +47,8 @@ jobs:
       CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (feat-cmux-next scripts/ci/gh_http.py)
     permissions:
+      # actions: write re-runs the gate job of a PR whose look posted a record the gate never read.
+      actions: write
       contents: read
       pull-requests: read
       statuses: write
@@ -57,9 +59,14 @@ jobs:
           sparse-checkout: |
             /.gitmodules
             scripts/ci/ui_proof_verdict.py
+            scripts/ci/ui_shot_check.py
             scripts/ci/proof_record.py
+            scripts/ci/gate_read.py
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
+            scripts/ci/ci_process_tree.py
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The floor script lives on this branch (main), not in feat-cmux-next's sparse checkout above.
@@ -88,4 +95,9 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HOURS: ${{ inputs.hours || '6' }}
-        run: python3 -I scripts/ci/ui_proof_verdict.py sweep --hours "$HOURS" | tee -a "$GITHUB_STEP_SUMMARY"
+        # pipefail: the sweep's own exit is the step's, not tee's. From 2026-12-13 every scheduled pass died on
+        # `No module named 'gate_read'` (this main twin's sparse list lacked the module feat-cmux-next's copy has) and
+        # still read green, so a visual head's pending sat until someone looked (cmux#77345: pending from 04:01Z).
+        run: |
+          set -o pipefail
+          python3 -I scripts/ci/ui_proof_verdict.py sweep --hours "$HOURS" | tee -a "$GITHUB_STEP_SUMMARY"
