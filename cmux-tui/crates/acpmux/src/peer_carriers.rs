@@ -849,7 +849,12 @@ impl Peer {
             };
             // A read that waited for the remote's peer token (`TOKEN_REREADS`) outlasted the
             // remote's upgrade deadline (5 s, `server::WS_HANDSHAKE_TIMEOUT`): a new tunnel.
-            if early.is_some() && reading.elapsed() > EARLY_TUNNEL_FOR {
+            // The read recorded the machine's listener: a tunnel opened before it went to the URL's
+            // port, and goes nowhere when the daemon listens on another (`websocket.listen`).
+            let target = self.tunnel_to().map(|to| to.port());
+            let moved =
+                early.as_ref().is_some_and(|(_, port, _)| target.is_some_and(|t| t != *port));
+            if early.is_some() && (moved || reading.elapsed() > EARLY_TUNNEL_FOR) {
                 early = None;
                 self.end_tunnel().await;
             }
