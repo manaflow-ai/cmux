@@ -45,7 +45,8 @@ fn start(transport: &mut FakeTransport<Page>) -> (Start, Duration) {
     let mut found = None;
     let mut closed = false;
     let mut stop = None;
-    loop {
+    // A start that never answers fails here at once, not by hanging the test run.
+    for _ in 0..10_000 {
         let left = match wait.next(clock.now(), found.take(), closed) {
             Next::Offer(page) => return (Start::Code(page), clock.now()),
             Next::GiveUp => {
@@ -77,6 +78,7 @@ fn start(transport: &mut FakeTransport<Page>) -> (Start, Duration) {
             Canned::Slow(..) => unreachable!("settled by the transport"),
         }
     }
+    panic!("the start never answered: {} reads, at {:?}", transport.requests(), clock.now());
 }
 
 /// The sign-in card: the account's mark after `event`, shown at `at_ms` over `files`.
