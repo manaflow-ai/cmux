@@ -421,8 +421,6 @@ jobs:
             scripts/**/*.bash
             .github/workflows/ci-guards.yml
             scripts/ci/ci_steps.py
-            scripts/ci/result_key.py
-            scripts/ci/git_tree.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py
             scripts/ci/pr_size_exclusions.json
@@ -556,7 +554,7 @@ jobs:
           PATHS_LISTED: ${{ steps.paths.outputs.listed }}
           TREE_LISTED: ${{ steps.tree.outputs.listed }}
           CAPTURE_LISTED: ${{ steps.renames.outputs.listed }}
-          FEED_URL: https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/
+          FEED_URL: ${{ vars.HQ_FEED_URL }}
           CHECKOUT: ${{ steps.checkout.outcome }}
           PICKED: ${{ steps.pick.outputs.steps }}
         run: |

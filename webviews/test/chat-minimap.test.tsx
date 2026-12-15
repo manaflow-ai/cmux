@@ -555,6 +555,58 @@ test("with the setting off the minimap reads no row", async () => {
   }
 });
 
+test("the enabled minimap reads rows only while it can be drawn", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const rows = chat("Done.");
+  let reads = 0;
+  const countRows = () =>
+    new Proxy(rows, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  const heights = Float64Array.from(rows, () => 60);
+  const layout = { tops: Float64Array.from(rows, (_, i) => i * 60), heights, totalHeight: rows.length * 60 };
+  const props = { layout, scroller: { current: null }, viewportHeight: 600, foot: 700, width: 1040, scrolls: true }; // prettier-ignore
+  const render = (overrides: Partial<typeof props> = {}) =>
+    act(async () => root.render(<ChatMinimap {...props} {...overrides} rows={countRows()} />));
+  const canvas = () => host.querySelector(".acpmux-chat-minimap canvas");
+  try {
+    setChatDisplay({ "agentPane.display.vscodeMinimap": true });
+    for (const overrides of [{ width: 100 }, { foot: 100 }, { scrolls: false }]) {
+      reads = 0;
+      await render(overrides);
+      expect(canvas()).toBeNull();
+      expect(reads).toBe(0);
+    }
+    await act(async () => setChatDisplay({ "agentPane.display.vscodeMinimap": true, "agentPane.display.fullWidth": true }));
+    reads = 0;
+    await render();
+    expect(canvas()).toBeNull();
+    expect(reads).toBe(0);
+
+    await act(async () => setChatDisplay({ "agentPane.display.vscodeMinimap": true }));
+    await render();
+    expect(canvas()).not.toBeNull();
+    expect(reads).toBeGreaterThan(0);
+
+    reads = 0;
+    await render({ scrolls: false });
+    expect(canvas()).toBeNull();
+    expect(reads).toBe(0);
+    await render();
+    expect(canvas()).not.toBeNull();
+    expect(reads).toBeGreaterThan(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    setChatDisplay({});
+  }
+});
+
 test("while a reply streams above the reader, the value follows the growing range with no draw", async () => {
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();

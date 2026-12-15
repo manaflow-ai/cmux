@@ -605,6 +605,10 @@ impl Punches {
     }
 }
 
+/// The one lane that punches to a machine; every lane's direct dial rides its punched circuit
+/// ([`HubCarrier::punch_path`]). The calls lane, so small calls go direct first.
+pub(crate) const PUNCHED_LANE: CircuitLane = CircuitLane::Cheap;
+
 impl HubCarrier {
     /// Listen for direct connections on `port` for punches: the port candidates name and both
     /// sides open from.
@@ -670,14 +674,32 @@ impl HubCarrier {
         self.direct.punch.has_pending(daemon, lane)
     }
 
-    /// The punch path's answer for a dial to `daemon` on `lane`, when it has one: its kept
-    /// direct circuit is live, or a punched connection waits. Else a punch starts beside this
-    /// dial (once at a time, not while the machine is held off) and the dial rides the relay.
-    pub(crate) fn punch_path(&self, daemon: &str, lane: CircuitLane) -> Option<Path> {
+    /// The punch path's answer for a dial to `daemon` on `lane`, when it has one: the lane whose
+    /// kept direct circuit is live or whose punched connection waits, which the dial rides. Else
+    /// a punch starts beside this dial (once at a time, not while the machine is held off) and
+    /// the dial rides the relay.
+    ///
+    /// Both machines open from their one listening port toward the other's, so a pair has one
+    /// punched connection: only [`PUNCHED_LANE`] punches, and a bulk dial rides that circuit as a
+    /// stream of its own. Before, each lane punched its own and the second could never connect:
+    /// where bulk punched first, every call rode the relay, about a second slower.
+    pub(crate) fn punch_path(
+        &self,
+        daemon: &str,
+        lane: CircuitLane,
+    ) -> Option<(Path, CircuitLane)> {
         let punch = &self.direct.punch;
         punch.listen_port()?;
-        if self.direct.kept.live_on(daemon, lane).is_some() || punch.has_pending(daemon, lane) {
-            return Some(Path::Punched);
+        let punched = |lane| {
+            self.direct.kept.live_on(daemon, lane).is_some() || punch.has_pending(daemon, lane)
+        };
+        // A lane's own punched circuit while it lasts (one a daemon from before kept).
+        if punched(lane) {
+            return Some((Path::Punched, lane));
+        }
+        let lane = PUNCHED_LANE;
+        if punched(lane) {
+            return Some((Path::Punched, lane));
         }
         if punch.held_off(daemon) {
             return None;

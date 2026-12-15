@@ -402,9 +402,7 @@ fn require_server_capability(
             }
         })?;
     let response = read_envelope(reader, false)
-        .map_err(|error| {
-            transport_failure(global.output, envelope_error_code(&error), &error, true)
-        })?
+        .map_err(|error| report_reply_failure(global.output, &error))?
         .ok_or_else(|| {
             transport_failure(
                 global.output,
@@ -596,7 +594,7 @@ fn run_response(
                 if !accepted_stream && tries.may_retry(retry::Failure::from_read_error(&error)) {
                     return retry::AGAIN;
                 }
-                return transport_failure(global.output, envelope_error_code(&error), &error, true);
+                return report_reply_failure(global.output, &error);
             }
         };
         match value.get("type").and_then(Value::as_str) {
@@ -1159,16 +1157,19 @@ fn protocol_failure(output: OutputMode, message: &str) -> i32 {
     )
 }
 
-/// The error code of a [`read_envelope`] failure, from its message.
-fn envelope_error_code(message: &str) -> &'static str {
+/// Classify a reply failure the same way at capability negotiation, selector
+/// lookup and the final response. A truncated line is a lost connection,
+/// matching the existing bounded reconnect policy; a complete invalid reply
+/// is a protocol error and should not be retried.
+pub(super) fn report_reply_failure(output: OutputMode, message: &str) -> i32 {
     if message == hints::no_answer() {
-        "session.no_answer"
-    } else if message.starts_with("protocol error")
-        || message.starts_with("transport closed with a partial")
-    {
-        "protocol.invalid"
+        transport_failure(output, "session.no_answer", message, true)
+    } else if message.starts_with("protocol error") {
+        protocol_failure(output, message)
+    } else if message.starts_with("transport closed") {
+        transport_failure(output, "transport.closed", message, true)
     } else {
-        "transport.failed"
+        transport_failure(output, "transport.failed", message, true)
     }
 }
 
@@ -1351,7 +1352,7 @@ pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 #[cfg(unix)]
 pub(super) use agent_roster::unseen_terminals;
 #[cfg(unix)]
-pub(super) use created_by_stamp::{agent_name, agent_session};
+pub(super) use created_by_stamp::agent_session;
 pub(super) use created_by_stamp::{
     drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
 };

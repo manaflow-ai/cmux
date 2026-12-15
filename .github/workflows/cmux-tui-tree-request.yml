@@ -108,6 +108,7 @@ jobs:
           # failed "not on feat-cmux-next; nothing is published" (job 142050009756, 2026-11-30).
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -517,5 +518,13 @@ jobs:
             exit 0
           fi
           # The tree only: the PR's own run tests the daemon (daemon_tests=false, as the hot verify look asks).
-          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false -f mac_live_only=true || past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false  # MAC_LIVE_ONLY: darwin leg only (a branch older than the input takes the full build)
+          # MAC_LIVE_ONLY: darwin leg only. A branch older than the input refuses it (HTTP 422 "Unexpected inputs
+          # provided"), and that branch takes the full build; any other refusal fails the request, as before #78473.
+          dispatch_err="$(mktemp)"; dispatched=0
+          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false -f mac_live_only=true 2> "$dispatch_err" || dispatched=$?
+          cat "$dispatch_err" >&2
+          if (( dispatched != 0 )); then
+            grep -q 'Unexpected inputs.*mac_live_only' "$dispatch_err" || exit 1
+            past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false
+          fi
           echo "requested the cmux-tui tree and Mac live update of #$PR head ${sha:0:12} on $branch: files.cmux.com/cmux-tui/$sha/mac-live.json once it publishes, then \`cmux app try $PR\`" >> "$GITHUB_STEP_SUMMARY"

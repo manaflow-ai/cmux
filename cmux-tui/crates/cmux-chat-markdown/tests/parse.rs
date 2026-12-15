@@ -236,6 +236,27 @@ fn rules_and_quotes() {
 }
 
 #[test]
+fn nested_quote_lazy_continuation_preserves_the_deepest_paragraph() {
+    for (first, continuation) in [
+        ("> > first", "> > continuation"),
+        ("> >\tfirst", "> > continuation"),
+        ("> > > first", "> > > continuation"),
+    ] {
+        let lazy = format!("{first}\ncontinuation");
+        let explicit = format!("{first}\n{continuation}");
+        assert_eq!(kinds(&lazy), kinds(&explicit), "{first:?}");
+    }
+    assert!(matches!(
+        kinds("> > # Heading\noutside").as_slice(),
+        [Kind::Quote(_), Kind::Paragraph(t)] if t.string == "outside"
+    ));
+    assert!(matches!(
+        kinds("> >\noutside").as_slice(),
+        [Kind::Quote(_), Kind::Paragraph(t)] if t.string == "outside"
+    ));
+}
+
+#[test]
 fn lists() {
     match one("- a\n- b") {
         Kind::List(l) => {
@@ -435,4 +456,73 @@ fn stream_tail_preserves_absolute_offsets_after_long_prefix() {
     }
     assert_eq!(parse_tail(&text, 4096, &DefaultPolicy), expected);
     assert!(parse_tail("last line", 1, &DefaultPolicy).is_empty());
+}
+
+#[test]
+fn deep_emphasis_and_mark_stack_overflow_match_order() {
+    let input = format!("{}core{}", "*".repeat(20), "*".repeat(20));
+    let t = parse_inline(&input, true, &DefaultPolicy);
+    assert_eq!(t.string, "core");
+    assert_eq!(t.spans.len(), 1);
+    assert_eq!(t.spans[0].location, 0);
+    assert_eq!(t.spans[0].length, 4);
+    assert_eq!(t.spans[0].style, style::STRONG);
+
+    let dense: String = (0..200).map(|_| "**a** *b* ~~c~~ ").collect();
+    let d = parse_inline(&dense, true, &DefaultPolicy);
+    assert_eq!(d.spans.len(), 600);
+    assert!(!d.string.ends_with(' '));
+}
+
+#[test]
+fn unclosed_backticks_preserve_subsequent_closed_code_spans() {
+    // Length 1 is unmatched, length 2 matches later, length 65 matches later, length 70 is unmatched.
+    let big65 = "`".repeat(65);
+    let big70 = "`".repeat(70);
+    let input = format!("`one ``two`` {big65}ok{big65} {big70}tail");
+    let t = parse_inline(&input, true, &DefaultPolicy);
+    assert!(t.string.starts_with("`one two ok "));
+    assert!(t.string.ends_with("tail"));
+    let code_spans: Vec<&str> = t
+        .spans
+        .iter()
+        .filter(|s| s.style == style::CODE)
+        .map(|s| &t.string[s.location..s.location + s.length])
+        .collect();
+    assert_eq!(code_spans, vec!["two", "ok"]);
+}
+
+#[test]
+fn ascii_line_end_trimming_adjusts_spans_across_breaks_and_edges() {
+    let t = parse_inline("  **hi**   \n  *there*  ", true, &DefaultPolicy);
+    assert_eq!(t.string, "hi\nthere");
+    let styled: Vec<(&str, u16)> =
+        t.spans.iter().map(|s| (&t.string[s.location..s.location + s.length], s.style)).collect();
+    assert_eq!(styled, vec![("hi", style::STRONG), ("there", style::EMPHASIS)]);
+}
+
+#[test]
+fn plain_fast_path_does_not_skip_case_insensitive_autolinks() {
+    for url in ["WWW.example.com", "HTTP://example.com", "https://example.com"] {
+        let t = parse_inline(url, true, &DefaultPolicy);
+        assert_eq!(t.spans.len(), 1, "expected link span for {url}");
+        assert_eq!(t.spans[0].style, style::LINK);
+    }
+}
+
+#[test]
+fn escaped_backtick_splitting_a_run_still_closes_its_code_span() {
+    // The first opener has no closer, so the scan marks every length it saw at most once as
+    // unclosed; the escape then splits the next raw run, so the parser opens a shorter run the
+    // scan never counted, and that run does close.
+    for (input, code) in [("```\\``a`", "a"), ("`\\`````\\````", "\\")] {
+        let t = parse_inline(input, true, &DefaultPolicy);
+        let spans: Vec<&str> = t
+            .spans
+            .iter()
+            .filter(|s| s.style == style::CODE)
+            .map(|s| &t.string[s.location..s.location + s.length])
+            .collect();
+        assert_eq!(spans, vec![code], "{input:?} -> {:?}", t.string);
+    }
 }

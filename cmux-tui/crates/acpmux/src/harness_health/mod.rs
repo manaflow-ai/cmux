@@ -23,6 +23,8 @@ pub(crate) use update_plan::UPDATE_PLAN_FEATURE;
 pub(crate) mod turns;
 mod update_prepare;
 pub(crate) use update_prepare::UPDATE_PREPARE_FEATURE;
+mod logins;
+pub(crate) use logins::{builtin_login, served_by_connection};
 pub mod latest;
 pub mod probe;
 pub mod verdict;
@@ -113,6 +115,8 @@ pub struct Subject {
     pub unresolved: Vec<String>,
     /// The hub's probe error for it (`Hub::probe_errors`).
     pub probe_error: Option<String>,
+    /// The cmux connection that serves it, for the families a connection signs in (`logins.rs`).
+    pub connection: Option<String>,
 }
 
 impl Subject {
@@ -145,6 +149,7 @@ impl Subject {
             }),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
+            connection: None,
         })
     }
 }
@@ -194,38 +199,6 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
-}
-
-/// Login commands for the harnesses acpmux finds on PATH, which carry no
-/// profile (`config/discover.rs`). A profile's `auth.login` comes first.
-pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
-    Some(match family {
-        "codex" => "codex login",
-        "claude" => "claude auth login",
-        "gemini" => "gemini",
-        "copilot" => "copilot login",
-        // Muse's official CLI owns browser/API-key sign-in. The ACP adapter
-        // starts that CLI, so keep the same command available to both health
-        // cards and `cmux harness login muse`.
-        "muse" => "muse login",
-        "opencode" => "opencode auth login",
-        "opencode-v2" => "opencode2 auth login",
-        "grok" => "grok login --device-auth",
-        "pi" => "pi-acp --terminal-login",
-        // Cursor's CLI prints one cursor.com sign-in link (`agent_login`'s Cursor).
-        "cursor" => "cursor-agent login",
-        "antigravity" => "agy acp --login",
-        // The bundled CLI's own sign-in: a clean Mac has no `unii` (first-run finding 2).
-        "unii" => crate::uniichat_endpoint::LOGIN,
-        "hermes" => "hermes model",
-        "openclaw" => "openclaw onboard",
-        "deepseek" => "dsh web",
-        "kiro" => "kiro-cli login",
-        // oh-my-pi's terminal counterpart of `/login` (can1357/oh-my-pi
-        // `docs/cli-reference.md`, `commands/login.ts`).
-        "omp" => "omp login",
-        _ => return None,
-    })
 }
 
 /// Sign-in evidence for a harness with no `auth.check` (one acpmux found on
@@ -362,10 +335,10 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
         }
         // Gemini, OpenCode, Pi, Cursor, Copilot, Grok, Muse, Antigravity, DeepSeek, Prime
         // and Hermes: their login files and keys.
-        family => {
+        family => logins::connection_auth(s).or_else(|| {
             let env = crate::login_env::effective_for(Some(family), &s.env);
             agent_files::file_auth(family, &program, &env)
-        }
+        }),
     }
 }
 
@@ -553,6 +526,10 @@ pub(crate) fn fresh_auth_in(
             || arg.starts_with("--setting-sources=")
     });
     match builtin_auth(&s, cwd.filter(|_| !custom_settings)) {
+        // A cmux connection may sign it in, which only the health check reads (`logins.rs`).
+        Some((Auth::SignedOut, _)) if served_by_connection(&s.family) => {
+            Err("a cmux connection in Models may serve it; the health check reads those".into())
+        }
         Some((auth, detail)) if auth != Auth::Unknown => Ok((auth, detail.unwrap_or_default())),
         _ => Err(match keychain {
             Some(why) => format!("no check ran: {why}, which acpmux does not read"),
@@ -911,12 +888,6 @@ impl Versions {
     }
 }
 
-/// `local_with` with no other subject to share a `--version` answer with.
-#[cfg(test)]
-fn local(s: Subject, home: &Path) -> HarnessHealth {
-    local_with(s, home, &Versions::default())
-}
-
 /// The part of a check that runs here: where the program is, how it was
 /// installed, its version (`versions`: this check's answers so far), its sign-in,
 /// and its update and login commands.
@@ -974,6 +945,10 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         _ if builtin.as_ref().is_some_and(|(auth, _)| *auth != Auth::SignedOut) => {
             builtin.unwrap_or((Auth::Unknown, None))
         }
+        Some(e) if crate::recovery::openclaw_gateway_not_started(&s.family, e) => (
+            Auth::SignedOut,
+            Some(format!("its Gateway is not running; `openclaw onboard` sets it up ({e})")),
+        ),
         Some(e) if SIGN_IN.is_match(e) || auth_failure(e) == Auth::Expired => {
             (auth_failure(e), Some(e.clone()))
         }

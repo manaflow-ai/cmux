@@ -26,13 +26,14 @@
 //! "pound for pound just cheaper than GCP"; 2026-10-31: "WHY GCP IF WE HAVE FREESTYLE???").
 //! Hosts in no tier come after. Then the most room wins, then the
 //! registry's `rank`, then fewer live agents. A host is passed over when its
-//! room is under one lane, its budget verdict is over, or its swap is fuller
-//! than the `max_swap_used_fraction` its entry sets (none by default: a Linux
-//! host often keeps a small swap full with plenty of RAM free, which is not
-//! pressure); it is refused when its role forbids the work. When every host
-//! is passed over for room, load or swap, the one least far past its limits
+//! room is under one lane or its budget verdict is over (memory pressure is
+//! one of its terms). Swap used never passes a host over: a host keeps swap
+//! full long after its load drops, with plenty of RAM free, which is not
+//! pressure, so an entry's `max_swap_used_fraction` is information only. It
+//! is refused when its role forbids the work. When every host
+//! is passed over for room or load, the one least far past its limits
 //! (lanes over its cap, RAM under its floor, counted in lanes) takes
-//! the work anyway and the verdict says so (`overloaded`): load, swap and lane
+//! the work anyway and the verdict says so (`overloaded`): load and lane
 //! caps only warn, and no launch is refused for them (Leo's rulebook, as
 //! lane-place does). A host whose resources are unknown (an old build, no reading yet,
 //! or a machine only the mesh hub reaches, which carries no health) is never taken ahead
@@ -220,7 +221,6 @@ struct Lanes {
     /// lane-place's admission ceiling past `max_lanes` (`lane_admission.py`): a host may take
     /// lanes up to it while its RAM holds one more, so it, when set, is the lanes term's cap.
     headroom_max_lanes: Option<f64>,
-    max_swap_used_fraction: Option<f64>,
     /// Why the host takes no new work: its registry entry's `hold` (`lane_hosts`).
     held: Option<String>,
 }
@@ -246,7 +246,6 @@ impl Default for Lanes {
             cores_per_lane: 1.0,
             max_lanes: None,
             headroom_max_lanes: None,
-            max_swap_used_fraction: None,
             held: None,
         }
     }
@@ -280,11 +279,6 @@ impl Lanes {
                 .get("headroom_max_lanes")
                 .and_then(Value::as_f64)
                 .filter(|n| n.is_finite() && *n >= 0.0),
-            max_swap_used_fraction: v
-                .get("max_swap_used_fraction")
-                .and_then(Value::as_f64)
-                .filter(|f| f.is_finite() && *f > 0.0)
-                .map(|f| f.min(1.0)),
             held: v.get(HELD).and_then(Value::as_str).map(str::to_owned),
         }
     }
@@ -967,7 +961,7 @@ struct Weighed {
     /// Live agents from the reading; `None` when it has none (unknown, never 0).
     live: Option<u64>,
     refused: Option<String>,
-    /// `refused` is for room, load or swap, not the host's role: it may still
+    /// `refused` is for room or load, not the host's role: it may still
     /// take the work when no host has room (`place`).
     load: bool,
     /// Its `placement_preference` tier (`tier`), counted only while it has room (`place`).
@@ -1097,16 +1091,16 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         w.share = Some(budget);
     }
     // Headroom, as lane_admission's `headroom_short` judges it: the reading shows room for a lane
-    // in RAM, CPU and disk, within its budget and its swap limit. Past `max_lanes` only it admits
-    // lanes, up to the ceiling. A reading without RAM free, or without load and cores, shows no
-    // headroom (lane_admission: "its headroom could not be read"): a missing term is never room.
-    let swap = (reading(h, "/swap/usedBytes"), reading(h, "/swap/totalBytes").filter(|t| *t > 0.0));
+    // in RAM, CPU and disk, within its budget. Past `max_lanes` only it admits lanes, up to the
+    // ceiling. A reading without RAM free, or without load and cores, shows no headroom
+    // (lane_admission: "its headroom could not be read"): a missing term is never room.
+    // Memory admits on the pressure verdict and free RAM, never on swap used: macOS keeps swap it
+    // paged out under an earlier load, so a Mac with 17 GB free and no pressure read "swap 12/13
+    // GB used" and was refused. `max_swap_used_fraction` is information only, as in lane_place.
     let over_budget = h.pointer("/pressure/ok").and_then(Value::as_bool) == Some(false);
-    let swap_full = matches!((swap.0, swap.1, lanes.max_swap_used_fraction),
-        (Some(used), Some(total), Some(max)) if used / total >= max);
     let fits = rooms.iter().map(|r| r.1).min_by(f64::total_cmp).is_some_and(|r| r >= 1.0);
     let read = |term: &str| rooms.iter().any(|r| r.0 == term);
-    let headroom = fits && read("RAM") && read("CPU") && !over_budget && !swap_full;
+    let headroom = fits && read("RAM") && read("CPU") && !over_budget;
     w.cap = lanes.cap_state(live, headroom);
     let limit = if headroom { lanes.ceiling() } else { lanes.max_lanes };
     if let (Some(max), Some(live)) = (limit, live) {
@@ -1131,17 +1125,6 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
             .collect();
         w.refused = Some(format!("over its budget ({})", over.join(", ")));
         w.load = true;
-    } else if let (Some(used), Some(total), Some(max)) =
-        (swap.0, swap.1, lanes.max_swap_used_fraction)
-        && used / total >= max
-    {
-        w.refused = Some(format!(
-            "swap {:.0}/{:.0} GB used, at or over {:.0}%",
-            used / GB,
-            total / GB,
-            max * 100.0
-        ));
-        w.load = true;
     } else if let (Some((what, _)), Some(r)) = (tightest, room)
         && r < 1.0
     {
@@ -1158,7 +1141,7 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
 /// The pick and every host's verdict, as `_acpmux/place` returns them:
 /// `{"pick": NAME|null, "local": bool, "overloaded": bool (no host had room and the pick
 /// takes it anyway), "why": TEXT, "room": LANES|null (the pick's), "localOver": TEXT|null (why
-/// this machine is over its budget, room or swap), "work": "agent"|"build", "tier": {index, of}|null (the
+/// this machine is over its budget or room), "work": "agent"|"build", "tier": {index, of}|null (the
 /// pick's placement_preference tier, 1 best), "hosts": [{name, local, ok, room, rank, tier,
 /// live, why, ramFree, refused}]}`.
 pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> Value {
@@ -1233,9 +1216,9 @@ pub fn place_demoting(
     // the best placement_preference tier (a host in none after every one in one), then most
     // room, then the registry's rank, then fewer live agents. A host with a reading and room
     // goes first. With none, a host with no reading, unless a host passed over for room,
-    // load or swap is still under its lane cap: a host with no reading never goes ahead of one
+    // load is still under its lane cap: a host with no reading never goes ahead of one
     // known to be under its cap, since its numbers may be worse. Then the hosts passed over
-    // only for room, load or swap whose role takes the work.
+    // only for room or load whose role takes the work.
     let takes = |w: &&Weighed| w.load && (work == Work::Agent || w.lanes.build != Build::No);
     let mut order: Vec<&Weighed> =
         weighed.iter().filter(|w| w.refused.is_none() && !w.unknown).collect();
@@ -1293,7 +1276,7 @@ pub fn place_demoting(
         None => "no host has room for this; `acpmux machine pick --json` says why each was refused"
             .to_owned(),
     };
-    // This machine's own verdict when its load, room or swap turns it away: the composer's "This
+    // This machine's own verdict when its load or room turns it away: the composer's "This
     // Mac is busy" chip (design/remote-spin-up.md 2.3) says it, and offers the pick instead.
     let local_over = weighed.iter().find(|w| w.local && w.load).and_then(|w| w.refused.clone());
     let costs = cost::host_costs(registry, weighed.iter().map(|w| (&*w.name, w.local)), work);
@@ -1322,7 +1305,7 @@ pub fn place_demoting(
             // Its AutoCloud enrollment (null: an older build, not enrolled): `place_mode`.
             "autoCloud": w.auto_cloud,
             "refused": w.refused,
-            // Refused only for room, load or swap: it may still take work (`overloaded`).
+            // Refused only for room or load: it may still take work (`overloaded`).
             "load": w.load,
             // Its placement cost in dollars (`placement_cost.rs`); not ordered by.
             "cost": cost,

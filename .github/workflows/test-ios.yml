@@ -346,7 +346,7 @@ jobs:
               glaeda-*)
                 {
                   echo "retry_label=$label"
-                  printf 'retry_runs_on=["%s","glaeda-ios-sim"]\n' "$label"
+                  printf 'retry_runs_on=["%s","mac-ios-sim"]\n' "$label"
                 } | tee -a "$GITHUB_OUTPUT"
                 ;;
               *)
@@ -790,6 +790,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ needs.detect-ios-changes.outputs.target_sha }}
           persist-credentials: false
@@ -804,6 +805,7 @@ jobs:
       - name: Retry checkout without the git object seed
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ needs.detect-ios-changes.outputs.target_sha }}
           persist-credentials: false

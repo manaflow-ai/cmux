@@ -714,3 +714,16 @@ fn a_young_outage_keeps_a_wanted_peer_on_the_fast_cap() {
     let wait = Backoff::wanted_after(Backoff::CAP, 0.999_999, Backoff::outage_failures(9, young));
     assert!(wait <= Backoff::WANTED_CAP, "{wait:?}");
 }
+
+#[test]
+fn a_150_s_network_drop_is_still_retried_on_the_fast_cap() {
+    // remote-ssh-reconnect drops the network for 20, 90 and 150 s and wants the link back within
+    // 5 s of its return; past the fast window the bound grows to `WANTED_SLOW_CAP` (15 s), and the
+    // 150 s drop came back in 12.3 s (2026-12-14).
+    let drop = Some(Duration::from_secs(150));
+    assert_eq!(Backoff::outage_failures(12, drop), 0);
+    let wait = Backoff::wanted_after(Backoff::CAP, 0.999_999, Backoff::outage_failures(12, drop));
+    assert!(wait <= Backoff::WANTED_CAP, "{wait:?}");
+    // A machine that is off for good still slows down past the window.
+    assert_eq!(Backoff::outage_failures(12, Some(Backoff::WANTED_FAST_OUTAGE)), 12);
+}

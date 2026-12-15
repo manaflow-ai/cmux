@@ -151,6 +151,7 @@ on:
       - "scripts/ci/**"
       - "schemas/theme/theme-sides.json"
       - ".github/actions/ci-infra-lay/**"
+      - "webviews/test/fixtures/picker-parity/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -726,6 +727,7 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -984,6 +986,7 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -1003,6 +1006,17 @@ jobs:
           job: acpmux-tests
           key: ${{ needs.changes.outputs.acpmux_tests_tree }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Test the per-test verdict
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: python3 tests/test_cargo_test_verdict.py
@@ -1032,11 +1046,6 @@ jobs:
           key: acpmux-tests-base-log-${{ steps.scope.outputs.base || 'none' }}
           restore-keys: acpmux-tests-base-log-
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tree.outputs.hit != 'true'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # As cmux-tui.yml's Linux test job: acpmux's sandbox tests need bubblewrap.
       - name: Install bubblewrap
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -1578,6 +1587,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -1734,6 +1744,7 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -2014,6 +2025,7 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -2168,6 +2180,7 @@ jobs:
       CLIPPY_JOB_MINUTES: ${{ github.ref == 'refs/heads/feat-cmux-next' && '70' || '40' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -2273,6 +2286,20 @@ jobs:
           # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
           jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+
+      # clippy-changed builds the changed cmux-tui packages, the base panic-ratchet targets and cmux-host's
+      # identity tests into one cargo target. A pool VM used to reserve only the default 17 GiB job need, so
+      # another runner could be admitted beside it and the shared disk reached ENOSPC during a cold target or
+      # warm-target restore. Declare the Rust check's 36 GiB need before any cargo cache or warm target restore;
+      # the helper is a no-op off a pool VM and never fails this leg.
+      - name: Make room for clippy on a pool runner
+        if: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bash scripts/ci/tests/pool-disk-need.test.sh
+          bash scripts/ci/pool-disk-need.sh 36
 
       # Warm start (projected fleet checkouts; Leo, 2026-11-17: "what if we were able to adopt
       # that... for our own workflows? our own remote machines, our own ci?"): the last

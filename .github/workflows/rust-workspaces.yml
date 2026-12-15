@@ -922,6 +922,7 @@ jobs:
           find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -965,7 +966,8 @@ jobs:
           rustup component add clippy
           cargo --version
 
-      # Only a feat-cmux-next batch run (a dispatch) or a push saves the build cache; a pull request reads the base branch's.
+      # Only a feat-cmux-next batch run (a reusable workflow call, dispatch, or push) saves the build cache;
+      # a pull request reads the base branch's.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -974,7 +976,7 @@ jobs:
           cache-bin: false
           workspaces: ${{ matrix.root }} -> target
           key: ${{ matrix.root }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', format('{0}/Cargo.lock', matrix.root), format('{0}/rust-toolchain.toml', matrix.root), '.cargo/config.toml') }}
-          save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
+          save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && github.ref == 'refs/heads/feat-cmux-next' }}
 
       # cargo test runs a workspace's test binaries one at a time; nextest runs them side by side
       # (rust-workspaces.py test_commands). A failed install warns and the tests run through cargo test.

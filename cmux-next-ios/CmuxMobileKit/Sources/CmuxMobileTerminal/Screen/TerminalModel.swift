@@ -514,37 +514,40 @@ public final class TerminalModel {
         }
     }
 
-    /// Opens a web link on the Mac: a cmux browser tab beside the terminal in the workspace
-    /// (the page sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not
-    /// observed: the page sets it while SwiftUI builds it.
+    /// Opens a link in a cmux browser tab beside the terminal in the workspace (the page
+    /// sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not observed:
+    /// the page sets it while SwiftUI builds it.
     @ObservationIgnored public var linkOpener: (@MainActor (URL) -> Void)?
 
     /// Where this terminal's links open (``TerminalLinkRoute``).
     var linkRoute: TerminalLinkRoute { TerminalLinkRoute(opensOnMac: linkOpener != nil) }
 
-    /// Who can reach `url`: the Rust classifier (`link_open_side`) reads its host.
+    /// Who can reach `url`: a file is the Mac's; for an address the Rust classifier
+    /// (`link_open_side`) reads its host.
     func linkReach(_ url: URL) -> TerminalLinkReach {
+        if url.isFileURL { return .macFile }
         switch linkOpenSide(url: url.absoluteString) {
-        case .phone: .phone
-        case .mac: .mac
-        case .notWeb: .notWeb
+        case .phone: return .phone
+        case .mac: return .mac
+        case .notWeb: return .notWeb
         }
     }
 
-    /// The long-press menu's row for the device a tap does not open `url` on.
-    func otherLinkDevice(_ url: URL) -> TerminalLinkAction? {
-        linkRoute.otherDevice(for: linkReach(url))
+    /// The selection's edit menu rows for `url` (``TerminalLinkRoute/menu(for:reach:)``).
+    func linkMenu(_ url: URL) -> [TerminalLinkMenuItem] {
+        linkRoute.menu(for: url, reach: linkReach(url))
     }
 
-    /// Opens a web link the person tapped or picked in the menu, where
-    /// ``TerminalLinkRoute`` says: a public page on this iPhone in a Safari view (Safari's
-    /// passkeys, AutoFill and cookies work there, unlike in a web view or a page streamed
-    /// from the Mac), a page only the Mac reaches in a browser tab on the Mac.
+    /// Opens a link the person tapped or picked in the selection's menu, where
+    /// ``TerminalLinkRoute`` says: Open Link in a cmux browser tab beside the terminal (the
+    /// in-app browser, the Mac's Cmd-click); a tapped public page on this iPhone in a Safari
+    /// view (Safari's passkeys, AutoFill and cookies work there, unlike in a web view or a
+    /// page streamed from the Mac); a tapped page only the Mac reaches in that browser tab.
     public func openLink(_ url: URL, action: TerminalLinkAction = .tap) {
         switch linkRoute.destination(for: url, reach: linkReach(url), action: action) {
         case .phone(let page): if controller?.presentWebPage(page) != true { UIApplication.shared.open(page) }
         case .systemBrowser(let page): UIApplication.shared.open(page)
-        case .mac(let page): linkOpener?(page)
+        case .browserTab(let page): linkOpener?(page)
         case .none: break
         }
     }
@@ -702,6 +705,9 @@ public final class TerminalModel {
         // no Mac daemon goes through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
+        #if DEBUG
+        ComposerKeyTrace.sent(text)
+        #endif
         composerSending = true
         let viaDaemon = submit.steps.first == .paste(text)
             && session.sendPasteAndSubmit(text, notSent: { [weak self] in self?.composerSendNotSent(text) })

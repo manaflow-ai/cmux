@@ -296,14 +296,33 @@ step_keychain() {
     || { echo "side-instance: $name: the step's keychain could not be made the default" >&2; return 0; }
   echo "$name: the step's own login keychain (its HOME had none): $kc"
 }
+app_executable() {
+  local app="$1" executable
+  executable="$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist" 2>/dev/null)" || return 1
+  [[ -n "$executable" ]] || return 1
+  printf '%s/Contents/MacOS/%s\n' "$app" "$executable"
+}
 running() {
-  local pid; pid="$(pid_of)"; [[ -n "$pid" ]] || return 1
-  local exe; exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
-  [[ -n "$exe" && "$exe" == "$(app_of)/Contents/MacOS/"* ]]
+  local pid app expected exe
+  pid="$(pid_of)"; [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  app="$(app_of)" || return 1
+  expected="$(app_executable "$app")" || return 1
+  exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
+  [[ "$exe" == "$expected" ]]
 }
 # Every process running from the copy: the app, its terminal daemon and its helpers.
 # Reads app= itself: app_of refuses a half-made copy, and an empty path would match every process.
-copy_pids() { local app; app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"; [[ -n "$app" ]] || return 0; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
+# Compare the executable path from its beginning, not a substring of another bundle's path.
+copy_pids() {
+  local app
+  app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"
+  [[ -n "$app" ]] || return 0
+  ps -axo pid=,comm= | CMUX_COPY_PREFIX="$app/" awk '{
+    pid = $1
+    sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+    if (pid ~ /^[0-9]+$/ && index($0, ENVIRON["CMUX_COPY_PREFIX"]) == 1) print pid
+  }'
+}
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -319,6 +338,11 @@ clear_state() {
   # The copy's own privacy rows (TCC: Full Disk Access, Automation, Screen Recording...), and those of its own
   # Screen Sharing helper (--fresh): ids only this copy ever had, so no other app's grant is touched.
   tcc_reset "$bundle"
+  # The copy's own staged Screen Sharing helper: a side build stages the helper it carries in its own
+  # folder, cmux-next/helper/<helper id>/<its bundle id>/ (cmux_signed_bundle::build_helper_folder).
+  for path in "$HOME/Library/Application Support/cmux-next/helper/"*/"$bundle"; do
+    if [[ -d "$path" && ! -L "$path" ]]; then rm -rf "${path:?}"; fi
+  done
   if [[ -n "$helper" ]]; then
     [[ "$helper" == com.cmuxterm.app.side-"$name"-*.screen-sharing ]] || die "unexpected helper id $helper"
     tcc_reset "$helper"
@@ -1061,6 +1085,7 @@ PY
     case "$placement" in parked|shown|front) ;; *) die "CMUX_SIDE_PLACEMENT is parked, shown or front, not $placement" ;; esac
     app="$(app_of)"
     if running; then echo "$name already runs (pid $(pid_of))"; exit 0; fi
+    exe="$(app_executable "$app")" || die "no bundle executable for $app"
     # Where it was asked to run, so rollback relaunches it there.
     echo "$placement" >"$dir/placement"
     # A fleet step never launches a bundle with a Network Extension: one deleted a host's Tailscale VPN
@@ -1114,7 +1139,6 @@ PY
     # CEF build one): CMUX_NEXT_ACCESSIBILITY=1 in the driver's environment goes to the copy (AssistiveClientRequests).
     [[ "${CMUX_NEXT_ACCESSIBILITY:-}" == 1 ]] && open_args+=(--env CMUX_NEXT_ACCESSIBILITY=1)
     if ! open "${open_args[@]}" ${launch_env[@]+"${launch_env[@]}"} "$app" ${args[@]+--args "${args[@]}"}; then park_stop; die "open $app failed"; fi
-    exe="$app/Contents/MacOS/$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")"
     launched=""
     # The newest process whose executable is exactly the copy's (a plain comparison: the path holds
     # spaces and #). Up to 30 s: a first launch waits on the system's scan of the new bundle. It is
