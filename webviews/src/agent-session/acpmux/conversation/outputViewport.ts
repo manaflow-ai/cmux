@@ -50,10 +50,7 @@ function observeSharedResize(shared: SharedResize, target: Element, cb: () => vo
   };
 }
 
-export function watchOutputViewport(
-  node: HTMLElement,
-  onOverflow: (overflow: boolean) => void = () => {},
-): () => void {
+export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: boolean) => void = () => {}): () => void {
   const view = node.ownerDocument.defaultView;
   let frame: number | undefined;
   let edgeFrame: number | undefined;
