@@ -1642,6 +1642,8 @@ jobs:
           # The defaults snapshot follows the settings exports the same way.
           [[ "$SETTINGS" == true && "$SETTINGS_VERIFIED" != true ]] && grep -q -- '--unverified-settings-exports)' "$AUTOFIX/base-autofix.sh" && args+=(--unverified-settings-exports)
           [[ "$RATCHETS" == true ]] && args+=(--ratchets)
+          # cmux-doctor's safe rewrites and its baseline shrink (RFD 0023 section 4), once the base's script takes --doctor.
+          [[ "${WEBVIEWS:-}" == true ]] && grep -q -- '--doctor)' "$AUTOFIX/base-autofix.sh" && args+=(--doctor)
           [[ "$CLOUD" == true ]] && args+=(--cloud-clients)
           # A workflow job no router declares is recorded as runs-always (scripts/ci/job_inputs.py fix), never refused.
           # The iPhone app's uniffi Swift bindings (scripts/ios-ffi-bindings.sh), once the base's script takes --ios-ffi.
