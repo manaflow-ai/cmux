@@ -25,6 +25,9 @@ from cmux_next_push_attribution import (MAX_COMMENTED_PRS, failed_jobs, bisect_h
                                          never_passed, should_comment)  # noqa: E402
 import cmux_next_route  # noqa: E402
 from cmux_next_route import MAX_PRIORITY_SUITES, outputs, route  # noqa: E402
+# The router's dependent-suite shard (cmux-infra cmux/scripts/ci/swift_dependent_suites.py), laid from ci-stable once
+# cmux-infra#8667 lands; until then the route keeps the changed suites alone and DependentSuites skips.
+DEPENDENT_SHARD = importlib.util.find_spec("swift_dependent_suites") is not None
 from cmux_next_route import matches as route_matches  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -483,6 +486,9 @@ class PullRequestTiers(unittest.TestCase):
         self.assertGreater(len(changed), MAX_PRIORITY_SUITES)
         result = route(ROOT, "pull_request", changed, set())
         capped = outputs(result)["swift_priority_filter"]
+        if not DEPENDENT_SHARD:  # the router before swift_dependent_suites.py: no shard past the cap
+            self.assertEqual(capped, "")
+            return
         self.assertTrue(capped)
         self.assertLessEqual(capped.count("|") + 1, MAX_PRIORITY_SUITES)
         self.assertLessEqual(len(capped.encode()), 1024)
@@ -997,6 +1003,7 @@ def priority_suite_names(changed: list[str]) -> set[str]:
     return set(match.group(1).split("|")) if match else set()
 
 
+@unittest.skipUnless(DEPENDENT_SHARD, "swift_dependent_suites.py is laid from ci-stable once cmux-infra#8667 lands")
 class DependentSuites(unittest.TestCase):
     """A pull request into feat-cmux-next runs the suites that use what it changed, not only those named after its
     files. Its Swift shard was the suites named like its changed files (`FooTests` for `Foo.swift`), so a product
