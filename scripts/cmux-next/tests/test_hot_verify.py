@@ -2892,6 +2892,62 @@ class SideRecordTest(unittest.TestCase):
             self.assertEqual(list(root.iterdir()), [record])
 
 
+class InspectSideTest(unittest.TestCase):
+    def setUp(self):
+        self.side = unittest.mock.Mock()
+        self.side.name = "try-child"
+        self.side.exists.return_value = True
+        self.side.running_pid.return_value = 123
+        self.side.socket.return_value = "/tmp/try-child.sock"
+        platform = unittest.mock.patch.object(hv.sys, "platform", "darwin")
+        self.addCleanup(platform.stop)
+        platform.start()
+        rpc = unittest.mock.patch.object(hv, "rpc", return_value={"pid": 123})
+        self.addCleanup(rpc.stop)
+        self.rpc = rpc.start()
+        window = unittest.mock.patch.object(hv, "window_id", return_value=42)
+        self.addCleanup(window.stop)
+        self.window = window.start()
+
+    def test_missing_and_stopped_children_do_not_probe(self):
+        self.side.exists.return_value = False
+        self.assertEqual(hv.inspect_side(self.side)["state"], "unavailable")
+        self.side.exists.return_value = True
+        self.side.running_pid.return_value = None
+        self.assertEqual(hv.inspect_side(self.side)["state"], "stopped")
+        self.rpc.assert_not_called()
+        self.window.assert_not_called()
+
+    def test_waiting_for_named_control_endpoint(self):
+        self.side.socket.return_value = None
+        self.assertEqual(hv.inspect_side(self.side)["state"], "waiting_for_control")
+        self.rpc.assert_not_called()
+        self.side.socket.return_value = "/tmp/try-child.sock"
+        self.rpc.return_value = {"pid": 999}
+        self.assertEqual(hv.inspect_side(self.side)["state"], "waiting_for_control")
+        self.rpc.assert_called_once_with("/tmp/try-child.sock", "system.identify", timeout=2)
+        self.window.assert_not_called()
+
+    def test_control_can_answer_before_the_window_exists(self):
+        self.window.return_value = None
+        self.assertEqual(hv.inspect_side(self.side)["state"], "waiting_for_window")
+        self.window.return_value = 42
+        self.assertEqual(hv.inspect_side(self.side), {
+            "schema": 1, "side": "try-child", "state": "window_observed",
+        })
+        self.window.assert_called_with(123)
+
+    def test_relaunch_invalidates_the_observation(self):
+        self.side.running_pid.side_effect = [123, 456]
+        self.assertEqual(hv.inspect_side(self.side)["state"], "instance_changed")
+
+    def test_other_platform_never_queries_the_side(self):
+        with unittest.mock.patch.object(hv.sys, "platform", "linux"):
+            self.assertEqual(hv.inspect_side(self.side)["state"], "unsupported_platform")
+        self.side.exists.assert_not_called()
+        self.rpc.assert_not_called()
+
+
 class ControlSocketTest(unittest.TestCase):
     """The copy's socket is the one side-instance.sh named, asked once: no scan of every cmux socket (each a 5 s
     timeout) while it launches."""
