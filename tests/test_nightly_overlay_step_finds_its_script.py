@@ -173,8 +173,12 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     )
                     if action_if.startswith("(") and action_if.endswith(")"):
                         action_if = action_if[1:-1]
-                    self.assertEqual(step.get("if"), action_if)
-                    self.assertIn("refs/heads/nightly-next", step["if"])
+                    if step.get("if") is None:
+                        self.assertIn("pick-nightly-build-runner:refs/heads/nightly-next", step["run"])
+                        self.assertIn("pick-nightly-build-runner:refs/heads/rc/", step["run"])
+                    else:
+                        self.assertEqual(step.get("if"), action_if)
+                        self.assertIn("refs/heads/nightly-next", step["if"])
 
     def check_launch_smoke(self, checkout, env, run, command):
         # The signer smokes through its own sparse copy before any CI overlay can fill missing files.
@@ -195,6 +199,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         (ci / "acpmux_soak.py").write_text('print("fixture soak")\n')
         # Keep the gate's real script path and arms. As on macOS, Python execs the app in place.
         (ci / "frame-pacing").mkdir(parents=True)
+        (ci / "nightly-steps").mkdir(parents=True)
         fixture["write_executable"](ci / "frame-pacing/console-session.sh", """#!PYTHON
 import os, sys
 from pathlib import Path
