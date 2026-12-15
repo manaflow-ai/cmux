@@ -2,7 +2,10 @@
 //! differential oracle: `parse_differential_tests.rs` and the cargo-fuzz targets in
 //! `fuzz/` assert the fast parsers return exactly what these return, on any bytes.
 //! Built only for tests and the `reference` feature (the fuzz crate).
-#![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::missing_panics_doc)]
+#![allow(
+    clippy::indexing_slicing,
+    reason = "verbatim pre-#84266 code: each index is checked just before it (a non-empty code, a limit under the length)"
+)]
 
 use std::collections::HashMap;
 
