@@ -20,19 +20,15 @@ import { userMessage } from "../../shared/userMessage";
 import { useSettingsState, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
-import {
-  SETTINGS_SENTENCES,
-  type HarnessesRun,
-  type ModelsState,
-  type ProviderAccount,
-} from "../ops";
+import { SETTINGS_SENTENCES, type HarnessesRun, type ModelsState, type ProviderAccount } from "../ops";
 import { MAC_GOOGLE_SIGN_IN_HARNESS, providerById } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
 import { ClaudeLoginForm } from "./ClaudeLoginForm";
 import { ClaudeSetupTokenForm } from "./ClaudeSetupTokenForm";
 import { ConnectionError, ConnectionFooter, ConnectionRegion } from "./ModelConnectionFields";
-import { ModelConnectionRow, type RowAction } from "./ModelConnectionRow";
+import { ModelConnectionRow, ModelPlaceBadge, type RowAction } from "./ModelConnectionRow";
+import { isCloudMachineLogin, stackItemPlace, type ModelPlace } from "./modelPlaces";
 import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
 import { AccountUsageCells } from "./AccountUsageLine";
 import { usageOut } from "../../shared/accountUsage";
@@ -318,7 +314,8 @@ export function ModelProviderStack({
                 index={ids.indexOf(connection.id) >= 0 ? ids.indexOf(connection.id) : idx}
                 count={ids.length}
                 tools={tools}
-                cloud={false}
+                // A Cloud machine's sign-in acts as on Cloud: it signs out on its machine, and is set up there.
+                cloud={isCloudMachineLogin(connection)}
                 busy={rowBusy}
                 now={now}
                 focusRequest={localConnectionFocus === connection.id ? request : undefined}
@@ -339,6 +336,7 @@ export function ModelProviderStack({
                 onToggleMerged={(on) => toggleMembers(item, on)}
                 onRenameMerged={(name) => renameMembers(item, name)}
                 usage={item.usage}
+                place={stackItemPlace(item)}
               />
             );
           }
@@ -360,6 +358,7 @@ export function ModelProviderStack({
               onAction={onAction}
               usage={item.usage}
               now={now}
+              place={stackItemPlace(item)}
             />
           );
         })}
@@ -429,6 +428,7 @@ function HarnessStackChildRow({
   onAction,
   usage,
   now,
+  place,
 }: {
   account: ProviderAccount;
   members?: StackItem[];
@@ -445,6 +445,8 @@ function HarnessStackChildRow({
   onAction(action: RowAction, trigger: HTMLElement): void;
   usage?: AcpmuxUsageLimits | null;
   now: number;
+  /** Where it serves chats (modelPlaces.ts). */
+  place: ModelPlace;
 }) {
   const store = useStore();
   const accountLabels = useAccountLabels();
@@ -596,6 +598,7 @@ function HarnessStackChildRow({
               <div className="row-title models-connection-name" id={nameId}>
                 {displayName}
               </div>
+              <ModelPlaceBadge place={place} />
             </div>
           )}
           {/* The plan on its own line, no middot; out of usage takes its place. */}
