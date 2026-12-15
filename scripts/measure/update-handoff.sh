@@ -8,15 +8,20 @@
 # --arg=--shots also records every relaunch through CuaDriver (the fleet's one Screen Recording grant; screencapture
 # run by a fleet step records only the desktop) into artifacts/update-handoff/shots.tar.gz, and measures how long each
 # shows an empty pane (blank_pane_ms).
+# --artifact-job=ID measures the app a finished `cmux-ci build cmux --ref <this sha> --tag uhandoff` job made (its
+# cmux.app.zip, checked against the job's receipt digest) instead of building one here, so a display step only
+# measures; the arms and rounds are the same. Without it the step builds as before.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
 tag="${UPDATE_HANDOFF_TAG:-uhandoff}"
 out="$(pwd)/artifacts/update-handoff"
 mkdir -p "$out"
-bench_args=() shots=0
+bench_args=() shots=0 artifact_job=""
 for arg in "$@"; do
   case "$arg" in
+    --artifact-job=*)
+      artifact_job="${arg#--artifact-job=}"
+      [[ "$artifact_job" =~ ^[0-9a-f]{24}$ ]] || { echo "update-handoff.sh: --artifact-job= takes a full job ID" >&2; exit 2; } ;;
     --rounds=*|--seconds=*) bench_args+=("$arg") ;;
     --arm=*) bench_args+=(--arm "${arg#--arm=}") ;;
     --shots) shots=1; bench_args+=(--shots) ;;
@@ -24,6 +29,43 @@ for arg in "$@"; do
   esac
 done
 echo "UPDATE-HANDOFF-MACHINE sha=$(git rev-parse HEAD) model=$(sysctl -n hw.model) cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion)"
+if [[ -n "$artifact_job" ]]; then
+  # One receipt read, no waiting and no local build fallback: the job must be a finished cmux build at this commit.
+  app="$(python3 - "$artifact_job" "$(git rev-parse HEAD)" "$out" <<'PY_ARTIFACT'
+import hashlib, json, pathlib, re, subprocess, sys
+job, head, folder = sys.argv[1:]
+root = pathlib.Path(folder)
+try:
+    receipt = json.loads(subprocess.check_output(["cmux-ci", "status", job], timeout=60, text=True))
+    if (not isinstance(receipt, dict) or receipt.get("id") != job or receipt.get("kind") != "cmux"
+            or receipt.get("state") != "done" or receipt.get("ref") != head):
+        raise ValueError(f"--artifact-job needs a finished cmux build at {head}")
+    digest = receipt.get("artifact", "")
+    if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("the finished build has no sha256 app artifact")
+    archive = root / "prebuilt-app.zip"
+    subprocess.run(["cmux-ci", "artifact", job, str(archive)], check=True, timeout=900, stdout=sys.stderr)
+    actual = hashlib.sha256()
+    with archive.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            actual.update(chunk)
+    if "sha256:" + actual.hexdigest() != digest:
+        raise ValueError("the app archive does not match the build receipt")
+    dest = root / "prebuilt-app"
+    dest.mkdir()
+    subprocess.run(["ditto", "-x", "-k", str(archive), str(dest)], check=True, timeout=300, stdout=sys.stderr)
+    archive.unlink()
+    apps = [p for pattern in ("*.app", "*/*.app") for p in dest.glob(pattern) if p.is_dir()]
+    if len(apps) != 1:
+        raise ValueError("the app archive must hold exactly one app bundle")
+    print(f"UPDATE-HANDOFF-PREBUILT job={job} build={head} artifact={digest} app={apps[0].name}", file=sys.stderr)
+    print(apps[0])
+except (OSError, ValueError, subprocess.SubprocessError) as error:
+    sys.exit(f"update-handoff: --artifact-job: {error}")
+PY_ARTIFACT
+)" || exit 3
+else
+git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
 # >>> follow-log (copied from split-spring.sh, whose test runs these two)
 # follow_log FILE: prints FILE's lines as they come, each prefixed "reload-log: ", from a `tail` this script starts
 # (its PID in follow_pid). FILE starts empty, so only this run's lines show.
@@ -53,6 +95,7 @@ if [[ -z "$app" || ! -d "$app" ]]; then
   echo "update-handoff: the tagged reload printed no app path" >&2
   tail -n 80 "$out/reload.log" >&2
   exit 1
+fi
 fi
 status=0
 python3 -u scripts/cmux-next/update-handoff-bench.py --app "$app" --out "$out" ${bench_args[@]+"${bench_args[@]}"} 2>&1 | tee "$out/bench.log" || status=${PIPESTATUS[0]}
