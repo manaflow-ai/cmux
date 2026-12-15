@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
+import { galleryStageServer, type GalleryStageServer } from "./support/galleryStageServer";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
@@ -74,28 +75,26 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
     describe.skip("transcript chevron after label", () => test("browser", () => {}));
     return;
   }
-  const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
-  let vite: Awaited<ReturnType<typeof createServer>> | undefined;
+  let server: GalleryStageServer;
   let browser: Browser;
 
   beforeAll(async () => {
-    vite = await createServer({
-      configFile: path.join(webviews, "vite.config.gallery-dev.ts"),
-      server: { port: 0, host: "127.0.0.1", strictPort: false },
-      logLevel: "error",
-    });
-    await vite.listen();
     browser = await chromium.launch({ headless: true });
-    for (const entry of new Set(SCENES.map((scene) => scene.entry)))
-      await warmGalleryFrame(vite, entry, {
-        browser,
-        params: { variant: SCENES.find((scene) => scene.entry === entry)!.variant },
-      });
+    server = await galleryStageServer({
+      configFile: path.join(webviews, "vite.config.gallery-dev.ts"),
+      warm: async (vite) => {
+        for (const entry of new Set(SCENES.map((scene) => scene.entry)))
+          await warmGalleryFrame(vite, entry, {
+            browser,
+            params: { variant: SCENES.find((scene) => scene.entry === entry)!.variant },
+          });
+      },
+    });
   });
   afterAll(async () => {
     await browser?.close();
-    await vite?.close();
+    await server?.close();
   });
 
   type Chevron = {
@@ -244,16 +243,29 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
         (await browser.newPage({ viewport: { width: width + 40, height: 1100 }, deviceScaleFactor: 2 }));
       try {
         if (reusablePage) await page.setViewportSize({ width: width + 40, height: 1100 });
-        const port = (vite!.httpServer!.address() as { port: number }).port;
-        await page.goto(
-          `http://127.0.0.1:${port}${galleryFrame(scene.entry, { variant: scene.variant, width, reducedMotion: "true" })}`,
+        const url = new URL(
+          galleryFrame(scene.entry, { variant: scene.variant, width, reducedMotion: "true" }),
+          server.origin,
         );
-        await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
+        url.pathname = server.framePath;
+        await page.goto(url.href);
+        await page.waitForFunction(() => document.documentElement.dataset.galleryReady, undefined, {
           timeout: 120_000,
         });
-        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(async () => {
+          if (document.documentElement.dataset.galleryReady !== "1") throw new Error(document.body.innerText);
+          await document.fonts.ready;
+        });
         await page.mouse.move(0, 0);
-        await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+        await page.evaluate(async () => {
+          const running = document
+            .getAnimations()
+            .filter(
+              (animation) =>
+                animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+            );
+          await Promise.allSettled(running.map((animation) => animation.finished));
+        });
         const result = await measure(page);
         // A fast-checks run keeps a still of every scene it measured.
         const out = process.env.FAST_CHECKS_OUT;

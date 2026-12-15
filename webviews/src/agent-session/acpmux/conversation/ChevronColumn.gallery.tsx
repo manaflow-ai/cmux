@@ -6,6 +6,8 @@ import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { ToolGroupRow } from "./ToolGroupRow";
 import { ToolRun } from "./ToolRun";
+import { ToolRow } from "./ToolRow";
+import { LOGIN_SCREENSHOT_PNG } from "../../../gallery/fixtures/toolImages";
 import { ThoughtRow } from "./ThoughtRow";
 import { CommandRow } from "./CommandRow";
 import { SessionStartNote } from "./SessionStartNote";
@@ -73,6 +75,22 @@ function ChevronColumnGallery() {
             }}
           />
         </Row>
+        <Row label="running">
+          <ToolRow
+            item={tool("Inspect page", "fetch", "in_progress", {
+              id: "chevron-running",
+              output: "Loading page",
+            })}
+          />
+        </Row>
+        <Row label="preview">
+          <ToolRow
+            item={tool("Capture page", "fetch", "completed", {
+              id: "chevron-preview",
+              images: [`data:image/png;base64,${LOGIN_SCREENSHOT_PNG}`],
+            })}
+          />
+        </Row>
         <Row label="group">
           <ToolGroupRow kind="commands" items={commandItems} disclosureKey="group" folded />
         </Row>
@@ -136,14 +154,18 @@ const checkChevronColumns: Play = async (ctx) => {
     const meta = tool.querySelector<HTMLElement>(
       ":scope > .cv-command__meta, :scope > .cv-tool__meta, :scope > .cv-tool__trail",
     );
-    if (meta) {
-      const gap = caretBox.left - meta.getBoundingClientRect().right;
+    const thumbnail = row.querySelector(".cv-tool-visual");
+    if (thumbnail && meta && thumbnail.getBoundingClientRect().left < meta.getBoundingClientRect().right - 0.5)
+      throw new Error("Tool preview overlaps metadata");
+    const trailing = thumbnail ?? meta;
+    if (trailing) {
+      const gap = caretBox.left - trailing.getBoundingClientRect().right;
       const token = Number.parseFloat(
         ctx.document.defaultView?.getComputedStyle(caret).getPropertyValue("--cv-disclosure-gap") ?? "",
       );
       if (!Number.isFinite(token)) throw new Error(`Missing disclosure gap token in ${row.dataset.label}`);
       if (gap < -0.5 || gap > token + 0.5)
-        throw new Error(`${row.dataset.label} metadata gap ${gap}px; expected <= ${token}px`);
+        throw new Error(`${row.dataset.label} trailing gap ${gap}px; expected <= ${token}px`);
     }
   }
 
