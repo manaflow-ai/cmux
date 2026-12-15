@@ -326,8 +326,15 @@ jobs:
           set -euo pipefail
           rustup toolchain install nightly --profile minimal --component miri,rust-src
           cargo +nightly miri setup
+      # Miri is ~1000x slower than native: the pull request smoke run checks the two crates it was proven on
+      # (cmux-terminal-find SIMD, cmux-git SWAR); the daily run checks every [miri] crate.
       - name: cargo miri test
-        run: python3 -I scripts/fuzz/fuzzctl.py miri --timeout 3000
+        env:
+          SMOKE: ${{ needs.due.outputs.smoke }}
+        run: |
+          crates=()
+          [ "$SMOKE" = true ] && crates=(--crates cmux-terminal-find,cmux-git)
+          python3 -I scripts/fuzz/fuzzctl.py miri --timeout 3000 "${crates[@]}"
 
   tsan:
     name: tsan (concurrent crates)
