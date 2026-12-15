@@ -3,6 +3,7 @@ import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -40,6 +41,14 @@ struct InlineTaskComposer: View {
     /// "Started on <Mac>" in the capsule for a moment after a send.
     @State private var started: String?
     @State private var startedToken = 0
+    // Attachments (the attach menu in the open card's bottom row).
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var choosingPhotos = false
+    @State private var choosingFiles = false
+    /// Photos and files still being read (send waits for them).
+    @State private var loadingAttachments = 0
+    /// Why the last picked file wasn't added (too large, unreadable, over the limit).
+    @State private var attachRefusal: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -75,6 +84,10 @@ struct InlineTaskComposer: View {
     }
 
     private var hasDraft: Bool { !draft.trimmedPrompt.isEmpty }
+    private var hasAttachments: Bool { !draft.images.isEmpty || !draft.files.isEmpty || loadingAttachments > 0 }
+    /// A picker is up: it takes the keyboard, and the composer stays open under it.
+    private var picking: Bool { choosingPhotos || choosingFiles }
+    private var attaching: InlineComposerAttaching { InlineComposerAttaching(creator: creator) }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -108,7 +121,25 @@ struct InlineTaskComposer: View {
         .animation(reduceMotion ? nil : Self.morph, value: expanded)
         .animation(reduceMotion ? nil : .cmuxMobileSmooth, value: composeOpen)
         .onChange(of: focused) { _, now in
+            // A picker takes the keyboard: the composer stays open under it, and refocuses after.
+            if picking { return }
             if expanded != now { expanded = now }
+        }
+        .onChange(of: picking) { _, now in
+            if !now, expanded { focused = true }
+        }
+        .lazyPhotosPicker(isPresented: $choosingPhotos, selection: $photoItems,
+                          maxSelectionCount: attaching.photoRoom, matching: .images)
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            // task-owner: the files' reads, for this pick only.
+            Task { attachRefusal = await attaching.addFiles(urls, loading: $loadingAttachments) }
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            // task-owner: the photos' encodes, for this pick only.
+            Task { await attaching.addPhotos(items, loading: $loadingAttachments) }
         }
         .onChange(of: expanded) { _, now in
             if focused != now { focused = now }
@@ -136,16 +167,31 @@ struct InlineTaskComposer: View {
     private var card: some View {
         let shape = RoundedRectangle(cornerRadius: expanded ? Self.cardRadius : Self.restHeight / 2, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
+            if expanded, hasAttachments {
+                InlineComposerAttachmentStrip(creator: creator, loading: loadingAttachments, disabled: sending)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+            }
             HStack(alignment: expanded ? .top : .center, spacing: 10) {
                 if !expanded { leadingMark }
                 field
+                // At rest a draft's attachments still show, as a count beside its first line.
+                if !expanded, draft.images.count + draft.files.count > 0 {
+                    Label("\(draft.images.count + draft.files.count)", systemImage: "paperclip")
+                        .labelStyle(.titleAndIcon)
+                        .font(theme.type.meta.weight(.medium))
+                        .foregroundStyle(theme.colors.label2.color)
+                        .fixedSize()
+                        .accessibilityLabel(attachmentSummary)
+                        .accessibilityIdentifier("workspaces.inlineComposer.attachmentCount")
+                }
             }
             .padding(.leading, expanded ? 16 : 18)
             .padding(.trailing, expanded ? 16 : 18)
             .padding(.top, expanded ? 14 : 0)
             .frame(minHeight: expanded ? nil : Self.restHeight)
             if expanded {
-                if let failure { failureLine(failure) }
+                if let failure { failureLine(failure) } else if let attachRefusal { failureLine(attachRefusal) }
                 bottomRow
                     .transition(.opacity)
             }
@@ -271,7 +317,8 @@ struct InlineTaskComposer: View {
 
     /// The agent (its menu: the Mac's agents) and send.
     private var bottomRow: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
+            attachMenu
             agentMenu
             Spacer(minLength: 0)
             sendButton
@@ -282,7 +329,7 @@ struct InlineTaskComposer: View {
     }
 
     private var sendButton: some View {
-        let ready = hasDraft && !sending
+        let ready = hasDraft && !sending && loadingAttachments == 0
         return Button(action: send) {
             ZStack {
                 if sending {
@@ -305,6 +352,43 @@ struct InlineTaskComposer: View {
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: sending)
         .accessibilityLabel(sending ? "Starting task" : "Start task")
         .accessibilityIdentifier("workspaces.inlineComposer.send")
+    }
+
+    /// Attach: photos (library or the clipboard's) and files, sent with the first message.
+    private var attachMenu: some View {
+        Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") { choosingPhotos = true }
+                .disabled(attaching.photosFull)
+                .accessibilityIdentifier("workspaces.inlineComposer.attach.photos")
+            Button("Choose Files", systemImage: "folder") { choosingFiles = true }
+                .disabled(attaching.filesFull)
+                .accessibilityIdentifier("workspaces.inlineComposer.attach.files")
+            if UIPasteboard.general.hasImages {
+                Button("Paste Image", systemImage: "doc.on.clipboard") {
+                    // task-owner: the pasted images' encodes.
+                    Task { await attaching.pastePhotos(loading: $loadingAttachments) }
+                }
+                .disabled(attaching.photosFull)
+                .accessibilityIdentifier("workspaces.inlineComposer.attach.paste")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(theme.colors.label2.color)
+                .frame(width: Self.target, height: Self.target)
+                .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .disabled(sending)
+        .accessibilityLabel("Attach")
+        .accessibilityValue(attachmentSummary)
+        .accessibilityIdentifier("workspaces.inlineComposer.attach")
+    }
+
+    private var attachmentSummary: String {
+        [draft.images.count == 0 ? nil : "\(draft.images.count) photo\(draft.images.count == 1 ? "" : "s")",
+         draft.files.count == 0 ? nil : "\(draft.files.count) file\(draft.files.count == 1 ? "" : "s")"]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 
     // MARK: Where it runs
@@ -485,6 +569,7 @@ struct InlineTaskComposer: View {
         }
         sending = true
         failure = nil
+        attachRefusal = nil
         // task-owner: one catalog wait for this send; the composer's own load answers it.
         Task { @MainActor in
             if catalog == nil { await loadCatalog() }

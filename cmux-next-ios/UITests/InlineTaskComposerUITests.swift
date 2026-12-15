@@ -132,13 +132,56 @@ final class InlineTaskComposerUITests: XCTestCase {
         }
     }
 
+    /// Attachments: the open card's attach menu offers photos and files, the draft's attachments
+    /// show in a strip above its text, one removes with its corner button, and at rest the capsule
+    /// keeps a count of them (Aziz, 2026-12-14). The system pickers run outside the app, so the
+    /// draft's photos and files come from the DEBUG `CMUX_MOBILE_TASK_DRAFT_IMAGES|FILES` hooks.
+    @MainActor
+    func testAttachmentsShowInTheCardAndAsACountAtRest() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch(environment: ["CMUX_MOBILE_TASK_DRAFT_IMAGES": "2", "CMUX_MOBILE_TASK_DRAFT_FILES": "1"])
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            let count = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.attachmentCount").firstMatch
+            XCTAssertTrue(count.waitForExistence(timeout: 5), "the capsule counts the draft's attachments at rest\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-10-rest-with-attachments")
+
+            tapCapsule(app)
+            let attach = app.buttons.matching(identifier: "workspaces.inlineComposer.attach").firstMatch
+            XCTAssertTrue(attach.waitForExistence(timeout: 5), "the open card's attach button\n\(app.debugDescription)")
+            let photos = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.photo")
+            let files = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.file")
+            XCTAssertEqual(photos.count, 2, "both photos in the strip")
+            XCTAssertEqual(files.count, 1, "the file in the strip")
+            waitForField(app).typeText("match this design")
+            settle()
+            shoot(app, "\(mode)-11-open-with-attachments")
+
+            app.buttons["Remove photo"].firstMatch.tap()
+            XCTAssertTrue(waitUntil { photos.count == 1 }, "the photo is removed")
+
+            attach.tap()
+            XCTAssertTrue(app.buttons["Photo Library"].waitForExistence(timeout: 5), "the attach menu offers photos\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Choose Files"].exists, "and files")
+            settle()
+            shoot(app, "\(mode)-12-attach-menu")
+            // Dismissing the menu leaves the composer open.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            XCTAssertTrue(app.buttons.matching(identifier: "workspaces.inlineComposer.send").firstMatch.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     // MARK: Helpers
 
     @MainActor
-    private func launch(_ extra: [String] = []) -> XCUIApplication {
+    private func launch(_ extra: [String] = [], environment: [String: String] = [:]) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"] + extra
         app.launch()
         app.passFirstRunSetup()
@@ -171,6 +214,12 @@ final class InlineTaskComposerUITests: XCTestCase {
     }
 
     /// The morph and the keyboard settle in under half a second.
+    private func waitUntil(timeout: TimeInterval = 5, _ check: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !check() && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        return check()
+    }
+
     private func settle() { Thread.sleep(forTimeInterval: 0.8) }
 
     @MainActor
