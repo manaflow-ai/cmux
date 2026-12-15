@@ -11,7 +11,7 @@
 //     \`cmux accounts github-connect\` …`), which the MCP error's text block repeats.
 // One card per turn, not per call. Only the GitHub MCP server's own error and arguments name the
 // repository; printed text never does (githubConnectCall).
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../modelTypes";
 import { mcpCall } from "./mcpCalls";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;

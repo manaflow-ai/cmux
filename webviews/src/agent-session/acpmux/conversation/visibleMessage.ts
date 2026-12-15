@@ -1,4 +1,4 @@
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 
 /// Characters that carry no visible glyph in transcript message text. Markdown still receives
 /// every other source character; this is only the complete-message fast path.

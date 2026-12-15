@@ -1,4 +1,4 @@
-import { sentByPerson, type AcpmuxRow } from "./model";
+import { sentByPerson, type AcpmuxRow } from "./modelTypes";
 
 /// One prompt as the index names it.
 /// `others`: the person did not type it (acpmux's `others`, hub/paging.rs `prompt_index_msg`).

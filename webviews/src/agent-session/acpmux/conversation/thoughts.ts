@@ -1,6 +1,6 @@
 // What a finished thought draws (Leo 2026-10-20, as Claude Desktop and Codex do): consecutive
 // thoughts in one step are one row, and a thought with nothing to read draws no row at all.
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../modelTypes";
 import { keptPrefix, noteKeptPrefix, PrefixFlatCache, type PrefixFlat } from "./prefixFlatMap";
 import { RowMemo } from "../../shared/rowMemo";
 import { inlineThoughtRows } from "./inlineThoughts";
@@ -280,3 +280,13 @@ export function drawnThought(text: string): string {
   const parts = thoughtParts(text);
   return parts.map((part) => ("title" in part ? part.title : part.text)).join("\n");
 }
+
+/// An activity row whose items are all thoughts that draw no row once done (thoughts.ts
+/// `isQuietThought`, after `mergeThoughts`). The live turn's latest step may still stream, so it
+/// is never one. Such a row draws no element (App.tsx ToolActivityRow), so its article is empty
+/// and takes no room (conversation.css).
+export const onlyQuietThoughts = (row: AcpmuxRow) =>
+  row.kind === "activity" &&
+  !row.live &&
+  (row.items?.length ?? 0) > 0 &&
+  mergeThoughts(row.items!).every((item) => isThought(item) && isQuietThought(item));

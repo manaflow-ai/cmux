@@ -3,7 +3,7 @@
 // endCheckpointId), and the session host diffs the pair (`git.checkpoint.diff`). The answer has
 // the shape `TurnCheckpointWire` names (turnCheckpoint.ts).
 import { endsTurn, turnRows } from "../diff";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 import type { TurnCheckpointWire } from "./turnCheckpoint";
 
 /// A turn's checkpoints as acpmux recorded them: `from` is null when acpmux could not take the

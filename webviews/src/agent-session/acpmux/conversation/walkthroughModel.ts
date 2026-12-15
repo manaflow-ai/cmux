@@ -4,7 +4,7 @@
 // reads that line back out of the call's output, wherever the call ran (`browser_repl_eval`, a
 // `cmux_exec` script, `cmux-browser-host eval` in a shell), so the turn draws the walkthrough as a
 // strip under its answer (Walkthrough.tsx) with a pass or fail mark per step.
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../modelTypes";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

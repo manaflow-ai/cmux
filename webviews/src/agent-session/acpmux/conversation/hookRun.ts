@@ -3,7 +3,7 @@
 // code/the transcript". acpmux decides which runs are worth a row (one that put text in the model's
 // context, printed for the transcript, wrote to stderr, failed or decided) and bounds each text; the
 // pane only reads the record and draws it, at the Verbose level only (chatDetail.ts `hooks`).
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 
 export const HOOK_RUN = "hookRun";
 

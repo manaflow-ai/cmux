@@ -7,7 +7,7 @@
 // text?"). The provenance's `threads` name each thread; a notice logged before they carried a label
 // and a preview has them read back from its text. Notices next to each other draw as one group
 // (`mergeInboxNotices`), a thread named in two of them once.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 import { keptPrefix, noteKeptPrefix } from "./prefixFlatMap";
 import { withoutRelayEnvelope, withoutRelayHead } from "./relayEnvelope";
 import { bareSender, relayAddress, senderRecord, senderUnverified, type SenderRecord } from "./senderIdentity";

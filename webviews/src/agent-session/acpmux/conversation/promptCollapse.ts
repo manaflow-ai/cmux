@@ -8,7 +8,7 @@
 
 import { sliceWhole } from "../../../ui/wholeChars";
 import { agentText } from "../agentText";
-import type { PromptContentPart } from "../model";
+import type { PromptContentPart } from "../modelTypes";
 import { sentPromptFindText, sentUIPick } from "./sentUIPickModel";
 
 /// A prompt taller than this many lines opens collapsed to them: twenty, twice the ten it was (Leo,

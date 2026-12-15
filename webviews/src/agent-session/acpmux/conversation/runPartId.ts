@@ -1,7 +1,7 @@
 // How a later part of a running turn's long run is named (runParts.ts), for the modules that only
 // need to know one when they see it: Find (chatFind.ts), the row estimate (model.ts) and the row's
 // frame (VirtualTranscript.tsx), which give it the room the run had between two of its entries.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 
 /// The id suffix of a later part of a running turn's long run: the run draws as rows of a few
 /// cards each, which name the rows it came from in `joined`.

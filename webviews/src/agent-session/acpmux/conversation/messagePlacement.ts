@@ -1,4 +1,4 @@
-import type { AcpmuxRow, ConversationLayout } from "../model";
+import type { AcpmuxRow, ConversationLayout } from "../modelTypes";
 import { isVisiblyEmptyText } from "./visibleMessage";
 // Candidate selection never parses a growing reply. Only the mounted renderer can confirm
 // that its displayed prefix actually provides a host (including custom registry renderers).

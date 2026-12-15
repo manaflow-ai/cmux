@@ -193,7 +193,6 @@
     "webviews/src/agent-session/acpmux/environments.ts": {"count": 1, "reason": "debt: sample host name in a doc comment, example or inline test; nothing depends on it. Use a neutral name (my-vm) when the file is next touched"},
     "webviews/src/agent-session/acpmux/machineColor.test.ts": {"count": 4, "reason": "debt: sample host name in a test fixture or mock; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
     "webviews/src/agent-session/acpmux/machineColor.ts": {"count": 2, "reason": "debt: sample host name in a doc comment, example or inline test; nothing depends on it. Use a neutral name (my-vm) when the file is next touched"},
-    "webviews/src/agent-session/acpmux/model.ts": {"count": 2, "reason": "debt: sample host name in a doc comment, example or inline test; nothing depends on it. Use a neutral name (my-vm) when the file is next touched"},
     "webviews/src/agent-session/acpmux/subagents/agentRuns.test.ts": {"count": 3, "reason": "debt: sample host name in a test fixture or mock; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
     "webviews/src/pages/settings/hostSections.test.tsx": {"count": 3, "reason": "debt: sample host name in a test fixture or mock; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
     "cmux-tui/crates/acpmux/src/cli/peer_status_tests.rs": {"count": 4, "reason": "safe: unit-test fixtures for rendering an unreachable sample machine; no service, timer, runner, cache or default depends on big-red"},

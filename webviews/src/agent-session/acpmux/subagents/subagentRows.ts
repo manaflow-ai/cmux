@@ -2,7 +2,7 @@ import { keptPrefix, PrefixFilter, PrefixFlatCache } from "../conversation/prefi
 import { turnCopyParts } from "../conversation/turnCopy";
 import type { Folds } from "../conversation/viewFolds";
 import { turnWork } from "../conversation/waterfallSpans";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 import { continuesTurn } from "../turnStart";
 import { SUBAGENTS, awaitsOwnWork, type Subagent } from "./subagentFold";
 

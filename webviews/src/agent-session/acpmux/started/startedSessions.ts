@@ -8,7 +8,7 @@
 // after its reply and before its summary, so it reads after the text that names its chats and
 // under the turn's fold line (conversation/turns.ts).
 import { experimentArm } from "../../../experiments/experiment";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 import { type AcpmuxSessionEntry, type SessionPullRequest, sessionMark } from "../sessionList";
 import { sessionIndex } from "../sessionIndex";
 import { keptPrefix, noteKeptPrefix, PrefixFlatCache } from "../conversation/prefixFlatMap";

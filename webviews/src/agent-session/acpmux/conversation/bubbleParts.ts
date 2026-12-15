@@ -1,6 +1,6 @@
 // The parts a recorded prompt's bubble draws in their order (UserBubble.tsx), read without React,
 // so Find (chatFind.ts) and the row's height estimate (model.ts) read exactly what the bubble draws.
-import type { AcpmuxRow, PromptContentPart } from "../model";
+import type { AcpmuxRow, PromptContentPart } from "../modelTypes";
 import { isImageOriginal, withoutFileNotes } from "./userBubbleModel";
 import { withoutVideoFrames } from "../composer/videoPrompt";
 import { inlineBubbleParts, isStripMedia } from "./promptCollapse";

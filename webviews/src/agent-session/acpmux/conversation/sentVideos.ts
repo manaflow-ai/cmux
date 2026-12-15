@@ -7,7 +7,7 @@
 // video: it is the same tile, square while its size is unknown, its poster read from the file when
 // the host can (SentVideoTile.tsx), never a file chip (Leo, 2026-11-06: "how come this didn't give
 // a preview and only has file name?"; 2026-10-26: "We know it's a video. ... Just do the square.").
-import type { AcpmuxRow, PromptContentPart, PromptImage } from "../model";
+import type { AcpmuxRow, PromptContentPart, PromptImage } from "../modelTypes";
 import type { ComposerAttachment } from "../attachments";
 import { attachmentPath } from "../fileAttachmentModel";
 import { lengthOf } from "../composer/videoPrompt";

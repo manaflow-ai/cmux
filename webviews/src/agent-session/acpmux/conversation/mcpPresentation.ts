@@ -1,5 +1,5 @@
 // Presentation-only reductions. Original calls remain available to Find, copy and export.
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../modelTypes";
 import { isCompletedPlumbingTool } from "../hiddenTools";
 import { losesNumbers, parseJSONValue } from "./toolResult";
 

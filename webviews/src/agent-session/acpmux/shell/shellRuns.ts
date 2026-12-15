@@ -5,7 +5,7 @@
 /// "Open in terminal" is the block's own action. The next prompt carries a command as a chip the
 /// user can remove (`shellAttachment`), filled with its output when the prompt goes.
 import type { ComposerAttachment } from "../attachments";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 
 export type ShellRunStatus = "running" | "done" | "failed" | "stopped";
 
