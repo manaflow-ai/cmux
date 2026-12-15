@@ -168,6 +168,8 @@ function quickSections(
 }
 
 const choiceName = (choice: { name: string }) => choice.name;
+/// Whether a harness lists a model of its own; the agent's Default alone names none.
+const ownModels = (entry: Pick<HarnessChoice, "models">) => entry.models.some((model) => !isDefaultChoice(model));
 /// Rows the picker's order never moves: the agent's Default and models the person can't pick.
 const fixedChoice = (choice: ModelChoice) =>
   !!choice.unavailable || !!choice.defaultChoice || !!choice.included || isDefaultChoice(choice);
@@ -800,11 +802,17 @@ export function ModelPicker(given: ModelPickerProps) {
           .find((state) => state === "signedOut" || state === "expired");
         if (health) return fallback();
       }
-      // OpenCode can start without a Copilot account. Its unrelated free
-      // models are not evidence of a connected Copilot provider.
-      if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
-        return fallback();
       if (fixedOwn) return undefined;
+      // A harness that lists no model of its own, has not read signed in and is not still probing
+      // owes a sign-in (the person, 2026-12-14: oh-my-pi read "No models yet", Copilot, OpenRouter
+      // and Kiro likewise, where only a login could list them). OpenCode can start without a Copilot
+      // account: its unrelated free models are not evidence of a connected Copilot provider.
+      const auth = [id, ...entry.ids].map((candidate) => signInCtx?.harnessAuth?.[candidate]).find(Boolean);
+      const listsNone = id === "github-copilot" ? !entry.top?.length && !entry.models.length : !ownModels(entry);
+      if (!coveredByRoute && listsNone && !entry.unavailable && !entry.checking && auth !== "signedIn") {
+        const login = fallback();
+        if (login) return login;
+      }
       if (entry.signInRefusal) return fallback();
       if (!entry.unavailable) return undefined;
       // acpmux's own reading of the refusal (`probeSignIn`) first; these words for an older acpmux.
