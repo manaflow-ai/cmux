@@ -55,6 +55,10 @@ RUSTFMT_ROOTS = ("cmux-tui/", "Native/OptChat/")
 MAX_ANNOTATIONS = 50
 MAX_DIAGNOSTICS = 60
 MAX_PATCH_CHARS = 12000
+# The registry walks every Python test and workflow in the sparse PR checkout. Hosted runners can
+# spend longer than the other fast checks on that full-tree validation, so keep its bound separate
+# from the 12-second per-check default while still failing a hung validator promptly.
+TEST_REGISTRY_TIMEOUT_SECONDS = 60.0
 
 
 def _now_ms() -> int:
@@ -944,7 +948,7 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base
     argv = [sys.executable, "-I", str(validator), "--repo-root", str(repo)]
     if base:
         argv.extend(["--base-sha", base])
-    code, out, err = _run(argv, cwd=repo, timeout=30.0)
+    code, out, err = _run(argv, cwd=repo, timeout=TEST_REGISTRY_TIMEOUT_SECONDS)
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
