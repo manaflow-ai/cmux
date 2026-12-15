@@ -190,10 +190,6 @@
       "kind": "seed",
       "why": "Writes the DerivedData seed live code builds restore."
     },
-    "cmux-next-mainline-bench.yml": {
-      "kind": "probe",
-      "why": "Measures each merged commit on the quiet Linux fleet, detects change points over the series and bisects confirmed regressions; it reads the base history and gives no verdict on a change, and nothing it finds may slow a push (Lawrence, 2026-10-23)."
-    },
     "cmux-next-objc-probe-heal.yml": {
       "kind": "deploy",
       "why": "Heals crash-class rule findings by pushing a fix to the base; a write a pull request must not make."

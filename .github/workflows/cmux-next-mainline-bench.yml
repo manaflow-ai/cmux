@@ -12,12 +12,23 @@ name: cmux NEXT mainline bench
 #   bisect   a confirmed regression across the merges in its window, with repeated runs per commit; the culprit (its
 #            PR, the metric before -> after) goes to culprits.json, which NOW shows and cmuxterm-hq's
 #            culprit_revert.py turns into a revert-or-fix PR.
-# It is never a check: nothing reads its result at push or merge time, and it runs on the perf runners, not the CI
+# It is never a gate: nothing reads its result at push or merge time, and it runs on the perf runners, not the CI
 # pool that pushes wait on (Lawrence 2026-10-23: no perf gate may slow a push or a nightly). workflow_dispatch with
 # `shas` (a JSON list) or `backfill_days` measures past commits (the first week's history was backfilled so).
 on:
   push:
     branches: [feat-cmux-next]
+  # A pull request that changes the driver runs its self-test (the unit tests, seconds); it measures nothing.
+  pull_request:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/cmux-next-mainline-bench.yml
+      - scripts/cmux-next/mainline-bench.py
+      - scripts/cmux-next/mainline-bench.json
+      - scripts/cmux-next/perf_changepoint.py
+      - scripts/cmux-next/perf_bisect.py
+      - scripts/cmux-next/tests/test_mainline_bench.py
+      - scripts/cmux-next/tests/test_perf_changepoint.py
   workflow_dispatch:
     inputs:
       shas:
@@ -37,7 +48,7 @@ permissions: {}
 
 concurrency:
   # The tip runs one at a time (the newest pending one replaces an older pending one); a backfill runs on its own.
-  group: ${{ github.event_name == 'workflow_dispatch' && format('cmux-next-mainline-bench-{0}', github.run_id) || 'cmux-next-mainline-bench-tip' }}
+  group: ${{ github.event_name == 'pull_request' && format('cmux-next-mainline-bench-pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('cmux-next-mainline-bench-{0}', github.run_id) || 'cmux-next-mainline-bench-tip' }}
   cancel-in-progress: false
 
 env:
@@ -50,10 +61,36 @@ env:
   DRIVER_PATHS: scripts/cmux-next/mainline-bench.py scripts/cmux-next/mainline-bench.json scripts/cmux-next/perf_changepoint.py scripts/cmux-next/perf_bisect.py scripts/cmux-next/perf-cron.py scripts/bench/benchlib docs/benches/relevance-map.toml ci/steps.toml
 
 jobs:
+  selftest:
+    if: ${{ github.event_name == 'pull_request' }}
+    name: mainline bench self-test
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: |
+            scripts/cmux-next
+            scripts/bench/benchlib
+            scripts/bench/cmux-bench
+            docs/benches/relevance-map.toml
+          sparse-checkout-cone-mode: false
+      - name: Unit tests (synthetic series, a virtual clock, a throwaway git repo)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -I scripts/cmux-next/tests/test_perf_changepoint.py
+          python3 -I scripts/cmux-next/tests/test_mainline_bench.py
+
   plan:
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: mainline bench plan
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
