@@ -489,7 +489,9 @@ function Footer({ state, ui, on }: { state: TerminalMcpState | null; ui: Termina
       <div className="row-help terminal-mcp-wrap">
         {t("settingsWindow.terminalMcp.footer.check")} <code className="font-mono selectable">cmux mcp status</code>
         {" · "}
-        <code className="font-mono selectable" data-terminal-mcp-verify-example="">cmux mcp verify {example}</code>
+        <code className="font-mono selectable" data-terminal-mcp-verify-example="">
+          cmux mcp verify {example}
+        </code>
       </div>
     </div>
   );
