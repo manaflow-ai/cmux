@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from codegen.swift_ffi import generate
-from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter
-from codegen.swift_ffi.rust_types import read_crate
+# cmux-tui/bindings, so `codegen` imports when this file runs alone (`python3 FILE`, the changed test files run).
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from codegen.swift_ffi import generate  # noqa: E402
+from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter  # noqa: E402
+from codegen.swift_ffi.rust_types import read_crate  # noqa: E402
 
 CODEGEN = Path(__file__).resolve().parents[1]
 REPO = CODEGEN.parents[2]
