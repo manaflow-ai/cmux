@@ -62,11 +62,13 @@ class Workflows(unittest.TestCase):
         self.assertEqual(kinds(".github/workflows/sweep.yml", SWEEP), [(10, "pipe")])
 
     def test_shell_bash_on_the_step_is_pipefail(self):
-        text = SWEEP.replace("          - name: Turn stale pending into failure\n",
-                             "          - name: Turn stale pending into failure\n            shell: bash\n")
+        text = SWEEP.replace("      - name: Turn stale pending into failure\n",
+                             "      - name: Turn stale pending into failure\n        shell: bash\n")
+        self.assertNotEqual(text, SWEEP)
         self.assertEqual(kinds(".github/workflows/sweep.yml", text), [])
 
     def test_job_or_workflow_defaults_shell_bash_is_pipefail(self):
+        self.assertIn("    runs-on: ubuntu-latest\n", SWEEP)
         job = SWEEP.replace("    runs-on: ubuntu-latest\n",
                             "    runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: bash\n")
         self.assertEqual(kinds(".github/workflows/sweep.yml", job), [])
@@ -74,8 +76,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(kinds(".github/workflows/sweep.yml", top), [])
 
     def test_a_custom_shell_without_pipefail_is_not(self):
-        text = SWEEP.replace("          - name: Turn stale pending into failure\n",
-                             "          - name: Turn stale pending into failure\n            shell: bash -e {0}\n")
+        text = SWEEP.replace("      - name: Turn stale pending into failure\n",
+                             "      - name: Turn stale pending into failure\n        shell: bash -e {0}\n")
+        self.assertNotEqual(text, SWEEP)
         self.assertEqual(kinds(".github/workflows/sweep.yml", text), [(11, "pipe")])
 
     def test_set_o_pipefail_before_the_pipe_protects_it(self):
