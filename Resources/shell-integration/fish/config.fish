@@ -66,7 +66,13 @@ if test "$_cmux_integration_enabled" != 0
     # skip the tmux client spawn on every prompt when none is running. tmux
     # ignores a TMUX_TMPDIR that does not resolve and falls back to /tmp.
     function _cmux_tmux_default_server_socket
-        set -q _CMUX_TMUX_UID; or set -g _CMUX_TMUX_UID (id -u)
+        if not set -q _CMUX_TMUX_UID; or test -z "$_CMUX_TMUX_UID"
+            if set -q EUID; and test -n "$EUID"
+                set -g _CMUX_TMUX_UID "$EUID"
+            else
+                set -g _CMUX_TMUX_UID (id -u)
+            end
+        end
         set -l tmpdir /tmp
         if set -q TMUX_TMPDIR; and test -n "$TMUX_TMPDIR"; and test -e "$TMUX_TMPDIR"
             set tmpdir (string replace -r '/$' '' -- "$TMUX_TMPDIR")
@@ -273,8 +279,31 @@ if test "$_cmux_integration_enabled" != 0
         end
     end
 
+    # Fish cannot fork a function, so `_cmux_send ... &` runs in the foreground
+    # and blocks every prompt on sequential socket round-trips. Background the
+    # external transport pipeline directly and disown it so it neither blocks
+    # the prompt nor accumulates in `jobs`.
     function _cmux_send_bg --argument-names payload
-        _cmux_send "$payload" >/dev/null 2>&1 &
+        test -n "$payload"; or return 0
+        test -n "$CMUX_SOCKET_PATH"; or return 0
+        if test -x /usr/bin/nc
+            # Apple's -N takes a value, so use the bounded response-waiting form.
+            _cmux_write_socket_payload "$payload" | /usr/bin/nc -w 1 -U "$CMUX_SOCKET_PATH" >/dev/null 2>&1 &
+            disown $last_pid 2>/dev/null
+            return 0
+        end
+        switch "$_CMUX_SEND_TOOL"
+            case ncat
+                _cmux_write_socket_payload "$payload" | ncat -w 1 -U "$CMUX_SOCKET_PATH" --send-only >/dev/null 2>&1 &
+                disown $last_pid 2>/dev/null
+            case socat
+                _cmux_write_socket_payload "$payload" | socat -T 1 - "UNIX-CONNECT:$CMUX_SOCKET_PATH" >/dev/null 2>&1 &
+                disown $last_pid 2>/dev/null
+            case nc
+                _cmux_write_socket_payload "$payload" | command sh -c 'IFS= read -r line || exit 0; printf "%s\n" "$line" | nc -N -U "$1" >/dev/null 2>&1 || printf "%s\n" "$line" | nc -w 1 -U "$1" >/dev/null 2>&1' _ "$CMUX_SOCKET_PATH" >/dev/null 2>&1 &
+                disown $last_pid 2>/dev/null
+        end
+        return 0
     end
 
     function _cmux_json_escape --argument-names value
@@ -747,10 +776,14 @@ if test "$_cmux_integration_enabled" != 0
         test -n "$TMUX$STY"; or printf '\033\067\033[?1049l'
     end
 
-    function _cmux_ports_kick --argument-names reason
+    function _cmux_ports_kick --argument-names reason now
         test -n "$reason"; or set reason command
         test -n "$CMUX_TAB_ID"; or return 0
-        set -g _CMUX_PORTS_LAST_RUN (_cmux_now)
+        if test -n "$now"
+            set -g _CMUX_PORTS_LAST_RUN "$now"
+        else
+            set -g _CMUX_PORTS_LAST_RUN (_cmux_now)
+        end
         if _cmux_socket_is_unix
             test -n "$CMUX_PANEL_ID"; or return 0
             _cmux_send_bg "ports_kick --tab=$CMUX_TAB_ID --panel=$CMUX_PANEL_ID --reason=$reason"
@@ -792,7 +825,7 @@ if test "$_cmux_integration_enabled" != 0
         end
         set -l now (_cmux_now)
         if test (math "$now - $_CMUX_PORTS_LAST_RUN") -ge 5
-            _cmux_ports_kick refresh
+            _cmux_ports_kick refresh "$now"
         end
     end
 end
