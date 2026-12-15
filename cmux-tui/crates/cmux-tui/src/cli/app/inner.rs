@@ -36,7 +36,7 @@ const USAGE: &str = "usage: cmux app inner <start|status|stop|env|shot|ax|click|
   start --app APP [--tag T] [--tree DIR] [--no-web]   launch APP offscreen with its own HOME and socket; prints JSON
   status | env | stop                                  the instance's state, its env for `cmux --app-socket`, quit it
   shot --out FILE.png                                  a PNG of the instance's window (cmux computer-use screenshot)
-  ax                                                   the window's accessibility tree (computer-use get_ui_tree)
+  ax                                                   the window's accessibility tree (the app's debug.ax_tree, else computer-use get_ui_tree)
   click (--element ID | --x X --y Y)                   click in the window, in the background
   type TEXT | key COMBO                                type text / press a key in the window
   wait --text S [--timeout SECONDS]                    poll the AX tree until S shows; prints the ms it took
@@ -96,8 +96,9 @@ impl Instance {
         self.root.join("live-code")
     }
     /// Where the instance may listen, in order: the asked-for socket, then each socket under
-    /// its HOME's state folder (a tagged Debug build ignores CMUX_NEXT_SOCKET_PATH and takes
-    /// `cmux-debug-<tag>.sock` there; the HOME is the instance's own, so any socket there is its).
+    /// its HOME's state folder (an app that strips CMUX_NEXT_SOCKET_PATH, see
+    /// [`OTHER_CMUX_MARKERS`], takes `cmux-debug-<tag>.sock` there; the HOME is the instance's
+    /// own, so any socket there is its).
     pub(super) fn socket_candidates(&self) -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = std::fs::read_dir(self.home().join(".local/state/cmux-next"))
             .map(|dir| {
@@ -134,13 +135,13 @@ impl Instance {
             ("CMUX_NEXT_SOCKET_PATH".to_owned(), self.socket().display().to_string()),
             ("CMUX_NEXT_SOCKET_MODE".to_owned(), "allowAll".to_owned()),
             ("CMUX_NEXT_NO_ACTIVATE".to_owned(), "1".to_owned()),
-            ("CMUX_TAG".to_owned(), self.tag.clone()),
             ("CMUX_LIVE_CODE_DIR".to_owned(), self.live_code().display().to_string()),
         ];
         if let Some(url) = web_url {
             env.push(("CMUX_NEXT_PAGES_DEV_URL".to_owned(), url.to_owned()));
             env.push(("CMUX_NEXT_AGENT_PANE_DEV_URL".to_owned(), url.to_owned()));
         }
+        env.retain(|(key, _)| !OTHER_CMUX_MARKERS.contains(&key.as_str()));
         env
     }
 
@@ -317,6 +318,14 @@ pub(super) fn tree_shows(tree: &Value, text: &str) -> bool {
     }
 }
 
+/// The variables the app reads as "another cmux started me" when they differ from its own bundle
+/// (`LaunchIdentity.otherCmuxMarkers`). One of them in the launch makes the app unset every other
+/// `CMUX*` it was given, CMUX_LIVE_CODE_DIR and CMUX_NEXT_SOCKET_PATH included: an instance launched
+/// with `CMUX_TAG=<instance tag>` watched no live code folder and listened on its bundle tag's socket.
+/// The instance's tag is this CLI's bookkeeping, never the app's.
+pub(super) const OTHER_CMUX_MARKERS: [&str; 4] =
+    ["CMUX_SOCKET_PATH", "CMUX_BUNDLE_ID", "CMUX_TAG", "MUX_AGENT_TOKEN_FILE"];
+
 fn self_exe() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cmux"))
 }
@@ -468,6 +477,13 @@ pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
             None => on_socket(&instance, &["app", "perf", "doctor"]),
         },
         Verb::Hangs => on_socket(&instance, &["app", "hangs"]),
+        Verb::Ax
+            if app_call(&instance, "debug.ax_tree", &json!({}))
+                .map(|tree| emit(&tree))
+                .is_some() =>
+        {
+            0
+        }
         Verb::ClickAt(x, y)
             if app_call(
                 &instance,
@@ -651,7 +667,15 @@ fn wait_for(instance: &Instance, text: &str, timeout: Duration) -> i32 {
     let started = Instant::now();
     let args = json!({ "window_id": window }).to_string();
     while started.elapsed() < timeout {
-        if let Ok(o) = cu(instance, &["call", "get_ui_tree", "--args", &args]) {
+        if let Some(tree) = app_call(instance, "debug.ax_tree", &json!({ "text": text })) {
+            let shown = tree.get("nodes").and_then(Value::as_array).is_some_and(|n| !n.is_empty());
+            if shown {
+                emit(
+                    &json!({ "text": text, "shown": true, "ms": started.elapsed().as_millis() as u64, "via": "debug.ax_tree" }),
+                );
+                return 0;
+            }
+        } else if let Ok(o) = cu(instance, &["call", "get_ui_tree", "--args", &args]) {
             let shown = serde_json::from_slice::<Value>(&o.stdout)
                 .map(|tree| tree_shows(&tree, text))
                 .unwrap_or_else(|_| String::from_utf8_lossy(&o.stdout).contains(text));
@@ -725,6 +749,13 @@ mod tests {
         assert_eq!(i.cu_session(), "cmuxception-t");
         assert!(!i.open_args(Path::new("/A.app"), None).iter().any(|a| a.contains("DEV_URL")));
         assert!(args.contains(&"CMUX_LIVE_CODE_DIR=/r/t/live-code".to_owned()));
+        for marker in OTHER_CMUX_MARKERS {
+            let named = |a: &String| a.starts_with(&format!("{marker}="));
+            assert!(
+                !args.iter().any(named),
+                "{marker} in the launch strips the app's CMUX_* (live code, socket)"
+            );
+        }
         assert_eq!(i.socket_candidates()[0], PathBuf::from("/r/t/app.sock"));
     }
 
