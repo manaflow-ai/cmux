@@ -44,8 +44,8 @@
 //!   Both keep the login in the keychain when one works (macOS "Antigravity
 //!   Safe Storage", a Linux secret service) and write the file only without
 //!   one, so a keychain sign-in stays unknown; the two logins are separate.
-//! - Muse Code: `META_API_KEY` (Muse's docs name no login file, so a
-//!   browser sign-in stays unknown).
+//! - Muse Code: `META_API_KEY`; else a provider in its launcher's login
+//!   file, `$MUSE_AUTH_PATH` or `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`.
 //! - DeepSeek Harness (`dsh`): `DEEPSEEK_API_KEY`, set or assigned in
 //!   `<DSH_HOME or ~/.dsh>/.env`, the Harness-home layer `dsh` loads at boot
 //!   (deepseek-ai/deepseek-harness `packages/boot/app-boot` `loadLayeredEnv`,
@@ -137,6 +137,8 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             };
             vec![folder.join(".env"), folder.join("auth.json")]
         }
+        "muse" => vec![muse_auth_file(env, &home)],
+        "openclaw" => vec![openclaw_config(env, &home)],
         "claude" => vec![dir("CLAUDE_CONFIG_DIR", home.join(".claude")).join(".credentials.json")],
         "codex" => vec![dir("CODEX_HOME", home.join(".codex")).join("auth.json")],
         _ => Vec::new(),
@@ -294,7 +296,7 @@ pub(crate) fn auth_fingerprint(
 
 /// The sign-in evidence for harness `family` whose program is `program`, in
 /// the environment `env` it starts with. None: no evidence either way.
-pub(super) fn file_auth(
+pub(crate) fn file_auth(
     family: &str,
     program: &str,
     env: &BTreeMap<String, String>,
@@ -427,11 +429,7 @@ pub(super) fn file_auth(
         // acp` exits at once (the refusal goes only to its log): setup owed, not a broken install.
         // With the file present, the probe decides.
         "openclaw" => {
-            let config =
-                env.get("OPENCLAW_CONFIG_PATH").filter(|v| !v.trim().is_empty()).map(PathBuf::from);
-            let file = config.unwrap_or_else(|| {
-                dir("OPENCLAW_STATE_DIR", home.join(".openclaw")).join("openclaw.json")
-            });
+            let file = openclaw_config(env, &home);
             (!file.exists()).then(|| {
                 (
                     Auth::SignedOut,
@@ -442,8 +440,32 @@ pub(super) fn file_auth(
                 )
             })
         }
-        _ => set(&["META_API_KEY"]),
+        "muse" => set(&["META_API_KEY"]).or_else(|| {
+            let file = muse_auth_file(env, &home);
+            let store = read_json(&file)?;
+            let providers = store.get("providers")?.as_object()?.values().any(Value::is_object);
+            providers.then(|| signed_in(format!("{} signs in a provider", file.display())))
+        }),
+        _ => None,
     }
+}
+
+/// Muse's login file: `$MUSE_AUTH_PATH`, else `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`
+/// (the `muse` launcher script, Muse 1.4.28), its providers under `providers`.
+fn muse_auth_file(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    let named = |key: &str| env.get(key).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+    named("MUSE_AUTH_PATH").unwrap_or_else(|| {
+        named("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("muse/auth.json")
+    })
+}
+
+/// The `openclaw.json` `openclaw onboard` writes: `$OPENCLAW_CONFIG_PATH`, else
+/// `<OPENCLAW_STATE_DIR or ~/.openclaw>/openclaw.json`.
+fn openclaw_config(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    let named = |key: &str| env.get(key).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+    named("OPENCLAW_CONFIG_PATH").unwrap_or_else(|| {
+        named("OPENCLAW_STATE_DIR").unwrap_or_else(|| home.join(".openclaw")).join("openclaw.json")
+    })
 }
 
 /// A `.env` file that assigns one of `keys` a value (`KEY=v`, `export KEY="v"`;

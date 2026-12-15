@@ -296,7 +296,8 @@ fn a_muse_login_file_is_a_sign_in_and_watched_for_the_next_probe() {
     let dir = home("muse-login");
     let plain = env(&dir, &[]);
     let file = dir.join(".config/muse/auth.json");
-    assert!(auth_file_paths("muse", &plain).contains(&file), "{:?}", auth_file_paths("muse", &plain));
+    let watched = auth_file_paths("muse", &plain);
+    assert!(watched.contains(&file), "{watched:?}");
     write(&file, r#"{"schema_version": 1, "providers": {}}"#);
     assert_eq!(auth("muse", "muse", &plain), None, "no provider is no sign-in");
     write(&file, r#"{"schema_version": 1, "providers": {"meta": {"kind": "oauth"}}}"#);

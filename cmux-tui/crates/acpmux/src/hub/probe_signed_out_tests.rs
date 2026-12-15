@@ -50,7 +50,8 @@ async fn a_hermes_with_no_provider_lists_no_model_and_stands_as_a_sign_in() {
         json!({"argv": ["python3", "-c", agent_answering(&answer)], "family": "hermes"}),
     );
     let profile = hub.config.read().await.harnesses["hermes"].clone();
-    let refused = hub.probe_one("hermes", &profile).await.expect_err("no model is no working hermes");
+    let refused =
+        hub.probe_one("hermes", &profile).await.expect_err("no model is no working hermes");
     let message = refused.to_string();
     assert!(crate::recovery::probe_wants_sign_in(&message), "{message}");
     assert!(message.contains("hermes model"), "{message}");
