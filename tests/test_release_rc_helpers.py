@@ -28,6 +28,11 @@ def _overlay_downloads(job: dict) -> list[dict]:
 
 
 class ReleaseRcHelpers(unittest.TestCase):
+    def test_ghostty_helper_authenticates_mirror_downloads(self):
+        steps = _job("build-ghostty-cli-helper")["steps"]
+        build = next(step for step in steps if "scripts/build-ghostty-cli-helper.sh" in step.get("run", ""))
+        self.assertEqual(build.get("env", {}).get("GH_DOWNLOAD_TOKEN"), "${{ github.token }}")
+
     def test_release_signing_has_one_overlay_download(self):
         """ci-stable scripts/ci is laid once."""
         downloads = _overlay_downloads(_job("build-sign-notarize"))
@@ -43,3 +48,7 @@ class ReleaseRcHelpers(unittest.TestCase):
         self.assertTrue(
             {"build-ghostty-cli-helper", "resolve-release-cmux-tui-client", "pick-sign-runner"} <= needs
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

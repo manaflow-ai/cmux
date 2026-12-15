@@ -65,9 +65,7 @@ jobs:
   build-ghostty-cli-helper:
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     permissions:
-      contents: write
-      attestations: write
-      id-token: write
+      contents: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
     timeout-minutes: 20
     steps:
@@ -112,6 +110,9 @@ jobs:
           restore-keys: zig-packages-
 
       - name: Build universal Ghostty CLI helper
+        env:
+          # Use the same authenticated Zig package mirror downloads as nightly.
+          GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p ghostty-cli-helper

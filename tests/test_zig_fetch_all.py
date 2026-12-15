@@ -64,6 +64,32 @@ def test_a_fetch_that_keeps_failing_stops_after_the_last_attempt() -> None:
     assert "failed 3 times" in result.stderr
 
 
+def test_mirror_only_retries_the_missing_download_before_retrying_zig() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fetch = root / "scripts/cmux-next/zig-fetch-all.sh"
+        fetch.parent.mkdir(parents=True)
+        fetch.write_bytes(SCRIPT.read_bytes())
+        seed = root / "scripts/ci/seed-zig-package-archives.sh"
+        seed.parent.mkdir()
+        seed.write_text("""#!/bin/sh
+if [ ! -f "$1/tried" ]; then touch "$1/tried"; exit 1; fi
+touch "$1/p/package.tar.gz"
+""")
+        seed.chmod(0o755)
+        zig = root / "zig"
+        zig.write_text("""#!/bin/sh
+[ "$https_proxy" = http://127.0.0.1:9 ] && [ -f "$ZIG_GLOBAL_CACHE_DIR/p/package.tar.gz" ]
+""")
+        zig.chmod(0o755)
+        env = dict(os.environ, ZIG=str(zig), ZIG_GLOBAL_CACHE_DIR=str(root / "cache"),
+                   CMUX_ZIG_FETCH_BACKOFF_S="0", CMUX_ZIG_FETCH_ATTEMPTS="2",
+                   CMUX_ZIG_SEED="1", CMUX_ZIG_MIRROR_ONLY="1")
+        result = subprocess.run(["bash", str(fetch), tmp], env=env, capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        assert "failed (attempt 1 of 2)" in result.stderr
+
+
 def test_mirror_only_gives_zig_no_route_out() -> None:
     # No build fetches from a third-party host (codeberg.org, 2026-11-11): in CI,
     # Zig reads only the packages the mirror seeded.
