@@ -405,6 +405,12 @@ impl UltraMode {
         }
     }
 
+    /// Datagrams a transfer puts on the link per datagram of its own once this mode is on:
+    /// its bulk groups' parity beside the data ([`Self::for_bulk`]).
+    pub(crate) fn bulk_overhead(self) -> f64 {
+        self.for_bulk().overhead_under_load()
+    }
+
     /// Parities for a group of `members`: in proportion to `parity / group`,
     /// at least one, so a small group pays no more than a full one would.
     fn parities_for(group: u8, parity: u8, members: usize) -> usize {

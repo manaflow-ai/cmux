@@ -321,13 +321,74 @@ fn a_path_change_starts_every_connection_window_over() {
     assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(40)));
 }
 
+/// A queue that overflows is read from the resends themselves: four within a round trip halve
+/// the window, a lone one (a link's own loss) changes nothing. However many follow, it is
+/// halved once until the peer has acknowledged what was on the wire: one loss the stack
+/// answers by sending a whole flight again is one overflow.
+#[test]
+fn a_burst_of_resends_within_a_round_trip_halves_the_window_once() {
+    let rtt = Duration::from_millis(300);
+    let mut now = Instant::now();
+    let mut delay = DelayWindow::default();
+    let mut seq = 0;
+    rounds(&mut delay, &mut now, &mut seq, rtt, 3);
+    let before = delay.window;
+    delay.resent(now);
+    now += rtt * 2;
+    delay.resent(now);
+    assert_eq!(delay.window, before, "one resend a round trip is a link's loss");
+    for _ in 0..300 {
+        now += Duration::from_millis(10);
+        delay.resent(now);
+    }
+    assert_eq!(delay.window, before / 2, "a whole flight sent again over ten round trips: once");
+    assert!(!delay.slow_start);
+    rounds(&mut delay, &mut now, &mut seq, rtt, 1);
+    let acknowledged = delay.window;
+    for _ in 0..4 {
+        now += Duration::from_millis(10);
+        delay.resent(now);
+    }
+    assert_eq!(
+        delay.window,
+        (acknowledged / 2).max(RESEND_CUT_FLOOR),
+        "and again once that flight is acknowledged"
+    );
+    for _ in 0..6 {
+        rounds(&mut delay, &mut now, &mut seq, rtt, 1);
+        for _ in 0..4 {
+            now += Duration::from_millis(10);
+            delay.resent(now);
+        }
+        assert!(delay.window >= RESEND_CUT_FLOOR.min(acknowledged), "never under the floor");
+    }
+}
+
+/// Repair data turning on adds its parity to the link beside every datagram of a transfer,
+/// outside the transfer's window. The window gives up that share at once, and never goes
+/// under its floor.
+#[test]
+fn repair_turning_on_shrinks_the_window_by_the_parity_share() {
+    let start = Instant::now();
+    let mut delay = DelayWindow::default();
+    let before = delay.window;
+    delay.repair_began(1.0, start);
+    assert_eq!(delay.window, before, "no repair data, no change");
+    delay.repair_began(1.5, start);
+    assert_eq!(delay.window, before * 2 / 3, "two parities for four: two thirds stay");
+    for _ in 0..20 {
+        delay.repair_began(2.0, start);
+    }
+    assert_eq!(delay.window, MIN_WINDOW);
+}
+
 #[test]
 fn a_resend_clears_the_samples() {
     let start = Instant::now();
     let mut delay = DelayWindow::default();
     delay.departed(1200, 1200, start);
     delay.departed(2400, 2400, start);
-    delay.resent();
+    delay.resent(start);
     assert!(delay.departures.is_empty(), "no sample after a resend (Karn)");
     delay.acked(2400, 2400, start + Duration::from_millis(500));
     assert_eq!(delay.base(), None);

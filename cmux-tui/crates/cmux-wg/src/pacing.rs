@@ -822,7 +822,7 @@ impl Pacer {
             && segment.len > 0
             && connection.snd_una.is_some_and(|una| after(end, una))
         {
-            connection.delay.resent();
+            connection.delay.resent(now);
             if !self.resent.recovering(now, connection.timeout()) {
                 self.resent.count(now);
                 connection.note_resent(end, now);
@@ -884,6 +884,15 @@ impl Pacer {
             }
         }
         self.resent.path_back(now, open);
+    }
+
+    /// The tunnel began sending repair data, `overhead` datagrams on the link for each of a
+    /// transfer's own: every connection's delay window makes room for it
+    /// ([`DelayWindow::repair_began`]).
+    pub(crate) fn repair_began(&mut self, overhead: f64, now: Instant) {
+        for connection in self.connections.values_mut() {
+            connection.delay.repair_began(overhead, now);
+        }
     }
 
     /// The resends forced by [`Pacer::path_changed`] were pushed.

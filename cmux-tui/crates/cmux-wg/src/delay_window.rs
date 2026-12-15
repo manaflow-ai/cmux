@@ -91,6 +91,16 @@ const BUCKET: Duration = Duration::from_secs(60);
 /// is taken for the path's own delay ([`DelayWindow::stuck`]).
 const REBASE_ROUNDS: u32 = 6;
 
+/// Segments sent again within one round trip from which they are taken for a queue that
+/// overflows, not a link that loses: at a hundred segments a second a link losing one in a
+/// hundred resends one about every three round trips, a full drop-tail queue a dozen a round
+/// trip.
+const OVERFLOW_RESENDS: u32 = 4;
+/// Resends cut the window no further than this: ten segments, the flight the pacer's rate is
+/// floored at (`MIN_FLIGHT` in `pacing`). Under it the window no longer sets the rate, so a cut
+/// would slow nothing and only lengthen the way back.
+const RESEND_CUT_FLOOR: u32 = 10 * SEGMENT;
+
 /// Whether bulk connections are held to a delay-based window:
 /// `CMUX_WG_DELAY_WINDOW=off` turns it off (to compare), read once.
 pub(crate) fn enabled() -> bool {
@@ -141,6 +151,15 @@ pub(crate) struct DelayWindow {
     /// Rounds in a row, past slow start, that showed a queue over the target, and the smallest
     /// round trip among them ([`Self::stuck`]).
     stuck: (u32, Option<Duration>),
+    /// The first segment sent again within the last round trip, and how many since
+    /// ([`OVERFLOW_RESENDS`]).
+    resends: Option<(Instant, u32)>,
+    /// Resends cut the window, and the peer has not yet acknowledged what had been sent by
+    /// then: one loss is sent again as many segments (go-back-N), which are one overflow, so
+    /// the window is cut once for them.
+    resend_cut: Option<u32>,
+    /// The highest sequence end sent.
+    sent_max: Option<u32>,
 }
 
 impl Default for DelayWindow {
@@ -158,6 +177,9 @@ impl Default for DelayWindow {
             ack_times: VecDeque::new(),
             round_rate: 0.0,
             stuck: (0, None),
+            resends: None,
+            resend_cut: None,
+            sent_max: None,
         }
     }
 }
@@ -180,23 +202,76 @@ impl DelayWindow {
             self.departures.push_back((end, now));
         }
         self.round_flight = self.round_flight.max(flight);
+        if self.sent_max.is_none_or(|max| after(end, max)) {
+            self.sent_max = Some(end);
+        }
         if self.round.is_none() {
             self.round = Some(Round { since: now, until: None });
         }
     }
 
-    /// TCP sends old sequence space again.
-    pub(crate) fn resent(&mut self) {
+    /// The tunnel began sending repair data: from now on each datagram of this connection
+    /// puts `overhead` datagrams on the link (its parity leaves beside it, outside this
+    /// window). The window was sized for the data alone, so kept it would put that many times
+    /// the path's product on the wire at once: in the sim (1.5 Mbit/s, a queue of 16), repair
+    /// turning on mid-upload overflowed the queue 438 times and a 2.9 MB upload took 37.5 s
+    /// against 19 s with repair off (`tests/ultra_turn_on.rs`). The window shrinks by that
+    /// factor, and measures afresh: the samples on their way back saw the old load.
+    pub(crate) fn repair_began(&mut self, overhead: f64, now: Instant) {
+        if overhead <= 1.0 {
+            return;
+        }
+        self.window = ((f64::from(self.window) / overhead) as u32).max(MIN_WINDOW);
+        self.recent.clear();
+        if self.round.is_some() {
+            self.new_round(now);
+        }
+    }
+
+    /// TCP sends old sequence space again, at `now`.
+    ///
+    /// The samples go (Karn). So a queue that overflows blinds the window that fills it: each
+    /// drop is sent again, each resend clears the samples, and no round is ever measured (in
+    /// the sim, repair always on through a queue of 8 dropped over a thousand datagrams and a
+    /// 2.9 MB upload took 45 s or more against 18.6 s). [`OVERFLOW_RESENDS`] resends within one
+    /// round trip are therefore read as the overflow they are: the window halves, no further
+    /// than [`RESEND_CUT_FLOOR`], and slow start is over. Once for everything sent by then: a
+    /// single loss the stack answers by sending a whole flight again is one overflow, not one
+    /// a round trip.
+    pub(crate) fn resent(&mut self, now: Instant) {
         // Karn: an ACK after a resend may be for either copy.
         self.departures.clear();
         self.round_min = None;
         self.recent.clear();
         self.round = self.round.map(|round| Round { until: None, ..round });
+        let Some(base) = self.base() else { return };
+        let within = |since: Instant| now.saturating_duration_since(since) < base;
+        let count = match self.resends {
+            Some((since, count)) if within(since) => count + 1,
+            _ => {
+                self.resends = Some((now, 0));
+                1
+            }
+        };
+        self.resends = self.resends.map(|(since, _)| (since, count));
+        if count < OVERFLOW_RESENDS || self.resend_cut.is_some() {
+            return;
+        }
+        if self.window > RESEND_CUT_FLOOR {
+            self.window = (self.window / 2).max(RESEND_CUT_FLOOR);
+        }
+        self.slow_start = false;
+        self.resends = None;
+        self.resend_cut = self.sent_max;
+        self.new_round(now);
     }
 
     /// The ACK moved to `ack` at `now`; `snd_max` is the highest sequence end
     /// sent.
     pub(crate) fn acked(&mut self, ack: u32, snd_max: u32, now: Instant) {
+        if self.resend_cut.is_some_and(|mark| !after(mark, ack)) {
+            self.resend_cut = None;
+        }
         self.note_rate(ack, now);
         let mut newest = None;
         while let Some(&(end, departed)) = self.departures.front() {

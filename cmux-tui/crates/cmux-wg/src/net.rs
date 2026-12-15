@@ -871,6 +871,10 @@ impl Driver {
                         // still borrows the scratch buffer.
                         if self.underlay.set_mode(self.negotiation.mode()) {
                             self.stack.link_repairs_losses();
+                            self.pacer.repair_began(
+                                self.negotiation.mode().bulk_overhead(),
+                                Instant::now(),
+                            );
                         }
                         self.underlay.set_metered(self.negotiation.metered());
                     }
