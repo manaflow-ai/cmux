@@ -62,26 +62,56 @@ type MeasureState = {
 /// while still guaranteeing termination and cycle detection for any cyclic graph.
 const CYCLE_CHECK_DEPTH = 16;
 
+/// `String(value).length` for an integer below 1e21 (JSON writes those as plain digits), without
+/// making the string.
+function integerDigits(abs: number): number {
+  let digits = 1;
+  for (let bound = 10; abs >= bound && digits < 21; bound *= 10) digits += 1;
+  return digits;
+}
+
+/// What `JSON.stringify(value).length` is for a number: "null" for a non-finite one, else its
+/// shortest round-trip form (`-0` writes "0").
 function numberBytes(value: number): number {
   if (!Number.isFinite(value)) return 4;
   if (Number.isInteger(value)) {
+    if (value === 0) return 1;
     const abs = value < 0 ? -value : value;
-    const sign = value < 0 ? 1 : 0;
-    if (abs < 10) return 1 + sign;
-    if (abs < 100) return 2 + sign;
-    if (abs < 1_000) return 3 + sign;
-    if (abs < 10_000) return 4 + sign;
-    if (abs < 100_000) return 5 + sign;
-    if (abs < 1_000_000) return 6 + sign;
-    if (abs < 10_000_000) return 7 + sign;
-    if (abs < 100_000_000) return 8 + sign;
-    return 13 + sign;
+    if (abs < 1e21) return integerDigits(abs) + (value < 0 ? 1 : 0);
   }
-  return 10;
+  return String(value).length;
 }
 
-/// Zero-allocation JSON byte-length estimator that aborts early as soon as `maxBytes` is exceeded
-/// or a cyclic / unserializable (BigInt) value is encountered.
+/// A character JSON writes as an escape: a quote, a backslash, a control character, or half of a
+/// surrogate pair (a lone one is written `\uXXXX`).
+const JSON_ESCAPED = /["\\\u0000-\u001f\ud800-\udfff]/;
+
+/// What `JSON.stringify(value).length` is for a string: its quotes, and each escape at its written
+/// length. A string with nothing to escape (almost all) is one native scan.
+function stringBytes(value: string): number {
+  if (!JSON_ESCAPED.test(value)) return value.length + 2;
+  let bytes = 2;
+  const length = value.length;
+  for (let i = 0; i < length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0x22 || code === 0x5c) bytes += 2;
+    else if (code < 0x20)
+      bytes += code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d ? 2 : 6;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 2;
+        i += 1;
+      } else bytes += 6;
+    } else if (code >= 0xdc00 && code <= 0xdfff) bytes += 6;
+    else bytes += 1;
+  }
+  return bytes;
+}
+
+/// `JSON.stringify(value).length` without making the string (the byte count `note` keeps and the
+/// cap reads, as before #84175), aborting as soon as `maxBytes` is exceeded or a cyclic /
+/// unserializable (BigInt) value is encountered.
 function measureJsonBytes(value: unknown, state: MeasureState, depth: number, ancestors?: Set<object>): void {
   if (state.exceeded || state.invalid) return;
   if (value === null) {
@@ -91,7 +121,7 @@ function measureJsonBytes(value: unknown, state: MeasureState, depth: number, an
   }
   switch (typeof value) {
     case "string":
-      state.bytes += value.length + 2;
+      state.bytes += stringBytes(value);
       if (state.bytes > state.maxBytes) state.exceeded = true;
       return;
     case "number":
@@ -142,7 +172,11 @@ function measureJsonBytes(value: unknown, state: MeasureState, depth: number, an
         }
       } else {
         const proto = Object.getPrototypeOf(value);
-        if (proto !== Object.prototype && proto !== null) {
+        // A class instance (Date) or an object with its own `toJSON` writes what it says.
+        if (
+          (proto !== Object.prototype && proto !== null) ||
+          typeof (value as { toJSON?: unknown }).toJSON === "function"
+        ) {
           try {
             state.bytes += JSON.stringify(value)?.length ?? 4;
             if (state.bytes > state.maxBytes) state.exceeded = true;
@@ -161,7 +195,7 @@ function measureJsonBytes(value: unknown, state: MeasureState, depth: number, an
               if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
               const prop = src[key];
               if (prop === undefined || typeof prop === "function" || typeof prop === "symbol") continue;
-              state.bytes += (first ? 0 : 1) + key.length + 3;
+              state.bytes += (first ? 0 : 1) + stringBytes(key) + 1;
               first = false;
               if (state.bytes > state.maxBytes) {
                 state.exceeded = true;

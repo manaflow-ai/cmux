@@ -201,4 +201,30 @@ describe("SealedPages", () => {
     expect(pages.size).toBe(0);
     expect(pages.bytes).toBe(0);
   });
+
+  // Found by sealedPages.property.test.ts: the byte measure counted a string as its characters and
+  // guessed number widths, so `bytes` and the page cap no longer read what JSON.stringify writes.
+  test("bytes count what JSON.stringify writes: escapes, lone surrogates, long and fractional numbers", () => {
+    for (const msg of [
+      '\n"\\\u0001\ud800',
+      123_456_789,
+      -9.886e-321,
+      1e21,
+      0.1,
+      -0,
+      "é\ud83d\ude00",
+      { 'a"b\n': [1, "\t"] },
+    ]) {
+      const pages = new SealedPages();
+      const reply = { events: [{ seq: 1, kind: "t", msg }], lastSeq: 20 };
+      pages.note({ sessionId: "a", beforeSeq: 1 }, reply);
+      expect(pages.bytes).toBe(JSON.stringify(reply).length);
+    }
+  });
+
+  test("a page under the cap by its characters but over it once escaped is not kept", () => {
+    const pages = new SealedPages(48 * 1024 * 1024, 1_000);
+    pages.note({ sessionId: "a", beforeSeq: 1 }, { events: [{ seq: 1, msg: "\n".repeat(600) }], lastSeq: 20 });
+    expect(pages.size).toBe(0);
+  });
 });
