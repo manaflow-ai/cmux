@@ -62,11 +62,8 @@ fn request_plan(ctx: &Ctx<'_>, action: &str, p: &Value) -> Result<RequestPlan, H
                 let (old, new) = patch::file_paths(&f, &base);
                 planned.push((res(old)?, res(new)?, f));
             }
-            let targets = planned
-                .iter()
-                .flat_map(|(o, n, _)| [o.clone(), n.clone()])
-                .flatten()
-                .collect();
+            let targets =
+                planned.iter().flat_map(|(o, n, _)| [o.clone(), n.clone()]).flatten().collect();
             (targets, Some(planned))
         }
         "exec" | "agent.start" => {
