@@ -96,7 +96,10 @@ struct TerminalComposer: View {
     /// Classic's order: Photo Library, Choose Files, Paste; then Camera,
     /// which cmux NEXT offers as well.
     private var attachMenu: some View {
-        Menu {
+        #if DEBUG
+        TerminalAttachMenuProbe.builds += 1
+        #endif
+        return Menu {
             Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
             Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
             Button("Paste", systemImage: "doc.on.clipboard") { pasteFromClipboard() }
@@ -335,6 +338,13 @@ struct TerminalComposer: View {
         return UIImage(cgImage: image)
     }
 }
+
+#if DEBUG
+/// How many times the composer's attach menu was built (`TerminalAttachMenuStableTests`).
+@MainActor enum TerminalAttachMenuProbe {
+    static var builds = 0
+}
+#endif
 
 /// A 40 pt glass circle with an icon: the composer's paperclip and mic (classic).
 struct ComposerCircleLabel: View {

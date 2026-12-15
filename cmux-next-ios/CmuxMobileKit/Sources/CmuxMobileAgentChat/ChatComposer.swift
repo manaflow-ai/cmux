@@ -401,7 +401,10 @@ struct ChatComposer: View {
     // MARK: Controls
 
     private var plusMenu: some View {
-        Menu {
+        #if DEBUG
+        ChatPlusMenuProbe.builds += 1
+        #endif
+        return Menu {
             Section {
                 if CameraPicker.isAvailable {
                     Button("Camera", systemImage: "camera") { showCamera = true }
@@ -1195,6 +1198,13 @@ struct AttachmentThumb: View {
     }
 }
 /// UIImagePickerController's camera (SwiftUI has no camera picker).
+#if DEBUG
+/// How many times the chat composer's + menu was built (`ChatPlusMenuStableTests`).
+@MainActor enum ChatPlusMenuProbe {
+    static var builds = 0
+}
+#endif
+
 struct CameraPicker: UIViewControllerRepresentable {
     static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
 
