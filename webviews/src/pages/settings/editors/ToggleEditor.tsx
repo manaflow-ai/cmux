@@ -1,6 +1,7 @@
 import { Switch as SharedSwitch } from "../../../ui/Switch";
 import { useStore } from "../context";
 import type { EditorProps } from "./types";
+import { GlisseSwitch, useGlisseControls } from "../glisseControls";
 
 /** The page's one switch control (a schema toggle, or a page choice such as Match System Appearance). */
 export function Switch({
@@ -14,6 +15,18 @@ export function Switch({
   labelId: string;
   onToggle(next: boolean): void;
 }) {
+  const glisse = useGlisseControls();
+  if (glisse) {
+    return (
+      <GlisseSwitch
+        className="glisse-switch"
+        checked={checked}
+        disabled={disabled}
+        aria-labelledby={labelId}
+        onCheckedChange={onToggle}
+      />
+    );
+  }
   return (
     <SharedSwitch
       nativeButton
