@@ -1013,12 +1013,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         lastGiven = given
         // The diffable data source raises on a repeated id (a row or a section): a source that sends
         // one twice shows it once (the first).
-        var seen = Set<Item.ID>()
         var seenSections = Set<String>()
         var newSections: [(key: PagedListSectionKey, ids: [Item.ID])] = []
+        newSections.reserveCapacity(given.count)
         var newHeads: [String: Head] = [:]
+        newHeads.reserveCapacity(given.count)
         var newOrder: [Item.ID] = []
+        newOrder.reserveCapacity(order.count)
+        // The new rows by id, which also tells a repeated id (the first one stays).
         var next: [Item.ID: Item] = [:]
+        next.reserveCapacity(items.count)
         var changed: [CellID] = []
         querying += 1
         var stillQuerying = true
@@ -1026,7 +1030,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         for section in given where seenSections.insert(section.id).inserted {
             var ids: [Item.ID] = []
             ids.reserveCapacity(section.items.count)
-            for item in section.items where seen.insert(item.id).inserted {
+            for item in section.items where next[item.id] == nil {
                 ids.append(item.id)
                 // A changed row's cached height stays until its cell measures the new value: the cache reads
                 // a height back only for the value it was measured for (``KnownHeight``), one rule for a row
@@ -1112,7 +1116,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         heads = newHeads
         showsEdge = newShowsEdge
         showsNewerEdge = newShowsNewerEdge
-        if rowsChanged { heights = heights.filter { next[$0.key] != nil } }
+        // Heights of rows that left go once they outnumber the rows (a row that comes back with the
+        // same value and width measures the same, so one kept meanwhile is still right): filtering on
+        // every change cost a pass over every row's height.
+        if rowsChanged, heights.count > 2 * max(64, next.count) { heights = heights.filter { next[$0.key] != nil } }
         if !changedHeads.isEmpty || headHeights.count > 4 * max(16, newHeads.count) {
             headHeights = headHeights.filter { key, _ in
                 newHeads[key.id].map { key.text == (key.footer ? $0.footer : $0.header) && key.info == $0.info } ?? false
