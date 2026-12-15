@@ -204,6 +204,8 @@ pub(crate) struct Tier {
     rehydrate_us: StdMutex<std::collections::VecDeque<u64>>,
     /// The last pass stopped at [`EVICT_AT_ONCE`]: due chats remain that nothing kept.
     pub(super) more_due: AtomicBool,
+    /// A partial pass left candidates it never tried. Allow a bounded pause before continuing.
+    overflow_retry: AtomicBool,
     /// The row every evicted row is packed against ([`PackedRow`]): the first one evicted.
     row_dict: StdMutex<Option<Arc<RowDict>>>,
 }
@@ -230,6 +232,7 @@ impl Default for Tier {
             ),
             rehydrate_us: Default::default(),
             more_due: AtomicBool::new(false),
+            overflow_retry: AtomicBool::new(false),
             row_dict: StdMutex::new(None),
         }
     }
@@ -483,7 +486,13 @@ impl Hub {
         // With a cap set, look at the count every [`CAP_LOOK`].
         let cap_look = self.evicted.cap().map(|_| now + CAP_LOOK);
         let Some(after) = self.evicted.after() else { return cap_look };
-        let retry = if self.evicted.more_due.load(Ordering::Relaxed) { now } else { now + after };
+        let retry = if self.evicted.more_due.load(Ordering::Relaxed) {
+            now
+        } else if self.evicted.overflow_retry.load(Ordering::Relaxed) {
+            now + after.min(CAP_LOOK)
+        } else {
+            now + after
+        };
         self.session_handles()
             .iter()
             .filter(|s| s.child.try_lock().is_ok_and(|c| c.is_none()))
@@ -545,13 +554,13 @@ impl Hub {
             .collect();
         // The least recently tried go first (never tried: 0), so more than a batch of kept
         // chats cannot take every batch from the chats behind them in the map's order.
-        if due.len() > EVICT_AT_ONCE {
+        let overflow = due.len() > EVICT_AT_ONCE;
+        if overflow {
             due.select_nth_unstable_by_key(EVICT_AT_ONCE, |s| {
                 s.evict_tried_at.load(Ordering::Relaxed)
             });
             due.truncate(EVICT_AT_ONCE);
         }
-        let full = due.len() == EVICT_AT_ONCE;
         // Each handle moves into `evict`: a clone kept here would count as a third holder. Each
         // is marked tried first; one that leaves takes the mark with it.
         let evicted = due
@@ -564,8 +573,11 @@ impl Hub {
             })
             .filter(Result::is_ok)
             .count();
-        // More are due at once only when this pass was full and every chat in it left.
-        self.evicted.more_due.store(full && evicted == EVICT_AT_ONCE, Ordering::Relaxed);
+        // A held handle should delay its own retry by the idle period, without imposing
+        // that delay on untried chats. Only drain immediately when the entire batch left.
+        let drained = evicted == EVICT_AT_ONCE;
+        self.evicted.more_due.store(overflow && drained, Ordering::Relaxed);
+        self.evicted.overflow_retry.store(overflow && !drained, Ordering::Relaxed);
         evicted
     }
 

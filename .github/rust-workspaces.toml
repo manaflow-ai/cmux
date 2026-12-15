@@ -123,6 +123,10 @@ root = "cmux-tui/crates/cmux-terminal-find/fuzz"
 skip = "cargo-fuzz target (nightly libFuzzer) for the find fast paths; the same differential property runs as proptests in cmux-terminal-find, which cmux-tui CI tests, and the scheduled fleet fuzz job runs this target"
 
 [[workspace]]
+root = "cmux-tui/crates/cmux-terminal-projection/fuzz"
+skip = "cargo-fuzz target (nightly libFuzzer) for the row-at-a-time feed; the same differential property runs as proptests in cmux-terminal-projection, which cmux-tui CI tests, and the scheduled fleet fuzz job runs this target"
+
+[[workspace]]
 root = "cmux-tui/crates/cmux-codecs"
 skip = "VP9 and AV1 screen-share adapters and codec-bench, run by hand on the fleet (`cmux-ci test`); builds libvpx from source, not linked into the app"
 
