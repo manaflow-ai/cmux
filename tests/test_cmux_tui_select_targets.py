@@ -34,7 +34,7 @@ LINUX_RUNNER_EXPR = (
 LINUX_FAT_RUNNER_BEFORE = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
     "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
-    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || (!contains(fromJSON('[\"cmux-need-build-highmem\",\"cmux-owned-build-x64\"]'), vars.CMUX_TUI_FAT_RUNNER) && vars.CMUX_TUI_FAT_RUNNER) || 'cmux-need-build-l') || '' }}"
 )
 # 2026-12-08: our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN
 # DEDICATED SERVERS EVERY TIME"). The pool writer's linux_32 choice comes before the hand-set variable: the owned
@@ -44,17 +44,17 @@ LINUX_FAT_RUNNER_EXPR = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
     "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
     "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner"
-    " || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64'"
-    " || fromJSON(vars.RUNNER_POOLS).linux_32 || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
+    " || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-need-build-l'"
+    " || fromJSON(vars.RUNNER_POOLS).linux_32 || (!contains(fromJSON('[\"cmux-need-build-highmem\",\"cmux-owned-build-x64\"]'), vars.CMUX_TUI_FAT_RUNNER) && vars.CMUX_TUI_FAT_RUNNER) || 'cmux-need-build-l') || '' }}"
 )
 # #79603: the Linux overflow switch, off nightly-next, after the hand-set variable and before the owned default. The
 # form the workflow carries now; linux_runners() reads no variable, so its owned default stands.
 LINUX_FAT_RUNNER_OVERFLOW = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
     "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
-    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || "
-    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
-    "'cmux-owned-build-x64') || '' }}"
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || (!contains(fromJSON('[\"cmux-need-build-highmem\",\"cmux-owned-build-x64\"]'), vars.CMUX_TUI_FAT_RUNNER) && vars.CMUX_TUI_FAT_RUNNER) || "
+    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && !contains(fromJSON('[\"cmux-need-build-highmem\",\"cmux-owned-build-x64\"]'), vars.CI_OVERFLOW_LINUX_L) && vars.CI_OVERFLOW_LINUX_L || "
+    "'cmux-need-build-l') || '' }}"
 )
 INPUT_ENV = {
     "target_set": "TARGET_SET", "package_npm": "PACKAGE_NPM", "package_pypi": "PACKAGE_PYPI",
@@ -96,7 +96,7 @@ class SelectTargets(unittest.TestCase):
                     for nightly in ("true", "false"):
                         for lto, label in (("thin", ""), ("fat", ""), ("thin", "cmux-need-build-highmem"), ("fat", "x")):
                             linux = "ubuntu-24.04" if owner != "manaflow-ai" or (event == "pull_request" and fork == "true") else "cmux-linux"
-                            fat = (label or "cmux-owned-build-x64") if owner == "manaflow-ai" and (
+                            fat = (label if label not in {"cmux-need-build-highmem", "cmux-owned-build-x64"} else "cmux-need-build-l") if owner == "manaflow-ai" and (
                                 nightly == "true" and lto != "thin" or lto == "thin" and event == "push" and ref == "refs/heads/feat-cmux-next") else ""
                             got = sel.linux_runners(dict(REPO_OWNER=owner, EVENT_NAME=event, FORK_PR=fork, GIT_REF=ref, NIGHTLY_RUNNER=nightly, LTO=lto,
                                                          LINUX_FAT_RUNNER_LABEL=label))
@@ -106,14 +106,14 @@ class SelectTargets(unittest.TestCase):
         # #71130: the tree legs take cmux-owned-build-x64 (a 24G+ slot on our own boxes), not the build JIT VMs.
         for arch in ("x86_64", "aarch64"):
             legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
-            self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-owned-build-x64")])
+            self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-need-build-l")])
 
     def test_the_channel_runner_override_never_names_a_dead_pool_label(self):
         # LIVE_POOL_RUNNER: a repo variable naming a label with no runner held the channel 61 min (2026-12-11).
         given = re.search(r"\n      linux_fat_runner: (.*)\n", CHANNEL.read_text()).group(1)
         self.assertIn("fromJSON(vars.RUNNER_POOLS)._dead", given)
         self.assertIn("|| fromJSON(vars.RUNNER_POOLS).linux_16", given)
-        self.assertNotIn("cmux-need-build-l'", given)
+        self.assertIn("cmux-need-build-l'", given)
 
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
         # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
@@ -123,7 +123,7 @@ class SelectTargets(unittest.TestCase):
         self.assertIn(f"          CHANNEL_X86_64_FAT_RUNNER: {given}\n", text)
         self.assertIn('LINUX_FAT_RUNNER_LABEL="$fat_label"', text)
         legs = matrix(**CHANNEL_ENV, LINUX_FAT_RUNNER_LABEL="cmux-need-build-highmem")
-        self.assertEqual(legs[0]["runner"], "cmux-need-build-highmem")
+        self.assertEqual(legs[0]["runner"], "cmux-need-build-l")
 
     def test_given_runner_env_wins(self):
         legs = matrix(**CHANNEL_ENV, LINUX_RUNNER="cmux-linux", LINUX_FAT_RUNNER="")

@@ -38,7 +38,8 @@ DEFAULTS = {
 }
 
 # The thin and nightly fat musl legs' label: a 24G+ slot on our own boxes (cmuxterm-hq pool.sh); see plan-build's comment.
-FAT_RUNNER = "cmux-owned-build-x64"
+FAT_RUNNER = "cmux-need-build-l"
+DEAD_FAT_RUNNERS = frozenset({"cmux-need-build-highmem", "cmux-owned-build-x64"})
 
 
 def linux_runners(env: Mapping[str, str]) -> tuple[str, str]:
@@ -52,7 +53,8 @@ def linux_runners(env: Mapping[str, str]) -> tuple[str, str]:
     lto = env["LTO"]
     nightly = env["NIGHTLY_RUNNER"] == "true"
     thin_push = lto == "thin" and env.get("EVENT_NAME") == "push" and env.get("GIT_REF") == "refs/heads/feat-cmux-next"
-    fat = (env.get("LINUX_FAT_RUNNER_LABEL") or spill or FAT_RUNNER) if owner == "manaflow-ai" and (nightly and lto != "thin" or thin_push) else ""
+    requested = env.get("LINUX_FAT_RUNNER_LABEL") or spill or FAT_RUNNER
+    fat = (requested if requested not in DEAD_FAT_RUNNERS else FAT_RUNNER) if owner == "manaflow-ai" and (nightly and lto != "thin" or thin_push) else ""
     return linux, fat
 
 
