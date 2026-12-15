@@ -683,6 +683,7 @@ fn live_models_cache_version_and_version_change_detection() {
 /// failed: connect ECONNREFUSED 127.0.0.1:18789` (install sweep, 2026-12-13). That is setup the
 /// person still owes, not a broken install or a network drop: the row reads signed out and offers
 /// the onboarding.
+#[cfg(unix)]
 #[test]
 fn openclaw_without_its_gateway_reads_as_setup_to_finish() {
     let root = std::env::temp_dir().join(format!("cmux-openclaw-setup-{}", std::process::id()));

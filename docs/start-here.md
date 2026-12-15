@@ -43,6 +43,8 @@ The directories that matter for cmux NEXT:
 | `skills/` | Task instructions for agents, one folder per area. [skills/README.md](../skills/README.md) picks one. |
 | `plans/` | Specs and plans; `plans/cmux-next/` holds the product spec and code patterns. |
 
+Every top-level directory, one line each: [MAP.md](../MAP.md).
+
 Classic cmux paths are frozen: the files listed in
 [`.github/classic-frozen.txt`](../.github/classic-frozen.txt) stay as they are
 until the migration decision, so don't change them. Each area also stays in the

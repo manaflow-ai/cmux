@@ -949,6 +949,7 @@ export function paneSnapshotEffect({
     },
     rowCount: () => rowsRef.current.length,
     rowIds: () => rowsRef.current.map((row) => row.id),
+    placeTranscript: (rowId) => placeTranscript.current?.(rowId) ?? false,
     sessionId: () => directClient.current?.selectedSession,
     toast: (text) => notices.transient(text),
     automation: {

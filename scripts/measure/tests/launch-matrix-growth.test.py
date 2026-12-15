@@ -93,6 +93,12 @@ class Summary(unittest.TestCase):
         reasons = lmg.incomplete_reasons(lines, expected_minutes=1)
         self.assertEqual(reasons, ["minute 1: nonnumeric cpu_pct", "missing minutes: 1"])
 
+    def test_exited_process_must_not_hide_work_with_negative_cpu(self):
+        lines = [line(0, 0.0, []), line(1, 20.7, []), line(2, -1.1, [proc("cmux", 2.1)])]
+        self.assertEqual(lmg.incomplete_reasons(lines, expected_minutes=2),
+                         ["minute 2: negative cpu_pct", "missing minutes: 2"])
+        self.assertEqual([r["minute"] for r in lmg.rows(lines)], [1])
+
     def test_valid_run_has_all_expected_minutes(self):
         self.assertEqual(lmg.incomplete_reasons(LOG, expected_minutes=4), [])
 
