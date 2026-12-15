@@ -24,6 +24,7 @@ import {
 } from "../../dev-server/galleryHost";
 import { readGoldenLooks } from "../../dev-server/goldenLooks";
 import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
+import { katexCss } from "../agent-pane/katexStylePlugin.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../../src/gallery/theme/ghostty";
 import type { GalleryEntry } from "../../src/gallery/format";
@@ -406,12 +407,27 @@ function generateVirtualEntry(input: {
     .join("\n");
 }
 
+export type LazyDepKind = "katex" | "shiki";
+
+/** Reads opt-in `// gallery-card-omit: katex, shiki` directives from a gallery entry file. */
+export function parseOmitLazyDeps(source: string): ReadonlySet<LazyDepKind> {
+  const match = /^\s*\/\/\s*gallery-card-omit:\s*([^\n]+)$/m.exec(source);
+  if (!match) return new Set();
+  const out = new Set<LazyDepKind>();
+  for (const token of match[1]!.split(/[,\s]+/)) {
+    const clean = token.trim().toLowerCase();
+    if (clean === "katex" || clean === "shiki") out.add(clean);
+  }
+  return out;
+}
+
 function galleryCardPlugin(input: {
   entryId: string;
   entryRelPath: string;
   entryAbsPath: string;
   host: Exclude<GalleryHostKind, "native">;
   needsPaneCss: boolean;
+  omitLazy: ReadonlySet<LazyDepKind>;
   darkTheme: GhosttyTheme;
   lightTheme: GhosttyTheme;
   options: RenderCardOptions;
@@ -429,29 +445,51 @@ function galleryCardPlugin(input: {
     // Gallery cards stay self-contained under RenderCard's 1 MiB cap without embedding the JSX artifact runtime.
     "virtual:cmux-artifact-runtime": () => "",
   };
-  const trimHeavyLazyDeps = input.host === "agent-pane" || input.needsPaneCss;
-  const STUB_EMPTY_DEFAULT = "\0cmux-gallery-card/empty-default";
+  const trimChatCardAssets = input.host === "agent-pane" || input.host === "component";
+  const omitKatex = input.omitLazy.has("katex");
+  const omitShiki = input.omitLazy.has("shiki");
+  const shikiAliasPath = path.join(webviewsRoot, "src/agent-session/acpmux/shiki/index.ts");
+  const streamingCodePath = path.join(webviewsRoot, "src/agent-session/acpmux/conversation/StreamingCode.tsx");
+  const KATEX_WOFF2_CSS = "\0cmux-gallery-card/katex-woff2.css";
+  const STUB_EMPTY_CSS = "\0cmux-gallery-card/empty-css";
   const STUB_KATEX = "\0cmux-gallery-card/katex-stub";
   const STUB_SHIKI_ENGINE = "\0cmux-gallery-card/shiki-engine-stub";
+  const STUB_HIGHLIGHTED_CODE = "\0cmux-gallery-card/highlighted-code-stub";
+  const STUB_HIGHLIGHTED_LINES = "\0cmux-gallery-card/highlighted-lines-stub";
+  const STUB_EMPTY_ARRAY = "\0cmux-gallery-card/empty-array";
+  const STUB_CHAT_FONTS = "\0cmux-gallery-card/chat-fonts-stub";
   return {
     name: "cmux-gallery-card",
     enforce: "pre",
-    resolveId(source) {
+    resolveId(source, importer) {
       if (source === CARD_ENTRY_ID) return CARD_ENTRY_ID;
       if (Object.hasOwn(virtualData, source)) return `\0${source}`;
       if (source === "virtual:cmux-gallery/agent-pane.css") return PANE_CSS_PATH;
-      if (trimHeavyLazyDeps) {
+      if (omitKatex) {
         if (source === "katex") return STUB_KATEX;
-        if (source === "katex/dist/katex.min.css") return "\0cmux-gallery-card/empty-css";
-        if (source.startsWith("@shikijs/langs/") || source.startsWith("@shikijs/themes/")) return STUB_EMPTY_DEFAULT;
+        if (source === "katex/dist/katex.min.css") return STUB_EMPTY_CSS;
+      }
+      if (omitShiki) {
+        if (source.startsWith("@shikijs/langs/") || source.startsWith("@shikijs/themes/")) return STUB_EMPTY_ARRAY;
         if (source.startsWith("@shikijs/engine-oniguruma")) return STUB_SHIKI_ENGINE;
-        if (source.endsWith("/icon-picker/generated/emoji-data.json")) return STUB_EMPTY_DEFAULT;
+        if (importer?.includes("/agent-session/acpmux/conversation/")) {
+          if (source === "./HighlightedCode") return STUB_HIGHLIGHTED_CODE;
+          if (source === "./HighlightedLines") return STUB_HIGHLIGHTED_LINES;
+        }
+      }
+      if (trimChatCardAssets) {
+        // Match scripts/cmux-next/build-agent-pane-web.sh: use the shipped 26-language JS-regex
+        // Shiki wrapper instead of full `shiki` + Oniguruma WASM (~10 MiB), and keep woff2-only
+        // KaTeX fonts (katexCss) instead of inlining legacy .woff/.ttf fallbacks (~3 MiB).
+        if (source === "shiki") return shikiAliasPath;
+        if (!omitKatex && source === "katex/dist/katex.min.css") return KATEX_WOFF2_CSS;
+        if (source.endsWith("/icon-picker/generated/emoji-data.json")) return STUB_EMPTY_ARRAY;
         if (
           source === "./chatFonts/faces" ||
           source.endsWith("/chatFonts/faces") ||
           source.endsWith("/chatFonts/faces.ts")
         )
-          return "\0cmux-gallery-card/chat-fonts-stub";
+          return STUB_CHAT_FONTS;
       }
       return null;
     },
@@ -464,13 +502,17 @@ function galleryCardPlugin(input: {
           options: input.options,
         });
       }
-      if (id === STUB_EMPTY_DEFAULT) return "export default [];";
-      if (id === "\0cmux-gallery-card/empty-css") return "";
-      if (id === "\0cmux-gallery-card/chat-fonts-stub")
-        return "export async function loadBundledChatFont() { return undefined; }";
+      if (id === STUB_EMPTY_ARRAY) return "export default [];";
+      if (id === STUB_EMPTY_CSS) return "";
       if (id === STUB_KATEX) return "export default { renderToString: (s) => String(s) };";
       if (id === STUB_SHIKI_ENGINE)
         return "export const createOnigurumaEngine = async () => ({}); export const loadWasm = async () => {}; export default {};";
+      if (id === STUB_HIGHLIGHTED_CODE)
+        return `export { PlainCode as HighlightedCode } from ${JSON.stringify(streamingCodePath)};`;
+      if (id === STUB_HIGHLIGHTED_LINES)
+        return `export { PlainCodeLines as HighlightedLines } from ${JSON.stringify(streamingCodePath)};`;
+      if (id === KATEX_WOFF2_CSS) return katexCss();
+      if (id === STUB_CHAT_FONTS) return "export async function loadBundledChatFont() { return undefined; }";
       if (id.startsWith("\0") && Object.hasOwn(virtualData, id.slice(1))) {
         return `export default ${JSON.stringify(virtualData[id.slice(1)]!())};`;
       }
@@ -488,7 +530,7 @@ function galleryCardPlugin(input: {
         }
         return JSON.stringify(kept);
       }
-      if (trimHeavyLazyDeps && id.split("?")[0]?.endsWith("/icon-picker/generated/emoji-data.json")) {
+      if (trimChatCardAssets && id.split("?")[0]?.endsWith("/icon-picker/generated/emoji-data.json")) {
         return "[]";
       }
       return null;
@@ -538,6 +580,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
   }
   const sourceText = fs.readFileSync(resolved.absPath, "utf8");
   const needsPaneCss = resolved.host === "agent-pane" || /\bpane\s*:\s*true\b/.test(sourceText);
+  const omitLazy = parseOmitLazyDeps(sourceText);
   const { dark, light } = selectThemes(options.darkTheme, options.lightTheme);
 
   const exportedAt = sourceText.indexOf("export default");
@@ -564,6 +607,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
         entryAbsPath: resolved.absPath,
         host: resolved.host,
         needsPaneCss,
+        omitLazy,
         darkTheme: dark,
         lightTheme: light,
         options,
