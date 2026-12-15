@@ -51,7 +51,7 @@ permissions: {}
 concurrency:
   group: fuzz-sanitizer-daily-${{ github.event_name == 'push' && github.sha || github.ref }}
   # A newer push to a pull request replaces its smoke run; a run on feat-cmux-next always finishes.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
