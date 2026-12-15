@@ -1,4 +1,4 @@
-@testable import CmuxNextAgentPane
+@testable import CmuxNextApp
 import Foundation
 import Testing
 
@@ -9,16 +9,16 @@ import Testing
 struct NewTabSpareTargetIdentityTests {
     @Test func identityComparesByItsFields() {
         let pane = NSObject()
-        let a = NewTabSpareTarget(pane: ObjectIdentifier(pane), tab: "t1", choicesRevision: 3)
-        #expect(a == NewTabSpareTarget(pane: ObjectIdentifier(pane), tab: "t1", choicesRevision: 3))
-        #expect(a != NewTabSpareTarget(pane: ObjectIdentifier(pane), tab: "t2", choicesRevision: 3))
-        #expect(a != NewTabSpareTarget(pane: ObjectIdentifier(pane), tab: nil, choicesRevision: 3))
-        #expect(a != NewTabSpareTarget(pane: ObjectIdentifier(pane), tab: "t1", choicesRevision: 4))
-        #expect(a != NewTabSpareTarget(pane: ObjectIdentifier(NSObject()), tab: "t1", choicesRevision: 3))
+        let a = NewTabSparePool.Target(pane: ObjectIdentifier(pane), tab: "t1", revision: 3)
+        #expect(a == NewTabSparePool.Target(pane: ObjectIdentifier(pane), tab: "t1", revision: 3))
+        #expect(a != NewTabSparePool.Target(pane: ObjectIdentifier(pane), tab: "t2", revision: 3))
+        #expect(a != NewTabSparePool.Target(pane: ObjectIdentifier(pane), tab: nil, revision: 3))
+        #expect(a != NewTabSparePool.Target(pane: ObjectIdentifier(pane), tab: "t1", revision: 4))
+        #expect(a != NewTabSparePool.Target(pane: ObjectIdentifier(NSObject()), tab: "t1", choicesRevision: 3))
     }
 
     @Test func identityHoldsNoTypeErasedMember() {
-        let a = NewTabSpareTarget(pane: ObjectIdentifier(NSObject()), tab: nil, choicesRevision: 0)
+        let a = NewTabSparePool.Target(pane: ObjectIdentifier(NSObject()), tab: nil, choicesRevision: 0)
         for child in Mirror(reflecting: a).children {
             #expect(!(child.value is AnyHashable), "member \(child.label ?? "?") is type erased")
         }

@@ -243,7 +243,7 @@ import Testing
         let rig = try Rig()
         defer { rig.close() }
         let right = CGSize(width: 470, height: Rig.full.height)
-        rig.splits = .init(full: Rig.full, sizes: [right], identity: nil, renders: { cached in cached.contains(right) ? [] : [right, Rig.full] }, valid: { true })
+        rig.splits = .init(full: Rig.full, sizes: [right], identity: [], renders: { cached in cached.contains(right) ? [] : [right, Rig.full] }, valid: { true })
         try await rig.warmCover()
         try await rig.contentRests()
         // The cover of the full size is held: the split frames have something to stand beside.

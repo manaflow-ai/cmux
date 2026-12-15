@@ -198,8 +198,10 @@ final class NewTabSparePool {
         guard let pane = targetPane, pane.daemon.isLocal else { return NewTabPage.sparePage(services) }
         return NewTabPage.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false)
     }
-    var preparedFor: NewTabSpareTarget?
-    var targetIdentity: NewTabSpareTarget? { targetPane.map { NewTabSpareTarget(pane: ObjectIdentifier($0), tab: $0.selectedTab?.id, choicesRevision: services.newTabChoices.revision) } }
+    /// A concrete Hashable, not `[AnyHashable]`: this is read at every pane layout change, and each erased element was a `swift_conformsToProtocol` lookup (hang-watch 9d495dc2b4).
+    struct Target: Hashable { let pane: ObjectIdentifier, tab: String?, revision: Int }
+    var preparedFor: Target?
+    var targetIdentity: Target? { targetPane.map { Target(pane: ObjectIdentifier($0), tab: $0.selectedTab?.id, revision: services.newTabChoices.revision) } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
     func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
