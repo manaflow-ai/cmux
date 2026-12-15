@@ -652,17 +652,14 @@ echo provenance > "$2.ref"
         steps = job.get("steps") or []
         names = [s.get("name") for s in steps]
         blobs = [yaml.safe_dump(s) for s in steps]
-        select = names.index("Select Xcode for nightly-next deltas")
-        sdk = names.index("Select the SDK of the selected Xcode")
+        # RFD 0217: the signer compiles nothing (prebuilt Sparkle tools sign), so it selects no Xcode or SDK.
+        self.assertFalse([n for n in names if "Xcode" in str(n) or "SDK" in str(n)], "the signer selects no Xcode")
+        self.assertFalse([b for b in blobs if "select-ci-xcode.sh" in b or "xcrun" in b])
         fetch = names.index("Download the prebuilt deltas")
         stray = names.index("Refuse stray processes before secrets (deltas)")
         build = names.index("Build the nightly-next deltas after the feed")
         hand_out = names.index("Hand out the signed deltas")
         self.assertIn(names[0], ("Hold the signing slot before any credential", "Hold the whole Mac before any credential"))
-        self.assertEqual(steps[select].get("working-directory"), ".nightly-next-deltas")
-        self.assertIn("select-ci-xcode.sh", run_body(steps[select]))
-        self.assertLess(select, sdk)
-        self.assertLess(sdk, stray)
         self.assertLess(fetch, stray)
         self.assertEqual(steps[fetch]["with"]["name"], "nightly-next-deltas-prebuilt")
         self.assertIn("refuse_stray_processes.py", run_body(steps[stray]))
@@ -674,7 +671,7 @@ echo provenance > "$2.ref"
         self.assertEqual(steps[tooling]["with"]["path"], ".nightly-next-deltas/.publish-tooling")
         self.assertIs(steps[tooling]["with"]["persist-credentials"], False)
         self.assertLess(0, tooling)
-        self.assertLess(tooling, select)
+        self.assertLess(tooling, stray)
         # The signer holds the Sparkle key and nothing else: no R2 key, no upload.
         self.assertEqual(secrets, [build])
         self.assertLess(stray, build)
@@ -688,12 +685,13 @@ echo provenance > "$2.ref"
                          "mktemp keys must be inside the final wipe even after an interrupted signer")
         self.assertLess(build, hand_out)
         self.assertEqual(steps[hand_out]["with"]["name"], "nightly-next-deltas-signed")
-        wipe = names.index("Wipe this job's credentials and temp files")
-        remove = names.index("Remove this job's checkout, DMG and deltas")
+        # One last step wipes the credentials and temp files (the handoff is under RUNNER_TEMP) and the checkout.
+        wipe = names.index("Wipe this job's credentials, temp files and checkout")
+        self.assertEqual(wipe, len(steps) - 1)
         self.assertLess(hand_out, wipe)
-        self.assertLess(wipe, remove)
         self.assertEqual(steps[wipe].get("working-directory"), ".nightly-next-deltas")
-        self.assertEqual(steps[wipe].get("run"), 'bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe')
+        self.assertEqual(steps[wipe].get("run"), 'bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe || s=$?; '
+                         'cd / && rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas"; exit "${s:-0}"')
         self.assertEqual(one_line(steps[wipe].get("if")), "always()")
         # Its own directory only: the kept build workspace beside it stays as nightly-next-one left it.
         for step in steps:
