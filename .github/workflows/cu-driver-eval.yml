@@ -16,6 +16,11 @@ name: cu driver eval
 # run that brings back no result rows, or is blocked before the first trial, is never green.
 
 on:
+  # Registers the workflow so main's dispatch of it is not a 404 (tests/test_ci_workflows_registered.py); the eval job
+  # skips a push.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cu-driver-eval.yml]
   workflow_dispatch:
     inputs:
       reps:
@@ -39,7 +44,7 @@ env:
 
 jobs:
   eval:
-    if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
+    if: github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
     permissions:
       contents: read
       actions: read
