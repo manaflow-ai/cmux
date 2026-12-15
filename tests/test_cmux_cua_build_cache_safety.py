@@ -390,6 +390,49 @@ exit 42
         )
 
 
+def test_cargo_runs_inside_the_build_source(sha: str) -> None:
+    # PR run 49416418171 (2026-12-14, compile admission): cargo was
+    # fetching crates for ~12 minutes when the CI fleet's pressure reclaim
+    # removed build-src-<sha>-<digest> under it ("manifest path .../Cargo.toml
+    # does not exist"). The .cmux-last-used stamp is one write at the start, so
+    # it only covers the reclaim's 5-minute emergency quiet window. The reclaim
+    # keeps any folder a live process has as its cwd, so cargo runs from inside
+    # the snapshot and holds it for as long as it builds.
+    with tempfile.TemporaryDirectory(prefix="cmux-cua-build-src-cwd-") as tmp:
+        root = Path(tmp)
+        cache_dir = root / "cache"
+        record = root / "cargo-cwd"
+        environment = fake_tool_environment(root, sha)
+        write_executable(
+            root / "bin" / "cargo",
+            f"""#!/bin/bash
+pwd -P > "{record}"
+exit 42
+""",
+        )
+        result = subprocess.run(
+            [
+                str(BUILD_SCRIPT),
+                "--output",
+                str(root / "output"),
+                "--archs",
+                "arm64",
+                "--cache-dir",
+                str(cache_dir),
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode != 0, result.stdout
+        snapshot = (cache_dir / f"build-src-{sha}-{patch_digest()}").resolve()
+        cwd = Path(record.read_text().strip())
+        assert cwd == snapshot or snapshot in cwd.parents, (
+            f"cargo ran from {cwd}, outside the build source {snapshot}, so a reclaim reads it as unused\n"
+            + result.stderr
+        )
+
+
 def main() -> int:
     sha = pinned_sha()
     test_unmanaged_current_source_is_preserved(sha)
@@ -399,6 +442,7 @@ def main() -> int:
     test_source_only_fetches_with_token_and_skips_cargo(sha)
     test_a_dropped_fetch_is_retried(sha)
     test_reused_build_source_reads_as_used_when_cargo_starts(sha)
+    test_cargo_runs_inside_the_build_source(sha)
     print("PASS: cmux-cua builds preserve unmanaged cache contents")
     return 0
 
