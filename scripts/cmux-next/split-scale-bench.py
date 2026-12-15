@@ -617,6 +617,11 @@ def record(run, gesture, label, content="focused", static=True, unchanged=None):
 
 HANG_STACKS = 3
 HANG_FRAMES = 14
+# A stall's first frames are often Chromium's or Foundation's (its allocator, a format call): the frames of our own
+# images further down the stack name the cmux code that called them, so OWN_FRAMES of those are kept as well.
+OWN_FRAMES = 12
+OWN_IMAGE = re.compile(r"^(CmuxNext|libcmux)")
+ATOS_SLIDE = 0x200000000  # any load address: atos maps SLIDE + image offset back to the image's own address
 
 
 def hangs_clear(run):
@@ -637,10 +642,80 @@ def hangs_read(run):
         value = r.get("duration_ms", r.get("ms", 0))
         return value if isinstance(value, (int, float)) else 0
     top = sorted(records, key=ms, reverse=True)[:HANG_STACKS]
+    def entry(r):
+        item = {"ms": round(ms(r), 1), "task": r.get("task"),
+                "frames": [str(f) for f in (r.get("frames") or [])[:HANG_FRAMES]]}
+        cpu = r.get("cpu_ms")
+        if isinstance(cpu, (int, float)):
+            # Main-thread CPU in the stall: near its length, the thread worked; far under it, it waited or was preempted.
+            item["cpu_ms"] = round(cpu, 1)
+        own = own_frames(r.get("frame_details"))
+        if own:
+            item["own"] = own
+        return item
     return {"count": reply.get("count"), "total_ms": round(reply.get("total_ms") or 0, 1),
             "max_ms": round(reply.get("max_ms") or 0, 1), "max_gap_ms": round(reply.get("max_gap_ms") or 0, 1),
-            "top": [{"ms": round(ms(r), 1), "task": r.get("task"),
-                     "frames": [str(f) for f in (r.get("frames") or [])[:HANG_FRAMES]]} for r in top]}
+            "top": [entry(r) for r in top]}
+
+
+def own_frames(details):
+    """The first OWN_FRAMES frames of a stall's stack that are in our own images (`frame_details`, leaf first): each
+    {"image", "offset"} and its symbol when the app named it. [] with none."""
+    own = []
+    for frame in details if isinstance(details, list) else []:
+        image, offset = (frame.get("image"), frame.get("image_offset")) if isinstance(frame, dict) else (None, None)
+        if not isinstance(image, str) or not OWN_IMAGE.match(image) or not isinstance(offset, (int, float)):
+            continue
+        item = {"image": image, "offset": hex(int(offset))}
+        if frame.get("symbol"):
+            item["symbol"] = str(frame["symbol"])
+        own.append(item)
+        if len(own) >= OWN_FRAMES:
+            break
+    return own
+
+
+def image_paths(app):
+    """{image file name: path} for every Mach-O file name under the app bundle's MacOS and Frameworks folders."""
+    paths = {}
+    for sub in ("Contents/MacOS", "Contents/Frameworks"):
+        for folder, _dirs, files in os.walk(os.path.join(app, sub)):
+            for name in files:
+                paths.setdefault(name, os.path.join(folder, name))
+    return paths
+
+
+def symbolicate_stalls(results, app, run_atos=None):
+    """Names every unnamed own frame in the report's stalls with `atos` against the app the bench ran (the Release
+    build keeps its symbols; the app's in-process `dladdr` sees only exported ones), one call per image. A frame atos
+    cannot name keeps its offset. Returns how many frames it named."""
+    def atos(path, addresses):
+        done = subprocess.run(["atos", "-o", path, "-l", hex(ATOS_SLIDE), *addresses],
+                              capture_output=True, text=True, timeout=120)
+        return done.stdout.splitlines() if done.returncode == 0 else []
+    run_atos = run_atos or atos
+    frames = [item for per in (results.get("raw") or {}).values() if isinstance(per, dict)
+              for rows in per.values() if isinstance(rows, list)
+              for row in rows if isinstance(row, dict)
+              for stall in ((row.get("stalls") or {}).get("top") or [])
+              for item in stall.get("own") or [] if not item.get("symbol")]
+    by_image = {}
+    for item in frames:
+        by_image.setdefault(item["image"], set()).add(item["offset"])
+    paths, named = image_paths(app) if by_image else {}, 0
+    for image, offsets in by_image.items():
+        path = paths.get(image)
+        if not path:
+            continue
+        offsets = sorted(offsets, key=lambda o: int(o, 16))
+        lines = run_atos(path, [hex(ATOS_SLIDE + int(o, 16)) for o in offsets])
+        names = {o: line.strip() for o, line in zip(offsets, lines)
+                 if line.strip() and not line.strip().startswith("0x")}
+        for item in frames:
+            if item["image"] == image and item["offset"] in names:
+                item["symbol"] = names[item["offset"]]
+                named += 1
+    return named
 
 
 CEF_FIELDS = ("fence", "commit", "detaches", "attaches", "geometry_posts", "hosted_pages")
@@ -1104,6 +1179,10 @@ def finish(results):
     row_markdown = ssm.row_table_markdown(rows, base_sha=results["baseline_sha"])
     print("SPLIT-ROW-TABLE-BEGIN\n" + row_markdown + "\nSPLIT-ROW-TABLE-END", flush=True)
     timeline = frame_timeline(results)
+    try:
+        say(f"split-scale: named {symbolicate_stalls(results, APP)} stall frames of our own code")
+    except (OSError, subprocess.SubprocessError) as error:  # a report without names still ships
+        say(f"split-scale: naming stall frames failed: {error!r}")
     if opts.json:
         with open(opts.json + ".tmp", "w") as handle:
             json.dump(results, handle, indent=1)

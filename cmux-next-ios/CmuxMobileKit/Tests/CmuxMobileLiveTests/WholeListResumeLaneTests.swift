@@ -80,7 +80,7 @@ import Testing
         #expect(WholeListSnapshotTests.ids(reply) == Array(0..<40))
         let asked = Array(daemon.requests[before...])
         // Two pages of the same snapshot and the catch-up: no first page, no new snapshot.
-        #expect(asked.count == 3)
+        try #require(asked.count == 3)
         #expect(asked[0]["after"] as? Int == 20 && asked[0]["snapshot"] as? String == "s1")
         #expect(asked[1]["after"] as? Int == 30 && asked[1]["snapshot"] as? String == "s1")
         #expect(asked[2]["since"] != nil)
@@ -103,7 +103,7 @@ import Testing
                                                       resume: resume, macID: "mac", saved: { kept.save($0) }) { daemon.answer($0) }
         #expect(WholeListSnapshotTests.ids(reply) == Array(0..<40))
         let asked = Array(daemon.requests[before...])
-        #expect(asked[0]["snapshot"] as? String == "s1")
+        #expect(asked.first?["snapshot"] as? String == "s1")
         #expect(asked.filter { $0["snapshot"] as? Bool == true }.count == 1)
         #expect(daemon.made == 2)
         #expect(kept.resume == nil)

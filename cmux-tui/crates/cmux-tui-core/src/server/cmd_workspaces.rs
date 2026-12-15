@@ -51,6 +51,7 @@ pub(super) struct KnownTree {
 /// current. With `limit` (`list-workspaces-limit-v1`), the first `limit` workspaces in sidebar
 /// order and `total`, up to a byte budget, from `after` with `next` (`list-workspaces-page-v1`).
 /// Without either, the reply is the same as before they existed, byte for byte.
+#[allow(clippy::too_many_arguments)] // one argument per field of the list-workspaces request
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
     client: u64,

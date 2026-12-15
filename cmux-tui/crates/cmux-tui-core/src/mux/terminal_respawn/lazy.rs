@@ -108,16 +108,30 @@ impl Mux {
                 .and_then(|runtime| kept_title(&runtime.title()));
             (slots, title)
         });
-        let cwd = {
+        // After a reboot no runtime of the terminal is left to read a title from: the one kept
+        // for it (terminal_respawn/shown.rs). The tab lists it, its directory and git branch
+        // while parked and while its shell starts, so its row reads as before the reboot.
+        let (cwd, title) = {
             let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
-            registry
-                .terminal_host_id(public_id)
-                .ok()
-                .flatten()
+            let terminal_id = registry.terminal_host_id(public_id).ok().flatten();
+            let title = title.or_else(|| {
+                let kept = registry.terminal_shown_title(terminal_id.as_deref()?).ok().flatten();
+                kept.filter(|title| !title.is_empty())
+            });
+            if let Some(terminal_id) = &terminal_id {
+                self.note_pending_shown_in(
+                    &registry,
+                    public_id.as_str(),
+                    terminal_id,
+                    title.clone(),
+                );
+            }
+            let cwd = terminal_id
                 .and_then(|terminal_id| {
                     registry.terminal_relaunch_record(&terminal_id).ok().flatten()
                 })
-                .and_then(|record| record.cwd)
+                .and_then(|record| record.cwd);
+            (cwd, title)
         };
         let rows = slots
             .iter()

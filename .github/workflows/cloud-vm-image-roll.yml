@@ -239,7 +239,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - name: Plan the roll
         id: plan
         env:
@@ -382,7 +382,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - name: Write the roll commit's message
         id: message
         env:
@@ -686,6 +686,7 @@ jobs:
           IMAGE: ${{ needs.promote.outputs.image }}
           REVISION: ${{ needs.bake.outputs.revision }}
           LIVE_FAILING: ${{ needs.bake.outputs.live_failing }}
+          SMOKE_FAILURE: ${{ needs.bake.outputs.smoke_failure }}
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -696,10 +697,10 @@ jobs:
           outcome="$gate"
           if [ "$gate" = passed ]; then outcome="${RESULT:-promote-failed}"; fi
           jq -n --argjson plan "$PLAN" --arg candidate "${CANDIDATE:-}" --arg gate "$gate" --arg bake "$BAKE" --arg promote "$PROMOTE" \
-            --arg result "${RESULT:-}" --arg sha "${SHA:-}" --arg image "${IMAGE:-}" --arg revision "${REVISION:-}" --arg now "$now" --arg run "$RUN_URL" \
+            --arg result "${RESULT:-}" --arg sha "${SHA:-}" --arg image "${IMAGE:-}" --arg revision "${REVISION:-}" --arg smoke_failure "${SMOKE_FAILURE:-}" --arg now "$now" --arg run "$RUN_URL" \
             '{schema: 1, run: $run, recorded_at: $now, reason: $plan.reason, dry_run: $plan.dryRun, cmux_tui: $plan.cmuxTui,
               fixes: $plan.fixes, fixes_truncated: $plan.fixesTruncated,
-              gate: ({result: $gate, bake_job: $bake, done_at: $now} + (if $candidate != "" then {snapshot_id: ($candidate | fromjson | .snapshot_id), detail: ($candidate | fromjson | .smoke.detail)} else {} end)),
+              gate: ({result: $gate, bake_job: $bake, done_at: $now} + (if $candidate != "" then {snapshot_id: ($candidate | fromjson | .snapshot_id), detail: ($candidate | fromjson | .smoke.detail)} else {} end) + (if $smoke_failure != "" then {smoke_failure: $smoke_failure} else {} end)),
               promotion: {result: (if $gate == "passed" then (if $result == "" then "failed" else $result end) else "not-run" end), job: $promote,
                 commit: $sha, image: $image, revision: $revision, at: (if $result == "pushed" then $now else null end)},
               rolled_back: false}' \
@@ -727,6 +728,10 @@ jobs:
           [ "$outcome" = pr-opened ] && what="the gate passed; feat-cmux-next's ruleset refused the direct push, so the roll commit waits in ${PR_URL:-its pull request} for the review it requires; production stays on its image until it merges"
           echo "::error title=Cloud VM image roll::${what}"
           body="Cloud VM image roll ${GITHUB_RUN_ID}: ${what}. $(jq -r .reason <<< "$PLAN"). ${RUN_URL}"
+          if [ -n "${SMOKE_FAILURE//[[:space:]]/}" ]; then
+            body+=$'\n\nSmoke failure details:\n'
+            body+="$SMOKE_FAILURE"
+          fi
           issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --label cloud-image-roll --state open --limit 1 --json number --jq '.[0].number // empty' || true)"
           if [ -n "$issue" ]; then
             gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "$body"

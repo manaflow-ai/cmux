@@ -112,6 +112,7 @@ def evaluate(expression, context):
 
 def context(ref, event="push", daemon_tests="true", daemon_result="success"):
     values = {
+        "inputs.rc_dry": "",
         "github.event_name": event,
         "github.ref": ref,
         "github.repository": "manaflow-ai/cmux",
