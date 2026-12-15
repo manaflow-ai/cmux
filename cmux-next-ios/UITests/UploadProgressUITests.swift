@@ -31,7 +31,7 @@ final class UploadProgressUITests: XCTestCase {
     static let video = Case(name: "video", attach: "video", rate: String(384 << 10))
     static let file = Case(name: "file", attach: "file", rate: String(384 << 10))
     static let cancelRetry = Case(name: "cancel-retry", attach: "file", rate: String(192 << 10), cancelRetry: true)
-    static let failedRetry = Case(name: "failed-retry", attach: "file", rate: String(384 << 10), fail: "build-1")
+    static let failedRetry = Case(name: "failed-retry", attach: "file", rate: String(128 << 10), fail: "build-1")
     static let many = Case(name: "many", attach: "many", bytes: 3 << 19, rate: String(160 << 10))
     static let slow = Case(name: "slow-network", attach: "video", bytes: 1 << 20, rate: "slow")
 
