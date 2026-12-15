@@ -638,6 +638,13 @@ private struct ComposeOptionLabel: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Developer > Switches > New Workspace Icons (`DevSwitch.composeIcons`).
     @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
+    /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
+    @AppStorage("devswitch.compose.glyphs") private var glyphSwitch = ""
+
+    /// A custom glyph family sits on the soft tile unless New Workspace Icons names a treatment.
+    private var style: ComposeIconStyle {
+        iconSwitch.isEmpty && ComposeGlyphFamily(glyphSwitch) != .symbols ? .soft : ComposeIconStyle(iconSwitch)
+    }
 
     var body: some View {
         Group {
@@ -652,7 +659,7 @@ private struct ComposeOptionLabel: View {
                     }
                     words.lineLimit(4)
                 }
-            } else if ComposeIconStyle(iconSwitch) == .baseline {
+            } else if style == .baseline {
                 // The glyph sits on the title's line, not centered between title and subtitle.
                 HStack(alignment: .firstTextBaseline, spacing: 14) {
                     tileView
@@ -673,7 +680,7 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        ComposeOptionIcon(symbol: symbol, style: ComposeIconStyle(iconSwitch), column: tile)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), column: tile)
     }
 
     private var words: some View {
@@ -724,6 +731,7 @@ enum ComposeIconStyle: String, CaseIterable {
 struct ComposeOptionIcon: View {
     let symbol: String
     let style: ComposeIconStyle
+    var family: ComposeGlyphFamily = .symbols
     let column: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -731,11 +739,20 @@ struct ComposeOptionIcon: View {
         icon.accessibilityHidden(true)
     }
 
+    /// The row's mark: the family's custom glyph, or the SF Symbol in `font` when the family has none.
+    @ViewBuilder private func mark(_ font: Font, large: Bool = false) -> some View {
+        if let role = ComposeGlyphRole(symbol: symbol), case let parts = family.parts(role), !parts.isEmpty {
+            // On a tile the glyph fills 60% of it, like the symbols; bare it takes more of the column.
+            ComposeGlyphView(parts: parts, size: column * (large ? 0.72 : 0.6))
+        } else {
+            Image(systemName: symbol).font(font).imageScale(large ? .large : .medium)
+        }
+    }
+
     @ViewBuilder private var icon: some View {
         switch style {
         case .tile:
-            Image(systemName: symbol)
-                .font(.subheadline.weight(.medium))
+            mark(.subheadline.weight(.medium))
                 .foregroundStyle(theme.colors.label.color)
                 .frame(width: column, height: column)
                 .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
@@ -744,35 +761,28 @@ struct ComposeOptionIcon: View {
                         .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
                 }
         case .bare:
-            Image(systemName: symbol)
-                .font(.body)
-                .imageScale(.large)
+            mark(.body, large: true)
                 .foregroundStyle(theme.colors.label2.color)
                 .frame(width: column, height: column)
         case .soft:
-            Image(systemName: symbol)
-                .font(.subheadline)
+            mark(.subheadline)
                 .foregroundStyle(theme.colors.label.color)
                 .frame(width: column, height: column)
                 .background(theme.colors.fill.color.opacity(0.7), in: .rect(cornerRadius: 8, style: .continuous))
         case .circle:
-            Image(systemName: symbol)
-                .font(.subheadline)
+            mark(.subheadline)
                 .foregroundStyle(theme.colors.label.color)
                 .frame(width: column, height: column)
                 .background(theme.colors.fill.color, in: .circle)
         case .baseline:
-            Image(systemName: symbol)
-                .font(.callout)
-                .imageScale(.large)
+            mark(.callout, large: true)
                 .foregroundStyle(theme.colors.label.color)
                 // On its own line at Accessibility sizes, it takes the column's height like the others.
                 .frame(width: column, height: typeSize.isAccessibilitySize ? column : nil)
         case .filled:
-            Image(systemName: symbol)
+            mark(.body)
                 .symbolVariant(.fill)
                 .symbolRenderingMode(.hierarchical)
-                .font(.body)
                 .foregroundStyle(theme.colors.label.color)
                 .frame(width: column, height: column)
         }

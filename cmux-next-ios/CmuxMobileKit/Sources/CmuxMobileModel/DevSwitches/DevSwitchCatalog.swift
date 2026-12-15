@@ -69,5 +69,6 @@ extension DevSwitches {
         .terminalDeflateStream,
         .chatStackStill,
         .composeIcons,
+        .composeGlyphs,
     ]
 }
