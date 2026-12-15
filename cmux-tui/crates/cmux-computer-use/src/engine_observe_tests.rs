@@ -255,6 +255,54 @@ fn json_format_keeps_the_tree_whole_for_scripts() {
 }
 
 #[test]
+fn json_observation_supplies_action_ids_without_a_text_look() {
+    let (_d, e) = rig();
+    let raw = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json"}));
+    assert!(!raw.is_error, "{}", raw.body);
+    assert!(raw.body.get("tree").is_none());
+    let save = raw.body["root"]["children"][1]["id"].clone();
+    assert_eq!(save, json!("3"));
+    let out = e.call(
+        &ctx(),
+        "click",
+        &json!({"window_id": "1", "element_id": save, "observe": false}),
+    );
+    assert!(!out.is_error, "{}", out.body);
+}
+
+#[test]
+fn json_looks_preserve_each_sessions_previous_text_snapshot() {
+    for count in [1, 2, 4, 8, 16, 32] {
+        let (d, e) = rig();
+        let sessions: Vec<_> = (0..count)
+            .map(|i| CallContext { session: format!("json-{i}"), ..ctx() })
+            .collect();
+        for c in &sessions {
+            let first = e.call(c, "get_ui_tree", &json!({"window_id": "1"}));
+            assert!(tree_text(&first).starts_with("[1] window"), "{}", first.body);
+        }
+        set_tree(&d, form(2, true, false, "Ada"));
+        for c in &sessions {
+            let raw = e.call(
+                c,
+                "get_ui_tree",
+                &json!({"window_id": "1", "format": "json", "full": true}),
+            );
+            assert!(!raw.is_error, "{}", raw.body);
+            assert!(raw.body.get("tree").is_none());
+            assert_eq!(raw.body["root"]["children"][0]["value"], json!("Ada"));
+        }
+        for c in &sessions {
+            let changed = e.call(c, "get_ui_tree", &json!({"window_id": "1"}));
+            assert_eq!(
+                tree_text(&changed),
+                "Changes in window 1 since your last look (+0 ~2 -0):\n~ [2] text field \"Name\" = \"Ada\" actions: confirm (was: empty)\n~ [3] button \"Save\" disabled (was: enabled)"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_retried_call_forgets_the_look_so_the_next_is_whole() {
     let (_d, e) = rig();
     let c = CallContext { call_id: Some("same".into()), ..ctx() };
@@ -673,6 +721,48 @@ fn pixels_map_against_where_the_window_is_now_and_a_resize_is_refused() {
 }
 
 #[test]
+fn fresh_capture_tracks_simulated_window_movement_and_resize() {
+    let (d, e) = rig();
+    let first = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+    assert!(!first.is_error, "{}", first.body);
+    let moved = Rect { x: -320.5, y: 80.5, width: 320.0, height: 240.0 };
+    *d.reframed.lock().unwrap() = vec![("1".into(), moved)];
+
+    // The old observation cannot be used after a resize.
+    let stale = e.call(
+        &ctx(),
+        "move_pointer",
+        &json!({"window_id": "1", "x": 100.0, "y": 100.0, "observe": false}),
+    );
+    assert_eq!(stale.code.as_deref(), Some("window_resized"), "{}", stale.body);
+    assert!(d.events().is_empty());
+
+    // The fake must return pixels of the current window, not its initial frame.
+    let raw = d.capture(&CaptureTarget::Window("1".into())).unwrap();
+    assert_eq!((raw.width, raw.height), (640, 480));
+    assert_eq!(raw.origin, Point { x: moved.x, y: moved.y });
+    let fresh = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
+    assert!(!fresh.is_error, "{}", fresh.body);
+    assert_eq!(fresh.body["width"], json!(640));
+    assert_eq!(fresh.body["height"], json!(480));
+    assert!(fresh.png_base64.is_some());
+
+    // The refreshed screenshot has two pixels per desktop point.
+    let out = e.call(
+        &ctx(),
+        "move_pointer",
+        &json!({"window_id": "1", "x": 100.0, "y": 100.0, "observe": false}),
+    );
+    assert!(!out.is_error, "{}", out.body);
+    let events = d.events();
+    let [Event::Move { window, point: Some(p), .. }] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(window, "1");
+    assert_eq!(*p, Point { x: moved.x + 50.0, y: moved.y + 50.0 });
+}
+
+#[test]
 fn the_shown_map_keeps_only_live_ids_and_ends_with_the_session() {
     let (d, e) = rig();
     e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"}));
@@ -757,4 +847,71 @@ fn the_live_preview_streaming_the_window_leaves_an_unchanged_look_one_sentence()
     let again = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"}));
     assert_eq!(tree_text(&again), "No change since your last look.");
     assert!(again.body.get("changes").is_none(), "{}", again.body);
+}
+
+#[test]
+fn revoking_sessions_discards_cached_observations_for_every_session() {
+    let (_d, e) = rig();
+    let first = ctx();
+    let second = CallContext { session: "s2".into(), ..ctx() };
+    let window = json!({"window_id": "1"});
+
+    for session in [&first, &second] {
+        let tree = e.call(session, "get_ui_tree", &window);
+        assert!(tree_text(&tree).starts_with("[1] window"));
+        assert!(e.call(session, "screenshot", &window).png_base64.is_some());
+        let display = e.call(session, "screenshot", &json!({}));
+        assert!(!display.is_error, "{}", display.body);
+        assert!(e.last_seen(&session.session, "1").is_some());
+        assert!(lock(&e.last_display).contains_key(&session.session));
+    }
+    assert!(!lock(&e.seen).is_empty());
+    assert!(!lock(&e.observe.shown).is_empty());
+
+    e.revoke_sessions();
+
+    assert!(lock(&e.seen).is_empty());
+    assert!(lock(&e.last_display).is_empty());
+    assert!(lock(&e.agent_front).is_empty());
+    assert!(lock(&e.observe.seen).is_empty());
+    assert!(lock(&e.observe.shown).is_empty());
+
+    // A later authorized observation gets a complete view again.
+    for session in [&first, &second] {
+        let shot = e.call(session, "screenshot", &window);
+        assert_eq!(shot.body["unchanged"], false);
+        assert!(shot.png_base64.is_some());
+        let tree = e.call(session, "get_ui_tree", &window);
+        assert!(tree_text(&tree).starts_with("[1] window"));
+    }
+}
+
+#[test]
+fn ending_one_session_preserves_the_other_sessions_observation_history() {
+    let (_d, e) = rig();
+    let first = ctx();
+    let second = CallContext { session: "s2".into(), ..ctx() };
+    let window = json!({"window_id": "1"});
+    for session in [&first, &second] {
+        assert!(e.call(session, "screenshot", &window).png_base64.is_some());
+        assert!(tree_text(&e.call(session, "get_ui_tree", &window)).starts_with("[1] window"));
+    }
+
+    e.end_session(&first.session);
+    assert!(e.last_seen(&first.session, "1").is_none());
+    assert!(e.last_seen(&second.session, "1").is_some());
+    assert!(lock(&e.observe.shown).keys().all(|(s, _)| s != &first.session));
+
+    let shot = e.call(&second, "screenshot", &window);
+    assert_eq!(shot.body["unchanged"], true);
+    assert!(shot.png_base64.is_none());
+    assert_eq!(
+        tree_text(&e.call(&second, "get_ui_tree", &window)),
+        "No change since your last look."
+    );
+
+    let shot = e.call(&first, "screenshot", &window);
+    assert_eq!(shot.body["unchanged"], false);
+    assert!(shot.png_base64.is_some());
+    assert!(tree_text(&e.call(&first, "get_ui_tree", &window)).starts_with("[1] window"));
 }

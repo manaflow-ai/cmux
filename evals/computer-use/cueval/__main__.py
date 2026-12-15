@@ -46,7 +46,7 @@ def main(argv=None) -> int:
 
     rp = sub.add_parser("report", help="render out/report.html")
     rp.add_argument("--out", default="out")
-    rp.add_argument("--runs", help="comma list of run ids (default: every run in --out)")
+    rp.add_argument("--runs", help="comma list of agent run ids for both reports (omits tool tier; default: every run in --out)")
     rp.add_argument("--reparse", action="store_true", help="rebuild calls.jsonl from the stored stream logs first")
 
     a = p.parse_args(argv)
@@ -65,8 +65,9 @@ def main(argv=None) -> int:
     if a.cmd == "report":
         if a.reparse:
             runner.reparse(a.out)
-        print(report.text_summary(a.out, a.runs.split(",") if a.runs else None))
-        print(f"report: {report.render(a.out)}")
+        run_ids = a.runs.split(",") if a.runs else None
+        print(report.text_summary(a.out, run_ids))
+        print(f"report: {report.render(a.out, run_ids=run_ids)}")
         return 0
     arms = a.arms.split(",")
     ids = a.tasks.split(",") if a.tasks else None

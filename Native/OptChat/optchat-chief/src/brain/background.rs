@@ -11,9 +11,23 @@
 //! Sessions followed: the kept turn session, and a turn session that runs
 //! moved work but is not kept (`Draining`): it is not ended until its
 //! background turn ends, then it is.
+//!
+//! The Chief's `stop` in such a turn ends it: the session is cancelled once
+//! no tool call runs (the `stop` call itself), and its end posts nothing.
+//! Before, `stop` there was a noop ("no turn is running") and the model
+//! wrote on, a summary or `NO_REPLY`, about 5 s each time (Leo's Chief,
+//! Dec 7-13: 6 times).
 
-use super::Brain;
+use std::time::{Duration, Instant};
+
+use super::{Brain, Log};
+use crate::acpmux::AgentPort;
 use crate::fold::TurnFold;
+
+/// How long the cancel waits for the session's running tool call (the
+/// `stop` call) to end before it cancels anyway.
+const STOP_TOOL_WAIT: Duration = Duration::from_secs(5);
+const STOP_READ_EVERY: Duration = Duration::from_millis(50);
 
 /// A turn session that is not kept but still runs work its turn moved to
 /// the background: followed until that work's background turn ends.
@@ -29,8 +43,17 @@ impl Brain {
     /// acpmux says a turn Claude Code ran on its own in session `session`
     /// started or ended (`state`).
     pub(super) fn on_background_turn(&mut self, session: &str, state: &str) {
+        if state == "started" {
+            if self.follows(session) {
+                self.background_live = Some(session.to_owned());
+            }
+            return;
+        }
         if state != "ended" {
             return;
+        }
+        if self.background_live.as_deref() == Some(session) {
+            self.background_live = None;
         }
         let kept = self
             .kept
@@ -75,6 +98,13 @@ impl Brain {
                 (self.log)(&format!("ending turn session {}: {e}", d.session));
             }
         }
+        if self.background_stopped.as_deref() == Some(session) {
+            self.background_stopped = None;
+            (self.log)(&format!(
+                "the turn session {session}'s own turn was ended by stop; nothing posted"
+            ));
+            return;
+        }
         let text = fold.final_text().unwrap_or_default();
         let posted = fold.posted_itself();
         if self.trace.is_on() {
@@ -103,6 +133,45 @@ impl Brain {
         self.flush_outbox();
     }
 
+    /// Whether `session` is followed: the kept turn session or a draining one.
+    fn follows(&self, session: &str) -> bool {
+        self.kept
+            .as_ref()
+            .is_some_and(|k| k.kept.session == session)
+            || self.draining.iter().any(|d| d.session == session)
+    }
+
+    /// The `stop` tool while `session` runs a turn of its own: cancels it
+    /// once no tool call runs (on a thread: the `stop` call returns first),
+    /// and its end posts nothing.
+    pub(super) fn stop_background_turn(&mut self, session: String) -> String {
+        if self.background_stopped.as_deref() != Some(session.as_str()) {
+            self.background_stopped = Some(session.clone());
+            let after = self
+                .kept
+                .as_ref()
+                .filter(|k| k.kept.session == session)
+                .map(|k| k.kept.after)
+                .or_else(|| {
+                    self.draining
+                        .iter()
+                        .find(|d| d.session == session)
+                        .map(|d| d.after)
+                })
+                .unwrap_or(0);
+            let agents = self.agents.clone();
+            let log = self.log.clone();
+            let spawned = std::thread::Builder::new()
+                .name("chief-background-stop".into())
+                .spawn(move || cancel_when_no_tool_runs(&*agents, &session, after, &log));
+            if let Err(e) = spawned {
+                (self.log)(&format!("starting the background turn's cancel: {e}"));
+            }
+        }
+        "outcome: done. the turn Claude Code runs on its own ends now; nothing more is posted"
+            .to_owned()
+    }
+
     /// acpmux is connected again: its new link has no event of the sessions
     /// the old one followed, so read each followed session once for a
     /// background turn that ended meanwhile.
@@ -114,5 +183,38 @@ impl Brain {
         for session in sessions {
             self.on_background_turn(&session, "ended");
         }
+    }
+}
+
+/// Cancels `session`'s own turn once no tool call of it runs, or after
+/// [`STOP_TOOL_WAIT`]; not when the turn already ended.
+fn cancel_when_no_tool_runs(agents: &dyn AgentPort, session: &str, after: u64, log: &Log) {
+    let deadline = Instant::now() + STOP_TOOL_WAIT;
+    loop {
+        match agents.events(session, after) {
+            Ok(events) => {
+                let mut fold = TurnFold::following(after);
+                for event in &events {
+                    fold.apply(event);
+                    if fold.ended().is_some() {
+                        return;
+                    }
+                }
+                if !fold.tool_running() {
+                    break;
+                }
+            }
+            Err(e) => {
+                log(&format!("reading {session} before its cancel: {e}"));
+                break;
+            }
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(STOP_READ_EVERY);
+    }
+    if let Err(e) = agents.cancel(session) {
+        log(&format!("cancelling {session}'s own turn: {e}"));
     }
 }

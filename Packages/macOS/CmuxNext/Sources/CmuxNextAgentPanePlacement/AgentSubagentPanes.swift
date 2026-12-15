@@ -156,8 +156,13 @@ public final class AgentSubagentPanes {
     /// subagent this chat already showed, and hands its turn to the next waiting request. False when nothing opened.
     public func open(_ agent: String, focus: Bool, asked: Bool? = nil, chat: String, hooks: Hooks) -> Bool {
         if let open = tab(for: agent, isOpen: hooks.isOpen) {
-            hooks.reveal(open, Self.reveal(agent))
-            if focus { hooks.focus(open, false) }
+            // The person's open shows the subagent in its tab, not only that tab: its page may show the chat by now
+            // (Escape, a page built again), and a focus alone left the click looking like it did nothing (Leo,
+            // 2026-12-08: "me clicking the subagent does not show it"). An open nobody asked for leaves the tab alone.
+            if focus {
+                hooks.reveal(open, Self.reveal(agent))
+                hooks.focus(open, false)
+            }
             return true
         }
         let asked = asked ?? focus

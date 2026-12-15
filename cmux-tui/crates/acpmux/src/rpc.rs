@@ -1172,6 +1172,13 @@ pub mod method {
     pub const MUX_GOAL_SET: &str = "_acpmux/goal/set";
     pub const MUX_GOAL_UPDATE: &str = "_acpmux/goal/update";
     pub const MUX_GOAL_GET: &str = "_acpmux/goal/get";
+    /// Persistent local artifact store (`artifact_store.rs`, `server/artifacts.rs`).
+    pub const ARTIFACT_CREATE: &str = "artifact/create";
+    pub const ARTIFACT_UPDATE: &str = "artifact/update";
+    pub const ARTIFACT_LIST: &str = "artifact/list";
+    pub const ARTIFACT_GET: &str = "artifact/get";
+    pub const ARTIFACT_DELETE: &str = "artifact/delete";
+    pub const ARTIFACT_EXPORT: &str = "artifact/export";
     /// A chat's packed history read back: an outline, a range's digest or one record by seq
     /// (`server/history.rs`, `hub/compaction_outline.rs`).
     pub const MUX_HISTORY_READ: &str = "_acpmux/history/read";
@@ -1434,6 +1441,12 @@ mod line_tests;
 /// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
 /// report of the turn does not reach the same session again.
 pub(crate) const READS_REPLY_META: &str = "readsReply";
+
+/// `_meta.acpmux` key of a `session/prompt`: how long, in ms, its caller still waits for the
+/// reply (`acpmux run --timeout`). A prompt for a chat on a peer whose link is down waits for the
+/// link that long, not only `PROMPT_LINK_WAIT` (`server/peer_forward/link_wait.rs`
+/// `brief_link_wait`).
+pub(crate) const LINK_WAIT_MS_META: &str = "linkWaitMs";
 
 /// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
 /// for it.

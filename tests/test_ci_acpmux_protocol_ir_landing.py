@@ -84,7 +84,9 @@ class GateBuildsOnlyForSchemaInputsTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".txt") as changed:
             changed.write("\n".join(paths) + "\n")
             changed.flush()
-            proc = subprocess.run([sys.executable, "-I", str(GATE), "--changed", changed.name],
+            # The gate's default base is HEAD^1, which a one-commit checkout (cmux-guards' fetch-depth 1) does not
+            # have, and the gate stops on a failed read. Name a base this checkout always has.
+            proc = subprocess.run([sys.executable, "-I", str(GATE), "--base", "HEAD", "--changed", changed.name],
                                   capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("nothing to build", proc.stdout)

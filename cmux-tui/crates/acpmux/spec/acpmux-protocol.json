@@ -3719,6 +3719,7 @@
         "ifNameTaken": true,
         "inlineParts": true,
         "interrupt": true,
+        "linkWaitMs": true,
         "localAppToken": true,
         "machine": true,
         "mcpServers": true,
@@ -10786,7 +10787,8 @@
         "before": true,
         "limit": true,
         "runId": true,
-        "sessionId": true
+        "sessionId": true,
+        "toolUseId": true
       },
       "type": "object"
     },

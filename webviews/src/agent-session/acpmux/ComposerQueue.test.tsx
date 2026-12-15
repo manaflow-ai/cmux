@@ -7,6 +7,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ComposerQueue } from "./ComposerQueue";
+import { PendingSteer } from "./conversation/PendingSteer";
+import { publishSentNow, sentNowState } from "./conversation/pendingSteerModel";
 import { shownText } from "./composerQueueModel";
 import { queuedRowsState } from "./queuedRowsState";
 import type { QueueEdit } from "./model";
@@ -14,6 +16,7 @@ import { queueingOn, setQueueing } from "./queueing";
 import { settleReact } from "../../../test/support/domTeardown";
 import { actTurn, until } from "../../../test/support/until";
 
+const initialSends = sentNowState;
 let dom: JSDOM | undefined;
 let root: Root | undefined;
 const scope = globalThis as Record<string, unknown>;
@@ -60,6 +63,7 @@ afterEach(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   root = undefined;
+  publishSentNow(initialSends);
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReact();
   dom?.window.close();
@@ -1744,6 +1748,11 @@ test("in-transcript queued prompts render as normal UserBubbles with inline atta
   expect(imgRow.querySelector(".cv-user__bubble")?.textContent).toContain(
     "this message should look like a normal message",
   );
+  // Stop & send updates the footer in place. The message and attachment must not remount.
+  const image = imgRow.querySelector(".cv-user__inline-image img");
+  await act(async () => imgRow.querySelector<HTMLButtonElement>('[data-action="steer"]')!.click());
+  expect(target.querySelectorAll('[data-prompt-id="q-img"]')).toHaveLength(1);
+  expect(target.querySelector(".cv-user__inline-image img") === image).toBe(true);
   // Annotation-only queued prompt shows its AnnotationChip and keeps its pending footer.
   const annRow = target.querySelector<HTMLElement>('[data-prompt-id="q-ann"]')!;
   expect(annRow.querySelector(".cv-user .cv-annotation-chip")).not.toBeNull();
@@ -1752,7 +1761,10 @@ test("in-transcript queued prompts render as normal UserBubbles with inline atta
   expect(stopBtn.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
   await act(async () => stopBtn.click());
   await settle();
-  expect(edits).toEqual([["q-ann", { op: "steer" }]]);
+  expect(edits).toEqual([
+    ["q-img", { op: "steer" }],
+    ["q-ann", { op: "steer" }],
+  ]);
 });
 
 test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText reads as the chip label", async () => {
@@ -1812,6 +1824,7 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
   expect(calls).toBe(1);
   expect(stopBtn()!.disabled).toBe(true);
   expect(stopBtn()!.dataset.pendingState).toBe("sending");
+  expect(stopBtn()!.textContent).toBe("steerQueue.state.sending");
   expect(stopBtn()!.getAttribute("aria-busy")).toBe("true");
   expect(editBtn()!.disabled).toBe(true);
   expect(delBtn()!.disabled).toBe(true);
@@ -1825,6 +1838,7 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
     resolveEdit!(false);
     await Promise.resolve();
   });
+  expect(calls).toBe(1);
   expect(stopBtn()!.disabled).toBe(false);
   expect(stopBtn()!.dataset.pendingState).toBe("queued");
   expect(editBtn()!.disabled).toBe(false);
@@ -1837,4 +1851,41 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
     await Promise.resolve();
   });
   expect(stopBtn()).toBeNull();
+});
+
+test("Stop & send stays pending across the queue-to-transcript handoff before the reply", async () => {
+  const host = installDom();
+  const id = "q-handoff";
+  const prompt = "Check this too";
+  const edits: QueueEdit[] = [];
+  let finish!: (ok: boolean) => void;
+  const send = (_id: string, edit: QueueEdit) => {
+    edits.push(edit);
+    return new Promise<boolean>((resolve) => (finish = resolve));
+  };
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<ComposerQueue queue={[{ id, prompt }]} chat="c" running canSteer={false} t={t} onChange={send} />);
+  });
+  const [button] = actions(host, id);
+  await act(async () => button!.click());
+  expect(button!.textContent).toBe("steerQueue.state.sending");
+  expect(host.querySelector("[data-prompt-id]")!.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(await openMenu(host, id)).toEqual([]);
+  // The daemon publishes the waiting steer while the original queue edit is still in flight.
+  await act(async () => {
+    root!.render(
+      <PendingSteer
+        row={{ id: "user", kind: "user", at: 1, version: 1, text: prompt, steer: "waiting", steerPromptId: id }}
+        send={send}
+      />,
+    );
+  });
+  const action = host.querySelector<HTMLButtonElement>(".cv-user__send-now")!;
+  expect(action.disabled).toBe(true);
+  expect(action.dataset.pendingState).toBe("sending");
+  await act(async () => action.click());
+  expect(edits).toEqual([{ op: "steer" }]);
+  await act(async () => finish(true));
+  expect(host.querySelector(".cv-user__send-now")).toBeNull();
 });

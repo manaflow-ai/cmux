@@ -53,6 +53,22 @@ jobs:
             scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
+      # scripts/ci is cmux-infra's (cmux/scripts/ci); this checkout's copy can lag it. 2026-12-14: cmux-infra#7491 set
+      # BUDGET_MIN to 15 and cmux#83020's ShippedBudget test pinned 15, while the in-tree copy still said 30, so every
+      # run went red on "30.0 != 15.0". The test is laid from the same ci-infra/stable commit as the script it reads,
+      # so the two never drift (RFD 0284). Called by sha: this sparse checkout has no .github.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        timeout-minutes: 2
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: tests
+          what: tests
+
       - name: Fetch feat-cmux-next's recent history
         continue-on-error: true
         timeout-minutes: 3

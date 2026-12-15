@@ -30,40 +30,28 @@ fn watch(budget: u64) -> Watch {
     Watch { budget, compress: true, ..Watch::default() }
 }
 
+/// Leo, 2026-12-15: "it feels pointless to keep warning too": a chat over its budget is
+/// compressed each pass it is over and never told, however far and often it grows.
 #[test]
-fn a_chat_over_its_budget_is_compressed_each_pass_and_told_once_then_at_each_doubling() {
+fn a_chat_over_its_budget_is_compressed_each_pass_and_never_told() {
     let mut w = watch(100);
     assert_eq!(w.apply(vec![("a".into(), 99, false)]), vec![]);
-    assert_eq!(
-        w.apply(vec![("a".into(), 100, false)]),
-        vec![("a".into(), Action::Compress), ("a".into(), Action::Warn { bytes: 100 })]
-    );
-    // Still over, not doubled: compressed again, not told again.
-    assert_eq!(w.apply(vec![("a".into(), 150, false)]), vec![("a".into(), Action::Compress)]);
-    assert_eq!(
-        w.apply(vec![("a".into(), 200, false)]),
-        vec![("a".into(), Action::Compress), ("a".into(), Action::Warn { bytes: 200 })]
-    );
-    // Back between 90% and the budget: quiet, still armed off the last reading.
-    assert_eq!(w.apply(vec![("a".into(), 95, false)]), vec![]);
-    assert_eq!(w.apply(vec![("a".into(), 120, false)]), vec![("a".into(), Action::Compress)]);
-    // Under 90%: re-armed, so the next crossing is told.
-    assert_eq!(w.apply(vec![("a".into(), 50, false)]), vec![]);
-    assert_eq!(
-        w.apply(vec![("a".into(), 101, false)]),
-        vec![("a".into(), Action::Compress), ("a".into(), Action::Warn { bytes: 101 })]
-    );
+    // Past the budget, doubling again and again, dipping under and crossing back: only the
+    // compression, never anything for the chat (`Action` has no notice to give).
+    for bytes in [100, 150, 200, 400, 3201, 95, 50, 101, 1 << 40] {
+        let want = if bytes >= 100 { vec![("a".into(), Action::Compress)] } else { vec![] };
+        assert_eq!(w.apply(vec![("a".into(), bytes, false)]), want, "at {bytes}");
+    }
 }
 
 #[test]
-fn off_does_nothing_and_compress_off_only_warns() {
+fn off_does_nothing_and_compress_off_does_nothing_either() {
     let mut off = watch(0);
     assert_eq!(off.apply(vec![("a".into(), u64::MAX, false)]), vec![]);
-    let mut warn_only = Watch { compress: false, ..watch(10) };
-    assert_eq!(
-        warn_only.apply(vec![("a".into(), 10, false)]),
-        vec![("a".into(), Action::Warn { bytes: 10 })]
-    );
+    let mut compress_off = Watch { compress: false, ..watch(10) };
+    assert_eq!(compress_off.apply(vec![("a".into(), 10, false)]), vec![]);
+    // Still measured, for the status.
+    assert_eq!(compress_off.sessions["a"].bytes, 10);
 }
 
 #[test]
@@ -72,11 +60,27 @@ fn a_chat_no_longer_loaded_is_forgotten() {
     w.apply(vec![("a".into(), 20, false), ("b".into(), 1, false)]);
     w.apply(vec![("b".into(), 1, false)]);
     assert_eq!(w.sessions.keys().collect::<Vec<_>>(), vec!["b"]);
-    // `a` back over: told again, as a new chat.
-    assert_eq!(
-        w.apply(vec![("a".into(), 20, false)]),
-        vec![("a".into(), Action::Compress), ("a".into(), Action::Warn { bytes: 20 })]
-    );
+    assert_eq!(w.apply(vec![("a".into(), 20, false)]), vec![("a".into(), Action::Compress)]);
+}
+
+/// The quiet status Session Info reads: the chat's size, its budget, what compression saved.
+#[test]
+fn a_chats_store_is_a_status_in_its_session_info() {
+    let id = "s-store-status-test";
+    assert_eq!(session_json(id), Value::Null, "not measured yet");
+    {
+        let mut w = shared().lock().unwrap();
+        w.budget = 100;
+        w.compress = true;
+        w.sessions.insert(id.into(), Entry { bytes: 3201, partial: true, saved: 7 });
+    }
+    let v = session_json(id);
+    assert_eq!(v["bytes"], 3201);
+    assert_eq!(v["budgetBytes"], 100);
+    assert_eq!(v["savedBytes"], 7);
+    assert_eq!(v["partial"], true);
+    assert_eq!(v["over"], true);
+    shared().lock().unwrap().sessions.remove(id);
 }
 
 #[test]

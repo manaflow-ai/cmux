@@ -107,7 +107,7 @@ public final class HostBrowserSignInFlow {
         makeSignInURL: @escaping @MainActor (_ callbackState: String) -> URL,
         callbackScheme: @escaping @MainActor () -> String,
         openExternalURL: @escaping @MainActor (URL) -> Bool,
-        approveUnsolicitedCallback: @escaping @MainActor (UnsolicitedAuthCallbackApprovalRequest) async -> Bool = { _ in false },
+        approveUnsolicitedCallback: @escaping @MainActor (UnsolicitedAuthCallbackApprovalRequest) async -> Bool = HostBrowserSignInFlow.defaultApproveUnsolicitedCallback,
         codeRedeemer: (any AuthCallbackCodeRedeeming)? = nil,
         codeExchangeMemory: HostBrowserCodeExchangeMemory? = nil,
         clock: any Clock<Duration> = ContinuousClock(),
@@ -116,11 +116,11 @@ public final class HostBrowserSignInFlow {
         slowSignInThreshold: TimeInterval = 30,
         instantCancelWindow: TimeInterval = 1.5,
         beginSignOut: @escaping @MainActor @Sendable () -> Void = {},
-        localSignOut: @escaping @MainActor @Sendable () async -> Void = {},
+        localSignOut: @escaping @MainActor @Sendable () async -> Void = HostBrowserSignInFlow.defaultLocalSignOut,
         onSignedOut: @escaping @Sendable (
             _ accessToken: String?,
             _ refreshToken: String?
-        ) async -> Void = { _, _ in }
+        ) async -> Void = HostBrowserSignInFlow.defaultOnSignedOut
     ) {
         self.coordinator = coordinator
         self.tokenStore = tokenStore
@@ -147,6 +147,12 @@ public final class HostBrowserSignInFlow {
             signOut: { await coordinator.signOut(onSignedOut: onSignedOut) }
         )
     }
+
+    /// Named default async hooks (avoid inline async closure default arguments across modules;
+    /// crash_ratchet.py `async_closure_default_arg`, cx-bsue).
+    public static func defaultApproveUnsolicitedCallback(_ request: UnsolicitedAuthCallbackApprovalRequest) async -> Bool { false }
+    public static func defaultLocalSignOut() async {}
+    public nonisolated static func defaultOnSignedOut(_ accessToken: String?, _ refreshToken: String?) async {}
 
     /// Start a browser sign-in without awaiting the result (Settings button).
     /// Reuses a handed-off attempt; otherwise cancels the previous popup.

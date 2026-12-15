@@ -33,6 +33,16 @@
 //! base URL host it was launched with, or the host Claude's error named. A busy provider (429,
 //! 529) or a refused sign-in is not a dead route and keeps its own handling.
 //!
+//! OpenCode (`opencode acp`) says nothing in the chat while its provider fails: it only sends
+//! `session_info_update` with `_meta["opencode/retry"]` {attempt, error {message, type},
+//! nextRetryAt}, and `null` when the try is over (`stream.rs`). A chat on a provider endpoint
+//! that was down read "working" with no word for 10 min, ended stalled, then went on by itself
+//! into the same silence (the person's Nightly, 2026-12-14: a Morph Ultra route that refused every
+//! connection). Its retries now log `turn_retrying` as Claude's and Codex's do, and a turn whose
+//! model never answered ends at the [`OPENCODE_ROUTE_UNANSWERED_END_ATTEMPT`]th try with the
+//! route-unanswered error, which the daemon does not resend. OpenCode waits about 80 s between
+//! tries, so that is about 2.5 min, not Claude's fifth try.
+//!
 //! A refused sign-in's early end is not on a joined machine's route (the team's model plane through the hub,
 //! `joined_model_plane.rs`): there the agent holds no sign-in of its own, only the machine
 //! credential's placeholder the egress proxy fills, re-read on every request. A 401 there is the
@@ -123,6 +133,40 @@ pub(super) fn codex_retry(err: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The fields of OpenCode's `_meta["opencode/retry"]` a client shows: its attempt, the error's
+/// message and the wait until `nextRetryAt` (by `now_ms`). None for its `null`, which ends a try.
+pub(super) fn opencode_retry(retry: &Value, now_ms: u64) -> Option<Value> {
+    if !retry.is_object() {
+        return None;
+    }
+    let mut out = serde_json::Map::new();
+    out.insert("source".into(), json!("opencode"));
+    if let Some(n) = retry.get("attempt").and_then(Value::as_u64) {
+        out.insert("attempt".into(), json!(n));
+    }
+    if let Some(n) = retry.pointer("/error/status").and_then(Value::as_u64) {
+        out.insert("errorStatus".into(), json!(n));
+    }
+    let error = retry
+        .pointer("/error/message")
+        .or_else(|| retry.get("error"))
+        .and_then(Value::as_str)
+        .filter(|e| !e.is_empty());
+    if let Some(e) = error {
+        out.insert("error".into(), json!(e));
+    }
+    let next = retry
+        .get("nextRetryAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .and_then(|at| u64::try_from(at.timestamp_millis()).ok());
+    if let Some(next) = next {
+        out.insert("retryDelayMs".into(), json!(next.saturating_sub(now_ms)));
+    }
+    add_outage(&mut out, &super::outage::strings_of(retry));
+    Some(Value::Object(out))
+}
+
 /// The last `N/M` in `text` ("Reconnecting... 2/5"), with `0 < N <= M`.
 fn attempt_of(text: &str) -> Option<(u64, u64)> {
     text.split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == '…').rev().find_map(
@@ -183,11 +227,24 @@ fn sign_in_refused(retry: &Value) -> bool {
 /// ride out a transient blip and the person hears in seconds, not 300.
 const ROUTE_UNANSWERED_END_ATTEMPT: u64 = 5;
 
-/// Whether `retry` ([`claude_retry`]'s fields) is Claude Code retrying a request its route did not
-/// answer: no status, a timeout or a server-side failure. A busy provider (429, 529) answered,
+/// The OpenCode try at which a provider that never answered ends the turn (module docs): it waits
+/// about 80 s between tries, so its second failed try already rides out a blip.
+const OPENCODE_ROUTE_UNANSWERED_END_ATTEMPT: u64 = 3;
+
+/// The try of `retry` at which an unanswered route ends the turn, by the agent that retries.
+fn route_unanswered_end_attempt(retry: &Value) -> u64 {
+    if retry["source"] == "opencode" {
+        OPENCODE_ROUTE_UNANSWERED_END_ATTEMPT
+    } else {
+        ROUTE_UNANSWERED_END_ATTEMPT
+    }
+}
+
+/// Whether `retry` ([`claude_retry`]'s or [`opencode_retry`]'s fields) is Claude Code or OpenCode
+/// retrying a request its route did not answer: no status, a timeout or a server-side failure. A busy provider (429, 529) answered,
 /// and a refused sign-in ([`sign_in_refused`]) has its own end.
 fn route_unanswered(retry: &Value) -> bool {
-    retry["source"] == "claude"
+    (retry["source"] == "claude" || retry["source"] == "opencode")
         && !sign_in_refused(retry)
         && match retry["errorStatus"].as_u64() {
             None => true,
@@ -268,7 +325,7 @@ impl Hub {
     /// route that did not answer.
     pub(super) fn end_route_unanswered(&self, session: &Arc<Session>, retry: &Value) {
         let attempt = retry["attempt"].as_u64().unwrap_or(0);
-        if !route_unanswered(retry) || attempt < ROUTE_UNANSWERED_END_ATTEMPT {
+        if !route_unanswered(retry) || attempt < route_unanswered_end_attempt(retry) {
             return;
         }
         // Only an agent whose model has said nothing yet: one that answered before rides out a

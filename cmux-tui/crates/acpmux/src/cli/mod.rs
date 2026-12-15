@@ -16,6 +16,7 @@ pub mod channel;
 pub mod chats;
 pub mod ci_wait;
 pub mod cli_agent;
+pub(crate) mod utf8_slice;
 pub use crate::cloud_join;
 pub mod command;
 pub mod command_daemon;

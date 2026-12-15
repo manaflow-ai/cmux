@@ -13,8 +13,6 @@ cmux-need-gate-queue
 cmux-need-secret-repair
 cmux-need-secret
 cmux-has-netem
-# The guard-status rollup keeps its dedicated attempt-1 lane and spills reruns to the vendor gate.
-cmux-lane-host-linux
 # The same lane-host pool under its current name: lane-host-runners mints one JIT runner per queued job for it
 # (cmux-infra's fast-checks runs there).
 cmux-agent-host-linux
@@ -46,6 +44,7 @@ glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing
 mac-gateway
 mac-gui
+mac-ios-sim
 mac-nightly
 mac-std
 # Xcode word of the Mac grant (cmuxterm-hq build-fleet internal/sched grant.go xcodeRE: a granted runner carries cmux-mac

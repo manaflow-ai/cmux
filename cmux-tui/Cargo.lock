@@ -2173,6 +2173,7 @@ dependencies = [
  "cmux-output-paint",
  "ghostty-vt",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3446,6 +3447,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-startup-timings"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-supervise-core"
 version = "0.1.0"
 dependencies = [
@@ -3596,6 +3604,7 @@ dependencies = [
 name = "cmux-terminal-find"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "regex",
  "serde",
  "serde_json",
@@ -3940,6 +3949,7 @@ dependencies = [
  "cmux-sdk",
  "cmux-signed-bundle",
  "cmux-signed-envelope",
+ "cmux-startup-timings",
  "cmux-supervise-core",
  "cmux-tag-cache",
  "cmux-tasks",

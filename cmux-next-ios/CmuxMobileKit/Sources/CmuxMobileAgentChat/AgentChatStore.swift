@@ -240,6 +240,12 @@ public final class AgentChatStore {
     public private(set) var hasEarlierHistory = false
     /// The Mac holds older records than the oldest it sent (``AgentSessionEvent/earlierHistory(_:)``).
     @ObservationIgnored private var sourceHasEarlier = false
+    /// Older turns exist but none can go in now: they are on the Mac alone (none on this phone's
+    /// disk), the link is down, and an ask for the page before the oldest turn held came back
+    /// with nothing. The transcript says so where they would load, instead of keeping a
+    /// spinner's room empty (`ChatTranscriptList.keepEdgeBlocks`). Over when the link is back or
+    /// a page goes in.
+    public private(set) var olderNeedsMac = false
     /// An older page is being read (``loadEarlier()``).
     public private(set) var isLoadingEarlier = false
     /// That page comes off this phone's disk. A page the Mac reads goes in before every turn held,
@@ -447,10 +453,13 @@ public final class AgentChatStore {
     /// (``linkGrace`` with Retry, else ``quietStatus``), or "Updating…" once a catch-up has lasted
     /// the shared quiet bound. A chat with nothing kept shows its loading state instead
     /// (``AgentChatLoadingState``).
+    /// What ``connectionLine`` says while the link is down.
+    public var connectingLine: String { "Connecting to \(summary.macName)…" }
+
     public var connectionLine: String? {
         guard hasTurns else { return nil }
         if summary.status == .disconnected {
-            return (reconnect == nil ? quietStatus : linkGrace).isShown ? "Connecting to \(summary.macName)…" : nil
+            return (reconnect == nil ? quietStatus : linkGrace).isShown ? connectingLine : nil
         }
         return isLoadingHistory && quietStatus.isShown ? "Updating…" : nil
     }
@@ -1407,6 +1416,7 @@ public final class AgentChatStore {
             sourceHasEarlier = earlier
             if !earlier { dropFirstPage() }
             refreshEarlierHistory()
+            if !earlier { assign(\.olderNeedsMac, false) }
             // The newest page says older turns are on the Mac: the chat's first page is asked for beside it,
             // at the open, so a jump to the top has it (a chosen jump route only; `pages` asks for nothing).
             if earlier, Self.readsFirstPageAtOpen { readFirstPageAhead() }
@@ -1422,6 +1432,7 @@ public final class AgentChatStore {
             sourceHasEarlier = hasEarlier
             if !hasEarlier { dropFirstPage() }
             refreshEarlierHistory()
+            assign(\.olderNeedsMac, events.isEmpty && macEarlier && turnsOnDisk == 0 && summary.status == .disconnected)
             // On the first page (or once its turns met the ones held) nothing older is left to
             // go in: a page asked before then is not this window's.
             if !onFirstPage, !startJoined { prependEarlier(events) }
@@ -1436,6 +1447,7 @@ public final class AgentChatStore {
             fillGap(events, done: done)
         case .status(let status):
             summary.status = status
+            if status != .disconnected { assign(\.olderNeedsMac, false) }
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
             // A dropped link can lose the request before the daemon accepts it, with
             // no error or retry record to clear the in-flight tap on reattach.
@@ -2362,6 +2374,9 @@ public final class AgentChatStore {
     public var turnsSeen: Int { turns.count + turnsOnDisk + newerOnDisk }
     /// A seek is moving turns between the two spills (`seek(toHeld:)`).
     public private(set) var isSeeking = false
+    /// The last seek's move and read-back: done once the page it lands on is in `turns`. A test awaits it rather
+    /// than polling `isSeeking` against a wall clock that a busy main actor runs out (AgentChatSeekTests).
+    @ObservationIgnored private(set) var seekTask: Task<Void, Never>?
 
     /// The reader went to a place far from the window, among the turns on this phone's disk (the
     /// scroll indicator dragged, a fling into the room a list keeps for them): the window becomes
@@ -2409,7 +2424,7 @@ public final class AgentChatStore {
             isSeeking = true
             revision &+= 1
             refreshDerived()
-            Task { @MainActor [weak self] in
+            seekTask = Task { @MainActor [weak self] in
                 let moved = await spill.moveTop(atLeast: older - place, toBottomOf: newer)
                 guard let self else { return }
                 let count = min(moved, self.spilledTurns.count)
@@ -2445,7 +2460,7 @@ public final class AgentChatStore {
         revision &+= 1
         refreshEarlierHistory()
         refreshDerived()
-        Task { @MainActor [weak self] in
+        seekTask = Task { @MainActor [weak self] in
             // Whole pages, short of the place: the page read back after them holds it.
             let moved = await newerSpill.moveBottom(atLeast: skip - newerSpill.pageSize + 1, toTopOf: spill)
             guard let self else { return }

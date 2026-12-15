@@ -224,6 +224,7 @@ const FEATURES: &[&str] = &[
     crate::hub::MEDIA_READ_FEATURE,
     crate::hub::NATIVE_HISTORY_FEATURE,
     crate::hub::SUBAGENT_TRANSCRIPT_FEATURE,
+    crate::hub::SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE,
     crate::hub::cancel::PERSON_STOP_FEATURE,
     crate::hub::create_key::FEATURE,
     crate::hub::file_uploads::CHUNKS_FEATURE,

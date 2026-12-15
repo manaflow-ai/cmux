@@ -30,6 +30,18 @@ export function isWheelNotch(event: Pick<WheelEvent, "deltaY" | "deltaMode"> & {
 export const WHEEL_GLIDE_START_EVENT = "acpmux-wheel-glide-start";
 export const WHEEL_GLIDE_END_EVENT = "acpmux-wheel-glide-end";
 
+/// Whether the most recent wheel input in this document came from a notched mouse wheel.
+/// Starts `false` so fresh opens, restarts, and trackpad/Mos sessions mount with zero blocking
+/// (`{ passive: false }`) wheel listeners and get immediate compositor-threaded scrolling from frame 0.
+/// Once a notched mouse-wheel tick is seen, subsequent pane mounts stay armed for mouse-wheel users
+/// until a precise (trackpad/Mos) wheel event arrives.
+let preferNotchedWheel = false;
+
+/// Resets the cross-mount notched-wheel preference (tests).
+export function resetWheelGlidePreference(): void {
+  preferNotchedWheel = false;
+}
+
 function announce(node: HTMLElement, type: string): void {
   // A stand-in scroller (a unit test's) may have no document or events of its own.
   if (typeof node.dispatchEvent !== "function") return;
@@ -59,11 +71,13 @@ export type WheelMover = {
 /// listeners on unmount. Completed notches leave no timer or listener behind.
 ///
 /// Only a notched wheel needs to cancel the browser's scroll, and a wheel listener that may cancel
-/// makes WebKit send every wheel event to the page before it scrolls: a trackpad's scroll then
-/// waited for whatever the page was doing (an older page of history landing), and stopped (Leo
-/// 2026-10-29: "why is it sometimes blocking me from scrolling up further?"). So a passive listener
-/// watches the wheel, and the cancelling one is there until the first precise (trackpad, Mos) event
-/// and again from the next notch, which scrolls natively.
+/// makes Chromium and WebKit register a main-thread-blocking wheel hit-test rect over the entire
+/// scroller: a trackpad's scroll then waits for whatever the main thread is doing (initial hydration,
+/// an older page of history landing) instead of scrolling on the compositor thread (Leo 2026-10-29:
+/// "why is it sometimes blocking me from scrolling up further?"). So fresh panes mount passive-only
+/// (`watch` with `{ passive: true }`), giving trackpads and Mos compositor-threaded scrolling from
+/// frame 0; the first notched mouse-wheel tick scrolls natively and arms the cancelling listener
+/// (and keeps subsequent pane mounts armed until precise input returns).
 export function installWheelGlide(node: HTMLElement, mover?: WheelMover): { stop(): void; remove(): void } {
   const move: WheelMover = mover ?? {
     by: (distance, duration, curve, toEnd, finished) =>
@@ -138,17 +152,19 @@ export function installWheelGlide(node: HTMLElement, mover?: WheelMover): { stop
     ride = move.by(distance, duration, curve, wanted >= max, finished);
     if (gliding !== mine) ride = undefined;
   };
-  let armed = true;
-  node.addEventListener("wheel", onWheel, { passive: false });
+  let armed = preferNotchedWheel;
+  if (armed) node.addEventListener("wheel", onWheel, { passive: false });
   const watch = (event: WheelEvent) => {
     if (!event.deltaY || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     const now = performance.now();
     const notch = isWheelNotch(event);
     if (!notch) {
       lastPreciseAt = now;
+      preferNotchedWheel = false;
       stop();
     }
     const shouldArm = notch && (event.deltaMode !== 0 || now - lastPreciseAt >= 200);
+    if (shouldArm) preferNotchedWheel = true;
     if (shouldArm === armed) return;
     armed = shouldArm;
     if (shouldArm) node.addEventListener("wheel", onWheel, { passive: false });
@@ -160,7 +176,7 @@ export function installWheelGlide(node: HTMLElement, mover?: WheelMover): { stop
     remove: () => {
       stop();
       node.removeEventListener("wheel", watch);
-      node.removeEventListener("wheel", onWheel);
+      if (armed) node.removeEventListener("wheel", onWheel);
       armed = false;
     },
   };
