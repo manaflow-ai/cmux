@@ -2296,7 +2296,7 @@ class SlowSpill(unittest.TestCase):
         parsed, dropped = runner_pools.parse_value(runner_pools.render(spilled), self.POOLS)
         self.assertEqual(parsed[runner_pools.SLOW_KEY], spilled[runner_pools.SLOW_KEY])
         self.assertEqual(dropped, [])
-        bad = dict(spilled, **{runner_pools.SLOW_KEY: {"blacksmith-4vcpu-ubuntu-2404": runner_pools.iso(NOW),
+        bad = dict(spilled, **{runner_pools.SLOW_KEY: {"cmux-linux": runner_pools.iso(NOW),
                                                         self.M15: "x"}})
         parsed, dropped = runner_pools.parse_value(json.dumps(bad), self.POOLS)
         self.assertNotIn(runner_pools.SLOW_KEY, parsed)

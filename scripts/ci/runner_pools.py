@@ -604,7 +604,7 @@ def parse_value(raw: str | None, pools: Mapping[str, Mapping[str, Any]]) -> tupl
         good = {label: since for label, since in (slow.items() if isinstance(slow, dict) else ())
                 if isinstance(label, str) and SLOW_SPILL.match(label) and parse_time(since) is not None}
         if not isinstance(slow, dict) or len(good) != len(slow):
-            dropped.append(f"{VARIABLE}.{SLOW_KEY} holds entries that are not Blacksmith macOS label -> zoned time; "
+            dropped.append(f"{VARIABLE}.{SLOW_KEY} holds entries that are not Blacksmith macOS or Linux label -> zoned time; "
                            "dropped")
         if good:
             clean[SLOW_KEY] = dict(sorted(good.items()))
