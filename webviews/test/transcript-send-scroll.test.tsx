@@ -11,6 +11,11 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
+type TestResizeObserver = {
+  observed: Set<Element>;
+  trigger(entries: ResizeObserverEntry[]): void;
+};
+
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
   pretendToBeVisual: true,
@@ -36,7 +41,7 @@ const replacements: Record<string, unknown> = {
   },
   ResizeObserver: class {
     private cb: (entries?: ResizeObserverEntry[]) => void;
-    private observed = new Set<Element>();
+    observed = new Set<Element>();
     constructor(cb: (entries?: ResizeObserverEntry[]) => void) {
       this.cb = cb;
       resizeCallbacks.push(cb);
@@ -70,8 +75,8 @@ Object.assign(scope, replacements);
 
 let viewportHeight = 600;
 let viewportWidth = 760;
-const resizeCallbacks: (() => void)[] = [];
-const resizeObservers = new Set<InstanceType<(typeof replacements)["ResizeObserver"]>>();
+const resizeCallbacks: Array<(entries?: ResizeObserverEntry[]) => void> = [];
+const resizeObservers = new Set<TestResizeObserver>();
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
   configurable: true,
   get: () => viewportWidth,
@@ -412,6 +417,50 @@ test("sent turn keeps Thinking connected right under Working for and streaming r
     expect(liveAfterY).toBeGreaterThan(liveY);
     expect(liveAfter.style.top).toBe("0px");
     expect(liveAfter.style.transform).toMatch(/^translateY\(-?\d+(?:\.\d+)?px\)$/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("mounted Working for shrink moves Thinking without leaving a gap", async () => {
+  const base = turnsOf(12);
+  let rows = turnView([...base, row("user-13", "user", "A prompt with a shorter rendered body")], new Set(), {
+    working: true,
+  });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const placedY = (node: HTMLElement) => {
+    const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(node.style.transform);
+    return (
+      (Number.parseFloat(node.style.top) || 0) +
+      (Number.parseFloat(node.style.marginTop) || 0) +
+      (match ? Number.parseFloat(match[1]!) : 0)
+    );
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          working
+          sessionId="mounted-working-shrink"
+          rows={rows}
+          sends={1}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+
+    const worked = dom.window.document.querySelector<HTMLElement>('[data-row-id="worked-user-13"]')!;
+    const live = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
+    const before = placedY(live) - placedY(worked);
+    expect(before).toBeGreaterThan(0);
+
+    await fireRowResize(worked, 20);
+
+    const workedAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="worked-user-13"]')!;
+    const liveAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
+    expect(placedY(liveAfter) - placedY(workedAfter)).toBeLessThanOrEqual(100);
   } finally {
     await act(async () => root.unmount());
   }
