@@ -41,6 +41,9 @@ public struct RemoteTmuxRectsQueryPlanner: Sendable {
     public private(set) var windowQueriesInFlight = 0
     /// Windows staged since the last plan whose rects have not been asked for yet.
     public private(set) var owedWindows: Set<Int> = []
+    /// Whether this stream asks window by window however many windows are owed, because the
+    /// stream before it ended with a session query unanswered (see ``reset()``).
+    private var asksWindowByWindow = false
     /// The layout tmux last announced for each window whose tree is published or pending.
     private var stagedLayouts: [Int: RemoteTmuxRawLayoutKey] = [:]
 
@@ -111,7 +114,7 @@ public struct RemoteTmuxRectsQueryPlanner: Sendable {
         let windows = owedWindows.filter(awaitingQuery).sorted()
         owedWindows.removeAll()
         guard !windows.isEmpty else { return nil }
-        if windows.count >= sessionQueryMinimumWindows { return .session(windows) }
+        if windows.count >= sessionQueryMinimumWindows, !asksWindowByWindow { return .session(windows) }
         return .windows(windows)
     }
 
@@ -181,7 +184,13 @@ public struct RemoteTmuxRectsQueryPlanner: Sendable {
     }
 
     /// Returns to the empty state for a new control-mode client.
+    ///
+    /// If the last stream ended with a session query unanswered, the new one asks window by
+    /// window. A session reply can hold thousands of panes, and one larger than the parser's
+    /// command-block limit ends the stream, so asking for it again would end every stream after it.
     public mutating func reset() {
+        let sessionQueryWasLost = isSessionQueryInFlight
         self = Self(sessionQueryMinimumWindows: sessionQueryMinimumWindows)
+        asksWindowByWindow = sessionQueryWasLost
     }
 }
