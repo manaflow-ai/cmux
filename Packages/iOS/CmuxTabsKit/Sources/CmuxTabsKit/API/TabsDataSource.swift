@@ -191,6 +191,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// page keeps its own sideways drags the kit cannot see: a web page (its carousels, maps and
     /// sliders), a screen streamed from elsewhere, a key row. Default true.
     func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool
+    /// Whether the page of `id` can still zoom out (a web page zoomed in past its smallest zoom,
+    /// `TabsKitPageZoom.canZoomOut`). Read when the fingers of a pinch come down: a page that can
+    /// keeps the whole pinch (Safari's rule), so only a new pinch at its smallest zoom opens the
+    /// grid. `TabsKitNavigationState.isZoomedIn` counts the same. Default false.
+    func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool
 }
 
 extension TabsDataSource where Card == TabsKitThumbnailCard {
@@ -250,6 +255,7 @@ extension TabsDataSource {
     public func newTabUnavailable() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
     public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
+    public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool { false }
 }
 
 /// A finger that may start a page swipe to the tab beside it (`TabsDataSource.allowsContentPaging`).

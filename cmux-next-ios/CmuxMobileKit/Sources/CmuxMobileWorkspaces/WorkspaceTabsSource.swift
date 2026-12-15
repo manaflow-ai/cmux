@@ -1611,6 +1611,23 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return !model.coversWithSnapshot
     }
 
+    /// A web page on this iPhone (its own web view: opened here, or never the Mac's) that can still
+    /// zoom out keeps a pinch that starts on it, as Safari does; read as the fingers come down. The
+    /// Mac's mirrored page, a terminal and a chat answer false: their pinch keeps opening the grid.
+    public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool {
+        guard let tab = workspaceTab(id), tab.kind == .browser else { return false }
+        // The page on screen, picked as `kitFields` picks it: a tab opened here before its Mac made
+        // it has only its local page, even in a linked workspace.
+        let model = tab.isProvisional ? browsers[tab.id]
+            : nativeBrowser(tab) ?? (streamModel(tab) == nil ? browsers[tab.id] : nil)
+        guard let scroll = model?.webView.scrollView else { return false }
+        return Self.canZoomOut(scroll)
+    }
+
+    static func canZoomOut(_ scroll: UIScrollView) -> Bool {
+        TabsKitPageZoom.canZoomOut(zoomScale: scroll.zoomScale, minimumZoomScale: scroll.minimumZoomScale)
+    }
+
     /// A card touched or lifted, or a toolbar swipe heading to `id`: a terminal tab starts its
     /// Mac attach now (`TerminalTabContent.attachAhead`), so its page shows the Mac's screen
     /// in its first frames. A tab that shows its chat face needs no terminal attach.
