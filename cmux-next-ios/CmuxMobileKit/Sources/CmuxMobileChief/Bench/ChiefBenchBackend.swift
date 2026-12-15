@@ -436,10 +436,10 @@ struct ChiefBenchScript: Sendable {
             let linked = ConversationMarkdownLinks.extract(raw, mentions: [])
             let styled = ChiefMarkdownBold.render(linked.text, links: linked.links, mentions: linked.mentions)
             let tabled = ConversationMarkdownTables.extract(styled.text, runs: styled.runs, links: styled.links, mentions: styled.mentions)
-            message.text = tabled?.text ?? styled.text
-            message.textRuns = tabled?.runs ?? styled.runs
-            message.links = tabled?.links ?? styled.links
-            message.tables = tabled?.tables ?? []
+            message.text = tabled.text
+            message.textRuns = tabled.runs
+            message.links = tabled.links
+            message.tables = tabled.tables
         }
         if seq > 6, rng.below(100) < 3 { message.replyToID = Self.id(seq - 1 - rng.below(4)) }
         return message
@@ -455,10 +455,9 @@ struct ChiefBenchScript: Sendable {
     /// A report as Chief writes one: an opening paragraph, a list with bold labels, a link, a
     /// line of inline code and a closing paragraph (120 to 350 words).
     static func reportText(_ rng: inout Random, seq: Int) -> String {
-        func paragraph(_ count: Int) -> String { (0..<count).map { _ in rng.pick(sentences) }.joined(separator: " ") }
-        var parts = ["**Update \(seq).** " + paragraph(3 + rng.below(4))]
+        var parts = ["**Update \(seq).** " + paragraph(&rng, from: 3, upTo: 4)]
         let labels = ["Test", "Dev build", "Report", "Risk", "A PR", "Still running", "Checked so far", "Needs you"]
-        parts.append((0..<(3 + rng.below(5))).map { _ in "- **\(rng.pick(labels)):** \(paragraph(1 + rng.below(3)))" }.joined(separator: "\n"))
+        parts.append((0..<(3 + rng.below(5))).map { _ in "- **\(rng.pick(labels)):** \(paragraph(&rng, from: 1, upTo: 3))" }.joined(separator: "\n"))
         if rng.below(100) < 60 {
             parts.append("It is at [cmux#\(40_000 + seq)](https://github.com/manaflow-ai/cmux/pull/\(40_000 + seq)), and `cargo test -p \(rng.pick(crates)) \(rng.pick(tests))` passes.")
         }
@@ -466,8 +465,14 @@ struct ChiefBenchScript: Sendable {
             let rows = (0..<(2 + rng.below(3))).map { _ in "| \(rng.pick(agents)) | \(rng.pick(steps)) |" }
             parts.append("| Agent | State |\n| --- | --- |\n" + rows.joined(separator: "\n"))
         }
-        parts.append(paragraph(2 + rng.below(5)))
+        parts.append(paragraph(&rng, from: 2, upTo: 5))
         return parts.joined(separator: "\n\n")
+    }
+
+    /// `least` sentences and up to `more - 1` more.
+    static func paragraph(_ rng: inout Random, from least: Int, upTo more: Int) -> String {
+        let count = least + rng.below(more)
+        return (0..<count).map { _ in rng.pick(sentences) }.joined(separator: " ")
     }
 
     /// About 47 s apart, with a 3 h gap every 97 messages (a timestamp row).
