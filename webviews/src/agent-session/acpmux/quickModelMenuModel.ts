@@ -72,7 +72,7 @@ export type QuickMenu = {
   families?: QuickFamilies;
   /// The chat's agent CLI has an update (hq#2569 #12): a quiet footer under the list starts it, apart
   /// from the model choices and their held height.
-  update?: { text: string; run(): void };
+  update?: { text: string; run(): void; skip?(): void };
   /// Every agent CLI on this Mac with an update, the chat's own first (harnessUpdateList.ts): drawn
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;

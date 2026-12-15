@@ -336,6 +336,13 @@ impl Hub {
                     st.open_message = id.map(str::to_owned);
                 }
                 "session_info_update" => {
+                    // OpenCode retrying its provider: `_meta["opencode/retry"]` (`turn_retry.rs`).
+                    if let Some(retry) = update
+                        .pointer("/_meta/opencode~1retry")
+                        .and_then(|r| super::turn_retry::opencode_retry(r, crate::store::now_ms()))
+                    {
+                        retrying = Some(retry);
+                    }
                     if let Some((will_retry, err)) = codex_error(update) {
                         if will_retry {
                             retrying = Some(super::turn_retry::codex_retry(&err));
@@ -381,9 +388,11 @@ impl Hub {
                 }
             }
         }
-        // The model request failed and Codex tries again (`turn_retry.rs`).
+        // The model request failed and Codex or OpenCode tries again (`turn_retry.rs`).
         if let Some(retry) = retrying {
             self.end_capacity_retries(session, &retry);
+            // An OpenCode provider that never answered ends the turn (`turn_retry.rs`).
+            self.end_route_unanswered(session, &retry);
             self.turn_retrying(session, retry);
         }
         if let Some((old, new, notice)) = superseded {

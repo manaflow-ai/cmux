@@ -83,3 +83,55 @@ fn only_daemon_run_is_the_daemon() {
     assert!(!is_daemon_run(&os(&["ls"])));
     assert!(!is_daemon_run(&os(&[])));
 }
+
+#[test]
+fn a_cli_call_joins_the_daemon_only_where_it_weighs_more() {
+    let agent = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux-s1.scope";
+    let unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service";
+    // An agent's hook at weight 50, the daemon's unit at 1000: it moves.
+    assert!(join_target(agent, Some("50\n"), unit, Some("1000\n")));
+    // No cpu controller where the call runs: it counts as the default 100.
+    assert!(join_target(agent, None, unit, Some("1000")));
+    // Already there, or the daemon no heavier, or its weight unknown: it stays.
+    assert!(!join_target(unit, Some("1000"), unit, Some("1000")));
+    assert!(!join_target(agent, Some("100"), unit, Some("100")));
+    assert!(!join_target(agent, Some("50"), unit, None));
+    assert!(!join_target(agent, Some("50"), unit, Some("garbage")));
+    // Never the root cgroup, never an empty path.
+    assert!(!join_target(agent, Some("50"), "/", Some("1000")));
+    assert!(!join_target(agent, Some("50"), "", Some("1000")));
+}
+
+#[test]
+fn a_cli_calls_join_trace_names_both_cgroups_the_kernel_reported() {
+    let agent = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux-s1.scope";
+    let unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service";
+    assert_eq!(join_trace_line(true, Some(agent), Some(unit)), format!("moved {agent} {unit}\n"));
+    assert_eq!(
+        join_trace_line(false, Some(agent), Some(agent)),
+        format!("stayed {agent} {agent}\n")
+    );
+    // No unified cgroup (macOS, cgroup v1): a dash, so the line still has three fields.
+    assert_eq!(join_trace_line(false, None, None), "stayed - -\n");
+}
+
+#[test]
+fn a_cli_call_stays_put_when_the_daemons_cgroup_cannot_be_reached() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux-s1.scope";
+    let unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service";
+    let dir = |c: &str| root.path().join(c.trim_start_matches('/'));
+    std::fs::create_dir_all(dir(agent)).unwrap();
+    std::fs::write(dir(agent).join("cpu.weight"), "50\n").unwrap();
+    // No lingering user manager: the cgroup the daemon recorded is gone.
+    assert!(!join_at(root.path(), agent, unit));
+    // Its weight readable but its cgroup.procs not writable (here a directory): it stays.
+    std::fs::create_dir_all(dir(unit).join("cgroup.procs")).unwrap();
+    std::fs::write(dir(unit).join("cpu.weight"), "1000\n").unwrap();
+    assert!(!join_at(root.path(), agent, unit));
+    // Reachable: the call writes itself in.
+    std::fs::remove_dir(dir(unit).join("cgroup.procs")).unwrap();
+    std::fs::write(dir(unit).join("cgroup.procs"), "").unwrap();
+    assert!(join_at(root.path(), agent, unit));
+    assert_eq!(std::fs::read_to_string(dir(unit).join("cgroup.procs")).unwrap(), "0");
+}
