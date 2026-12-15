@@ -95,6 +95,8 @@ nonisolated final class MacScreenLoopbackSignaling: ScreenSignaling {
 nonisolated enum MacScreenLocalWindows {
     struct Window: Equatable, Sendable, Decodable {
         var id: UInt32
+        /// The owning process (`appPane.follow` tells a relaunched app's window by it).
+        var pid: Int32?
         var app: String?
         var bundle: String?
         var title: String
@@ -108,7 +110,8 @@ nonisolated enum MacScreenLocalWindows {
         }
 
         var asResolveArgument: [String: Any] {
-            ["id": id, "app": app ?? NSNull(), "bundle": bundle ?? NSNull(), "title": title, "width": width, "height": height]
+            ["id": id, "pid": pid ?? 0, "app": app ?? NSNull(), "bundle": bundle ?? NSNull(), "title": title, "width": width,
+             "height": height]
         }
     }
 

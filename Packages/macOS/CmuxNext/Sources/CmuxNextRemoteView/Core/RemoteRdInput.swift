@@ -59,6 +59,14 @@ public nonisolated final class RemoteRdInput {
             raw.dy = dy
             raw.precise = precise ? 1 : 0
             code = cmux_rd_input_push(handle, &raw, &seq)
+        case let .scrollPhased(dx, dy, precise, phase, momentum):
+            raw.kind = UInt32(CMUX_RD_INPUT_SCROLL_PHASED)
+            raw.dx = dx
+            raw.dy = dy
+            raw.precise = precise ? 1 : 0
+            raw.phase = phase
+            raw.momentum = momentum
+            code = cmux_rd_input_push(handle, &raw, &seq)
         case let .text(text):
             raw.kind = UInt32(CMUX_RD_INPUT_TEXT)
             var utf8 = Array(text.utf8)
