@@ -386,7 +386,7 @@ export default function NextLandingPage() {
               </Link>
               <h2
                 id="next-ios-heading"
-                className="mt-2 text-xl font-semibold tracking-tight text-foreground sm:text-2xl text-balance"
+                className="mt-2 text-lg leading-relaxed text-foreground text-balance"
               >
                 {tIos("tagline")}
               </h2>
