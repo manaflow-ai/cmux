@@ -348,7 +348,7 @@ public final class AuthCoordinator {
         // (`CMUX_UITEST_STACK_EMAIL` / `CMUX_UITEST_STACK_PASSWORD`), never from
         // the source: with neither set, `42` is an ordinary email.
         if launch.includesDevAuth,
-           email.trimmingCharacters(in: .whitespacesAndNewlines) == "42",
+           email == "42",
            let creds = CMUXAuthAutoLoginCredentials(
                environment: launch.environment,
                clearAuth: false,

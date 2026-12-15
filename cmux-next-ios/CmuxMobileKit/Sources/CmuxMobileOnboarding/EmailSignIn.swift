@@ -217,7 +217,8 @@ struct EmailCodeStep: View {
                 // The root plays sign-in's one success haptic as the next screen arrives.
                 try await auth.verifyCode(value)
             } catch {
-                self.error = CmuxMobileAuthModel.message(for: error) ?? "That code didn't work. Try again."
+                guard let message = CmuxMobileAuthModel.message(for: error) else { return }
+                self.error = message
                 theme.haptics.error()
                 shakes += 1
                 code = ""
