@@ -119,6 +119,9 @@ jobs:
       # `true` when no changed path reaches an iOS target (pr_router.py ios_fast_skip): pr-pipeline.yml's ios fast verdict
       # runner skips instead of taking a runner to plan nothing.
       ios_fast_skip: ${{ steps.route.outputs.ios_fast_skip }}
+      # `true` when a landing head changes the CmuxMobileKit tests' inputs (pr_router.py kit_gate): pr-pipeline.yml's
+      # `ios` (cut to ios-kit) and `ios macos` jobs run the kit before the merge.
+      kit: ${{ steps.route.outputs.kit }}
       # The machine channel's plan for this head (scripts/ci/cmux-machine-channel-pr-plan.sh), when the route
       # starts it; empty when it does not or the step failed, and cmux-machine-channel.yml's plan job answers then.
       machine_channel_build: ${{ steps.machine-channel.outputs.build }}
@@ -163,8 +166,6 @@ jobs:
             scripts/ci/fast_track.py
             scripts/ci/risk_tier.py
             scripts/ci/ci_steps.py
-            scripts/ci/result_key.py
-            scripts/ci/git_tree.py
             scripts/ci/check_reusable_workflow_permissions.py
             scripts/ci/deadline_http.py
             scripts/ci/cmux-machine-channel-pr-plan.sh
@@ -336,6 +337,8 @@ jobs:
           # A landing head of the affected tier runs the step table's nightly-mirroring steps its change routes
           # (pr_router.py NIGHTLY_GATE_JOBS); 0 turns that off.
           CI_NIGHTLY_GATE_ON_LAND: ${{ vars.CI_NIGHTLY_GATE_ON_LAND || '1' }}
+          # The kit gate (pr_router.py kit_gate): a landing head that changes the kit tests' inputs runs the kit; 0: off.
+          CI_KIT_ON_PR: ${{ vars.CI_KIT_ON_PR || '1' }}
           # 1: a ready-to-land head runs the full tier again; unset or 0: it runs the affected tier and the full tier
           # runs hourly on feat-cmux-next (head_tier.py hourly full tier rule, cmux-next-hourly-full-tier.yml).
           CI_LAND_FULL_PER_PR: ${{ vars.CI_LAND_FULL_PER_PR || '0' }}
@@ -1220,6 +1223,8 @@ jobs:
       jobs: ${{ needs.route.outputs.table || '' }}
       only: ${{ needs.route.outputs.only || '' }}
       ios_fast_skip: ${{ needs.route.outputs.ios_fast_skip == 'true' }}
+      # The kit gate (pr_router.py kit_gate): a landing head that changes the kit tests' inputs runs `ios` and `ios macos`.
+      kit: ${{ needs.route.outputs.kit == 'true' }}
     secrets:
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -1288,6 +1293,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           path: .ci-sparse/pr-router-ios-fast-status
           fetch-depth: 1
@@ -1300,8 +1306,6 @@ jobs:
             scripts/ci/proof_record.py
             scripts/ci/gate_read.py
             scripts/ci/ci_steps.py
-            scripts/ci/result_key.py
-            scripts/ci/git_tree.py
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             ci/steps.toml

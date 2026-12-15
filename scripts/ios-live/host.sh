@@ -1694,8 +1694,49 @@ supervise_one() {
 # Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock. The disk
 # cap first: a relaunch on a loaded host can take 40 min (cmux11s-mac-mini, 2026-12-04: 2303611 ms), and the cap must not
 # wait behind it (its trim runs detached).
+# The pairs' launchd hold runs bin/pair-host.sh, a copy only pair-install wrote, and pair-install runs only after a
+# pair-up that built: a copy from before a build fix failed at every tip and so was never replaced (a pair host's
+# pair 1 ran its 2026-12-01 copy for 13 days, "not built (failed at ...)" every 5 min). The supervisor is the copy every
+# take keeps at the newest supervisor_version, so it puts itself in the keeper's place when the keeper's is older; the
+# running hold keeps its open file (a new inode) and its next start, or its heal's pair-start, runs this one.
+pair_keeper_sync() {
+  local keeper="$base_root/bin/pair-host.sh" v
+  [[ -f "$keeper" && "$self" != "$keeper" ]] || return 0
+  v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$keeper" 2>/dev/null || true; } | head -n 1)"
+  (( ${v:-0} < supervisor_version )) || return 0
+  cp "$self" "$keeper.tmp" && mv "$keeper.tmp" "$keeper" || { rm -f "$keeper.tmp"; return 0; }
+  echo "ios-live supervise: $(date -u +%FT%TZ) pair keeper bin/pair-host.sh: version ${v:-0} -> $supervisor_version (the supervisor's copy)"
+}
+
+# The supervisor follows the tip (supervisor_version 15): it was replaced only by a slot-take whose client is newer, so
+# a host nobody took kept its copy for days (2026-12-14: no slot host ran 14, merged at 11:44Z, by 23:00Z; one ran 11
+# from 2026-12-06), and pair_keeper_sync, which only a 14 runs, never reached its pairs. At most every 5 min it reads
+# scripts/ios-live/host.sh at the fleet mirror's tip and, when that copy's supervisor_version is higher than the
+# installed one's and it parses (bash -n), puts it in bin/supervise-host.sh (tmp + mv: this pass keeps its open file;
+# launchd's next start runs the tip's). No mirror, no tip or an older tip: nothing changes.
+supervisor_follow_tip() {
+  local bin="$base_root/bin/supervise-host.sh" stamp="$base_root/logs/self-update.stamp" tip v have tmp
+  [[ -f "$bin" && -d "$mirror" ]] || return 0
+  python3 -I -c 'import os, sys, time
+sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 300 else 1)' "$stamp" 2>/dev/null && return 0
+  touch "$stamp" 2>/dev/null || true
+  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null)" || return 0
+  tmp="$bin.tip.$$"
+  git -C "$mirror" show "$tip:scripts/ios-live/host.sh" >"$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+  v="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$tmp" 2>/dev/null || true; } | head -n 1)"
+  have="$( { sed -n 's/^supervisor_version=\([0-9]*\).*/\1/p' "$bin" 2>/dev/null || true; } | head -n 1)"
+  if (( ${v:-0} > ${have:-0} )) && bash -n "$tmp" 2>/dev/null; then
+    mv "$tmp" "$bin" || { rm -f "$tmp"; return 0; }
+    echo "ios-live supervise: $(date -u +%FT%TZ) supervisor bin/supervise-host.sh: version ${have:-0} -> $v (the tip ${tip:0:12})"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 supervise_all() {
   local d n
+  supervisor_follow_tip
+  pair_keeper_sync
   # The disk cap before each supervise-one too: a relaunch can hold the pass for half an hour, and launchd starts no
   # other pass meanwhile, so holds are renewed and released on time.
   disk_cap_tick
@@ -2260,7 +2301,13 @@ plist_label=com.cmux.ios-live.supervise
 # disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
 # 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
 # launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
-supervisor_version=13
+# 14: the pairs' keeper copy (bin/pair-host.sh, which only pair-install wrote) follows this one (pair_keeper_sync): a
+# copy from before a fix never builds at the tip, so pair-install never ran again to replace it (a pair host's
+# pair 1 ran its 2026-12-01 copy, without submodule_at_gitlink, and failed at every tip until 2026-12-14).
+# 15: the supervisor follows the tip (supervisor_follow_tip): it reads this file at the fleet mirror's tip and installs
+# itself when that copy's version is higher, so a host nobody takes no longer keeps an old supervisor (and its pairs'
+# keeper copies) for days.
+supervisor_version=15
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"

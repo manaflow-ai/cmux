@@ -101,6 +101,7 @@ jobs:
     steps:
       - name: Checkout routing inputs
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -137,6 +138,7 @@ jobs:
       - name: Checkout the full tree for changed tests
         if: steps.candidates.outputs.full == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -149,8 +151,8 @@ jobs:
 
       - name: Verify the full checkout for changed tests
         if: steps.candidates.outputs.full == 'true'
-        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router
-        # (scripts/ci/detect_ci_change_areas.py _tree_is_complete) read this tree as narrow, narrowed it to
+        # "/*" materializes every path but leaves core.sparseCheckout on, so the change-areas router's
+        # _tree_is_complete read this tree as narrow, narrowed it to
         # .github/checkout-lean.json and answered "could not search": tests/test_ci_change_areas.py went red
         # here and nowhere else (cmux#76071, runs 49131470817 and 49136180230). Every path is checked out, so
         # disabling sparse checkout fetches nothing and makes this the plain tree the tests expect.
