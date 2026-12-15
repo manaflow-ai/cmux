@@ -62,8 +62,8 @@ extension WorkspaceProjection {
     /// `stale`, and the list is read as pages, unless everything adds up: the reply answers a
     /// `have` (`held`), gives a place and the Mac's order, every row `asked` named is still held
     /// with that digest (an event that patched one while the reply was on its way took its
-    /// digest), and each renumbered row is one of them with exactly as many slot places as the
-    /// Mac sent numbers.
+    /// digest), every held row the Mac lists was named or comes whole, and each renumbered row
+    /// is a named one with exactly as many slot places as the Mac sent numbers.
     public func caughtUp(holding reply: Data, asked: Held) -> CaughtUp {
         guard holdsList, let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
               object["ok"] as? Bool != false else { return .stale }
@@ -87,6 +87,13 @@ extension WorkspaceProjection {
             // or the catch-up is `behind` and asked again.
             guard let at = places[id] else { continue }
             guard values[at][Self.digestField] as? String == digest else { return .stale }
+        }
+        // A row held that the Mac lists, was not told of (it has no digest here: this phone
+        // changed it) and did not send: it would stay as this phone made it. The Mac sends every
+        // row it was not told of, so this is a reply to another `have`.
+        let sent: Set<Int> = Set(changed.compactMap { $0["id"] as? Int })
+        for id in (delta["order"] as? [Int] ?? []) where places[id] != nil && said[id] == nil && !sent.contains(id) {
+            return .stale
         }
         for (index, entry) in renumbered.enumerated() {
             guard let id = entry.first, let at = places[id], let digest = said[id],

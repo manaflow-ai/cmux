@@ -230,6 +230,46 @@ fn a_have_that_does_not_add_up_is_refused_or_answered_whole() {
     assert_eq!(reply["changed"].as_array().unwrap().len(), 2);
 }
 
+/// A digest held for a row that is not the daemon's row of that id is a row to send whole,
+/// never numbers for it: the digest of an older version of the row, and the digest of another
+/// row (what a client that mixed its rows up, or two rows that shared a digest, would say).
+/// An id the daemon does not have is `removed`, and a row the client did not name comes whole.
+#[test]
+fn a_held_digest_that_is_not_the_rows_is_answered_with_the_row() {
+    let before = tree(vec![row(1, 100, "vim"), row(2, 200, "vim"), row(3, 300, "vim")]);
+    let (rows, _) = held(&before);
+    let digest = |at: usize| rows[at][ROW_DIGEST_FIELD].as_str().unwrap().to_string();
+    // Row 1 says row 2's digest, row 2 says its own from before its title changed, and row 9
+    // is no row; row 3 is not named.
+    let mixed = Have { ids: vec![1, 2, 9], digests: [digest(1), digest(1), digest(0)].concat() };
+    let after = tree(vec![row(1, 5_000, "vim"), row(2, 5_100, "cargo test"), row(3, 5_200, "vim")]);
+    let reply = held_reply(&after, &mixed, RowShape::Slim2Stamped, "e", 2).unwrap();
+    let ids = |key: &str| {
+        reply[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e.get("id").unwrap_or(e).as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids("changed"), vec![1, 2, 3], "{reply}");
+    assert_eq!(ids("removed"), vec![9]);
+    assert_eq!(reply["renumbered"], json!([]), "no numbers for a row whose digest is another's");
+    let (rows_now, _) = held(&after);
+    assert_eq!(reply["changed"], json!(rows_now), "each as a fresh read gives it");
+    // The same ids with their own digests: numbers only.
+    let reply = held_reply(
+        &after,
+        &Have { ids: vec![1, 3], digests: [digest(0), digest(2)].concat() },
+        RowShape::Slim2Stamped,
+        "e",
+        2,
+    )
+    .unwrap();
+    assert_eq!(reply["renumbered"].as_array().map(Vec::len), Some(2), "{reply}");
+    assert_eq!(reply["changed"].as_array().map(Vec::len), Some(1), "row 2, not named");
+}
+
 /// Through the daemon: a connection that declared the digest reads rows with `h`, asks with
 /// `have` and is answered a catch-up with a cursor that its next `since` continues from; a
 /// connection that did not declare it is told `since_stale`.

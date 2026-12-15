@@ -217,6 +217,29 @@ import Testing
         }
     }
 
+    /// A held row that is stale and that nothing vouches for is never kept: a row this phone
+    /// changed has no digest, so the Mac must send it whole; a reply that lists it and does not
+    /// (the answer to another `have`, or a Mac that took another row's digest for it) is not
+    /// merged, and the list is read as pages.
+    @Test func aStaleHeldRowTheMacDidNotSendIsNotKept() async throws {
+        let mac = CatchUpMac(workspaces: 12, digests: true)
+        let projection = WorkspaceProjection()
+        try await projection.reset(snapshot: try listed(mac).reply, macID: "held-stale-row")
+        let whole = try #require(await projection.have())
+        _ = try await projection.apply(.titleChanged(surface: 7, title: "typed here"), agents: AgentStates(), activity: [:])
+        let have = try #require(await projection.have())
+        #expect(!have.ids.contains(7))
+        mac.restart(renumbering: false)
+        // The Mac answers as if row 7 had been named with the digest it has: nothing sent for it.
+        let reply: Data = try answer(mac, whole)
+        #expect(mac.lastHave.changed == 0 && mac.lastHave.renumbered == 0)
+        let caught: WorkspaceProjection.CaughtUp = await projection.caughtUp(holding: reply, asked: have)
+        guard case .stale = caught else {
+            Issue.record("a row this phone changed stayed as it made it")
+            return
+        }
+    }
+
     /// A reply that does not add up is not merged: the list is read as pages.
     @Test func aReplyThatDoesNotAddUpIsNotMerged() async throws {
         let mac = CatchUpMac(workspaces: 12, digests: true)
