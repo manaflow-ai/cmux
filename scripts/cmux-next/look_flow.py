@@ -85,14 +85,23 @@ def click_problems(steps: list) -> list[str]:
     click-sent-is-not-click-landed.md). cmux#77990's composer look clicked the chip's Remove, every step said ok, and
     its composer-removed shot still showed the picture; the base copy's first read of the window had 45 nodes, none
     of the page's, and failed. So in a flow a click on an element first waits for that element with a `look` step,
-    and every click is read back by a `look` step before the flow's next shot (or its end)."""
+    and every click is read back by a `look` step before the flow's next shot (or its end).
+
+    A look counts every match, so it takes no "nth" (the capture kit, cmuxterm-hq build-fleet/pr_capture/
+    nightly_steps.py check_look, refuses one): the look before a click with "nth" N waits for the click's element
+    without the nth (the page has the element), and the click then picks the Nth match. cmux#83647's look planned
+    with the annotation flow's nth on both and the kit refused it at capture, 25 minutes into the step."""
     out = []
     for index, step in enumerate(steps):
+        look = step.get("look") if isinstance(step, dict) else None
+        if isinstance(look, dict) and isinstance(look.get("element"), dict) and "nth" in look["element"]:
+            out.append(f"step {index}: a look counts every match; its element takes no nth")
         click = step.get("click") if isinstance(step, dict) else None
         if not isinstance(click, dict):
             continue
         element = click.get("element")
         if isinstance(element, dict):
+            element = {key: value for key, value in element.items() if key != "nth"}
             waited = next((s for s in reversed(steps[:index]) if isinstance(s, dict) and ("look" in s or "click" in s)),
                           None)
             look = waited.get("look") if waited else None

@@ -1775,7 +1775,4 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
-// The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
-// a page starts a turn.
-
 include!("inbox_tests_tail.rs");

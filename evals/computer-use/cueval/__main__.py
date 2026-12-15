@@ -7,7 +7,7 @@ import argparse
 import json
 import sys
 
-from . import report, runner, selftest, tooltier
+from . import multi_agent, report, runner, selftest, tooltier
 from .tasks import load_tasks
 
 
@@ -22,6 +22,11 @@ def main(argv=None) -> int:
     t.add_argument("--arm", required=True)
     t.add_argument("--out", default="out")
     t.add_argument("--settle", type=float, default=0.5, help="seconds to wait before reading a state that must not change")
+
+    m = sub.add_parser("multi-agent", help="two scripted agents, two windows and a person, leases off and on (needs a display)")
+    m.add_argument("--arm", default="cmux-cu")
+    m.add_argument("--out", default="out")
+    m.add_argument("--settle", type=float, default=0.3)
 
     ls = sub.add_parser("list", help="list tasks")
     ls.add_argument("--split", default="all")
@@ -58,6 +63,15 @@ def main(argv=None) -> int:
             print(f"{'PASS' if r['ok'] else 'FAIL'} {r['case']:24} {r['detail'][:140]}")
         print(f"{sum(r['ok'] for r in rs)}/{len(rs)} passed; report: {report.render(a.out)}")
         return 0 if all(r["ok"] for r in rs) else 1
+    if a.cmd == "multi-agent":
+        proven, rows = multi_agent.run(a.arm, a.out, settle=a.settle)
+        for r in rows:
+            print(f"{'PASS' if r['ok'] else 'FAIL'} {r['scenario']:22} leases={r['leases']:8} "
+                  f"interference={r.get('interference')} throughput_tpm={r.get('throughput_tpm')} "
+                  f"person_undisturbed={r.get('person_undisturbed')} wait_wake_ms={r.get('wait_wake_ms')}")
+        print("proven: every scenario fails without leases and passes with them" if proven
+              else "NOT proven: a scenario passed without leases or failed with them")
+        return 0 if proven else 1
     if a.cmd == "list":
         for t in load_tasks(split=a.split):
             print(f"{t['id']:28} {t['split']:8} {','.join(t['platforms']):20} {t['title']}")

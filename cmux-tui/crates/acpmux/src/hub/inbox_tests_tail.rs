@@ -1,3 +1,6 @@
+// The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
+// a page starts a turn.
+
 fn page_msg<'a>(
     class: PromptClass,
     from: &'a str,
@@ -11,8 +14,6 @@ fn page_msg<'a>(
         human: false,
         fire: false,
         title: None,
-        condition: None,
-        severity: None,
         text,
     }
 }
@@ -184,89 +185,6 @@ async fn an_identical_program_fire_folds_and_repages_after_an_hour() {
     let inbox = session.inbox();
     let new: Vec<&Item> = inbox.items.iter().collect();
     assert!(!render(&new).0.contains("[blocker]"), "a fold is no blocker again");
-}
-
-#[test]
-fn runner_var_fires_fold_by_condition_and_humans_always_page() {
-    use page_rule::Verdict::*;
-
-    let mut folds = page_rule::Folds::default();
-    let mut notices = Vec::new();
-    for (n, body) in [
-        "FIRE: runner cmux-linux-1 is offline",
-        "FIRE: runner cmux-linux-2 is offline",
-        "FIRE: runner cmux-linux-3 is offline",
-        "FIRE: runner cmux-linux-1 still offline (12m)",
-        "FIRE: runner cmux-linux-2 still offline (13m)",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut message = page_msg(PromptClass::Block, "now_runner_vars", false, body);
-        message.fire = true;
-        message.title = Some("Dead CI runners");
-        message.condition = Some("cmux-linux-1, cmux-linux-2, cmux-linux-3");
-        message.severity = Some("fire");
-        notices.push(message);
-        let message = notices.last().unwrap();
-        let verdict = page_rule::judge(&folds, message, 10_000 + n as u64);
-        assert_eq!(verdict, Some(if n == 0 { Page } else { Fold }), "{body}");
-        page_rule::record(&mut folds, message, verdict.unwrap(), 10_000 + n as u64);
-    }
-
-    let mut leo =
-        page_msg(PromptClass::Block, "Leo", false, "FIRE: runner cmux-linux-1 is offline");
-    leo.fire = true;
-    leo.human = true;
-    leo.title = Some("Dead CI runners");
-    leo.condition = Some("cmux-linux-1, cmux-linux-2, cmux-linux-3");
-    leo.severity = Some("fire");
-    assert_eq!(page_rule::judge(&folds, &leo, 20_000), Some(Page));
-    assert_eq!(page_rule::judge(&folds, &leo, 20_001), Some(Page));
-}
-
-#[test]
-fn acknowledged_condition_stays_quiet_until_clear_and_return_or_new_cause() {
-    use page_rule::Verdict::*;
-
-    let mut fire = page_msg(PromptClass::Block, "now_runner_vars", false, "FIRE: runners offline");
-    fire.fire = true;
-    fire.title = Some("Dead CI runners");
-    fire.condition = Some("cmux-linux-1, cmux-linux-2");
-    fire.severity = Some("fire");
-    let ack = InboxAck {
-        condition: page_rule::condition_key(&fire),
-        actor: "coord".into(),
-        why: Some("seen and owned".into()),
-        at: 1,
-        severity: page_rule::severity_rank(&fire),
-        causes: page_rule::causes(&fire),
-    };
-
-    let (verdict, clear) = page_rule::apply_ack(&ack, &fire, Some(Page));
-    assert_eq!(verdict, Some(Fold), "an acknowledged FIRE stays quiet");
-    assert!(!clear);
-
-    let mut clear_notice = fire;
-    clear_notice.fire = false;
-    clear_notice.severity = Some("info");
-    let (verdict, clear) = page_rule::apply_ack(&ack, &clear_notice, Some(Hold));
-    assert_eq!(verdict, Some(Hold));
-    assert!(clear, "a clear removes the acknowledgement");
-    assert_eq!(page_rule::judge(&page_rule::Folds::default(), &fire, 10), Some(Page));
-
-    let mut new_cause = fire;
-    new_cause.condition = Some("cmux-linux-1, cmux-linux-2, cmux-linux-3");
-    let (verdict, clear) = page_rule::apply_ack(&ack, &new_cause, Some(Page));
-    assert_eq!(verdict, Some(Page));
-    assert!(!clear, "a new dead runner is a new cause");
-
-    let mut raised = fire;
-    let warn_ack = InboxAck { severity: 1, ..ack };
-    raised.severity = Some("fire");
-    let (verdict, clear) = page_rule::apply_ack(&warn_ack, &raised, Some(Page));
-    assert_eq!(verdict, Some(Page));
-    assert!(!clear, "a severity rise pages again");
 }
 
 /// Fail open: what the rule cannot read has no verdict, and wakes as before the rule.
@@ -972,4 +890,44 @@ async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
         assert_eq!(!p1.noticed, lost, "lost: {lost}");
         assert_eq!(inbox.refusals, u32::from(lost));
     }
+}
+
+/// A notice whose turn is cut is held by the automatic continuation, then answered by that
+/// continuation's result rather than by the first transport error.
+#[tokio::test]
+async fn a_notice_waits_for_its_automatic_continuation() {
+    let (hub, session) = hub_with_chat("retry-notice");
+    let notice = "inbox-notice-retry";
+    {
+        let mut inbox = session.inbox();
+        let mut it = item("p1", "t", "other", PromptClass::Result, now_ms(), "please review");
+        it.noticed = true;
+        inbox.items.push(it);
+        inbox.written.push(notice.to_owned());
+        inbox.carrying.push(Carry {
+            notice: notice.to_owned(),
+            ids: vec!["p1".to_owned()],
+            steer: false,
+            waiters: Vec::new(),
+        });
+    }
+    hub.set_ending_for_test(&session, Some("cut"));
+    let cut = RpcError::internal("stream disconnected");
+    hub.notice_done(&session, notice, &["p1".to_owned()], Err(cut));
+    {
+        let inbox = session.inbox();
+        assert!(inbox.written.iter().any(|id| id == notice));
+        assert!(inbox.carrying.iter().any(|carry| carry.notice == notice));
+        assert!(inbox.items[0].answered.is_none());
+    }
+
+    hub.set_ending_for_test(&session, None);
+    hub.inbox_auto_resume_done(&session, notice, Ok(json!({"stopReason": "end_turn"})));
+    let inbox = session.inbox();
+    assert!(inbox.written.is_empty());
+    assert!(inbox.carrying.is_empty());
+    assert_eq!(
+        inbox.items[0].answered.as_ref().unwrap().as_ref().as_ref().unwrap()["stopReason"],
+        "end_turn"
+    );
 }

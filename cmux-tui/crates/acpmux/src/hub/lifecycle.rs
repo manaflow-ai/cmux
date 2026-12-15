@@ -5,7 +5,9 @@ use super::policy_mode::refusal_record;
 use super::*;
 
 use super::adoption::{Adoption, adopted_in, start_folder};
-use super::new_request::{claude_resume_refusal, suffixed_name_among, unique_name_among};
+use super::new_request::{
+    claude_resume_refusal, suffixed_name_with_evicted, unique_name_with_evicted,
+};
 // `turns.rs` names it here.
 pub(super) use super::new_request::profile_takes_model_at_spawn;
 use super::resolve::{Draft, Resolved, draft_meta};
@@ -444,14 +446,12 @@ impl Hub {
         let stores = super::adoption::store_families(&*self.config.read().await);
         // An evicted chat this create may meet (its id, key, name, or adopted agent session) is
         // back in memory first, so the checks below see it as they did (`evict.rs`).
-        self.rehydrate_where(|m| {
-            m.id == id
-                || (create_key.is_some() && m.create_key == create_key)
-                || name.as_deref().is_some_and(|n| m.name == n)
-                || adopt.as_ref().is_some_and(|a| {
-                    m.agent_session_id.as_deref() == Some(a.agent_session_id.as_str())
-                })
-        });
+        self.rehydrate_for_create(
+            &id,
+            create_key.as_deref(),
+            name.as_deref(),
+            adopt.as_ref().map(|a| a.agent_session_id.as_str()),
+        );
         // Pick or check the name and insert under one lock, so concurrent
         // creations can never publish the same name twice.
         let session = {
@@ -490,7 +490,7 @@ impl Hub {
                     // A placed or forwarded start keeps its name, suffixed (`NAME-2`), never the
                     // agent's; any other start is refused, so `new --reuse` finds the one running.
                     let n = if taken && suffix_taken_name {
-                        suffixed_name_among(&sessions, &self.evicted.names(), &n)
+                        suffixed_name_with_evicted(&sessions, &self.evicted, &n)
                     } else if taken {
                         return Err(RpcError::invalid_params(format!(
                             "session name {n:?} is taken"
@@ -507,10 +507,10 @@ impl Hub {
                 None => match self
                     .pool_claimed_name(&id)
                     .filter(|n| !sessions.values().any(|s| s.read_meta(|m| m.name == *n)))
-                    .filter(|n| !self.evicted.any_keys(|m| m.name == *n))
+                    .filter(|n| !self.evicted.has_name(n))
                 {
                     Some(n) => n,
-                    None => unique_name_among(&sessions, &self.evicted.names(), agent),
+                    None => unique_name_with_evicted(&sessions, &self.evicted, agent),
                 },
             };
             meta.wait_start = wait_start;
@@ -814,7 +814,16 @@ impl Hub {
     }
 
     pub(super) fn unique_name(&self, agent: &str) -> String {
-        unique_name_among(&self.sessions.lock().unwrap(), &self.evicted.names(), agent)
+        // The resident names first, then the tier's index with the map unlocked: one lock is
+        // never held while waiting on the other (`Hub::session_count`).
+        let resident: std::collections::HashSet<String> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .map(|s| s.read_meta(|m| m.name.clone()))
+            .collect();
+        self.evicted.first_free_agent_name(&resident, agent)
     }
 
     /// The session's agent, for a request that came when the session had been stopped `stops`

@@ -1171,6 +1171,13 @@ pub mod method {
     pub const MUX_GOAL_SET: &str = "_acpmux/goal/set";
     pub const MUX_GOAL_UPDATE: &str = "_acpmux/goal/update";
     pub const MUX_GOAL_GET: &str = "_acpmux/goal/get";
+    /// Persistent local artifact store (`artifact_store.rs`, `server/artifacts.rs`).
+    pub const ARTIFACT_CREATE: &str = "artifact/create";
+    pub const ARTIFACT_UPDATE: &str = "artifact/update";
+    pub const ARTIFACT_LIST: &str = "artifact/list";
+    pub const ARTIFACT_GET: &str = "artifact/get";
+    pub const ARTIFACT_DELETE: &str = "artifact/delete";
+    pub const ARTIFACT_EXPORT: &str = "artifact/export";
     /// A chat's packed history read back: an outline, a range's digest or one record by seq
     /// (`server/history.rs`, `hub/compaction_outline.rs`).
     pub const MUX_HISTORY_READ: &str = "_acpmux/history/read";
