@@ -199,10 +199,12 @@ export function classicEditionHref(path: string, launched: boolean = nextEdition
 
 /**
  * Whether a page path (without its locale) is on cmux NEXT's copy of the site after launch: the
- * home page and /next/... Every other path is classic cmux's.
+ * home page, the iOS companion page at /ios, and /next/...
  */
 export function isNextEditionPath(path: string, launched: boolean = nextEditionLaunched): boolean {
-  return launched && (path === "/" || stripPrefix(path, nextEditionPrefix) !== null);
+  return launched && (
+    path === "/" || trimTrailingSlash(path) === "/ios" || stripPrefix(path, nextEditionPrefix) !== null
+  );
 }
 
 /**
