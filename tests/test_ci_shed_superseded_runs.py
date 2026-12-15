@@ -255,5 +255,81 @@ class PartialBranchListTests(unittest.TestCase):
         self.assertLess(loop.index("gh.branch_exists(branch)"), loop.index("gh.cancel(run[\"id\"])"))
 
 
+class StartedBaseRunReadsTests(unittest.TestCase):
+    """2026-12-15: sweep 49605854870 spent 171 calls of the repository's shared GITHUB_TOKEN hour (about 1,000 an
+    hour at six sweeps) and cancelled nothing. 165 were GET .../runs/ID/jobs: each of its 78 superseded-base candidates
+    was read twice in a row (once for unstarted(), once for base_started()), and 75 of them were base push runs that
+    had already started, so every later sweep read them twice again. A started base push run is never shed
+    (base_started() only grows), so one read per candidate is enough, and a run once read as started needs no read."""
+
+    TIPS = dict({f"lane/{i}": "x" for i in range(1000)}, main="m", **{"feat-cmux-next": "newer-tip"})
+
+    def started_runs(self, n):
+        return [base_run(id=1000 + i, path=".github/workflows/ci.yml", name="CI", head_sha=f"old{i}",
+                         created_at=f"2026-12-15T17:{i % 60:02d}:00Z") for i in range(n)] + [
+            base_run(id=9999, path=".github/workflows/ci.yml", name="CI", head_sha="newer-tip",
+                     created_at="2026-12-15T18:00:00Z")]
+
+    STARTED = [{"status": "completed", "runner_id": 7, "steps": [{"name": "x"}], "name": "gate"},
+               {"status": "queued", "runner_id": 0, "steps": [], "name": "build"}]
+
+    def sweep(self, runs, started_file, jobs=STARTED):
+        tips = self.TIPS
+
+        class FakeGitHub:
+            reads: list[int] = []
+            cancelled: list[int] = []
+            remaining = limit = None
+            limited = None
+
+            def __init__(self, *_a):
+                self.calls = 0
+
+            def branch_tips(self):
+                return tips
+
+            def queued_runs(self, _since, _until, status="queued"):
+                return [r for r in runs if r["status"] == status], 0
+
+            def can_spend_on_reads(self, _pct):
+                return True
+
+            def run_jobs(self, run_id):
+                FakeGitHub.reads.append(run_id)
+                self.calls += 1
+                return [dict(job) for job in jobs]
+
+            def cancel(self, run_id):
+                FakeGitHub.cancelled.append(run_id)
+
+        from unittest import mock
+        env = {"GH_REPO": REPO, "GH_TOKEN": "x", "GITHUB_STEP_SUMMARY": "", "SHED_STARTED_FILE": started_file}
+        with mock.patch.dict(shed.os.environ, env), mock.patch.object(shed, "GitHub", FakeGitHub), \
+                mock.patch.object(shed.time, "sleep"):
+            self.assertEqual(shed.main([]), 0)
+        return FakeGitHub.reads, FakeGitHub.cancelled
+
+    def test_a_started_base_run_costs_one_read_then_none(self):
+        import tempfile
+        runs = self.started_runs(78)
+        with tempfile.TemporaryDirectory() as tmp:
+            started = str(Path(tmp) / "started.json")
+            reads, cancelled = self.sweep(runs, started)
+            self.assertEqual(cancelled, [])  # what it checks is unchanged: a started base push run is kept
+            self.assertEqual(len(reads), 78)  # one read per candidate (was 156: two in a row each)
+            reads, cancelled = self.sweep(runs, started)
+            self.assertEqual((reads, cancelled), ([], []))  # the next sweep reads none of them again (was 156)
+
+    def test_an_unstarted_base_run_is_still_read_right_before_its_cancel(self):
+        import tempfile
+        r = base_run(id=1, path=".github/workflows/ci.yml", name="CI", head_sha="old")
+        later = base_run(id=2, path=".github/workflows/ci.yml", name="CI", head_sha="newer-tip",
+                         created_at="2026-12-15T18:00:00Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            reads, cancelled = self.sweep([r, later], str(Path(tmp) / "started.json"),
+                                          [{"status": "queued", "runner_id": 0, "steps": []}])
+        self.assertEqual((reads, cancelled), ([1], [1]))
+
+
 if __name__ == "__main__":
     unittest.main()

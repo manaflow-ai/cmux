@@ -69,6 +69,18 @@ jobs:
           JOB_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/job_token_floor.py ci-shed-superseded-runs/shed
 
+      # Base push runs an earlier sweep read as started: they are kept, so this sweep does not read them again
+      # (scripts/ci/shed_superseded_runs.py, SHED_STARTED_FILE). The Actions cache is not a REST call.
+      - name: Restore the started base runs
+        if: steps.job-floor.outputs.held != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ github.workspace }}/.shed-started.json
+          key: shed-started-${{ github.run_id }}
+          restore-keys: shed-started-
+
       - name: Cancel queued runs nobody will read
         if: steps.job-floor.outputs.held != 'true'
         env:
@@ -78,4 +90,14 @@ jobs:
           SHED_MAX_CANCELS: ${{ vars.CI_SHED_MAX_CANCELS || '400' }} # fits the 9 min job: 6 sweeps an hour shed up to 2,400 runs
           SHED_CANCEL_SPACING_SECONDS: ${{ vars.CI_SHED_CANCEL_SPACING_SECONDS || '0.2' }}
           SHED_MAX_JOB_READS: ${{ vars.CI_SHED_MAX_JOB_READS || '300' }}
+          SHED_STARTED_FILE: ${{ github.workspace }}/.shed-started.json
         run: python3 scripts/ci/shed_superseded_runs.py
+
+      - name: Save the started base runs
+        if: always() && steps.job-floor.outputs.held != 'true' && hashFiles('.shed-started.json') != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ github.workspace }}/.shed-started.json
+          key: shed-started-${{ github.run_id }}

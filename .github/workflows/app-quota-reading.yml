@@ -51,6 +51,7 @@ jobs:
               name=${var#T_}; name=${name//_/-}; t=${!var:-}
               core='null'
               if [ -n "$t" ]; then
+                # ok-to-fail: a quota probe; an empty answer records null for this App
                 core=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
                   | python3 -c 'import json,sys; c=json.load(sys.stdin)["resources"]["core"]; print(json.dumps({k: c[k] for k in ("limit","remaining","reset")}))' \
                   2>/dev/null) || core='null'

@@ -73,6 +73,7 @@ jobs:
           SLOT: ${{ matrix.slot }}
         run: |
           if [ -s "$RUNNER_TEMP/budget-$SLOT.csv" ]; then
+            # ok-to-fail: a summary of the series; the upload after it keeps the data
             python3 scripts/ci/token_budget_sampler.py summary "$RUNNER_TEMP/budget-$SLOT.csv" || true
           fi
       - name: Upload the series

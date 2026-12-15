@@ -164,6 +164,7 @@ jobs:
           python3 scripts/cmux-next/ext-recipe-cold-model.py --prompts --headless --json --model-stub ${picks[@]+"${picks[@]}"} \
             > "$RUNNER_TEMP/prompts.json"
           status=$?
+          # ok-to-fail: writes the step summary only; the step exits with the run's own status
           python3 - "$RUNNER_TEMP/prompts.json" >> "$GITHUB_STEP_SUMMARY" <<'PY' || true
           import json, sys
           rows = json.load(open(sys.argv[1]))
