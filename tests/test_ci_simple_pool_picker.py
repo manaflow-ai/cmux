@@ -451,6 +451,34 @@ class LiveRunnerReadTests(unittest.TestCase):
 class OwnedQueueTests(unittest.TestCase):
     """An owned pool's free runners are its idle runners less the jobs queued on its family."""
 
+    def test_admission_waits_for_a_busy_online_root_over_an_offline_root(self):
+        # An idle class runner can take side jobs while every root listener is offline.
+        std_root = picker.role_label_of(STD, "root")
+        light_root = picker.role_label_of(LIGHT, "root")
+        slots = {STD: 2, std_root: 1, LIGHT: 2, light_root: 1}
+        env = dict(OWNED_ENV, CI_OWNED_POOL_SLOTS=json.dumps(slots), CI_BLACKSMITH_MACOS="")
+        runners = [runner("side", [LIGHT], busy=False),
+                   light_runner(0, busy=False, status="offline"), std_runner(0, busy=True)]
+        for inputs in (env, dict(env, RUN_MACOS="false", RUN_CLI="true")):
+            with self.subTest(inputs=inputs):
+                choice = picker.pick(observed(runners, {}, jobs=1, env=inputs))
+                values = picker.write_outputs(choice, 1, env=inputs)
+                self.assertEqual(values["runner"], STD)
+                self.assertEqual(values["root_runner"], std_root)
+                self.assertEqual(json.loads(values["admission_runner"]), [std_root])
+
+    def test_class_capacity_without_a_root_still_serves_side_jobs(self):
+        env = dict(OWNED_ENV, RUN_MACOS="false", RUN_SWIFT_PACKAGES="true")
+        runners = [runner("side", [LIGHT], busy=False)]
+        self.assertEqual(picker.pick(observed(runners, {}, jobs=1, env=env)).label, LIGHT)
+
+    def test_admission_does_not_queue_on_an_offline_root_when_no_other_pool_is_live(self):
+        runners = [runner("side", [LIGHT], busy=True), light_runner(0, busy=False, status="offline")]
+        env = dict(OWNED_ENV, CI_BLACKSMITH_MACOS="")
+        choice = picker.pick(observed(runners, {}, jobs=1, env=env))
+        self.assertFalse(choice.owned)
+        self.assertEqual(picker.write_outputs(choice, 1, env=env)["root_runner"], "")
+
     def test_stale_xcode_pool_labels_are_not_eligible(self):
         stale = runner("stale", ["glaeda-std-xcode-26.3"], busy=False)
         current = std_runner(0, busy=False)
