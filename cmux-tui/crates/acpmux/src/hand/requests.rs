@@ -32,6 +32,62 @@ fn path_of(p: &Value, key: &str, cwd: Option<&Path>) -> Result<PathBuf, HandErro
     resolve(s(p, key)?, cwd).map_err(|m| HandError::new("request.invalid", m))
 }
 
+struct RequestPlan {
+    paths: Vec<PathBuf>,
+    patch_files: Option<Vec<Planned>>,
+}
+
+fn request_plan(ctx: &Ctx<'_>, action: &str, p: &Value) -> Result<RequestPlan, HandError> {
+    let cwd = cwd_of(p)?;
+    let cwd_ref = cwd.as_deref();
+    let (paths, patch_files): (Vec<PathBuf>, Option<Vec<Planned>>) = match action {
+        "fs.read" | "fs.write" | "fs.edit" | "fs.list" => {
+            (vec![path_of(p, "path", cwd_ref)?], None)
+        }
+        "fs.glob" | "fs.grep" => (vec![path_of(p, "root", cwd_ref)?], None),
+        "fs.patch" => {
+            let base = cwd
+                .clone()
+                .ok_or_else(|| HandError::new("request.invalid", "fs.patch needs cwd"))?;
+            let files = patch::parse(s(p, "patch")?)?;
+            let res = |t: Option<PathBuf>| {
+                t.map(|t| {
+                    resolve(&t.to_string_lossy(), None)
+                        .map_err(|m| HandError::new("request.invalid", m))
+                })
+                .transpose()
+            };
+            let mut planned = Vec::new();
+            for f in files {
+                let (old, new) = patch::file_paths(&f, &base);
+                planned.push((res(old)?, res(new)?, f));
+            }
+            let targets = planned
+                .iter()
+                .flat_map(|(o, n, _)| [o.clone(), n.clone()])
+                .flatten()
+                .collect();
+            (targets, Some(planned))
+        }
+        "exec" | "agent.start" => {
+            let workdir = cwd.unwrap_or_else(super::config::default_workdir);
+            let workdir = resolve(&workdir.to_string_lossy(), None)
+                .map_err(|m| HandError::new("request.invalid", m))?;
+            (vec![workdir], None)
+        }
+        "agent.send" | "agent.cancel" | "agent.events" | "agent.deny" | "agent.stop" => {
+            (vec![ctx.agents.cwd_of(s(p, "session")?)?], None)
+        }
+        other => {
+            return Err(HandError::new(
+                "request.unknown_action",
+                format!("unknown action {other}"),
+            ));
+        }
+    };
+    Ok(RequestPlan { paths, patch_files })
+}
+
 /// Runs `action` after the policy allows it. `approve(summary)` asks the
 /// owner and resolves to their answer.
 pub async fn handle<F, Fut>(
@@ -74,49 +130,8 @@ where
     C: Fn() -> Result<(), HandError>,
 {
     consent()?;
-    let cwd = cwd_of(p)?;
-    let cwd_ref = cwd.as_deref();
-    // The paths each action touches; the policy sees all of them.
-    let (paths, patch_files): (Vec<PathBuf>, Option<Vec<Planned>>) = match action {
-        "fs.read" | "fs.write" | "fs.edit" | "fs.list" => {
-            (vec![path_of(p, "path", cwd_ref)?], None)
-        }
-        "fs.glob" | "fs.grep" => (vec![path_of(p, "root", cwd_ref)?], None),
-        "fs.patch" => {
-            let base = cwd
-                .clone()
-                .ok_or_else(|| HandError::new("request.invalid", "fs.patch needs cwd"))?;
-            let files = patch::parse(s(p, "patch")?)?;
-            let res = |t: Option<PathBuf>| {
-                t.map(|t| {
-                    resolve(&t.to_string_lossy(), None)
-                        .map_err(|m| HandError::new("request.invalid", m))
-                })
-                .transpose()
-            };
-            let mut planned = Vec::new();
-            for f in files {
-                let (old, new) = patch::file_paths(&f, &base);
-                planned.push((res(old)?, res(new)?, f));
-            }
-            let targets =
-                planned.iter().flat_map(|(o, n, _)| [o.clone(), n.clone()]).flatten().collect();
-            (targets, Some(planned))
-        }
-        // No cwd: the hand's default work folder (config.rs).
-        "exec" | "agent.start" => {
-            (vec![cwd.clone().unwrap_or_else(super::config::default_workdir)], None)
-        }
-        "agent.send" | "agent.cancel" | "agent.events" | "agent.deny" | "agent.stop" => {
-            (vec![ctx.agents.cwd_of(s(p, "session")?)?], None)
-        }
-        other => {
-            return Err(HandError::new(
-                "request.unknown_action",
-                format!("unknown action {other}"),
-            ));
-        }
-    };
+    let plan = request_plan(ctx, action, p)?;
+    let paths = plan.paths;
     let argv: Option<Vec<String>> = (action == "exec")
         .then(|| {
             p.get("argv")
@@ -147,7 +162,14 @@ where
     // Approval may have suspended this request for minutes. A later answer
     // authorizes this action, never a grant revoked while the owner was away.
     consent()?;
-    let path = paths.first().cloned().unwrap_or_default();
+    let approved = request_plan(ctx, action, p)?;
+    if approved.paths != paths {
+        return Err(HandError::new(
+            "policy.path_changed",
+            "an approved path changed while waiting; approve it again",
+        ));
+    }
+    let path = approved.paths.first().cloned().unwrap_or_default();
     match action {
         "fs.read" => fsops::read(&path, p.get_u64("start_line"), p.get_u64("end_line")),
         "fs.write" => fsops::write(&path, s(p, "text")?, p.get_str("expect_sha256")),
@@ -180,7 +202,7 @@ where
             .await
             .map_err(|e| HandError::new("fs.search_failed", e.to_string()))?
         }
-        "fs.patch" => apply_patch(patch_files.unwrap_or_default()),
+        "fs.patch" => apply_patch(approved.patch_files.unwrap_or_default()),
         "exec" => {
             let argv = p
                 .get("argv")
