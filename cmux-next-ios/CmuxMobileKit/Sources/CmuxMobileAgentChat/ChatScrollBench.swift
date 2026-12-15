@@ -322,6 +322,11 @@ final class ChatScrollBench: NSObject {
         /// The `open` pass: from the open asked to its rows standing in place, frames on screen without them,
         /// and how far a row moved on screen after it first stood.
         var openMs: Double?, openBlankFrames = 0, openShift = 0.0, openShiftFrames = 0, openChat = 0
+        /// The open's largest move: which row, from where to where in the band, how long after the rows
+        /// stood, and whether the list's content height or offset changed with it (a row resized, or the
+        /// list scrolled) so a shift can be told from a measuring slip (verifier 001, P4).
+        var openShiftRow = "", openShiftFrom = 0.0, openShiftTo = 0.0, openShiftAtMs = 0.0, openShiftHeight = 0.0,
+            openShiftOffset = 0.0, openShiftRows = 0
 
         mutating func note(_ shift: ShiftRecord) {
             shifts += 1
@@ -903,6 +908,8 @@ final class ChatScrollBench: NSObject {
             if port.isPositioned(), !rows.isEmpty {
                 stats.openMs = (now - openAskedAt) * 1000
                 openStood = Dictionary(rows.map { ($0.id, $0.frame.minY - offset) }, uniquingKeysWith: { first, _ in first })
+                openStoodHeight = scrollView.contentSize.height
+                openStoodOffset = offset
                 openPhase = .watching
                 openWatchAt = now
             } else {
@@ -913,6 +920,15 @@ final class ChatScrollBench: NSObject {
         for row in rows {
             guard let y0 = openStood[row.id] else { continue }
             let moved = Double(abs(row.frame.minY - offset - y0))
+            if moved > stats.openShift {
+                stats.openShiftRow = row.id
+                stats.openShiftFrom = Double(y0)
+                stats.openShiftTo = Double(row.frame.minY - offset)
+                stats.openShiftAtMs = (now - openWatchAt) * 1000
+                stats.openShiftHeight = Double(scrollView.contentSize.height - openStoodHeight)
+                stats.openShiftOffset = Double(offset - openStoodOffset)
+                stats.openShiftRows = rows.filter { openStood[$0.id] != nil && abs($0.frame.minY - offset - openStood[$0.id]!) > 1 }.count
+            }
             stats.openShift = max(stats.openShift, moved)
             if moved > 1 { stats.openShiftFrames += 1 }
         }
@@ -1419,6 +1435,8 @@ final class ChatScrollBench: NSObject {
     private var openAskedAt: CFTimeInterval = 0
     private var openWatchAt: CFTimeInterval = 0
     private var openStood: [String: CGFloat] = [:]
+    private var openStoodHeight: CGFloat = 0
+    private var openStoodOffset: CGFloat = 0
     // The `expand` pass.
     private var expandTarget: String?
     private var expandOpening = false
@@ -1943,7 +1961,10 @@ final class ChatScrollBench: NSObject {
         case .reopen(let chat):
             line["open"] = ["ms": stats.openMs.map { num($0, 0) } ?? NSNull(), "blankFrames": stats.openBlankFrames,
                             "shiftPt": num(stats.openShift, 1), "shiftFrames": stats.openShiftFrames, "chat": chat,
-                            "memMB": num(stats.memMaxMB, 0)] as [String: Any]
+                            "memMB": num(stats.memMaxMB, 0),
+                            "shiftRow": stats.openShiftRow, "shiftFrom": num(stats.openShiftFrom, 1), "shiftTo": num(stats.openShiftTo, 1),
+                            "shiftAtMs": num(stats.openShiftAtMs, 0), "shiftContentDelta": num(stats.openShiftHeight, 1),
+                            "shiftOffsetDelta": num(stats.openShiftOffset, 1), "shiftRowsMoved": stats.openShiftRows] as [String: Any]
         default:
             break
         }
