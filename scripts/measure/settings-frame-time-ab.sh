@@ -20,7 +20,8 @@ git -C "$root" worktree add -q --detach "$base" HEAD
 git -C "$base" apply "$patch"
 git -C "$base" diff --stat
 ln -s "$root/webviews/node_modules" "$base/webviews/node_modules"
-(cd "$base/webviews" && bun scripts/pages/gen-strings.mjs >/dev/null)
+# Both arms' generated strings (a fresh job slot has neither).
+for dir in "$root/webviews" "$base/webviews"; do (cd "$dir" && bun scripts/pages/gen-strings.mjs >/dev/null); done
 line="$(cd "$root/webviews" && "$root/scripts/ci/ensure-system-chrome.sh" | grep -m1 '^CMUX_CHROME_HEADLESS_SHELL=')"
 export "${line:?ensure-system-chrome.sh printed no CMUX_CHROME_HEADLESS_SHELL}"
 uptime
@@ -31,7 +32,7 @@ for run in $(seq "$runs"); do
     out="$(mktemp)"
     if ! (cd "$dir" && bun bench/settings-frame-time.bench.ts) > "$out" 2>&1; then
       echo "settings-frame-time-ab: the $arm arm's run $run failed; its last lines:" >&2
-      tail -40 "$out" >&2
+      grep -n -i -B2 -A8 "error" "$out" | head -60 >&2
       exit 1
     fi
     sed -n "s/^settings-frame-time /settings-frame-time arm=$arm run=$run /p" "$out"
