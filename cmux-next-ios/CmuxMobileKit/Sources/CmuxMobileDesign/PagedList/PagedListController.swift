@@ -235,6 +235,25 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
     /// (``PagedListController/absorbsAtTop(_:)``).
     var absorbs: ((UICollectionViewLayoutAttributes) -> Bool)?
 
+    static var inApply = false
+    override func prepare() {
+        let t = PagedListTiming.now(); super.prepare()
+        PagedListTiming.add(Self.inApply ? "A.prepare" : "L.prepare", since: t)
+    }
+    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
+        let t = PagedListTiming.now(); super.prepare(forCollectionViewUpdates: updateItems)
+        PagedListTiming.add(Self.inApply ? "A.prepUpd" : "L.prepUpd", since: t)
+        PagedListTiming.named["updItems", default: (0, 0, 0, 0)].count += updateItems.count
+    }
+    override func finalizeCollectionViewUpdates() {
+        let t = PagedListTiming.now(); super.finalizeCollectionViewUpdates()
+        PagedListTiming.add(Self.inApply ? "A.finUpd" : "L.finUpd", since: t)
+    }
+    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
+        let t = PagedListTiming.now(); super.invalidateLayout(with: context)
+        PagedListTiming.add(Self.inApply ? "A.inval" : "L.inval", since: t)
+    }
+
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
         let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
@@ -1163,12 +1182,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         PagedListTiming.named["reconf", default: (0, 0, 0, 0)].count += reconfigure.count
         PagedListTiming.named[contentOnly ? "skip" : "whole", default: (0, 0, 0, 0)].count += 1
         let tA = PagedListTiming.now()
+        PagedListLayout.inApply = true
         if contentOnly {
             redrawRows(reconfigure)
         } else {
             dataSource.apply(snapshot, animatingDifferences: false)
             stale.removeAll()
         }
+        PagedListLayout.inApply = false
         let tB = PagedListTiming.now()
         PagedListTiming.applyNs += tB - tA
         PagedListTiming.add(reconfigure.count > 100 ? "apBig" : "apSmall", since: tA)
