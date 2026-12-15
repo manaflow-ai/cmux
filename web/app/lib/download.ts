@@ -73,6 +73,15 @@ export const CMUX_RELEASE_PAGE_URLS = {
 } as const;
 
 export const DOWNLOAD_CONFIRMATION_PATH = "/download/confirmation";
+export const NEXT_DOWNLOAD_CONFIRMATION_PATH = "/next/download/confirmation";
+
+/** Returns whether a locale-stripped pathname is a download confirmation page. */
+export function isDownloadConfirmationPath(pathname: string): boolean {
+  return (
+    pathname === DOWNLOAD_CONFIRMATION_PATH ||
+    pathname === NEXT_DOWNLOAD_CONFIRMATION_PATH
+  );
+}
 
 /** Query-param marker that signals the confirmation page to auto-download. */
 export const DOWNLOAD_INTENT_PARAM = "dl";
@@ -115,10 +124,11 @@ export function downloadConfirmationHref({
   if (arch !== DEFAULT_MAC_DOWNLOAD_ARCH) {
     params.set(DOWNLOAD_ARCH_PARAM, arch);
   }
-  if (edition === "next") {
-    params.set(DOWNLOAD_EDITION_PARAM, edition);
-  }
-  return `${DOWNLOAD_CONFIRMATION_PATH}?${params.toString()}`;
+  const path =
+    edition === "next"
+      ? NEXT_DOWNLOAD_CONFIRMATION_PATH
+      : DOWNLOAD_CONFIRMATION_PATH;
+  return `${path}?${params.toString()}`;
 }
 
 /** The secondary macOS architectures to offer alongside the primary build. */

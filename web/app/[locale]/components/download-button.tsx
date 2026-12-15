@@ -7,9 +7,9 @@ import { useState } from "react";
 import { Link, usePathname } from "../../../i18n/navigation";
 import {
   BROWSER_NIGHTLY_PAGE,
-  DOWNLOAD_CONFIRMATION_PATH,
   DOWNLOAD_PLATFORMS,
   downloadConfirmationHref,
+  isDownloadConfirmationPath,
   MAC_ARCH_LABELS,
   MAC_DOWNLOAD_ARCHES,
   macDownloadUrl,
@@ -73,7 +73,7 @@ export function DownloadButton({
   // no detour to GitHub).
   const detectedArch = useDetectedMacArch();
   const resolvedEdition: MacDownloadEdition = edition ?? "classic";
-  const onConfirmationPage = pathname === DOWNLOAD_CONFIRMATION_PATH;
+  const onConfirmationPage = isDownloadConfirmationPath(pathname);
   const macHrefFor = (arch: MacDownloadArch) =>
     onConfirmationPage
       ? macDownloadUrl(arch, resolvedEdition)
