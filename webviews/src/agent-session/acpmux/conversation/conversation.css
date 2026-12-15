@@ -242,7 +242,10 @@
 
 /* ---------- User bubble ---------- */
 
-/* The date over the first prompt of a day (DateLine.tsx). */
+/* The date over a turn (DateLine.tsx). Standalone (gallery/tests) it is a centered block;
+   in the transcript (article.acpmux-row.acpmux-date) its row takes no height (model.ts, 0 px)
+   and the label lies centered in the gap above its turn (like .acpmux-sinceDivider in unread.css),
+   so appearing (e.g. crossing 1h), disappearing, or paging never layout-shifts the transcript. */
 .cv-date-line {
   display: block;
   padding-top: 0;
@@ -253,6 +256,40 @@
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-text-muted);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+article.acpmux-row.acpmux-date {
+  height: 0;
+  contain: layout;
+  pointer-events: none;
+}
+.acpmux-row.acpmux-date > .cv-date-line {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--cv-date-gap, 0px) / 2);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+/* At the thread's top (above the first turn, gap 0): sit in the THREAD_TOP band above row 0. */
+.acpmux-row.acpmux-date[data-date-edge="top"] > .cv-date-line {
+  top: calc(-1 * var(--grid-base, 8px));
+}
+/* When a shown unread divider (not folded into a Worked-for line) shares the same gap with a
+   date line, nudge the date into the upper quarter and the unread line into the lower three-
+   quarters (unread.css) so neither overlaps and neither adds height. */
+.acpmux-row.acpmux-sinceDivider:has(.cv-since[data-shown]:not([data-recap])):not(
+    :has(.cv-since[data-look="worked"]):has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
+  )
+  + .acpmux-row.acpmux-date:not([data-date-edge="top"])
+  > .cv-date-line,
+.acpmux-row.acpmux-date:not([data-date-edge="top"]):has(
+    + .acpmux-row.acpmux-sinceDivider .cv-since[data-shown]:not([data-recap])
+  ):not(
+    :has(
+        + .acpmux-row.acpmux-sinceDivider .cv-since[data-look="worked"]
+      ):has(+ .acpmux-row.acpmux-sinceDivider + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
+  )
+  > .cv-date-line {
+  top: calc(var(--cv-date-gap, 0px) / 4);
 }
 /* Machine / Cloud handoff divider (MovedDivider.tsx). */
 .cv-moved {
