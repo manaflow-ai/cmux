@@ -53,6 +53,8 @@ export type OlderRoomInput = {
   rose: number;
   /// The reader drags the scrollbar's thumb.
   dragging: boolean;
+  /// The reader is actively scrolling (defers downward reserve refinement until rest).
+  scrolling?: boolean;
   viewHeight: number;
   /// The content's height with no room above the rows, and how far the view's top lies under its top.
   content: number;
@@ -83,9 +85,10 @@ export function olderRoom(previous: OlderRoom | undefined, input: OlderRoomInput
     promptCount: input.promptCount,
     rose: input.rose,
     dragging: input.dragging,
+    scrolling: input.scrolling,
   });
   const room = next.reserve;
-  if (first !== undefined && room > 0.5 && !input.dragging && givesRoom(input))
+  if (first !== undefined && room > 0.5 && !input.dragging && !input.scrolling && givesRoom(input))
     return { room: 0, reserve: undefined, gone: first };
   return { room, reserve: next.state };
 }

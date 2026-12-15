@@ -519,11 +519,13 @@ fn decode_lossy(raw: &[u8]) -> String {
 
 #[inline]
 fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
-    if bytes.is_empty() {
+    // As `str::parse::<u64>` (the parser this replaced): one leading `+` is allowed.
+    let digits = bytes.strip_prefix(b"+").unwrap_or(bytes);
+    if digits.is_empty() {
         return None;
     }
     let mut acc = 0u64;
-    for &b in bytes {
+    for &b in digits {
         if !b.is_ascii_digit() {
             return None;
         }

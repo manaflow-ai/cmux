@@ -52,6 +52,10 @@ pub mod takeover;
 pub mod tools;
 pub mod wire;
 
+#[cfg(test)]
+#[path = "multi_agent_tests.rs"]
+mod multi_agent_tests;
+
 // The pure Windows backend has no Win32 dependencies. Reuse its exact unit
 // tests on non-Windows hosts without compiling the native backend.
 #[cfg(all(test, not(windows)))]
