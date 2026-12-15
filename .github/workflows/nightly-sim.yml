@@ -82,7 +82,13 @@ jobs:
           echo "run_nightly=$run_nightly" >> "$GITHUB_OUTPUT"
           echo "nightly-sim scope: run_nightly=$run_nightly"
 
-      # Use the PR's declared inputs before ci-stable can supply a missing helper.
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
+
+      # The PR's own scripts/ci, before ci-stable's can supply a missing helper; the test is ci-stable's.
       - name: Replay Nightly preflight and runner picker from empty workspaces
         if: ${{ steps.scope.outputs.run_nightly != 'false' }}
         timeout-minutes: 1

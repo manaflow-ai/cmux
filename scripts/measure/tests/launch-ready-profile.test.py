@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("launch_ready_profile", HERE.parent / "launch-ready-profile.py")
@@ -38,11 +39,69 @@ class TaggedBacktraceTests(unittest.TestCase):
                                               ("0x10245f24c", "cmux", "0x10245f24c")])
         self.assertTrue(all(w == 1000000 for _, w, _ in self.samples))
 
+    def test_kperf_stacks_keep_frames_images_and_references(self):
+        xml = (HERE / "fixtures" / "launch-ready-profile-tagged.xml").read_bytes()
+        xml = xml.replace(b"tagged-backtrace", b"kperf-bt")
+        self.assertEqual(module.parse(xml, 11153), (self.samples, self.others, self.images))
+
+    def test_empty_direct_stack_does_not_shadow_wrapped_stack(self):
+        xml = b"""<root><backtrace id="1"><frame name="work"/></backtrace>
+            <row><sample-time>1</sample-time><thread fmt="Main Thread (cmux, pid: 42)"/>
+            <backtrace/><kperf-bt><backtrace ref="1"/></kperf-bt></row></root>"""
+        self.assertEqual(module.parse(xml, 42)[0], [(1, 1000000, [("work", "?", "")])])
+
     def test_other_processes_kept_apart(self):
         self.assertEqual(self.others, [(250592458, 1000000, "simdiskimaged (478)")])
 
     def test_images_with_their_load_address(self):
         self.assertEqual(self.images, {"cmux": {"load": "0x102300000", "uuid": "D61F3064-FA02-36DF-8B91-B1D69F7DC881"}})
+
+
+class ProcessIdentityTests(unittest.TestCase):
+    def test_pid_without_thread_label_suffix_in_tagged_export(self):
+        xml = (HERE / "fixtures" / "launch-ready-profile-tagged.xml").read_bytes()
+        xml = xml.replace(b" (cmux, pid: 11153)", b"")
+        samples, others, _ = module.parse(xml, 11153)
+        self.assertEqual(len(samples), 3)
+        self.assertEqual(others, [(250592458, 1000000, "simdiskimaged (478)")])
+
+    def test_pid_sources(self):
+        cases = [
+            ("row PID reference", "Main Thread", "", '<process><pid ref="1"/></process>', 1),
+            ("thread process", "Main Thread", "<process><pid>42</pid></process>", "", 1),
+            ("legacy label", "Main Thread (cmux, pid: 42)", "", "", 1),
+            ("similar PID", "Main Thread (cmux, pid: 142)", "", "", 0),
+            ("missing PID", "Main Thread", "", "", 0),
+            ("conflicting label", "Main Thread (cmux, pid: 42)", "", "<process><pid>43</pid></process>", 0),
+            ("malformed PID", "Main Thread (cmux, pid: 42)", "", "<process><pid>?</pid></process>", 0),
+            ("conflicting owners", "Main Thread", "<process><pid>43</pid></process>",
+             "<process><pid>42</pid></process>", 0),
+            ("worker", "Other Main Thread (cmux, pid: 42)", "", "<process><pid>42</pid></process>", 0),
+        ]
+        for name, label, nested, process, expected in cases:
+            with self.subTest(name):
+                xml = (f'<root><pid id="1">42</pid><row><sample-time>1</sample-time>'
+                       f'<thread fmt="{label}">{nested}</thread>{process}'
+                       '<backtrace><frame name="work"/></backtrace></row></root>')
+                self.assertEqual(len(module.parse(xml, 42)[0]), expected)
+
+    def test_missing_samples_diagnose_each_filter(self):
+        xml = b"""<root>
+            <row><thread fmt="Main Thread (other, pid: 1)"/></row>
+            <row><thread fmt="worker (cmux, pid: 42)"/></row>
+            <row><thread fmt="Main Thread (cmux, pid: 42)"/></row>
+            <row><thread fmt="Main Thread (cmux, pid: 42)"/><sample-time>1</sample-time>
+            <backtrace/><unknown-stack fmt="private">secret</unknown-stack></row>
+        </root>"""
+        buf = io.StringIO()
+        with mock.patch.object(module.sys, "argv", ["profile", "test.trace", '{"pid":42}', "head"]), \
+                mock.patch.object(module.subprocess, "run", return_value=mock.Mock(stdout=xml)), \
+                contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as exit_code:
+            module.main()
+        self.assertEqual(exit_code.exception.code, 0)
+        self.assertEqual(buf.getvalue().strip(), "LR-PROFILE head no main-thread samples for pid 42 "
+                         "rows=4 pid_rows=3 main_rows=2 timed_main_rows=1 stacks=0 "
+                         "columns=thread:1,sample-time:1,backtrace:1,unknown-stack:1")
 
 
 class SavedSamplesTests(unittest.TestCase):

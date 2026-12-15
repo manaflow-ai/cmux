@@ -38,6 +38,7 @@ public final class OnboardingSoundEngine {
         case tourBeat2
         case tourBeat3
         case tourBeat4
+        case spotlightFocus
         case notification
         case interact
         case granted
@@ -68,6 +69,7 @@ public final class OnboardingSoundEngine {
             case .tourBeat2: "Tour 2"
             case .tourBeat3: "Tour 3"
             case .tourBeat4: "Tour 4"
+            case .spotlightFocus: "Spotlight Focus"
             case .notification: "Done Chime"
             case .interact: "Interact"
             case .granted: "Granted"
@@ -739,17 +741,12 @@ public final class OnboardingSoundEngine {
                 )
             }
 
-        case .terminalPrint:
-            // Intentionally silent: `"cmux welcome"` renders with no sound effect.
+        case .terminalPrint, .bezelDrop:
             break
 
         case .textBreak:
             // Pure recorded stereo domino cascade (`text-break.wav`, 952 ms), lowered -8 dB to sit softly under typing.
             _ = tactile.triggerTextBreakSample(gain: 0.22)
-
-        case .bezelDrop:
-            // Handled naturally by `text-break.wav`.
-            break
 
         case .logoSwoosh:
             // Cinema Whip swoosh on the logo icon slice: reverse air pull accelerating into a
@@ -811,6 +808,9 @@ public final class OnboardingSoundEngine {
                 VoiceSpec(freq: 987.77, amp: 0.075, attack: 0.012, decay: 1.15, delay: 0.07, overtone: 0.24, pan: 0.10),  // B5
                 VoiceSpec(freq: 1174.66, amp: 0.065, attack: 0.015, decay: 1.35, delay: 0.14, overtone: 0.20, pan: 0.28), // D6
             ])
+
+        case .spotlightFocus:
+            triggerWet(Self.spotlightFocusVoices)
 
         case .notification:
             // Signature cmux angelic completion bell (exact base).
