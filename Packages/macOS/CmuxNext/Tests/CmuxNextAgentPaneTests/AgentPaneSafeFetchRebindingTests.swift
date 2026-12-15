@@ -1,7 +1,8 @@
+import CmuxEgress
 import Foundation
 import Network
 import CmuxNextCompat
-import CmuxNextRemoteFetch
+@testable import CmuxNextRemoteFetch
 import Testing
 @testable import CmuxNextAgentPane
 
@@ -84,10 +85,37 @@ struct AgentPaneSafeFetchRebindingTests {
         // `127.1` is a name to the fetch (not a canonical literal) and the stub answers it; a
         // transport that connected by name would hand it to the system resolver, which turns it
         // into 127.0.0.1, the private listener.
+        // The egress gate (#54026) judges the name before DNS and refuses an unlisted one; this test is
+        // about what comes after it, so the name is let through as a host the person named.
+        CmuxEgress.allowNamed("127.1")
         let result = await fetch.fetch(try #require(URL(string: "https://127.1:\(port)/a.png")))
 
         #expect((try? result.get()) == nil)
         #expect(listener.count == 0, "the fetch connected to the private listener after its check said public")
         #expect(dns.count == 1, "the fetch looked the name up again after its check")
+    }
+
+    @Test func pinnedTransportEncodeDropsCRLFAndMalformedHeaders() throws {
+        // Swift treats "\r\n" as one Character grapheme cluster, so String.contains("\r")
+        // and String.contains("\n") both return false for CRLF injection strings.
+        let request = RemoteFetchRequest(
+            address: .v4([93, 184, 216, 34]),
+            host: "example.com",
+            port: 443,
+            target: "/image.png",
+            headers: [
+                "Host": "example.com",
+                "Accept": "image/*",
+                "X-CRLF-Value": "ok\r\nX-Injected: evil",
+                "X-CR-Value": "ok\revil",
+                "X-LF-Value": "ok\nevil",
+                "X-Nul-Value": "ok\0evil",
+                "X-CRLF-Name\r\nInjected": "val",
+                "Bad:Name": "val",
+                "": "val",
+            ]
+        )
+        let encoded = try #require(String(data: PinnedTLSTransport.encode(request), encoding: .utf8))
+        #expect(encoded == "GET /image.png HTTP/1.1\r\nAccept: image/*\r\nHost: example.com\r\n\r\n")
     }
 }

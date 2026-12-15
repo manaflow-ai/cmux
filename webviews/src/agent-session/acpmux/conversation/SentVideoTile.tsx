@@ -28,6 +28,7 @@ import { parseVideoInfo, type VideoInfo } from "../composer/videoAttachments";
 import { MediaPlayer, VideoViewer } from "../chips/ReplyMedia";
 import { loadPlayableMedia } from "../chips/replyMediaModel";
 import { PlayTriangle } from "./icons";
+import { useUnsettledHeight } from "./unsettledHeights";
 import { useStableImage } from "./imageEntries";
 import { TurnActionsContext } from "./turnActions";
 import { noteVideoSize, type SentVideo } from "./sentVideos";
@@ -40,7 +41,8 @@ type Shown = { src: string; expanded: boolean };
 
 /// `width` and `height`: the tile's box, by default its video's own shape under a sent image's rule
 /// (userBubbleModel.ts `sentVideoSize`), which the row's estimate reads too. The poster fills it
-/// whole, loaded or still loading: the box is the picture's shape, so it has no bands and no crop.
+/// whole, loaded or still loading: the box is the picture's shape within the composer chip's bounds
+/// (composer/videoShape.ts VIDEO_RATIO), so it has no bands, and is cropped only past those bounds.
 type SentVideoTileProps = { video: SentVideo; width?: number; height?: number };
 
 /// A sent video's tile. One whose preview throws while it draws is the video's file chip instead
@@ -62,7 +64,8 @@ export function SentVideoTile(props: SentVideoTileProps) {
 
 function SentVideoTilePreview({ video: sent, ...box }: SentVideoTileProps) {
   const t = useT();
-  const video = useReadVideo(sent);
+  const { video, sizing } = useReadVideo(sent);
+  useUnsettledHeight((box.width === undefined || box.height === undefined) && sizing);
   const own = sentVideoSize(video);
   const width = box.width ?? own.width;
   const height = box.height ?? own.height;
@@ -199,21 +202,23 @@ function readVideo(path: string): Promise<VideoInfo | undefined> {
 }
 
 /// `video`, with the poster and length the host reads from its file when the row has no poster.
-function useReadVideo(video: SentVideo): SentVideo {
-  const [info, setInfo] = useState<{ path: string; info: VideoInfo }>();
+function useReadVideo(video: SentVideo): { video: SentVideo; sizing: boolean } {
+  const [info, setInfo] = useState<{ path: string; info: VideoInfo | undefined }>();
   const needs = !video.poster;
   useEffect(() => {
     if (!needs) return;
     let live = true;
     void readVideo(video.path).then((read) => {
-      if (live && read) setInfo({ path: video.path, info: read });
+      if (live) setInfo({ path: video.path, info: read });
     });
     return () => {
       live = false;
     };
   }, [needs, video.path]);
+  const settled = !needs || info?.path === video.path;
   const read = needs && info?.path === video.path ? info.info : undefined;
-  return useMemo(
+  const sizing = !settled && !(video.width && video.height) && !video.shape;
+  const resolved = useMemo(
     () =>
       read
         ? {
@@ -226,6 +231,7 @@ function useReadVideo(video: SentVideo): SentVideo {
         : video,
     [video, read],
   );
+  return { video: resolved, sizing };
 }
 
 /// The first frame: the pane's own bytes before acpmux's echo, else read by its id (imageEntries.ts).

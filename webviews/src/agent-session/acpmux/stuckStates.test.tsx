@@ -1,5 +1,5 @@
 // The pane's stuck and contradictory states, each reproduced by the event order that left it on
-// screen and shown cleared (Leo, 2026-11-11: "This is bullshit state. We cannot have bullshit
+// screen and shown cleared (Leo, 2026-11-11: "This is nonsense state. We cannot have nonsense
 // state."):
 // - a mark a click sets and an owner must clear (an answered ask, a Retry's "Retrying…") lets go
 //   past its deadline when the owner never clears it (answerHold.ts);

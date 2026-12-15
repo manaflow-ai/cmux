@@ -63,10 +63,10 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
             if !valid || oid.replace(rest.to_owned()).is_some() {
                 return None;
             }
-        } else if let Some(rest) = line.strip_prefix("size ") {
-            if size.replace(rest.parse::<u64>().ok()?).is_some() {
-                return None;
-            }
+        } else if let Some(rest) = line.strip_prefix("size ")
+            && size.replace(rest.parse::<u64>().ok()?).is_some()
+        {
+            return None;
         }
     }
     Some(Pointer { oid: oid?, size: size? })

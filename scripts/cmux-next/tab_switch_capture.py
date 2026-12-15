@@ -36,6 +36,17 @@ CUA_DRIVER = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
 ANSWER_SECONDS = 30.0
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def driver_env(environ=None):
     """cua-driver's environment: the account's real HOME, never the step's.
 
@@ -200,7 +211,7 @@ class Marker:
             raise CaptureError(f"marker: the app (pid {pid}) has no on-screen window: {self.ready}")
 
     def reply(self, timeout):
-        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
+        ready, _, _ = (_readable([self.process.stdout], timeout), [], [])
         if not ready:
             return None
         line = self.process.stdout.readline()

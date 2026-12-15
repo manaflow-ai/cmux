@@ -62,6 +62,7 @@ import Testing
             return .workspace(workspace)
         }
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: nodes)])
+        model.foldsDone = true
         let list = SidebarListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800),
                               styleMask: [.borderless], backing: .buffered, defer: false)

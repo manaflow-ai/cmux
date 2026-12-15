@@ -27,8 +27,13 @@ pub struct Notification {
 /// Why a request failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RpcError {
-    /// The server answered with an error object.
-    Remote { code: Option<i64>, message: String },
+    /// The server answered with an error object; `kind` is its typed
+    /// `data.errorKind` (acpmux `recovery::kind`), when it has one.
+    Remote {
+        code: Option<i64>,
+        message: String,
+        kind: Option<String>,
+    },
     /// The connection is gone; nothing was or will be answered.
     Closed,
     /// No answer within the deadline (a later answer is dropped).
@@ -267,6 +272,10 @@ fn dispatch(waiters: &Waiters, on_notification: &impl Fn(Notification), message:
                         .get("message")
                         .and_then(Value::as_str)
                         .map_or_else(|| error.to_string(), str::to_owned),
+                    kind: error
+                        .pointer("/data/errorKind")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                 }),
                 None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
             };
@@ -336,7 +345,8 @@ mod tests {
             client.request("fail", json!({})),
             Err(RpcError::Remote {
                 code: Some(-1),
-                message: "no".into()
+                message: "no".into(),
+                kind: None,
             })
         );
         client.close();

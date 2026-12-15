@@ -1,0 +1,39 @@
+{
+  "data": [
+    {
+      "type": "subscriptionLocalizations",
+      "id": "68d3cfda-2563-4242-93c1-fe89e5895253",
+      "attributes": {
+        "name": "cmux Max",
+        "locale": "ja",
+        "description": "毎月300,000マシン分とChief 5体",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/68d3cfda-2563-4242-93c1-fe89e5895253"
+      }
+    },
+    {
+      "type": "subscriptionLocalizations",
+      "id": "6e86f13e-cf48-4580-9be7-160b3921aa25",
+      "attributes": {
+        "name": "cmux Max",
+        "locale": "en-US",
+        "description": "300,000 machine-minutes a month and 5 Chiefs",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/6e86f13e-cf48-4580-9be7-160b3921aa25"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/subscriptionLocalizations?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 2,
+      "limit": 200
+    }
+  }
+}

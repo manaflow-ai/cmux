@@ -1,0 +1,174 @@
+{
+  "kind": "latency_window",
+  "version": 1,
+  "description": "One latency or throughput histogram for one surface over a window. latency_ms is the duration histogram; the stream fields apply to surface stream_* (stream_quality carries fps, freezes, drops and bitrate for a visible stream, and its op is the stream kind); the terminal fields (input_count, output_count, dropped_bytes, max_queue_bytes) apply to surface terminal_echo; the link fields (probe_*, repair_*, held_*, peak_*, drop_*) apply to surface link_quality, which carries counts only (its op is link).",
+  "fields": {
+    "surface": {
+      "type": "code",
+      "values": [
+        "link_rtt",
+        "dial",
+        "ttu",
+        "rpc",
+        "terminal_echo",
+        "terminal_visible",
+        "terminal_render",
+        "stream_start",
+        "stream_frame_age",
+        "stream_quality",
+        "link_quality",
+        "upload",
+        "download",
+        "push_open"
+      ]
+    },
+    "op": {
+      "type": "code"
+    },
+    "stream_kind": {
+      "type": "code",
+      "values": [
+        "browser",
+        "gui",
+        "simulator"
+      ]
+    },
+    "latency_ms": {
+      "type": "histogram"
+    },
+    "count": {
+      "type": "number"
+    },
+    "ok_count": {
+      "type": "number"
+    },
+    "fail_count": {
+      "type": "number"
+    },
+    "timeout_count": {
+      "type": "number"
+    },
+    "bytes": {
+      "type": "number"
+    },
+    "freeze_count": {
+      "type": "number"
+    },
+    "freeze_ms": {
+      "type": "number"
+    },
+    "dropped_frames": {
+      "type": "number"
+    },
+    "decoded_fps_p50": {
+      "type": "number",
+      "max": 240
+    },
+    "bitrate_kbps_p50": {
+      "type": "number"
+    },
+    "input_count": {
+      "type": "number"
+    },
+    "output_count": {
+      "type": "number"
+    },
+    "dropped_bytes": {
+      "type": "number"
+    },
+    "max_queue_bytes": {
+      "type": "number"
+    },
+    "probe_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "probe_late_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "probe_lane_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "repair_on_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "repair_rebuilt_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "held_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "held_bytes": {
+      "type": "number",
+      "max": 1000000000000
+    },
+    "peak_up_bytes": {
+      "type": "number",
+      "max": 1000000000000
+    },
+    "peak_down_bytes": {
+      "type": "number",
+      "max": 1000000000000
+    },
+    "drop_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "drop_busy_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "drop_probe_count": {
+      "type": "number",
+      "max": 1000000
+    },
+    "population": {
+      "type": "code",
+      "values": [
+        "cold",
+        "warm",
+        "foreground",
+        "reconnect"
+      ]
+    },
+    "app_foreground": {
+      "type": "flag"
+    },
+    "transport": {
+      "type": "code",
+      "values": [
+        "wireguard",
+        "webrtc",
+        "tailscale",
+        "websocket",
+        "unknown"
+      ]
+    },
+    "path": {
+      "type": "code",
+      "values": [
+        "direct",
+        "lan",
+        "tailnet",
+        "turn",
+        "turn_tls",
+        "relay",
+        "unknown"
+      ]
+    },
+    "network": {
+      "type": "code",
+      "values": [
+        "wifi",
+        "cellular",
+        "other",
+        "none"
+      ]
+    }
+  }
+}

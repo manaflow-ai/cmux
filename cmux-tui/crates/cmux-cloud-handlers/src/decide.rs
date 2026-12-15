@@ -111,6 +111,14 @@ pub fn new_machine_start(is_default: bool, by_user: bool, has_window: bool) -> N
 /// page clears its dedupe on a declined hint, and the machine is `paused` again once the call fails.
 pub const PREWARM_RETRY_AFTER_MS: u64 = 15_000;
 
+/// How long after a typing prewarm's start the next keystroke may not ask again. The page asks at
+/// most every 2 s while a person types; a start of an awake machine changes nothing, so one ask per
+/// this long is enough to catch a machine the platform paused behind the app.
+pub const PREWARM_REPEAT_AFTER_MS: u64 = 20_000;
+
+/// Statuses a start can do nothing for: the machine is going or gone.
+const PREWARM_GONE: [&str; 4] = ["deleting", "destroyed", "deleted", "failed"];
+
 /// The facts of a typing prewarm (`cloudMachine.prewarm`): a hint, never a gesture.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -123,6 +131,8 @@ pub struct PrewarmFacts {
     pub status: Option<String>,
     /// Milliseconds since this machine's last prewarm resume failed; None when none did.
     pub since_failure_ms: Option<u64>,
+    /// Milliseconds since this machine's last prewarm start was asked; None when none was.
+    pub since_attempt_ms: Option<u64>,
 }
 
 /// What a typing prewarm does.
@@ -135,25 +145,37 @@ pub enum Prewarm {
     Skip(&'static str),
 }
 
-/// Resumes only a `paused` machine of the loaded list while Cloud may be called: not one that
-/// runs, is `pausing`, `starting` or unknown, and not within [`PREWARM_RETRY_AFTER_MS`] of a
-/// failed resume.
+/// Starts the machine on any sign of intent, whatever status the app last saw, while Cloud may be
+/// called: the app's status lags the platform's (a machine the idle window paused still reads
+/// `running` here until the next list), and a start of an awake machine changes nothing on the
+/// platform. Only a machine going or gone, one the loaded list does not have, one within
+/// [`PREWARM_RETRY_AFTER_MS`] of a failed start, or one asked within [`PREWARM_REPEAT_AFTER_MS`]
+/// is skipped. Before, only a machine the app saw `paused` was started, and the production census
+/// showed almost no prewarm reaching the platform (2026-12-04). Leo, 2026-12-03: "use the tech".
 pub fn prewarm(facts: &PrewarmFacts) -> Prewarm {
     if !facts.allowed {
         return Prewarm::Skip("notAllowed");
     }
-    if !facts.loaded {
-        return Prewarm::Skip("notLoaded");
-    }
     match facts.status.as_deref() {
-        None => return Prewarm::Skip("notListed"),
-        Some("paused") => {}
-        Some(_) => return Prewarm::Skip("notPaused"),
+        Some(status) if PREWARM_GONE.contains(&status) => return Prewarm::Skip("gone"),
+        // Not in a loaded list: not this account's machine. An unloaded list knows nothing yet.
+        None if facts.loaded => return Prewarm::Skip("notListed"),
+        _ => {}
     }
-    match facts.since_failure_ms {
-        Some(ms) if ms < PREWARM_RETRY_AFTER_MS => Prewarm::Skip("coolingDown"),
-        _ => Prewarm::Resume,
+    if facts.since_failure_ms.is_some_and(|ms| ms < PREWARM_RETRY_AFTER_MS) {
+        return Prewarm::Skip("coolingDown");
     }
+    if facts.since_attempt_ms.is_some_and(|ms| ms < PREWARM_REPEAT_AFTER_MS) {
+        return Prewarm::Skip("recent");
+    }
+    Prewarm::Resume
+}
+
+/// Whether the app last saw the machine paused: only a start of such a machine is a wake the
+/// prewarm owns (and may re-pause unused); any other start is a no-op or a wake the platform's own
+/// idle window bounds.
+pub fn prewarm_wakes(status: Option<&str>) -> bool {
+    status == Some("paused")
 }
 
 /// Where the workspace setup's creation is. Mirroring removes the progress row normally;

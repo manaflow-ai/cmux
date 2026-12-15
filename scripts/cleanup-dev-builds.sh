@@ -6,7 +6,8 @@
 #   /tmp/cmux-<tag>/                                       (build scratch)
 #   /tmp/cmux-debug-<tag>.sock                             (control socket)
 #   /tmp/cmux-debug-<tag>.log                              (debug log)
-#   /tmp/cmux-reload-<tag>.log                             (build log)
+#   <user temp>/cmux-reload-logs-<uid>/<tag>.log           (build log: scripts/lib/reload-log-path.sh;
+#                                                           /tmp/cmux-reload-<tag>.log before it moved there)
 #   ~/Library/Application Support/cmux/cmuxd-dev-<tag>.sock (cmuxd socket)
 #
 # This script removes those artifacts for tags that are safe to clean.
@@ -23,17 +24,33 @@
 # Defaults to dry-run. Pass --apply to actually delete.
 #
 # Filters:
-#   --older-than <DAYS>   Only touch tags whose DerivedData mtime is at
-#                         least DAYS days old.
-#   --keep <TAG>          Protect a tag (repeatable).
-#   --apply               Delete instead of preview.
+#   --older-than <DAYS>          Only touch tags whose DerivedData mtime is at
+#                                least DAYS days old.
+#   --ttl-hours <HOURS>          Only touch builds older than HOURS hours.
+#   --keep-newest <N>            Always keep the N most recently modified builds.
+#   --keep <TAG>                 Protect a tag or app name (repeatable).
+#   --include-apps               Also prune idle ~/Applications/cmux DEV*.app
+#                                bundles and orphaned .cmux DEV.app.previous.* /
+#                                .cmux35-dev-* staging dirs.
+#   --dedup                      APFS clone-deduplicate remaining idle dev
+#                                bundles against NIGHTLY and each other.
+#   --compress-cold-hours <H>    Transparently APFS-compress kept idle dev
+#                                bundles older than H hours (macOS only).
+#   --auto                       Preset for automated housekeeping:
+#                                --include-apps --ttl-hours ${CMUX_DEV_BUILD_TTL_HOURS:-72}
+#                                --keep-newest ${CMUX_DEV_BUILD_KEEP_NEWEST:-3} --dedup
+#   --apply                      Delete/dedup/compress instead of preview.
 #
 # Examples:
 #   ./scripts/cleanup-dev-builds.sh
 #   ./scripts/cleanup-dev-builds.sh --older-than 7
+#   ./scripts/cleanup-dev-builds.sh --auto --apply
 #   ./scripts/cleanup-dev-builds.sh --keep sidebar-lazy --keep txtbox --apply
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$SCRIPT_DIR/lib/reload-log-path.sh"
 
 DERIVED_DATA_ROOT="$HOME/Library/Developer/Xcode/DerivedData"
 APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
@@ -43,6 +60,11 @@ LEGACY_APP_CLI_FILE="$APP_SUPPORT_DIR/last-app-cli"
 
 apply=0
 older_than_days=0
+ttl_hours=""
+keep_newest=0
+include_apps=0
+run_dedup=0
+compress_cold_hours=""
 keep_tags=()
 
 usage() {
@@ -57,14 +79,63 @@ while [[ $# -gt 0 ]]; do
             older_than_days="${2:?--older-than requires DAYS}"
             shift 2
             ;;
+        --ttl-hours)
+            ttl_hours="${2:?--ttl-hours requires HOURS}"
+            shift 2
+            ;;
+        --keep-newest)
+            keep_newest="${2:?--keep-newest requires N}"
+            shift 2
+            ;;
         --keep)
             keep_tags+=("${2:?--keep requires TAG}")
             shift 2
+            ;;
+        --include-apps) include_apps=1; shift ;;
+        --dedup) run_dedup=1; shift ;;
+        --compress-cold-hours)
+            compress_cold_hours="${2:?--compress-cold-hours requires HOURS}"
+            shift 2
+            ;;
+        --auto)
+            include_apps=1
+            run_dedup=1
+            [[ -n "$ttl_hours" ]] || ttl_hours="${CMUX_DEV_BUILD_TTL_HOURS:-72}"
+            (( keep_newest > 0 )) || keep_newest="${CMUX_DEV_BUILD_KEEP_NEWEST:-3}"
+            if [[ -z "$compress_cold_hours" && -n "${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS:-}" ]]; then
+                compress_cold_hours="${CMUX_DEV_BUILD_COMPRESS_COLD_HOURS}"
+            fi
+            shift
             ;;
         -h|--help) usage 0 ;;
         *) echo "unknown arg: $1" >&2; usage 2 ;;
     esac
 done
+
+# When app-level housekeeping/dedup/compression is requested, delegate to the
+# unified Python housekeeper so DerivedData tags, ~/Applications dev bundles,
+# orphan backups/staging dirs, APFS clone dedup, and cold compression share one
+# process-safety snapshot and flock.
+if (( include_apps || run_dedup )) || [[ -n "$compress_cold_hours" ]]; then
+    hk_args=(housekeep --home "$HOME")
+    (( apply )) && hk_args+=(--apply)
+    if [[ -n "$ttl_hours" ]]; then
+        hk_args+=(--ttl-hours "$ttl_hours")
+    elif (( older_than_days > 0 )); then
+        hk_args+=(--ttl-hours "$(( older_than_days * 24 ))")
+    else
+        hk_args+=(--ttl-hours 0)
+    fi
+    hk_args+=(--keep-newest "$keep_newest")
+    for k in ${keep_tags[@]+"${keep_tags[@]}"}; do
+        hk_args+=(--keep "$k")
+    done
+    (( run_dedup )) || hk_args+=(--no-dedup)
+    if [[ -n "$compress_cold_hours" ]]; then
+        hk_args+=(--compress-cold-hours "$compress_cold_hours")
+    fi
+    exec python3 "$SCRIPT_DIR/dev-build-dedup.py" "${hk_args[@]}"
+fi
 
 # ---- discovery --------------------------------------------------------------
 
@@ -90,6 +161,7 @@ artifact_paths_for_tag() {
         "/tmp/cmux-${tag}.tar" \
         "/tmp/cmux-debug-${tag}.sock" \
         "/tmp/cmux-debug-${tag}.log" \
+        "$(cmux_reload_log_path "$tag")" \
         "/tmp/cmux-reload-${tag}.log" \
         "$APP_SUPPORT_DIR/cmuxd-dev-${tag}.sock"
 }
@@ -166,6 +238,9 @@ while IFS= read -r tag; do
     [[ -n "$tag" ]] || continue
     reasons=()
 
+    if [[ "$tag" == warm-* || "$tag" == *-warm-* || "$tag" == warm ]]; then
+        reasons+=("protected (warm slot)")
+    fi
     if contains "$tag" ${active_tags[@]+"${active_tags[@]}"}; then
         reasons+=("active (opened last or most recent reload)")
     fi
@@ -175,7 +250,16 @@ while IFS= read -r tag; do
     if contains "$tag" ${keep_tags[@]+"${keep_tags[@]}"}; then
         reasons+=("--keep")
     fi
-    if (( older_than_days > 0 )); then
+    if [[ -n "$ttl_hours" ]]; then
+        dd_path="$DERIVED_DATA_ROOT/cmux-${tag}"
+        if [[ -e "$dd_path" ]]; then
+            mtime="$(stat -f %m "$dd_path" 2>/dev/null || stat -c %Y "$dd_path" 2>/dev/null)"
+            age_h=$(( ( $(date +%s) - mtime ) / 3600 ))
+            if (( age_h >= 0 && age_h < ttl_hours )); then
+                reasons+=("age ${age_h}h < ${ttl_hours}h")
+            fi
+        fi
+    elif (( older_than_days > 0 )); then
         age="$(derived_data_mtime_days "$DERIVED_DATA_ROOT/cmux-${tag}")"
         # age == -1 means the DerivedData dir is gone (e.g., manually
         # deleted while orphan sockets/logs remain). Treat as "no age
@@ -207,7 +291,7 @@ printf 'cleanup-dev-builds  (mode: %s)\n\n' "$([[ $apply -eq 1 ]] && echo APPLY 
 if (( ${#plan_skip[@]} > 0 )); then
     printf 'skipping:\n'
     for entry in ${plan_skip[@]+"${plan_skip[@]}"}; do
-        IFS='|' read -r tag bytes reason <<< "$entry"
+        IFS='|' read -r tag bytes reason < <(printf '%s\n' "$entry")
         printf '  %-40s %10s  (%s)\n' "$tag" "$(human_bytes "$bytes")" "$reason"
     done
     echo
@@ -220,7 +304,7 @@ fi
 
 printf 'would delete:\n'
 for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
-    IFS='|' read -r tag bytes <<< "$entry"
+    IFS='|' read -r tag bytes < <(printf '%s\n' "$entry")
     printf '  %-40s %10s\n' "$tag" "$(human_bytes "$bytes")"
 done
 printf '\ntotal reclaimable: %s across %d tag(s)\n' "$(human_bytes "$total_bytes")" "${#plan_delete[@]}"
@@ -233,7 +317,7 @@ fi
 echo
 echo 'applying...'
 for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
-    IFS='|' read -r tag _ <<< "$entry"
+    IFS='|' read -r tag _ < <(printf '%s\n' "$entry")
     while IFS= read -r p; do
         if [[ -e "$p" || -L "$p" ]]; then
             rm -rf -- "$p"

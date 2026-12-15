@@ -42,6 +42,7 @@ export function InlinePreview({
   kind,
   code,
   lang,
+  label,
   actions,
   artifactIdentity,
   artifactRevision,
@@ -49,6 +50,7 @@ export function InlinePreview({
   kind: "html" | "svg";
   code: string;
   lang: string;
+  label?: string;
   actions?: ReactNode;
   artifactIdentity?: string;
   artifactRevision?: number;
@@ -70,6 +72,7 @@ export function InlinePreview({
       <CodeBlock
         code={code}
         lang={lang}
+        label={label}
         actions={actions}
         artifactIdentity={artifactIdentity}
         artifactRevision={artifactRevision}
@@ -90,6 +93,7 @@ export function InlinePreview({
       <CodeBlock
         code={code}
         lang={lang}
+        label={label}
         artifactIdentity={artifactIdentity}
         artifactRevision={artifactRevision}
         actions={
@@ -105,6 +109,7 @@ export function InlinePreview({
       kind={kind}
       code={code}
       lang={lang}
+      label={label}
       expanded={expanded}
       onExpand={() => setExpanded((value) => !value)}
       onLeave={() => setLeft(true)}
@@ -124,6 +129,7 @@ function FrameCard({
   kind,
   code,
   lang,
+  label,
   expanded,
   onExpand,
   onLeave,
@@ -132,6 +138,7 @@ function FrameCard({
   kind: "html" | "svg";
   code: string;
   lang: string;
+  label?: string;
   expanded: boolean;
   onExpand(): void;
   onLeave(): void;
@@ -151,7 +158,7 @@ function FrameCard({
   return (
     <div ref={setCard} className="acpmux-render-card cv-inline-preview" data-kind={kind}>
       <div className="acpmux-render-card-head">
-        <span className="acpmux-render-card-title">{languageLabel(lang, t)}</span>
+        <span className="acpmux-render-card-title">{label ?? languageLabel(lang, t)}</span>
         {height > INLINE_PREVIEW_MAX_HEIGHT && (
           <button type="button" className="acpmux-review-changes" aria-expanded={expanded} onClick={onExpand}>
             {expanded ? t("render.collapse") : t("render.expand")}

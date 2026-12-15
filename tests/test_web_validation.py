@@ -22,6 +22,21 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 
+class ReactFleetHandoff(unittest.TestCase):
+    # The route itself (react_apps_fleet.py) lives in cmux-infra and is tested there.
+
+    def test_aggregate_requires_affected_landing_and_caches_test_success(self):
+        workflow = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        aggregate = workflow.split("\n  react-apps-check:\n")[1].split("\n  webviews-test-durations:")[0]
+        tier = re.search(r"WEB_LAND_TIER: (.+)", aggregate)[1]
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||", tier)
+        saves = re.findall(r"      - name: Save the green marker[^\n]*\n        if: ([^\n]+)", aggregate)
+        self.assertEqual(len(saves), 2)
+        for condition in saves:
+            self.assertIn("needs.react-apps-check-shard.result == 'success'", condition)
+            self.assertIn("needs.react-apps-base-check.result == 'success'", condition)
+
+
 class CmuxNextBaseWebVerdict(unittest.TestCase):
     """feat-cmux-next pushes run ci-web's checks under the same `web / ...` names as PRs.
 
@@ -238,8 +253,8 @@ class WebValidationTests(unittest.TestCase):
         changes = workflow[workflow.index("  changes:"):workflow.index("\n  build:")]
         status = workflow[workflow.index("  web-validation:"):]
 
-        delegated = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
-        standalone = "github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+        delegated = "github.event_name == 'pull_request'"
+        standalone = "github.event_name != 'pull_request'"
 
         self.assertIn(standalone, changes)
         self.assertIn("Accept CI-owned pull-request validation", status)
@@ -318,7 +333,7 @@ class WebValidationTests(unittest.TestCase):
         # and the shards holding a touched test on a pull request.
         self.assertIn("include: ${{ fromJSON(needs.web-subarea-scope.outputs.react_shards) }}", block)
         scope = workflow[workflow.index("  web-subarea-scope:"):workflow.index("  web-typecheck:")]
-        self.assertEqual(int(re.search(r'^          REACT_APPS_SHARDS: "(\d+)"$', scope, re.MULTILINE).group(1)), 12)
+        self.assertEqual(int(re.search(r'^          REACT_APPS_SHARDS: "(\d+)"$', scope, re.MULTILINE).group(1)), 24)
         self.assertIn("react_shards: ${{ steps.react-shards.outputs.matrix }}", scope)
         self.assertRegex(block, r"(fromJSON\(vars\.RUNNER_POOLS\)\.linux_4|'cmux-linux') }}")
         base_start = workflow.index("  react-apps-base-check:")
@@ -445,7 +460,7 @@ class WebValidationTests(unittest.TestCase):
         delegated = {"changes": {"result": "success", "outputs": {"required": "true"}},
                      "build": {"result": "skipped"},
                      "tests": {"result": "skipped"}, "database": {"result": "skipped"}}
-        for event in ("pull_request", "merge_group"):
+        for event in ("pull_request",):
             with self.subTest(event=event):
                 self.assertEqual(self.check_results(delegated, event), 0)
                 for result in ("failure", "cancelled"):
@@ -502,6 +517,33 @@ class WebValidationTests(unittest.TestCase):
         step = block[block.index("- name: Generate Next route types") : typegen]
         self.assertIn('SKIP_ENV_VALIDATION: "1"', step)
         self.assertIn("CMUX_CI_TYPECHECK_SEPARATE: \"1\"", workflow)
+
+class ReactAppsBaseCheckBudget(unittest.TestCase):
+    """react-apps-base-check's replay budget is its timeout-minutes less REPLAY_RESERVE.
+
+    cmux#78091 (job 148134040905): at 55 minutes the first base replay, 1 file at a time on 4 vCPU, reached
+    9 of 15 files before its stop; 6 NOT RUN left 39 base reds with no base result and the change failed.
+    """
+
+    def setUp(self):
+        text = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        start = text.index("\n  react-apps-base-check:\n")
+        end = re.search(r"\n  [A-Za-z0-9_-]+:\n", text[start + 1:])
+        self.job = text[start:start + 1 + end.start()] if end else text[start:]
+
+    def test_the_replay_clocks_read_the_jobs_own_timeout(self):
+        timeout = int(re.search(r"\n    timeout-minutes: (\d+)\n", self.job).group(1))
+        clocks = re.findall(r'JOB_TIMEOUT_MINUTES: "(\d+)"', self.job)
+        self.assertEqual(len(clocks), 2, clocks)
+        self.assertEqual({int(c) for c in clocks}, {timeout})
+        self.assertIn('"${JOB_TIMEOUT_MINUTES:-%d}"' % timeout, self.job)
+
+    def test_the_first_replay_fits_a_red_bases_fifteen_files(self):
+        timeout = int(re.search(r"\n    timeout-minutes: (\d+)\n", self.job).group(1))
+        reserve = int(re.search(r'REPLAY_RESERVE: "(\d+)"', self.job).group(1))
+        # Job 148134040905: 2 min of setup, then 21 min for 9 files and up to 15 min for the 6 it never reached.
+        self.assertGreaterEqual(timeout * 60 - reserve - 120, 36 * 60)
+
 
 if __name__ == "__main__":
     unittest.main()

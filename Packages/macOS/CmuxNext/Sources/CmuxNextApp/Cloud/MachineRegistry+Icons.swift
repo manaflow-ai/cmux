@@ -56,6 +56,6 @@ extension MachineRegistry {
     /// its header's icon, else a Cloud machine's cloud, else its device's symbol.
     func shellTabIcon(machine machineID: String) -> TabIcon? {
         TabItem.shellMachineIcon(registry: TabUserIcon.shared.icon(icon(machine: machineID), asset: IconAssetImages.shared.tabIcon(owner: local)),
-                                 isCloud: session(machineID) != nil, deviceSymbol: anyDaemon(machine: machineID)?.store.identity?.machineSymbol)
+                                 isCloud: false, deviceSymbol: anyDaemon(machine: machineID)?.store.identity?.machineSymbol)
     }
 }

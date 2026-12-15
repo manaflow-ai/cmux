@@ -1,18 +1,25 @@
-//! `acpmux bg start|list`: the command-line spelling of the
+//! `acpmux bg start|list|output|stop`: the command-line spelling of the
 //! session-owned background task RPCs used by the acpmux MCP server.
 //!
 //! The daemon remains the authority for caller identity and task ownership.
 //! This client only supplies the current session id, so a command run from an
-//! agent keeps the same checks as `bg_start` and `bg_list` in
-//! `acpmux_mcp_bg.rs`.
+//! agent keeps the same checks as `bg_start`, `bg_list`, `bg_output` and
+//! `bg_stop` in `acpmux_mcp_bg.rs`: a list or a stop reaches only the tasks its
+//! caller started (`hub::BgScope`), and this CLI never widens a stop.
+//!
+//! Why the CLI has every verb: an agent's shell always has it, while the MCP
+//! tools depend on which cmux tools its chat lists. A Chief subagent whose Bash
+//! call acpmux moved into a daemon task (`bg_hook.rs`) had no tool that could
+//! stop it: Claude Code's TaskStop does not know `bg-` ids, and its cmux tools
+//! had no `bg_stop`, so duplicate CI waiters piled up (2026-12-03).
 
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cli::errors::AppError;
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::errors::AppError;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -40,6 +47,29 @@ pub enum BgCmd {
         /// Include tasks started by other subagents or the lead.
         #[arg(long)]
         all: bool,
+        /// Only tasks still running (the daemon leaves the ended ones out).
+        #[arg(long)]
+        running: bool,
+        /// Only this task (repeat for more), whatever its state.
+        #[arg(long = "id", value_name = "ID")]
+        ids: Vec<String>,
+    },
+    /// Print a background task's output (the last 64 KiB by default).
+    Output {
+        /// The task's id (`bg-…`, or its reference `bg:…`), from `bg start` or `bg list`.
+        id: String,
+        /// Start at this byte (the `nextByte` of an earlier read, with --json).
+        #[arg(long)]
+        from_byte: Option<u64>,
+        /// Read at most this many bytes (at most 1 MiB).
+        #[arg(long)]
+        max_bytes: Option<u64>,
+    },
+    /// Stop a background task you started: SIGTERM, then SIGKILL after 5 s.
+    /// Another caller's task is refused and left running.
+    Stop {
+        /// The task's id (`bg-…`, or its reference `bg:…`), from `bg start` or `bg list`.
+        id: String,
     },
 }
 
@@ -80,10 +110,45 @@ fn shell_quote(word: &str) -> String {
     }
 }
 
+/// What this command tells the daemon of who runs it beside a subagent's mark
+/// (`server/bg_tasks.rs` `caller_of`): `(callerLead, callerUnknown)`. A Codex thread is the lead
+/// only when it matched the session's own thread; one that could not be matched (no proven
+/// session, or the info call did not answer in 2 s) says so, so it acts on no one's tasks rather
+/// than the lead's (a1435's review, 2026-12-03).
+pub(crate) fn caller_flags(sending: &crate::sender::SendingAs) -> (bool, bool) {
+    use crate::sender::CodexThread;
+    if sending.subagent.is_some() {
+        return (false, false);
+    }
+    (sending.codex == CodexThread::Lead, sending.codex == CodexThread::Unknown)
+}
+
+/// A daemon from before `running`/`ids` answers every task: keep only what was asked, so the
+/// command means the same on either.
+fn narrow_old_reply(params: &Value, reply: &mut Value) {
+    if reply.get("filteredOut").is_some() {
+        return;
+    }
+    let running = params.get("running").and_then(Value::as_bool).unwrap_or(false);
+    let ids: Option<Vec<&str>> = params
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect());
+    if !running && ids.is_none() {
+        return;
+    }
+    let Some(tasks) = reply.get_mut("tasks").and_then(Value::as_array_mut) else { return };
+    tasks.retain(|t| {
+        (!running || text(t, "state") == "running")
+            && ids.as_ref().is_none_or(|ids| ids.contains(&text(t, "id")))
+    });
+}
+
 pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
     let session = current_session()?;
-    let caller_subagent =
-        crate::cli::sender::sending_as_on(client, None).await.subagent.map(|s| s.to_value());
+    let sending = crate::sender::sending_as_on(client, None).await;
+    let caller_subagent = sending.subagent.as_ref().map(|s| s.to_value());
+    let (caller_lead, caller_unknown) = caller_flags(&sending);
     let (method, params) = match cmd {
         BgCmd::Start { command, argv, cwd, description, notify } => {
             if command.is_empty() {
@@ -107,19 +172,54 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                     "description": description,
                     "notify": notify,
                     "callerSubagent": caller_subagent,
+                    "callerLead": caller_lead,
+                    "callerUnknown": caller_unknown,
                 }),
             )
         }
-        BgCmd::List { all } => (
-            method::MUX_BG_LIST,
+        BgCmd::List { all, running, ids } => {
+            let ids: Vec<String> =
+                ids.iter().map(|i| crate::bg_hook::task_id_from_ref(i)).collect();
+            (
+                method::MUX_BG_LIST,
+                json!({
+                    "sessionId": session,
+                    "all": all,
+                    "running": running.then_some(true),
+                    "ids": (!ids.is_empty()).then_some(ids),
+                    "callerSubagent": caller_subagent,
+                    "callerLead": caller_lead,
+                    "callerUnknown": caller_unknown,
+                }),
+            )
+        }
+        BgCmd::Output { id, from_byte, max_bytes } => (
+            method::MUX_BG_OUTPUT,
             json!({
                 "sessionId": session,
-                "all": all,
+                "id": crate::bg_hook::task_id_from_ref(&id),
+                "fromByte": from_byte,
+                "maxBytes": max_bytes,
                 "callerSubagent": caller_subagent,
+                "callerLead": caller_lead,
+                "callerUnknown": caller_unknown,
+            }),
+        ),
+        BgCmd::Stop { id } => (
+            method::MUX_BG_STOP,
+            json!({
+                "sessionId": session,
+                "id": crate::bg_hook::task_id_from_ref(&id),
+                "callerSubagent": caller_subagent,
+                "callerLead": caller_lead,
+                "callerUnknown": caller_unknown,
             }),
         ),
     };
-    let reply = client.request(method, params).await?;
+    let mut reply = client.request(method, params.clone()).await?;
+    if method == method::MUX_BG_LIST {
+        narrow_old_reply(&params, &mut reply);
+    }
     if json_out {
         print_json(&reply);
         return Ok(());
@@ -135,6 +235,7 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 }
             }
         }
+        method::MUX_BG_OUTPUT => print!("{}", text(&reply, "text")),
         _ => print_task(&reply),
     }
     Ok(())

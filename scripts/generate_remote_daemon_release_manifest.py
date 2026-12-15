@@ -2,6 +2,8 @@
 """Generate the release manifest after parallel remote-daemon builds finish."""
 
 import json
+import os
+import re
 import sys
 import urllib.parse
 from pathlib import Path
@@ -20,6 +22,21 @@ def main() -> None:
 
     quoted_tag = urllib.parse.quote(release_tag, safe="")
     release_url = f"https://github.com/{repo}/releases/download/{quoted_tag}"
+    # A NIGHTLY with no GitHub release upload serves the assets from the NIGHTLY download host:
+    # CMUX_REMOTE_DAEMON_RELEASE_BASE names that folder (verify_remote_daemon_release.py: DOWNLOAD_HOST_RELEASE_URL).
+    # Every entry stays pinned by sha256 in this signed manifest, so the host is not trusted for content.
+    # A `{build}` in it becomes the build suffix of the asset names (the host keeps each build's set under
+    # cmuxd-remote/<build>/), so one static setting serves every build (RFD 0265).
+    base = os.environ.get("CMUX_REMOTE_DAEMON_RELEASE_BASE", "").strip().rstrip("/")
+    if base and not base.startswith("https://"):
+        raise SystemExit("CMUX_REMOTE_DAEMON_RELEASE_BASE must be an https:// URL")
+    if "{build}" in base:
+        m = re.fullmatch(r"cmuxd-remote-checksums-([0-9]+)\.txt", checksums_asset_name)
+        if not m:
+            raise SystemExit(f"CMUX_REMOTE_DAEMON_RELEASE_BASE has {{build}} but {checksums_asset_name} has no build suffix")
+        base = base.replace("{build}", m.group(1))
+    if base:
+        release_url = base
     checksums_url = (
         f"{release_url}/{urllib.parse.quote(checksums_asset_name, safe='')}"
     )

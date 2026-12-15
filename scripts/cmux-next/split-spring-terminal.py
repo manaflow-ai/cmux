@@ -55,6 +55,12 @@ if "--suite=launch-check" in sys.argv:
 if "--suite=scale-fixture" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scale-fixture-bench.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=scale-fixture"])
+# `--suite=large-session`: one build on a small session and on a large one (1,500 workspaces, 100 mock Codex chats):
+# the counted work of each scripted action, stalls, idle cost and launch, large against small
+# (scripts/cmux-next/large-session-bench.py). Never blocks: exit 0 unless --gate. Fails open itself with no GUI session.
+if "--suite=large-session" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "large-session-bench.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=large-session"])
 # `--suite=machine-churn`: 650 fixture machines whose links flip; the rows passes, their main-thread ms and the app's
 # CPU idle and under churn (scripts/cmux-next/machine-churn-bench.py, Leo's 649-machine lag of 2026-11-29). Fails open itself.
 if "--suite=machine-churn" in sys.argv:
@@ -65,6 +71,12 @@ if "--suite=machine-churn" in sys.argv:
 # build in split-spring.sh has run by then). launch-check above reports it itself, in `check`'s own --json shape.
 if "--suite=pane-bench" not in sys.argv and "--suite=action-budget-bench" not in sys.argv:
     require_gui_session("split-spring")
+# `--suite=session-fixture`: the cached saved sessions of the large-session bench (scripts/perf-bench/session_fixture.py):
+# per --sizes (1500,15000) the fixture from this worker's cache or built headless, installed, the app launched on it,
+# every workspace in the app's model, memory of the app and its daemons, the quit and the old state put back.
+if "--suite=session-fixture" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "perf-bench", "session_fixture.py")
+    os.execv(sys.executable, [sys.executable, suite, "fleet"] + [a for a in sys.argv[1:] if a != "--suite=session-fixture"])
 # `--suite=power-user`: fast seeded window resizes, workspace and tab switches, judged per frame (frame times,
 # blank and flashing panes, layout shift the input did not cause; scripts/perf-bench/power_user_native.py).
 if "--suite=power-user" in sys.argv:
@@ -75,6 +87,11 @@ if "--suite=power-user" in sys.argv:
 if "--suite=memory-agents" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-agents-cron.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=memory-agents"])
+# `--suite=memory-day`: the app's memory growth per simulated hour over a typical day replayed in minutes, per
+# process kind, as perf-cron rows (scripts/cmux-next/memory-day-replay.py on bench_memory.py and the acpmux test agent).
+if "--suite=memory-day" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-day-replay.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=memory-day"])
 # `--suite=cef-resize`: late frames and commit time while panes and the window resize beside a Chromium page, as
 # perf-cron rows (scripts/cmux-next/cef-resize-cron.py, cef-resize-sync-bench.py's light bench).
 if "--suite=cef-resize" in sys.argv:

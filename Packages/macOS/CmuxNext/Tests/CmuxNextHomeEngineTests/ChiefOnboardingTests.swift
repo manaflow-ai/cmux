@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextDaemon
 @testable import CmuxNextHome
+@testable import CmuxNextHomeEngine
 import CmuxNextHomeModel
 import CmuxNextSettings
 import CmuxNextTestSupport
@@ -8,7 +10,7 @@ import Testing
 
 /// Meet Chief: a fresh install's first-run introduction on the empty Chief chat (David Beyer's first run,
 /// 2026-11-20: who Chief is, what it may do and what it does for him were unclear). It starts once, on a fresh
-/// install only, holds Chief's welcome until it ends, writes the person's permission, density and text size picks
+/// install only, holds Chief's welcome until it ends, writes the person's permission and routing picks
 /// through the settings, and its card draws each step and reports each click.
 @MainActor
 @Suite(.serialized) struct ChiefOnboardingTests {
@@ -16,9 +18,7 @@ import Testing
     @MainActor final class FakeSettings: ChiefOnboardingSettings {
         var mode: ChiefPermissionMode = .bypass
         var modeManaged = false
-        var density: ChiefOnboardingDensity? = .cozy
-        var textSize: Double = 12
-        let textSizeRange: ClosedRange<Double> = 10...16
+        var autoRouteSubagents = false
         var failing = false
         private(set) var writes: [String] = []
 
@@ -30,16 +30,10 @@ import Testing
             self.mode = mode
         }
 
-        func setDensity(_ density: ChiefOnboardingDensity) async throws {
-            writes.append("density=\(density.rawValue)")
+        func setAutoRouteSubagents(_ on: Bool) async throws {
+            writes.append("autoRoute=\(on)")
             if failing { throw Refused() }
-            self.density = density
-        }
-
-        func setTextSize(_ points: Double) async throws {
-            writes.append("textSize=\(Int(points))")
-            if failing { throw Refused() }
-            textSize = points
+            autoRouteSubagents = on
         }
     }
 
@@ -141,16 +135,16 @@ import Testing
         defer { defaults.removePersistentDomain(forName: suite) }
         let onboarding = ChiefOnboarding(defaults: defaults, settings: FakeSettings())
         onboarding.begin(freshInstall: true)
-        #expect(onboarding.steps == [.meet, .access, .look])
+        #expect(onboarding.steps == [.meet, .harness, .customize])
         #expect(!onboarding.canGoBack)
         onboarding.back()
         #expect(onboarding.step == .meet)
         onboarding.next()
-        #expect(onboarding.step == .access && onboarding.canGoBack)
+        #expect(onboarding.step == .harness && onboarding.canGoBack)
         onboarding.next()
-        #expect(onboarding.step == .look && onboarding.isLast)
+        #expect(onboarding.step == .customize && onboarding.isLast)
         onboarding.back()
-        #expect(onboarding.step == .access)
+        #expect(onboarding.step == .harness)
         onboarding.next()
         onboarding.next()
         #expect(!onboarding.shows)
@@ -202,87 +196,201 @@ import Testing
         #expect(settings.writes.isEmpty && onboarding.mode == .manual)
     }
 
-    /// The density and the text size are written as picked; the text stays in the setting's range.
-    @Test func densityAndTextSizeAreWrittenAndTheTextStaysInRange() async {
+    /// Subagent routing is written as picked and shows at once.
+    @Test func autoRouteIsWrittenAsPicked() async {
         let (defaults, suite) = Self.isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = FakeSettings()
         let onboarding = ChiefOnboarding(defaults: defaults, settings: settings)
-        await onboarding.chooseDensity(.comfortable)?.value
-        #expect(onboarding.density == .comfortable)
-        await onboarding.changeTextSize(by: 1)?.value
-        #expect(onboarding.textSize == 13)
-        settings.textSize = 16
-        #expect(!onboarding.canGrowText)
-        #expect(onboarding.changeTextSize(by: 1) == nil)
-        settings.textSize = 10
-        #expect(!onboarding.canShrinkText && onboarding.canGrowText)
-        #expect(settings.writes == ["density=comfortable", "textSize=13"])
-        settings.density = nil
-        #expect(onboarding.density == nil, "a density Meet Chief does not offer shows none of its three picked")
+        let write = onboarding.chooseAutoRoute(true)
+        #expect(onboarding.autoRoute, "the pick shows before its write ends")
+        await write?.value
+        #expect(settings.writes == ["autoRoute=true"] && settings.autoRouteSubagents)
     }
 
-    /// Its modes and densities are the values the settings take, so every pick is a write Settings accepts.
+    /// Its modes are the values the setting takes, so every pick is a write Settings accepts.
     @Test func itsValuesAreTheSettingsOwn() throws {
         let mode = try #require(SettingsSchema.descriptor(for: ["chief", "permissionMode"]))
         for value in ChiefPermissionMode.allCases { #expect(mode.accepts(.string(value.rawValue)), "\(value)") }
         #expect(mode.defaultValue == .string(ChiefPermissionMode.default.rawValue))
-        let density = try #require(SettingsSchema.descriptor(for: ["appearance", "density"]))
-        for value in ChiefOnboardingDensity.allCases { #expect(density.accepts(.string(value.rawValue)), "\(value)") }
     }
 
-    /// The card draws each step (its title, its choices, its button) and reports each click.
+    /// The card draws each step (its rows, its controls, its button) and reports each click.
     @Test func theCardDrawsEachStepAndReportsItsClicks() throws {
-        let (defaults, suite) = Self.isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let onboarding = ChiefOnboarding(defaults: defaults, settings: FakeSettings())
-        onboarding.begin(freshInstall: true)
+        _ = NSApplication.shared
         let card = HomeChiefOnboardingCard()
         var clicks: [HomeChiefOnboardingAction] = []
         card.onAction = { clicks.append($0) }
-
-        card.apply(try #require(HomeChiefOnboardingState(onboarding)))
-        #expect(card.title.stringValue == HomeChiefOnboardingStrings.title(.meet))
+        let engine = HomeChiefOnboardingEngine(
+            harnesses: [.init(id: "claude", title: "Claude", isDefault: true), .init(id: "codex", title: "Codex", isDefault: false)],
+            harness: "claude", models: [.init(value: nil, title: "Default"), .init(value: "opus", title: "Opus")], model: nil,
+            modelTitle: "Default", efforts: [.init(value: "low", title: "Low"), .init(value: "high", title: "High")], effort: "low")
+        var state = HomeChiefOnboardingState(step: .meet, index: 0, count: 3, mode: .bypass, canChooseMode: true, modeManaged: false,
+                                             autoRoute: false, writeFailed: false, engine: engine)
+        state.chiefName = "Chief"
+        card.apply(state)
         #expect(card.features.count == 3, "agents, memory, follow-ups")
-        #expect(card.back.isHidden)
+        #expect(card.back.isHidden && card.tiles.isEmpty)
         #expect(card.primary.title == HomeChiefOnboardingStrings.next)
         #expect(card.height(for: 400) > 0)
 
-        onboarding.next()
-        card.apply(try #require(HomeChiefOnboardingState(onboarding)))
-        #expect(card.title.stringValue == HomeChiefOnboardingStrings.title(.access))
-        #expect(card.choices.map(\.mode) == ChiefPermissionMode.allCases)
-        #expect(card.choices.filter(\.isOn).map(\.mode) == [.bypass])
-        #expect(card.choices.first?.title.stringValue == HomeChiefOnboardingCard.modeName(.bypass))
-        #expect(HomeChiefOnboardingCard.modeName(.bypass) != ChiefPermissionMode.bypass.rawValue, "named as Settings names it")
-        #expect(!card.note.isHidden && !card.openSettings.isHidden && !card.back.isHidden)
-        _ = card.choices[1].accessibilityPerformPress()
-        _ = card.openSettings.accessibilityPerformPress()
+        state.step = .harness
+        state.index = 1
+        card.apply(state)
+        #expect(card.features.isEmpty && card.tiles.map(\.id) == ["claude", "codex"])
+        #expect(card.tiles.filter(\.isOn).map(\.id) == ["claude"])
+        #expect(!card.modelPopup.isHidden && !card.effortSegments.isHidden && !card.back.isHidden)
+        _ = card.tiles[1].accessibilityPerformPress()
+        _ = card.autoRouteSwitch.accessibilityPerformPress()
 
-        onboarding.next()
-        card.apply(try #require(HomeChiefOnboardingState(onboarding)))
-        #expect(card.title.stringValue == HomeChiefOnboardingStrings.title(.look))
-        #expect(card.choices.isEmpty && card.features.isEmpty)
-        #expect(!card.densityTrack.isHidden && card.densities.filter(\.isOn).count == 1)
-        #expect(card.textSize.stringValue == HomeChiefOnboardingStrings.points(12))
+        state.step = .customize
+        state.index = 2
+        card.apply(state)
+        #expect(card.tiles.isEmpty && !card.avatar.isHidden && card.nameField.stringValue == "Chief")
+        #expect(card.modeSegments.selected == ChiefPermissionMode.bypass.rawValue)
+        #expect(card.modeHint.stringValue == HomeChiefOnboardingStrings.modeDetail(.bypass))
         #expect(card.primary.title == HomeChiefOnboardingStrings.start)
-        _ = card.densities[2].accessibilityPerformPress()
-        _ = card.larger.accessibilityPerformPress()
+        card.modeSegments.onPick(ChiefPermissionMode.auto.rawValue)
+        _ = card.avatar.accessibilityPerformPress()
         _ = card.primary.accessibilityPerformPress()
         _ = card.skip.accessibilityPerformPress()
 
-        #expect(clicks == [.choose(.auto), .openSettings(.access), .density(.comfortable), .textSize(1), .next, .skip])
+        #expect(clicks == [.harness("codex"), .autoRoute(true), .choose(.auto), .editPhoto, .next, .skip])
     }
 
-    /// A managed mode shows alone, not as a choice, with who sets it.
-    @Test func theCardShowsAManagedModeAlone() {
-        let state = HomeChiefOnboardingState(step: .access, index: 1, count: 3, mode: .manual, canChooseMode: false, modeManaged: true,
-                                             density: .cozy, textSize: 12, canShrinkText: true, canGrowText: true, writeFailed: false)
+    /// A managed mode is shown but not offered, with who sets it.
+    @Test func theCardShowsAManagedModeAsNotAChoice() {
+        let state = HomeChiefOnboardingState(step: .customize, index: 2, count: 3, mode: .manual, canChooseMode: false, modeManaged: true,
+                                             autoRoute: false, writeFailed: false)
         let card = HomeChiefOnboardingCard()
         card.apply(state)
-        #expect(card.choices.filter { !$0.isHidden }.map(\.mode) == [.manual])
-        #expect(card.choices.allSatisfy { !$0.isEnabled })
-        #expect(card.status.stringValue == HomeChiefOnboardingStrings.managed)
-        #expect(card.openSettings.isHidden)
+        #expect(card.modeSegments.selected == ChiefPermissionMode.manual.rawValue)
+        #expect(!card.modeSegments.isEnabled)
+        #expect(card.modeHint.stringValue == HomeChiefOnboardingStrings.managed)
+    }
+
+    /// A message typed in the box answers the step (Lucas 2026-12-08): meet goes on with the typed line as the
+    /// person's answer, a harness's name picks it, anything else asks again, and on customize it is Chief's name.
+    @Test func typedAnswersDriveTheSteps() {
+        var state = HomeChiefOnboardingState(step: .meet, index: 0, count: 3, mode: .bypass, canChooseMode: true, modeManaged: false,
+                                             autoRoute: false, writeFailed: false)
+        state.engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "claude", models: [],
+                                                 model: nil, modelTitle: "Default (Opus 5.5)", efforts: [], effort: nil)
+        state.chiefName = "Chief"
+        let card = HomeChiefOnboardingCard()
+        var clicks: [HomeChiefOnboardingAction] = []
+        card.onAction = { clicks.append($0) }
+        card.apply(state)
+        #expect(card.takeAnswer("let's go"))
+        #expect(clicks == [.next])
+
+        state.step = .harness
+        state.index = 1
+        card.apply(state)
+        #expect(card.history.map(\.answer.text) == ["let's go"])
+        #expect(card.takeAnswer("what?"))
+        #expect(card.takeAnswer("hello"))
+        // Each message it cannot use shows as sent, and Chief answers each one under it.
+        #expect(card.retries.map(\.sent.text) == ["what?", "hello"])
+        #expect(card.retries.allSatisfy { $0.reply.text == HomeChiefOnboardingStrings.harnessUnknown })
+        #expect(card.takeAnswer("use Codex please"))
+        #expect(clicks == [.next, .harness("codex"), .next])
+
+        state.step = .customize
+        state.index = 2
+        card.apply(state)
+        #expect(card.history.map(\.answer.text) == ["let's go", "use Codex please"])
+        #expect(card.takeAnswer("Call me Jarvis."))
+        #expect(clicks.last == .rename("Jarvis") && card.nameField.stringValue == "Jarvis")
+
+        // Back drops the answers of the steps after the one shown.
+        state.step = .meet
+        state.index = 0
+        card.apply(state)
+        #expect(card.history.isEmpty && card.replies.isEmpty)
+    }
+
+    /// Continue answers for the person in the lab's words: the meet line, then the harness and its model.
+    @Test func continueAnswersInTheLabsWords() {
+        var state = HomeChiefOnboardingState(step: .customize, index: 2, count: 3, mode: .bypass, canChooseMode: true, modeManaged: false,
+                                             autoRoute: true, writeFailed: false)
+        state.engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "claude", models: [],
+                                                 model: nil, modelTitle: "Default (Opus 5.5)", efforts: [], effort: nil)
+        let card = HomeChiefOnboardingCard()
+        card.apply(state)
+        #expect(card.history.map(\.answer.text) == [
+            HomeChiefOnboardingStrings.meetReply,
+            HomeChiefOnboardingStrings.harnessReply(harness: "Claude", model: "Opus 5.5", autoRoute: true),
+        ])
+    }
+
+    /// The model popup has no Default item (Lucas 2026-12-08): while no model is chosen it checks the model
+    /// the harness's default runs and names it, and the answer names it as it is ("Opus (1M context)" too).
+    @Test func theModelPopupShowsTheModelTheDefaultRuns() {
+        var snapshot = HomeChiefSnapshot(harness: "claude", model: nil, effort: nil, avatar: nil, turns: [])
+        snapshot.models = [
+            ChiefEngineReport.Model(id: "default", name: "Default (recommended)", resolvedModel: "claude-opus-5-5"),
+            ChiefEngineReport.Model(id: "claude-opus-5-5", name: "Claude Opus 5.5", family: "Opus", provider: "anthropic",
+                                    shortName: "Opus 5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
+            ChiefEngineReport.Model(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", family: "Sonnet", provider: "anthropic",
+                                    shortName: "Sonnet 5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
+        ]
+        snapshot.efforts = ["low", "medium", "high"]
+        snapshot.effective = ChiefEngineReport.Engine(harness: "claude", model: nil, effort: "medium")
+        let engine = HomeChiefOnboardingChief.engine(snapshot)
+        guard HomeChiefEngineTitles(snapshot).standingModel != nil else {
+            // A pinned FFI from before the standing rows: Default heads the list, as before.
+            #expect(engine.models.first?.value == nil && engine.model == nil)
+            return
+        }
+        #expect(!engine.models.contains { $0.value == nil }, "no Default item")
+        #expect(engine.model == "claude-opus-5-5" && !engine.modelChosen)
+        #expect(engine.modelTitle == "Opus 5.5")
+        #expect(engine.effort == "medium")
+        #expect(HomeChiefOnboardingCard.shortModel(engine) == "Opus 5.5")
+        snapshot.model = "claude-sonnet-5-5"
+        let chosen = HomeChiefOnboardingChief.engine(snapshot)
+        #expect(chosen.model == "claude-sonnet-5-5" && chosen.modelChosen && chosen.modelTitle == "Sonnet 5.5")
+    }
+
+    /// A chosen model's title keeps its parentheses: only a "Default (…)" item is cut.
+    @Test func aChosenModelKeepsItsNameInTheAnswer() {
+        let engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "claude", models: [],
+                                               model: "opus[1m]", modelTitle: "Opus (1M context)", efforts: [], effort: nil)
+        #expect(HomeChiefOnboardingCard.shortModel(engine) == "Opus (1M context)")
+    }
+
+    /// The harness step offers the lab's four cards, OpenCode in Particle-1's old place, with no Free tag or notice.
+    @Test func openCodeIsOfferedInParticlesPlace() {
+        #expect(HomeChiefOnboardingEngine.offered.map(\.id) == ["claude", "codex", "antigravity", "opencode"])
+        #expect(HomeChiefOnboardingEngine.card(for: "claude-cr") == "claude")
+        #expect(HomeChiefOnboardingEngine.card(for: "cmux") == nil)
+        #expect(HomeChiefOnboardingEngine.card(for: "muse") == nil)
+        var state = HomeChiefOnboardingState(step: .harness, index: 1, count: 3, mode: .bypass, canChooseMode: true, modeManaged: false,
+                                             autoRoute: false, writeFailed: false)
+        state.engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "opencode", models: [],
+                                                 model: "opencode/kimi-k3", modelTitle: "Kimi K3", efforts: [], effort: nil)
+        let card = HomeChiefOnboardingCard()
+        card.apply(state)
+        #expect(card.tiles.map(\.id) == ["claude", "codex", "antigravity", "opencode"])
+        #expect(card.tiles.first { $0.id == "opencode" }?.isOn == true)
+        #expect(HomeChiefOnboardingCard.shortModel(state.engine) == "Kimi K3")
+        #expect(HomeChiefOnboardingStrings.harnessDetail("opencode") != nil)
+    }
+
+    /// The segmented track is round from the start (the lab's 8 point radius), not only after a scale change.
+    @Test func theSegmentTrackIsRoundAtDefaultScale() {
+        let segments = HomeChiefOnboardingSegments()
+        #expect(segments.layer?.cornerRadius == HomeChiefOnboardingSegments.radius)
+    }
+
+    /// A typed answer names a harness by whole words: "open the code" or "octopus" never picks OpenCode or Claude.
+    @Test func aTypedAnswerNamesAHarnessByWholeWords() {
+        #expect(HomeChiefOnboardingCard.harness(named: "use codex please") == ChiefBackend.codex.id)
+        #expect(HomeChiefOnboardingCard.harness(named: "use OpenCode") == HomeChiefOnboardingEngine.opencode)
+        #expect(HomeChiefOnboardingCard.harness(named: "open the code") == nil)
+        #expect(HomeChiefOnboardingCard.harness(named: "particle") == nil)
+        #expect(HomeChiefOnboardingCard.harness(named: "use claude, feel free to start") == ChiefBackend.claude.id)
+        #expect(HomeChiefOnboardingCard.harness(named: "carefree octopus") == nil)
     }
 }

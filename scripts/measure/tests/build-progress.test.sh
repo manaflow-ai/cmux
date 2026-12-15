@@ -41,6 +41,12 @@ measure_quiet "T path" "$tmp/path.log" bash -c '"$@" >"$0"' "$tmp/path.out" bash
 [[ "$(cat "$tmp/path.out")" == /x/acpmux && "$(cat "$tmp/path.log")" == note ]] \
   || fail "path '$(cat "$tmp/path.out")' log '$(cat "$tmp/path.log")'"
 
+# A live code build, seed or patch sent only to a log runs silent past the 45-minute limit: live-code-seed-delta.sh's cold
+# seed build was stopped as hung (2026-12-08) before its first number. Every one goes through measure_quiet.
+bare="$(grep -nE 'scripts/live-code/(build|seed)\.sh|scripts/live-code/patch\.py' scripts/measure/*.sh \
+  | grep -E '>[[:space:]]*"[^"]*"[[:space:]]*2>&1' | grep -v measure_quiet || true)"
+[[ -z "$bare" ]] || fail "a live code build sent only to its log, without measure_quiet: $bare"
+
 lib="$here/.build/build-progress-test-$$"
 mkdir -p "$lib"
 trap 'rm -rf "$tmp" "$lib"' EXIT

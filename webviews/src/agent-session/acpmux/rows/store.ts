@@ -57,6 +57,7 @@ export type ChatRowsSnapshot = {
   /// drawn apart from `rows`, in rowId order. They join `rows` when a page reaches them.
   readonly apart: readonly ChatRowEntry[];
   readonly hasBefore: boolean;
+  readonly canLoadOlder: boolean;
   readonly hasAfter: boolean;
   readonly queue: ChatQueueHead;
   readonly seen: number | undefined;
@@ -176,6 +177,12 @@ class SidRows {
       while (at + 1 < count && !this.entries.get(this.ids[at + 1]!)!.gapBefore) at += 1;
     }
     return this.ids[at]!;
+  }
+
+  private canLoadOlder(): boolean {
+    if (this.hasBefore) return true;
+    const edge = this.edge("before");
+    return edge !== null && this.entries.get(edge)?.gapBefore === true;
   }
 
   pageAsked(ask: PageAsk): void {
@@ -607,6 +614,7 @@ class SidRows {
       rows: list,
       apart: apartList,
       hasBefore: this.hasBefore,
+      canLoadOlder: this.canLoadOlder(),
       hasAfter: this.hasAfter,
       queue: this.queue,
       seen: this.seen,
@@ -645,6 +653,11 @@ export class ChatRowStore {
 
   close(sid: string): void {
     this.sids.delete(sid);
+  }
+
+  /// The sids held now.
+  sidsHeld(): string[] {
+    return [...this.sids.keys()];
   }
 
   has(sid: string): boolean {

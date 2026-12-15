@@ -88,14 +88,15 @@ pool_run() {
   if [[ -z "$client" && "$route" == tailnet ]]; then
     local root="${RUNNER_TEMP:-/tmp}/fleet-client" try
     mkdir -p "$root"
-    # scripts/ci/fleet_client_fetch.py: no curl needed; exit 7 is no route on every try, and then the public route.
+    # scripts/ci/fleet_client_fetch.py: no curl needed; exit 7 is no route on every try, and then the public route
+    # (exit 8 too: the same no answer, seen from a tailnet runner).
     local frc=7
     if [[ -n "${CONTROLLER:-}" ]]; then
       frc=0
       python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" fetch "$root" "$CONTROLLER" --tries 3 --sleep "${RETRY_SLEEP:-10}" || frc=$?
     fi
-    if (( frc == 7 )); then route=public; fi
-    if (( frc != 0 && frc != 7 )); then verdict_out none 0 0 "the fleet client did not download"; return 0; fi
+    if (( frc == 7 || frc == 8 )); then route=public; fi
+    if (( frc != 0 && frc != 7 && frc != 8 )); then verdict_out none 0 0 "the fleet client did not download"; return 0; fi
   fi
   if [[ "$route" == public ]] && ! public_probe > "$dir/probe.log"; then
     cat "$dir/probe.log"
@@ -112,7 +113,7 @@ pool_run() {
   local skips=() brc=0
   python3 -I "$(dirname "${BASH_SOURCE[0]}")/ios_sim_bundles.py" pool > "$dir/skips" || brc=$?
   # No mapfile: an owned Mac runs this under /bin/bash 3.2, where mapfile does not exist and the empty array then
-  # tripped set -u (kit run 46082499576, cmux30, 00:31Z 11-28: every pool submit from an owned Mac died in 7 s).
+  # tripped set -u (kit run 46082499576, a fleet mini, 00:31Z 11-28: every pool submit from an owned Mac died in 7 s).
   local line
   while IFS= read -r line || [[ -n "$line" ]]; do [[ -n "$line" ]] && skips+=("$line"); done < "$dir/skips"
   if [[ "$brc" == 3 ]]; then verdict_out none 0 0 "every simulator test bundle stays on the Mac"; return 0; fi
@@ -166,8 +167,8 @@ pool_run() {
     if [[ -n "$line" ]]; then
       echo "the step returned no result files; its log says: $line"
       local passed failed
-      passed="$(sed -E 's/.*passed ([0-9]+).*/\1/' <<<"$line")"
-      failed="$(sed -E 's/.*failed ([0-9]+).*/\1/' <<<"$line")"
+      passed="$(sed -E 's/.*passed ([0-9]+).*/\1/' < <(printf '%s\n' "$line"))"
+      failed="$(sed -E 's/.*failed ([0-9]+).*/\1/' < <(printf '%s\n' "$line"))"
       cases=$(( passed + failed ))
     fi
   fi

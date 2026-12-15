@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """`cmux ios verify`: prove a pull request's iOS flows on its exact head before review, in minutes, and post the proof.
 
-    cmux ios verify [--pr N] [--workers cmux22,cmux23] [--pair-e2e auto|always|never] [--no-merge-base] [--plan]
+    cmux ios verify [--pr N] [--workers HOST1,HOST2] [--pair-e2e auto|always|never] [--no-merge-base] [--plan]
 
 1. Base first. When the PR's base has moved past the head, merge it (no conflicts) through GitHub's update-branch
    (`gh pr update-branch N --needs-newer-base cmux/ios-fast`; a pushed base-only merge is held), so the verified head
    holds the base: a merge-combination break (iOS regressions rows 4, 5, 7) fails here, not after landing.
    --no-merge-base skips it. A conflict stops with the files to resolve.
-2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json).
+2. Select. cmux-next-ios/FlowSuite/select_flows.py picks the flows the diff can affect (flows.json and flows/).
    None (no changed path is iOS-affecting): no simulator run; the proof is a pass whose one run is that selection,
    so a `cmux/ios-fast` that asked for a proof still turns green (cmux#58097).
 3. Run, in parallel, on the simulator fleet: two shards by default, placed by the controller. Explicit --workers
-   (or env CMUX_IOS_VERIFY_WORKERS; never cosmic-gray or air-blue) selects worker hints, one shard per worker.
+   (or env CMUX_IOS_VERIFY_WORKERS; never the owner's own Macs) selects worker hints, one shard per worker.
    A hint a reservation lease holds (read up front from `cmux-ci lease list`, or the controller's refusal) falls
    to the next named worker, then to unpinned placement; --pin-strict never falls back.
    Each `cmux-ci run --class simulator` runs `test only=KIT ui=UI video` against scripts/ci/cmux-next-ios-sim.sh,
@@ -59,8 +59,10 @@ REPO_ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "cmux-next-ios" / "FlowSuite"))
 import ios_gate_screen_diff  # noqa: E402
+import fleet_config  # noqa: E402
 import proof_record  # noqa: E402
 import select_flows  # noqa: E402
+import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 
 # The loop runs from the PR's checkout, so a head older than a fix to the loop runs the old loop. Merging the base
 # into the head (merge_base_first) brings the fix, but only onto disk; the old code is still the one running and
@@ -82,8 +84,10 @@ SUITE = "ios-flows"
 SIM_SCRIPT = "scripts/ci/cmux-next-ios-sim.sh"
 ARTIFACT = "artifacts/ios-sim/evidence.zip"
 DEFAULT_SHARDS = 2
-LEGACY_WORKERS = ("cmux22", "cmux23")  # Scrub old worker names from public proof text too.
-FORBIDDEN_WORKERS = {"cosmic-gray", "air-blue"}
+# Host names are read from the fleet registry at run time (scripts/ci/fleet_config.py), never written here: every
+# machine name is scrubbed from public proof text, and Leo's own Macs (owner "leo") take no builds.
+LEGACY_WORKERS = tuple(sorted(fleet_config.names()))
+FORBIDDEN_WORKERS = set(fleet_config.personal_hosts())
 GATE_JOB = "ios fast verdict status"
 BROKER_ID = re.compile(r"through the broker as (\S+)")
 STEP_ID = re.compile(r"\bstep[: ]+([0-9a-f]{8,})\b")
@@ -95,7 +99,7 @@ def xcode_label(pins: Path = XCODE_PINS) -> str | None:
     """The worker label naming the Xcode cmux-next-ios-sim.sh will select: the pin of the newest macOS row in
     xcode-pins.txt (the simulator pool runs the newest macOS). Without it the controller may move a step pinned to a
     warm worker onto any simulator host, and one without that Xcode exits 3 ("no Xcode at ..."): cmux#38805's proof
-    went from cmux22 to a host that advertised simulator but no xcode-27.2."""
+    went from one worker to a host that advertised simulator but no xcode-27.2."""
     rows = []
     for line in pins.read_text().splitlines() if pins.is_file() else []:
         parts = line.split("#", 1)[0].split()
@@ -159,7 +163,15 @@ def gh_json(*args: str):
 
 
 def workers_from(spec: str) -> list[str]:
+    """SPEC's named workers, each checked against Leo's own Macs (FORBIDDEN_WORKERS, the registry's owner "leo").
+    Fails closed: with no registry read (a CI runner has none) the set is empty, and a named worker cannot be told from
+    one of Leo's GUI Macs, so it is refused; no names (automatic placement) needs no registry. cmux#79266 (2026-12-10):
+    CI read an empty set and passed one of his Macs. Detector: tests/test_ios_verify_forbidden.py."""
     out = [w.strip() for w in spec.split(",") if w.strip()]
+    if out and not FORBIDDEN_WORKERS:
+        raise SystemExit(f"ios verify: no fleet registry was read (FLEET_REGISTRY or the ws-sync deploy copy), so "
+                         f"{', '.join(out)} cannot be told from Leo's GUI Macs, which take no builds; set "
+                         "FLEET_REGISTRY, or name no workers for automatic placement")
     bad = [w for w in out if w.split(".")[0] in FORBIDDEN_WORKERS]
     if bad:
         raise SystemExit(f"ios verify: {', '.join(bad)} take no builds (Leo's GUI Macs); pick fleet minis")
@@ -255,7 +267,7 @@ DETACHED_EXIT = 76  # main(): every unfinished step was left in the fleet queue 
 # bound still spent ~14k runner-min/day verifying nothing. With IOS_VERIFY_DETACH=1 a step goes `cmux-ci run
 # --report-check NAME --detach`: the client exits once the controller has it, and the controller posts check run
 # NAME (REPORT_CHECK_PREFIX) on the head when the step ends. That check_run completed event dispatches this verify
-# again (cmux-next-ios-verify-resume.yml, on main: check_run runs only the default branch's workflows), which finds
+# again (cmux-next-ios-verify-auto.yml#resume, on main: check_run runs only the default branch's workflows), which finds
 # the finished step by its key and posts the record. A queued step with a report check survives the orphan sweep
 # (cmuxterm-hq build-fleet/cmd/controller/orphan_drop.go), so nothing waits on a runner meanwhile.
 REPORT_CHECK_PREFIX = "cmux ios verify step"
@@ -328,7 +340,7 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     """Identify one simulator submission by its work, keeping its head and shard visible in fleet logs.
 
     The worker is part of the key only under --pin-strict, where the host is the evidence: the same work
-    sent to cmux22 and aws-m4pro-4 is one step, and the fleet's idempotency key dedupes it instead of
+    sent to two workers is one step, and the fleet's idempotency key dedupes it instead of
     queueing it twice (ios-sim-queue red, 11-27: pairs c71f2d2b1a45/dc356492a3bf, 7f3a4f1e9b47/45c3414ad5f8).
     The digest leaves the head out (the key's full-sha head field carries it), so a newer head's step matches the older
     queued one "commits aside" and cmux-ci's supersede replaces it rather than queueing both."""
@@ -428,6 +440,11 @@ def via_mode(arg: str | None, environ=os.environ) -> str:
 # SLOT_TEST_S, or IOS_VERIFY_SLOT_LEAVE_S before the job's deadline (JOB_END_EPOCH), whichever is first; the lease
 # is dropped and the shard goes to the fleet, which detaches under IOS_VERIFY_DETACH instead of holding the runner.
 SLOT_TEST_S = int(os.environ.get("IOS_VERIFY_SLOT_TEST_S") or 2700)
+# A slot step's exits that are no verdict on the change, as the build-fleet controller reads a simulator step's
+# (sim_stop_on_red.go simNoVerdictExits): 69 and 75 the script's own (75: SwiftPM never resolved, or a full disk,
+# scripts/ci/ios_sim_enospc.py), 124 a timeout, 137 and 143 a kill. Such a shard goes to the fleet, never "fail".
+# scripts/ci/ios_sim_run.py SLOT_NO_VERDICT is the same set.
+SLOT_NO_VERDICT = {69, 75, 124, 137, 143}
 SLOT_LEAVE_S = int(os.environ.get("IOS_VERIFY_SLOT_LEAVE_S") or 600)
 
 
@@ -484,6 +501,10 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
         return None
     host = SLOT_HOST.search(text)
     rc = int(done.group(2))
+    if rc in SLOT_NO_VERDICT:
+        print(f"ios verify: {step['name']}: the slot's step gave no verdict (exit {rc}: a host fault such as a full "
+              "disk); the fleet runs it", file=sys.stderr, flush=True)
+        return None
     evidence = REPO_ROOT / done.group(5) / "evidence.zip"
     return {"name": step["name"], "mode": step["mode"], "worker": host.group(1) if host else None,
             "args": step["args"], "step": None, "route": "ios-live slot", "run_id": done.group(1),
@@ -588,7 +609,7 @@ def signed_queue_bound(now: float | None = None, environ=os.environ) -> int | No
 # the bound the step is not sent and the run parks at once (QUEUED_EXIT); an unread status sends it as before.
 # IOS_VERIFY_SIGNED_P90_PARK=1 (the auto workflow) turns it on; a hand run sends as it always did.
 SIGNED_P90_FACTOR = float(os.environ.get("IOS_VERIFY_SIGNED_P90_FACTOR") or 2)
-FLEET_CONTROLLER = "http://100.89.225.106:18765"
+FLEET_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
 def controller_url(environ=os.environ) -> str:
@@ -609,9 +630,8 @@ def simulator_p90(read=None, environ=os.environ) -> float | None:
     url = f"{controller_url(environ)}/v1/status"
     try:
         if read is None:
-            import urllib.request
-            with urllib.request.urlopen(url, timeout=10) as response:
-                body = response.read()
+            import deadline_http  # HERE is on sys.path
+            body = deadline_http.request(url, 10, raise_errors=True)[1]
         else:
             body = read(url)
         value = float(json.loads(body)["step_queue_wait_p90_seconds"]["simulator"])
@@ -859,7 +879,7 @@ def detach_receipt(text: str) -> dict | None:
 def finished_step(step: dict, head: str, ids: list[str]) -> dict | None:
     """STEP's result read from a simulator step that already ran (--from-step), or None when no ID ran this work.
 
-    A proof whose poster died after its step finished (cmux#38805: 12/12 green on aws-m4pro-4, then the caller's
+    A proof whose poster died after its step finished (cmux#38805: 12/12 green on a cloud Mac, then the caller's
     timeout, exit 124) could not be posted again: re-sending the step answered HTTP 409 "step_key already names a
     different step" once the controller had dropped the pin, and a changed key queues the whole run again. Each ID is
     read with `cmux-ci status`. It counts only when it ran this tool's script at HEAD with STEP's args, so another
@@ -1141,14 +1161,14 @@ def search_prs(repo: str, q: str) -> list[dict]:
 
 def nightly_sha() -> str | None:
     """The commit the NIGHTLY Leo runs was built from: the NIGHTLY_TAG tag (fetched fresh)."""
-    git("fetch", "-q", "--no-tags", "origin", f"+refs/tags/{NIGHTLY_TAG}:refs/tags/{NIGHTLY_TAG}", check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "--no-tags", "origin", f"+refs/tags/{NIGHTLY_TAG}:refs/tags/{NIGHTLY_TAG}", check=False)
     return git("rev-parse", "-q", "--verify", f"refs/tags/{NIGHTLY_TAG}^{{commit}}", check=False) or None
 
 
 def in_nightly(sha: str | None, nightly: str | None) -> bool:
     if not (sha and nightly):
         return False
-    git("fetch", "-q", "--no-tags", "origin", sha, check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "--no-tags", "origin", sha, check=False)
     return subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", sha, nightly]).returncode == 0
 
 
@@ -1241,12 +1261,21 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
     return view
 
 
+def fetch_pr(number, head: str, *refs: str) -> None:
+    """Fetch REFS and PR NUMBER's head (HEAD by its id when GitHub has no refs/pull/N/head, which failed the whole
+    fetch, base included). A failure is left to the caller's check that HEAD arrived."""
+    pr_head_ref.fetch_pull_heads(
+        lambda specs: subprocess.run(["git", "-C", str(REPO_ROOT), "fetch", "-q", "--no-recurse-submodules", "origin",
+                                      *specs], capture_output=True, text=True),
+        [*refs, pr_head_ref.spec(number)], {int(number): head})
+
+
 def fetch_head(view: dict) -> str:
     """Fetch the PR's base and head (refs/pull/N/head: any checkout of the repo has it, whatever branch it is on)."""
-    git("fetch", "-q", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
+    fetch_pr(view["number"], view["headRefOid"], view["baseRefName"])
     oid = view["headRefOid"]
     if not git("cat-file", "-t", f"{oid}^{{commit}}", check=False):
-        git("fetch", "-q", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
+        git("fetch", "-q", "--no-recurse-submodules", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
     return oid
 
 
@@ -1286,7 +1315,7 @@ def merge_base_first(view: dict, argv: list[str] | None = None) -> tuple[str, bo
     """Merge the moved base into the checked-out head, then into the PR on GitHub (base_update); returns (head,
     merged). A checkout at another commit re-executes the loop from a worktree at the head (run_in_head_tree)."""
     fetch_head(view)
-    git("fetch", "-q", "origin", view["headRefName"], check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "origin", view["headRefName"], check=False)
     head = git("rev-parse", "HEAD")
     if head != view["headRefOid"]:
         run_in_head_tree(view, sys.argv[1:] if argv is None else argv)
@@ -1341,9 +1370,9 @@ def base_update(view: dict, head: str) -> str:
             raise SystemExit(f"ios verify: GitHub took the base merge but #{number}'s head is still {head[:10]} after "
                              f"{BASE_UPDATE_WAIT_S} s; rerun once it moves")
         time.sleep(5)
-    git("fetch", "-q", "origin", f"refs/pull/{number}/head", check=False)
+    fetch_pr(number, new)
     if not git("cat-file", "-t", f"{new}^{{commit}}", check=False):
-        git("fetch", "-q", "origin", new)
+        git("fetch", "-q", "--no-recurse-submodules", "origin", new)
     if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", head, new]).returncode:
         raise SystemExit(f"ios verify: #{number}'s head moved to {new[:10]}, which does not hold {head[:10]}; "
                          "someone pushed meanwhile, rerun")
@@ -1402,7 +1431,7 @@ def scrub_hosts(body: str, hosts: list[str]) -> str:
 
 
 # A tailnet (CGNAT 100.64.0.0/10) address, with an optional scheme and port: cmux-ci's own errors name the controller
-# that way ("the queue at http://100.89.225.106:18765/status"), and a baseline-read error quoted into the proof made
+# that way ("the queue at http://<controller>/status"), and a baseline-read error quoted into the proof made
 # public-body-guard refuse it on cmux#66329 (1266a3385b, 11-29), after both shards had passed.
 TAILNET_ADDR = re.compile(r"(?:https?://)?(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}(?::\d+)?(?:/\S*)?(?![\d.])")
 
@@ -1620,7 +1649,7 @@ def main(argv: list[str] | None = None) -> int:
         if merged and tool_changed():
             reexec(head, sys.argv[1:] if argv is None else argv)
     base_sha = git("merge-base", f"origin/{view['baseRefName']}", head)
-    manifest = json.loads(select_flows.MANIFEST.read_text())
+    manifest = select_flows.load_manifest()
     changed = select_flows.changed_from_git(base_sha, head)
     selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
     steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head))

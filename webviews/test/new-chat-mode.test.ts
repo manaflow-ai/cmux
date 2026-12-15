@@ -80,14 +80,18 @@ test("a page's own Cloud pick wins over the bucket until it drops it", async () 
   expect(cloudModePickFor(undefined, "claude")).toBe("plan");
 });
 
-test("a page already open hears a pick another page made", async () => {
-  const { newChatModeFor, subscribeNewChatModes } = await modes();
+test("an already-open page ignores another tab's write until spare adoption refreshes it", async () => {
+  const { newChatModeFor, refreshNewChatModesForAdoption, subscribeNewChatModes } = await modes();
   let heard = 0;
   const stop = subscribeNewChatModes(() => (heard += 1));
   otherPageWrites("cmux.agentPane.newChatMode.v1", JSON.stringify({ local: { claude: "bypassPermissions" } }));
-  expect(heard).toBe(1);
+  expect(heard).toBe(0);
+  // A fresh read (a newly opened page) sees the other tab's pick immediately.
   expect(newChatModeFor("local", "claude")).toBe("bypassPermissions");
-  // Another key is not this one's.
+  // Adopting a parked spare refreshes its subscribers from storage.
+  refreshNewChatModesForAdoption();
+  expect(heard).toBe(1);
+  // Another key is still ignored.
   otherPageWrites("cmux.acpmux.lastPick", "{}");
   expect(heard).toBe(1);
   stop();

@@ -21,7 +21,7 @@ enum DebugOmnibar {
         var dismissal: JSONValue = .null
         if params["dismiss_notice"]?.boolValue == true, let chrome = entry(params, services: services)?.chrome {
             let before = chrome.noticeTakesMouse
-            chrome.hideNotice()
+            chrome.closeNotice()
             let fading = chrome.noticeTakesMouse
             dismissal = .object(["takes_mouse_before": before.map(JSONValue.bool) ?? .null,
                                  "takes_mouse_during_fade": fading.map(JSONValue.bool) ?? .null])

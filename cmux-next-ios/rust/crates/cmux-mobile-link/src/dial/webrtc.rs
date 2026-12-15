@@ -20,6 +20,7 @@ use webrtc::ice_transport::ice_candidate::{RTCIceCandidate, RTCIceCandidateInit}
 use webrtc::ice_transport::ice_candidate_type::RTCIceCandidateType;
 use webrtc::ice_transport::ice_connection_state::RTCIceConnectionState;
 use webrtc::ice_transport::ice_gatherer_state::RTCIceGathererState;
+use webrtc::ice_transport::ice_gathering_state::RTCIceGatheringState;
 use webrtc::ice_transport::ice_server::RTCIceServer;
 use webrtc::peer_connection::RTCPeerConnection;
 use webrtc::peer_connection::configuration::RTCConfiguration;
@@ -30,38 +31,6 @@ use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use super::{DialError, DialFuture, Dialed, Dialer, LinkPath, SessionEvents, TransportKind};
 use crate::signaling::{SessionEvent, SignalEnvelope, SignalPayload, SignalingClient};
 use crate::timing::Timeline;
-
-/// `urls` with each `stun:` and `turn:` host as the IPv4 literal it resolves to: DNS, or the
-/// literal it last resolved to when DNS is down (`route_literals`), so ICE gathers without
-/// DNS. A URL whose host does not resolve, and `turns:` (TLS names its host), stay as they are.
-async fn literal_urls(
-    urls: &[String],
-    routes: &std::sync::Arc<crate::route_literals::RouteLiterals>,
-) -> Vec<String> {
-    // Every URL at once: a hanging DNS costs the dial one bound, not one per URL.
-    futures_util::future::join_all(urls.iter().map(|url| literal_url(url, routes))).await
-}
-
-async fn literal_url(url: &str, routes: &std::sync::Arc<crate::route_literals::RouteLiterals>) -> String {
-    let Some((scheme, rest)) = url.split_once(':').filter(|(scheme, _)| matches!(*scheme, "stun" | "turn"))
-    else {
-        return url.to_owned();
-    };
-    let (host_port, query) = rest.split_once('?').map_or((rest, None), |(hp, q)| (hp, Some(q)));
-    let Some((host, port)) = crate::route_literals::split_host_port(host_port, 3478) else {
-        return url.to_owned();
-    };
-    let ipv4 = routes
-        .resolve_host(&host)
-        .await
-        .ok()
-        .and_then(|found| found.into_iter().find(std::net::IpAddr::is_ipv4));
-    match (ipv4, query) {
-        (Some(ip), Some(query)) => format!("{scheme}:{ip}:{port}?{query}"),
-        (Some(ip), None) => format!("{scheme}:{ip}:{port}"),
-        (None, _) => url.to_owned(),
-    }
-}
 
 /// The data channel label (PROTOCOL.md).
 pub const LABEL: &str = "cmux-mobile-link";
@@ -145,16 +114,15 @@ async fn new_peer_connection_for(
         APIBuilder::new().with_setting_engine(settings).build()
     };
     let ice_servers: &[crate::api::IceServer] = if udp_blocked { &[] } else { &options.ice_servers };
-    let mut rtc_servers = Vec::with_capacity(ice_servers.len());
-    for server in ice_servers.iter().filter(|server| server.hop_config().is_none()) {
-        rtc_servers.push(RTCIceServer {
-            urls: literal_urls(&server.urls, &options.routes).await,
-            username: server.username.clone().unwrap_or_default(),
-            credential: server.credential.clone().unwrap_or_default(),
-        });
-    }
     let config = RTCConfiguration {
-        ice_servers: rtc_servers,
+        ice_servers: ice_servers
+            .iter()
+            .map(|server| RTCIceServer {
+                urls: server.urls.clone(),
+                username: server.username.clone().unwrap_or_default(),
+                credential: server.credential.clone().unwrap_or_default(),
+            })
+            .collect(),
         ice_transport_policy: if options.relay_only {
             RTCIceTransportPolicy::Relay
         } else {
@@ -318,6 +286,22 @@ async fn selected_peer(pc: &RTCPeerConnection) -> Option<std::net::IpAddr> {
     pair.remote.address.parse().ok()
 }
 
+/// The ICE selected pair's candidate types.
+async fn selected_candidates(pc: &RTCPeerConnection) -> crate::link_report::CandidatePair {
+    use crate::link_report::{CandidateKind, CandidatePair};
+    let kind = |typ: RTCIceCandidateType| match typ {
+        RTCIceCandidateType::Host => Some(CandidateKind::Host),
+        RTCIceCandidateType::Srflx => Some(CandidateKind::ServerReflexive),
+        RTCIceCandidateType::Prflx => Some(CandidateKind::PeerReflexive),
+        RTCIceCandidateType::Relay => Some(CandidateKind::Relay),
+        _ => None,
+    };
+    match pc.sctp().transport().ice_transport().get_selected_candidate_pair().await {
+        Some(pair) => CandidatePair { local: kind(pair.local.typ), remote: kind(pair.remote.typ) },
+        None => CandidatePair::default(),
+    }
+}
+
 async fn selected_path(pc: &RTCPeerConnection) -> LinkPath {
     let pair = pc.sctp().transport().ice_transport().get_selected_candidate_pair().await;
     match pair {
@@ -328,6 +312,47 @@ async fn selected_path(pc: &RTCPeerConnection) -> LinkPath {
             LinkPath::Turn
         }
         _ => LinkPath::Direct,
+    }
+}
+
+/// How long a close waits for ICE gathering to finish first.
+const GATHER_BEFORE_CLOSE: Duration = Duration::from_secs(10);
+
+/// Closes `pc` to the end, on a task of its own, after its ICE gathering.
+///
+/// Two ways webrtc-rs keeps a closed peer connection's UDP sockets:
+///
+/// - It marks a peer connection closed before it closes anything, so a
+///   `close` cut short (its task aborted, its future dropped) leaves the ICE
+///   agent open, and a later `close` returns at once without finishing it.
+///   The guards abort the task that follows the peer's signals; when that
+///   task was closing on the peer's `bye`, the Mac kept 9 UDP sockets per
+///   ended media session.
+/// - It cannot cancel ICE gathering, and a candidate gathered after the
+///   agent closed is added to the closed agent and keeps its socket. A
+///   session given up during setup closed in the middle of gathering.
+///
+/// So the close runs on its own task (the caller's wait may be cancelled;
+/// the close is not) and only once gathering is over.
+fn close_task(pc: Arc<RTCPeerConnection>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + GATHER_BEFORE_CLOSE;
+        while pc.ice_gathering_state() == RTCIceGatheringState::Gathering
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = pc.close().await;
+    })
+}
+
+/// [`close_task`], waited for unless gathering holds it up (a failed dial
+/// does not wait out a slow STUN server to report its failure).
+async fn close_whole(pc: &Arc<RTCPeerConnection>) {
+    let gathering = pc.ice_gathering_state() == RTCIceGatheringState::Gathering;
+    let closing = close_task(Arc::clone(pc));
+    if !gathering {
+        let _ = closing.await;
     }
 }
 
@@ -347,9 +372,8 @@ impl Drop for Guard {
         self.signaling.unsubscribe(&self.session_id);
         let pc = Arc::clone(&self.pc);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = pc.close().await;
-            });
+            let _guard = runtime.enter();
+            drop(close_task(pc));
         }
     }
 }
@@ -399,7 +423,7 @@ fn follow(
                 Some(SessionEvent::Disconnected) | None => return,
             }
         }
-        let _ = pc.close().await;
+        close_whole(&pc).await;
     })
 }
 
@@ -444,6 +468,7 @@ async fn finish(
     let path = selected_path(&pc).await;
     let (path_tx, path_rx) = watch::channel(path);
     let (peer_tx, peer_rx) = watch::channel(selected_peer(&pc).await);
+    let (route_tx, route_rx) = watch::channel(selected_candidates(&pc).await);
     // The selected pair can change (ICE restart is out of scope, but a
     // nominated pair may be replaced while checks finish).
     let watcher_pc = Arc::clone(&pc);
@@ -466,17 +491,19 @@ async fn finish(
             });
             let peer = selected_peer(&watcher_pc).await;
             peer_tx.send_if_modified(|current| std::mem::replace(current, peer) != peer);
+            let route = selected_candidates(&watcher_pc).await;
+            route_tx.send_if_modified(|current| std::mem::replace(current, route) != route);
         }
     });
     Ok(Dialed {
+        // Data channels of one peer connection share its SCTP association;
+        // the chat and body lanes are not carried here.
+        side_lanes: Vec::new(),
         tunnel_keys: None,
         stream: Box::new(DataChannelStream { inner: stream }),
-        // A data channel cannot be held: ICE consent ends it after 30 s of
-        // silence whatever the link does.
-        hold: None,
-        on_link: None,
         path: path_rx,
         peer: peer_rx,
+        route: route_rx,
         guard: Box::new(Guard {
             pc,
             task,
@@ -485,11 +512,8 @@ async fn finish(
             session_id: session_id.to_owned(),
         }),
         lane: lane.map(lane_stream),
-        liveness: None,
         media,
         webrtc_media: false,
-        overlay: None,
-        reliable: false,
     })
 }
 
@@ -531,7 +555,6 @@ impl Dialer for WebRtcDialer {
                 lane = Some(lane_rx);
             }
             let mut agreed = false;
-            let mut reliable = false;
             let timeline = &options.timeline;
             trickle(&pc, signaling, mac, session_id, timeline);
             let offer = pc.create_offer(None).await.map_err(transport_error)?;
@@ -565,7 +588,7 @@ impl Dialer for WebRtcDialer {
                     opened = &mut open_rx => break opened.map_err(|_| DialError::Transport("data channel never opened".into()))?,
                     () = &mut answer_deadline, if !answered => {
                         timeline.mark("answer_timeout");
-                        let _ = pc.close().await;
+                        close_whole(&pc).await;
                         return Err(DialError::Timeout);
                     }
                     event = events.next(), if signaling_up => {
@@ -577,7 +600,6 @@ impl Dialer for WebRtcDialer {
                         SessionEvent::Signal(envelope) => match envelope.payload {
                             SignalPayload::WebrtcAnswer { sdp, lanes } => {
                                 agreed = super::input_lane_agreed(options, &lanes);
-                                reliable = super::reliable_agreed(options, &lanes);
                                 video_agreed = super::video_lane_listed(&lanes);
                                 answered = true;
                                 timeline.mark("answer_received");
@@ -603,10 +625,7 @@ impl Dialer for WebRtcDialer {
                 timeline.mark("video_lane");
                 media = Some(super::PendingMedia::Receive(receiver));
             }
-            let mut dialed =
-                finish(pc, opened, lane, media, events, remote, signaling, session_id, timeline).await?;
-            dialed.reliable = reliable;
-            Ok(dialed)
+            finish(pc, opened, lane, media, events, remote, signaling, session_id, timeline).await
         })
     }
 
@@ -622,7 +641,6 @@ impl Dialer for WebRtcDialer {
                 return Err(DialError::Unexpected("expected webrtc-offer".into()));
             };
             let agreed = super::input_lane_agreed(options, &lanes);
-            let reliable = super::reliable_agreed(options, &lanes);
             // The media lane: the phone offered it and its SDP has the video
             // m-line. The sending track must exist before the offer applies.
             let video = options.video_lane && super::video_lane_listed(&lanes) && sdp.contains("m=video");
@@ -702,11 +720,7 @@ impl Dialer for WebRtcDialer {
                 let carrier = crate::media::track::SendCarrier::new(track, sender).await;
                 media = Some(super::PendingMedia::Send(carrier));
             }
-            let mut dialed =
-                finish(pc, opened, lane, media, events, remote, signaling, &first.session_id, timeline)
-                    .await?;
-            dialed.reliable = reliable;
-            Ok(dialed)
+            finish(pc, opened, lane, media, events, remote, signaling, &first.session_id, timeline).await
         })
     }
 }
@@ -769,7 +783,7 @@ impl MediaSession {
     /// measurement support: the path died).
     #[doc(hidden)]
     pub async fn kill(&self) {
-        let _ = self.pc.close().await;
+        close_whole(&self.pc).await;
     }
 }
 
@@ -795,9 +809,8 @@ impl Drop for MediaGuard {
         self.signaling.unsubscribe(&self.session_id);
         let pc = Arc::clone(&self.pc);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = pc.close().await;
-            });
+            let _guard = runtime.enter();
+            drop(close_task(pc));
         }
     }
 }
@@ -882,7 +895,7 @@ fn media_follow(
                 Some(SessionEvent::Signal(envelope)) => match envelope.payload {
                     SignalPayload::Bye { reason } => {
                         signals_ended.send_replace(Some(format!("bye: {reason}")));
-                        let _ = signals_pc.close().await;
+                        close_whole(&signals_pc).await;
                         return;
                     }
                     payload => {
@@ -988,7 +1001,7 @@ pub async fn dial_media(
     let (receiver, remote) = match result {
         Ok(parts) => parts,
         Err(error) => {
-            let _ = pc.close().await;
+            close_whole(&pc).await;
             media_refused(signaling, mac, &session_id, &error);
             return Err(error);
         }
@@ -1078,7 +1091,7 @@ pub async fn answer_media(
     let (carrier, remote) = match result {
         Ok(parts) => parts,
         Err(error) => {
-            let _ = pc.close().await;
+            close_whole(&pc).await;
             media_refused(signaling, &peer, &session_id, &error);
             return Err(error);
         }
@@ -1125,6 +1138,10 @@ impl AsyncWrite for DataChannelStream {
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
+
+#[cfg(test)]
+#[path = "webrtc_close_tests.rs"]
+mod close_tests;
 
 #[cfg(test)]
 mod tests {

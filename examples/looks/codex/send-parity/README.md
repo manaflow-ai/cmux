@@ -22,7 +22,7 @@ page). Until the send switches below exist in your build, those settings are com
 
 Why it is here, Leo, 2026-11-22 14:14Z: "the what should we build no builder screen ughhh i thuoght
 we removed that bit? what's up why is that still there? on like the reconnecting screen. pls... if we
-want it as a proper option then we shouldnt have things be in disparate places... why teh fuck would a
+want it as a proper option then we shouldnt have things be in disparate places... why would a
 disconnection make it show up... and we wanted the plain one didnt we? without the chatter intro...
 the current one that's just always there... so why... why would it be there.." And at 14:23Z: "if you
 wanna do this properly then stick this in the chatgpt replica customiztaion repo"

@@ -19,6 +19,8 @@ fn request(words: &[&str]) -> Request {
 
 #[path = "clone_wait_tests.rs"]
 mod clone_wait;
+#[path = "cloud_options_tests.rs"]
+mod cloud_options;
 #[path = "direct_tests.rs"]
 mod direct_route;
 #[path = "drill_start_tests.rs"]
@@ -189,6 +191,9 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             from_folder: None,
             environment: None,
             provider: None,
+            size: None,
+            snapshot: None,
+            team: None,
             account: None,
             connection: None,
             machine: Machine::New,
@@ -3339,6 +3344,9 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         from_folder: None,
         environment: None,
         provider: None,
+        size: None,
+        snapshot: None,
+        team: None,
         account: None,
         connection: None,
         machine: Machine::Target("vm-1".into()),
@@ -3387,6 +3395,9 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         from_folder: None,
         environment: None,
         provider: None,
+        size: None,
+        snapshot: None,
+        team: None,
         account: None,
         connection: None,
         machine: Machine::Target("vm-1".into()),
@@ -4497,7 +4508,7 @@ fn a_pending_start_names_the_create_the_server_still_retries() {
     let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
         "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "provisioning", "error": null,
                       "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
-    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    let stage = start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
     assert_eq!(stage.reason.as_deref(), Some(retrying));
     assert!(!stage.is_final(), "a retrying create is still pending");
     assert_eq!(stage.describe(), format!("the machine is provisioning: {retrying}"));
@@ -4506,7 +4517,7 @@ fn a_pending_start_names_the_create_the_server_still_retries() {
         "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "failed",
                       "error": {"code": "c", "message": "the VM API's machine cap"},
                       "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
-    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    let stage = start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
     assert_eq!(stage.reason.as_deref(), Some("the VM API's machine cap"));
 }
 

@@ -78,7 +78,7 @@ test("a start the same connection answers with no session still fails and says s
 });
 
 // Leo, 2026-11-12, after a reboot: "if we do the recovery needs to be a lot better and it shouldn't
-// talk so much bullshit". A start whose connection to acpmux went down before the pane noticed the
+// talk so much nonsense". A start whose connection to acpmux went down before the pane noticed the
 // drop failed the switch with "cmux lost its connection to the agent service while starting Claude
 // Code. Try again, and if it keeps happening, quit and reopen cmux to reconnect." and a Retry
 // button. A lost connection is nothing the person can fix: the switch keeps its prompt and starts

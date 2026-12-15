@@ -5,6 +5,7 @@
 //! start playing").
 
 use super::*;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -12,7 +13,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// A hub with one open chat on the stand-in agent, whose `/compact` runs until it is stopped.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let argv = ["/usr/bin/env", "FAKE_COMPACT=hold", "python3", fake];
     let cfg = json!({"harnesses": {"fake": {
         "argv": argv,
@@ -96,6 +97,27 @@ async fn a_prompt_behind_an_ordinary_turn_is_not_after_a_compaction() {
     s.compacting.store(false, Ordering::SeqCst);
     let _ = hub.cancel(&s).await;
     for task in [first, next] {
+        let _ = tokio::time::timeout(WAIT, task).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prompt_sent_before_compact_announces_its_compaction_is_after_it_too() {
+    let (hub, s) = chat().await;
+    let compact = send(&hub, &s, "ac-early-compact", "/compact");
+    for _ in 0..400 {
+        if s.compacting.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The gap between the `/compact` turn opening and the agent's `compaction: running`.
+    s.compacting.store(false, Ordering::SeqCst);
+    let next = send(&hub, &s, "ac-early-next", "go on");
+    let record = queued(&hub, &s, "ac-early-next").await;
+    assert_eq!(record["afterCompaction"], json!(true), "{record}");
+    let _ = hub.cancel(&s).await;
+    for task in [compact, next] {
         let _ = tokio::time::timeout(WAIT, task).await;
     }
 }

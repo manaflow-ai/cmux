@@ -100,6 +100,15 @@ pub fn leave_out_prompt_bodies(kind: &str, msg: &mut Value) {
                         left_out = left_out.saturating_add(key.len()).saturating_add(long);
                     }
                 }
+                // Claude's own image and document blocks keep their bytes one level down:
+                // `{"type": "image", "source": {"type": "base64", "data": ...}}`.
+                if let Some(source) = block.get_mut("source").and_then(Value::as_object_mut) {
+                    let long = source.get("data").map_or(0, bytes);
+                    if long >= PROMPT_BODY_KEPT_UNDER {
+                        source.remove("data");
+                        left_out = left_out.saturating_add("data".len()).saturating_add(long);
+                    }
+                }
             }
         }
         _ => {}

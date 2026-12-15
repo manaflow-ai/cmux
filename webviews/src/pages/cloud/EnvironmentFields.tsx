@@ -1,6 +1,8 @@
 import { useId, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
+import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
+import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../shared/dotenv";
 import { L } from "./strings";
 import {
   DEFAULT_SECRET_HEADER,
@@ -85,9 +87,15 @@ export function EnvironmentValues({
   strings: Strings;
   secrets: boolean;
 }) {
-  const { t } = strings;
-  const rows: SecretDraft[] = secrets ? draft.secrets : draft.variables;
-  const set = (next: SecretDraft[]) => store.edit(secrets ? { secrets: next } : { variables: next });
+  const { t, format } = strings;
+  const saved: SecretDraft[] = secrets ? draft.secrets : draft.variables;
+  // Like Vercel's Environment Variables form: there is always a blank Key/Value row to type or paste into. The
+  // blank row is not saved until it holds something (`withoutBlank`).
+  const rows: SecretDraft[] = saved.length ? saved : [{ id: BLANK_ROW, name: "", value: "" }];
+  const set = (next: SecretDraft[]) => {
+    const kept = withoutBlank(next).map((row) => (row.id === BLANK_ROW ? { ...row, id: rowId() } : row));
+    store.edit(secrets ? { secrets: kept } : { variables: kept });
+  };
   // Rows go by their id, never their place: removing one above leaves every other row's state (its open header)
   // with it.
   const edit = (id: string | undefined, patch: Partial<SecretDraft>) =>
@@ -96,39 +104,93 @@ export function EnvironmentValues({
   const existing = original?.secrets ?? [];
   // Delivery only where the service keeps it; otherwise a host-only secret would be saved as a plain variable.
   const routes = secrets && original !== undefined && secretRoutesSupported(original);
+  const fileInput = useRef<HTMLInputElement>(null);
+  /** `.env` text dropped on row `index` (a paste, or an imported file): one row per KEY=value. */
+  const fill = (index: number, text: string, replaceAt: boolean) => {
+    const pairs = parseDotenv(text);
+    if (!pairs) return false;
+    const fresh = (pair: DotenvPair): SecretDraft => ({ id: rowId(), name: pair.name, value: pair.value });
+    // A stored secret's name is fixed, so a paste there never replaces it, only fills or adds under it.
+    const fixed = secrets && existing.some((item) => item.name === rows[index]?.name);
+    set(mergeDotenv(rows, index, pairs, fresh, replaceAt && !fixed));
+    return true;
+  };
+  const moveToSecrets = (row: SecretDraft) =>
+    store.edit({
+      variables: draft.variables.filter((item) => item.id !== row.id),
+      secrets: [
+        ...draft.secrets.filter((item) => item.name !== row.name),
+        { id: rowId(), name: row.name, value: row.value },
+      ],
+    });
   return (
     <div className="env-fields">
       {secrets && <p className="env-note">{t(L.envSecretNote)}</p>}
       {routes && <p className="env-note">{t(L.envSecretHostsNote)}</p>}
+      <div className="env-value-head" aria-hidden="true">
+        <span>{t(L.envKey)}</span>
+        <span>{t(L.envValue)}</span>
+      </div>
       {rows.map((row, index) => {
         const stored = secrets ? existing.find((item) => item.name === row.name) : undefined;
+        const looksSecret = !secrets && KEY_SHAPED.test(row.name.trim());
         const value = (
-          <div className="env-value-row" key={row.id ?? index}>
+          <div
+            className="env-value-row"
+            key={row.id ?? index}
+            data-env-row={row.id === BLANK_ROW ? "blank" : undefined}
+          >
             <input
               aria-label={t(secrets ? L.envSecretName : L.envVariableName)}
               autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
               spellCheck={false}
+              placeholder="CLIENT_KEY"
+              className="env-key"
               value={row.name}
               readOnly={stored !== undefined}
+              onPaste={(event) => {
+                // A pasted .env fills one row per KEY=value; a plain name pastes as typed.
+                if (fill(index, event.clipboardData.getData("text/plain"), true)) event.preventDefault();
+              }}
               onChange={(event) => edit(row.id, { name: event.target.value })}
+              onBlur={(event) => {
+                const name = event.target.value.trim();
+                if (name !== row.name) edit(row.id, { name });
+              }}
             />
             <input
               aria-label={t(secrets ? L.envSecretValue : L.envValue)}
               autoComplete="off"
-              type={secrets ? "password" : "text"}
+              type={secrets || looksSecret ? "password" : "text"}
               spellCheck={false}
               value={row.value}
               aria-invalid={(routes && (!headerText(row.value) || secretNeedsValue(row, stored))) || undefined}
+              onPaste={(event) => {
+                // Only several lines read as a .env here: one value may well hold `=` (a base64 token).
+                const text = event.clipboardData.getData("text/plain");
+                if (DOTENV_LINE_BREAK.test(text.trim()) && fill(index, text, true)) event.preventDefault();
+              }}
               onChange={(event) => edit(row.id, { value: event.target.value })}
             />
             <button
               type="button"
               className="env-icon"
               aria-label={`${t(L.envRemove)} ${row.name}`}
+              disabled={row.id === BLANK_ROW}
               onClick={() => set(rows.filter((item) => item.id !== row.id))}
             >
               ×
             </button>
+            {looksSecret && row.id !== BLANK_ROW && (
+              <p className="env-note env-looks-secret">
+                {format(L.envLooksSecret, row.name.trim())}{" "}
+                <button type="button" className="env-link" onClick={() => moveToSecrets(row)}>
+                  {t(L.envMoveToSecrets)}
+                </button>
+              </p>
+            )}
           </div>
         );
         if (!routes) return value;
@@ -139,16 +201,44 @@ export function EnvironmentValues({
           </div>
         );
       })}
-      <button
-        type="button"
-        className="env-button env-add"
-        onClick={() => set([...rows, { id: rowId(), name: "", value: "" }])}
-      >
-        {t(L.envAdd)}
-      </button>
+      <div className="env-value-actions">
+        <Button
+          bare
+          className="env-button env-add"
+          onClick={() => set([...rows, { id: rowId(), name: "", value: "" }])}
+        >
+          {t(L.envAdd)}
+        </Button>
+        <Button bare className="env-button" onClick={() => fileInput.current?.click()}>
+          {t(L.envImportDotenv)}
+        </Button>
+        <input
+          ref={fileInput}
+          type="file"
+          hidden
+          aria-label={t(L.envImportDotenv)}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            void file.text().then(
+              (text) => {
+                if (!fill(rows.length - 1, text, false)) store.error("file");
+              },
+              () => store.error("file"),
+            );
+          }}
+        />
+      </div>
+      <p className="env-note">{t(L.envPasteHint)}</p>
     </div>
   );
 }
+
+/** The always-there blank row's id while nothing is in it (`EnvironmentValues`). */
+const BLANK_ROW = "env-blank-row";
+/** The rows to keep: a blank row (no name, no value) only matters while it is the last one on screen. */
+const withoutBlank = (rows: SecretDraft[]) => rows.filter((row) => row.id !== BLANK_ROW || row.name || row.value);
 
 /** One secret's "Sent to" hosts and its header (design/environment-sheet.md "Secret row"). Every secret has
  *  hosts (its value goes only there, never to the machine), so the header line is always under them,

@@ -11,11 +11,13 @@
 // Open in terminal opens the task's terminal beside the chat (background-task-terminal-DESIGN.md).
 //
 // It opens in one step, to its final card (Leo, 2026-11-09: "slow and bad loading state here :(").
+// A note opened before its read answers (the click's hold ran out, or it was left open) draws that
+// same card, its output box held at full size with a placeholder until the output comes.
 // The output lives in acpmux's registry, so the note reads it ahead: once it has been drawn a
 // moment, and at once on hover, focus or press. A click before that read answers keeps the note
 // closed until it does (at most OPEN_HOLD_MS), then opens it whole; it never draws a stub that a
 // card replaces later, pushing the rows under it twice.
-import { useContext, useEffect, useId, useRef, type KeyboardEvent, type MouseEvent } from "react";
+import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useT } from "../i18n";
 import type { AcpmuxBackgroundTask } from "../model";
 import { openProcessTerminal } from "../processTerminal";
@@ -104,6 +106,17 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
       }
     : {};
   const hasOutput = Boolean(read.output?.trim());
+  // Drawn open before its read answered: the card keeps the room it drew for the output (an eight-line
+  // box, the exit code's line of a failed task) for as long as it stays open, so what lands fills that
+  // room instead of growing or shrinking the card. Closed, it lets go.
+  const pending = fold.present && !hasOutput && !settled;
+  const [reserved, setReserved] = useState(false);
+  if (pending && !reserved) setReserved(true);
+  if (!fold.present && reserved) setReserved(false);
+  // The placeholder shows only while no answer has come. A read that failed or found the task still
+  // running is not final either, but its re-reads are bounded (BACKGROUND_REREAD_LIMIT), so bars there
+  // could pulse forever: the reserved box stays, empty, and a later answer still lands in it.
+  const waiting = pending && !read.unread && !read.running;
   return (
     <div className="cv-tools">
       <button
@@ -143,14 +156,23 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
       </button>
       {fold.present && (
         <div {...fold.bodyProps}>
-          {hasOutput ? (
-            <ShellBlock
-              id={detailsId}
-              command={task.command}
-              output={read.output!.replace(/\n$/, "")}
-              cut={read.cut}
-              exitCode={exitCode}
-              footer={
+          {/* One card from the first frame, output or not (Leo, 2026-12-09, on a note that opened to a
+              loose column of words and then reflowed into this card: "what the hell loading happened
+              here"): before the registry's read answers, its output box stands at the size a long
+              output fills and holds a quiet placeholder, and the harness's words already sit in the
+              card's last line, so the output landing moves nothing. */}
+          <ShellBlock
+            id={detailsId}
+            command={task.command}
+            output={hasOutput ? read.output!.replace(/\n$/, "") : undefined}
+            cut={read.cut}
+            exitCode={exitCode}
+            took={duration}
+            pending={waiting}
+            reserve={reserved}
+            holdExit={reserved && state === "failed"}
+            footer={
+              (detail || (task.toolCallId && !readOnly)) && (
                 <div className="cv-bgtask__foot">
                   {detail && <span className="cv-bgtask__detail">{detail}</span>}
                   {task.toolCallId && !readOnly && (
@@ -164,33 +186,9 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
                     </button>
                   )}
                 </div>
-              }
-            />
-          ) : (
-            <div id={detailsId} className="cv-bgtask__details">
-              {task.command && <code className="cv-bgtask__raw-command">{task.command}</code>}
-              {owner && (
-                <span className="cv-bgtask__detail">{ownerLink ? <span {...ownerProps}>{owner}</span> : owner}</span>
-              )}
-              {duration && <span className="cv-bgtask__detail">{duration}</span>}
-              {detail && <span className="cv-bgtask__detail">{detail}</span>}
-              {exitCode !== undefined && exitCode !== 0 && (
-                <span className="cv-bgtask__detail">{t("shell.exit", { code: exitCode })}</span>
-              )}
-              {task.toolCallId && !readOnly && (
-                <div className="cv-bgtask__foot">
-                  <button
-                    type="button"
-                    className="cv-bgtask__open"
-                    onClick={() => void openProcessTerminal(task.toolCallId)}
-                  >
-                    <TerminalSquare />
-                    {t("shell.openInTerminal")}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+              )
+            }
+          />
         </div>
       )}
     </div>

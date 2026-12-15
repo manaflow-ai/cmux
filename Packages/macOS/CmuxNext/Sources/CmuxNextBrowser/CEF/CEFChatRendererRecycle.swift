@@ -94,7 +94,10 @@ public struct CEFChatRendererRecycle {
     }
 
     /// Whether the renderer's pages let it be recycled now: every page is a spare or an idle chat, the person
-    /// is away and the app is not quitting. A renderer with no chat is left alone (nothing to win).
+    /// is away and the app is not quitting. A renderer left holding only spares is recycled too: its released
+    /// chats' memory stays with it whether or not one is still there (bench f9aa8a05 at 36e7c5ea: 676 MB resident,
+    /// 212 MB footprint, holding only the New Tab spare and the reserved Cmd-N page, about 230 MB over a fresh one).
+    /// A renderer with no page at all is left alone (it exits by itself).
     public static func decide(_ pages: [Page], personIdle: Bool, shuttingDown: Bool) -> Decision {
         if shuttingDown { return .skip("shutting down") }
         if !personIdle { return .skip("the person is using the app") }
@@ -109,7 +112,7 @@ public struct CEFChatRendererRecycle {
                 if shown { show.append(key) }
             }
         }
-        return release.isEmpty ? .skip("no chat page") : .recycle(release: release, show: show)
+        return pages.isEmpty ? .skip("no page") : .recycle(release: release, show: show)
     }
 
     /// Renderer `renderer` holds `resident` bytes: whether it is due (past its bound, out of the cooldown). The
@@ -128,6 +131,18 @@ public struct CEFChatRendererRecycle {
 
     /// A recycle ran at `now`.
     public mutating func recycled(at now: ContinuousClock.Instant) { lastRecycle = now }
+
+    /// Whether a `.skip(reason)` applies only to that renderer so other chat renderers can still be checked.
+    public static func isPerRendererSkip(_ reason: String) -> Bool {
+        reason != "shutting down" && reason != "the person is using the app"
+    }
+
+    /// Picks the newly spawned chat renderer to record as the fresh baseline after a recycle, without
+    /// overwriting the baseline of another chat renderer that stayed alive.
+    public static func settledRenderer(live: [Int32], before: Set<Int32>) -> Int32? {
+        if let fresh = live.first(where: { !before.contains($0) }) { return fresh }
+        return live.count == 1 ? live.first : nil
+    }
 
     /// The fresh renderer's resident size once its pages were built again: its baseline.
     public mutating func settled(renderer: Int32, resident: Int) { baselines[renderer] = resident }

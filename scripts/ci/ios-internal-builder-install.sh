@@ -2,7 +2,7 @@
 # Install or update the cmux-next INTERNAL iOS TestFlight builder on one Mac mini.
 # Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
 #
-#   scripts/ci/ios-internal-builder-install.sh cmux9s-mac-mini
+#   scripts/ci/ios-internal-builder-install.sh HOST
 #
 # Run from a checkout on a machine with `gh` (repo admin) and SSH to the host.
 # Idempotent: re-running updates the scripts and LaunchAgents and keeps an
@@ -36,7 +36,7 @@ dir="$HOME/actions-runner-ios-internal"
 mkdir -p "$dir"
 cd "$dir"
 if [ ! -x bin/Runner.Listener ]; then
-  curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v${VERSION}/actions-runner-osx-arm64-${VERSION}.tar.gz"
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o runner.tgz "https://github.com/actions/runner/releases/download/v${VERSION}/actions-runner-osx-arm64-${VERSION}.tar.gz"
   tar xzf runner.tgz && rm runner.tgz
 fi
 cat > job-started.sh <<EOF

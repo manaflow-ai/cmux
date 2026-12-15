@@ -39,6 +39,15 @@
 #                        when the tools could not be set up (no verdict).
 #   react-doctor BASE    cmux-next-react-doctor.yml `React Doctor (changed React projects)`, required
 #                        on feat-cmux-next: the gate on the projects BASE..HEAD touches.
+#   static-checks BASE   cmux-next-fast-gates.yml `static checks (changed inputs)`: whole-tree static
+#                        guards whose inputs BASE..HEAD touches (fast_gate_static_checks.py).
+#   compile-rust BASE    cmux-next-fast-gates.yml `compile (changed cmux-tui crates)`: changed-crate
+#                        clippy with --lints-on-changed-lines against BASE.
+#   land-gates BASE      the step table's land_gate steps BASE..HEAD routes (ci_steps.controller_land_gates:
+#                        linux, no tool download, no remote wait), run by `ci/run run --job linux --only`
+#                        on HEAD merged into BASE, as pr-pipeline.yml's linux job runs them on a landing
+#                        head. Nothing routed: green at once. A merge conflict with BASE is red (GitHub
+#                        would refuse the merge too); a setup fault is exit 3 (no verdict).
 #   notices              cmux-next-guards.yml rust-notices-tree's "Generate the Rust notices from
 #                        this tree (as the nightly does)": generate-third-party-notices.sh
 #                        --tui-source tree --write-cargo-trees with CMUX_NOTICES_ALLOW_CARGO=1 (cargo
@@ -52,7 +61,7 @@
 # step: outside one (CMUX_CI_STEP_KEY) the script refuses.
 set -euo pipefail
 usage() {
-  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | react-doctor BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
+  echo "usage: feat-parity-check.sh rust-workspace ROOT | swift-portable PKG | clippy-changed BASE | head-check BASE | react-doctor BASE | static-checks BASE | compile-rust BASE | land-gates BASE | sdk-rust | sdk-msrv | cef-shim-cpp | web | notices" >&2
   exit 2
 }
 if [[ -z "${CMUX_CI_STEP_KEY:-}" ]]; then
@@ -65,14 +74,14 @@ fi
 mode="${1:-}"
 workspace="${2:-}"
 case "$mode" in
-  rust-workspace | swift-portable | clippy-changed | head-check | react-doctor)
+  rust-workspace | swift-portable | clippy-changed | head-check | react-doctor | static-checks | compile-rust | land-gates)
     [[ $# -eq 2 && "$workspace" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && "/$workspace/" != *"/../"* && "/$workspace/" != *"/./"* ]] || usage
     ;;
   sdk-rust | sdk-msrv | cef-shim-cpp | web | notices) [[ $# -eq 1 ]] || usage ;;
   *) usage ;;
 esac
 case "$mode" in
-  clippy-changed | head-check | react-doctor) [[ "$workspace" =~ ^[0-9a-f]{40}$ ]] || usage ;;
+  clippy-changed | head-check | react-doctor | static-checks | compile-rust | land-gates) [[ "$workspace" =~ ^[0-9a-f]{40}$ ]] || usage ;;
   *) ;;
 esac
 umask 022
@@ -103,7 +112,7 @@ finish() {
   echo "=== feat-parity-check summary (mode $mode${workspace:+, root $workspace})"
   printf '%-36s %-16s %s\n' step result seconds
   for row in ${step_rows[@]+"${step_rows[@]}"}; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-36s %-16s %s\n' "$a" "$b" "$c"
   done
   if [[ "$first_rc" -ne 0 ]]; then
@@ -121,6 +130,15 @@ use_pinned_cargo() { # DIR
   PATH="$(dirname "$cargo_bin"):$PATH"
   export PATH
   echo "cargo: $cargo_bin"
+}
+# Memory-capped Linux slots (cmux-linux 14-24 GiB on 96-thread hosts, blacksmith-8vcpu 32 GiB):
+# clippy-driver on acpmux --all-targets peaks past 9.2 GiB by itself (cmux-tui-spec.yml CLIPPY_GIB_PER_JOB=10).
+# Uses cargo-mem-jobs.sh (not cargo-mem-env.sh) so RUSTC_WRAPPER stays identical to clippy-base-seed.yml.
+cap_clippy_jobs() {
+  local s="$root/scripts/ci/cargo-mem-jobs.sh" jobs
+  [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || return 0
+  jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+  [[ -z "$jobs" ]] || { export CARGO_BUILD_JOBS="$jobs"; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; }
 }
 # Puts the cargo rustup selects in ROOT first on PATH, for the rest of the step.
 use_root_cargo() { # ROOT
@@ -153,6 +171,70 @@ root_toolchain() { # ROOT
   python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["toolchain"]["channel"])' "$root/cmux-tui/rust-toolchain.toml"
 }
 
+# Cargo's job count from the slot's memory, and the giant rustc (acpmux, cmux_tui, cmux_tui_core) one at a time
+# (scripts/ci/cargo-mem-env.sh; a caller's CARGO_BUILD_JOBS wins; nothing changes where every core fits). Every
+# mode that builds Rust (rust-workspace, sdk-rust, sdk-msrv, clippy-changed, head-check) sets it before its first cargo.
+# Before, cargo ran one job per CPU on whatever Linux runner the step landed on: cmux#74280's clippy-changed step
+# ran in an 8-CPU container slot under a 24 GiB memory cap, compiled acpmux, cmux-tui and their test targets side by
+# side, and the kernel SIGKILLed clippy-driver on `acpmux (lib test)` (2026-12-04): a red with no code reason.
+cargo_mem_cap() {
+  [[ -f "$root/scripts/ci/cargo-mem-env.sh" ]] || return 0
+  # shellcheck source=scripts/ci/cargo-mem-env.sh
+  source "$root/scripts/ci/cargo-mem-env.sh"
+}
+# clippy_changed_run ARGS...: cmux-tui-clippy-changed.py ARGS.
+# Keeps .cmux-clippy-workspace-seed / .cmux-clippy-workspace-scope alive across a -jN -> -j1 retry
+# (CMUX_CLIPPY_SEED_MARKER_KEEP=1), then removes it on exit or signal. Matches kills only via exit 137 or the
+# anchored ::error title=cmux-tui ...::the compiler was killed line so ordinary lint text cannot masquerade as a
+# kill. At -j1, cmux-tui-clippy-changed.py shards a lone SIGKILLed acpmux (lib test) by ACPMUX_TEST_SHARD.
+# Killed even at -j1 is no verdict (exit 3): a setup fault the controller retries instead of caching as red.
+_clippy_run_log=""
+_clippy_run_marker=""
+clippy_changed_run() {
+  local rc=0 is_ratchet=0 kill_prefix="::error title=cmux-tui clippy::the compiler was killed" arg
+  for arg in "$@"; do
+    if [[ "$arg" == --panic-ratchet ]]; then
+      is_ratchet=1
+      kill_prefix="::error title=cmux-tui panic ratchet::the compiler was killed"
+      break
+    fi
+  done
+  _clippy_run_marker=""
+  if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+    if [[ "$is_ratchet" -eq 1 ]]; then
+      _clippy_run_marker="$CARGO_TARGET_DIR/.cmux-clippy-workspace-scope"
+    else
+      _clippy_run_marker="$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed"
+    fi
+  fi
+  _clippy_run_log="$(mktemp)"
+  trap 'unset CMUX_CLIPPY_SEED_MARKER_KEEP; [[ -z "${_clippy_run_marker:-}" ]] || rm -f -- "$_clippy_run_marker"; rm -f -- "${_clippy_run_log:-}"' EXIT
+  trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+  export CMUX_CLIPPY_SEED_MARKER_KEEP=1
+  python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "$kill_prefix" "$_clippy_run_log"; }; then
+    echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
+    if [[ "$is_ratchet" -eq 0 && -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
+    clippy_stay_serial=1
+    rc=0
+    CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  fi
+  if grep -Fq "retrying its lib tests by ACPMUX_TEST_SHARD" "$_clippy_run_log"; then
+    clippy_stay_serial=1
+  fi
+  if [[ "$rc" -ne 0 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "$kill_prefix" "$_clippy_run_log"; }; then
+    echo "::error title=cmux-tui clippy::the compiler was killed at -j1 too: this runner has too little memory for the build; no verdict (exit 3), the step is retried"
+    rc=3
+  fi
+  unset CMUX_CLIPPY_SEED_MARKER_KEEP
+  [[ -z "$_clippy_run_marker" ]] || rm -f -- "$_clippy_run_marker"
+  rm -f -- "$_clippy_run_log"
+  _clippy_run_marker=""
+  _clippy_run_log=""
+  trap - EXIT TERM INT HUP
+  return "$rc"
+}
+
 if [[ "$mode" == rust-workspace ]]; then
   python3 -c 'import sys, tomllib' 2>/dev/null || { echo "error: rust-workspace needs python 3.11 or later (tomllib) as python3" >&2; exit 3; }
   # Every `run = true` root, with what its job needs (no --base plans every one).
@@ -165,7 +247,7 @@ if j is None:
     raise SystemExit(1)
 print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
 ' "$plan" "$workspace")" || { echo "error: $workspace is not a run = true root of .github/rust-workspaces.toml" >&2; exit 2; }
-  IFS=$'\t' read -r uses_ghostty apt <<<"$needs"
+  IFS=$'\t' read -r uses_ghostty apt < <(printf '%s\n' "$needs")
   # Its own target dir per root, inside the checkout: a warm slot keeps .build between steps.
   CARGO_TARGET_DIR="$root/.build/rust-workspace-target/${workspace//\//__}"
   export CARGO_TARGET_DIR
@@ -194,6 +276,7 @@ print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
   # cargo-clippy (2026-10-29, step dbb2c454 on cmux8s). rustup picks the root's pin, or
   # RUSTUP_TOOLCHAIN for an unpinned root, from the root's folder.
   step "toolchain cargo" use_root_cargo "$workspace"
+  cargo_mem_cap
   step "clippy and tests" python3 .github/scripts/rust-workspaces.py run "$workspace"
   finish
 fi
@@ -201,6 +284,7 @@ fi
 if [[ "$mode" == sdk-rust ]]; then
   export CARGO_TARGET_DIR="$root/.build/cmux-tui-rust-target"
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  cargo_mem_cap
   cd "$root/cmux-tui"
   step "fmt" cargo fmt -p cmux-sdk -p cmux-sidebar -- --check
   step "test" cargo test -p cmux-sdk -p cmux-sidebar --all-targets --locked
@@ -218,6 +302,7 @@ fi
 if [[ "$mode" == sdk-msrv ]]; then
   export CARGO_TARGET_DIR="$root/.build/sdk-msrv-target"
   step "rust $msrv" rustup toolchain install "$msrv" --profile minimal --component clippy --component rustfmt
+  cargo_mem_cap
   b="$root/cmux-tui/bindings"
   step "fmt rust" rustup run "$msrv" cargo fmt --manifest-path "$b/rust/Cargo.toml" -- --check
   step "test rust" rustup run "$msrv" cargo test --manifest-path "$b/rust/Cargo.toml" --locked
@@ -298,8 +383,8 @@ PY
 fi
 
 # The two checks feat-cmux-next's ruleset requires, as fleet steps on our own Linux pool (Leo,
-# 2026-11-19: "200 minutes to queue for fucking what? Nobody fucking normal waits 200 fucking
-# minutes median." and "Stop making stupid fucking labels"). Each takes BASE, the commit the
+# 2026-11-19: "200 minutes to queue for what? Nobody normal waits 200
+# minutes median." and "Stop making stupid labels"). Each takes BASE, the commit the
 # change is compared with (the pull request's base tip; its merge base with HEAD when the
 # checkout can reach it), and runs its workflow job's own commands.
 required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)
@@ -426,15 +511,20 @@ if [[ "$mode" == clippy-changed ]]; then
   # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
+  cap_clippy_jobs
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
-  step "cargo clippy --all-targets on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base"
+  clippy_stay_serial=0
+  step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base"
   clippy_rc=$last_rc
   unset CMUX_CLIPPY_BASE_RED_FILE
+  if [[ "$clippy_stay_serial" -eq 1 ]]; then
+    export CARGO_BUILD_JOBS=1
+  fi
   host_identity() {
     local changed log rc=0
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
-        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host <<<"$changed"; then
+        && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf '%s\n' "$changed"); then
       echo "No Cloud host test input changed; skipping identity tests."
       return 0
     fi
@@ -457,7 +547,7 @@ if [[ "$mode" == clippy-changed ]]; then
     echo "=== step Rust panic ratchet on changed cmux-tui packages: not run (the clippy step is red, exit $clippy_rc: fix its errors first)"
     step_rows+=("Rust panic ratchet on changed cmux-tui packages"$'\t'"skip (clippy red)"$'\t'"0")
   else
-    step "Rust panic ratchet on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
+    step "Rust panic ratchet on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
   fi
   unset CMUX_CLIPPY_BASE_VERDICT
   finish
@@ -473,6 +563,7 @@ if [[ "$mode" == head-check ]]; then
   if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
   use_pinned_cargo "$root/cmux-tui" || exit 3
   use_pinned_go "$root" || exit 3
+  cargo_mem_cap
   # clippy-changed's warm target: the dependencies are the same check metadata, so a warm slot rechecks only what
   # changed (HQ build-fleet step_warm.go keeps the checkout's .build between steps).
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
@@ -484,6 +575,143 @@ if [[ "$mode" == head-check ]]; then
   if [[ "$first_rc" -ne 0 ]]; then
     first_rc=1  # a compile or lock red, whatever code cargo gave
   fi
+  finish
+fi
+if [[ "$mode" == static-checks ]]; then
+  # cmux-next-fast-gates.yml `static checks (changed inputs)` placed directly on the controller.
+  base="$(required_base "$workspace")" || exit 3
+  echo "base: $base"
+  step "static checks (changed inputs)" python3 -I scripts/ci/fast_gate_static_checks.py --repo "$root" --base "$base" --head HEAD
+  finish
+fi
+if [[ "$mode" == land-gates ]]; then
+  # The controller's land gates check (HQ build-fleet required_checks.go). cmux#73232 and #75070 changed
+  # cmux-next.yml without tests/test_cmux_next_checks_workflow.py and merged from the cheap tier: no ready-to-land
+  # label, so pr-pipeline.yml's linux job, the only place next-checks-structure (land_gate) ran, never started, and 17
+  # reds sat on feat-cmux-next until #75260. This runs the routed land_gate steps at every landing head instead.
+  tip="$workspace"
+  base="$(required_base "$workspace")" || exit 3
+  echo "base: $base (merge base of $tip)"
+  head="$(git -C "$root" rev-parse HEAD)"
+  lg_dir="$(mktemp -d)"
+  git -C "$root" diff --no-renames --name-only "$base" HEAD > "$lg_dir/changed" || exit 3
+  echo "changed files: $(wc -l < "$lg_dir/changed" | tr -d ' ')"
+  # The merge the land makes: BASE's tip with HEAD merged in. Its step table routes (a head cut before a step was
+  # added is still judged by it), and new_red_only.sh's HEAD^1 there is the base it compares with.
+  tree="$lg_dir/merge"
+  lg_cleanup() { git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
+  trap lg_cleanup EXIT
+  # The ci-stable overlay the checkout got (ci_infra_overlay.sh on Actions, the worker's overlayStepInfra on the
+  # pool) changed $root's scripts/ci, not the merge worktree's: cmux#79347's land gates (2026-12-10) ran the TIP
+  # tree's own scripts/ci, without command_lines or apt-retry.sh, and 63 test files failed that ci-stable passes
+  # (RFD 0284). Lay every scripts/ci file the checkout has changed or added over $tree's.
+  lg_overlay() {
+    local f n=0
+    while IFS= read -r f; do
+      [[ -n "$f" && -f "$root/$f" ]] || continue
+      mkdir -p "$tree/$(dirname "$f")" && cp -p "$root/$f" "$tree/$f" || exit 3
+      n=$((n + 1))
+    done < <(git -C "$root" ls-files -m -o --exclude-standard -- scripts/ci)
+    (( n == 0 )) || echo "land-gate checkout: $n scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
+  }
+  lg_merge() { # TIP: $tree is TIP with HEAD merged in, and $steps its routed land_gate steps; 1 on a conflict
+    git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true
+    git -C "$root" worktree add --quiet --detach "$tree" "$1" || exit 3
+    git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
+      return 1
+    lg_overlay
+    git -C "$tree" show --no-notes --no-show-signature --no-patch \
+      --format='land-gate checkout: commit=%H tree=%T parents=%P' HEAD ||
+      echo "land-gate checkout: unavailable" >&2
+    steps="$(cd "$tree" && python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import ci_steps as c; print(" ".join(c.controller_land_gates(c.load(c.TABLE), open(sys.argv[1]).read().split())))' "$lg_dir/changed")" || exit 3
+    echo "routed land_gate steps: ${steps:-none}"
+  }
+  # The base branch's tip now, when the recorded TIP is behind it on that branch; empty otherwise.
+  lg_newer_tip() {
+    local remote now
+    remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+    if [[ -z "$remote" ]]; then
+      remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
+      [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
+    fi
+    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" ||
+      return 0
+    now="$(git -C "$root" rev-parse FETCH_HEAD)" || return 0
+    [[ "$now" != "$tip" ]] && git -C "$root" merge-base --is-ancestor "$tip" "$now" && echo "$now"
+    return 0
+  }
+  if ! lg_merge "$tip"; then
+    echo "error: $head does not merge cleanly into $tip; update the branch" >&2
+    step_rows+=("merge into ${tip:0:12}"$'\t'"FAIL (conflict)"$'\t'"0")
+    first_rc=1
+    finish
+  fi
+  if [[ -z "$steps" ]]; then
+    step_rows+=("land gates"$'\t'"pass (none routed)"$'\t'"0")
+    finish
+  fi
+  lg_run() {
+    local rc=0
+    (cd "$tree" && python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
+    # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
+    [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
+    return "$rc"
+  }
+  step "land gates ($steps)" lg_run
+  # A red merged into the recorded base is judged again at the base's tip when the branch moved on since: the land
+  # merges into the tip, and a fix that landed there in between is the land's too. cmux#78774 at 31106a1c
+  # (2026-12-09 23:12Z) was merged into its recorded base 355fb131, where tests/test_ci_workflows_registered.py still
+  # listed five workflows #76734 deleted; #78666 fixed the list on feat-cmux-next at 22:25Z, and the PR read red for
+  # it. Only a red at the tip is the PR's. Detector: tests/test_feat_parity_land_gates_base_tip.py.
+  if [[ "$last_rc" -eq 1 ]] && now="$(lg_newer_tip)" && [[ -n "$now" ]]; then
+    echo "land gates: red merged into the recorded base ${tip:0:12}; $requiredChecksBranch moved to ${now:0:12} since, and the land merges into that: judged there"
+    if lg_merge "$now"; then
+      unset 'step_rows[${#step_rows[@]}-1]'
+      step_rows+=("land gates at ${tip:0:12}"$'\t'"red (re-read at tip)"$'\t'"0")
+      first_rc=0
+      tip="$now"
+      if [[ -z "$steps" ]]; then
+        step_rows+=("land gates at ${now:0:12}"$'\t'"pass (none routed)"$'\t'"0")
+      else
+        step "land gates at ${now:0:12} ($steps)" lg_run
+      fi
+    else
+      echo "land gates: $head does not merge cleanly into ${now:0:12}; the red at ${tip:0:12} stands" >&2
+    fi
+  fi
+  finish
+fi
+if [[ "$mode" == compile-rust ]]; then
+  # cmux-next-fast-gates.yml `compile (changed cmux-tui crates)` placed directly on the controller.
+  base="$(required_base "$workspace")" || exit 3
+  echo "base: $base"
+  compile_rust_inputs=(cmux-tui workers/cmux-vm ghostty-next .cargo/config.toml
+    .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py
+    .github/scripts/test_cmux_tui_clippy_changed.py scripts/ci/feat-parity-check.sh)
+  if changed_inputs="$(git -C "$root" diff --no-renames --name-only "$base" HEAD -- "${compile_rust_inputs[@]}")"       && [[ -z "$changed_inputs" ]]; then
+    echo "No compile-rust input changed since $base; nothing to compile."
+    step_rows+=("compile-rust inputs"$'\t'"pass (none changed)"$'\t'"0")
+    finish
+  fi
+  export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
+  export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
+  tools="$(mktemp -d)"
+  cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
+  step "ghostty-next" ghostty_next
+  if ! command -v zig >/dev/null 2>&1; then
+    step "zig" ./scripts/install-zig-ci.sh
+  fi
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  step "pinned go" use_pinned_go "$root"
+  [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
+  echo "cargo target: $CARGO_TARGET_DIR"
+  step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
+  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
+  if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
+  cap_clippy_jobs
+  clippy_stay_serial=0
+  step "compile (changed cmux-tui crates)" clippy_changed_run --repo "$root" --base "$base" --lints-on-changed-lines
+  unset CMUX_CLIPPY_BASE_VERDICT
   finish
 fi
 if [[ "$mode" == react-doctor ]]; then

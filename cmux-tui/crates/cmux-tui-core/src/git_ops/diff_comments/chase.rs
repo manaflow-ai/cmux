@@ -1,6 +1,6 @@
 //! The chase: a thread the agent took and never answered goes back to it, so
 //! no person has to relay it (Leo, 2026-11-22: "there's no point of me simply
-//! being a fucking relay.").
+//! being a relay.").
 //!
 //! A threaded send marks each thread it carried as awaiting the agent that
 //! took it: `sentTo` (the acpmux session), `sentAtMs`, and
@@ -14,6 +14,12 @@
 //! chases it again until the next send of it. The wait is read when the
 //! timer fires, never when the send was made, so a reply that came in time
 //! sends nothing.
+//!
+//! A thread a paired phone's daemon lane sent (`sentBy`, the phone's device id) is chased on a
+//! link that names that phone, as its send was (T45): acpmux applies the phone's own Full access
+//! to the chase too. Once acpmux answers that the phone was removed, its threads are no longer
+//! chased at all. A thread whose message was edited after the send is not chased until it is
+//! sent again (`thread::keep_thread`).
 //!
 //! One timer thread per root, armed by a threaded send and, once per process,
 //! for every stored root (a restart's awaiting threads), sleeping until the
@@ -39,8 +45,8 @@ pub(super) const MAX_CHASES: u64 = 3;
 const MIN_BOUND_MS: u64 = 250;
 
 /// The daemon's chase fields of a comment, kept through a page save.
-pub(super) const FIELDS: [&str; 6] =
-    ["sentTo", "sentAtMs", "agentRepliesAtSend", "chases", "chasedAtMs", "stalled"];
+pub(super) const FIELDS: [&str; 7] =
+    ["sentTo", "sentAtMs", "agentRepliesAtSend", "chases", "chasedAtMs", "stalled", "sentBy"];
 
 /// The first chase's wait.
 pub(super) fn bound_ms() -> u64 {
@@ -69,8 +75,15 @@ fn agent_replies(comment: &Map<String, Value>) -> u64 {
 }
 
 /// Marks the threads a delivered send carried (`ids`) as awaiting `session`'s
-/// answer from `now_ms`; a new send starts the thread's chases over.
-pub(super) fn mark_awaiting(file: &mut File, ids: &[String], session: &str, now_ms: u64) {
+/// answer from `now_ms`; a new send starts the thread's chases over. `phone`: the paired phone
+/// whose daemon lane sent them (from the daemon's mark, never the request), whose link chases them.
+pub(super) fn mark_awaiting(
+    file: &mut File,
+    ids: &[String],
+    session: &str,
+    phone: Option<&str>,
+    now_ms: u64,
+) {
     for comment in file.comments.iter_mut() {
         let Some(id) = comment.get("id").and_then(Value::as_str) else { continue };
         if !ids.iter().any(|named| named == id) {
@@ -83,6 +96,22 @@ pub(super) fn mark_awaiting(file: &mut File, ids: &[String], session: &str, now_
         comment.insert("chases".into(), json!(0));
         comment.remove("chasedAtMs");
         comment.remove("stalled");
+        match phone {
+            Some(phone) => comment.insert("sentBy".into(), Value::String(phone.to_owned())),
+            None => comment.remove("sentBy"),
+        };
+    }
+}
+
+/// Ends the chase of `ids`: a removed phone's threads, which no link may carry again. The send's
+/// own marks (`sentIn`) stay; a new send of a thread chases it again.
+pub(super) fn drop_chase(file: &mut File, ids: &[String]) {
+    for comment in file.comments.iter_mut() {
+        if comment.get("id").and_then(Value::as_str).is_some_and(|id| ids.iter().any(|n| n == id)) {
+            for field in FIELDS {
+                comment.remove(field);
+            }
+        }
     }
 }
 
@@ -109,38 +138,44 @@ pub(super) fn due_ms(comment: &Map<String, Value>, bound_ms: u64) -> Option<u64>
     Some(since.saturating_add(wait))
 }
 
-/// One chase to hand over: a session and the overdue threads it took.
+/// One chase to hand over: a session and the overdue threads it took from one sender.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Chase {
     pub(super) session: String,
+    /// The paired phone whose daemon lane sent these threads (`sentBy`): the chase goes on a link
+    /// that names it. `None`: the daemon's own link.
+    pub(super) phone: Option<String>,
     pub(super) ids: Vec<String>,
     pub(super) prompt_id: String,
     pub(super) text: String,
 }
 
-/// The chases due at `now_ms`, one per session, threads in store order.
+/// The chases due at `now_ms`, one per session and sender, threads in store order.
 pub(super) fn plan(file: &File, root: &str, now_ms: u64, bound_ms: u64) -> Vec<Chase> {
-    let mut chases: Vec<(String, Vec<&Map<String, Value>>)> = Vec::new();
+    type Group<'a> = ((String, Option<String>), Vec<&'a Map<String, Value>>);
+    let mut chases: Vec<Group<'_>> = Vec::new();
     for comment in file.sorted() {
         if due_ms(comment, bound_ms).is_none_or(|due| due > now_ms) {
             continue;
         }
         let Some(session) = comment.get("sentTo").and_then(Value::as_str) else { continue };
-        match chases.iter_mut().find(|(named, _)| named == session) {
+        let phone = comment.get("sentBy").and_then(Value::as_str).map(str::to_owned);
+        let key = (session.to_owned(), phone);
+        match chases.iter_mut().find(|(named, _)| *named == key) {
             Some((_, threads)) => threads.push(comment),
-            None => chases.push((session.to_owned(), vec![comment])),
+            None => chases.push((key, vec![comment])),
         }
     }
     chases
         .into_iter()
-        .map(|(session, threads)| {
+        .map(|((session, phone), threads)| {
             let ids: Vec<String> = threads
                 .iter()
                 .filter_map(|comment| comment.get("id").and_then(Value::as_str).map(str::to_owned))
                 .collect();
             let prompt_id = prompt_id(root, &session, &threads);
             let text = render(root, &threads, now_ms);
-            Chase { session, ids, prompt_id, text }
+            Chase { session, phone, ids, prompt_id, text }
         })
         .collect()
 }
@@ -210,25 +245,32 @@ pub(super) fn next_due_ms(file: &File, bound_ms: u64) -> Option<u64> {
     file.comments.iter().filter_map(|comment| due_ms(comment, bound_ms)).min()
 }
 
-/// One pass over `root`: hands over each due chase and counts it, under the
-/// root's lock for the read and the mark (the hand-over runs outside it).
-/// Returns when the root is next due, or `None` when nothing awaits.
+/// One pass over `root`: hands over each due chase (on the link of the phone that sent it, if
+/// any) and counts it, under the root's lock for the read and the mark (the hand-over runs
+/// outside it). Returns when the root is next due, or `None` when nothing awaits.
 pub(super) fn pass(
     store: &Store,
     root: &str,
     now_ms: u64,
     bound_ms: u64,
-    mut hand_over: impl FnMut(&str, &str, String, Value) -> Handover,
+    mut hand_over: impl FnMut(Option<&str>, &str, &str, String, Value) -> Handover,
 ) -> Option<u64> {
     let file = store.exclusive(root, || store.read(root)).ok()?;
     for chase in plan(&file, root, now_ms, bound_ms) {
         let meta = json!({"steer": false, "promptId": chase.prompt_id, "resend": true});
         // Counted whatever acpmux answers: a session that never takes one
         // still ends stalled, where the page shows it, instead of waiting on.
-        let _ = hand_over(&chase.session, &chase.prompt_id, chase.text, meta);
+        // A removed phone's threads are dropped: nothing chases them again.
+        let handed =
+            hand_over(chase.phone.as_deref(), &chase.session, &chase.prompt_id, chase.text, meta);
+        let removed = matches!(handed, Handover::PhoneRemoved);
         let _ = store.exclusive(root, || -> std::io::Result<()> {
             let mut file = store.read(root)?;
-            mark_chased(&mut file, &chase.ids, now_ms);
+            if removed {
+                drop_chase(&mut file, &chase.ids);
+            } else {
+                mark_chased(&mut file, &chase.ids, now_ms);
+            }
             store.write(root, &file)
         });
     }
@@ -258,9 +300,10 @@ pub(super) fn arm(mux: &Arc<Mux>, directory: PathBuf, root: String) {
                 let now = super::now_ms();
                 let next = {
                     let Some(mux) = mux.upgrade() else { break };
-                    pass(&store, &root, now, bound, |session, prompt_id, text, meta| {
+                    // The reminder of threads the chat already took, on the sender's link.
+                    pass(&store, &root, now, bound, |phone, session, prompt_id, text, meta| {
                         (crate::server_hooks::server_hooks().acp_prompt_diff_comments)(
-                            &mux, session, prompt_id, text, meta,
+                            &mux, phone, session, prompt_id, text, meta,
                         )
                     })
                 };

@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextLiveCode
 import CmuxNextPages
+import CmuxNextSettings
 
 extension WindowController {
     /// The sidebar's shown state reaches the top row: the incognito badge after the traffic lights
@@ -11,7 +12,7 @@ extension WindowController {
         // Each frame of the sidebar's width animation collapses or restores the
         // toolbar band; strips under it follow in the same layout pass.
         root.onToolbarBandPresenceChange = { [weak self] in
-            for pane in self?.content?.panes.values.map({ $0 }) ?? [] { pane.view.stripView.updateWindowControlsAvoidance() }
+            for pane in self?.content?.panes.values.map({ $0 }) ?? [] { pane.view.stripView.updateWindowControlsAvoidance(); PaneTabRowFieldRow.relay(from: pane.view.stripView) } // a field in the tab row starts after the band
             WindowControlsAvoiders.refresh(in: self?.window)
         }
         // The Home page rides the sidebar's slide inside the main pane card with no layout of its
@@ -26,12 +27,12 @@ extension WindowController {
         }
         root.hostPressureIndicator = HostPressureIndicatorView(services: services, onVisibilityChange: topRowChanged)
         root.extensionStatusStrip = services.apps.client.statusItems.titlebarStrip(onWidthChange: topRowChanged)
-        // Swift live mode's mark: in the sidebar's footer, and in the top row while the sidebar is hidden.
-        services.liveCode.whenLive { [weak self] in
-            self?.sidebar.container.sidebarView.liveModeBadge = LiveModeBadgeView()
-            self?.root.liveModeBadge = LiveModeBadgeView()
-            self?.relayoutTopRowStrips()
+        // Swift live mode's mark and a DEV build's (Rust `dev_build_mark.render` decides the gate, the line and the details): in the sidebar's footer, and in the top row while the sidebar is hidden.
+        let show: @MainActor (Bool) -> Void = { [weak self, dev = Optional(BuildIdentity(bundle: .main)).map { SettingsRust.answer("dev_build_mark.render", .object(["is_dev": .bool($0.kind == .dev), "bundle_id": .string($0.bundleID ?? ""), "tag": .string($0.tag ?? ""), "now": .number(Date().timeIntervalSince1970), "locale": .string(Locale.current.identifier), "time_zone": .string(TimeZone.current.identifier), "info": .init(foundation: Bundle.main.infoDictionary ?? [:]) ?? .null])) }] live in
+            guard let self, let mark = LiveModeBadgeView.chromeMark(live: live, devBuild: dev?["line"]?.stringValue, details: dev?["details"]?.stringValue) else { return }
+            sidebar.container.sidebarView.liveModeBadge = mark(); root.liveModeBadge = mark(); relayoutTopRowStrips()
         }
+        show(false); services.liveCode.whenLive { show(true) }
         sidebar.container.sidebarView.experimentsMark = services.customizeExperiments.makeMark { [weak services = services] in try? services?.settingsWindow.show(section: nil, focus: true, route: CustomizeExperiments.libraryRoute) } // PR pages on: native, so a broken page can't hide the way out
         root.sidebarFloat.isAllowed = { [weak self] in self.map { $0.state.page != .home && !$0.root.presentsPage } ?? false }
         let model = sidebar.model

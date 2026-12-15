@@ -1,4 +1,4 @@
-import { canAddProvider, cloudProviderForFamily, providerById } from "./providerCatalog";
+import { canAddProvider, cloudProviderForFamily, providerById, listedInConnectPicker } from "./providerCatalog";
 import { expect, test } from "bun:test";
 import { providerCatalog, providerGroupName, providerGroups, searchProviders } from "./providerCatalog";
 
@@ -52,6 +52,8 @@ test("subscription families resolve to their Cloud provider", () => {
   expect(cloudProviderForFamily("codex")).toBe("chatgpt");
   expect(cloudProviderForFamily("claude")).toBe("claude");
   expect(cloudProviderForFamily("grok")).toBe("xai");
+  expect(cloudProviderForFamily("supergrok")).toBe("xai");
+  expect(cloudProviderForFamily("x-ai")).toBe("xai");
   expect(cloudProviderForFamily("github-copilot")).toBeUndefined();
   // Capy.ai's providers launch in Cloud (#69330): Kimi Code is its own Cloud provider.
   expect(cloudProviderForFamily("kimi-code")).toBe("kimi-code");
@@ -62,7 +64,7 @@ test("subscription families resolve to their Cloud provider", () => {
 test("Cloud Connect only offers launchable keys and plans", () => {
   const offers = (id: string, cloud: boolean) => canAddProvider(providerById(id)!, cloud);
   // Capy.ai's model providers launch in Cloud too (#69330); a custom endpoint and a local server stay on this Mac.
-  for (const id of ["endpoint", "ollama"]) {
+  for (const id of ["endpoint", "ollama", "grok"]) {
     expect(offers(id, false)).toBe(true);
     expect(offers(id, true)).toBe(false);
   }
@@ -74,7 +76,6 @@ test("Cloud Connect only offers launchable keys and plans", () => {
     "google",
     "vertex-express",
     "xai",
-    "grok",
     "copilot",
     "kimi-code",
     "deepseek",
@@ -88,4 +89,22 @@ test("Cloud Connect only offers launchable keys and plans", () => {
 });
 test("Qwen uses the international endpoint", () => {
   expect(providerById("qwen")?.baseUrl).toBe("https://dashscope-intl.aliyuncs.com/compatible-mode/v1");
+});
+
+test("the Connect picker lists Antigravity for Google's models, not Gemini, and Gemini stays in the catalog", () => {
+  const listed = (id: string) => listedInConnectPicker(providerById(id)!);
+  expect(listed("antigravity")).toBe(true);
+  expect(listed("gemini")).toBe(false);
+  // The Gemini API key and Vertex are keys, not the Gemini plan: they stay.
+  expect(listed("google")).toBe(true);
+  expect(listed("vertex-express")).toBe(true);
+  // A link that names Gemini still opens its form, and a saved Gemini connection keeps its row.
+  expect(canAddProvider(providerById("gemini")!, false)).toBe(true);
+  expect(cloudProviderForFamily("gemini")).toBe("gemini");
+  // A search for Google finds Antigravity among the listed plans.
+  const plans = searchProviders("google")
+    .filter((provider) => provider.group === "subscriptions" && canAddProvider(provider, false))
+    .filter(listedInConnectPicker)
+    .map(({ id }) => id);
+  expect(plans).toEqual(["antigravity"]);
 });

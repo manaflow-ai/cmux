@@ -139,6 +139,9 @@ export function AgentMark(props: MarkProps) {
 /// SF Symbol, agent mark or image draws exactly as a profile's would (Leo, 2026-11-22: "SET CUSTOM
 /// ICONS FOR YOURSELVES IN THE TABS").
 export function SessionMark({ icon, ...props }: MarkProps & { icon?: HarnessIconSpec }) {
+  // A Cloud v2 chat's row carries the bridge profile's monogram ("CV"): never drawn (harnessIcons.ts
+  // `rememberHarnessIcons`). Its mark is the fallback's until the row names its agent.
+  if (props.agent === "cloud-v2" && icon?.kind === "monogram") return <AgentMark {...props} />;
   if (icon?.kind === "brand") return <BrandMark {...props} agent={icon.brand} />;
   if (icon && icon.kind !== "glyph") return <HarnessIcon {...props} spec={icon} />;
   return <AgentMark {...props} />;

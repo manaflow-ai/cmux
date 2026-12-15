@@ -318,6 +318,9 @@ impl Mux {
         let Some(mark) = surface.port_mark() else { return Seen::Gone };
         // First, so output from here on queues the terminal again.
         mark.take();
+        // The same pass looks at the foreground job: an agent CLI with no
+        // hooks keeps its session in the relaunch record (`hookless_agent.rs`).
+        self.probe_hookless_agent(&surface);
         // An incognito terminal's output stays off disk; a status entry is durable.
         if surface
             .terminal_public_id()

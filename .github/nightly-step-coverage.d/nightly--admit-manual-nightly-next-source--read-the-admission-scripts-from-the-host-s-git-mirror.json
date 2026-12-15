@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "admit-manual-nightly-next-source",
+  "step": "Read the admission scripts from the host's git mirror",
+  "plumbing": true,
+  "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+}

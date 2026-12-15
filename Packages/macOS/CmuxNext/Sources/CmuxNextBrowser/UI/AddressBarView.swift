@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The omnibar, drawn by `OmnibarStyle`: a gray
@@ -24,6 +25,7 @@ public final class AddressBarView: NSView {
     /// The page-info button, for anchoring the bubble.
     public var pageInfoAnchor: NSView { chip }
 
+    var displayRegistration: CancellableTracking? // ``followDisplay()``'s armed tracking, cancelled by the next one
     public var suggestionEngine: OmniboxSuggestionEngine {
         didSet {
             controller.send(.searchEngineChanged)
@@ -42,15 +44,25 @@ public final class AddressBarView: NSView {
     let field = AddressField()
     private let machineBadgeView = MachineBadgeView()
     let starButton = BookmarkStarButton()
+    let zoomButton = OmnibarZoomButton()
+    let annotateButton = AnnotatePageButton(), egressButton = CloudEgressButton() // the egress switch: a Cloud browser's
+    /// Whether the page on screen can be annotated (`setAnnotatePage`).
+    var annotatePageAvailable = false
     /// The trailing badges (browser focus mode, machine, bookmark star); hidden ones take no room. The tab's
     /// browser profile is the toolbar's profile button, outside the bar (`BrowserToolbarButtonsView.profileBadge`).
     let focusModeBadgeView = FocusModeBadgeView()
-    private var focusModeBadgeWanted = false
-    private lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, starButton])
+    private var focusModeBadgeWanted = false; private var focusModeBadgeGeneration = 0
+    private var badgeWidths: OmnibarNarrowFit.Widths? // the last measure's (``updateBadgeSpace()``)
+    /// Whether a narrow bar folds, instead of ``OmnibarNarrowFit/setting`` (tests).
+    var foldsWhenNarrowOverride: Bool?
+    private var foldsWhenNarrow: Bool { foldsWhenNarrowOverride ?? OmnibarNarrowFit.setting.value }
+    lazy var badges = NSStackView(views: [focusModeBadgeView, machineBadgeView, egressButton, zoomButton, annotateButton, starButton])
     // Built on first use in init (no IUO).
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
     let panel = OmniboxSuggestionPanel()
+    /// The card stays over a close onto another blank tab until that tab's rows show (`BrowserChromeView.endOmnibarEditing(closingOnto:)`).
+    let keptCard = OmnibarKeptCard()
     let density = DensityBinding()
 
     var reportedURL: URL?
@@ -60,9 +72,11 @@ public final class AddressBarView: NSView {
     private var cursorTextArea = NSRect.zero
     /// The page's title, for a drag of the address out of the bar.
     public var pageTitle: (() -> String?)?
-    /// The site icon of a page suggestion row, fetched as the tab fetches
-    /// favicons (the App names the site's icon address). Nil: kind glyphs.
-    public var rowFavicon: ((URL) async -> NSImage?)? {
+    /// The site icon of a suggestion row that names a site, the one already known for its site or
+    /// fetched as the tab fetches favicons. `fetching` off answers only an icon already known for the site (an open
+    /// tab's, the favicon cache's, the site's last good icon kept on disk) and never touches the network, as for the
+    /// typed address, whose host may be half typed. Nil: kind glyphs.
+    public var rowFavicon: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
         get { panel.faviconSource }
         set { panel.faviconSource = newValue }
     }
@@ -82,8 +96,8 @@ public final class AddressBarView: NSView {
     /// Set by `focus()` for the responder change it causes.
     var pendingFocusSource: OmnibarInput.FocusSource?
     /// `beginSearch()` ran before the field had focus: the next focus starts the search.
-    private var pendingSearch = false
-    private var security: BrowserSecurityState = .none
+    var pendingSearch = false
+    var security: BrowserSecurityState = .none
     /// Built in init, where `onEffect` is set (no IUO; lazy because its closures capture self).
     private(set) lazy var controller = OmnibarController(
         field: field,
@@ -149,12 +163,15 @@ public final class AddressBarView: NSView {
     /// The tab this omnibar belongs to: never offered as its own Switch to Tab row.
     public var tabKey: String?
 
-    var resolver: OmniboxResolver {
+    var resolver: OmniboxResolver { resolver(includingExtensionKeywords: true) }
+
+    func resolver(includingExtensionKeywords: Bool) -> OmniboxResolver {
         var resolver = suggestionEngine.resolver
         resolver.urlResolver.allowsChromiumSchemes = allowsChromiumSchemes
         // Extension keywords first (an extension's own keyword wins), then
         // the search engines' (Chrome's tab to search).
-        resolver.keywords = keywordSource() + OmnibarKeyword.searchEngines(default: resolver.searchEngine)
+        let extensionKeywords = includingExtensionKeywords ? keywordSource() : []
+        resolver.keywords = extensionKeywords + OmnibarKeyword.searchEngines(default: resolver.searchEngine)
         return resolver
     }
 
@@ -162,6 +179,9 @@ public final class AddressBarView: NSView {
         self.suggestionEngine = suggestionEngine
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        controller.resolverForInput = { [weak self, suggestionEngine] input in
+            self?.resolver(includingExtensionKeywords: input.mayMatchExtensionKeyword) ?? suggestionEngine.resolver
+        }
         controller.onEffect = { [weak self] effect in self?.perform(effect) }
         controller.onStep = { [weak self] in self?.updateChrome() }
 
@@ -193,9 +213,7 @@ public final class AddressBarView: NSView {
         addSubview(pill)
         addSubview(chip)
         addSubview(field)
-        machineBadgeView.isHidden = true
-        focusModeBadgeView.isHidden = true
-        starButton.isHidden = true
+        for view in [machineBadgeView, focusModeBadgeView, zoomButton, starButton, annotateButton, egressButton] as [NSView] { view.isHidden = true }
         badges.orientation = .horizontal
         badges.spacing = 4
         badges.translatesAutoresizingMaskIntoConstraints = false
@@ -214,7 +232,7 @@ public final class AddressBarView: NSView {
             backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             density.bind(chip.leadingAnchor.constraint(equalTo: leadingAnchor)) { OmnibarStyle.chipLeading },
-            chip.centerYAnchor.constraint(equalTo: centerYAnchor),
+            density.bind(chip.centerYAnchor.constraint(equalTo: centerYAnchor)) { OmnibarStyle.chipCenterShift },
             density.bind(chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)) { OmnibarStyle.chipSize },
             density.bind(chip.heightAnchor.constraint(equalToConstant: 0)) { OmnibarStyle.chipSize },
 
@@ -227,11 +245,15 @@ public final class AddressBarView: NSView {
             density.bind(badges.trailingAnchor.constraint(equalTo: trailingAnchor)) { -OmnibarStyle.badgesTrailingInset },
             badges.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        panel.onPick = { [weak self] row, flags in
+        panel.onPick = { [weak self] row, disposition in
             self?.commitMarkedText()
-            self?.controller.send(.rowClick(row: row, .init(flags)))
+            self?.controller.send(.rowClick(row: row, disposition))
         }
         panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
+        keptCard.onDrop = { [weak self] in
+            self?.panel.dismiss()
+            self?.updateChrome()
+        }
         density.update { [weak self] in
             guard let self else { return }
             field.font = OmnibarStyle.font
@@ -287,27 +309,26 @@ public final class AddressBarView: NSView {
     /// the first Escape armed the exit, "Esc again to exit". It fades in and
     /// out (at once with fades off in the motion settings; Reduce Motion keeps a short fade).
     public func setFocusModeBadge(armed: Bool?) {
-        if let armed { focusModeBadgeView.show(armed: armed) }
+        if let armed { focusModeBadgeView.show(armed: armed); if focusModeBadgeWanted { updateBadgeSpace() } } // new words, width
         let shown = armed != nil
         guard focusModeBadgeWanted != shown else { return }
-        focusModeBadgeWanted = shown
-        // Fades off (the motion switches; Reduce Motion keeps a short fade): the badge appears and goes at once (no animator
-        // proxy, whose zero-length group can leave the old alpha until the next commit).
+        focusModeBadgeWanted = shown; focusModeBadgeGeneration += 1
+        let gen = focusModeBadgeGeneration
+        // Fades off (motion switches; Reduce Motion keeps a short fade): apply at once (no zero-length animator proxy).
         guard Motion.feedback.animatesFades, Motion.canAnimate(in: focusModeBadgeView) else {
-            focusModeBadgeView.alphaValue = shown ? 1 : 0
+            focusModeBadgeView.layer?.removeAnimation(forKey: "opacity"); focusModeBadgeView.alphaValue = shown ? 1 : 0
             focusModeBadgeView.isHidden = !shown
             return updateBadgeSpace()
         }
         if !shown {
             Motion.feedback.animate(.fadeOut, in: focusModeBadgeView, { focusModeBadgeView.animator().alphaValue = 0 }) { [weak self] in
-                // Shown again while fading out: stay visible.
-                guard let self, !focusModeBadgeWanted else { return }
+                // Shown again or superseded while fading out: stay visible for the active transition.
+                guard let self, self.focusModeBadgeGeneration == gen, !self.focusModeBadgeWanted else { return }
                 focusModeBadgeView.isHidden = true
                 updateBadgeSpace()
             }
         } else {
-            focusModeBadgeView.alphaValue = 0
-            focusModeBadgeView.isHidden = false
+            if focusModeBadgeView.isHidden { focusModeBadgeView.alphaValue = 0; focusModeBadgeView.isHidden = false }
             updateBadgeSpace()
             Motion.feedback.animate(.fadeIn, in: focusModeBadgeView) { focusModeBadgeView.animator().alphaValue = 1 }
         }
@@ -319,10 +340,34 @@ public final class AddressBarView: NSView {
     public var focusModeBadgeText: String? { showsFocusModeBadge ? focusModeBadgeView.shownText : nil }
 
     func updateBadgeSpace() {
-        let visible = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
+        let wanted = !machineBadgeView.isHidden || !starButton.isHidden || !focusModeBadgeView.isHidden
+            || !zoomButton.isHidden || !annotateButton.isHidden || !egressButton.isHidden
+        applyNarrowFit()
+        let visible = wanted && !badges.isHidden
         guard fieldToBadge.isActive != visible else { return }
         fieldToEdge.isActive = !visible
         fieldToBadge.isActive = visible
+    }
+
+    /// A narrow bar folds the chip's label, then hides the badges, before the text runs under them (OmnibarNarrowFit),
+    /// while ``OmnibarNarrowFit/setting`` is on. Off (the default) nothing folds and nothing is measured.
+    private func applyNarrowFit() {
+        guard foldsWhenNarrow else {
+            badgeWidths = nil
+            chip.collapsesLabel = false
+            if badges.isHidden { badges.isHidden = false }
+            return
+        }
+        benchProbe?("badges.measure") // the chip's label and each badge measured (tests count it)
+        let shown = badges.arrangedSubviews.filter { !$0.isHidden }
+        let badgesWidth = shown.isEmpty ? 0 : shown.reduce(0) { $0 + $1.fittingSize.width } + shown.dropLast().reduce(0) { $0 + AnnotatePageButton.spacing(after: $1, in: badges) }
+        let widths = OmnibarNarrowFit.Widths(chipLeading: OmnibarStyle.chipLeading, chipIcon: OmnibarStyle.chipSize, chipLabeled: chip.labeledWidth,
+                                             textLeading: OmnibarStyle.textLeading, badges: badgesWidth, badgesInset: OmnibarStyle.badgesTrailingInset,
+                                             fieldTrailingGap: OmnibarStyle.fieldTrailingGap, trailingPadding: OmnibarStyle.trailingPadding)
+        badgeWidths = widths
+        let fit = widths.fit(at: bounds.width)
+        chip.collapsesLabel = !fit.showsChipLabel
+        if badges.isHidden == fit.showsBadges { badges.isHidden = !fit.showsBadges }
     }
 
     /// Shows the page's URL again after a commit that loaded nothing in
@@ -450,7 +495,7 @@ public final class AddressBarView: NSView {
 
     /// A click on a row or Paste and Go ends an IME composition first, as a
     /// click elsewhere does; the commit reaches the state machine as an edit.
-    private func commitMarkedText() {
+    func commitMarkedText() {
         guard let editor = field.editor, editor.hasMarkedText() else { return }
         editor.unmarkText()
         editor.inputContext?.discardMarkedText()
@@ -465,6 +510,8 @@ public final class AddressBarView: NSView {
             onEvent?(.didBeginEditing)
             benchProbe?("began.done")
         case .ended(let reason): onEvent?(.didEndEditing(reason))
+        case .openedInBackground(let url): onEvent?(.didOpenInBackground(url))
+        case .keywordOpenedInBackground(let id, let text): onEvent?(.didEnterKeywordInBackground(extensionID: id, text: text))
         case .beep: NSSound.beep()
         case .deleteSuggestion(let url): suggestionEngine.deleteSuggestion(url)
         case .typedNavigation(let url): suggestionEngine.noteTyped(url)
@@ -478,25 +525,6 @@ public final class AddressBarView: NSView {
         }
     }
 
-    // MARK: Paste and Go
-
-    private func pastedText() -> String? {
-        let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text?.isEmpty == false ? text : nil
-    }
-
-    private func pasteAndGoTitle() -> String? {
-        guard !isReadOnly, let text = pastedText(), let destination = resolver.destination(for: text) else { return nil }
-        if case .search = destination { return Strings.pasteAndSearch }
-        return Strings.pasteAndGo
-    }
-
-    private func pasteAndGo() {
-        guard !isReadOnly, let text = pastedText() else { return }
-        commitMarkedText()
-        controller.send(.pasteAndGo(text))
-    }
-
     // MARK: The bar around the text
 
     /// One rectangle, in bar coordinates, for the I-beam and for the press
@@ -505,7 +533,7 @@ public final class AddressBarView: NSView {
     /// height. The chip, badges and star keep the arrow and their presses.
     var textArea: NSRect {
         let leading = chip.isHidden ? bounds.minX : chip.frame.maxX
-        let trailing = badges.arrangedSubviews.contains { !$0.isHidden } ? badges.frame.minX : bounds.maxX
+        let trailing = !badges.isHidden && badges.arrangedSubviews.contains { !$0.isHidden } ? badges.frame.minX : bounds.maxX
         return NSRect(x: leading, y: bounds.minY, width: max(0, trailing - leading), height: bounds.height)
     }
 
@@ -565,6 +593,16 @@ public final class AddressBarView: NSView {
         if text.maxX < bounds.maxX { addCursorRect(NSRect(x: text.maxX, y: bounds.minY, width: bounds.maxX - text.maxX, height: bounds.height), cursor: edge) }
     }
 
+    /// With the fold on, a new width can fold or unfold the chip's label and the badges: measured again only when it
+    /// crosses a fold of the last measure (``OmnibarNarrowFit/Widths``). The bar's width comes from the toolbar, never
+    /// from what folds here. Off, a new width changes nothing here.
+    public override func setFrameSize(_ newSize: NSSize) {
+        let old = frame.width
+        super.setFrameSize(newSize)
+        guard newSize.width != old, foldsWhenNarrow else { return }
+        if badgeWidths.map({ $0.fit(at: old) != $0.fit(at: newSize.width) }) ?? true { updateBadgeSpace() }
+    }
+
     public override func layout() {
         // Before the pass, so the card top's frame takes this reach in the same pass, not the next one.
         updateBackdropReach()
@@ -588,28 +626,40 @@ public final class AddressBarView: NSView {
             cursorRectsEditing = state.hasFocus
             if !isServedByPanePointerArea { window?.invalidateCursorRects(for: field) }
         }
-        pill.state = state.isPopupOpen ? .card : (state.hasFocus ? .editing : .idle)
-        // The bar's card top fades in with the card (`MotionFade.omniboxPopup`) and goes with it at once.
-        if state.isPopupOpen, backdrop.isHidden {
-            backdrop.alphaValue = 0
-            backdrop.isHidden = false
-            Motion.overlays.animate(.omniboxPopup, in: backdrop) { backdrop.animator().alphaValue = 1 }
-        } else if !state.isPopupOpen, !backdrop.isHidden {
+        // A card kept over its tab's close (`OmnibarKeptCard`) keeps the bar's card look until its rows show or it goes.
+        if keptCard.isKept { keptCard.note(focused: state.hasFocus, asked: controller.pendingQuery != nil, blank: state.retainedText == nil && state.permanentText.isEmpty) }
+        let cardOpen = state.isPopupOpen || (keptCard.isKept && panel.isVisible)
+        pill.state = cardOpen ? .card : (state.hasFocus ? .editing : .idle)
+        // The bar's card top appears immediately in the rounded shell, or fades in with Helium's card otherwise.
+        if cardOpen, backdrop.isHidden {
+            if OmnibarStyle.drawsUnifiedCardBorder {
+                backdrop.alphaValue = 1
+                backdrop.isHidden = false
+            } else {
+                backdrop.alphaValue = 0
+                backdrop.isHidden = false
+                Motion.overlays.animate(.omniboxPopup, in: backdrop) { backdrop.animator().alphaValue = 1 }
+            }
+        } else if !cardOpen, !backdrop.isHidden {
             backdrop.isHidden = true
         }
-        if state.isPopupOpen {
+        if cardOpen {
             backdrop.opensUpward = toolbarOpensUpward
             updateBackdropReach()
         }
         let site = PageInfoSite(url: state.pageURL, security: security)
         chip.indicator = PageInfoIndicator.resolve(site: site, chip: OmnibarPresentation(state).chip)
         updateStarVisibility()
+        updateBadgeSpace() // a new label (Not secure, a keyword) may not fit the bar's width
         updateQuietIcons(fade: nil)
     }
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { panel.dismiss() }
+        if newWindow == nil {
+            keptCard.end()
+            panel.dismiss()
+        }
     }
 
     /// The bar was sized before it had a window, at the main screen's scale: its height snaps to this window's pixels.
@@ -626,9 +676,8 @@ public final class AddressBarView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if !field.isFieldEditorActive {
-            field.write(controller.state.fieldText, style: OmnibarPresentation(controller.state).style)
-        }
+        repaintInk()
+        updateChrome()
     }
 
     /// Every mark on the bar takes the bar's ink again (`OmnibarStyle.ink`): the look changed (glass, transparent,
@@ -636,6 +685,6 @@ public final class AddressBarView: NSView {
     func repaintInk() {
         field.repaintInk()
         chip.repaintInk()
-        for view in [starButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
+        for view in [starButton, zoomButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
     }
 }

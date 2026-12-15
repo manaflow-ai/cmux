@@ -43,7 +43,7 @@
   "appearance.wallpaperTint": true,
 
   // Outlined cards everywhere, a jade sidebar of icon lines, cat icons.
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.sidebarSurface": "separate",
   "appearance.surfaces.sidebar.color": "#03170f",
   "appearance.surfaces.sidebar.opacity": 0.7,

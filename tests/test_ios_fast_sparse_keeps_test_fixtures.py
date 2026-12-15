@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The hosted-Mac ios fast verdict checks out without cmux-next-ios/verify/ (proof media, cmux#65581), but some kit
 tests read fixtures under verify/ from disk. Each such path must be kept by both sparse checkouts (pr-pipeline.yml's
-ios-fast job and ios-fast-verdict-seed.yml), or every verdict that runs those tests on a hosted Mac fails
+ios-fast job and ios-link-ffi-cache-seed.yml's seed job), or every verdict that runs those tests on a hosted Mac fails
 (cmux#65051: AgentCLIHybridProofTests "no fixture at .../verify/agent-cli-hybrid/parity/...")."""
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ READ = re.compile(r'appendingPathComponent\("verify/([A-Za-z0-9._-]+)/')
 
 def sparse_lists() -> dict[str, list[str]]:
     lists = {}
-    for name, job in (("pr-pipeline.yml", "ios-fast"), ("ios-fast-verdict-seed.yml", "seed")):
+    for name, job in (("pr-pipeline.yml", "ios-fast"), ("ios-link-ffi-cache-seed.yml", "seed")):
         steps = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())["jobs"][job]["steps"]
         for step in steps:
             sparse = (step.get("with") or {}).get("sparse-checkout")
@@ -41,7 +41,7 @@ def kept(patterns: list[str], path: str) -> bool:
 
 class SparseKeepsTestFixtures(unittest.TestCase):
     def test_both_hosted_checkouts_are_found(self):
-        self.assertEqual(set(sparse_lists()), {"pr-pipeline.yml", "ios-fast-verdict-seed.yml"})
+        self.assertEqual(set(sparse_lists()), {"pr-pipeline.yml", "ios-link-ffi-cache-seed.yml"})
 
     def test_every_verify_dir_a_kit_test_reads_is_checked_out(self):
         dirs = {m.group(1) for f in TESTS.rglob("*.swift") for m in READ.finditer(f.read_text(errors="ignore"))}

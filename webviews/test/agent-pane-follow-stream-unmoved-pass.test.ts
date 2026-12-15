@@ -42,7 +42,10 @@ await requireBrowserLane("agent-pane-follow-stream-unmoved-pass.test.ts", async 
   test("a streamed chunk that changes no row's height runs no placement pass", async () => {
     const page = await browser!.newPage({ viewport: { width: 900, height: 760 } });
     const { port } = vite!.httpServer!.address() as { port: number };
-    await page.goto(`http://127.0.0.1:${port}/?mock`);
+    // The shipped list by name: the counts below are its own (`unmovedPass`, perf.ts `transcript:anchor-pass` and
+    // `transcript:anchor-skipped`). The anchored list runs its engine's pass at each commit and has no such counters;
+    // transcript-pin-pass-no-forced-read.test.tsx holds its case (a chunk that moves no row reads and writes nothing).
+    await page.goto(`http://127.0.0.1:${port}/?mock#anchoredList=0`);
     await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
     const seeded = (await page.evaluate(() =>
       (window as any).cmuxAcpmuxDebug.loadSeed(200, { light: true }),

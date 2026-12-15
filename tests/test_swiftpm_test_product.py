@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Portable behavioral checks for the exact-run SwiftPM product transport."""
+import contextlib
 import copy
 import importlib.util
 import io
@@ -284,9 +285,16 @@ class ProductTests(unittest.TestCase):
         original_check_output = subprocess.check_output
         def probe(argv, **kwargs):
             return original_check_output(argv, **kwargs) if argv[0] == "git" else output(argv, **kwargs)
-        with mock.patch.dict(os.environ, {k: "" for k in product.ENV_KEYS}), \
-                mock.patch.object(product.shutil, "which", return_value="/toolchain/swift-shadow"), \
-                mock.patch.object(product.subprocess, "check_output", side_effect=probe):
+        # The probes go through ci_process_tree.run_bounded in cmux-infra's copy of the script (the one CI lays over
+        # scripts/ci) and through subprocess.check_output in older copies: mock whichever seam the script reads.
+        def bounded(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout=probe(argv, cwd=kwargs.get("cwd"), text=True))
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {k: "" for k in product.ENV_KEYS}))
+            stack.enter_context(mock.patch.object(product.shutil, "which", return_value="/toolchain/swift-shadow"))
+            stack.enter_context(mock.patch.object(product.subprocess, "check_output", side_effect=probe))
+            if hasattr(product, "run_bounded"):
+                stack.enter_context(mock.patch.object(product, "run_bounded", side_effect=bounded))
             captured = product.identity(self.checkout, self.scratch, "123", "1", "debug", ["--build-tests"])
         self.assertEqual(captured["swift_path"], "/toolchain/swift-shadow")
         self.assertEqual(captured["swift"], "Shadow Swift 6.3.3")

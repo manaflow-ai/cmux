@@ -70,6 +70,21 @@ export function leastSe(xs: number[]): number | null {
   return ((xs.length - 1) / xs.length) * (second - first);
 }
 
+/// Whether a fixed-window rung reads 3 more windows: either CPU reading's standard error over the rung's target. The
+/// mean's (cpu_window_ms_per_s: spread over sqrt(n)) and the least's (cpu_ms_per_s: leastSe) are both judged, so both
+/// are read down: on 12-01 the 10/50/100 tabs ladder read every mean on target and its least windows' gap left
+/// tabs.cpu_ms_per_s in -1.54 .. 1.62 (sim_ladder.ratio_max 1.62, against 1.00 for every other metric).
+export function windowsShort(
+  windows: number[],
+  target: number,
+): { mean: number; least: number | null; short: boolean } {
+  const n = windows.length;
+  const avg = windows.reduce((x, y) => x + y, 0) / n;
+  const mean = Math.sqrt(windows.reduce((x, y) => x + (y - avg) ** 2, 0) / Math.max(1, n - 1) / n);
+  const least = leastSe(windows);
+  return { mean, least, short: mean > target || (least !== null && least > target) };
+}
+
 /// The interval marginalRatio's number sits in when each marginal may lie SIGMAS standard errors either side: the same
 /// formula (high / max(low, FLOOR)) at the interval's corners. It never changes the ratio; the bench prints it, with
 /// FLOOR, beside the ratio, so a ratio that two noises made reads as one.
@@ -170,3 +185,91 @@ export function majorGcEnds(
   }
   return { pid, ends, heaps };
 }
+
+/// The least trace time a cycle-read rung is owed (ms): the chats x10 rung closes its cycles (8-30 s each) well inside it.
+export const RUNG_BASE_MS = 180_000;
+
+/// Each cycle-read rung's share of the axis's trace budget (ms): RUNG_BASE_MS each, and the rest in step with the rung's
+/// count. A cycle's length grows with the count, since one focused page allocates while the shared heap, and so V8's
+/// allocation limit, grows about 11 MB per chat (perf cron 2026-12-13 06:43Z, sha 0213fc20: chats x10 cycles 8-30 s,
+/// x100 160-205 s). A fixed 300 s a rung gave x50 one closed cycle and x100 none, and that ladder's ratio (1.68) was a
+/// floored point ratio with no interval behind it. At 10/50/100 and 1,500 s: 240, 480 and 780 s; time a rung leaves
+/// unused goes to the next.
+export function rungShares(rungs: number[], totalMs: number, baseMs = RUNG_BASE_MS): number[] {
+  const base = Math.min(baseMs, totalMs / rungs.length);
+  const rest = totalMs - base * rungs.length;
+  const sum = rungs.reduce((a, b) => a + b, 0);
+  return rungs.map((rung) => base + (rest * rung) / sum);
+}
+
+/// The earliest time (same clock as the ends, microseconds) at which `need` whole steady cycles can have closed, given
+/// the steady major-collection ends seen so far, the trace's start and now. It is optimistic: a cycle lasts at least the
+/// longest one seen, or, before two ends, at least the time since the last end (or the start); so a rung stops tracing
+/// only when even this cannot fit its deadline, and never cuts off a reading that could still resolve.
+export function cyclesEarliestEnd(steady: number[], startUs: number, nowUs: number, need: number): number {
+  if (steady.length >= need + 1) return steady[need]!;
+  const last = steady.length ? steady[steady.length - 1]! : null;
+  const spans = steady.slice(1).map((t, i) => t - steady[i]!);
+  const cycle = spans.length ? Math.max(...spans, nowUs - last!) : nowUs - (last ?? startUs);
+  // Before the first end, the first may come now and starts no cycle of its own.
+  if (last === null) return nowUs + need * cycle;
+  return Math.max(nowUs, last + cycle) + (need - steady.length) * cycle;
+}
+
+/// Whether a cycle-read metric resolved at every rung: each rung closed at least `min` whole cycles, so each has a
+/// jackknife error. A metric that did not is "unresolved": no ratio is scored for it, and the ladder's ratio_max is not
+/// published that run, as with a metric a rung could not read. A floored ratio of rates with no error behind them (the
+/// 1.68 of 2026-12-13) is a number nobody measured.
+export function cyclesResolved(cycles: (number | null | undefined)[], min: number): boolean {
+  return cycles.every((n) => typeof n === "number" && n >= min);
+}
+
+/// A rate from the cycles a rung did close, when it closed too few for a jackknife (low confidence): the closed cycles'
+/// cost plus the open cycle after them, whose collection is still owed. Chats x100 on the fleet (2026-12-13) closed one
+/// 9.7 s cycle after the forced collection, then no major collection in 480 s: the rung still holds a reading, bounded
+/// on both sides:
+///   low   everything seen, closed cycles and open tail, over the whole span: the open cycle's collection is not in it
+///   high  the same with one more collection charged now, at the largest closed cycle's collection cost (its cost less
+///         the open tail's quiet rate over its length): a later collection would spread over a longer span, so reads
+///         lower, unless it costs more than any seen
+/// The rate is the middle of the two, and its standard error a SIGMAS-th of half their gap, so the ratio's interval
+/// (ratioInterval) spans both bounds; `noise` adds in quadrature. With one collection end and no closed cycle (chats
+/// x100 on the fleet, 2026-12-13 11:30Z: 4 / 1 / 0 cycles), the collection charged is that end's own: the CPU over the
+/// quiet rate in the COLLECTION_WINDOW_US before it. Null with no collection end or no open tail.
+///   bounds  the major collections' end times, ascending; traceEnd the reading's last sample time (same clock)
+export function cycleEstimate(bounds: number[], times: number[], values: number[], traceEnd: number, noise = 0) {
+  const closed = cycleRate(bounds, times, values);
+  const last = bounds[bounds.length - 1];
+  if (last === undefined || traceEnd <= last) return null;
+  const at = (t: number) => interpolate(times, values, t);
+  const tail = at(traceEnd) - at(last);
+  const tailSpan = traceEnd - last;
+  const quiet = tail / tailSpan;
+  const collection = closed
+    ? Math.max(
+        0,
+        ...Array.from(
+          { length: closed.cycles },
+          (_, i) => at(bounds[i + 1]!) - at(bounds[i]!) - quiet * (bounds[i + 1]! - bounds[i]!),
+        ),
+      )
+    : Math.max(0, at(last) - at(last - COLLECTION_WINDOW_US) - quiet * COLLECTION_WINDOW_US);
+  const closedSpan = closed?.span ?? 0;
+  const closedCost = closed ? closed.rate * closed.span : 0;
+  const span = closedSpan + tailSpan;
+  const low = (closedCost + tail) / span;
+  const high = low + collection / span;
+  return {
+    rate: (low + high) / 2,
+    se: Math.hypot((high - low) / 2 / SIGMAS, noise),
+    low,
+    high,
+    cycles: closed?.cycles ?? 0,
+    span,
+    collection,
+  };
+}
+
+/// How far before a lone collection end its cost is read (microseconds): a major collection of the chats' shared heap
+/// runs 1-10 s of parallel marking and sweeping (x10 1.3 s, x100 a 9.7 s cycle of 5.9 s CPU), so 15 s holds it.
+export const COLLECTION_WINDOW_US = 15_000_000;

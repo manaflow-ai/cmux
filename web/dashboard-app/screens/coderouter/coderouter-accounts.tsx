@@ -13,7 +13,7 @@ import type {
   ClaudeAccountDescription,
   ClaudeUpstreamKind,
 } from "@/services/coderouter/claudeUpstream";
-import type { SubrouterAccount } from "@/services/subrouter/types";
+import type { ModelPoolAccount } from "@/services/modelPool/types";
 import type { CodeRouterAccountSummary } from "@/services/coderouter/types";
 import type {
   ClaudeAccountsState,
@@ -42,7 +42,7 @@ import {
 /**
  * Every account the team routes through, in one list: the Claude upstream
  * accounts stored by the web app (Anthropic API key, Claude Code OAuth token,
- * Bedrock) and the shared accounts held by the hosted subrouter (Codex and
+ * Bedrock) and the shared accounts held by the hosted model pool gateway (Codex and
  * the CLI-added Claude accounts). Both kinds share one row shape and one add
  * panel, so a team never has to know which backend holds which credential.
  */
@@ -641,7 +641,7 @@ function SharedAccountRow({
   canManage,
 }: {
   readonly teamId: string;
-  readonly account: SubrouterAccount;
+  readonly account: ModelPoolAccount;
   readonly canManage: boolean;
 }) {
   const t = useTranslations("dashboard.coderouterAccounts");
@@ -1128,7 +1128,7 @@ function nativeKindLabel(kind: CodeRouterAccountSummary["provider"], t: Translat
   }
 }
 
-/** Provider names for accounts held by the hosted subrouter. */
+/** Provider names for accounts held by the hosted model pool gateway. */
 function sharedKindLabel(kind: string, t: Translator): string {
   switch (kind) {
     case "claude":

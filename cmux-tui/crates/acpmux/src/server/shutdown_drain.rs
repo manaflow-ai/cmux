@@ -8,7 +8,8 @@
 //! Before that close, [`drain_in_flight`]:
 //!
 //! 1. waits up to [`FINISH_WITHIN`] (at most a quarter of what is left of the stop) for the
-//!    requests in flight to finish on their own; a quick read is answered as it always was;
+//!    requests in flight but prompts to finish on their own; a quick read is answered as it
+//!    always was;
 //! 2. answers each still in flight on every connection of the hub with [`restarting_error`]
 //!    (`errorKind: daemon.restarting`, `retryable: true`), taken from its table as a cancel takes
 //!    it (`InFlight::drain_at_shutdown`), so it is answered exactly once and its task ends at
@@ -49,6 +50,39 @@ pub(crate) fn restarting_error() -> RpcError {
     )
 }
 
+/// `_acpmux/status`'s list of [`holding_a_restart`]; cmux-host's updater reads it by this name.
+pub(crate) const REQUESTS_IN_FLIGHT: &str = "requestsInFlight";
+/// How long a request in flight holds an update's restart ([`holding_a_restart`]): an agent's
+/// start or a command's read ends well within it; one still running past it is a long one (a
+/// wait, a stream) the client sends again, and it never holds an update for good.
+pub(crate) const HOLDS_A_RESTART_FOR: Duration = Duration::from_secs(60);
+
+/// The methods of the requests in flight that an update's restart would cut now, as
+/// `_acpmux/status` reports them (`requestsInFlight`), so the machine's updater waits for them
+/// before it restarts the daemon. Not a prompt (its turn is the session's, and the next daemon
+/// continues it), not the status read that asks, and none older than [`HOLDS_A_RESTART_FOR`].
+/// A Cloud machine's updater restarted acpmux under an agent's start and under commands run on
+/// the machine, each cut before its answer (cmuxterm-hq findings 2026-12-01, the Cloud journey's
+/// probe-only reds).
+pub(crate) fn holding_a_restart(hub: &Hub) -> Vec<String> {
+    let except = [crate::rpc::method::SESSION_PROMPT, crate::rpc::method::MUX_STATUS];
+    let mut methods: Vec<String> = conns_of(hub)
+        .iter()
+        .flat_map(|conn| conn.in_flight.recent_methods(HOLDS_A_RESTART_FOR, &except))
+        .collect();
+    methods.sort();
+    methods
+}
+
+/// `_acpmux/status`'s answer: the hub's status, its pending update, and [`REQUESTS_IN_FLIGHT`].
+pub(crate) async fn status(hub: &Hub) -> Value {
+    let mut status = crate::update_pending::with(hub.status().await).await;
+    if let Some(fields) = status.as_object_mut() {
+        fields.insert(REQUESTS_IN_FLIGHT.to_owned(), json!(holding_a_restart(hub)));
+    }
+    status
+}
+
 /// What [`drain_in_flight`] did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Drained {
@@ -63,6 +97,14 @@ fn conns_of(hub: &Hub) -> Vec<Arc<Conn>> {
     let mut conns = queue_gauge::live();
     conns.retain(|conn| conn.in_flight.counts_into(&hub.requests_in_flight));
     conns
+}
+
+/// Whether `conn` has a request in flight the stop waits for: any but a prompt. A prompt's turn
+/// is the session's and the next daemon continues it (`cancel_prompt_tests`), so it is answered as
+/// restarting at once; waiting [`FINISH_WITHIN`] on a turn that runs on only held the take-over's
+/// first stop, the one with prompts in flight, that long (RFD 0082: the slowest take-over).
+fn holds_the_stop(conn: &Conn) -> bool {
+    !conn.in_flight.recent_methods(Duration::MAX, &[crate::rpc::method::SESSION_PROMPT]).is_empty()
 }
 
 /// Wait at most until `until` for `done`, looking every [`LOOK`].
@@ -85,7 +127,7 @@ pub(crate) async fn drain_in_flight(hub: &Hub, deadline: tokio::time::Instant) -
     let left = || deadline.saturating_duration_since(tokio::time::Instant::now());
     let now = tokio::time::Instant::now();
     let finish_by = now + std::cmp::min(FINISH_WITHIN, left() / 4);
-    wait_for(finish_by, || hub.requests_in_flight() == 0).await;
+    wait_for(finish_by, || conns_of(hub).iter().all(|conn| !holds_the_stop(conn))).await;
     let mut drained = Drained::default();
     let mut answered_on = Vec::new();
     for conn in conns_of(hub) {
