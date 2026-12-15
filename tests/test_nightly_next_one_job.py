@@ -138,6 +138,60 @@ class NightlyNextOneJobTests(unittest.TestCase):
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
+    def test_signer_shadow_compare_waits_in_its_own_job_not_on_the_signer(self) -> None:
+        # The shadow notarizes, so it finishes minutes after the live job reaches this point (run 49545050424: the
+        # 5 s wait read "not finished"). The signer only records; signer-shadow-compare waits, off the signer.
+        record = next(step for step in self.job["steps"]
+                      if step.get("name") == "Record the live signed app for the signer shadow compare")
+        self.assertTrue(record["continue-on-error"])
+        self.assertEqual(record["timeout-minutes"], 2)
+        self.assertEqual(record["with"]["mode"], "record")
+        self.assertNotIn("controller", record["with"])
+        outputs = self.job["outputs"]
+        self.assertEqual(outputs["shadow_step"], "${{ steps.%s.outputs.step }}" % record["id"])
+        self.assertEqual(outputs["shadow_live"], "${{ steps.%s.outputs.manifest }}" % record["id"])
+        later = self.jobs["signer-shadow-compare"]
+        self.assertTrue(later["continue-on-error"])
+        self.assertIn(JOB, later["needs"])
+        self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", later["if"])
+        self.assertNotIn("glaeda-trusted-next-signing", str(later["runs-on"]))
+        self.assertEqual(later["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertNotIn("secrets.", str(later))
+        compare = later["steps"][-1]
+        self.assertEqual(compare["with"]["mode"], "compare")
+        self.assertGreater(later["timeout-minutes"], 20)
+
+    def test_signer_shadow_comparison_handles_unfinished_jobs_under_bash_errexit(self) -> None:
+        compare = self.jobs["signer-shadow-compare"]["steps"][-1]
+        action = yaml.safe_load((ROOT / compare["uses"] / "action.yml").read_text())
+        body = next(step["run"] for step in action["runs"]["steps"] if "inputs.mode == 'compare'" in step["if"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client = root / "client"
+            client.write_text('#!/bin/bash\necho "$@" > args\nexit "$WAIT_EXIT"\n')
+            client.chmod(0o755)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/timeout.sh").write_text((ROOT / "scripts/ci/timeout.sh").read_text())
+            (root / "scripts/signed-app-manifest.py").write_text(
+                'import os, sys\nprint("compared", sys.argv[1])\nsys.exit(int(os.environ["COMPARE_EXIT"]))\n'
+            )
+            env = dict(os.environ, RUNNER_TEMP=tmp, LIVE_APP="", LIVE_LINE="signed-app-manifest: eJw=",
+                       STEP_ID="shadow-id", CMUX_CI_CLIENT=str(client),
+                       GITHUB_STEP_SUMMARY=str(root / "summary"), DEADLINE=compare["with"]["deadline"])
+            for wait, manifest, expected, message in (
+                (2, 0, 0, "not finished"), (3, 0, 0, "controller unreachable"),
+                (1, 0, 1, "shadow step shadow-id failed"), (0, 0, 0, "compared compare"),
+                (0, 1, 1, "parity MISMATCH"),
+            ):
+                with self.subTest(wait=wait, manifest=manifest):
+                    result = subprocess.run(["bash", "-eo", "pipefail", "-c", body], cwd=root,
+                                            env=dict(env, WAIT_EXIT=str(wait), COMPARE_EXIT=str(manifest)),
+                                            text=True, capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertIn("wait shadow-id --deadline 20m --full-log", (root / "args").read_text())
+                    self.assertIn(message, result.stdout)
+                    self.assertEqual("compared compare" in result.stdout, wait == 0)
+
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
         for step in self.job.get("steps") or []:
             if "signer shadow" in str(step.get("name") or "").lower():
