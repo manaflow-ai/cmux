@@ -76,18 +76,21 @@ pub fn placement_for<W: StackedWindow>(
     let Some((idx, target)) = on_screen.iter().enumerate().find(|(_, w)| w.id() == wid) else {
         return Placement::Hidden;
     };
-    // Base behavior (#83301), moved here unchanged; `gliding` is not read yet.
-    let _ = gliding;
-    if !contains_tip(target, tip) {
-        return Placement::Hidden;
+    for w in &on_screen[..idx] {
+        if w.pid() == own_pid || !contains_tip(w, tip) {
+            continue;
+        }
+        if w.pid() == target.pid() && w.layer() > target.layer() {
+            return Placement::AboveWindow { window_id: w.id(), level: w.layer() };
+        }
+        if w.layer() >= target.layer() {
+            return Placement::Hidden;
+        }
     }
-    let occluded = on_screen[..idx]
-        .iter()
-        .any(|w| w.pid() != own_pid && w.layer() >= target.layer() && contains_tip(w, tip));
-    if occluded {
-        Placement::Hidden
-    } else {
+    if gliding || contains_tip(target, tip) {
         Placement::AboveWindow { window_id: wid, level: target.layer() }
+    } else {
+        Placement::Hidden
     }
 }
 
