@@ -129,7 +129,7 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
   }
 
   /** Forced layouts and per-frame main-thread work from one round's trace. */
-  function roundCost(events: TraceEvent[]): { forced: number; frameMs: number[] } {
+  function roundCost(events: TraceEvent[]): { forced: number; frameMs: number[]; sites: Record<string, number> } {
     const main = events.find((event) => event.name === "Layout" || event.name === "UpdateLayoutTree");
     const onMain = main ? events.filter((event) => event.pid === main.pid && event.tid === main.tid) : [];
     const SCRIPT = new Set(["FunctionCall", "EventDispatch", "TimerFire", "RunMicrotasks", "v8.callFunction"]);
@@ -149,7 +149,22 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
       outer !== inner && outer.ts <= inner.ts && end(inner) <= end(outer);
     const scripts = onMain.filter((event) => event.ph === "X" && SCRIPT.has(event.name));
     const layouts = onMain.filter((event) => event.ph === "X" && event.name === "Layout");
-    const forced = layouts.filter((layout) => scripts.some((script) => inside(layout, script))).length;
+    const forcedLayouts = layouts.filter((layout) => scripts.some((script) => inside(layout, script)));
+    const forced = forcedLayouts.length;
+    // Where each forced layout was asked for: the innermost script frames, for the log.
+    const sites: Record<string, number> = {};
+    for (const layout of forcedLayouts) {
+      const stack = layout.args?.beginData?.stackTrace ?? [];
+      const site =
+        stack
+          .slice(0, 3)
+          .map(
+            (frame) =>
+              `${frame.functionName || "(anon)"}@${(frame.url ?? "").split("/").pop()?.split("?")[0]}:${(frame.lineNumber ?? 0) + 1}`,
+          )
+          .join(" < ") || "(no stack)";
+      sites[site] = (sites[site] ?? 0) + 1;
+    }
     const work = onMain.filter((event) => event.ph === "X" && WORK.has(event.name));
     const top = work.filter((event) => !work.some((outer) => inside(event, outer)));
     const marks = events
@@ -163,17 +178,19 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
         1000
       );
     });
-    return { forced, frameMs };
+    return { forced, frameMs, sites };
   }
 
+  let lastSites: Record<string, number> = {};
   async function round(page: Page, clock: VirtualClock, cdp: CDPSession): Promise<RoundValues> {
     const before = await heapBytes(cdp);
-    await startTrace(cdp);
+    await startTrace(cdp, ["disabled-by-default-devtools.timeline.stack"]);
     for (let index = 0; index < STEPS; index += 1)
       if (!(await step(page, clock, -STEP_PX))) throw new Error("scroll budget: the transcript ran out of rows above");
     // Back down to the latest row, where the round began.
     for (let index = 0; index < STEPS + 10; index += 1) if (!(await step(page, clock, STEP_PX))) break;
-    const { forced, frameMs } = roundCost(await stopTrace(cdp));
+    const { forced, frameMs, sites } = roundCost(await stopTrace(cdp));
+    lastSites = sites;
     await clock.settle({ maxMs: 500, dtMs: FRAME_MS });
     const after = await heapBytes(cdp);
     const sorted = [...frameMs].sort((a, b) => a - b);
@@ -213,6 +230,8 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
     const summary = summarize(rounds);
     // One line a metric, which perf_budget_band.py reads from the reruns' logs.
     for (const row of summary) console.log(`scroll-budget ${JSON.stringify(row)}`);
+    const sites = Object.entries(lastSites).sort((a, b) => b[1] - a[1]);
+    for (const [site, count] of sites.slice(0, 12)) console.log(`scroll-budget-forced ${count} ${site}`);
     const bands = readBands(path.join(import.meta.dir, "scroll-budget-bands.tsv"));
     expect(gateFailures(summary, bands)).toEqual([]);
   });

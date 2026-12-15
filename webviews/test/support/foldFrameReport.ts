@@ -164,7 +164,12 @@ export type TraceEvent = {
   tid: number;
   pid: number;
   args?: {
-    beginData?: { totalObjects?: number; dirtyObjects?: number };
+    beginData?: {
+      totalObjects?: number;
+      dirtyObjects?: number;
+      /// With the timeline stack category: the script that asked for the layout, innermost first.
+      stackTrace?: { functionName?: string; url?: string; lineNumber?: number }[];
+    };
     elementCount?: number;
     /// A TimeStamp event's label (console.timeStamp).
     data?: { message?: string };
@@ -177,11 +182,12 @@ const SCRIPT = new Set(["FunctionCall", "EventDispatch", "TimerFire", "RunMicrot
 const TASKS = new Set([...SCRIPT, "FireAnimationFrame", "ResizeObserverCallback", "HitTest"]);
 const PAINT = new Set(["PrePaint", "Paint", "Layerize", "UpdateLayer", "Commit"]);
 
-export async function startTrace(cdp: CDPSession): Promise<void> {
+/// `extra` adds trace categories (the timeline stack category, for the script behind each Layout).
+export async function startTrace(cdp: CDPSession, extra: string[] = []): Promise<void> {
   await cdp.send("Tracing.start", {
     traceConfig: {
       recordMode: "recordAsMuchAsPossible",
-      includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "blink.user_timing"],
+      includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "blink.user_timing", ...extra],
     },
     transferMode: "ReportEvents",
   });
