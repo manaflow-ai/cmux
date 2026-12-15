@@ -1,4 +1,4 @@
-import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
+import { authBlocksSend, authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import React, {
   Fragment,
   useCallback,
@@ -792,7 +792,7 @@ export function QuickModelMenu({
   // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
   const modelRows = (
     <>
-      {rows.length === 0 && (query || !shown?.cloudSoon) ? (
+      {rows.length === 0 && (query || (!shown?.cloudSoon && (families || !authBlocksSend(auth?.verdict)))) ? (
         <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
