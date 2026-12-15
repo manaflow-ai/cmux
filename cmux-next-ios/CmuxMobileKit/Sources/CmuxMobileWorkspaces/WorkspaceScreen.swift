@@ -447,6 +447,19 @@ struct WorkspaceHostBar: ViewModifier {
     @Binding var showsGrid: Bool
     @Binding var requestsCloseAll: Bool
 
+    @Environment(\.colorScheme) private var appearance
+
+    // On iPadOS 26 a navigation bar appearance changes the glyphs but the shared glass
+    // still follows the window. Use the strip's glass only where those appearances differ.
+    private var buttonScheme: ColorScheme? {
+        if #available(iOS 27.0, *) { return nil }
+        guard UIDevice.current.userInterfaceIdiom == .pad, !showsGrid,
+              let id = source.activeTabID,
+              let tab = source.tabs.first(where: { $0.id == id }),
+              let scheme = tab.toolbarColorScheme(in: appearance), scheme != appearance else { return nil }
+        return scheme
+    }
+
     /// Select Tabs supplies its own controls and selection count across the row.
     func showsGridTitle(idiom: UIUserInterfaceIdiom) -> Bool {
         showsGrid && (idiom != .pad || !source.isSelectingTabs)
@@ -455,6 +468,7 @@ struct WorkspaceHostBar: ViewModifier {
     func body(content: Content) -> some View {
         let showTitle = showsGridTitle(idiom: UIDevice.current.userInterfaceIdiom)
         if shown {
+            let scheme = buttonScheme
             content
                 // On the page the bar shows no title at all: the strip is in its place, and a title (or
                 // a principal item) in the bar's middle is a control of the bar that took the strip's
@@ -478,7 +492,9 @@ struct WorkspaceHostBar: ViewModifier {
                                 Label(splitDetail.toggleLabel, systemImage: WorkspaceSplitDetail.toggleSymbol)
                             }
                             .accessibilityIdentifier("workspace.sidebarToggle")
+                            .modifier(WorkspaceButtonGlass(scheme: scheme))
                         }
+                        .sharedBackgroundVisibility(scheme == nil ? .automatic : .hidden)
                     }
                     if showTitle {
                         ToolbarItem(placement: .principal) {
@@ -512,9 +528,30 @@ struct WorkspaceHostBar: ViewModifier {
                                 Label("Tabs", systemImage: "square.on.square")
                             }
                             .accessibilityIdentifier("workspace.tabs")
+                            .modifier(WorkspaceButtonGlass(scheme: scheme))
                         }
+                        .sharedBackgroundVisibility(scheme == nil ? .automatic : .hidden)
                     }
                 }
+        } else {
+            content
+        }
+    }
+}
+
+private struct WorkspaceButtonGlass: ViewModifier {
+    let scheme: ColorScheme?
+
+    func body(content: Content) -> some View {
+        if let scheme {
+            content
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .environment(\.colorScheme, scheme)
         } else {
             content
         }

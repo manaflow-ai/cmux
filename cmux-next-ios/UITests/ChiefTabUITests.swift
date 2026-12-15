@@ -403,7 +403,7 @@ final class ChiefTabUITests: XCTestCase {
     // MARK: The header's circles
 
     /// The header's two circles sit on its side margins, as a navigation bar's items do: the side
-    /// with the smaller safe inset shows the plain margin (16 pt or more), and the other side sits on
+    /// with the smaller safe inset shows the plain margin, and the other side sits on
     /// that margin or its own safe inset, whichever is wider. iPhone Duo's side bar is an 84 pt safe
     /// inset on the trailing side, so there the "\u{2026}" circle sits 84 pt in and the Teams circle on
     /// the plain margin; an iPhone in portrait has the same margin on both sides.
@@ -416,7 +416,16 @@ final class ChiefTabUITests: XCTestCase {
         let (plain, other, otherSafe) = safe.left <= safe.right
             ? (leadingMargin, trailingMargin, safe.right) : (trailingMargin, leadingMargin, safe.left)
         let frames = "Teams \(leading), \u{2026} \(trailing), window \(window), safe \(safe)"
-        XCTAssertGreaterThanOrEqual(plain, 16, "the plain margin is never under 16 pt (\(frames))", file: file, line: line)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // The system reports a 36 pt item inside the glass on iPad mini. Its edge is at
+            // 14 pt, but the symbol is centered 32 pt in, just like the Workspaces toolbar.
+            let left = leading.midX - window.minX
+            let right = window.maxX - trailing.midX
+            XCTAssertGreaterThanOrEqual(min(left, right), 32, frames, file: file, line: line)
+            XCTAssertEqual(leading.midY, trailing.midY, accuracy: 0.75, frames, file: file, line: line)
+        } else {
+            XCTAssertGreaterThanOrEqual(plain, 16, "the plain margin is never under 16 pt (\(frames))", file: file, line: line)
+        }
         XCTAssertEqual(other, max(plain, otherSafe), accuracy: 0.75,
                        "the other circle sits on the plain margin or its side's safe inset (\(frames))", file: file, line: line)
     }

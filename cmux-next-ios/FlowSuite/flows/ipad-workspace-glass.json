@@ -4,6 +4,8 @@
   "source": ["regression:81207"],
   "ui": ["AdaptiveWorkspaceUITests"],
   "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitStatusBar.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/HostNavigationBarAlpha.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
