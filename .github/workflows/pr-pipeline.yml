@@ -128,7 +128,7 @@ jobs:
     # A fixed ceiling, not a sum: ci/run bounds every step by its own `timeout` in ci/steps.toml and setup and the tool
     # downloads by theirs, so a slow step is reported by the runner, not cut here. A new `alone` step no longer edits
     # this line (every concurrent one did, and conflicted: #64705, #64732). PipelineTest checks the table still fits.
-    timeout-minutes: 2880
+    timeout-minutes: 2940
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.

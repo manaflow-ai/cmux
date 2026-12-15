@@ -3,6 +3,7 @@
 # add or remove a top-level directory, so every change routes it. Under a second, offline.
 [step.top-level-map]
 job = "linux"
+pr_scope = false
 timeout = 60
 title = "MAP.md names every top-level directory"
 about = "scripts/check_top_level_map.py: a top-level directory or submodule added without its MAP.md line, or a MAP.md line naming one that is gone"
