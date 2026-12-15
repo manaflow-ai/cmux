@@ -345,7 +345,7 @@ def sanitizer_pass(args, kind: str) -> int:
         if kind == "miri":
             tests = verification_tests(root, crate)
             selectors = [["--test", name] for name in tests]
-            if entry.get("lib_filter"):
+            if entry.get("lib_filter") and _src_mentions(root / CRATES / crate / "src", entry["lib_filter"]):
                 selectors.append(["--lib", "--", entry["lib_filter"]])
             if not selectors:
                 print(f"fuzzctl miri: {crate} has no differential or regression test yet; skipped")
@@ -407,6 +407,17 @@ def check_router() -> int:
     return 1 if missing else 0
 
 
+def _src_mentions(src: Path, needle: str) -> bool:
+    """Whether any .rs file under src holds needle (a cheap stand-in for "a test name matches the filter")."""
+    for f in src.rglob("*.rs"):
+        try:
+            if needle in f.read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def deep(args) -> int:
     """The proptests at the scheduled job's case count."""
     root = repo_root()
@@ -422,7 +433,11 @@ def deep(args) -> int:
         pkg = package_name(root, crate)
         cmds = [["cargo", "test", "--release", "-p", pkg, "--test", name] for name in verification_tests(root, crate)]
         if crate in lib_filters:
-            cmds.append(["cargo", "test", "--release", "-p", pkg, "--lib", "--", lib_filters[crate]])
+            if _src_mentions(root / CRATES / crate / "src", lib_filters[crate]):
+                cmds.append(["cargo", "test", "--release", "-p", pkg, "--lib", "--", lib_filters[crate]])
+            else:
+                # A release build of a large crate (acpmux: 32 min) to run zero tests is the whole job's time.
+                print(f"fuzzctl deep: no `{lib_filters[crate]}` test in {crate}/src yet; its --lib pass skipped")
         for cmd in cmds:
             ran += 1
             code = _run_logged(cmd, root / "cmux-tui", env, args.timeout)
