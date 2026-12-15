@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49628722213",
+  "recorded_at": "2026-12-15T19:50:00Z",
+  "reason": "cmux-tui 6f1b9e65961c changes the image's cmux-tui (pinned 7f162406bddf)",
+  "dry_run": false,
+  "cmux_tui": "6f1b9e65961cc817f6d46cbcc4b5caf55edef511",
+  "fixes": [
+    {
+      "sha": "e1f78d6ad3065494941b7024fde5a3bfe91dd83f",
+      "mergedAt": "2026-12-15T18:51:32Z",
+      "subject": "cmux-wallpaper: build.rs writes generated shaders only when their bytes change (#84703)"
+    },
+    {
+      "sha": "26005068755ebaf9732528dbadec03fe84aa0728",
+      "mergedAt": "2026-12-15T18:44:33Z",
+      "subject": "fix(acpmux): detect CLI auth state and refuse signed-out probes for omp, kiro, pi, grok, gemini, opencode-v2 (#84290) (#84734)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T19:50:00Z",
+    "snapshot_id": "sh-32b9f6782ef24224bd811c26c79f231f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49628722213): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "34d8b0834d7da458d893a465fe97d9110b9ada36",
+    "image": "cloud-native-auto-6f1b9e65-49628722213-1",
+    "revision": "ci-49628722213-1",
+    "at": "2026-12-15T19:50:00Z"
+  },
+  "rolled_back": false
+}
