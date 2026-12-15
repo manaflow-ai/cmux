@@ -89,6 +89,7 @@ import Testing
         #expect(direction == .right)
         #expect(provisional.tab?.kind == .browser)
         #expect(provisional.tab?.url == url.absoluteString)
+        // ask-08552f8ea0: the split's stand-in is app-rendered, so its page starts in the click's turn (never an empty pane until the reply).
         // ask-62686cf0cf: the split's stand-in is app-rendered, so its page starts in the click's turn (never an empty pane until the reply).
         #expect(provisional.tab?.browserRenderer == "frontend", "the split's stand-in has no page until the daemon replies")
         #expect(provisional.tab?.browserEngine != nil)
