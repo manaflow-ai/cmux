@@ -28,8 +28,13 @@ for run in $(seq "$runs"); do
   for arm in head base; do
     dir="$root/webviews"
     [[ "$arm" == base ]] && dir="$base/webviews"
-    (cd "$dir" && bun bench/settings-frame-time.bench.ts) 2>&1 |
-      sed -n "s/^settings-frame-time /settings-frame-time arm=$arm run=$run /p"
+    out="$(mktemp)"
+    if ! (cd "$dir" && bun bench/settings-frame-time.bench.ts) > "$out" 2>&1; then
+      echo "settings-frame-time-ab: the $arm arm's run $run failed; its last lines:" >&2
+      tail -40 "$out" >&2
+      exit 1
+    fi
+    sed -n "s/^settings-frame-time /settings-frame-time arm=$arm run=$run /p" "$out"
   done
 done
 uptime
