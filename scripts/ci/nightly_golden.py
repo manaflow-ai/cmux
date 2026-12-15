@@ -122,19 +122,16 @@ def _repo_path(path: str) -> str:
     return path
 
 
-def resolve_paths(err: str, root: str = ".") -> str:
+def resolve_paths(err: str) -> str:
     """The error line with a path relative to a crate (cargo's `src/x.rs`) replaced by the one tracked file that ends
     with it; unchanged when the path is already a repo path, absolute, or not unique."""
     m = re.match(r"^(?P<path>[^\s:/][^\s:]*):(?P<rest>\d+:.*)$", err, re.DOTALL)
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if not m or os.path.exists(os.path.join(root, m["path"])):
         return err
-    try:
-        out = subprocess.run(["git", "ls-files", "--", "*/" + m["path"]], cwd=root, capture_output=True, text=True,
-                             timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return err
-    hits = out.stdout.split()
-    return f"{hits[0]}:{m['rest']}" if out.returncode == 0 and len(hits) == 1 else err
+    out = _git(["ls-files", "--", "*/" + m["path"]], dict(os.environ))
+    hits = out.stdout.split() if out is not None and out.returncode == 0 else []
+    return f"{hits[0]}:{m['rest']}" if len(hits) == 1 else err
 
 
 def has_compile_error(text: str) -> bool:
