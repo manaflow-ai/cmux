@@ -473,6 +473,8 @@ fn discovered_harnesses_have_terminal_sign_in_commands() {
         ("openclaw", "openclaw onboard"),
         ("gemini", "gemini"),
         ("copilot", "copilot login"),
+        // Prime Agent signs in from its own app's /login (it names no login command).
+        ("prime", "prime-agent"),
     ] {
         assert_eq!(super::builtin_login(family), Some(command), "{family}");
     }
