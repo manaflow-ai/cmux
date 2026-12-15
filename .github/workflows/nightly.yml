@@ -5736,6 +5736,7 @@ jobs:
       - *gh-app-install-tooling
       - *wait-through-github-api-rate-l
       - name: Download published variant
+        timeout-minutes: 10
         uses: *a-download
         with:
           run-id: *same-run-id-5
@@ -5744,6 +5745,7 @@ jobs:
           path: nightly-delta/input
       - name: Download the prebuilt deltas
         continue-on-error: true
+        timeout-minutes: 5
         uses: *a-download
         with:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
