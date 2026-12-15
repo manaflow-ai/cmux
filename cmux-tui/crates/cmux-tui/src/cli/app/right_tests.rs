@@ -97,7 +97,7 @@ fn navigate_on_an_own_tab_loads_the_url_there() {
     assert_eq!(second["params"]["url"], "https://cmux.com/docs");
     assert_eq!(third["method"], "browser.page.wait");
     assert_eq!(third["params"]["tab"], "tab_own");
-    assert_eq!(third["params"]["agent"], "Chief");
+    assert_eq!(third["params"]["load_state"], "complete");
 }
 
 #[test]

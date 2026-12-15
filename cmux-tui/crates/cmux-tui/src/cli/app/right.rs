@@ -111,13 +111,7 @@ pub(super) fn run(
         {
             // The new tab loads the URL: the answer waits for that load, as a navigation's does.
             let mut resolved = resolved;
-            super::navigate_load::settle(
-                global,
-                stream,
-                Some(&tab),
-                params.get("agent"),
-                &mut resolved,
-            );
+            super::navigate_load::settle(global, stream, Some(&tab), &mut resolved);
             return Ran::Done(super::super::wire::print_local_success(&resolved, global.output));
         }
         AppCommand::Call { params, .. }

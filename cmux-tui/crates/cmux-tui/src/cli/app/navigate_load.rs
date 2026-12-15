@@ -27,25 +27,21 @@ pub(super) fn navigates(method: &str) -> bool {
 }
 
 /// Waits for `tab`'s page to load and records the outcome in `value` (`loaded`).
-/// `agent` (the lease holder the navigation named) goes with the wait. A
-/// result without a tab is left as it is.
+/// A result without a tab is left as it is. The wait names no agent: the app
+/// leases no tab for a read (`browser.page.wait` is lease-free).
 pub(super) fn settle(
     global: &GlobalArgs,
     stream: &mut UnixStream,
     tab: Option<&str>,
-    agent: Option<&Value>,
     value: &mut Value,
 ) {
     let Some(tab) = tab.filter(|tab| !tab.is_empty()) else { return };
     let Some(object) = value.as_object_mut() else { return };
-    let mut params = json!({
+    let params = json!({
         "tab": tab,
         "load_state": "complete",
         "timeout_ms": LOAD_WAIT.as_millis() as u64,
     });
-    if let Some(agent) = agent {
-        params["agent"] = agent.clone();
-    }
     let loaded = matches!(
         super::wait::request(
             global,
