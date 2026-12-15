@@ -1279,6 +1279,33 @@ class ManualSourceAdmission(unittest.TestCase):
                 }))
 
 
+class ClassicHandoff(unittest.TestCase):
+    def test_only_next_push_can_proceed_without_the_classic_gate(self):
+        jobs = DOC['jobs']
+        gate = parse_expression(jobs['nightly-handoff-gate']['if'])
+        for name in ('runner-preflight', 'decide'):
+            self.assertEqual(jobs[name]['needs'], 'nightly-handoff-gate')
+            condition = parse_expression(jobs[name]['if'])
+            for event, branch, probe, runs in (
+                ('push', 'nightly-next', '', False),
+                ('push', 'main', '', True),
+                ('push', 'rc/v2', '', True),
+                ('schedule', 'main', '', True),
+                ('workflow_dispatch', 'nightly-next', '', True),
+                ('workflow_dispatch', 'main', 'smoke', False),
+            ):
+                ctx = {'github.event_name': event, 'github.ref': 'refs/heads/' + branch, 'inputs.probe_mode': probe}
+                with self.subTest(job=name, event=event, branch=branch, probe=probe):
+                    self.assertEqual(bool(evaluate(gate, ctx)), runs)
+                    for result in ('success', 'skipped', 'failure', 'cancelled'):
+                        ctx['needs.nightly-handoff-gate.result'] = result
+                        if result == 'success' and not runs:
+                            continue
+                        allowed = result == 'success' or (result == 'skipped' and event == 'push' and branch == 'nightly-next')
+                        self.assertEqual(bool(evaluate(condition, ctx)), allowed)
+                        self.assertFalse(evaluate(condition, {**ctx, 'job.status': 'cancelled'}))
+
+
 class SourceAdmission(unittest.TestCase):
     job_name = 'admit-nightly-next-source'
     context = {
