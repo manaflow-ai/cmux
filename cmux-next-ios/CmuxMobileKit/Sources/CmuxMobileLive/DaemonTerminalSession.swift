@@ -61,7 +61,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public private(set) var terminalID: String?
     /// The tab's durable id (`tab_resource_id`) when the Mac's list names no terminal for it (the
     /// second slim row, `list-workspaces-slim-v2`): a reattach asks where the tab is by it.
-    public let tabResourceID: String?
+    public private(set) var tabResourceID: String?
     /// Made from what the phone kept of this tab (`KeptTerminals`), before its Mac's list was read
     /// in this run: the surface and the terminal id are a guess until the Mac confirms them. The
     /// first attach asks where the terminal is and goes on only when it is on this surface; any
@@ -389,7 +389,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         self.surface = surface
         self.terminalID = terminalID
         self.tabResourceID = terminalID == nil ? tabResourceID : nil
-        self.fromKept = fromKept && terminalID != nil
+        self.fromKept = fromKept && (terminalID != nil || self.tabResourceID != nil)
         self.clock = clock
         instants = ClockInstants(clock)
         lineParser = DaemonTerminalEventParser(surface: surface)
@@ -740,11 +740,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     }
 
     /// The Mac's list named this tab: `terminalID` is the terminal it shows there (nil: the list
-    /// gives none). The end of ``fromKept``.
-    public func listed(terminalID listed: String?) {
+    /// gives none, and names the tab by `tabResourceID` when it has one). The end of ``fromKept``.
+    public func listed(terminalID listed: String?, tabResourceID tab: String? = nil) {
         guard fromKept else { return }
         fromKept = false
         terminalID = listed
+        tabResourceID = listed == nil ? tab : nil
         guard waitsForList else { return }
         waitsForList = false
         log.notice("surface \(self.surface, privacy: .public): the list names the tab: attaching")
@@ -758,7 +759,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         attachRetries = 0
         self.client = nil
         Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "kept terminal not confirmed") }
-        log.notice("surface \(self.surface, privacy: .public): kept terminal \(self.terminalID ?? "-", privacy: .public) not confirmed here (\(String(describing: answer), privacy: .public)): waiting for the list")
+        log.notice("surface \(self.surface, privacy: .public): kept terminal \(self.terminalID ?? self.tabResourceID ?? "-", privacy: .public) not confirmed here (\(String(describing: answer), privacy: .public)): waiting for the list")
         onKeptStale?()
         if handler != nil, !ended { handler?(.connection(connectionState)) }
     }
@@ -941,11 +942,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // daemon that restarted numbers its surfaces again, and the old
             // number may now name another terminal (defect 2 of
             // verify/transport-verify-20261019.md).
-            if let terminalID, fromKept {
+            if fromKept, let kept = Self.resolveParams(terminalID: terminalID, tabResourceID: tabResourceID) {
                 // Made from what the phone kept, before the list: the Mac says where that terminal
                 // is, and only "on this surface" attaches. Moved, gone, exited, not yet on a
                 // surface, or a daemon that cannot say: the list decides, as it did before.
-                let reply = try await client.request("resolve-terminal", params: ["terminal_id": terminalID])
+                // Asked by the terminal's id, else by the tab's (kept from a list that names no terminal).
+                let reply = try await client.request("resolve-terminal", params: kept)
                 guard self.client === client else { return }
                 // The list named the tab while the Mac answered: the attach below is the list's.
                 if fromKept {

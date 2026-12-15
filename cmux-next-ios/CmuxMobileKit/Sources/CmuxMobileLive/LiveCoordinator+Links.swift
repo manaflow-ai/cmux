@@ -1269,7 +1269,7 @@ extension LiveCoordinator {
             let channel = try await TerminalOutputLane.open(on: link, args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }
-        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, tabResourceID: owner.tree?.terminalTabs[tabID],
+        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, tabResourceID: place.tabResourceID,
                                              programName: program, clientInfo: info, open: open, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
             // can overtake `auth`: it opens only once pairing passed (review m6).

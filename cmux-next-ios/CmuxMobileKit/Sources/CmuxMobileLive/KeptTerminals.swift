@@ -21,8 +21,11 @@ public final class KeptTerminals: @unchecked Sendable {
         public var account: String
         public var mac: String
         public var tab: String
-        /// The terminal's durable id (`terminal_resource_id`, else `terminal_id`).
-        public var terminal: String
+        /// The terminal's durable id (`terminal_resource_id`, else `terminal_id`). Nil when the
+        /// Mac's list names no terminal (`list-workspaces-slim-v2`): the tab is kept by ``tabResource``.
+        public var terminal: String?
+        /// The tab's durable id (`tab_resource_id`), kept when the list names no terminal.
+        public var tabResource: String?
         /// The tab's folder when it was last listed (relative file links resolve against it).
         public var directory: String?
     }
@@ -45,8 +48,10 @@ public final class KeptTerminals: @unchecked Sendable {
     }
 
     /// The tab was listed by its Mac with this terminal: kept as the newest.
-    public func note(account: String, macID: String, tabID: String, terminalID: String, directory: String?) {
-        let entry = Entry(account: account, mac: macID, tab: tabID, terminal: terminalID, directory: directory)
+    public func note(account: String, macID: String, tabID: String, terminalID: String?, tabResourceID: String? = nil, directory: String?) {
+        guard terminalID != nil || tabResourceID != nil else { return }
+        let entry = Entry(account: account, mac: macID, tab: tabID, terminal: terminalID,
+                          tabResource: terminalID == nil ? tabResourceID : nil, directory: directory)
         lock.withLock {
             var all = loaded()
             if all.last == entry { return }
@@ -76,6 +81,8 @@ public final class KeptTerminals: @unchecked Sendable {
     public struct Place: Equatable, Sendable {
         public var surface: Int
         public var terminalID: String?
+        /// The tab's durable id, when the list (or what was kept) names no terminal for it.
+        public var tabResourceID: String? = nil
         /// From what the phone kept, before the list: the session has the Mac confirm it
         /// (`DaemonTerminalSession.fromKept`).
         public var kept: Bool
@@ -87,17 +94,19 @@ public final class KeptTerminals: @unchecked Sendable {
     public func place(tabID: String, account: String, macID: String, tree: DaemonTree?) -> Place? {
         if let tree {
             guard let surface = tree.surfaces[tabID] else { return nil }
-            return Place(surface: surface, terminalID: tree.terminals[tabID].map { $0.resourceID ?? $0.id }, kept: false)
+            return Place(surface: surface, terminalID: tree.terminals[tabID].map { $0.resourceID ?? $0.id },
+                         tabResourceID: tree.terminalTabs[tabID], kept: false)
         }
         guard let kept = entry(account: account, macID: macID, tabID: tabID),
               let surface = DaemonTree.surface(tabID: tabID) else { return nil }
-        return Place(surface: surface, terminalID: kept.terminal, kept: true)
+        return Place(surface: surface, terminalID: kept.terminal, tabResourceID: kept.terminal == nil ? kept.tabResource : nil, kept: true)
     }
 
     /// A session was made at `place`: a tab the list named is kept for the next launch.
     public func opened(_ place: Place, tabID: String, account: String, macID: String, tree: DaemonTree?) {
-        guard !place.kept, let terminalID = place.terminalID else { return }
-        note(account: account, macID: macID, tabID: tabID, terminalID: terminalID, directory: tree?.directories[tabID])
+        guard !place.kept else { return }
+        note(account: account, macID: macID, tabID: tabID, terminalID: place.terminalID, tabResourceID: place.tabResourceID,
+             directory: tree?.directories[tabID])
     }
 
     /// The Mac's whole list came: each session made from what was kept (`fromKept`) hears what
@@ -107,13 +116,16 @@ public final class KeptTerminals: @unchecked Sendable {
     @MainActor
     public func listed(_ tree: DaemonTree, account: String, macID: String, sessions: [(tabID: String, session: DaemonTerminalSession)]) {
         for (tabID, session) in sessions where session.fromKept {
-            guard tree.surfaces[tabID] != nil, let listed = tree.terminals[tabID].map({ $0.resourceID ?? $0.id }) else {
+            let listed = tree.terminals[tabID].map { $0.resourceID ?? $0.id }
+            // A list that names no terminal (the second slim row) names the tab instead.
+            let tab = listed == nil ? tree.terminalTabs[tabID] : nil
+            guard tree.surfaces[tabID] != nil, listed != nil || tab != nil else {
                 forget(account: account, macID: macID, tabID: tabID)
                 if tree.surfaces[tabID] != nil { session.listed(terminalID: nil) }
                 continue
             }
-            note(account: account, macID: macID, tabID: tabID, terminalID: listed, directory: tree.directories[tabID])
-            session.listed(terminalID: listed)
+            note(account: account, macID: macID, tabID: tabID, terminalID: listed, tabResourceID: tab, directory: tree.directories[tabID])
+            session.listed(terminalID: listed, tabResourceID: tab)
         }
     }
 
