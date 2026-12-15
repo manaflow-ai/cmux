@@ -25,9 +25,6 @@ mod relay_cold_open;
 
 mod chat_split;
 mod chief_order;
-mod classic_leftovers;
-mod close_landing;
-mod link_side;
 mod repair_notes;
 
 mod send_outbox;
