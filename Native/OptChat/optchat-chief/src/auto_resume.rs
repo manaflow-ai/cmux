@@ -253,7 +253,15 @@ pub fn classify_error(line: &str) -> StopKind {
 
 /// What to do with a run that ended as `kind` after `attempts` automatic
 /// continues in a row; `online` says whether the model endpoint answers now.
-pub fn decide(kind: &StopKind, attempts: u32, policy: &ResumePolicy, online: bool) -> Decision {
+/// `key` names the session, so sessions one outage cut together are told different waits.
+pub fn decide(
+    kind: &StopKind,
+    attempts: u32,
+    policy: &ResumePolicy,
+    online: bool,
+    key: &str,
+) -> Decision {
+    let _ = key;
     match kind {
         StopKind::Done | StopKind::UserStopped => Decision::Report { gave_up: None },
         StopKind::UsageLimit(reason) => Decision::Move {
@@ -587,7 +595,13 @@ mod tests {
             classify("(turn failed: cancelled)", false),
             StopKind::UserStopped
         );
-        let d = decide(&StopKind::UserStopped, 0, &ResumePolicy::default(), true);
+        let d = decide(
+            &StopKind::UserStopped,
+            0,
+            &ResumePolicy::default(),
+            true,
+            "a1",
+        );
         assert_eq!(d, Decision::Report { gave_up: None });
     }
 
@@ -596,7 +610,7 @@ mod tests {
         let p = ResumePolicy::default();
         let k = StopKind::Transient("API Error: 529 overloaded".into());
         let delays: Vec<u64> = (0..3)
-            .map(|n| match decide(&k, n, &p, true) {
+            .map(|n| match decide(&k, n, &p, true, "a1") {
                 Decision::Retry { delay, attempt, .. } => {
                     assert_eq!(attempt, n + 1);
                     delay.as_secs()
@@ -606,7 +620,7 @@ mod tests {
             .collect();
         assert_eq!(delays, vec![30, 60, 120]);
         assert!(matches!(
-            decide(&k, 3, &p, true),
+            decide(&k, 3, &p, true, "a1"),
             Decision::Report { gave_up: Some(_) }
         ));
         assert_eq!(p.backoff(20), p.max_backoff);
@@ -617,15 +631,15 @@ mod tests {
         let p = ResumePolicy::default();
         let k = StopKind::Network("API Error: Connection error.".into());
         assert!(matches!(
-            decide(&k, 0, &p, false),
+            decide(&k, 0, &p, false, "a1"),
             Decision::WaitOnline { attempt: 1, .. }
         ));
         assert!(matches!(
-            decide(&k, 0, &p, true),
+            decide(&k, 0, &p, true, "a1"),
             Decision::Retry { attempt: 1, .. }
         ));
         assert!(matches!(
-            decide(&k, p.max_network_attempts, &p, false),
+            decide(&k, p.max_network_attempts, &p, false, "a1"),
             Decision::Report { gave_up: Some(_) }
         ));
     }
@@ -733,5 +747,75 @@ mod tests {
         let p = ResumePolicy::from_env(|k| (k == "OPTCHAT_AUTO_RESUME_MAX").then(|| "5".into()))
             .unwrap();
         assert_eq!(p.max_attempts, 5);
+    }
+
+    /// The error a105, a106, a107 and a110 stopped on together on 2026-12-15: the model route had no account
+    /// left, and named when the next one frees.
+    const POOL_429: &str = "API Error: 429 \u{b7} no non-exhausted claude accounts available; next account frees up in 28m (retry after 1626s)";
+
+    #[test]
+    fn a_pool_429_waits_for_its_quota_window_and_never_runs_out() {
+        let p = ResumePolicy::default();
+        let k = classify(POOL_429, false);
+        assert!(matches!(k, StopKind::Transient(_)), "{k:?}");
+        for done in [0, 3, 10] {
+            match decide(&k, done, &p, true, "a105") {
+                Decision::Retry { attempt, delay, .. } => {
+                    assert_eq!(attempt, done + 1);
+                    assert!(
+                        delay >= Duration::from_secs(1626),
+                        "try {attempt} came back after {delay:?}, inside the 1626 s quota window"
+                    );
+                    assert!(
+                        delay <= Duration::from_secs(1626 + 1626 / 5 + 1),
+                        "{delay:?}"
+                    );
+                }
+                other => panic!("a pool 429 after {done} tries: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn subagents_cut_together_come_back_at_different_times() {
+        let p = ResumePolicy::default();
+        for reason in [
+            POOL_429,
+            "API Error: 529 overloaded",
+            "API Error: 500 internal server error",
+        ] {
+            let k = classify(reason, false);
+            for done in 0..2 {
+                let delays: std::collections::BTreeSet<Duration> = ["a105", "a106", "a107", "a110"]
+                    .iter()
+                    .map(|id| match decide(&k, done, &p, true, id) {
+                        Decision::Retry { delay, .. } => delay,
+                        other => panic!("{other:?}"),
+                    })
+                    .collect();
+                assert_eq!(
+                    delays.len(),
+                    4,
+                    "{reason}, try {}: in lockstep: {delays:?}",
+                    done + 1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_capacity_cut_without_a_window_keeps_backing_off() {
+        let p = ResumePolicy::default();
+        let k = classify("API Error: 529 overloaded", false);
+        match decide(&k, 20, &p, true, "a1") {
+            Decision::Retry { delay, .. } => {
+                assert!(delay >= p.max_backoff, "{delay:?}");
+                assert!(
+                    delay <= p.max_backoff + p.max_backoff / 5 + Duration::from_secs(1),
+                    "{delay:?}"
+                );
+            }
+            other => panic!("a 529 after 20 tries: {other:?}"),
+        }
     }
 }

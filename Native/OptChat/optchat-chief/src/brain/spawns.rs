@@ -1943,7 +1943,7 @@ impl Brain {
         }
         // A network stop always waits on the probe (off this thread); it
         // returns at once when the endpoint answers.
-        let decision = decide(&kind, attempts, &policy, false);
+        let decision = decide(&kind, attempts, &policy, false, id);
         if let Decision::Move { reason } = &decision {
             return Some(self.plan_move(id, reason));
         }
