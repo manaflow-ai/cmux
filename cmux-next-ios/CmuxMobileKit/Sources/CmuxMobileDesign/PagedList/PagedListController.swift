@@ -560,6 +560,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var scrollingToTop = false
     private var lastReported: Item.ID?
     private(set) var applies = 0
+    /// Snapshots built whole, every section and row of the list (tests count them: a page that lands
+    /// or a row that arrives changes the shown one in place).
+    private(set) var fullSnapshots = 0
     private var refreshAction: (() async -> Void)?
     /// Pull to refresh under the search drawer (`ListPullToRefresh` says why not `UIRefreshControl`).
     private var pullToRefresh: ListPullToRefresh?
@@ -1104,6 +1107,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
+        fullSnapshots += 1
         for (key, ids) in keys {
             snapshot.appendSections([key])
             snapshot.appendItems(ids, toSection: key)
