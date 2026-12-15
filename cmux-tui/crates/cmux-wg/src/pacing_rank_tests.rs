@@ -102,19 +102,23 @@ fn weighted_ranks_split_the_share_under_a_strict_rank_by_weight() {
     assert!((body * 17..=body * 23).contains(&(plain * 10)), "{sent:?}");
 }
 
-/// The list's floor stands with a transfer waiting too: under the open chat the list keeps
-/// about a fifth of what the strict ranks send, and the transfer its twentieth of the whole.
+/// The list's floor is of the whole link (Aziz, 2026-12-14: at least 20 % under a busy tab on
+/// screen): with a transfer waiting too, its share comes out of the open chat's part, not the
+/// list's. Chat, list and transfer all busy split 75 / 20 / 5. Shares are banked in whole
+/// packets, so a count may be one packet short of its share at any moment.
 #[test]
-fn the_list_keeps_its_fifth_and_a_transfer_its_twentieth_under_the_open_chat() {
+fn with_a_transfer_active_the_list_still_keeps_a_fifth_of_the_link() {
     let mut pacer = shared();
     let start = Instant::now();
-    push(&mut pacer, LIST, 0, 1800, start);
+    push(&mut pacer, LIST, 0, 2500, start);
     push(&mut pacer, BODY, 0, 1000, start);
-    let sent = pour(&mut pacer, CHAT, 8000);
+    let sent = pour(&mut pacer, CHAT, 10_000);
     let (list, body, chat) = (of(&sent, LIST), of(&sent, BODY), of(&sent, CHAT));
-    assert!((1440..=1680).contains(&list), "the list sent {list} of 8000: {sent:?}");
-    assert!((360..=440).contains(&body), "the transfer sent {body} of 8000: {sent:?}");
-    assert!(chat >= 5900, "the open chat sent {chat} of 8000: {sent:?}");
+    assert_eq!(list + body + chat, 10_000);
+    assert!(list + 1 >= 2000, "the list sent {list} of 10000, under a fifth: {sent:?}");
+    assert!(list <= 2040, "the list sent {list} of 10000: {sent:?}");
+    assert!((495..=520).contains(&body), "the transfer sent {body} of 10000: {sent:?}");
+    assert!((7440..=7510).contains(&chat), "the open chat sent {chat} of 10000: {sent:?}");
 }
 
 /// Keys are first outright: while the input rank has a backlog the weighted ranks get the
