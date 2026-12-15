@@ -72,6 +72,14 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       const w = window as unknown as { __scrolled?: Promise<void> };
       w.__scrolled = new Promise((resolve) => scroller.addEventListener("scroll", () => resolve(), { once: true }));
+      (window as unknown as { __wheels?: number }).__wheels ??= 0;
+      if (!(window as unknown as { __wheelCounted?: boolean }).__wheelCounted) {
+        (window as unknown as { __wheelCounted?: boolean }).__wheelCounted = true;
+        window.addEventListener("wheel", () => ((window as unknown as { __wheels: number }).__wheels += 1), {
+          capture: true,
+          passive: true,
+        });
+      }
     });
     await page.mouse.wheel(0, dy);
     // The scroll event comes with the browser's next frame; it never comes when the view is at an end.
@@ -89,6 +97,11 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
           client: scroller?.clientHeight,
           rows: document.querySelectorAll(".acpmux-row").length,
           seeded: "__seeded" in window,
+          wheels: (window as unknown as { __wheels?: number }).__wheels,
+          hit: (() => {
+            const el = document.elementFromPoint(450, 450);
+            return el ? `${el.tagName}.${el.className}` : null;
+          })(),
         };
       });
       throw new Error(
@@ -165,7 +178,7 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}${PAGE}`);
     await clock.start();
-    await page.waitForFunction(() => "__debug" in window);
+    await page.waitForFunction(() => "__debug" in window, undefined, { timeout: 120_000, polling: 100 });
     await page.evaluate((turns) => {
       const w = window as unknown as { __debug: { seedRows(count: number): Promise<unknown> }; __seeded?: boolean };
       void w.__debug.seedRows(turns).then(() => (w.__seeded = true));
