@@ -96,7 +96,6 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     inputs = action["with"]
                     expected_ref = {
                         "picker": "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
-                        "smoke": "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
                     }.get(layout, "${{ github.sha }}")
                     self.assertEqual(inputs["ref"], expected_ref)
                     checkout = workspace / inputs.get("path", "")
