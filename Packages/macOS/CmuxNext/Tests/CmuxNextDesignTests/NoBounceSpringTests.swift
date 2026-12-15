@@ -194,6 +194,65 @@ import Testing
         }
     }
 
+    @Test func geometryRestIncludesTheFarEdge() {
+        var frame = AnimatedFrame(CGRect(x: 100, y: 100, width: 200, height: 200))
+        frame.x.value -= 0.1875
+        frame.width.value -= 0.1875
+        #expect(!frame.geometryNearRest, "the right edge has 0.375 pt left, although both components are within 0.25 pt")
+        frame.snapGeometry()
+        frame.y.velocity = 1.5
+        frame.height.velocity = 1.5
+        #expect(!frame.geometryNearRest, "the bottom edge still moves at 3 pt/s")
+        frame.snapGeometry()
+        frame.x.value += 0.125
+        frame.width.value += 0.125
+        frame.x.velocity = 1
+        frame.width.velocity = 1
+        #expect(frame.geometryNearRest, "the exact distance and velocity limits are inclusive")
+        frame.snapGeometry()
+        #expect(frame.geometryNearRest)
+    }
+
+    @Test func geometryRestMatchesActualEdgesAndSizes() {
+        let offsets: [CGFloat] = [-0.5, -0.25, -0.1875, -0.125, 0, 0.125, 0.1875, 0.25, 0.5]
+        let velocities: [CGFloat] = [-4, -2, -1.5, -1, 0, 1, 1.5, 2, 4]
+        let positions = offsets.flatMap { start in offsets.map { (start, $0) } }
+        let speeds = velocities.flatMap { start in velocities.map { (start, $0) } }
+        var mismatches = 0
+        var cases = 0
+        for vertical in [false, true] {
+            for (near, extent) in positions {
+                for (nearVelocity, extentVelocity) in speeds {
+                    var frame = AnimatedFrame(CGRect(x: 100, y: 100, width: 200, height: 200))
+                    if vertical {
+                        frame.y.value += near
+                        frame.height.value += extent
+                        frame.y.velocity = nearVelocity
+                        frame.height.velocity = extentVelocity
+                    } else {
+                        frame.x.value += near
+                        frame.width.value += extent
+                        frame.x.velocity = nearVelocity
+                        frame.width.velocity = extentVelocity
+                    }
+                    let actual = frame.rect, target = frame.targetRect
+                    let distances = [actual.minX - target.minX, actual.maxX - target.maxX,
+                                     actual.minY - target.minY, actual.maxY - target.maxY,
+                                     actual.width - target.width, actual.height - target.height]
+                    let edgeSpeeds = [frame.x.velocity, frame.x.velocity + frame.width.velocity,
+                                      frame.y.velocity, frame.y.velocity + frame.height.velocity,
+                                      frame.width.velocity, frame.height.velocity]
+                    let expected = distances.allSatisfy { abs($0) <= 0.25 }
+                        && edgeSpeeds.allSatisfy { abs($0) <= 2 }
+                    if frame.geometryNearRest != expected { mismatches += 1 }
+                    cases += 1
+                }
+            }
+        }
+        #expect(cases == 13_122)
+        #expect(mismatches == 0, "settling must obey both edge and extent limits")
+    }
+
     /// The spring Core Animation runs for a token (`MotionGate.springAnimation`: mass 1, the
     /// token's stiffness and damping), sampled with the render server's equation.
     @Test(arguments: MotionSpring.allCases)

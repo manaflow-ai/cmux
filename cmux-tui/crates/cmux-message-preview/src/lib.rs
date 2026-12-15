@@ -130,6 +130,11 @@ impl MessagePreview {
     /// it has no words, its pictures' count. Empty for a message with nothing
     /// to show.
     pub fn text(&self, words: &Words) -> String {
+        // The parser stores nonempty, already folded word pieces. Most previews have
+        // just one, so return it directly without collecting, joining and folding again.
+        if let [Piece::Words(text)] = self.pieces.as_slice() {
+            return text.clone();
+        }
         let mut line = String::new();
         for piece in &self.pieces {
             match piece {

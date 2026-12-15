@@ -11,9 +11,14 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 const DEFAULT_ID = "default";
 const DEFAULT_NAME = /^default\b/i;
 
+/// Whether a model or effort choice's name is the agent's own default.
+export function isDefaultChoiceName(name: string | undefined): boolean {
+  return name !== undefined && DEFAULT_NAME.test(name);
+}
+
 /// Whether a model or effort choice is the agent's own default.
 export function isDefaultChoice(choice: { id: string; name?: string }): boolean {
-  return choice.id.toLowerCase() === DEFAULT_ID || DEFAULT_NAME.test(choice.name ?? "");
+  return choice.id.toLowerCase() === DEFAULT_ID || isDefaultChoiceName(choice.name);
 }
 
 /// The agent a Cloud v2 model id names first (cloudV2.ts `CLOUD_V2_AGENTS`), as a prefix to read past.
