@@ -1761,6 +1761,10 @@ jobs:
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_asc_assign_internal_beta_ready.py
 
+      - name: Validate iOS App Store distribution certificate guard
+        if: ${{ matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_appstore_distribution_certificate.py
+
       - name: Validate iOS App Store lane identity
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_appstore_lane_identity.py
