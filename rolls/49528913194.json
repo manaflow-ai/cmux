@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49528913194",
+  "recorded_at": "2026-12-15T11:55:33Z",
+  "reason": "cmux-tui 2e02700883fd changes the image's cmux-tui (pinned b4c24ba86650)",
+  "dry_run": false,
+  "cmux_tui": "2e02700883fdfffbf92827331a1bd24f9b4c11c5",
+  "fixes": [
+    {
+      "sha": "2e02700883fdfffbf92827331a1bd24f9b4c11c5",
+      "mergedAt": "2026-12-15T11:11:11Z",
+      "subject": "Harness pickers show Log In when the agent CLI has no account (DeepSeek, Prime, Gemini, Muse) (#84348)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T11:55:33Z",
+    "snapshot_id": "sh-f552148078a5429fb2c68b22e525e1ac",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49528913194): 34 checks passed"
+  },
+  "promotion": {
+    "result": "failed",
+    "job": "failure",
+    "commit": "",
+    "image": "",
+    "revision": "ci-49528913194-1",
+    "at": null
+  },
+  "rolled_back": false
+}
