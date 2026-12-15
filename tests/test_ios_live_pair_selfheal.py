@@ -193,16 +193,9 @@ class RigKeychainTest(unittest.TestCase):
         self.assertEqual(files, [(str(self.app), kc.bundle, "livepair-test-1", {})])
 
     def test_tag_app_is_unregistered_by_exact_path_and_failure_is_nonfatal(self):
-        source = subprocess.check_output(
-            ["git", "show", "HEAD:scripts/ci/cmux_next_pair_e2e.py"], cwd=ROOT, text=True
-        )
-        match = re.search(r"^def _forget_tag_launchservices\(app\):\n.*?(?=^def )", source, re.M | re.S)
-        self.assertIsNotNone(match)
-        namespace = {"LSREGISTER": e2e.LSREGISTER, "os": e2e.os, "subprocess": e2e.subprocess}
-        exec(compile(match.group(0), "cmux_next_pair_e2e.py", "exec"), namespace)
         with mock.patch.object(e2e.os.path, "exists", return_value=True), \
                 mock.patch.object(e2e.subprocess, "run", side_effect=OSError("lsregister unavailable")) as run:
-            namespace["_forget_tag_launchservices"](str(self.app))
+            e2e._forget_tag_launchservices(str(self.app))
         run.assert_called_once_with([e2e.LSREGISTER, "-u", str(self.app)],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     stdin=subprocess.DEVNULL, timeout=60)
