@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{LINGER, Pacer, STARVE_AFTER, segment};
+use super::{LINGER, Pacer, Priority, STARVE_AFTER, segment};
 
 const SEGMENT: u32 = 1200;
 /// The ports of a better and a worse stream, and one no rank names.
@@ -418,6 +418,56 @@ fn a_few_packets_on_a_worse_rank_do_not_wait() {
     let first: Vec<u16> =
         (0..2).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
     assert_eq!(first, [BODY, BODY]);
+}
+
+/// The class the next packet that may leave at `now` leaves in, with its remote port.
+fn pop_class(pacer: &mut Pacer, now: Instant) -> Option<(u16, Priority)> {
+    let (packet, priority) = pacer.pop_classified(now).ok().flatten()?;
+    Some((segment(&packet).unwrap().destination.1, priority))
+}
+
+/// Measured (pair run V9, 1.5 Mbit/s and 150 ms, 2026-12-14): an upload on the body stream ran
+/// at 30 to 36 KB/s, half the main stream's rate, with twice the bytes on the path. That slow,
+/// it has under [`super::MIN_FLIGHT`] unacknowledged and a short queue here, so the pacer let
+/// it leave with the interactive connections, and each packet left in the input class: four
+/// parities per four packets, a group closed at every pass. The parity filled the path the
+/// upload needed to grow past the line, so it stayed under it. A stream ranked after the
+/// unranked ones is a transfer by declaration: its few packets still do not wait (the test
+/// above), and they leave in the bulk class, with bulk's repair.
+#[test]
+fn a_body_rank_sender_under_the_flight_floor_leaves_in_the_bulk_class() {
+    let mut now = Instant::now();
+    let mut pacer = ranked();
+    // A steady trickle: three segments a round, each round acknowledged before the next.
+    for round in 0..20 {
+        push(&mut pacer, BODY, round * 3, round * 3 + 3, now);
+        for _ in 0..3 {
+            assert_eq!(pop_class(&mut pacer, now), Some((BODY, Priority::Bulk)), "round {round}");
+            now += Duration::from_millis(40);
+        }
+        acknowledge(&mut pacer, BODY, round * 3 + 3, now);
+    }
+    assert_eq!(pop_class(&mut pacer, now), None);
+}
+
+/// The control: the same trickle on the open chat's stream, on the list's and on a stream no
+/// rank names leaves in the interactive class, as before. Only a rank after the unranked ones
+/// says "a transfer".
+#[test]
+fn a_trickle_on_any_other_rank_still_leaves_in_the_interactive_class() {
+    for port in [CHAT, LIST, PLAIN, INPUT] {
+        let mut now = Instant::now();
+        let mut pacer = ranked();
+        pacer.set_port_rank(INPUT, 25);
+        for round in 0..5 {
+            push(&mut pacer, port, round * 3, round * 3 + 3, now);
+            for _ in 0..3 {
+                assert_eq!(pop_class(&mut pacer, now), Some((port, Priority::Interactive)));
+                now += Duration::from_millis(40);
+            }
+            acknowledge(&mut pacer, port, round * 3 + 3, now);
+        }
+    }
 }
 
 /// The peer's acknowledgement of the stream to `port`, up to data segment `upto` (not included).

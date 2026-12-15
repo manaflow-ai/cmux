@@ -30,6 +30,8 @@ async fn a_probe_refused_for_a_sign_in_is_marked_for_the_picker() {
         "OAuth token has expired",
         "Not logged in · Please run /login",
         "authentication_failed",
+        // Muse Code's native ACP server, signed out (muse 1.4.28, 2026-12-14).
+        "log in to Muse before opening a session (code -32000)",
     ] {
         let h = hub(&["acme-acp"]);
         h.record_probe_error("acme", reason.into()).await;
