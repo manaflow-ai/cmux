@@ -173,3 +173,14 @@ fn a_header_line_that_names_no_path_does_not_stop_the_path_search() {
     assert_eq!(parsed.patches, patches(patch.as_bytes()));
     assert_eq!(parsed.fingerprints, blob_fingerprints(patch.as_bytes()));
 }
+
+#[test]
+fn index_and_mode_lines_trim_like_str_trim_end() {
+    // The fingerprint hashes the index and mode lines without trailing whitespace, as
+    // `str::trim_end` defines it: a vertical tab is whitespace there.
+    let plain =
+        "diff --git a/x b/x\nindex 1111111..2222222 100644\nold mode 100644\nnew mode 100755\n";
+    let padded = "diff --git a/x b/x\nindex 1111111..2222222 100644\x0b \nold mode 100644\x0b\nnew mode 100755\x0c\r\n";
+    assert_eq!(blob_fingerprints(padded.as_bytes()), blob_fingerprints(plain.as_bytes()));
+    assert_eq!(blob_fingerprints(plain.as_bytes()).len(), 1);
+}
