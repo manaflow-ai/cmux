@@ -69,6 +69,20 @@ impl Captured {
     }
 }
 
+#[test]
+fn cancel_logs_do_not_include_another_threads_answers() {
+    let logs = Captured::install();
+    std::thread::spawn(|| {
+        tracing::debug!(target: "acpmux::cancel", "dropped the late answer to a cancelled request from another test");
+    })
+    .join()
+    .unwrap();
+    tracing::debug!(target: "acpmux::cancel", "dropped the late answer to a cancelled request here");
+    let lines = logs.dropped_late();
+    assert_eq!(lines.len(), 1, "another test's log leaked in: {lines:?}");
+    assert!(lines[0].ends_with("here"));
+}
+
 fn hub(hold: &Path) -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {
