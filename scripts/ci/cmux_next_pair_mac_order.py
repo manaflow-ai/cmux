@@ -513,3 +513,155 @@ def mac_order_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, tag, ma
             json.dump(record, f, indent=2)
     note(f"- mac-order: {'PASSED' if passed else 'FAILED'} (mac-order.json, screens/mac-order-*.png)")
     return passed
+
+
+# ---- SCRATCH (never merged): the adds capture, run in the mac-order leg's place --------------------------------
+import threading  # noqa: E402
+
+
+class Subscriber(threading.Thread):
+    """A second client of the Mac app's daemon that asks what the phone asks (`personal-deltas-v1`,
+    `sidebar-doc-deltas-v1`, `subscribe tree_events=deltas`) and keeps every event line: when, its name, its
+    bytes, and for the arrangement's events which parts it carries."""
+
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.path, self.events, self.replies, self.stop_now = path, [], [], False
+
+    def run(self):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(1)
+            conn.connect(self.path)
+            caps = ["personal-deltas-v1", "sidebar-doc-deltas-v1", "list-workspaces-known-v1", "list-workspaces-slim-v1",
+                    "list-workspaces-snapshot-v1"]
+            for n, message in enumerate(({"cmd": "set-client-info", "name": "capture", "kind": "ios", "capabilities": caps},
+                                         {"cmd": "subscribe", "tree_events": "deltas"}), 1):
+                conn.sendall(json.dumps({"id": n, **message}).encode() + b"\n")
+            buf = b""
+            while not self.stop_now:
+                try:
+                    chunk = conn.recv(1 << 20)
+                except socket.timeout:
+                    continue
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    if "event" not in obj:
+                        self.replies.append(json.dumps(obj)[:300])
+                        continue
+                    entry = {"t": time.monotonic(), "event": obj["event"], "bytes": len(line) + 1,
+                             "keys": sorted(k for k in obj if k != "event")}
+                    if obj["event"] == "personal-changed":
+                        entry["rev"] = [obj.get("previous_revision"), obj.get("personal_revision")]
+                        for part in ("workspaces", "pins"):
+                            if part in obj:
+                                entry[part] = {k: (len(v) if isinstance(v, list) else v) for k, v in obj[part].items()}
+                    if obj["event"] == "sidebar-doc-changed":
+                        entry["parts"] = {k: (len(v) if isinstance(v, (list, dict)) else v) for k, v in obj.items()
+                                          if k != "event"}
+                    self.events.append(entry)
+
+
+def mac_order_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, tag, mac_app, sock, home, screens, out,  # noqa: F811
+                  work, note):
+    record = {"adds": [], "phone": [], "daemon_log": []}
+    passed = False
+    try:
+        path = daemon_socket(rpc, tag)
+        daemon = Daemon(path)
+        ident = daemon.cmd("identify") or {}
+        have = [c for c in ("personal-deltas-v1", "sidebar-doc-deltas-v1", "list-personal-known-v1")
+                if c in (ident.get("capabilities") or [])]
+        note(f"- adds-capture: daemon {os.path.basename(path)} says {have}")
+        for n in range(40):
+            daemon.op("workspace.create", {"name": f"seed-{n}", "initial_content": "terminal"}, mutate=True)
+        phone = Phone(simctl, udid, bundle_id, phone_env, phone_log)
+        phone.launch("light")
+        time.sleep(8)
+        sub = Subscriber(path)
+        sub.start()
+        time.sleep(2)
+        record["subscriber_replies"] = sub.replies[:4]
+
+        def personal():
+            got = daemon.cmd("list-personal") or {}
+            return got.get("personal_revision"), len(got.get("workspaces") or []), len(json.dumps(got))
+
+        def phase(name, count, gap):
+            start_lines = len(phone_log.lines)
+            for n in range(count):
+                before, at = personal(), time.monotonic()
+                done = rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": False, "origin": "script"})
+                time.sleep(gap)
+                record["adds"].append({"phase": name, "n": n, "at": at, "rpc": json.dumps(done)[:160], "personal_before": before})
+            time.sleep(10)
+            with phone_log.cond:
+                lines = list(phone_log.lines[start_lines:])
+            picked = [line.strip()[-330:] for line in lines
+                      if "workspaces arrangement:" in line or "catch-up" in line or "timeline-event" in line and '"list"' in line]
+            record["phone"].append({"phase": name, "lines": picked})
+            whole = sum("list-personal whole" in line for line in picked)
+            unchanged = sum("list-personal unchanged" in line for line in picked)
+            note(f"- adds-capture {name}: {count} adds {gap}s apart; phone arrangement reads whole {whole}, unchanged {unchanged}; "
+                 f"personal now {personal()}")
+            for line in picked:
+                if "workspaces arrangement:" in line:
+                    note("  - phone: " + line[line.index("workspaces arrangement:"):][:260])
+
+        phase("slow", 8, 2.0)
+        phase("burst", 20, 0.15)
+        sub.stop_now = True
+        time.sleep(1.5)
+        marks = [a["at"] for a in record["adds"]] + [float("inf")]
+        for i, add in enumerate(record["adds"]):
+            seen = [e for e in sub.events if marks[i] <= e["t"] < marks[i + 1]]
+            add["events"] = [{**e, "t": round(e["t"] - add["at"], 3)} for e in seen]
+            if add["phase"] == "slow":
+                said = []
+                for e in seen:
+                    text = f"{e['event']} {e['bytes']}B"
+                    if e["event"] == "personal-changed":
+                        text += f" rev {e['rev'][0]}->{e['rev'][1]} " + ("+".join(p for p in ("workspaces", "pins") if p in e) or "NO CHANGE SET")
+                    said.append(text)
+                note(f"  - add {add['n']}: " + "; ".join(said)[:900])
+        totals = {}
+        for e in sub.events:
+            entry = totals.setdefault(e["event"], [0, 0])
+            entry[0] += 1
+            entry[1] += e["bytes"]
+        record["event_totals"] = totals
+        note("- adds-capture events over the run (name: lines, bytes): "
+             + ", ".join(f"{k}: {v[0]}, {v[1]}" for k, v in sorted(totals.items(), key=lambda kv: -kv[1][1])))
+        # The daemon's own lines (`personal-changed: client ...`), from wherever its stderr goes.
+        pid = (rpc("debug.daemon", timeout=10) or {}).get("pid")
+        if pid:
+            fds = subprocess.run(["lsof", "-a", "-p", str(int(pid)), "-d", "2", "-Fn"], capture_output=True, text=True).stdout
+            log = next((line[1:] for line in fds.splitlines() if line.startswith("n/")), None)
+            record["daemon_stderr"] = log
+            if log and os.path.isfile(log):
+                with open(log, errors="replace") as f:
+                    record["daemon_log"] = [line.strip()[:300] for line in f if "personal-changed:" in line][-400:]
+                left_out = [line for line in record["daemon_log"] if "left out" in line]
+                note(f"- adds-capture daemon log {os.path.basename(log)}: {len(record['daemon_log'])} personal-changed lines, "
+                     f"{len(left_out)} with the change set left out")
+                seen_reasons = {}
+                for line in left_out:
+                    reason = line[line.index("left out"):].split(" rows ")[0]
+                    seen_reasons[reason] = seen_reasons.get(reason, 0) + 1
+                for reason, count in seen_reasons.items():
+                    note(f"  - daemon: {count} x {reason[:200]}")
+            else:
+                note(f"- adds-capture daemon stderr: {log or 'not a file'}")
+        passed = True
+    except Exception as error:  # noqa: BLE001
+        note(f"- adds-capture: FAIL ({type(error).__name__}: {str(error)[:300]})")
+    finally:
+        with open(os.path.join(out, "adds-capture.json"), "w") as f:
+            json.dump(record, f, indent=1)
+    return passed
