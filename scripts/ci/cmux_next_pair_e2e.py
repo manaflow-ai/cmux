@@ -94,6 +94,7 @@ UPLOAD_NAME = "cmux-upload-probe.bin"
 # still peak near that much. A whole-file read peaks at the file's size (150 MB here) or more.
 UPLOAD_LINK_BUFFER = 64 << 20
 UPLOAD_FOOTPRINT_SLACK = 16 << 20
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 
 def upload_footprint_limit(size):
@@ -3291,6 +3292,7 @@ def _reload_log_path(tag):
 
 def _forget_tag_files(app, bundle, tag, ls_env):
     """forget_tag's files, folders and defaults domain (see there)."""
+    _forget_tag_launchservices(app)
     slug = re.sub(r"[^a-z0-9]+", "-", bundle[len("com.cmuxterm.app.debug."):].lower()).strip("-")
     safe = re.sub(r"[^A-Za-z0-9.-]", "_", bundle)  # CrashReportWriter.safe
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
@@ -3322,6 +3324,17 @@ def _forget_tag_files(app, bundle, tag, ls_env):
                 os.unlink(path)
             except OSError:
                 pass
+
+
+def _forget_tag_launchservices(app):
+    """Remove this run's exact app path from LaunchServices, without letting cleanup fail."""
+    if not os.path.exists(LSREGISTER):
+        return
+    try:
+        subprocess.run([LSREGISTER, "-u", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def forget_keychain(bundle, keychain):
