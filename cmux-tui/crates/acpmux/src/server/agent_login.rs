@@ -154,13 +154,19 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         selected.as_ref().filter(native).or_else(|| cfg.harnesses.get(agent.name()).filter(native));
     let model = cfg.defaults_for(agent.name()).model.unwrap_or_default();
     let expand = |v: &str| crate::hub::expand_env_value(v, &cwd, &home, &model);
-    let env: std::collections::BTreeMap<String, String> = selected
+    let mut env: std::collections::BTreeMap<String, String> = selected
         .as_ref()
         .into_iter()
         .flat_map(|p| p.env.iter())
         .map(|(k, v)| (k.clone(), expand(v)))
         .filter(|(_, v)| !v.contains("${"))
         .collect();
+    if agent == Agent::Claude {
+        // The sr2 launcher otherwise starts its terminal-only TUI and exits before
+        // Claude Code can offer a browser URL. Request the native CLI for account
+        // commands only, leaving the chat harness and its routing untouched.
+        env.insert("SR2_CLAUDE_WRAPPED".into(), "1".into());
+    }
     let argv: Vec<String> = match profile {
         Some(p) => p.argv.iter().map(|a| expand(a)).collect(),
         None => vec![crate::config::which(agent.program())?],

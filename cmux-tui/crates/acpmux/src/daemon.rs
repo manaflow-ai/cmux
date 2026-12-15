@@ -880,6 +880,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     if !memory_store && let Err(e) = hub.open_forum(&home().join("forum")) {
         tracing::warn!("forum log unavailable, keeping posts in memory: {e:#}");
     }
+    if !memory_store && let Err(e) = hub.open_artifacts(&home().join("artifacts")) {
+        tracing::warn!("artifact store unavailable, keeping artifacts in memory: {e:#}");
+    }
     // Messages `send --no-wait` handed over (`hub/outbox.rs`): saved beside the sessions, and
     // what a restart left undelivered goes on.
     if !memory_store {

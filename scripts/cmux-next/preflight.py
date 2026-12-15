@@ -157,6 +157,20 @@ def discover_changed_files(repo: Path, base: str | None) -> list[str]:
     return sorted(files)
 
 
+def parse_added_lines(patch: str) -> list[tuple[int, str]]:
+    added: list[tuple[int, str]] = []
+    line_no = 0
+    for raw in patch.splitlines():
+        if raw.startswith("@@ "):
+            m = re.search(r"\+(\d+)", raw)
+            if m:
+                line_no = int(m.group(1)) - 1
+        elif raw.startswith("+") and not raw.startswith("+++"):
+            line_no += 1
+            added.append((line_no, raw[1:]))
+    return added
+
+
 def added_lines_for_file(repo: Path, base: str | None, rel: str) -> list[tuple[int, str]]:
     """Return (1-based line_no, text) for added lines in rel vs base, or all lines if untracked/new."""
     full = repo / rel
@@ -165,17 +179,7 @@ def added_lines_for_file(repo: Path, base: str | None, rel: str) -> list[tuple[i
     if base:
         proc = run_git(repo, ["diff", "-U0", "--no-color", base, "--", rel])
         if proc.returncode == 0 and proc.stdout.strip():
-            added: list[tuple[int, str]] = []
-            line_no = 0
-            for raw in proc.stdout.splitlines():
-                if raw.startswith("@@ "):
-                    m = re.search(r"\+(\d+)", raw)
-                    if m:
-                        line_no = int(m.group(1)) - 1
-                elif raw.startswith("+") and not raw.startswith("+++"):
-                    line_no += 1
-                    added.append((line_no, raw[1:]))
-            return added
+            return parse_added_lines(proc.stdout)
         # Check if file existed at base (if it did and diff is empty, nothing added).
         existed = run_git(repo, ["cat-file", "-e", f"{base}:{rel}"]).returncode == 0
         if existed:
@@ -186,6 +190,38 @@ def added_lines_for_file(repo: Path, base: str | None, rel: str) -> list[tuple[i
     except OSError:
         return []
     return list(enumerate(text.splitlines(), 1))
+
+
+def batch_added_lines(repo: Path, base: str | None, changed: list[str]):
+    """Share ordinary text patches within one invocation. Keep the per-file path for everything else."""
+    paths = [p for p in changed if not p.startswith("tests/") and not p.endswith(".md")
+             and re.fullmatch(r"[A-Za-z0-9_./-]+", p) and (repo / p).is_file() and not (repo / p).is_symlink()]
+    if not base or len(paths) < 2:
+        return added_lines_for_file
+
+    patches = {}
+    for start in range(0, len(paths), 128):
+        batch = paths[start:start + 128]
+        try:
+            proc = run_git(repo, ["diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                                  "-U0", "--no-color", base, "--", *batch])
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode:
+            continue
+        # With renames disabled a moved destination gets the same full patch as a single-path diff.
+        for part in re.split(r"(?m)^diff --git ", proc.stdout)[1:]:
+            header, _, patch = part.partition("\n")
+            match = re.fullmatch(r"a/(\S+) b/\1", header)
+            if match and match[1] in batch and "\n@@ " in patch:
+                patches[match[1]] = parse_added_lines(patch)
+
+    def read(root: Path, ref: str | None, rel: str) -> list[tuple[int, str]]:
+        if root == repo and ref == base and rel in patches:
+            return patches[rel]
+        return added_lines_for_file(root, ref, rel)
+
+    return read
 
 
 def strip_c_like_comments_and_strings(line: str, keep_strings: bool = False) -> str:
@@ -275,7 +311,8 @@ def is_rust_production_file(rel: str) -> bool:
     return True
 
 
-def check_rust_panic_ratchet(repo: Path, base: str | None, rust_files: list[str]) -> CheckResult:
+def check_rust_panic_ratchet(repo: Path, base: str | None, rust_files: list[str],
+                             read_added=added_lines_for_file) -> CheckResult:
     t0 = time.monotonic()
     findings: list[Finding] = []
     prod_files = [f for f in rust_files if is_rust_production_file(f)]
@@ -293,7 +330,7 @@ def check_rust_panic_ratchet(repo: Path, base: str | None, rust_files: list[str]
         text = full.read_text(encoding="utf-8", errors="replace")
         all_lines = text.splitlines()
         test_lines = rust_cfg_test_lines(text)
-        added = added_lines_for_file(repo, base, rel)
+        added = read_added(repo, base, rel)
         for lineno, raw in added:
             if lineno in test_lines:
                 continue
@@ -406,7 +443,8 @@ def check_acpmux_protocol_ir(repo: Path, base: str | None, changed: list[str]) -
     )
 
 
-def check_webviews_diff_fast(repo: Path, base: str | None, web_files: list[str]) -> list[CheckResult]:
+def check_webviews_diff_fast(repo: Path, base: str | None, web_files: list[str],
+                             read_added=added_lines_for_file) -> list[CheckResult]:
     """Ultra-fast (<50ms) diff-scoped webviews checks covering design-tokens, refresh-exports, surface-bypass, fixed-waits."""
     dt_findings: list[Finding] = []
     re_findings: list[Finding] = []
@@ -423,7 +461,7 @@ def check_webviews_diff_fast(repo: Path, base: str | None, web_files: list[str])
             continue
         is_test = bool(re.search(r"(?:^|/)(?:__tests__|tests?)/|\.(?:test|spec)\.[jt]sx?$", norm))
         is_tsx = norm.endswith(".tsx")
-        added = added_lines_for_file(repo, base, norm)
+        added = read_added(repo, base, norm)
         for lineno, raw in added:
             stripped = raw.strip()
             if stripped.startswith(("//", "/*", "*")):
@@ -554,14 +592,15 @@ def check_title_and_body(title: str | None, body: str | None, changed: list[str]
     return CheckResult(id="pr:title-lint", status="PASS", elapsed_ms=elapsed, summary="PR title/body clean")
 
 
-def check_swift_egress_fast(repo: Path, base: str | None, swift_files: list[str]) -> CheckResult:
+def check_swift_egress_fast(repo: Path, base: str | None, swift_files: list[str],
+                            read_added=added_lines_for_file) -> CheckResult:
     t0 = time.monotonic()
     scoped = [f for f in swift_files if f.endswith(".swift") and f.startswith(SWIFT_EGRESS_ROOTS)]
     if not scoped:
         return CheckResult(id="swift:egress-quick", status="SKIP", elapsed_ms=0, summary="no Swift auth/app files changed")
     findings: list[Finding] = []
     for rel in scoped:
-        for lineno, raw in added_lines_for_file(repo, base, rel):
+        for lineno, raw in read_added(repo, base, rel):
             code = strip_c_like_comments_and_strings(raw)
             if SWIFT_URLSESSION_SHARED.search(code):
                 findings.append(Finding(
@@ -649,6 +688,7 @@ def check_private_names(
     changed: list[str],
     checker_path: str | None,
     timeout: float,
+    read_added=added_lines_for_file,
 ) -> CheckResult:
     t0 = time.monotonic()
     if checker_path and Path(checker_path).is_file():
@@ -669,7 +709,7 @@ def check_private_names(
     for rel in changed:
         if rel.startswith("tests/") or rel.endswith(".md"):
             continue
-        for lineno, raw in added_lines_for_file(repo, base, rel):
+        for lineno, raw in read_added(repo, base, rel):
             if home_rx.search(raw) and "example" not in raw.lower():
                 findings.append(Finding(
                     file=rel,
@@ -699,6 +739,7 @@ def plan_checks(
     checker_path: str | None,
     run_subprocesses: bool,
     timeout: float,
+    read_added=added_lines_for_file,
 ) -> list[tuple[str, Callable[[], list[CheckResult]]]]:
     tasks: list[tuple[str, Callable[[], list[CheckResult]]]] = []
     web_files = [p for p in changed if p.startswith("webviews/")]
@@ -712,10 +753,10 @@ def plan_checks(
     if title or body is not None:
         tasks.append(("pr:title-lint", lambda: [check_title_and_body(title, body, changed)]))
 
-    tasks.append(("repo:private-names", lambda: [check_private_names(repo, base, changed, checker_path, timeout)]))
+    tasks.append(("repo:private-names", lambda: [check_private_names(repo, base, changed, checker_path, timeout, read_added)]))
 
     if web_files:
-        tasks.append(("webviews:diff-fast", lambda: check_webviews_diff_fast(repo, base, web_files)))
+        tasks.append(("webviews:diff-fast", lambda: check_webviews_diff_fast(repo, base, web_files, read_added)))
         if run_subprocesses:
             wv_dir = repo / "webviews"
             if (wv_dir / "scripts/check-design-tokens.ts").is_file() and shutil.which("bun"):
@@ -776,7 +817,7 @@ def plan_checks(
                 ))
 
     if rust_files:
-        tasks.append(("rust:panic-ratchet", lambda: [check_rust_panic_ratchet(repo, base, rust_files)]))
+        tasks.append(("rust:panic-ratchet", lambda: [check_rust_panic_ratchet(repo, base, rust_files, read_added)]))
         godfiles = repo / "scripts/cmux-next/check-no-godfiles.sh"
         if run_subprocesses and godfiles.is_file() and base:
             args = ["bash", str(godfiles), "--only", "rust", "--base", base]
@@ -809,7 +850,7 @@ def plan_checks(
             ))
 
     if swift_files:
-        tasks.append(("swift:egress-quick", lambda: [check_swift_egress_fast(repo, base, swift_files)]))
+        tasks.append(("swift:egress-quick", lambda: [check_swift_egress_fast(repo, base, swift_files, read_added)]))
         if run_subprocesses and base:
             swift_delta = repo / "scripts/cmux-next/swift-logic-delta.py"
             if swift_delta.is_file():
@@ -881,6 +922,7 @@ def run_preflight(
     resolved_base = resolve_base(repo, base)
     changed = sorted(set(files)) if files is not None else discover_changed_files(repo, resolved_base)
     tasks = plan_checks(
+        read_added=batch_added_lines(repo, resolved_base, changed),
         repo=repo,
         base=resolved_base,
         changed=changed,

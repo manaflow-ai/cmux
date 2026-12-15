@@ -1279,6 +1279,28 @@ class ManualSourceAdmission(unittest.TestCase):
                 }))
 
 
+class ClassicHandoff(unittest.TestCase):
+    def test_only_next_push_uses_the_nightly_linux_pool(self):
+        caller = DOC['jobs']['nightly-handoff-gate']
+        workflow = yaml.safe_load((ROOT / caller['uses']).read_text(encoding='utf-8'))
+        job = workflow['jobs']['nightly-handoff-gate']
+        self.assertNotIn('if', job)
+        self.assertEqual(caller['if'], DOC['jobs']['decide']['if'])
+        route = parse_expression(job['runs-on'].removeprefix('${{').removesuffix('}}').strip())
+        for repo, event, branch, expected in (
+            ('manaflow-ai/cmux', 'push', 'nightly-next', OWN_LABEL),
+            ('manaflow-ai/cmux', 'push', 'main', 'caller'),
+            ('manaflow-ai/cmux', 'push', 'rc/v2', 'caller'),
+            ('manaflow-ai/cmux', 'schedule', 'main', 'caller'),
+            ('manaflow-ai/cmux', 'workflow_dispatch', 'nightly-next', 'caller'),
+            ('fork/cmux', 'push', 'nightly-next', 'caller'),
+        ):
+            with self.subTest(repo=repo, event=event, branch=branch):
+                ctx = {'github.repository': repo, 'github.event_name': event,
+                       'github.ref': 'refs/heads/' + branch, 'inputs.runner_label': 'caller'}
+                self.assertEqual(evaluate(route, ctx), expected)
+
+
 class SourceAdmission(unittest.TestCase):
     job_name = 'admit-nightly-next-source'
     context = {
@@ -1300,6 +1322,29 @@ class SourceAdmission(unittest.TestCase):
     def enabled(self, name, changes):
         condition = DOC['jobs'][name]['if']
         return bool(evaluate(parse_expression(condition), {**self.context, **changes}))
+
+    def test_resolver_mirror_miss_limits_only_the_same_commit_one_job_checkout(self):
+        steps = DOC['jobs']['resolve-nightly-cmux-tui-client']['steps']
+        first, retry = [step for step in steps if step.get('uses', '').startswith('actions/checkout@')]
+        self.assertEqual(first['if'], "steps.mirror.outputs.served != 'true'")
+        self.assertEqual(retry['if'], "steps.checkout.outcome == 'failure'")
+        options = dict(first['with'])
+        sparse = parse_expression(options.pop('sparse-checkout').removeprefix('${{').removesuffix('}}'))
+        self.assertEqual(options, retry['with'])
+        self.assertEqual(options['fetch-depth'], 64)
+        self.assertFalse(options['persist-credentials'])
+        pack = next(s['run'] for s in steps if s.get('id') == 'scripts-pack')
+        self.assertIn('git config --bool core.sparseCheckout', pack)
+        self.assertIn('"$(git rev-parse HEAD)" == "$GITHUB_SHA"', pack)
+        self.assertIn('attrs=(--worktree-attributes)', pack)
+        self.assertIn('GIT_NO_LAZY_FETCH=1 git archive "${attrs[@]}"', pack)
+        for one_job in ('true', 'false'):
+            for ref in ('tip', 'older'):
+                with self.subTest(one_job=one_job, ref=ref):
+                    ctx = {'needs.decide.outputs.one_job': one_job, 'needs.decide.outputs.head_sha': ref,
+                           'github.sha': 'tip'}
+                    expected = '.github\nscripts' if one_job == 'true' and ref == 'tip' else ''
+                    self.assertEqual(evaluate(sparse, ctx), expected)
 
     def test_superseding_queued_runs_requires_a_successful_preflight(self):
         name = 'supersede-queued-nightly-next'
