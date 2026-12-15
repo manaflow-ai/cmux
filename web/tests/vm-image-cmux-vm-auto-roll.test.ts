@@ -540,6 +540,19 @@ describe("auto-roll settle", () => {
     expect(settle(roll({ product: "failure", smokeRan: false })).outcome).toBe("rollback");
   });
 
+  test("a deployed roll whose smoke create got the provider's 503 before any VM existed is deployed and smoked again, within the bound", () => {
+    // cloud-native-auto-617b0a89-49370122806-1, 2026-12-14 (run 49372874033): the product create answered 503
+    // `vm-provider.recoverCreateVm (no response)` while journey-production booted the same image green, and the image
+    // was rolled back though nothing in production had failed to boot it.
+    for (let attempt = 1; attempt < ROLLBACK_DEPLOYS; attempt++)
+      expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: true, attempt }))).toMatchObject({ outcome: "retry", nextAttempt: attempt + 1 });
+    expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: true, attempt: ROLLBACK_DEPLOYS })).outcome).toBe("rollback");
+    // A create that failed any other way, or a deploy that failed, still rolls back.
+    expect(settle(roll({ product: "failure", bootImage: "" })).outcome).toBe("rollback");
+    expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: false })).outcome).toBe("rollback");
+    expect(settle(roll({ deploy: "failure", product: "failure", bootImage: "", createUnavailable: true })).outcome).toBe("rollback");
+  });
+
   test("a failed roll a newer roll sits above still rolls back; only an image gone from both lists is superseded", () => {
     const newer = entry("501").id;
     expect(settle(roll({ deploy: "cancelled", product: "", tipFirst: newer })).outcome).toBe("rollback");
