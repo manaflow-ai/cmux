@@ -604,6 +604,11 @@
   flex: none;
   display: block;
 }
+/* Count-only history reserves its row without drawing a skeleton tick. The named prompt paints one
+   tick when the page arrives, avoiding a doubled rail during loading-to-loaded reconciliation. */
+.acpmux-minimap__entry--pending {
+  height: var(--acpmux-minimap-pitch);
+}
 /* On the right edge (railSide.ts: Settings > Agent Chat > Prompt Rail Side, or the rail's right-click
    menu) the rail is the left one mirrored (design/session-rail.md): its narrow-pane hover strip sits at
    the pane's right edge, and its ticks start at that edge and grow toward the text. The compact rail
