@@ -182,9 +182,9 @@ test("a start line beside a closed fold whose subagents all ended says they fini
   expect(html).not.toContain("started working");
 });
 
-// Lucas, 2026-11-28: a click on a face of "5 subagents finished" should not take you anywhere. While
-// they work each face opens its subagent; once they all finished the faces only name them.
-test("a finished crowd's faces open nothing, a working crowd's faces open their subagent", () => {
+// Every face opens its subagent, working or finished (Leo, 2026-12-14: "still cant see subagent
+// transcripts............."): a finished line was the one mention that opened nothing.
+test("a crowd's faces open their subagent, working or finished", () => {
   const agents = ["a", "b", "c", "d", "e"].map((id, index) => ({
     id: `chat/toolu_${id}`,
     parent: null,
@@ -201,13 +201,15 @@ test("a finished crowd's faces open nothing, a working crowd's faces open their 
         <SubagentStartedLine row={{ ...crowd, ...fields }} />
       </SubagentNavContext.Provider>,
     );
+  const face = /<button type="button" class="cv-subagent-started__face"/g;
   const finished = draw({ startedEndedLine: true });
   expect(finished).toContain("data-ended");
-  expect(finished.match(/<span class="cv-subagent-started__face"/g)).toHaveLength(5);
-  expect(finished).not.toContain('<button type="button" class="cv-subagent-started__face"');
+  expect(finished.match(face)).toHaveLength(5);
+  expect(finished).not.toContain('<span class="cv-subagent-started__face"');
+  expect(finished).not.toContain("disabled");
   const working = draw({});
   expect(working).not.toContain("data-ended");
-  expect(working.match(/<button type="button" class="cv-subagent-started__face"/g)).toHaveLength(5);
+  expect(working.match(face)).toHaveLength(5);
 });
 
 test("late kind and prompt metadata update a cached start label", () => {
