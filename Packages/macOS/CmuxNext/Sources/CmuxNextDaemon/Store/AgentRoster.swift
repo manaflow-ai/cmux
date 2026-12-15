@@ -17,6 +17,7 @@ public struct AgentRoster: Sendable {
     public private(set) var timelines: [SurfaceID: AgentTimeline] = [:]
     /// The most terminals with a timeline.
     public static let timelineSurfaceLimit = 512
+    var isEmpty: Bool { bySurface.isEmpty && byTerminal.isEmpty }
 
     /// Applies one `agent-changed`; false (and nothing changes) when it is older than the status
     /// held: an event held across a resync can arrive after the connect seed (cx-ag5.6.8).
