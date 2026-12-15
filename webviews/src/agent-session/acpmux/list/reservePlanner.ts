@@ -1,6 +1,7 @@
 import type { VirtualItem } from "@tanstack/react-virtual";
 import { type NewerReserve, newerReserve } from "../conversation/newerReserve";
 import type { AcpmuxRow } from "../model";
+import { pageScrollQuiet } from "../scrollQuiet";
 import type { ScrollAnchor } from "../transcript/scrollAnchors";
 import {
   type OlderRoom,
@@ -22,6 +23,7 @@ type ReservePlanMeta = {
   rowWidth: number;
   footRoom: number;
   dragging: boolean;
+  scrolling: boolean;
   pinTop: number;
 };
 
@@ -76,6 +78,7 @@ export class ReservePlanner {
   private measuredSession: string | undefined;
   private measuredWidth = 0;
   private dragging = false;
+  private scrolling = false;
   private under: number | undefined;
   private lastBareContent = 0;
   private lastBoxHeight = 0;
@@ -86,6 +89,7 @@ export class ReservePlanner {
     this.newerState = undefined;
     this.prevRows = undefined;
     this.meta = null;
+    this.scrolling = false;
     this.under = undefined;
     this.lastBareContent = 0;
     this.lastBoxHeight = 0;
@@ -102,12 +106,21 @@ export class ReservePlanner {
     return (this.olderState?.room ?? 0) > 0.5 || this.olderState?.reserve?.deferred === true;
   }
 
+  /// Updates active-scroll state; returns `true` only when scrolling settles with a deferred reserve refinement.
+  setScrolling(scrolling: boolean): boolean {
+    if (this.scrolling === scrolling) return false;
+    this.scrolling = scrolling;
+    return !scrolling && this.olderState?.reserve?.deferred === true;
+  }
+
   /// Records how far the viewport top lies below the first loaded row; returns `true` only when a
   /// short tail crosses into `givesRoom` territory and needs `plan()` to drop `olderRoom`.
   noteUnder(under: number | undefined): boolean {
     this.under = under;
     if (
       !this.dragging &&
+      !this.scrolling &&
+      !(pageScrollQuiet()?.scrolling() ?? false) &&
       under !== undefined &&
       this.olderState !== undefined &&
       this.olderState.room > 0.5 &&
@@ -211,6 +224,7 @@ export class ReservePlanner {
       fastPinTop = Math.round(sum * 10);
     }
     const o1ContentWithRoom = contentStart + (existingOlder?.room ?? 0) + estimateTotalHeight + baseBottomPadding;
+    const activeScrolling = this.scrolling || (pageScrollQuiet()?.scrolling() ?? false);
     const meta: ReservePlanMeta = {
       sessionId,
       firstId: rows[0]?.id,
@@ -223,6 +237,7 @@ export class ReservePlanner {
       rowWidth,
       footRoom,
       dragging: this.dragging,
+      scrolling: activeScrolling,
       pinTop: fastPinTop,
     };
     if (
@@ -244,6 +259,7 @@ export class ReservePlanner {
       prevMeta.rowWidth === meta.rowWidth &&
       prevMeta.footRoom === meta.footRoom &&
       prevMeta.dragging === meta.dragging &&
+      prevMeta.scrolling === meta.scrolling &&
       prevMeta.pinTop === meta.pinTop
     ) {
       const nextOlder = existingPin
@@ -309,6 +325,7 @@ export class ReservePlanner {
       before,
       rose: 0,
       dragging: this.dragging,
+      scrolling: activeScrolling,
       viewHeight: boxHeight,
       content: bareContent,
       under,
