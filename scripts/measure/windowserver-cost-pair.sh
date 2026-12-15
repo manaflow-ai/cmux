@@ -13,7 +13,7 @@ for arg in "$@"; do
     --baseline-ref=*) baseline="${arg#--baseline-ref=}" ;;
     --fixed-ref=*) fixed="${arg#--fixed-ref=}" ;;
     --out=*) out="${arg#--out=}" ;;
-    --scenarios=*|--rounds=*|--idle-s=*|--tabs=*|--samples=*) probe_args+=("$arg") ;;
+    --scenarios=*|--rounds=*|--idle-s=*|--tabs=*|--samples=*|--vdisplay=*) probe_args+=("$arg") ;;
     *) echo "windowserver-cost-pair: unknown argument $arg" >&2; exit 2 ;;
   esac
 done

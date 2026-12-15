@@ -187,7 +187,38 @@ pub(crate) fn folded(s: &str) -> String {
 }
 
 /// Append trimmed, folded text, separated from any existing text by one space.
-fn append_folded(out: &mut String, s: &str) {
+pub(crate) fn append_folded(out: &mut String, s: &str) {
+    if s.is_empty() {
+        return;
+    }
+    let bytes = s.as_bytes();
+    if bytes.is_ascii() {
+        let mut space = !out.is_empty();
+        let mut i = 0usize;
+        while let Some(&b) = bytes.get(i) {
+            if matches!(b, b' ' | b'\t'..=b'\r') {
+                space = !out.is_empty();
+                i += 1;
+                continue;
+            }
+            let start = i;
+            i += 1;
+            while let Some(&nb) = bytes.get(i) {
+                if matches!(nb, b' ' | b'\t'..=b'\r') {
+                    break;
+                }
+                i += 1;
+            }
+            if space {
+                out.push(' ');
+            }
+            space = false;
+            if let Some(chunk) = s.get(start..i) {
+                out.push_str(chunk);
+            }
+        }
+        return;
+    }
     let mut space = !out.is_empty();
     for ch in s.chars() {
         if ch.is_whitespace() {

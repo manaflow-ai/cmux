@@ -296,6 +296,7 @@ key = "cmux.acpmux.recentSlashCommands"
 
 [[storage_key]]
 key = "cmux.acpmux.repoTour.dismissed.v1"
+retired = "#84324 removed the repo tour offer from the new chat, so nothing reads which repos' tours were dismissed. It held only that per-repo dismissal; no settings or work were stored here."
 
 [[storage_key]]
 key = "cmux.acpmux.resolvedAliases"
