@@ -337,6 +337,14 @@ describe("Switch Automatically in the Background card", () => {
       sunset: "friedrich-forest-moonlight",
     });
     expect(value("appearance.backgroundMemory")).toEqual({ off: "friedrich-forest-moonlight" });
+    // Each rapid click is its own history entry: Undo first returns to Light & Dark, then to Off.
+    await run(() => page!.store.undoAppearance());
+    expect(value("appearance.background")).toBe("appearance");
+    expect(value("appearance.backgroundLight")).toBe("friedrich-forest-moonlight");
+    expect(value("appearance.backgroundSchedule")).toBeNull();
+    await run(() => page!.store.undoAppearance());
+    expect(value("appearance.background")).toBe("friedrich-forest-moonlight");
+    expect(page!.store.getSnapshot().rows.get("appearance.backgroundLight")?.customized).toBe(false);
   });
 
   test("a mode change is one undo step, named by the mode", async () => {
