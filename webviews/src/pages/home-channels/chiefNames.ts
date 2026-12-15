@@ -4,7 +4,6 @@
 // composer's level names ("xhigh" is "Extra High").
 import { agentName } from "../../agent-session/acpmux/agents";
 import { modelIdName } from "../../agent-session/acpmux/defaultChoice";
-import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/bundledModelCatalog";
 import type { HomeChiefBackend } from "./types";
 
 type Text = { t: (key: string) => string; format: (key: string, ...args: string[]) => string };
@@ -15,6 +14,26 @@ const EXTRA_EFFORTS: Record<string, string> = {
   minimal: "Minimal",
   ultra: "Ultra",
 };
+// Exact harness id -> display name map from web/data/model-catalog/snapshot.json. Tested verbatim
+// against snapshot.json in test/home-channels-model-catalog-lazy.test.ts so home-channels avoids
+// statically bundling the 251 kB catalog snapshot on startup.
+export const BUNDLED_HARNESS_NAMES: Readonly<Record<string, string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  "vercel-ai-gateway": "Vercel AI Gateway",
+  gemini: "Gemini CLI",
+  prime: "Prime Intellect",
+  omp: "oh-my-pi",
+  grok: "Grok",
+  cursor: "Cursor",
+  hermes: "Hermes Agent",
+  deepseek: "DeepSeek",
+  openclaw: "OpenClaw",
+  kiro: "Kiro",
+};
+
 const KNOWN_BACKEND_NAMES: Record<string, string> = {
   unii: "UniiChat",
   antigravity: "Antigravity",
@@ -27,8 +46,7 @@ export function chiefBackendDisplayName(id: string, givenName?: string): string 
   const trimmed = givenName?.trim();
   const normalized = id.trim().toLowerCase();
   if (trimmed && trimmed.toLowerCase() !== normalized) return trimmed;
-  const catalog = BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === normalized);
-  if (catalog?.name) return catalog.name;
+  if (Object.hasOwn(BUNDLED_HARNESS_NAMES, normalized)) return BUNDLED_HARNESS_NAMES[normalized]!;
   if (Object.hasOwn(KNOWN_BACKEND_NAMES, normalized)) return KNOWN_BACKEND_NAMES[normalized]!;
   return agentName(id, trimmed);
 }

@@ -1321,7 +1321,13 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn(f"steps.{restore['id']}.outcome == 'failure'", drop["if"])
         self.assertIn(f"steps.{restore['id']}.outcome == 'cancelled'", drop["if"])
         self.assertIn("steps.bun-r2.outcome == 'failure'", drop["if"])
-        self.assertIn("~/.bun/install/cache", drop["run"])
+        # The timed-out restore's orphaned tar kept writing, so a bare `rm -rf` failed the job (job 152115724579,
+        # 2026-12-14): the drop stops it first and never fails the job (the action always exits 0).
+        self.assertEqual(drop["uses"], "./.github/actions/drop-partial-dir")
+        self.assertEqual(drop["with"]["path"], "~/.bun/install/cache")
+        self.assertEqual(drop["with"]["env-name"], "BUN_INSTALL_CACHE_DIR")
+        # A slow R2 restore (its own bound hit) installs cold at once: the GitHub fallback is only for a real miss.
+        self.assertIn("steps.bun-r2.outcome == 'success'", restore["if"])
         self.assertEqual(steps.index(drop), steps.index(restore) + 1)
         gates = step_named(steps, "Fast gates on the merge")
         self.assertLess(steps.index(drop), steps.index(gates))
