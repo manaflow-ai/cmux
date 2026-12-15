@@ -183,6 +183,14 @@ fn vt_token(src: &mut ByteSource<'_>) -> Vec<u8> {
             Ok(())
         }
         2 => write!(out, "\x1b[{};{}H", 1 + src.below(48), 1 + src.below(120)),
+        3 if src.below(4) == 0 => {
+            // One cluster past the fast path's 64-byte UTF-8 stack buffer.
+            out.push(char::from(b'a' + src.below(26)));
+            for i in 0..1 + u32::from(src.below(48)) {
+                out.push(char::from_u32(0x300 + i % 0x70).unwrap_or('\u{301}'));
+            }
+            Ok(())
+        }
         3 => {
             let n = 1 + src.below(6);
             for _ in 0..n {
@@ -278,7 +286,7 @@ fn configured_terminal(program: &RenderProgram) -> Result<Terminal, String> {
     Ok(term)
 }
 
-fn apply_to_terminal(step: &RenderStep, term: &mut Terminal) -> std::result::Result<(), String> {
+fn apply_to_terminal(step: &RenderStep, term: &mut Terminal) -> Result<(), String> {
     match step {
         RenderStep::Write(bytes) => term.vt_write(bytes),
         RenderStep::Resize(cols, rows) => {
@@ -347,7 +355,7 @@ type Walked = Vec<(usize, bool, Vec<Cell>)>;
 
 /// Runs a program; `Err` names the first divergence (or a panic-free FFI
 /// failure that hit one path and not the other).
-pub fn check_program(program: &RenderProgram) -> std::result::Result<(), String> {
+pub fn check_program(program: &RenderProgram) -> Result<(), String> {
     let mut fast_term = configured_terminal(program)?;
     let mut ref_term = configured_terminal(program)?;
     let mut fresh_term = configured_terminal(program)?;
@@ -433,7 +441,7 @@ pub fn check_program(program: &RenderProgram) -> std::result::Result<(), String>
 }
 
 /// [`decode_program`] then [`check_program`]: the fuzz/replay entry point.
-pub fn check_bytes(data: &[u8]) -> std::result::Result<(), String> {
+pub fn check_bytes(data: &[u8]) -> Result<(), String> {
     check_program(&decode_program(data))
 }
 
@@ -497,7 +505,7 @@ mod tests {
 
     use super::*;
 
-    fn assert_ok(result: std::result::Result<(), String>) {
+    fn assert_ok(result: Result<(), String>) {
         if let Err(diff) = result {
             panic!("fast frame path diverged from the pre-#84069 reference: {diff}");
         }
