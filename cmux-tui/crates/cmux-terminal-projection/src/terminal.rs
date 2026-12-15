@@ -1675,3 +1675,7 @@ fn dec_special(ch: char) -> char {
 #[cfg(test)]
 #[path = "terminal_tests.rs"]
 mod tests;
+
+#[cfg(any(test, feature = "reference"))]
+#[path = "terminal_reference.rs"]
+pub mod reference;
