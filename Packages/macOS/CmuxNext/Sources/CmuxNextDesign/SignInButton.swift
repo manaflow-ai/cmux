@@ -63,7 +63,7 @@ public final class SignInButton: ClickableButton {
 
     /// The sizes the button draws at now.
     public var metrics: SignInButtonMetrics {
-        SignInButtonMetrics(density: density ?? DensityTokens.active, cornerRadius: Metrics.buttonCornerRadius, scale: Metrics.scale(1))
+        SignInButtonMetrics(density: density ?? DensityTokens.active, cornerRadius: Metrics.buttonCornerRadius, scale: Metrics.scale(1), cache: Metrics.memo.core)
     }
 
     /// Shows a new title in place.
