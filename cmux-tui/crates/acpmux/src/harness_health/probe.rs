@@ -305,4 +305,21 @@ mod pipe_tests {
             .collect();
         assert_eq!(lines, vec!["error: not found"], "{text:?}");
     }
+
+    /// OpenClaw 2026.12.11 prints its version on stdout and a Node security warning naming Node's
+    /// own version on stderr ("Node.js 26.9.0 is below…"). The stream that closed first was read
+    /// first, so health took Node's 26.9.0 as OpenClaw's and offered an Update forever (the
+    /// person's Nightly, 2026-12-14). stdout is read first however the pipes close.
+    #[test]
+    fn a_version_on_stdout_wins_over_a_number_in_a_stderr_warning_that_closed_first() {
+        let script = "printf 'openclaw: SECURITY WARNING: Node.js 26.9.0 is below the patch level\\n' >&2; \
+                      exec 2>&-; sleep 0.3; printf 'OpenClaw 2026.12.11 (15f856a)\\n'";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("openclaw");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let version = super::installed_version(path.to_str().unwrap()).unwrap();
+        assert_eq!(version, "2026.12.11");
+    }
 }
