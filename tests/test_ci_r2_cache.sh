@@ -56,6 +56,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("ETag", '"' + hashlib.md5(data).hexdigest() + '"')
         self.send_header("x-amz-meta-generation", metadata.get(self.target(), "0"))
         self.end_headers()
+        stall = os.path.join(store, "stall-archive")
+        if with_body and "/objects/" in self.target() and os.path.exists(stall):
+            os.unlink(stall)
+            self.wfile.write(data[:len(data) // 2])
+            self.wfile.flush()
+            threading.Event().wait(10)
+            return
         if with_body: self.wfile.write(data)
     def do_GET(self): self.serve(True)
     def do_HEAD(self): self.serve(False)
@@ -113,6 +120,19 @@ grep -q '^cache-hit=false$' <<<"$out" || fail "a prefix match is not an exact hi
 grep -q '^cache-matched-key=family-tool-one$' <<<"$out" || fail "a prefix match must name the key it restored, got: $out"
 diff -r "$WORK/src" "$WORK/dst" >/dev/null || fail "prefix-restored contents differ"
 echo "PASS: a prefix restores the newest key without claiming an exact hit"
+
+# A partial download must not consume a second budget for a retry or prefix hit.
+mkdir -p "$WORK/bounded" "$WORK/bounded-tmp"
+echo keep > "$WORK/bounded/sentinel"
+: > "$WORK/store/stall-archive"
+out="$(CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=3 TMPDIR="$WORK/bounded-tmp" \
+  output_of restore "$WORK/bounded" family-tool-one family-tool-)"
+[[ ! -e "$WORK/store/stall-archive" ]] || fail "the stalled archive was never requested"
+[[ "$out" == "cache-hit=false" ]] || fail "an expired fetch budget must be a miss, got: $out"
+grep -q 'restore fetch budget of 3s exhausted' "$WORK/log" || fail "the timeout was not reported"
+[[ "$(cat "$WORK/bounded/sentinel")" == keep && ! -e "$WORK/bounded/a.txt" ]] || fail "timeout changed the target"
+[[ -z "$(ls -A "$WORK/bounded-tmp")" ]] || fail "timeout left partial downloads"
+echo "PASS: a stalled download and fallback share a deadline and preserve the target"
 
 # Extra tar padding must be consumed so a successful extraction cannot send
 # SIGPIPE to the decompressor under pipefail (notably with macOS bsdtar).
@@ -206,7 +226,7 @@ echo "PASS: keys outside [A-Za-z0-9._-] are rejected"
 lan_dir="$(mktemp -d /tmp/r2lan.XXXXXX)"
 mkfifo "$WORK/lan-ready"
 python3 - "$lan_dir/fetch.sock" "$WORK/lan-ready" "$WORK/lan-log" "$WORK/lan-src" <<'PY' &
-import json, os, shutil, socket, sys
+import json, os, shutil, socket, sys, threading
 path, ready, log, src = sys.argv[1:]
 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.bind(path); server.listen(4)
@@ -216,6 +236,10 @@ while True:
     request = json.loads(conn.makefile().readline())
     open(log, "a").write(json.dumps(request) + "\n")
     mode = open(os.path.join(src, "mode")).read().strip()
+    if mode == "stall":
+        threading.Event().wait(10)
+        conn.close()
+        continue
     if mode == "hit":
         shutil.copy(os.path.join(src, "archive"), request["dest"])
         answer = {"code": 0, "record": {"bytes": os.path.getsize(request["dest"]), "seconds": 0.1, "wait_seconds": 0}}
@@ -265,6 +289,16 @@ grep -q '::warning' "$WORK/log" && fail "the old-broker warning must show once p
 echo miss > "$WORK/lan-src/mode"; rm -rf "$WORK/dst"
 out="$(PATH="$lan_shim:$PATH" output_of restore "$WORK/dst" lan-one)"
 [[ "$out" == "cache-hit=false" ]] || fail "the LAN host's miss is the bucket's miss, got: $out"
+echo stall > "$WORK/lan-src/mode"
+: > "$WORK/lan-log"
+out="$(CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=3 TMPDIR="$WORK/bounded-tmp" PATH="$lan_shim:$PATH" \
+  output_of restore "$WORK/bounded" lan-one lan-)"
+[[ -s "$WORK/lan-log" ]] || fail "the stalled broker was never asked"
+[[ "$out" == "cache-hit=false" ]] || fail "the bucket got a fresh budget after the broker stalled, got: $out"
+grep -q 'restore fetch budget of 3s exhausted' "$WORK/log" || fail "the broker timeout was not reported"
+[[ "$(cat "$WORK/bounded/sentinel")" == keep ]] || fail "broker timeout changed the target"
+[[ -z "$(ls -A "$WORK/bounded-tmp")" ]] || fail "broker timeout left temporary files"
+echo "PASS: a stalled LAN cache cannot consume the job's remaining time"
 kill "$LAN_PID" 2>/dev/null || true; wait "$LAN_PID" 2>/dev/null || true
 rm -rf "$lan_dir"; unset CMUX_LAN_CACHE_SOCKET
 echo "PASS: archives come from the LAN cache host first and fall back to the bucket"
