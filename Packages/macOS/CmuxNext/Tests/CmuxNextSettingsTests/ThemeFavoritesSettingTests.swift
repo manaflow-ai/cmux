@@ -44,13 +44,21 @@ import Testing
         #expect(setting.rotated(daily, today: "2026-10-21", lastDay: nil) == "Nord")
     }
 
-    @Test func aLightAndDarkPairIsLeftAlone() {
-        let pair = root(theme: "light:Rose Pine Dawn,dark:Rose Pine", favorites: [.string("Nord"), .string("Dracula")], rotate: "launch")
-        #expect(setting.rotated(pair, today: "2026-10-20", lastDay: nil) == nil)
-        for spec in ["light:Nord,dark:Nord", "dark:Nord"] {
-            let same = root(theme: spec, favorites: [.string("Nord"), .string("Dracula")], rotate: "launch")
-            #expect(setting.rotated(same, today: "2026-10-20", lastDay: nil) == nil)
+    /// A light and a dark scheme (#80076): each slot turns to the next starred scheme of its own side.
+    /// Nord and Dracula are dark, so the light slot keeps its scheme; a side with fewer than two
+    /// starred schemes keeps its own (cmux-config `backdrop_switch_tests.rs` holds the same cases).
+    @Test func aLightAndDarkPairTurnsEachSideOnItsOwn() {
+        let starred: [JSONValue] = [.string("Nord"), .string("Dracula")]
+        for (spec, want) in [
+            ("light:Rose Pine Dawn,dark:Rose Pine", "light:Rose Pine Dawn,dark:Nord"),
+            ("light:Nord,dark:Nord", "light:Nord,dark:Dracula"),
+            ("dark:Nord", "light:Nord,dark:Dracula"),
+        ] {
+            let pair = root(theme: spec, favorites: starred, rotate: "launch")
+            #expect(setting.rotated(pair, today: "2026-10-20", lastDay: nil) == want, "\(spec)")
         }
+        let oneEach = root(theme: "light:Catppuccin Latte,dark:Nord", favorites: [.string("Nord"), .string("Catppuccin Latte")], rotate: "launch")
+        #expect(setting.rotated(oneEach, today: "2026-10-20", lastDay: nil) == nil)
     }
 
     @Test func dayIsTheLocalCalendarDay() {
