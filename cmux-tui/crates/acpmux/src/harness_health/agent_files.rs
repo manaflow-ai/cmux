@@ -25,7 +25,11 @@
 //!   provider (`core/auth-storage.ts`).
 //! - Cursor CLI: `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`; else
 //!   `<XDG_CONFIG_HOME or ~/.config>/cursor/auth.json` (Linux) or
-//!   `~/.cursor/auth.json` (where macOS keeps one outside the keychain).
+//!   `~/.cursor/auth.json` (where macOS keeps one outside the keychain); else
+//!   the account a login names in `<config dir>/cli-config.json` `authInfo`
+//!   (email and user id, no token; logout clears it), the config dir being
+//!   `CURSOR_CONFIG_DIR`, else `<XDG_CONFIG_HOME>/cursor`, else `~/.cursor`.
+//!   On macOS the token itself stays in the keychain, which is not read.
 //! - Copilot CLI: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`; else
 //!   a signed-in user in `<COPILOT_HOME or ~/.copilot>/config.json`
 //!   (`lastLoggedInUser`, `loggedInUsers`; the token itself is in the
@@ -106,6 +110,7 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
         "cursor" => vec![
             dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
             home.join(".cursor/auth.json"),
+            cursor_config_dir(env, &home).join(CURSOR_CLI_CONFIG),
         ],
         "copilot" | "github-copilot-cli" => {
             vec![dir("COPILOT_HOME", home.join(".copilot")).join("config.json")]
@@ -195,14 +200,44 @@ fn oauth_account_stamp(path: &Path, len: u64) -> Option<(u64, u64)> {
     let obj = v.as_object()?;
     let account = oauth_token_identity(&v)?;
     let auth_method = obj.get("auth_method").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    Some((OAUTH_IDENTITY_TAG, identity_hash(&[auth_method.as_bytes(), &[0u8], account.as_bytes()])))
+}
+
+/// FNV-1a over `parts`: a stable stamp for a non-secret account identity.
+fn identity_hash(parts: &[&[u8]]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in [auth_method.as_bytes(), &[0u8], account.as_bytes()] {
-        for &b in part {
+    for part in parts {
+        for &b in *part {
             hash ^= u64::from(b);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
     }
-    Some((OAUTH_IDENTITY_TAG, hash))
+    hash
+}
+
+/// Cursor CLI's settings file, which also names the signed-in account (`authInfo`).
+const CURSOR_CLI_CONFIG: &str = "cli-config.json";
+
+/// Cursor CLI's config folder, by its own rule: `CURSOR_CONFIG_DIR`, else
+/// `<XDG_CONFIG_HOME>/cursor`, else `~/.cursor`.
+fn cursor_config_dir(env: &BTreeMap<String, String>, home: &Path) -> PathBuf {
+    let named = |key: &str| env.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
+    match (named("CURSOR_CONFIG_DIR"), named("XDG_CONFIG_HOME")) {
+        (Some(dir), _) => PathBuf::from(dir),
+        (None, Some(xdg)) => PathBuf::from(xdg).join("cursor"),
+        (None, None) => home.join(".cursor"),
+    }
+}
+
+/// The account a Cursor login names in `cli-config.json` (`authInfo` email, else user or auth
+/// id; never a token). None while signed out: logout clears `authInfo`.
+fn cursor_account(config: &Value) -> Option<String> {
+    let info = config.get("authInfo")?;
+    ["email", "userId", "authId"].iter().find_map(|key| match info.get(*key)? {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
 }
 
 fn is_refreshing_oauth_token_file(family: &str, path: &Path) -> bool {
@@ -237,6 +272,15 @@ pub(crate) fn auth_fingerprint(
                     && let Some(identity) = oauth_account_stamp(&path, meta.len())
                 {
                     return Some(identity);
+                }
+                // Cursor's settings share the file with its account: only the account counts.
+                if meta.is_file()
+                    && family == "cursor"
+                    && path.file_name().is_some_and(|n| n == CURSOR_CLI_CONFIG)
+                    && let Some(config) = read_json(&path)
+                {
+                    let account = cursor_account(&config).unwrap_or_default();
+                    return Some((OAUTH_IDENTITY_TAG, identity_hash(&[account.as_bytes()])));
                 }
                 let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
                 let modified_ns = u64::try_from(since.as_nanos()).ok()?;
@@ -310,6 +354,12 @@ pub(super) fn file_auth(
             .into_iter()
             .find(|file| non_empty(file))
             .map(holds)
+            .or_else(|| {
+                let file = cursor_config_dir(env, &home).join(CURSOR_CLI_CONFIG);
+                cursor_account(&read_json(&file)?).map(|_| {
+                    signed_in(format!("{} names a signed-in account", file.display()))
+                })
+            })
         }),
         "copilot" => set(&["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]).or_else(|| {
             let file = dir("COPILOT_HOME", home.join(".copilot")).join("config.json");
