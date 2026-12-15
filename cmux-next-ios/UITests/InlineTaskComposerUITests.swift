@@ -191,6 +191,29 @@ final class InlineTaskComposerUITests: XCTestCase {
         }
     }
 
+    /// Every file kind's tile (PDF, video, text, code, sheet, archive) beside a photo, its remove
+    /// buttons inside each attachment, captured at the strip's start and scrolled to its end.
+    @MainActor
+    func testAttachmentStripShowsEachFileKind() {
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .dark ? "dark" : "light"
+            let app = launch(environment: ["CMUX_MOBILE_TASK_DRAFT_IMAGES": "1", "CMUX_MOBILE_TASK_DRAFT_FILES": "6"])
+            XCTAssertTrue(waitForField(app).waitForExistence(timeout: 30))
+            tapCapsule(app)
+            let strip = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.attachments").firstMatch
+            XCTAssertTrue(strip.waitForExistence(timeout: 5), "the strip\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Remove assets.zip"].exists, "the sixth file in the strip\n\(app.debugDescription)")
+            settle()
+            shoot(app, "\(mode)-13-file-kinds-start")
+            strip.swipeLeft()
+            strip.swipeLeft()
+            settle()
+            shoot(app, "\(mode)-14-file-kinds-end")
+            app.terminate()
+        }
+    }
+
     // MARK: Helpers
 
     @MainActor
