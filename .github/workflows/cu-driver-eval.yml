@@ -1,0 +1,161 @@
+name: cu driver eval
+
+# The Computer Use eval, every day at the feat-cmux-next tip: the CU hill-climb suite (evals/computer-use, its macOS
+# prereg prereg-cu-hill-climb-macos.json: 20 tasks x 3 trials, arm cmux-cu, claude opus) against the newest NEXT
+# Nightly, in a pinned SIP-off macOS VM on one CI fleet Mac (scripts/measure/cu-driver-bench.sh suite=cueval,
+# scripts/measure/cu-driver-eval/cueval-guest.sh). cmux#37003 removed the old copy of this file with the cmux-cua
+# helper its input A/B drove, and nothing took its place: main's cu-driver-eval-dispatch.yml found no workflow
+# here, printed "no cu driver eval to start" and passed every day from 2026-11-19, so Computer Use had no
+# scheduled eval for weeks behind a green check (run 49528324291). The suite it runs now is the harness RFD 0305
+# section 7a reuses.
+#
+# Scheduled workflows run only from the default branch, so main's dispatcher starts this one; it has no cron of its
+# own. It goes through the packed controller slot, which only hands the step to the fleet with `cmux-ci run`: an
+# exclusive measurement step on any measure Mac with a console session (gui-session-v1), never one pinned host.
+# Report only, no score gate: the job uploads results.jsonl and a summary (success, p50 wall, tokens per task). A
+# run that brings back no result rows, or is blocked before the first trial, is never green.
+
+on:
+  workflow_dispatch:
+    inputs:
+      reps:
+        description: "trials per task (3 is the registered prereg run; another number runs it unregistered)"
+        default: "3"
+      tasks:
+        description: "comma list of task ids (empty: the prereg's 20; any list runs it unregistered)"
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cu-driver-eval
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  eval:
+    if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
+    permissions:
+      contents: read
+      actions: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
+    # The fleet queue wait (bounded by QUEUE_TIMEOUT, 4 h), then the step (--timeout 7200), then 20 min for the
+    # checkout, the summary and the upload.
+    timeout-minutes: 400
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          # The dispatched commit: the daily run is dispatched on feat-cmux-next, so this is its tip. The worker runs
+          # only the reviewed copy of cu-driver-bench.sh, the one on feat-cmux-next or main.
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          submodules: false
+          # A thin client: only the fleet client action and its fetch. The measure worker checks the tree out itself.
+          filter: blob:none
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch the fleet client
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      - name: eval on a CI fleet Mac
+        id: eval
+        env:
+          REPS: ${{ inputs.reps || '3' }}
+          TASKS: ${{ inputs.tasks || '' }}
+          # The team's Claude route the VM's agent reaches through the worker (cu-driver-bench.sh base_url=).
+          BASE_URL: ${{ vars.CU_EVAL_BASE_URL }}
+          # Seconds the step may wait in the fleet queue (see timeout-minutes above).
+          QUEUE_TIMEOUT: "14400"
+        run: |
+          set -uo pipefail
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          if ! [[ -x "$client" ]]; then
+            echo "::error title=cu driver eval::$client is not installed on runner $RUNNER_NAME; the eval did not run."
+            exit 127
+          fi
+          if ! [[ "$BASE_URL" =~ ^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]; then
+            echo "::error title=cu driver eval::repository variable CU_EVAL_BASE_URL is unset or not http://HOST[:PORT]; the suite's agent has no model route, so nothing ran."
+            exit 1
+          fi
+          [[ "$REPS" =~ ^[1-9][0-9]?$ && "$TASKS" =~ ^[a-z0-9,-]*$ ]] || { echo "::error title=cu driver eval::reps is 1..99, tasks a comma list of task ids"; exit 2; }
+          sha="$(git rev-parse HEAD)"
+          log="$RUNNER_TEMP/eval.log"
+          status=0
+          args=(--arg=suite=cueval --arg="base_url=$BASE_URL" --arg=budget_s=7200 --arg="reps=$REPS")
+          [[ -n "$TASKS" ]] && args+=(--arg="arena_tasks=$TASKS")
+          queue=()
+          "$client" run --help 2>/dev/null | grep -q -- --queue-timeout && queue=(--queue-timeout "$QUEUE_TIMEOUT")
+          # Any measure Mac with a console session: never one pinned host.
+          "$client" run --class exclusive --measurement --label measure --label gui-session-v1 ${queue[@]+"${queue[@]}"} \
+            --script scripts/measure/cu-driver-bench.sh --ref "$sha" --timeout 7200 \
+            --artifact artifacts/cu-driver-eval.tgz "${args[@]}" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+          step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
+          if [[ "$status" -eq 75 && -n "$step" ]]; then
+            echo "::error title=cu driver eval::step $step waited past ${QUEUE_TIMEOUT} s in the fleet queue; cancelled, nothing measured"
+            "$client" cancel "$step" --reason "cu-driver-eval: queue wait past ${QUEUE_TIMEOUT} s (run $GITHUB_RUN_ID)" >/dev/null || true
+          fi
+          mkdir -p artifacts
+          if [[ -n "$step" ]]; then
+            "$client" artifact "$step" artifacts/cu-driver-eval.tgz || "$client" artifact --failed "$step" artifacts/cu-driver-eval.tgz || true
+          fi
+          out=artifacts/cu-driver-eval
+          [[ -s artifacts/cu-driver-eval.tgz ]] && tar -xzf artifacts/cu-driver-eval.tgz -C artifacts
+          if [[ -s "$out/cueval/results.jsonl" ]]; then
+            python3 -I - "$out/cueval/results.jsonl" "$out/summary.md" <<'EOF'
+          import json, statistics, sys
+          rows = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+          ok = sum(1 for r in rows if r.get("success") is True)
+          walls = [r["wall_s"] for r in rows if isinstance(r.get("wall_s"), (int, float))]
+          tokens = [(r.get("input_tokens") or 0) + (r.get("output_tokens") or 0) for r in rows]
+          tasks = {}
+          for r in rows:
+              t = tasks.setdefault(r.get("task", "?"), [0, 0])
+              t[0] += 1 if r.get("success") is True else 0
+              t[1] += 1
+          med = lambda v: round(statistics.median(v), 1) if v else "-"
+          lines = ["## Computer Use eval (cueval, arm cmux-cu)", "",
+                   f"success {ok}/{len(rows)}, p50 wall {med(walls)} s, p50 tokens {med(tokens)}", "",
+                   "| task | success |", "|---|---|"]
+          lines += [f"| {name} | {s}/{n} |" for name, (s, n) in sorted(tasks.items())]
+          open(sys.argv[2], "w").write("\n".join(lines) + "\n")
+          print(f"CU-EVAL success {ok}/{len(rows)} p50_wall_s {med(walls)}")
+          EOF
+            cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            blocked=$(cat "$out/cueval/blocked.txt" 2>/dev/null || python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("blocked", ""))' "$out/vm.json" 2>/dev/null || true)
+            no_worker="$(grep -m1 -o -E 'failed on no worker: .*' "$log" | cut -c1-300 || true)"
+            if [[ -n "$no_worker" ]]; then
+              echo "::error title=infra fault::cu driver eval: step ${step:-none} ${no_worker}; nothing measured"
+              exit 3
+            fi
+            echo "::error title=cu driver eval::no result rows came back (step ${step:-none}, exit $status)${blocked:+: $blocked}"
+            # A run with no results is never green, whatever the step's own exit.
+            [[ "$status" -eq 0 ]] && status=1
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: cu-driver-eval
+          path: |
+            artifacts/cu-driver-eval/summary.md
+            artifacts/cu-driver-eval/vm.json
+            artifacts/cu-driver-eval/cueval/results.jsonl
+            artifacts/cu-driver-eval/cueval/calls.jsonl
+            artifacts/cu-driver-eval/cueval/run.json
+            artifacts/cu-driver-eval/cueval/blocked.txt
+            artifacts/cu-driver-eval/cueval/doctor.txt
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
