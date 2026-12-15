@@ -34,6 +34,9 @@ public struct WorkspaceSpawn: Sendable {
     /// False places a section create at the setting's top or bottom without inheriting the
     /// current workspace's group. The after-current setting still uses the current workspace.
     public var placesFromCurrent = true
+    /// False for window-frame docks that never appear as left-sidebar rows: skips pending
+    /// stand-in rows, sidebar slot placement, and group unfolding on create.
+    public var listsInSidebar = true
     public var onListed: (@MainActor @Sendable (String, any WorkspaceSpawnSidebar) -> Void)?
     public var opensNewTabPage = false
     public var firstChat: AgentPaneSeed?

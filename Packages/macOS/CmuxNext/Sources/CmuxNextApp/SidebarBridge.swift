@@ -63,7 +63,7 @@ final class SidebarBridge {
         self.services = services
         self.state = state
         let frames = FrameBatcher(owner: "SidebarRows", budgeted: .visible, on: services.mainWork) // yields to input/motion holds
-        rowFeed = SidebarRowFeed(schedule: { frames.scheduleFrame($0) }, keeps: { [weak services, weak state] id in state.map { services?.windows.registry.value.lists(id.rawValue, in: $0.id) == true } ?? false })
+        rowFeed = SidebarRowFeed(schedule: { frames.scheduleFrame($0) }, keeps: { [weak services, weak state] id in state.map { !$0.dockedWorkspaceIDs.contains(id.rawValue) && services?.windows.registry.value.lists(id.rawValue, in: $0.id) == true } ?? false })
         container = SidebarContainerView(model: model)
         model.onIntent = { [weak self] intent in self?.handle(intent) }
         model.chatMoveTargets = { [weak self] id in self.map { ChatMoveDrop(host: $0.services).targets(of: id) } ?? [] }
@@ -172,8 +172,8 @@ final class SidebarBridge {
             guard let self else { return }
             self.model.sectionCustomization = projection
             self.showProfiles(profiles, active: active, launching: launching)
-            let creating = PendingWorkspaceRows.shared.rows(in: windowState.id).filter { row in
-                windowState.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true
+            let docked = windowState.dockedWorkspaceIDs, creating = PendingWorkspaceRows.shared.rows(in: windowState.id).filter { row in
+                !docked.contains(row.id) && (windowState.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true)
             }
             BenchSpans.measure("sidebar.pass") { self.show(decor.decorated(feed.fill(sections), decorations.0, version: decorations.1), shownAt: shownAt, layout: shown, launching: launching, failed: failed,
                                                            creating: creating) }
@@ -187,6 +187,7 @@ final class SidebarBridge {
             guard !PendingWorkspaceRows.shared.rows.isEmpty else { return }
             PendingWorkspaceRows.shared.forget(in: windowState.id, listed: SidebarRowSection.listed(PendingWorkspaceRows.shared.watchedIDs, in: sections),
                                                held: { machines.workspace(id: $0) != nil }) { id in
+                if windowState.dockedWorkspaceIDs.contains(id) { return true }
                 if let owner = registry.value.owner(of: id), owner != windowState.id, !registry.value.isGuest(id, in: windowState.id) { return true }
                 guard let workspace = WindowProfiles.qualified(id, machines: machines), let membership = WindowProfiles.membership(machines) else { return false }
                 return PendingWorkspaceRows.shared.unpinned.contains(id) ? !membership.contains(workspace, in: windowState.profileID) : membership.pinned(workspace).map { $0 != windowState.profileID } ?? false // unpinned: its space no longer lists it
@@ -194,8 +195,8 @@ final class SidebarBridge {
         }
         PendingWorkspaceRows.shared.redraws.add(self) { [weak self] in
             guard let self, let id = self.state?.id else { return }
-            let creating = PendingWorkspaceRows.shared.rows(in: id).filter { row in
-                self.state?.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true
+            let docked = self.state?.dockedWorkspaceIDs ?? [], creating = PendingWorkspaceRows.shared.rows(in: id).filter { row in
+                !docked.contains(row.id) && (self.state?.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true)
             }
             BenchSpans.measure("sidebar.pendingRow.show") { self.rows.show(creating: (creating, NewWorkspacePlacements.home(services.machines))) }
             self.selectionHold.flush() // a selection waiting on the new row takes it in this turn, as `show` does
@@ -205,7 +206,7 @@ final class SidebarBridge {
         model.spaceSections = { [weak windowState, spaceCache] key in
             guard let windowState else { return [] }
             return spaceCache.sections(for: key) {
-                Self.sections(machines, doc: services.sidebarDoc, members: registry.members(of: windowState.id), profile: ProfileID(rawValue: key.rawValue),
+                Self.sections(machines, doc: services.sidebarDoc, members: registry.members(of: windowState.id).filter { !windowState.dockedWorkspaceIDs.contains($0) }, profile: ProfileID(rawValue: key.rawValue),
                               selection: windowState.selection,
                               newTabPages: Self.newTabPages(agentTabs, in: machines.local.store), muted: notifications.preferences.mutedWorkspaces,
                               top: SidebarTopProjection.make(layout, machines: machines, room: key.rawValue), pageFace: services.sidebarPageFace,
@@ -222,7 +223,7 @@ final class SidebarBridge {
             }
         }
         // One selection: the shown page's top item, else the shown workspace.
-        sameTurn.observe({ SidebarNavigation.selectedItem(page: state.page, workspace: state.workspaceID,
+        sameTurn.observe({ SidebarNavigation.selectedItem(page: state.page, workspace: state.sidebarWorkspace(members: registry.members(of: state.id)),
                                                           creationRow: nil,
                                                           layout: SidebarRows.visibleLayout(layout.document), room: state.profileID.rawValue,
                                                           refs: WorkspaceLayoutRefs(machines: machines), home: services.home.dockedHomeID(in: state),
@@ -337,7 +338,8 @@ final class SidebarBridge {
                              workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                                  AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
                              }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
-        var sections = Self.sections(machines, doc: doc, members: registry.members(of: window.id), profile: window.profileID,
+        let docked = window.dockedWorkspaceIDs
+        var sections = Self.sections(machines, doc: doc, members: registry.members(of: window.id).filter { !docked.contains($0) }, profile: window.profileID,
                                      selection: window.selection, newTabPages: newTabPages, rowNewTabPages: rowNewTabPages, muted: muted, mutedCells: mutedCells, top: top,
                                      pageFace: pageFace, tabTitle: tabTitle, rows: rows, listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces)
         // cmux.json `workspaceGroups.byCwd`: a configured group's color and icon.

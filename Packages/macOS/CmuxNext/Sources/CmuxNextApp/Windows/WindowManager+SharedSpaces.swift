@@ -31,8 +31,9 @@ extension WindowManager {
         for other in registry.windows where other.id != id && sharesSpaces(other.id, in: registry) && instance(ofWindow: other.id) == spaceInstance {
             let key = other.id + "\u{1F}" + profile.rawValue
             if let known = cache[key] { shared += known; continue }
+            let docked = states[other.id]?.dockedWorkspaceIDs ?? []
             let owned = WindowProfiles.visible(other.ownedIDs, profile: profile, machines: machines).filter { workspace in
-                WindowProfiles.qualified(workspace, machines: machines) != nil && services.workspace(id: workspace)?.isAnyHome != true
+                !docked.contains(workspace) && WindowProfiles.qualified(workspace, machines: machines) != nil && services.workspace(id: workspace)?.isAnyHome != true
             }
             cache[key] = owned
             shared += owned

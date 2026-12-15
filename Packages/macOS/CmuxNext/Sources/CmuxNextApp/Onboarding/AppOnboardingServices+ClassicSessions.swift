@@ -39,6 +39,7 @@ extension AppOnboardingServices {
     func importClassicWorkspace(_ saved: ClassicSessionWorkspace, into target: String, frame: CGRect?,
                                 summary: inout ClassicImportSummary, unreachable: inout Set<String>,
                                 resumes: inout [SurfaceID: ClassicSessionAgent], on host: DaemonService? = nil,
+                                key: WorkspaceKey? = nil, listsInSidebar: Bool = true,
                                 created: (String) async -> Void) async throws -> String? {
         let windows = services.windows
         let logger = services.daemon.logger
@@ -68,11 +69,9 @@ extension AppOnboardingServices {
             // Recreated in their saved order: each one after the last loose row. An
             // explicit slot, because the daemon itself puts a new workspace at the
             // `workspaces.newPlacement` slot (after the current workspace by default).
-            var spawn = WorkspaceSpawn(cwd: saved.workingDirectory, name: saved.name)
-            spawn.slot = .bottom(anchor: nil)
-            // That slot goes through the personal placement queue once the daemon lists the workspace.
+            var spawn = WorkspaceSpawn(cwd: saved.workingDirectory, name: saved.name, key: key); spawn.listsInSidebar = listsInSidebar
             let listed = FirstOutcome<Void>()
-            spawn.onListed = { _, _ in listed.resolve(()) }
+            if listsInSidebar { spawn.slot = .bottom(anchor: nil); spawn.onListed = { _, _ in listed.resolve(()) } }
             // The workspace's first terminal is the first tab's.
             if case .terminal(let cwd, let replay)? = node.tabs.first {
                 spawn.cwd = cwd ?? saved.workingDirectory
@@ -86,7 +85,7 @@ extension AppOnboardingServices {
                                                    daemon: daemon, connection: connection)
             // The run sets the workspace's classic group next. A slot placement still queued would land after
             // that, take the workspace out of the group again and delete the group it emptied (#26153).
-            await Self.placementLanded(listed, queue: services.personalPlacements, doc: services.sidebarDoc)
+            if listsInSidebar { await Self.placementLanded(listed, queue: services.personalPlacements, doc: services.sidebarDoc) }
             summary.opened += 1
             return id
         } catch {
@@ -280,25 +279,27 @@ extension AppOnboardingServices {
         try await client.record(.workspace(key: saved.key, stage: .pending))
         var summary = ClassicImportSummary(), unreachable = run.unreachable
         defer { run.outcome.summary.merge(summary); run.unreachable.formUnion(unreachable) }
-        let quiet = ActionRunScope(origin: .user, allowsViewChange: false)
-        let made: String?
-        var resumes: [SurfaceID: ClassicSessionAgent] = [:]
+        let quiet = ActionRunScope(origin: .user, allowsViewChange: false), key = WorkspaceKey.generate()
+        if let controller = services.windows.controller(for: target) { controller.frameDockWhenReported(key.rawValue, at: .right, hidden: true) }
+        else { services.windows.states[target]?.pendingDockIDs.insert(key.rawValue) }
+        let made: String?; var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         do {
             made = try await ActionRunScope.$current.withValue(quiet) { // concurrency-allow: binds quiet claim inside this run's task
                 try await importClassicWorkspace(saved, into: target, frame: frame, summary: &summary,
-                                                 unreachable: &unreachable, resumes: &resumes) { id in
+                                                 unreachable: &unreachable, resumes: &resumes, key: key, listsInSidebar: false) { id in
                     _ = try? await client.record(.workspace(key: saved.key, stage: .created, nextWorkspace: id))
                 }
             }
         } catch {
+            services.windows.controller(for: target)?.dockState.cancelReservation(key.rawValue); services.windows.states[target]?.pendingDockIDs.remove(key.rawValue)
             run.lastError = error; run.outcome.failures[saved.key] = String(describing: error)
             return
         }
-        guard let made else { return }
+        guard let made else { services.windows.controller(for: target)?.dockState.cancelReservation(key.rawValue); services.windows.states[target]?.pendingDockIDs.remove(key.rawValue); return }
         if let controller = services.windows.controller(for: target) {
             controller.frameDockWhenReported(made, at: .right, hidden: true)
         } else if let state = services.windows.states[target] {
-            state.docks.dock(made, at: .right, hidden: true)
+            state.docks.dock(made, at: .right, hidden: true); state.pendingDockIDs.remove(key.rawValue)
             services.windows.recordSaver.stateDidChange(state)
         }
         try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made, resumes: resumes))

@@ -98,8 +98,8 @@ Invariants:
 | --- | --- |
 | W1 | At most one dock per edge. Docking a workspace on an occupied edge replaces the old one (it goes back to the sidebar, not closed). |
 | W2 | A workspace is in at most one place of one window: one dock, or the stage. Docking the stage's workspace moves the stage to the most recently shown other workspace (a new one when there is none). |
-| W3 | A docked workspace is listed by its window (`workspace_keys`), so the sidebar shows it, marked with its edge; closing it or moving it to another window removes its dock in the same turn. |
-| W4 | Selecting a docked workspace (sidebar, palette, CLI `workspace select`) focuses it in its dock and never moves it to the stage; a hidden dock shows again. |
+| W3 | A docked workspace stays owned by its window (`workspace_keys`), while the left sidebar omits it while docked (hidden or shown) and keeps the stage's row highlighted when the dock has focus; undocking or displacing it returns it to the sidebar, and closing it or moving it to another window removes its dock in the same turn. |
+| W4 | Selecting a docked workspace (palette, CLI `workspace select`) focuses it in its dock and never moves it to the stage; a hidden dock shows again. |
 | W5 | The stage shows the last selected workspace that is not docked (`stage_key` while a dock holds focus). |
 | W6 | Extents are permille of the frame; each client clamps to its own maximum share: side docks at most 1/2 each (2/5 with both), bands at most 1/2 (1/3 with both), never below one pane's minimum. The record never stores points. |
 | W7 | Orientation changes only corner ownership and dock lengths, never membership, order or extents (layout-model.md E7, one level up). |

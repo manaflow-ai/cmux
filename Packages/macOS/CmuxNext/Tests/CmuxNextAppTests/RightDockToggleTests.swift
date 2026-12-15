@@ -4,6 +4,7 @@ import CmuxNextActions
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
+import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -289,5 +290,163 @@ struct RightDockToggleTests {
         #expect(right.layer?.borderWidth == 0 && right.layer?.shadowOpacity == 0 && rim(of: right) != nil)
         #expect(float.layer?.borderWidth == 0 && (float.layer?.shadowOpacity ?? 0) > 0 && rim(of: float) != nil)
         #expect(stage.layer?.borderWidth == 0 && rim(of: stage) == nil)
+    }
+
+    // MARK: - Left sidebar exclusion & stage selection
+
+    /// A docked workspace never appears as a row in the left sidebar while open or after Cmd-Opt-B hides it;
+    /// displacing or undocking returns it to the sidebar.
+    @Test func dockedWorkspaceStaysHiddenFromLeftSidebarAcrossShowHideUndockAndDisplacement() async throws {
+        try await WindowDockWindowTests.withDocks {
+            let f = try await Fixture(keys: WindowDockWindowTests.keys, tree: WindowDockWindowTests.tree())
+            defer { f.close() }
+            AppActions.bind(f.services)
+            let registry = f.services.registry
+
+            #expect(f.model.allWorkspaces.map(\.id.rawValue).contains("k0"))
+
+            f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
+            f.controller.dockWorkspace("k0", at: .right)
+            f.frame()
+            #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains("k0"), "open right dock should not list in left sidebar")
+            #expect(f.model.allWorkspaces.map(\.id.rawValue) == ["k1", "k2", "k3"])
+
+            // Cmd-Opt-B hides the right dock; it must stay absent from the left sidebar.
+            #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
+            f.frame()
+            #expect(f.state.docks.dock(at: .right)?.hidden == true)
+            #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains("k0"), "hidden right dock should stay out of left sidebar")
+            #expect(f.services.autoArchiveShownWorkspaces().contains("k0"), "hidden dock stays protected from auto-archive")
+
+            // Cmd-Opt-B opens it again; still absent from the left sidebar.
+            #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
+            f.frame()
+            #expect(f.shown == ["k0", "k1"])
+            #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains("k0"))
+
+            // Displacing k0 on the right edge with k2 returns k0 to the sidebar and hides k2 (W1).
+            f.controller.dockWorkspace("k2", at: .right)
+            f.frame()
+            #expect(f.model.allWorkspaces.map(\.id.rawValue).contains("k0"), "displaced dock should return to left sidebar")
+            #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains("k2"), "newly docked workspace should leave left sidebar")
+
+            // Undocking k2 returns it to the sidebar.
+            #expect(f.controller.undockWorkspace("k2", show: false))
+            f.frame()
+            #expect(f.model.allWorkspaces.map(\.id.rawValue).contains("k2"), "undocked workspace should return to left sidebar")
+        }
+    }
+
+    /// Focusing the Dock keeps the stage row highlighted in the left sidebar, steps from the stage workspace
+    /// (never jumping to index 0), skips the Dock in last-used recency, and lets activating the highlighted stage
+    /// row (e.g. Cmd-1..9) move focus back out of the Dock.
+    @Test func focusingDockKeepsStageHighlightedAndAllowsSidebarNavigationBack() async throws {
+        try await WindowDockWindowTests.withDocks {
+            let f = try await Fixture(keys: WindowDockWindowTests.keys, tree: WindowDockWindowTests.tree())
+            defer { f.close() }
+            AppActions.bind(f.services)
+            let registry = f.services.registry
+
+            f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
+            f.controller.dockWorkspace("k0", at: .right)
+            f.frame()
+
+            #expect(registry.perform("window.focusDock", invocation: ActionInvocation(origin: .user)))
+            f.frame()
+            #expect(f.state.workspaceID == "k0")
+            #expect(f.model.selectedItem == .workspace(WorkspaceID("k1")), "focusing the dock should keep stage selected in sidebar")
+            #expect(f.state.lastUsedWorkspace != "k0")
+
+            // Stepping forward from the focused Dock steps from stage k1 -> k2.
+            SidebarNavigation.step(by: 1, f.services)
+            f.frame()
+            #expect(f.state.workspaceID == "k2")
+            #expect(f.shown == ["k0", "k2"])
+
+            // Focus the Dock again, then activate the already-highlighted stage row k2 to return focus.
+            #expect(registry.perform("window.focusDock", invocation: ActionInvocation(origin: .user)))
+            f.frame()
+            #expect(f.state.workspaceID == "k0")
+            #expect(f.model.selectedItem == .workspace(WorkspaceID("k2")))
+
+            SidebarNavigation.activate(.workspace(WorkspaceID("k2")), in: f.controller, f.services)
+            f.frame()
+            #expect(f.state.workspaceID == "k2", "activating the highlighted stage row should move focus back from the dock")
+        }
+    }
+
+    /// A pending dock reservation never shows a stand-in row in the left sidebar, leaving a space while focused
+    /// in the Dock remembers the stage workspace, and closing the stage skips the hidden Dock during selection repair.
+    @Test func pendingDockRowSpaceMemoryAndSelectionRepairStayClean() async throws {
+        try await WindowDockWindowTests.withDocks {
+            let f = try await Fixture(keys: WindowDockWindowTests.keys, tree: WindowDockWindowTests.tree())
+            defer { f.close() }
+
+            f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
+            f.controller.dockWorkspace("k0", at: .right)
+            f.frame()
+
+            // Pending dock reservation hides any stand-in row immediately before drain.
+            let pendingID = "pending-dock-ws"
+            f.controller.dockState.reserve(pendingID, at: .left)
+            PendingWorkspaceRows.shared.add(creating: pendingID, window: f.state.id,
+                                            machine: MachineID(f.services.machines.local.machineID),
+                                            name: "Dock", opensPage: false, slot: nil, byDefault: nil)
+            defer {
+                f.controller.dockState.cancelReservation(pendingID)
+                PendingWorkspaceRows.shared.remove(pendingID)
+            }
+            f.frame()
+            #expect(f.state.dockedWorkspaceIDs.contains(pendingID))
+            #expect(!f.model.allWorkspaces.map(\.id.rawValue).contains(pendingID), "pending dock should not render a sidebar row")
+
+            // Leaving a space while focused in the Dock remembers the stage workspace (k1), not the Dock (k0).
+            f.services.windows.show(workspaceID: "k0", in: f.state, from: .thisWindow)
+            f.frame()
+            #expect(f.state.workspaceID == "k0")
+            let defaultRoom = f.state.profileID
+            f.state.enterProfile(ProfileID(rawValue: "other-space"))
+            #expect(f.state.profileWorkspaces[defaultRoom] == "k1")
+            f.state.enterProfile(defaultRoom)
+
+            // Hiding the Dock and removing the active stage workspace repairs selection to a free workspace, never the hidden Dock.
+            f.controller.toggleDock(.right, cwd: nil)
+            f.frame()
+            #expect(f.state.workspaceID == "k1")
+            f.services.windows.transition { $0.remove(["k1"]) }
+            f.frame()
+            #expect(f.state.workspaceID != "k0", "selection repair should skip a hidden docked workspace when free workspaces exist")
+            #expect(f.state.workspaceID == "k2" || f.state.workspaceID == "k3")
+        }
+    }
+
+    /// Another window sharing the same space never lists this window's docked workspace as a guest, and
+    /// focusing a Dock created in another space does not yank the window back to that space.
+    @Test func dockedWorkspaceIsExcludedFromSharedSpacesAndKeepsCurrentSpaceOnFocus() async throws {
+        try await WindowDockWindowTests.withDocks {
+            let services = try GatherWindowsTests.services()
+            defer { GatherWindowsTests.closeAll(services) }
+            // k0, k1 live in room0; k2, k3 live in room1. `here` holds k2 in room1 so switching `here` to room1 keeps `there` open.
+            let here = try GatherWindowsTests.open(["k0", "k1", "k2"], services)
+            let there = try GatherWindowsTests.open(["k3"], services)
+            services.windows.switchProfile(GatherWindowsTests.rooms[0], in: there.state)
+            #expect(services.windows.registry.value.isGuest("k0", in: there.state.id))
+
+            // Docking k0 in `here` removes it from `there`'s shared guests immediately.
+            services.windows.show(workspaceID: "k1", in: here.state, from: .thisWindow)
+            here.dockWorkspace("k0", at: .right)
+            #expect(!services.windows.registry.value.isGuest("k0", in: there.state.id), "docked workspace leaked as a guest into another window")
+            #expect(services.windows.registry.value.isGuest("k1", in: there.state.id))
+
+            // Switching `here` to room1 and focusing its Dock (whose workspace lives in room0) keeps `here` on room1.
+            services.windows.switchProfile(GatherWindowsTests.rooms[1], in: here.state)
+            #expect(here.state.profileID == GatherWindowsTests.rooms[1])
+            services.windows.select("k0", in: here.state)
+            #expect(here.state.profileID == GatherWindowsTests.rooms[1], "focusing the dock switched the window's space")
+
+            // Undocking k0 returns it to `there`'s shared guests.
+            #expect(here.undockWorkspace("k0", show: false))
+            #expect(services.windows.registry.value.isGuest("k0", in: there.state.id), "undocked workspace did not return to shared space")
+        }
     }
 }

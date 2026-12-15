@@ -82,14 +82,15 @@ extension WindowManager {
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
                 state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
             }
-            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
-            // A window waiting for the workspace it just created in a new
-            // or empty room keeps that room (asked only when the room shows nothing).
+            let docked = state.dockedWorkspaceIDs
+            let allVisible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
+            var visible = allVisible.filter { !docked.contains($0) || $0 == state.workspaceID }
             if visible.isEmpty, !claims.pending.values.contains(window.id),
-               let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) {
+               let fallback = WindowProfiles.fallback(for: state, members: members().filter { !docked.contains($0) }, machines: machines) {
                 state.enterProfile(fallback)
-                visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry)
+                visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry).filter { !docked.contains($0) }
             }
+            if visible.isEmpty { visible = allVisible }
             // A room change shows the workspace last shown in that room. A top page over a workspace that left stays up (a chat Bring Back took).
             var wanted = preferred[window.id] ?? [], gone = state.workspaceID.map { !visible.contains($0) } ?? false
             if state.profileID != room, let remembered = state.profileWorkspaces[state.profileID] { wanted.append(remembered) }
@@ -122,7 +123,7 @@ extension WindowManager {
         if via != "repair", via != "reconcile-repair", !pinSelections.isEmpty {
             for (id, pending) in pinSelections where pending.window == state.id && id != workspaceID { pinSelections[id] = nil }
         }
-        if let workspaceID { enterProfile(of: workspaceID, in: state) }
+        if let workspaceID, !state.dockedWorkspaceIDs.contains(workspaceID) { enterProfile(of: workspaceID, in: state) }
         if let workspaceID, let machine = services.machines.daemon(forWorkspace: workspaceID)?.machineID { state.machineID = machine }
         state.shownVia = via; state.showWorkspace(workspaceID, keepsCreation: keepsCreation, keepsPage: keepsPage)
         recordSaver.stateDidChange(state)

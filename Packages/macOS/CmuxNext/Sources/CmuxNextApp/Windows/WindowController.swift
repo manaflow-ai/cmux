@@ -54,7 +54,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     }, teardown: { $0.teardown() }, workspace: { $0.workspace }, isReserved: { [weak self] in self?.services.daemon.store.reserves($0) ?? false })
     private(set) lazy var prewarm = WorkspacePrewarmer<WorkspaceContentController>(owner: "WorkspacePrewarm", on: services.mainWork, hooks: prewarmHooks) // what this window likely shows next, warmed within a memory budget (workspace-prewarm-DESIGN.md)
     /// In-memory dock coordination: pending docks, in-flight empty-edge creates, and last shown id (`WindowDockControllerState`).
-    var dockState = WindowDockControllerState()
+    var dockState = WindowDockControllerState() { didSet { if !dockState.pending.isEmpty || !oldValue.pending.isEmpty { state.pendingDockIDs = Set(dockState.pending.keys) } } }
     /// The Chief panel's view (`WindowController+ChiefPanel`), made the first time it shows.
     var chiefPanelView: ChiefPanelView?
     /// A link clicked in the Chief while Home fills the window: until this instant, the next workspace shown gets
@@ -279,7 +279,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         if state.page.map(showTopPage) == true { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         if let requested, services.windows.claims.awaits(requested, in: state.id) { return content == nil ? showConnecting() : () }  // keeps the request
-        let members = services.windows.registry.members(of: state.id)
+        let members = WindowDocks.preferringFree(services.windows.registry.members(of: state.id), docked: state.dockedWorkspaceIDs)
         if let (workspace, daemon) = members.lazy.compactMap({ machines.workspace(id: $0) }).first { state.shownVia = "showWorkspace-fallback"; return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         // Keep what is shown (it stays until the manager closes or refills this window); a window with nothing yet waits.
         if content == nil { showConnecting() }

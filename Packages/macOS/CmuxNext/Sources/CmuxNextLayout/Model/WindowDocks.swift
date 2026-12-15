@@ -72,6 +72,66 @@ public nonisolated struct WindowDocks: Hashable, Sendable {
     /// `workspace` is in a dock (hidden or not).
     public func isDocked(_ workspace: String) -> Bool { edge(of: workspace) != nil }
 
+    /// The workspace IDs held in any dock (hidden or shown).
+    public var workspaceIDs: Set<String> { Set(all.map(\.workspace)) }
+
+    /// The workspace the left sidebar highlights: `focused` unless it is in `docked`, in which case the stage
+    /// workspace (so focusing a dock keeps the stage's row highlighted rather than clearing sidebar selection).
+    public static func sidebarWorkspace(docked: Set<String>, focused: String?, stage: String?,
+                                        recency: [String], listed: @autoclosure () -> [String]) -> String? {
+        guard let focused else { return nil }
+        guard docked.contains(focused) else { return focused }
+        let members = listed()
+        let candidates = Set(members)
+        func free(_ id: String?) -> String? {
+            guard let id, candidates.contains(id), !docked.contains(id) else { return nil }
+            return id
+        }
+        return free(stage) ?? recency.lazy.compactMap(free).first ?? members.lazy.compactMap(free).first
+    }
+
+    /// The workspace to remember for a space when leaving it: `focused` unless it is docked, in which case `stage`.
+    public static func rememberedWorkspace(docked: Set<String>, focused: String?, stage: String?) -> String? {
+        guard let focused else { return nil }
+        return docked.contains(focused) ? stage : focused
+    }
+
+    /// The most recently used non-docked workspace distinct from `focused`.
+    public static func lastUsed(docked: Set<String>, focused: String?, recency: [String]) -> String? {
+        recency.first { $0 != focused && !docked.contains($0) }
+    }
+
+    /// Reorders `members` so free (non-docked) workspaces precede docked ones, preserving relative order.
+    public static func preferringFree(_ members: [String], docked: Set<String>) -> [String] {
+        guard !docked.isEmpty else { return members }
+        return members.filter { !docked.contains($0) } + members.filter { docked.contains($0) }
+    }
+
+    /// Workspaces that may draw beside the focused one: floating docks first (on top), then `viewSet`,
+    /// then non-floating docks, then `stage`, deduplicated in order.
+    public func besideIDs(viewSet: [String], stage: String?, enabled: Bool) -> [String] {
+        let shown = enabled ? visible : []
+        var ids = shown.filter { $0.mode == .overlay }.map(\.workspace) + viewSet
+        ids += shown.filter { $0.mode != .overlay }.map(\.workspace)
+        if enabled, let stage { ids.append(stage) }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
+    }
+
+    /// Workspaces kept visible beside one another (`keepsWorkspaceViewVisible`): empty when neither a dock nor `viewSet` is active.
+    public func keptVisibleIDs(viewSet: [String], stage: String?, enabled: Bool) -> Set<String> {
+        let shown = enabled ? visible : []
+        guard !shown.isEmpty || !viewSet.isEmpty else { return [] }
+        var kept = Set(shown.map(\.workspace) + viewSet)
+        if !shown.isEmpty, let stage { kept.insert(stage) }
+        return kept
+    }
+
+    /// Whether workspace `id` is drawn beside the focused one: in `viewSet`, a shown dock, or `stage`.
+    public func isOnScreenBeside(_ id: String, viewSet: [String], stage: String?, enabled: Bool) -> Bool {
+        viewSet.contains(id) || (enabled && (visible.contains { $0.workspace == id } || stage == id))
+    }
+
     /// Docks `workspace` at `edge` (W1, W2): it leaves any other edge, and the workspace the edge held goes back to the
     /// sidebar. Returns that displaced workspace.
     @discardableResult

@@ -36,28 +36,23 @@ extension WindowController {
         let members = services.windows.registry.members(of: state.id)
         let listed = Set(members)
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
-        var docks = docking ? state.docks : WindowDocks()
-        dockState.drain(into: &docks, docking: docking, alive: alive)
+        var docks = docking ? state.docks : WindowDocks(), nextDockState = dockState
+        nextDockState.drain(into: &docks, docking: docking, alive: alive)
         let home = frameHome
         docks.prune { alive($0) && $0 != home } // Home never docks as a workspace (an older build's record may hold it)
         guard let content, let shown else {
-            if docking, state.docks != docks {
-                state.docks = docks
-                if docks.isEmpty { state.stageWorkspaceID = nil }
-                services.windows.recordSaver.stateDidChange(state)
-            }
-            dockState.lastArrangedShownID = nil
-            clearArrangement()
-            return setOnScreen([])
+            if docking, state.docks != docks { state.docks = docks; if docks.isEmpty { state.stageWorkspaceID = nil }; services.windows.recordSaver.stateDidChange(state) }
+            nextDockState.lastArrangedShownID = nil; dockState = nextDockState
+            clearArrangement(); return setOnScreen([])
         }
-        dockState.revealIfSelectionChanged(shown, in: &docks)
+        nextDockState.revealIfSelectionChanged(shown, in: &docks)
         let stage = docks.isEmpty ? shown : docks.stage(focused: shown, previous: state.stageWorkspaceID,
                                                          recency: state.workspaceRecency, listed: members)
         if docking, state.docks != docks || state.stageWorkspaceID != (docks.isEmpty ? nil : stage) {
-            state.docks = docks
-            state.stageWorkspaceID = docks.isEmpty ? nil : stage
+            state.docks = docks; state.stageWorkspaceID = docks.isEmpty ? nil : stage
             services.windows.recordSaver.stateDidChange(state)
         }
+        dockState = nextDockState
         let set = multi ? state.viewSet.flatMap { stage.map($0.contains) == true ? $0 : nil }?
             .pruned { $0 == stage || alive($0) }
             .flatMap { $0.ids.count > 1 ? $0 : nil } : nil
@@ -176,14 +171,7 @@ extension WindowController {
 
     /// The workspaces that may be on screen beside the shown one: Floating docks first (they are on top), then the
     /// `sidebar.multiView` set, the other docks and the stage's workspace while a dock has the focus.
-    private var besideIDs: [String] {
-        let visible = LayoutTunables.dockedWorkspaces.value ? state.docks.visible : []
-        var ids = visible.filter { $0.mode == .overlay }.map(\.workspace) + (state.viewSet?.ids ?? [])
-        ids += visible.filter { $0.mode != .overlay }.map(\.workspace)
-        if LayoutTunables.dockedWorkspaces.value, let stage = state.stageWorkspaceID { ids.append(stage) }
-        var seen = Set<String>()
-        return ids.filter { seen.insert($0).inserted }
-    }
+    private var besideIDs: [String] { state.docks.besideIDs(viewSet: state.viewSet?.ids ?? [], stage: state.stageWorkspaceID, enabled: LayoutTunables.dockedWorkspaces.value) }
 
     /// The workspace on screen whose layout has screen `screenID` (a drop's column or dock anchor).
     func onScreenContent(holdingScreen screenID: String) -> WorkspaceContentController? {
@@ -230,11 +218,7 @@ extension WindowController {
 
     func keepsWorkspaceViewVisible(_ view: NSView) -> Bool {
         guard content != nil else { return false }
-        let visibleDocks = LayoutTunables.dockedWorkspaces.value ? state.docks.visible : []
-        let multiIDs = SidebarTunables.multiViewOn ? (state.viewSet?.ids ?? []) : []
-        guard !visibleDocks.isEmpty || !multiIDs.isEmpty else { return false }
-        var kept = Set(visibleDocks.map(\.workspace) + multiIDs)
-        if !visibleDocks.isEmpty, let stage = state.stageWorkspaceID { kept.insert(stage) }
+        let kept = state.docks.keptVisibleIDs(viewSet: SidebarTunables.multiViewOn ? (state.viewSet?.ids ?? []) : [], stage: state.stageWorkspaceID, enabled: LayoutTunables.dockedWorkspaces.value)
         return kept.contains { id in parked[id]?.contentView === view || (content?.workspace.id == id && content?.contentView === view) }
     }
 
@@ -303,10 +287,11 @@ extension WindowController: WindowDockFrame {
         let plan = edge == .right ? await DockSidebarSeed.plan(browsers: browsers, work: services.work, log: { daemon.logger.error("dock.json: \($0, privacy: .public)") }) : DockSidebarSeed.Plan()
         if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
         if edge == .right, plan.opensEmptyPage { // the empty Dock page, no tab
-            do { try await DockSidebarSeed.createEmpty(key, on: daemon, home: services.machines.local, room: state.profileID) } catch { dockState.cancelReservation(key.rawValue); return nil }
+            ActionRunScope.$current.withValue(quiet) { services.windows.claimNew(workspaceID: key.rawValue, window: state.id) }
+            do { try await DockSidebarSeed.createEmpty(key, on: daemon, home: services.machines.local, room: state.profileID) } catch { dockState.cancelReservation(key.rawValue); _ = services.windows.createFailed(key.rawValue, error); return nil }
             frameClaim(key.rawValue); return key.rawValue
         }
-        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key)
+        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key); spawn.listsInSidebar = false
         if let first = DockSidebarSeed.firstTerminal(plan) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
         let id: String
         do { id = try await ActionRunScope.$current.withValue(quiet) { try await services.windows.createWorkspace(spawn, on: daemon, into: state.id) } } // concurrency-allow: binds quiet claim inside this create

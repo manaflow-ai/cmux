@@ -49,7 +49,7 @@ enum SidebarNavigation {
 
     /// The window's selection, from the window state (the truth), not the sidebar's mirror of it, which may lag a turn.
     static func current(in window: WindowController, _ services: AppServices) -> SidebarItem? {
-        selectedItem(page: window.state.page, workspace: window.state.workspaceID,
+        selectedItem(page: window.state.page, workspace: window.state.sidebarWorkspace(members: services.windows.registry.members(of: window.state.id)),
                      creationRow: nil, layout: window.sidebar.model.layout,
                      room: window.state.profileID.rawValue, refs: WorkspaceLayoutRefs(machines: services.machines),
                      home: services.home.dockedHomeID(in: window.state), channels: services.home.dockShowsChannels)
@@ -63,7 +63,7 @@ enum SidebarNavigation {
     /// nothing: the selection and its highlight stay as they are, and the
     /// sidebar scrolls the item into view (no selection change reaches it).
     static func activate(_ item: SidebarItem, in window: WindowController, _ services: AppServices) {
-        if window.sidebar.model.itemOrder.stop(for: current(in: window, services)) == item {
+        if !window.state.isFocusedOnDock, window.sidebar.model.itemOrder.stop(for: current(in: window, services)) == item {
             window.sidebar.container.sidebarView.revealSelection()
             return
         }

@@ -34,9 +34,10 @@ extension WindowManager {
         defer { if let shown = controller(for: state.id) { shown.sidebar.sameTurn.showing(space: state.profileID.rawValue) { shown.showWorkspace(requested: state.workspaceID) } } } // content and sidebar rows in this turn, not on observation hops
         let machines = services.machines
         let members = registry.members(of: state.id)
-        var visible = WindowProfiles.visible(members, profile: profile, machines: machines)
+        let docked = state.dockedWorkspaceIDs
+        var visible = WindowProfiles.visible(members, profile: profile, machines: machines).filter { !docked.contains($0) }
         if visible.isEmpty {
-            let adoptable = adoptableWorkspaces(in: profile, for: state.id).filter { !keepingHomes || !isAnyHome($0) }
+            let adoptable = adoptableWorkspaces(in: profile, for: state.id).filter { !docked.contains($0) && (!keepingHomes || !isAnyHome($0)) }
             if !adoptable.isEmpty {
                 transition { $0.move(adoptable, to: state.id) }
                 visible = adoptable
@@ -110,9 +111,10 @@ extension WindowManager {
     /// closed window, or not placed yet), in daemon order.
     func adoptableWorkspaces(in profile: ProfileID, for windowID: String) -> [String] {
         let value = registry.value
-        let shownElsewhere = Set(value.openWindows.filter { window in
+        var shownElsewhere = Set(value.openWindows.filter { window in
             window.id != windowID && states[window.id]?.profileID == profile
         }.flatMap(\.workspaceIDs))
+        for window in value.openWindows where window.id != windowID { shownElsewhere.formUnion(states[window.id]?.dockedWorkspaceIDs ?? []) }
         let machines = services.machines
         return machines.daemons.flatMap { WindowProfiles.workspaces(of: $0, in: profile, machines: machines) }
             .map(\.id).filter { !shownElsewhere.contains($0) }
@@ -154,7 +156,7 @@ extension WindowManager {
         let machines = services.machines
         let sources = value.windows.filter { $0.id != state.id && !value.isIncognito($0.id) && incognitoSpaces[$0.id] == nil && sameInstance($0.id, state.id) }
         // Only a window's own workspaces (never its guests, another window's) whose space is known move (one no session reports yet shows in every space); any Home stays.
-        let moving = sources.flatMap { WindowProfiles.visible($0.ownedIDs, profile: profile, machines: machines) }.filter { WindowProfiles.qualified($0, machines: machines) != nil && !isAnyHome($0) }
+        let moving = sources.flatMap { source in let docked = states[source.id]?.dockedWorkspaceIDs ?? []; return WindowProfiles.visible(source.ownedIDs, profile: profile, machines: machines).filter { !docked.contains($0) } }.filter { WindowProfiles.qualified($0, machines: machines) != nil && !isAnyHome($0) }
         let givers = sources.filter { !Set($0.ownedIDs).isDisjoint(with: moving) }.map(\.id) // left owning nothing they close; open, they stop viewing shared spaces until they enter one (`gatherSources`)
         try refuseClosingCreating(givers)
         // A CLI or MCP run without focus permission leaves this window's view alone (as `RoomHandlers.startNewSpace`).

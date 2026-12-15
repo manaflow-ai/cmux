@@ -37,7 +37,14 @@ final class WindowState: CloseSelectionWindow {
     var viewSet: WorkspaceViewSet?
     /// The window frame's docked workspaces (Debug Settings `window.dockedWorkspaces`,
     /// plans/cmux-next/docked-workspace-DESIGN.md). Persisted in the record; empty while the prototype is off.
-    var docks = WindowDocks()
+    var docks = WindowDocks() { didSet { syncDockedIDs() } }
+    @ObservationIgnored var pendingDockIDs: Set<String> = [] { didSet { syncDockedIDs() } }
+    private(set) var trackedDockedIDs: Set<String> = []
+    @ObservationIgnored var onDockedChange: (() -> Void)?
+    var dockedWorkspaceIDs: Set<String> { LayoutTunables.dockedWorkspaces.value ? trackedDockedIDs : [] }
+    var isFocusedOnDock: Bool { workspaceID.map(dockedWorkspaceIDs.contains) == true }
+    func sidebarWorkspace(members: @autoclosure () -> [String]) -> String? { WindowDocks.sidebarWorkspace(docked: dockedWorkspaceIDs, focused: workspaceID, stage: stageWorkspaceID, recency: workspaceRecency, listed: members()) }
+    private func syncDockedIDs() { let next = docks.workspaceIDs.union(pendingDockIDs); guard trackedDockedIDs != next else { return }; trackedDockedIDs = next; onDockedChange?() }
     /// The workspace the frame's stage shows (W5): `workspaceID` unless that one is docked. Persisted.
     var stageWorkspaceID: String?
     /// The Chief panel (`WindowController+ChiefPanel`): the Chief chat floating or docked over the workspaces this
@@ -123,10 +130,7 @@ final class WindowState: CloseSelectionWindow {
 extension WindowState {
     /// Workspace `id` is drawn beside the focused one: in the `sidebar.multiView` set, a shown docked workspace, or
     /// the stage's workspace while a dock has the focus (`window.dockedWorkspaces`).
-    func isOnScreenBeside(_ id: String) -> Bool {
-        viewSet?.contains(id) == true
-            || (LayoutTunables.dockedWorkspaces.value && (docks.visible.contains { $0.workspace == id } || stageWorkspaceID == id))
-    }
+    func isOnScreenBeside(_ id: String) -> Bool { docks.isOnScreenBeside(id, viewSet: viewSet?.ids ?? [], stage: stageWorkspaceID, enabled: LayoutTunables.dockedWorkspaces.value) }
 
     /// The state saved for one window.
     convenience init(record: WindowRecord, focusInput: FocusInput, output: OutputLines? = nil) {
@@ -161,7 +165,7 @@ extension WindowState {
 
     /// Makes `profile` current, remembering the shown workspace of the profile it leaves.
     func enterProfile(_ profile: ProfileID) {
-        if let workspaceID { profileWorkspaces[profileID] = workspaceID }
+        if let id = WindowDocks.rememberedWorkspace(docked: dockedWorkspaceIDs, focused: workspaceID, stage: stageWorkspaceID) { profileWorkspaces[profileID] = id }
         let changed = profileID != profile
         profileID = profile
         profileRecency.removeAll { $0 == profile }
@@ -181,7 +185,7 @@ extension WindowState {
     }
 
     /// The workspace shown before the current one, if any.
-    var lastUsedWorkspace: String? { workspaceRecency.first { $0 != workspaceID } }
+    var lastUsedWorkspace: String? { WindowDocks.lastUsed(docked: dockedWorkspaceIDs, focused: workspaceID, recency: workspaceRecency) }
     /// Starts `restoreWatch` at the shown workspace; `awayFromRestore`: another workspace or a top page but Home shows now.
     func watchRestore() { restoreWatch = (workspaceID, false) }
     var awayFromRestore: Bool { workspaceID != restoreWatch?.shown || page.map { $0 != .home } == true }

@@ -60,7 +60,7 @@ final class SidebarRows {
         let visible = visibleLayout(services.sidebarLayout.document)
         guard services.sidebarDoc.isActive else { return visible }
         return visible.scopedToWindow(ownedElsewhere: bandHides(window: window.id, profile: window.profileID, machines: services.machines,
-                                                                 registry: services.windows.registry.value),
+                                                                 registry: services.windows.registry.value, docked: window.dockedWorkspaceIDs),
                                       room: services.sidebarDoc.room(window.profileID.rawValue), spaces: services.sidebarDoc.spaces)
     }
 
@@ -69,11 +69,12 @@ final class SidebarRows {
     /// (plans/cmux-next/spaces-overhaul-DESIGN.md rule 1: a pin draws only in its own space, so a click on
     /// it never switches the window's space). A closed workspace has no space and stays.
     static func bandHides(window windowID: String, profile: ProfileID?, machines: MachineRegistry,
-                          registry: WindowRegistry) -> (String) -> Bool {
+                          registry: WindowRegistry, docked: Set<String> = []) -> (String) -> Bool {
         let refs = WorkspaceLayoutRefs(machines: machines)
         let membership = profile == nil ? nil : WindowProfiles.membership(machines)
         return { value in
             guard let id = refs.workspaceID(for: .workspace(value)) else { return false }
+            if docked.contains(id) { return true }
             if let owner = registry.owner(of: id), owner != windowID, !registry.isGuest(id, in: windowID) { return true }
             guard let profile, let membership else { return false }
             return !WindowProfiles.shows(id, profile: profile, machines: machines, membership: membership)

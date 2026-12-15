@@ -55,7 +55,7 @@ struct WorkspaceSpawner {
         let use = daemon.connection == nil ? nil : daemon.store.reservedWorkspaceUse(plain: windowID != nil && spawn.isPlainNewTabPage && windows.services.agentTabs.showsWorkspaceAtOnce(on: daemon), home: windows.services.daemon.store)
         if let span = use?.span { BenchSpans.mark(span) }
         let key = spawn.key ?? use?.key ?? WorkspaceKey.generate(), daemon = daemon, services = windows.services, machine = MachineID(daemon.machineID)
-        let (row, rule) = spawn.placement(setting: NewWorkspacePlacements.rule(for: windowID, in: windows), opening: key.rawValue, in: windowID, tells: windows.registry.closeSelection, on: daemon.connection == nil ? nil : machine, rows: windowID.flatMap(windows.controller(for:))?.sidebar.model) // one read of the rows; the rule hears of a person's create before the window can show it, and a folded group over the current workspace opens
+        let (row, rule) = spawn.listsInSidebar ? spawn.placement(setting: NewWorkspacePlacements.rule(for: windowID, in: windows), opening: key.rawValue, in: windowID, tells: windows.registry.closeSelection, on: daemon.connection == nil ? nil : machine, rows: windowID.flatMap(windows.controller(for:))?.sidebar.model) : (nil, nil) // one read of the rows; the rule hears of a person's create before the window can show it, and a folded group over the current workspace opens
         if let windowID { windows.claimNew(workspaceID: key.rawValue, window: windowID, frame: frame) }
         guard daemon.connection != nil else { return { [windows] in throw windows.createFailed(key.rawValue, DaemonError.notConnected) } }
         // In its room from the press: in `default` until its pin's refetch, its window fell back to the space it left.
@@ -65,7 +65,7 @@ struct WorkspaceSpawner {
             SidebarMapping.nextWorkspaceName(in: daemon.store, reserved: PendingWorkspaceRows.shared.reservedNames(on: machine) { services.workspace(id: $0) != nil })
         }
         let named = renamed(name)
-        if let windowID, let name {
+        if spawn.listsInSidebar, let windowID, let name {
             let opensPage = WorkspaceCreation.opensPage(spawn, on: daemon, tabs: services.agentTabs)
             SidebarNewRowTimer.shared.began(key.rawValue)
             PendingWorkspaceRows.shared.add(creating: key.rawValue, window: windowID, machine: machine, name: name, opensPage: opensPage, slot: spawn.slot, byDefault: row)
@@ -103,7 +103,7 @@ struct WorkspaceSpawner {
         let cwd = spawn.startFolder(roomFolder: room?.defaults?.cwd, local: daemon.isLocal, daemonDefault: NewTerminalStart.defaultFolder(on: daemon))
         // Claimed at the press (`start`): the intent's reconcile selects it in this window in this turn, and the window swaps to it in this turn's
         // frame, before its commit (not in the key's handler: SWITCH STALL 6, nor a hop later: SWITCH STALL 4); its slot is placed once the daemon has it.
-        NewWorkspacePlacements.expect(key.rawValue, in: windowID, slot: spawn.slot, byDefault: rule, then: spawn.onListed, windows: windows)
+        if spawn.listsInSidebar { NewWorkspacePlacements.expect(key.rawValue, in: windowID, slot: spawn.slot, byDefault: rule, then: spawn.onListed, windows: windows) }
         let targetContentSize = windows.controller(for: windowID).flatMap { windowSinglePaneContentSize($0) }
         guard let shown = browser ?? services.agentTabs.showWorkspace(key, name: name, index: nil, cwd: cwd, token: spawn.inputToken, chat: spawn.firstChat,
                                                                       session: spawn.firstSession.map { ($0, nil, false) }, targetSize: targetContentSize, on: daemon, repair: repair).map({ ShownWorkspaceCreate(confirm: $0.confirm, abandon: $0.abandon) }) else { return nil }
@@ -145,8 +145,7 @@ struct WorkspaceSpawner {
     private func create(_ key: WorkspaceKey, rule: NewWorkspaceDefaultSlot?) async throws -> String {
         guard let connection = daemon.connection else { throw DaemonError.notConnected }
         let services = windows.services
-        NewWorkspacePlacements.expect(key.rawValue, in: windowID, slot: spawn.slot, byDefault: rule,
-                                      then: windowID == nil ? nil : spawn.onListed, windows: windows)
+        if spawn.listsInSidebar { NewWorkspacePlacements.expect(key.rawValue, in: windowID, slot: spawn.slot, byDefault: rule, then: windowID == nil ? nil : spawn.onListed, windows: windows) }
         let terminal = TerminalID.generate()
         // The workspace is born in its window's room (or the one asked for):
         // pinned there in the home session before the create command, so no

@@ -190,8 +190,9 @@ public struct WindowDockActions {
         // task-owner: the pane's moves into a new workspace (bounded by the daemon's replies), then the dock.
         registry.track(Task { [weak frame] in
             guard let made = await host.dockMovePaneToNewWorkspace(invocation) else { return ActionWorkFailure(RefusalStrings.dockWorkspaceGone) }
-            frame?.frameClaim(made)
             frame?.frameDockWhenReported(made, at: edge)
+            frame?.frameClaim(made)
+            frame?.frameDidChange()
             return nil
         })
         return .done
