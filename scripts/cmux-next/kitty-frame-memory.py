@@ -15,6 +15,8 @@ Rows (report.json `rows`, reporting only):
   kitty.frames.MODE.fps                 frames the terminal took per second
   kitty.frames.MODE.growth_mb           peak total footprint during the frames minus the total before the tab opened
   kitty.frames.MODE.after_close_mb      total after the tab closed minus the total before it opened
+  kitty.frames.MODE.mb_per_kframe       least-squares slope of the total footprint over frames, per 1000 frames, from
+                                        the sample at 10% of the frames on: flat memory reads about 0 here
 Prints KITTY-FRAMES MODE {...} per mode.
 
   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/kitty-frame-memory.sh \
@@ -95,7 +97,7 @@ def run_mode(opts, app, writer, scratch, mode):
         out["error"] = "the writer gave no result (timeout or the app ended)"
     time.sleep(3)  # bench: the app settles after the last frame before the after sample
     out["after"] = probe.once("after")
-    out["close_reply"] = app.rpc("action.run", {"action": "closeTab", "args": {}})
+    out["close_reply"] = app.rpc("action.run", {"action": "tab.close", "args": {}})
     time.sleep(3)  # bench: the closed tab's memory is returned before the closed sample
     out["closed"] = probe.once("closed")
     totals = [s["total_mb"] for s in out["samples"]] or [before["total_mb"]]
@@ -108,7 +110,21 @@ def run_mode(opts, app, writer, scratch, mode):
     out["growth_mb"] = round(max(totals) - before["total_mb"], 1)
     out["growth_by_kind_mb"] = {k: round(v - before["kinds"].get(k, 0), 1) for k, v in peaks.items()}
     out["after_close_mb"] = round(out["closed"]["total_mb"] - before["total_mb"], 1)
+    out["mb_per_kframe"] = slope_per_kframe(out["samples"], opts.frames)
     return out
+
+
+def slope_per_kframe(samples, frames):
+    """MB per 1000 frames: the least-squares slope of total footprint over frames written, from 10% of the frames
+    on (the tab's own start is not growth) (pure). None under 3 points."""
+    pts = [(s["frames"], s["total_mb"]) for s in samples if s["frames"] >= frames // 10]
+    if len(pts) < 3:
+        return None
+    mx, my = sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)
+    sxx = sum((x - mx) ** 2 for x, _ in pts)
+    if not sxx:
+        return None
+    return round(1000 * sum((x - mx) * (y - my) for x, y in pts) / sxx, 1)
 
 
 def main():
@@ -134,8 +150,8 @@ def main():
         for mode in opts.modes.split(","):
             res = run_mode(opts, app, writer, scratch, mode)
             report["modes"][mode] = res
-            summary = {k: res.get(k) for k in ("growth_mb", "growth_by_kind_mb", "after_close_mb", "peak_total_mb",
-                                               "error")}
+            summary = {k: res.get(k) for k in ("mb_per_kframe", "growth_mb", "growth_by_kind_mb", "after_close_mb",
+                                               "peak_total_mb", "error")}
             summary["fps"] = (res.get("writer") or {}).get("fps")
             print(f"KITTY-FRAMES {mode} {json.dumps(summary)}", flush=True)
     except Exception as e:  # noqa: BLE001 - the modes so far are still written
@@ -148,6 +164,9 @@ def main():
         fps = (res.get("writer") or {}).get("fps")
         if fps is not None:
             rows.append({"name": f"kitty.frames.{mode}.fps", "value": fps, "unit": "frames/s"})
+        if res.get("mb_per_kframe") is not None:
+            rows.append({"name": f"kitty.frames.{mode}.mb_per_kframe", "value": res["mb_per_kframe"],
+                         "unit": "MB/1000 frames"})
         for key in ("growth_mb", "after_close_mb"):
             if res.get(key) is not None:
                 rows.append({"name": f"kitty.frames.{mode}.{key}", "value": res[key], "unit": "MB"})
