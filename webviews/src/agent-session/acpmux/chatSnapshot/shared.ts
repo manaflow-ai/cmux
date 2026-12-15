@@ -36,6 +36,16 @@ export const SNAPSHOT_LIVE_GLOBAL = "__cmuxChatSnapshotLive";
 export type SnapshotLive = { drawn?: boolean; painted?: () => void };
 /// The element the copy is drawn in (its shadow root holds the copy).
 export const SNAPSHOT_HOST_TAG = "cmux-chat-snapshot";
+/// The light-DOM loading cue that remains visible while the snapshot's shadow tree is shown.
+export const SNAPSHOT_LOAD_CUE_ATTRIBUTE = "data-cmux-chat-load-cue";
+/// The injected style sheet for the light-DOM loading cue.
+export const SNAPSHOT_LOAD_CUE_STYLE_ATTRIBUTE = "data-cmux-chat-load-cue-style";
+/// A capture-only query parameter that holds the snapshot on screen long enough to film the cue.
+export const SNAPSHOT_LOAD_HOLD_QUERY = "cmux-chat-load-hold";
+/// Marks a snapshot already scheduled for a capture-only hold, preventing a second hold loop.
+/// The same hold from page storage (ms), for a reload that takes no arguments; capped, off by default.
+export const SNAPSHOT_LOAD_HOLD_STORAGE_KEY = "cmux-chat-load-hold";
+export const SNAPSHOT_LOAD_HOLD_ATTRIBUTE = "data-cmux-chat-load-hold";
 /// The copy's stand-ins for `<html>` and `<body>`, which a shadow tree cannot hold: the page's own
 /// rules for those are rewritten to these, with the same specificity.
 export const SNAPSHOT_HTML_TAG = "cmux-snapshot-html";
@@ -214,4 +224,21 @@ export function misfit(snapshot: ChatSnapshot, doc: Document): string | undefine
   )
     return "theme";
   return undefined;
+}
+
+/// The chat's load phase, on `<html>` as `data-chat-load`: "loading" while the saved copy shows (its
+/// history drawn, the live page not yet up), "loaded" once the live page took over with the same history.
+/// Leo, 2026-12-14: "you need to be able to set up loading/loaded states with history".
+export const CHAT_LOAD_ATTRIBUTE = "data-chat-load";
+export type ChatLoadPhase = "loading" | "loaded";
+
+/// Sets the phase on `doc`'s root; the one place the two phases are written.
+export function setChatLoadPhase(doc: Document, phase: ChatLoadPhase): void {
+  doc.documentElement.setAttribute(CHAT_LOAD_ATTRIBUTE, phase);
+}
+
+/// Removes the light-DOM cue and its temporary stylesheet at the snapshot swap or any early exit.
+export function removeSnapshotLoadCue(doc: Document): void {
+  doc.querySelector(`[${SNAPSHOT_LOAD_CUE_ATTRIBUTE}]`)?.remove();
+  doc.querySelector(`[${SNAPSHOT_LOAD_CUE_STYLE_ATTRIBUTE}]`)?.remove();
 }
