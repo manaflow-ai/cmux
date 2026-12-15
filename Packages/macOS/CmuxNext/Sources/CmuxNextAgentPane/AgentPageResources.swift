@@ -38,14 +38,19 @@ final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSou
         // the main thread is busy, and the request then waits on no disk read of its own.
         if let chat = session(), !chat.isEmpty {
             aheadGeneration = AgentPaneTailCache.shared.generation
-            // task-owner: one bounded disk read per page made; kept until the document asks for it
-            ahead = (chat, Task { [weak self] in
-                let kept = await AgentPaneTailCache.shared.snapshots.snapshot(for: chat)
-                // Kept only while no request took the read ahead: a request that took it already
-                // has this copy, and holding it after would serve it to a later document.
-                if let self, self.ahead != nil { self.read = (chat, kept) }
-                return kept
-            })
+            if let hit = AgentPaneTailCache.shared.snapshots.cachedSnapshot(for: chat) {
+                // Already warmed in memory: answer `readyResource` synchronously with zero Task hop.
+                read = (chat, hit)
+            } else {
+                // task-owner: one bounded disk read per page made; kept until the document asks for it
+                ahead = (chat, Task { [weak self] in
+                    let kept = await AgentPaneTailCache.shared.snapshots.snapshot(for: chat)
+                    // Kept only while no request took the read ahead: a request that took it already
+                    // has this copy, and holding it after would serve it to a later document.
+                    if let self, self.ahead != nil { self.read = (chat, kept) }
+                    return kept
+                })
+            }
         }
     }
 
@@ -72,9 +77,10 @@ final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSou
         let chat = session()
         let keeps = allowed() && !(chat?.isEmpty ?? true)
         let current = aheadIsCurrent
-        guard !keeps || !current || read?.session == chat else { return nil }
+        let memoryHit = keeps && current ? chat.flatMap { AgentPaneTailCache.shared.snapshots.cachedSnapshot(for: $0) } : nil
+        guard !keeps || !current || read?.session == chat || memoryHit != nil else { return nil }
         // After a sign-out the copy read before it is dropped, and the page is answered with none.
-        let kept = keeps && current ? read?.kept : nil
+        let kept = keeps && current ? (read?.session == chat ? read?.kept : memoryHit) : nil
         (ahead, read) = (nil, nil)
         return PageResource(data: AgentPaneTailCache.shared.snapshots.script(for: chat, allowed: allowed(), themeKey: themeKey(),
                                                                                  agentTheme: agentTheme(), kept: kept),
