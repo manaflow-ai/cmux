@@ -712,6 +712,25 @@ extension LinkMachine {
         guard let mac else { return false }
         return !mac.isOnline && !linkConnected && !standby
     }
+
+    /// The Mac Chief belongs to. Each Mac (each build) runs its own Chief with its own
+    /// conversation, so Chief does not go where the focus falls: a focus that moved to another
+    /// online Mac because Chief's Mac dropped off (``target(in:remembered:current:linked:)``) is
+    /// not the person's choice, and following it swapped the conversation on screen for another
+    /// Mac's, often one that holds nothing but its welcome (Aziz, 2026-12-13: "when my phone isnt
+    /// connected to my mac for even a moment i get shown a placeholder chief conversation. I
+    /// should be shown whatever is stored on disk"). Chief stays with `current` while that Mac is
+    /// listed: its conversation as this phone keeps it shows until the link is back, and what is
+    /// sent meanwhile waits for it.
+    ///
+    /// It moves to the Mac the person picked (`picked`: "Chief on" in Chief's menu, the
+    /// Workspaces filter, opening one of a Mac's workspaces), and to the focus when it has no Mac
+    /// yet or its Mac left the list (`listed`).
+    public static func chiefMac(current: String?, picked: String?, focused: String?, listed: Set<String>) -> String? {
+        if let picked, listed.contains(picked) { return picked }
+        if let current, listed.contains(current) { return current }
+        return focused
+    }
 }
 
 // MARK: Log words
