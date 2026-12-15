@@ -40,8 +40,9 @@ const USAGE: &str = "usage: cmux app inner <start|status|stop|env|shot|ax|click|
   click (--element ID | --x X --y Y)                   click in the window, in the background
   type TEXT | key COMBO                                type text / press a key in the window
   wait --text S [--timeout SECONDS]                    poll the AX tree until S shows; prints the ms it took
-  swift FILE...                                        patch edited Swift into the running app (live code)
-  perf | hangs                                         `cmux app perf doctor` / `app hangs` on the instance's socket
+  wait --changed [--timeout SECONDS]                   poll the window's pixels until they change (no AX needed)
+  swift FILE... [--log XCODEBUILD_LOG]                 patch edited Swift into the running app (live code)
+  perf | hangs                                         the app's perf counters (debug.perf) / `app hangs`, on its socket
 The tag defaults to $CMUX_TAG, else `cmuxception`. State: $CMUXCEPTION_ROOT or ~/Library/Caches/cmuxception/<tag>.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +58,8 @@ pub(super) enum Verb {
     Type(String),
     Key(String),
     Wait { text: String, timeout: Duration },
-    Swift(Vec<String>),
+    WaitChanged { timeout: Duration },
+    Swift { files: Vec<String>, log: Option<PathBuf> },
     Perf,
     Hangs,
 }
@@ -89,6 +91,27 @@ impl Instance {
     pub(super) fn state_file(&self) -> PathBuf {
         self.root.join("state.json")
     }
+    /// The live code folder the instance watches (CMUX_LIVE_CODE_DIR): `inner swift` writes patches here.
+    pub(super) fn live_code(&self) -> PathBuf {
+        self.root.join("live-code")
+    }
+    /// Where the instance may listen, in order: the asked-for socket, then each socket under
+    /// its HOME's state folder (a tagged Debug build ignores CMUX_NEXT_SOCKET_PATH and takes
+    /// `cmux-debug-<tag>.sock` there; the HOME is the instance's own, so any socket there is its).
+    pub(super) fn socket_candidates(&self) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(self.home().join(".local/state/cmux-next"))
+            .map(|dir| {
+                dir.filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "sock"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.sort();
+        let mut all = vec![self.socket()];
+        all.extend(found);
+        all
+    }
     /// The Computer Use session: one lease holder per instance.
     pub(super) fn cu_session(&self) -> String {
         format!("cmuxception-{}", self.tag)
@@ -112,6 +135,7 @@ impl Instance {
             ("CMUX_NEXT_SOCKET_MODE".to_owned(), "allowAll".to_owned()),
             ("CMUX_NEXT_NO_ACTIVATE".to_owned(), "1".to_owned()),
             ("CMUX_TAG".to_owned(), self.tag.clone()),
+            ("CMUX_LIVE_CODE_DIR".to_owned(), self.live_code().display().to_string()),
         ];
         if let Some(url) = web_url {
             env.push(("CMUX_NEXT_PAGES_DEV_URL".to_owned(), url.to_owned()));
@@ -131,6 +155,13 @@ impl Instance {
         args.push(app.display().to_string());
         args
     }
+}
+
+/// The build's own tag from its bundle name (`cmux DEV warm-a.app` -> `warm-a`): reload.sh
+/// keys its xcodebuild log by it.
+pub(super) fn app_tag(app: &Path) -> Option<String> {
+    let stem = app.file_stem()?.to_string_lossy().into_owned();
+    stem.strip_prefix("cmux DEV ").map(str::to_owned).filter(|t| !t.is_empty())
 }
 
 fn default_root() -> PathBuf {
@@ -156,6 +187,7 @@ pub(super) fn parse(rest: &[String], env_tag: Option<&str>) -> Result<Command, U
     let mut tag = env_tag.filter(|t| !t.is_empty()).unwrap_or("cmuxception").to_owned();
     let (mut app, mut tree, mut out, mut element, mut text) = (None, None, None, None, None);
     let (mut x, mut y, mut timeout, mut web) = (None, None, Duration::from_secs(10), true);
+    let (mut changed, mut log) = (false, None);
     let mut positional = Vec::new();
     let mut i = 0;
     while i < words.len() {
@@ -182,6 +214,8 @@ pub(super) fn parse(rest: &[String], env_tag: Option<&str>) -> Result<Command, U
                 timeout = Duration::from_secs_f64(s);
             }
             "--no-web" => web = false,
+            "--changed" => changed = true,
+            "--log" => log = Some(PathBuf::from(take_value(words, &mut i, word)?)),
             "-h" | "--help" => return Err(usage()),
             _ if word.starts_with("--") => {
                 return Err(UsageError::new(format!("unknown flag {word}\n{USAGE}")));
@@ -227,11 +261,12 @@ pub(super) fn parse(rest: &[String], env_tag: Option<&str>) -> Result<Command, U
         },
         "type" => Verb::Type(one("TEXT")?),
         "key" => Verb::Key(one("COMBO")?),
+        "wait" if changed && text.is_none() => none(Verb::WaitChanged { timeout })?,
         "wait" => none(Verb::Wait {
-            text: text.ok_or_else(|| UsageError::new("wait needs --text S"))?,
+            text: text.ok_or_else(|| UsageError::new("wait needs --text S or --changed"))?,
             timeout,
         })?,
-        "swift" if !positional.is_empty() => Verb::Swift(positional.clone()),
+        "swift" if !positional.is_empty() => Verb::Swift { files: positional.clone(), log },
         "perf" => none(Verb::Perf)?,
         "hangs" => none(Verb::Hangs)?,
         _ => return Err(usage()),
@@ -309,9 +344,46 @@ fn cu(instance: &Instance, args: &[&str]) -> std::io::Result<std::process::Outpu
         .output()
 }
 
+/// The socket the instance answered on at start (state.json), else the asked-for one.
+fn live_socket(instance: &Instance) -> PathBuf {
+    read_state(instance)
+        .and_then(|s| s.get("socket").and_then(Value::as_str).map(PathBuf::from))
+        .unwrap_or_else(|| instance.socket())
+}
+
+/// One call to the instance's own control socket, JSON out. No Computer Use and no privacy
+/// grant: the app draws its own window into the PNG and posts input to its own event queue,
+/// so these work offscreen on any fleet Mac.
+fn app_call(instance: &Instance, method: &str, params: &Value) -> Option<Value> {
+    let out = Process::new(self_exe())
+        .arg("--app-socket")
+        .arg(live_socket(instance))
+        .args(["--json", "app", "call", method, &params.to_string()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// The main window as the app composites it (webviews included): its PNG path.
+fn window_png(instance: &Instance) -> Option<PathBuf> {
+    let reply = app_call(instance, "debug.window_snapshot", &json!({ "kind": "main" }))?;
+    reply.get("path").and_then(Value::as_str).map(PathBuf::from)
+}
+
+fn digest(path: &Path) -> Option<u64> {
+    use std::hash::{Hash as _, Hasher as _};
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 /// This binary against the instance's socket.
 fn on_socket(instance: &Instance, args: &[&str]) -> i32 {
-    let socket = instance.socket().display().to_string();
+    let socket = live_socket(instance).display().to_string();
     Process::new(self_exe())
         .arg("--app-socket")
         .arg(&socket)
@@ -338,7 +410,7 @@ pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
         Verb::Status => {
             let alive = Process::new(self_exe())
                 .arg("--app-socket")
-                .arg(instance.socket())
+                .arg(live_socket(&instance))
                 .args(["app", "ping"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -353,7 +425,7 @@ pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
             if alive { 0 } else { 1 }
         }
         Verb::Env => {
-            println!("export CMUX_SOCKET_PATH={}", instance.socket().display());
+            println!("export CMUX_SOCKET_PATH={}", live_socket(&instance).display());
             println!("export CMUX_COMPUTER_USE_SESSION={}", instance.cu_session());
             println!("export CMUX_TAG={}", instance.tag);
             0
@@ -370,6 +442,12 @@ pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
         Verb::Shot { out } => {
             let window = window_of(&instance);
             let out_s = out.display().to_string();
+            if let Some(png) = window_png(&instance) {
+                if std::fs::copy(&png, out).is_ok() {
+                    emit(&json!({ "out": out_s, "via": "debug.window_snapshot" }));
+                    return 0;
+                }
+            }
             match cu(&instance, &["screenshot", "--out", &out_s, "--window", &window]) {
                 Ok(o) if o.status.success() => {
                     emit(&json!({ "out": out_s, "window": window }));
@@ -380,32 +458,27 @@ pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
             }
         }
         Verb::Wait { text, timeout } => wait_for(&instance, text, *timeout),
-        Verb::Swift(files) => {
-            let mut args = vec![
-                "scripts/live-code/live-mode.py".to_owned(),
-                "patch".to_owned(),
-                "--tag".to_owned(),
-                instance.tag.clone(),
-                "--socket".to_owned(),
-                instance.socket().display().to_string(),
-                "--json".to_owned(),
-            ];
-            args.extend(files.iter().cloned());
-            let started = Instant::now();
-            let code = Process::new("python3")
-                .args(&args)
-                .status()
-                .ok()
-                .and_then(|s| s.code())
-                .unwrap_or(1);
-            eprintln!(
-                "cmux app inner: swift patch exit {code} in {} ms",
-                started.elapsed().as_millis()
-            );
-            code
-        }
-        Verb::Perf => on_socket(&instance, &["app", "perf", "doctor"]),
+        Verb::WaitChanged { timeout } => wait_changed(&instance, *timeout),
+        Verb::Swift { files, log } => swift(&instance, files, log.as_deref()),
+        Verb::Perf => match app_call(&instance, "debug.perf", &json!({})) {
+            Some(perf) => {
+                emit(&perf);
+                0
+            }
+            None => on_socket(&instance, &["app", "perf", "doctor"]),
+        },
         Verb::Hangs => on_socket(&instance, &["app", "hangs"]),
+        Verb::ClickAt(x, y)
+            if app_call(
+                &instance,
+                "debug.mouse",
+                &json!({ "x": x, "y": y, "action": "click" }),
+            )
+            .is_some() =>
+        {
+            emit(&json!({ "clicked": [x, y], "via": "debug.mouse" }));
+            0
+        }
         verb => {
             let window = window_of(&instance);
             let Some((tool, args)) = cu_call(&window, verb) else { return fail("unhandled verb") };
@@ -424,7 +497,7 @@ pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
 
 fn start(instance: &Instance, app: &Path, tree: &Path, web: bool) -> i32 {
     let started = Instant::now();
-    for dir in [instance.home(), instance.root.join("tmp")] {
+    for dir in [instance.home(), instance.root.join("tmp"), instance.live_code()] {
         if let Err(e) = std::fs::create_dir_all(&dir) {
             return fail(&format!("{}: {e}", dir.display()));
         }
@@ -453,17 +526,21 @@ fn start(instance: &Instance, app: &Path, tree: &Path, web: bool) -> i32 {
     // Ready = the instance answers on its own socket.
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut identify = Value::Null;
-    while Instant::now() < deadline {
-        let out = Process::new(self_exe())
-            .arg("--app-socket")
-            .arg(instance.socket())
-            .args(["--json", "app", "identify"])
-            .stderr(Stdio::null())
-            .output();
-        if let Some(o) = out.ok().filter(|o| o.status.success()) {
-            identify =
-                serde_json::from_slice(&o.stdout).unwrap_or_else(|_| json!({ "answered": true }));
-            break;
+    let mut socket = instance.socket();
+    'ready: while Instant::now() < deadline {
+        for candidate in instance.socket_candidates() {
+            let out = Process::new(self_exe())
+                .arg("--app-socket")
+                .arg(&candidate)
+                .args(["--json", "app", "identify"])
+                .stderr(Stdio::null())
+                .output();
+            if let Some(o) = out.ok().filter(|o| o.status.success()) {
+                identify = serde_json::from_slice(&o.stdout)
+                    .unwrap_or_else(|_| json!({ "answered": true }));
+                socket = candidate;
+                break 'ready;
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -474,14 +551,17 @@ fn start(instance: &Instance, app: &Path, tree: &Path, web: bool) -> i32 {
             instance.socket().display()
         ));
     }
-    let pid = pid_on_socket(instance);
+    let pid = pid_on_socket(&socket);
     let app_name = app.file_stem().map(|s| s.to_string_lossy().into_owned());
     let state = json!({
         "tag": instance.tag,
         "app": app.display().to_string(),
         "pid": pid,
         "home": instance.home().display().to_string(),
-        "socket": instance.socket().display().to_string(),
+        "socket": socket.display().to_string(),
+        "tree": tree.canonicalize().unwrap_or_else(|_| tree.to_path_buf()).display().to_string(),
+        "app_tag": app_tag(app),
+        "live_code": instance.live_code().display().to_string(),
         "window": app_name.unwrap_or_else(|| instance.default_window()),
         "cu_session": instance.cu_session(),
         "web_url": web_url,
@@ -493,9 +573,77 @@ fn start(instance: &Instance, app: &Path, tree: &Path, web: bool) -> i32 {
 }
 
 /// The pid listening on the instance's socket (lsof), for `stop`.
-fn pid_on_socket(instance: &Instance) -> Option<i64> {
-    let out = Process::new("/usr/sbin/lsof").args(["-t"]).arg(instance.socket()).output().ok()?;
+fn pid_on_socket(socket: &Path) -> Option<i64> {
+    let out = Process::new("/usr/sbin/lsof").args(["-t"]).arg(socket).output().ok()?;
     String::from_utf8(out.stdout).ok()?.lines().next()?.trim().parse().ok()
+}
+
+/// Polls the composited window until its pixels differ from the first look: the time from an
+/// edit (or a click) to the change on screen, where no accessibility worker runs.
+fn wait_changed(instance: &Instance, timeout: Duration) -> i32 {
+    let started = Instant::now();
+    let Some(base) = window_png(instance).and_then(|p| digest(&p)) else {
+        return fail("no window snapshot (debug.window_snapshot needs a Debug or bench build)");
+    };
+    while started.elapsed() < timeout {
+        if let Some(png) = window_png(instance) {
+            if digest(&png).is_some_and(|d| d != base) {
+                emit(
+                    &json!({ "changed": true, "ms": started.elapsed().as_millis() as u64, "png": png }),
+                );
+                return 0;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    emit(&json!({ "changed": false, "ms": started.elapsed().as_millis() as u64 }));
+    1
+}
+
+/// `scripts/live-code/patch.py` into the folder the instance watches, with the build's
+/// xcodebuild log (`--log`, else reload.sh's log of the app's tag).
+fn swift(instance: &Instance, files: &[String], log: Option<&Path>) -> i32 {
+    let state = read_state(instance).unwrap_or_else(|| json!({}));
+    let tree = state
+        .get("tree")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let log = match log {
+        Some(log) => log.to_path_buf(),
+        None => {
+            let Some(tag) = state.get("app_tag").and_then(Value::as_str) else {
+                return fail("swift needs --log XCODEBUILD_LOG (no app tag recorded)");
+            };
+            let out = Process::new("bash")
+                .arg(tree.join("scripts/lib/reload-log-path.sh"))
+                .arg(tag)
+                .output();
+            match out.ok().filter(|o| o.status.success()) {
+                Some(o) => PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()),
+                None => {
+                    return fail(
+                        "swift needs --log XCODEBUILD_LOG (reload-log-path.sh did not answer)",
+                    );
+                }
+            }
+        }
+    };
+    let started = Instant::now();
+    let code = Process::new("python3")
+        .arg(tree.join("scripts/live-code/patch.py"))
+        .arg("--log")
+        .arg(&log)
+        .arg("--live")
+        .arg(instance.live_code())
+        .args(files)
+        .current_dir(&tree)
+        .status()
+        .ok()
+        .and_then(|s| s.code())
+        .unwrap_or(1);
+    eprintln!("cmux app inner: swift patch exit {code} in {} ms", started.elapsed().as_millis());
+    code
 }
 
 fn wait_for(instance: &Instance, text: &str, timeout: Duration) -> i32 {
@@ -546,6 +694,7 @@ mod tests {
         assert!(parse(&words("click --x 1"), None).is_err());
         assert!(parse(&words("wait --text a --timeout 0"), None).is_err());
         assert!(parse(&words("swift"), None).is_err());
+        assert!(parse(&words("wait"), None).is_err());
     }
 
     #[test]
@@ -575,6 +724,18 @@ mod tests {
         assert_eq!(args.last().unwrap(), "/A.app");
         assert_eq!(i.cu_session(), "cmuxception-t");
         assert!(!i.open_args(Path::new("/A.app"), None).iter().any(|a| a.contains("DEV_URL")));
+        assert!(args.contains(&"CMUX_LIVE_CODE_DIR=/r/t/live-code".to_owned()));
+        assert_eq!(i.socket_candidates()[0], PathBuf::from("/r/t/app.sock"));
+    }
+
+    #[test]
+    fn wait_changed_swift_log_and_app_tag_parse() {
+        let c = parse(&words("wait --changed --timeout 5"), None).unwrap();
+        assert_eq!(c.verb, Verb::WaitChanged { timeout: Duration::from_secs(5) });
+        let c = parse(&words("swift A.swift --log /l"), None).unwrap();
+        assert_eq!(c.verb, Verb::Swift { files: vec!["A.swift".into()], log: Some("/l".into()) });
+        assert_eq!(app_tag(Path::new("/x/cmux DEV warm-a.app")).as_deref(), Some("warm-a"));
+        assert_eq!(app_tag(Path::new("/x/cmux NIGHTLY.app")), None);
     }
 
     #[test]
