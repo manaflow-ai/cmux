@@ -43,6 +43,7 @@ struct Sink {
     signals: Arc<Mutex<Signals>>,
     /// Woken on every signal ([`Watch::wait_for_signal`]).
     changed: Arc<Condvar>,
+    stop: Arc<AtomicBool>,
     target: u32,
     start: Instant,
 }
@@ -59,6 +60,11 @@ unsafe extern "C" fn on_signal(
     // SAFETY: refcon is the Sink the watching thread owns for as long as the
     // observer is registered.
     let sink = unsafe { &*(refcon as *const Sink) };
+    // An action may have returned while this worker removes its observer.
+    // Do not start new accessibility queries for a stopped watch.
+    if sink.stop.load(Ordering::Acquire) {
+        return;
+    }
     let name = Cf::retained(notification).and_then(|c| c.as_string()).unwrap_or_default();
     // The element's window: the element itself when it is one, else its
     // AXWindow (menus, the app and elements already gone have none).
@@ -82,8 +88,8 @@ unsafe extern "C" fn on_signal(
 /// answers each registration only at its AX timeout.
 const REGISTER_BUDGET: Duration = Duration::from_millis(150);
 
-/// Watch threads alive at most per app (attached ones end when their action
-/// does; detached ones end when a stalled app answers): past it no new watch
+/// Watch threads alive at most per app, including those still registering
+/// or cleaning up after their action returns. Past this limit no new watch
 /// starts for the app (nothing listens, so its actions are never no_effect)
 /// until one ends.
 const LIVE_MAX: usize = 4;
@@ -137,8 +143,9 @@ pub(super) struct AxWatch {
     stop: Arc<AtomicBool>,
     listening: bool,
     started: Instant,
-    /// Joined on drop; `None` when the watch was detached (registration
-    /// ran past its budget: the thread ends on its own, nobody waits).
+    /// Detached on drop; `None` when registration already ran past its
+    /// budget. The worker owns its observer, sink and per-app slot through
+    /// cleanup.
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -188,7 +195,7 @@ fn run(
     ready: std::sync::mpsc::Sender<bool>,
     start: Instant,
 ) {
-    let sink = Box::new(Sink { signals, changed, target, start });
+    let sink = Box::new(Sink { signals, changed, stop: stop.clone(), target, start });
     let refcon = &*sink as *const Sink as *mut c_void;
     let (Some(app), Some(mode)) = (Ax::application(pid), Cf::string("com.cmuxterm.cu.watch"))
     else {
@@ -209,6 +216,11 @@ fn run(
     let names: Vec<Cf> = NOTIFICATIONS.iter().filter_map(|n| Cf::string(n)).collect();
     let mut added = Vec::new();
     for note in &names {
+        // If registration has overrun the caller's budget, stop trying
+        // additional notifications and clean up the ones already added.
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
         // SAFETY: live observer, element and string; refcon outlives the
         // registration (removed below before the sink is dropped).
         if unsafe { AXObserverAddNotification(observer.ptr(), app.ptr(), note.ptr(), refcon) }
@@ -221,7 +233,7 @@ fn run(
     let source = unsafe { AXObserverGetRunLoopSource(observer.ptr()) };
     // SAFETY: this thread's run loop (borrowed).
     let run_loop = unsafe { CFRunLoopGetCurrent() };
-    let ok = !added.is_empty() && !source.is_null();
+    let ok = !stop.load(Ordering::Acquire) && !added.is_empty() && !source.is_null();
     if ok {
         // SAFETY: live run loop, source and mode.
         unsafe { CFRunLoopAddSource(run_loop, source, mode.ptr()) };
@@ -266,8 +278,13 @@ impl Watch for AxWatch {
 impl Drop for AxWatch {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        // AXObserverRemoveNotification can block on a busy app, and the
+        // run loop may still be finishing a callback. The thread owns all
+        // their state and retains its Place until it has cleaned up.
+        drop(self.thread.take());
     }
 }
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;

@@ -32,11 +32,13 @@ pub fn current_effort(m: &SessionMeta) -> Option<String> {
     if current_option(m, crate::claude_stdio::ULTRACODE_OPTION).as_deref() == Some("on") {
         return Some("ultracode".into());
     }
-    current_option(m, "effort").or_else(|| {
-        let options = m.config_options.as_deref().and_then(Value::as_array)?;
-        let id = effort_option_id(options)?;
-        current_option(m, &id)
-    })
+    current_option(m, "effort")
+        .or_else(|| {
+            let options = m.config_options.as_deref().and_then(Value::as_array)?;
+            let id = effort_option_id(options)?;
+            current_option(m, &id)
+        })
+        .or_else(|| super::meta_effort::current(m))
 }
 
 /// The effort a Claude Code process is spawned with (`--effort`): the one it reported, else a

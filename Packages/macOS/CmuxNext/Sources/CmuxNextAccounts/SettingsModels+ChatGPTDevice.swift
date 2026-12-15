@@ -220,7 +220,8 @@ extension SettingsModels {
         defer { line.close() }
         guard line.isPerson else { throw PageError.unavailable("Sign-in is unavailable") }
         guard let reply = await line.call(method.rawValue, params) else {
-            throw PageError(code: "cmux.models.\(line.lastErrorReason ?? "chatgpt.network")", message: "Sign-in did not complete")
+            let reason = Self.personLineFailure(answered: line.lastError != nil, reason: line.lastErrorReason)
+            throw PageError(code: "cmux.models.\(reason)", message: "Sign-in did not complete")
         }
         guard let value = JSONValue(foundation: reply) else { throw PageError.invalidParams("invalid sign-in reply") }
         return value
@@ -255,7 +256,15 @@ extension SettingsModels {
         }
     }
 
-    private nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
+    /// The refusal a person line's failed call stands for. Only a call the daemon never answered
+    /// is a network failure; an answered refusal without a reason is "failed", as `daemon(_:_:_:)`
+    /// reads it. (A refused GitHub Copilot device code read as "Couldn't reach GitHub Copilot".)
+    nonisolated static func personLineFailure(answered: Bool, reason: String?) -> String {
+        if let reason, !reason.isEmpty { return reason }
+        return answered ? "failed" : "chatgpt.network"
+    }
+
+    nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
         let code = daemonRefusal(error)?.split(separator: ".").last.map(String.init)
         if (error as? PageError)?.code == "cmux.page.unavailable" { return "network" }
         return chatGPTDeviceErrorCode(code)
@@ -263,7 +272,7 @@ extension SettingsModels {
 
     private nonisolated static func chatGPTDeviceErrorCode(_ code: String?) -> String {
         switch code {
-        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server":
+        case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server", "unsupported":
             code ?? "failed"
         case "expired": "expired_token"
         case "cli_missing", "not_installed": "not_installed"

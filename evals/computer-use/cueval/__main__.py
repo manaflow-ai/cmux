@@ -46,7 +46,7 @@ def main(argv=None) -> int:
 
     rp = sub.add_parser("report", help="render out/report.html")
     rp.add_argument("--out", default="out")
-    rp.add_argument("--runs", help="comma list of run ids (default: every run in --out)")
+    rp.add_argument("--runs", help="comma list of agent run ids for both reports (omits tool tier; default: every run in --out)")
     rp.add_argument("--reparse", action="store_true", help="rebuild calls.jsonl from the stored stream logs first")
 
     a = p.parse_args(argv)
