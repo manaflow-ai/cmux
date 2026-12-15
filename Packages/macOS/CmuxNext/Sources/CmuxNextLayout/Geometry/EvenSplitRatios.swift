@@ -20,9 +20,9 @@ public nonisolated enum EvenSplitRatios {
     /// The ratio changes that give every cell of the same-axis chain under `top` an equal share
     /// (a close, `pane_close_split_changes`). Unchanged splits are left out.
     public static func changes(equalizing top: SplitNode, axis: SplitAxis) -> [SplitRatioChange] {
-        struct Request: Encodable { var top: SplitNode, axis: SplitAxis }
-        let reply: Reply? = LayoutRules.call("layout_model_equalize_chain", Request(top: top, axis: axis))
-        return reply?.changes ?? []
+        var result: [SplitRatioChange] = []
+        equalize(top, axis: axis, into: &result)
+        return result
     }
 
     /// The ratio changes that give every cell of the same-axis chain holding `split` an equal share: the chain's top is
@@ -112,6 +112,14 @@ public nonisolated enum EvenSplitRatios {
         return false
     }
 
+    private static func equalize(_ node: SplitNode, axis: SplitAxis, into result: inout [SplitRatioChange]) {
+        guard case let .split(id, nodeAxis, ratio, a, b) = node, nodeAxis == axis else { return }
+        let wa = Double(a.cellCount(along: axis)), wb = Double(b.cellCount(along: axis))
+        let even = wa / (wa + wb)
+        if abs(even - ratio) > 1e-6 { result.append(SplitRatioChange(split: id, ratio: even)) }
+        equalize(a, axis: axis, into: &result)
+        equalize(b, axis: axis, into: &result)
+    }
 }
 
 /// One split's new ratio.
