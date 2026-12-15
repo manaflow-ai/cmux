@@ -46,6 +46,23 @@ public struct GhosttyRuntimeCInterop {
         return result
     }
 
+    /// Creates an empty libghostty configuration, initializing libghostty
+    /// first.
+    ///
+    /// Finalizing a configuration reads libghostty's process arguments and
+    /// environment to choose the default command and working directory. Before
+    /// `ghostty_init` that state does not exist, so a configuration finalized
+    /// then differs from an identical one finalized afterwards. Create every
+    /// configuration that is finalized outside the app's own startup here.
+    ///
+    /// - Returns: The new configuration, or `nil` when libghostty fails to
+    ///   initialize or allocate it. The caller frees it with
+    ///   `ghostty_config_free`.
+    public static func makeConfiguration() -> ghostty_config_t? {
+        guard initialize() == GHOSTTY_SUCCESS else { return nil }
+        return ghostty_config_new()
+    }
+
     /// Clears the active selection on a runtime surface.
     ///
     /// Mirrors `ghostty_surface_clear_selection` from the cmux libghostty

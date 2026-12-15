@@ -808,6 +808,29 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
 
+    def test_a_newer_skipped_cmux_next_run_does_not_hide_a_run_that_ran(self):
+        """cmux-bot labelling #83927 made pull_request run 49449336597, every job
+        skipped, after success 49435894127 on the same head; the gate read only the
+        newest and refused. A skipped run judges no code: the run that ran decides,
+        a failure still refuses, and only skipped runs still refuse."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, cmux_next_runs=[("completed", "success", 1), ("completed", "skipped", 1)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+        cases = {
+            "failure then skipped": [("completed", "failure", 1), ("completed", "skipped", 1)],
+            "only skipped runs": [("completed", "skipped", 1), ("completed", "skipped", 1)],
+            "a newer failure after a skipped run": [("completed", "success", 1), ("completed", "skipped", 1), ("completed", "failure", 1)],
+        }
+        for label, runs in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / "merged"
+                result = self.run_helper(directory, marker, cmux_next_runs=runs)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(marker.exists())
+                self.assertIn("cmux-next run", result.stderr)
+
     def test_a_failed_cmux_next_run_needs_an_override(self):
         """A red native lane on the base stays waivable, as its check run is."""
         with tempfile.TemporaryDirectory() as directory:
