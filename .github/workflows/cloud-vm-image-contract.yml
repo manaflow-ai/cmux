@@ -83,8 +83,12 @@ jobs:
     # succeeded (runs 44239242817, 41957177478, 41951010847). The promote job
     # runs the same checks against the manifest it wrote instead.
     if: inputs.promote != true
-    # Why: tests/test_devbox_bubblewrap.py runs docker build and docker run, so on PR and push runs the job takes the broad pool variable that names a Docker-capable overflow pool (as billing.yml does); no owned cmux-linux runner is promised Docker access (run 49606011096 failed with permission denied on the Docker socket on one).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Why: tests/test_devbox_bubblewrap.py runs docker build and docker run, so the job needs a runner whose user can use Docker.
+    # No owned runner gives its user Docker (run 49606011096 failed with permission denied on /var/run/docker.sock on
+    # cmux-linux), and CI_OVERFLOW_LINUX is rewritten by the pool writer and falls back to cmux-linux. So it asks for the
+    # sponsored Blacksmith label directly. Later, once an owned Docker runner without fleet secrets exists, ask for
+    # cmux-linux plus cmux-has-docker (RFD 0185 traits) instead.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 10
     defaults:
       run:
