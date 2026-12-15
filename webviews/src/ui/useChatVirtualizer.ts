@@ -131,6 +131,25 @@ function refreshItemSizesInInstance(
   }
 }
 
+/// The count and key version the virtualizer last re-anchored against, and the instance (set after each commit): when
+/// either changes, the element's offset is read in before `setOptions` re-anchors (`useChatVirtualizer`).
+class AnchorInputs {
+  instance: Virtualizer<HTMLDivElement, Element> | null = null;
+  /// The offset observer's report for a scroll (`observeElementOffset` below), while it is attached.
+  report: ((offset: number) => void) | null = null;
+  constructor(
+    private count: number,
+    private version: string | number | undefined,
+  ) {}
+
+  readBeforeReanchor(count: number, version: string | number | undefined) {
+    if (count === this.count && version === this.version) return;
+    this.count = count;
+    this.version = version;
+    if (this.instance) readOffsetIn(this.instance, this.report);
+  }
+}
+
 class StableKeyHolder {
   private version: string | number | undefined;
   private box: { read: (index: number) => string | number };
@@ -259,6 +278,13 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     onProgrammaticWriteRef.current = options.onProgrammaticWrite;
   });
   const [keyHolder] = useState(() => new StableKeyHolder(options.getItemKey, options.itemKeyVersion));
+  // A page that lands or a trim changes the count or the keys, and virtual-core re-anchors the row at the offset in
+  // this render (`setOptions`, anchorTo "end"). It reads the offset from the last scroll event, which a wheel step that
+  // moved `scrollTop` since has not sent yet: the re-anchor then dropped that step, and the rows jumped back by it
+  // (the scroll-up duress gate, Chromium: "drift -319 wheel -342" as an older page landed). Read the element's offset
+  // in first, only on those renders: one `scrollTop` read a page.
+  const [anchorInputs] = useState(() => new AnchorInputs(options.count, options.itemKeyVersion));
+  anchorInputs.readBeforeReanchor(options.count, options.itemKeyVersion);
   const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion);
   const virtualizer = useVirtualizer({
     count: options.count,
@@ -301,10 +327,12 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const reportOffset = (offset: number, scrolling: boolean) => cb(offset, scrolling);
       syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
       readOffsetRef.current = (offset: number) => reportOffset(offset, true);
+      anchorInputs.report = readOffsetRef.current;
       const cleanup = observeElementOffset(instance, reportOffset);
       return () => {
         syncOffsetRef.current = null;
         readOffsetRef.current = null;
+        anchorInputs.report = null;
         cleanup?.();
       };
     },
@@ -345,6 +373,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const latestRef = useRef(virtualizer);
   useLayoutEffect(() => {
     latestRef.current = virtualizer;
+    anchorInputs.instance = virtualizer;
   });
 
   const [api] = useState<ChatVirtualizerApi>(() => ({
