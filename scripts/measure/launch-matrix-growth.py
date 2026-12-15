@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """launch-matrix.sh --growth's owner summary: which process of the app's tree spends the idle CPU.
 
-usage: launch-matrix-growth.py GROWTH_LOG [--burst PCT]
+usage: launch-matrix-growth.py GROWTH_LOG [--burst PCT] [--minutes N]
 
 Reads the LM-GROWTH lines (one a minute; each names its top spenders in "top") and prints:
   LM-GROWTH-BURST  one per burst minute (the tree at >= PCT % of a core, default 50): the minute, the tree's CPU %,
@@ -28,6 +28,47 @@ def rows(lines):
             continue
         if isinstance(row.get("minute"), int) and row["minute"] > 0 and "cpu_pct" in row:
             yield row
+
+
+def incomplete_reasons(lines, expected_minutes=None):
+    """Return reasons a growth log cannot support an owner verdict.
+
+    A growth run is only useful when every requested minute has a sample. The
+    probe writes a terminal ``error`` row when the app exits, so retain that
+    cause instead of allowing the summary to turn it into an empty verdict.
+    """
+    seen = set()
+    reasons = []
+    for line in lines:
+        if not line.startswith("LM-GROWTH "):
+            continue
+        try:
+            row = json.loads(line[len("LM-GROWTH "):])
+        except ValueError:
+            # Keep the parser's tolerant handling of unrelated/partial log
+            # lines. Expected-minute validation below still rejects any
+            # missing sample.
+            continue
+        minute = row.get("minute")
+        if not isinstance(minute, int) or minute < 0:
+            continue
+        if row.get("error"):
+            reasons.append(f"minute {minute}: {row['error']}")
+            continue
+        if minute == 0:
+            continue
+        if "cpu_pct" not in row:
+            reasons.append(f"minute {minute}: missing cpu_pct")
+            continue
+        if minute in seen:
+            reasons.append(f"minute {minute}: duplicate sample")
+            continue
+        seen.add(minute)
+    if expected_minutes is not None:
+        missing = [str(minute) for minute in range(1, expected_minutes + 1) if minute not in seen]
+        if missing:
+            reasons.append("missing minutes: " + ", ".join(missing))
+    return reasons
 
 
 def summarize(lines, burst_pct=50.0):
@@ -74,8 +115,24 @@ def main(argv):
     burst = 50.0
     if "--burst" in argv:
         burst = float(argv[argv.index("--burst") + 1])
+    expected_minutes = None
+    if "--minutes" in argv:
+        index = argv.index("--minutes") + 1
+        try:
+            expected_minutes = int(argv[index])
+        except (IndexError, ValueError):
+            print("--minutes takes a positive integer", file=sys.stderr)
+            return 2
+        if expected_minutes <= 0:
+            print("--minutes takes a positive integer", file=sys.stderr)
+            return 2
     with open(argv[0], encoding="utf-8", errors="replace") as f:
-        bursts, owners, verdict = summarize(f, burst)
+        lines = f.readlines()
+    reasons = incomplete_reasons(lines, expected_minutes)
+    if reasons:
+        print("LM-GROWTH-INCOMPLETE", json.dumps({"reasons": reasons}, sort_keys=True))
+        return 1
+    bursts, owners, verdict = summarize(lines, burst)
     for b in bursts:
         print("LM-GROWTH-BURST", json.dumps(b, sort_keys=True))
     for o in owners:

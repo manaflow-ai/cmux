@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """launch-matrix-growth.py names the process of the tree that spends the idle bursts (RFD 0134 Table 2c)."""
 import importlib.util
+import io
 import json
 from pathlib import Path
+from contextlib import redirect_stdout
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -61,6 +63,30 @@ class Summary(unittest.TestCase):
     def test_threshold_is_a_flag(self):
         bursts, _, _ = lmg.summarize(LOG, burst_pct=100.0)
         self.assertEqual([b["minute"] for b in bursts], [3])
+
+    def test_missing_minutes_are_incomplete(self):
+        reasons = lmg.incomplete_reasons([line(1, 3.0, [proc("cmux", 3.0)]),
+                                          line(3, 3.0, [proc("cmux", 3.0)])], expected_minutes=3)
+        self.assertEqual(reasons, ["missing minutes: 2"])
+
+    def test_terminal_error_is_incomplete(self):
+        lines = ['LM-GROWTH {"label": "growth", "minute": 0, "procs": 21}',
+                 'LM-GROWTH {"label": "growth", "minute": 1, "error": "app exited"}']
+        reasons = lmg.incomplete_reasons(lines, expected_minutes=3)
+        self.assertEqual(reasons, ["minute 1: app exited", "missing minutes: 1, 2, 3"])
+
+    def test_main_suppresses_empty_verdict_for_incomplete_log(self):
+        from tempfile import NamedTemporaryFile
+
+        with NamedTemporaryFile("w+", encoding="utf-8") as log:
+            log.write('LM-GROWTH {"label": "growth", "minute": 1, "error": "app exited"}\n')
+            log.flush()
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = lmg.main([log.name, "--minutes", "3"])
+        self.assertEqual(status, 1)
+        self.assertIn("LM-GROWTH-INCOMPLETE", output.getvalue())
+        self.assertNotIn("LM-GROWTH-VERDICT", output.getvalue())
 
 
 if __name__ == "__main__":
