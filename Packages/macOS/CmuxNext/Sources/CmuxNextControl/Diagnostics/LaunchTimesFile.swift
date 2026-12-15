@@ -340,11 +340,10 @@ public nonisolated struct LaunchTimesFile: Sendable {
         self.capacity = max(1, capacity)
     }
 
-    /// `<bundle id>`'s folder of Application Support.
-    public static func supportDirectory(bundleID: String) -> URL {
-        let support = FileManager().urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager().homeDirectoryForCurrentUser.appending(path: "Library/Application Support", directoryHint: .isDirectory)
-        return support.appending(path: bundleID, directoryHint: .isDirectory)
+    /// `<bundle id>`'s folder of the app's Application Support, including a rooted probe launch.
+    public static func supportDirectory(bundleID: String,
+                                        applicationSupport: URL = NextSupport.applicationSupportDirectory()) -> URL {
+        applicationSupport.appending(path: bundleID, directoryHint: .isDirectory)
     }
 
     /// The app's file; nil in a test process (``TestProcess``), so no test writes the person's file.
