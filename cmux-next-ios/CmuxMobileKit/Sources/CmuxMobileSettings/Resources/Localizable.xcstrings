@@ -1,6 +1,48 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.diagnostics.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Share diagnostics"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Diagnosedaten teilen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Partager les diagnostics"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مشاركة بيانات التشخيص"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Compartir diagnósticos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "分享診斷資料"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共享诊断数据"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "진단 정보 공유"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
+      }
+    },
+    "mobile.diagnostics.policy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Privacy Policy"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Datenschutzrichtlinie"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Politique de confidentialité"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سياسة الخصوصية"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Política de privacidad"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "隱私權政策"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "개인정보 처리방침"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プライバシーポリシー"}}
+      }
+    },
+    "mobile.diagnostics.notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "cmux uses a random installation ID to analyze connections, performance and feature usage in Axiom for 30 days. Sentry receives crash and hang reports and may retain your IP address and estimate your location. Reports exclude terminal content, messages and files."}},
+        "de": {"stringUnit": {"state": "translated", "value": "cmux wertet Verbindungen, Leistung und Funktionsnutzung in Axiom 30 Tage lang mit einer zufälligen Installations-ID aus. Sentry erhält Berichte über Abstürze und Hänger und kann deine IP-Adresse speichern und deinen Standort schätzen. Terminalinhalte, Nachrichten und Dateien sind ausgeschlossen."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "cmux utilise un identifiant d’installation aléatoire pour analyser les connexions, les performances et l’utilisation des fonctionnalités dans Axiom pendant 30 jours. Sentry reçoit les rapports de plantage et de blocage et peut conserver votre adresse IP et estimer votre position. Les rapports excluent le contenu du terminal, les messages et les fichiers."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يستخدم cmux معرّف تثبيت عشوائيًا لتحليل الاتصالات والأداء واستخدام الميزات في Axiom لمدة 30 يومًا. تتلقى Sentry تقارير الأعطال والتوقف عن الاستجابة وقد تحتفظ بعنوان IP الخاص بك وتقدّر موقعك. لا تتضمن التقارير محتوى الطرفية أو الرسائل أو الملفات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "cmux usa un identificador de instalación aleatorio para analizar las conexiones, el rendimiento y el uso de funciones en Axiom durante 30 días. Sentry recibe informes de cierres y bloqueos y puede conservar tu dirección IP y estimar tu ubicación. Los informes excluyen el contenido del terminal, los mensajes y los archivos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 會使用隨機安裝識別碼，在 Axiom 分析連線、效能與功能使用情形，為期 30 天。Sentry 會收到當機和停止回應的報告，並可能保留你的 IP 位址及推估你的位置。報告不含終端機內容、訊息或檔案。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 使用随机安装标识符在 Axiom 中分析连接、性能和功能使用情况，为期 30 天。Sentry 会收到崩溃和无响应报告，并可能保留你的 IP 地址及估算你的位置。报告不包含终端内容、消息或文件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux는 임의의 설치 ID를 사용하여 Axiom에서 30일 동안 연결 상태, 성능 및 기능 사용 현황을 분석합니다. Sentry는 충돌 및 응답 중단 보고서를 받으며 IP 주소를 보관하고 위치를 추정할 수 있습니다. 보고서에는 터미널 내용, 메시지 및 파일이 포함되지 않습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux はランダムなインストール ID を使って、接続、パフォーマンス、機能の使用状況を Axiom で 30 日間分析します。Sentry はクラッシュや応答停止のレポートを受け取り、IP アドレスを保存して位置を推定することがあります。レポートにはターミナルの内容、メッセージ、ファイルは含まれません。"}}
+      }
+    },
     "mobile.account.deleteAppStore.title": {
       "extractionState": "manual",
       "localizations": {
