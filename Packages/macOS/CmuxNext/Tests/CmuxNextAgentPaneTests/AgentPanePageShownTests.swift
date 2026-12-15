@@ -152,4 +152,28 @@ struct AgentPanePageShownTests {
         try await waitUntil(.seconds(10)) { cleared }
         #expect(cleared, "the picture outlived its bound")
     }
+
+    /// `clearPictureWhenShown` must not start its fallback timer from `loadingView.whenRevealed`
+    /// when `loadingView` is not mounted and has never left while the page is still unpainted:
+    /// otherwise the cached picture disappears at `limit` before the live page ever paints.
+    @Test(.timeLimit(.minutes(1)))
+    func unmountedLoadingCoverDoesNotClearPictureBeforePaint() async throws {
+        let (view, chromium, window) = try await pane()
+        defer { view.page?.close(); window.close() }
+        chromium.drawsInWindow = true
+        // Simulate a view whose loadingView is not in the hierarchy while still unpainted (`leftFading == nil`).
+        view.loadingView.removeFromSuperview()
+        #expect(!view.model.hasPainted)
+        #expect(view.loadingView.leftFading == nil)
+        var cleared = false
+        let mayClear = view.clearPictureWhenShown(limit: .milliseconds(80)) { cleared = true }
+        try await Task.sleep(for: .milliseconds(220))
+        #expect(!cleared, "clearPictureWhenShown cleared the cached picture before the page painted")
+        #expect(!mayClear())
+        // Once the live page paints and draws in place, the picture clears promptly.
+        view.model.markPainted()
+        try await waitUntil(.seconds(10)) { cleared }
+        #expect(cleared, "the picture stayed after the live page painted in place")
+        #expect(mayClear())
+    }
 }

@@ -285,17 +285,17 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
-    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToLatestTestFlight() {
-        #expect(ImmersiveOnboardingQRCode.mobileTestFlightURL == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(OnboardingFeatureFlags().mobileQRURL == "https://testflight.apple.com/join/FFa4a52f")
+    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToAppStore() {
+        #expect(ImmersiveOnboardingQRCode.mobileAppStoreURL == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(OnboardingFeatureFlags().mobileQRURL == "https://apps.apple.com/us/app/cmux/id6783338052")
         #expect(
-            ImmersiveOnboardingQRCode.validatedURL("https://testflight.apple.com/join/NextLink")
-                == "https://testflight.apple.com/join/NextLink"
+            ImmersiveOnboardingQRCode.validatedURL("https://apps.apple.com/us/app/cmux/id9999999999")
+                == "https://apps.apple.com/us/app/cmux/id9999999999"
         )
-        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://testflight.apple.com/join/FFa4a52f")
-        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://apps.apple.com/us/app/cmux/id6783338052")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://apps.apple.com/us/app/cmux/id6783338052")
     }
 
     @Test func classicImportDialogUsesNativeNeutralSheetAndImportStageSkipsClassicProbe() async throws {

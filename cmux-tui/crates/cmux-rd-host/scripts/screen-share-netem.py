@@ -331,9 +331,15 @@ def recovery_ms(drop_s, stalls_ms):
     return round(max(0.0, max(stalls_ms) - drop_s * 1000), 1)
 
 
+def valid_duration_ms(value):
+    return type(value) in (int, float) and 0 <= value < float("inf")
+
+
 def drop_gate(records, bound_ms):
     """Each drop attempt that failed the gate, as one line: it never connected, it did not
-    recover after the network came back, or it took longer than bound_ms to."""
+    recover with a valid timing measurement, or it took longer than bound_ms to."""
+    if not valid_duration_ms(bound_ms):
+        raise ValueError("recovery bound must be finite and nonnegative")
     failures = []
     for rec in records:
         drop_s = rec.get("drop_s")
@@ -342,10 +348,14 @@ def drop_gate(records, bound_ms):
         name = f"attempt {rec.get('attempt')} ({rec.get('row')})"
         if "connect_ms" not in rec:
             failures.append(f"{name}: never connected: {rec.get('error') or 'no report'}")
+        elif not valid_duration_ms(rec["connect_ms"]):
+            failures.append(f"{name}: missing or invalid connection timing")
         elif not rec.get("recovered_after_drop"):
             why = rec.get("host_ended") or rec.get("error") or "no marker after the network came back"
             failures.append(f"{name}: did not recover: {why}")
-        elif rec.get("recovery_ms") is not None and rec["recovery_ms"] > bound_ms:
+        elif not valid_duration_ms(rec.get("recovery_ms")):
+            failures.append(f"{name}: missing or invalid recovery timing")
+        elif rec["recovery_ms"] > bound_ms:
             failures.append(f"{name}: recovered in {rec['recovery_ms']:.0f} ms, over {bound_ms:.0f} ms")
     return failures
 
@@ -673,6 +683,8 @@ def main():
                     "one CLOCK_MONOTONIC: the join needs no clock probe)")
     args = ap.parse_args()
     drop_seconds = plan(args, ap.error)
+    if args.gate_recovery_ms is not None and not valid_duration_ms(args.gate_recovery_ms):
+        ap.error("--gate-recovery-ms must be finite and nonnegative")
     if args.gate_recovery_ms is not None and args.blip_at is None:
         ap.error("--gate-recovery-ms requires --blip-at (it gates the drop rows)")
     procs = setup(args)
