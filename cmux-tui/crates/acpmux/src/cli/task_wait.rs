@@ -60,10 +60,12 @@ pub fn run(args: Vec<OsString>) -> Result<()> {
     }
     #[cfg(not(unix))]
     {
+        // No exec here: run it and report a failed wait as an error (exit 1), not its own code.
         let status = command
             .status()
             .map_err(|e| anyhow!("acpmux task-wait: could not run {}: {e}", tool.display()))?;
-        std::process::exit(status.code().unwrap_or(1));
+        anyhow::ensure!(status.success(), "acpmux task-wait: {} ended {status}", tool.display());
+        Ok(())
     }
 }
 
