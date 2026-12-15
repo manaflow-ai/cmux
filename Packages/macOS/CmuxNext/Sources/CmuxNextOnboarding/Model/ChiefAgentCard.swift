@@ -31,7 +31,7 @@ public nonisolated enum ChiefAgentCard {
     /// Chief's engine (``runsOnClaudeCode(harness:)``); `cloud`: a Cloud Chief, whose brain runs on its server, not
     /// on this Mac's Claude Code; `hidden`: the state the person hid the card in (saved across launches).
     public static func shown(need: Need?, usesRoute: Bool, harness: String?, cloud: Bool, hidden: Need?) -> Need? {
-        guard let need, !cloud, !usesRoute, runsOnClaudeCode(harness: harness) else { return nil }
+        guard let need, !cloud, !usesRoute else { return nil }
         return need == hidden ? nil : need
     }
 }
