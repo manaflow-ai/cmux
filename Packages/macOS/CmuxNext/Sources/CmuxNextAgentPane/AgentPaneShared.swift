@@ -19,6 +19,8 @@ public import CmuxNextPalette
 /// - `computerUseState`: the app's one Computer Use Setup, which ``AgentPaneComputerUse`` follows and pushes
 ///   to every page for the composer's `@computer-use`; nil (tests) pushes nothing, so the page holds no send.
 /// - `hostMarks`: the app's host marks (`AppServices.personInput.hostMarks`, ``AgentPaneHostMarks``); nil (tests): a key's mark is never taken back.
+/// - `personBacks`: the app's person ledger (`AppServices.personInput`, ``PersonInputLedger/backs(_:)``): whether a page
+///   gesture was the person's own input; nil (tests) backs none, so only the pane's own credit grants.
 /// - `projectPalette`: the app's command palette (`AppServices.palette`), where Add project shows its source pages
 ///   (``ProjectPaletteBridge``); nil (tests): Add project opens no palette page.
 public struct AgentPaneShared {
@@ -33,6 +35,7 @@ public struct AgentPaneShared {
     /// Follows `computerUseState` and pushes it to every pane's page (one for all the panes).
     public let computerUse: AgentPaneComputerUse
     public let hostMarks: AgentPaneHostMarks?
+    public let personBacks: (@MainActor (TimeInterval) -> Bool)?
     public let projectPalette: (@MainActor () -> PaletteController?)?
     /// Takes each chat's viewer annotations after each change (`annotations.changed`) and serves the
     /// viewers their lists (``ViewerAnnotationRelay``); nil (tests): no viewer annotations.
@@ -44,8 +47,10 @@ public struct AgentPaneShared {
                 actAsMe: AgentPaneActAsMe? = nil, flickerLog: AgentPageFlickerLog? = nil, focusLoss: AgentPaneView.PageFocusLoss? = nil,
                 newTabText: AgentPaneNewTabText = AgentPaneNewTabText(), hostMarks: AgentPaneHostMarks? = nil,
                 computerUseState: (@MainActor () -> AgentPaneComputerUseState?)? = nil,
-                projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil) {
+                projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil,
+                personBacks: (@MainActor (TimeInterval) -> Bool)? = nil) {
         self.hostMarks = hostMarks
+        self.personBacks = personBacks
         self.viewerAnnotations = viewerAnnotations
         self.projectPalette = projectPalette
         self.openPanel = openPanel
@@ -59,8 +64,9 @@ public struct AgentPaneShared {
         computerUse = AgentPaneComputerUse(read: computerUseState, sources: eventSources)
     }
 
-    /// Hooks `view` to the shared objects that answer its page: the command palette and the viewer annotations.
+    /// Hooks `view` to the shared objects that answer its page: the person ledger, the command palette and the viewer annotations.
     @MainActor func wire(_ view: AgentPaneView) {
+        view.model.transport.gestures.personBacks = personBacks
         if let projectPalette {
             // The pane's own closures hold the bridge; it holds the pane weakly.
             let bridge = ProjectPaletteBridge(view: view, controller: projectPalette)

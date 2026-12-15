@@ -22,12 +22,13 @@ extension AgentPaneOpenTab {
     /// page or a chat in a tab. A run needs the person's fresh gesture in the pane, used once, as
     /// `shell.run` does (cx-hnpxh): page script cannot make one, so a chat's rendered output cannot
     /// run a line. The New Tab page's Return and the cards' Log In / Update clicks are such gestures.
-    @MainActor func open(in model: AgentPaneModel) -> [String: Any] {
+    /// `pageGesture`: the page host's record of the person's click in this page (``AgentPaneUserGestures/consume(pageGesture:)``).
+    @MainActor func open(in model: AgentPaneModel, pageGesture: TimeInterval? = nil) -> [String: Any] {
         guard model.newTab != nil || model.allowsTabConversion, let onOpenTab = model.onOpenTab else {
             return AgentPaneModel.unsupported("tab.open")
         }
         // A machine's browser hands the app a proxy to route a tab through: the person's click, like a run.
-        if runsCommand || machine != nil, !model.transport.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
+        if runsCommand || machine != nil, !model.transport.gestures.consume(pageGesture: pageGesture) { return AgentPaneModel.transportFailure(.gestureRequired) }
         onOpenTab(self)
         return AgentPaneReply.success()
     }
