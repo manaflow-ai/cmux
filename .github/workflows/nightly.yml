@@ -5920,7 +5920,7 @@ jobs:
       needs.resolve-nightly-cmux-tui-client.result == 'success' &&
       needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' &&
       needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'
-    runs-on: *nightly-jit-runs-on
+    runs-on: *need-secret-runner
     concurrency: &nightly-source-admission-queue
       group: nightly-next-source-admission-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
       queue: max
