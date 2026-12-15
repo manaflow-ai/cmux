@@ -215,7 +215,7 @@ const CLOUD_START_ERRORS: ErgoState[] = HOST_ANSWERS.map((answer) => ({
   type: "error",
   surface: "cloud-start",
   region:
-    ".acpmux-cloud-start__failure, .acpmux-cloud-ask__actions, .acpmux-cloud-start__card, .acpmux-cloud-plan-team",
+    ".acpmux-cloud-start__failure, .acpmux-cloud-ask__actions, .acpmux-cloud-start__card, .acpmux-cloud-plan-team, .acpmux-cloud-pricing",
   render: (record) => <CloudStartView start={hostFailure(answer)} {...cloudStartHandlers(record)} />,
 }));
 
