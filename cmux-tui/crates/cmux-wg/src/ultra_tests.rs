@@ -480,7 +480,7 @@ fn rs_group(index: [u8; 4], first: u64, lengths: &[usize], m: u8) -> (Vec<Vec<u8
         ciphertexts: sent.iter().map(|d| d[WG_DATA_HEADER..].to_vec()).collect(),
         priority: None,
     };
-    let parities = rs_parity_datagrams(&group, lengths.len() as u8, m, None);
+    let parities = rs_parity_datagrams(&group, lengths.len() as u8, m, None, usize::MAX);
     (sent, parities)
 }
 
@@ -906,7 +906,7 @@ fn a_held_groups_parity_leaves_when_the_pacer_holds_nothing() {
     assert_eq!(wire.lock().unwrap().len(), 1, "the group waits for the pacer's next datagram");
     ultra.hold_bulk(false);
     ultra.flush();
-    assert_eq!(wire.lock().unwrap().len(), 3, "a lone datagram and its two parities");
+    assert_eq!(wire.lock().unwrap().len(), 2, "a lone datagram and the parity it is lent");
 }
 
 /// A keystroke's group is never held: its parity leaves with its pass, whatever the pacer
@@ -918,9 +918,9 @@ fn a_keystrokes_parity_never_waits_for_the_pacer() {
     ultra.send_classified(&data([3, 3, 3, 3], 0, 1200, 1), Priority::Bulk);
     ultra.flush();
     ultra.send_classified(&data([3, 3, 3, 3], 1, 60, 2), Priority::Interactive);
-    assert_eq!(wire.lock().unwrap().len(), 4, "the bulk group closed when the keystroke came");
+    assert_eq!(wire.lock().unwrap().len(), 2, "the bulk group closed when the keystroke came");
     ultra.flush();
-    assert_eq!(wire.lock().unwrap().len(), 6, "and the keystroke's two parities left in its pass");
+    assert_eq!(wire.lock().unwrap().len(), 4, "and the keystroke's two parities left in its pass");
 }
 
 /// The repair bytes sent beside `data` bytes of bulk datagrams (1216 bytes each): every datagram on the

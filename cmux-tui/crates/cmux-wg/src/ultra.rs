@@ -545,9 +545,12 @@ fn parity_datagrams(group: &Group, k: u8, m: u8) -> Vec<Vec<u8>> {
 /// keeps the group's datagrams and parity within that many times its data
 /// bytes by sending fewer parities, at least one. XOR parity needs no cap:
 /// each member is in one subgroup, so it is at most 2x the bytes.
-fn rs_parity_datagrams(group: &Group, k: u8, m: u8, cap: Option<u32>) -> Vec<Vec<u8>> {
+///
+/// `most`: no more parities than that (none at 0: the bulk class's budget,
+/// [`UltraUnderlay::bulk_parities`]).
+fn rs_parity_datagrams(group: &Group, k: u8, m: u8, cap: Option<u32>, most: usize) -> Vec<Vec<u8>> {
     let members = group.ciphertexts.len();
-    let mut parities = UltraMode::rs_parities_for(k, m, members);
+    let mut parities = UltraMode::rs_parities_for(k, m, members).min(most);
     if let Some(cap) = cap {
         parities = parities.min(rs_parity_budget(&group.ciphertexts, cap));
     }
@@ -818,6 +821,9 @@ pub(crate) struct UltraUnderlay {
     group: Option<Group>,
     /// The pacer holds data it will release on its own clock ([`UltraUnderlay::hold_bulk`]).
     holding: bool,
+    /// Repair bytes the bulk class may still send ([`UltraUnderlay::bulk_parities`]); under
+    /// zero after a parity it was lent.
+    bulk_credit: i64,
     received: Kept,
     /// Rebuild from parity: on when this side sends FEC or the peer does.
     /// While off, only datagrams Auto's floor protects are kept.
@@ -863,6 +869,7 @@ impl UltraUnderlay {
             unread: LossSample::default(),
             group: None,
             holding: false,
+            bulk_credit: 0,
             received: Kept::default(),
             pending: VecDeque::new(),
             trusted: Vec::new(),
@@ -1024,6 +1031,38 @@ impl UltraUnderlay {
     }
 
     fn close_group(&mut self) {
+        self.close_group_at(false);
+    }
+
+    /// The most parities a bulk group that closes now may send, and the charge for them.
+    ///
+    /// A group holds consecutive datagrams of one class, so a transfer whose datagrams leave
+    /// between others (the ACKs of what the peer sends, keystrokes) is cut into groups of one
+    /// or two, and each was sent the two parities a short group gets: twice a lone
+    /// datagram's bytes. Measured on a 1.5 Mbit/s path with nothing lost: 5.07 MB of repair
+    /// beside 3.57 MB of an upload, which took 79.8 s for 27 s. So the bulk class pays its
+    /// parity from what its data earned, the mode's `parity / group` of its bytes (a half),
+    /// however its groups are cut: a full group still gets its two parities, a lone datagram
+    /// one every second time. At the `end` of a flow (a pass that ends with nothing held by
+    /// the pacer) a group with no credit is lent one parity, so a transfer's last datagrams
+    /// do not wait for a timeout; the next data pays it back.
+    fn bulk_parities(&mut self, group: &Group, k: u8, m: u8, end: bool) -> usize {
+        let parity = (PARITY_HEADER + group.ciphertexts.iter().map(Vec::len).max().unwrap_or(0))
+            .max(1) as i64;
+        let earned: usize =
+            group.ciphertexts.iter().map(|member| PARITY_HEADER + member.len()).sum();
+        let lend = end && self.bulk_credit >= 0;
+        self.bulk_credit += (earned * usize::from(m) / usize::from(k).max(1)) as i64;
+        let mut most = usize::try_from(self.bulk_credit / parity).unwrap_or(0).min(usize::from(m));
+        if most == 0 && lend {
+            most = 1;
+        }
+        self.bulk_credit = (self.bulk_credit - most as i64 * parity).min(2 * parity);
+        most
+    }
+
+    /// [`Self::close_group`]; `end`: the pass ended with nothing more of the flow held.
+    fn close_group_at(&mut self, end: bool) {
         let Some(group) = self.group.take() else { return };
         let mode = if self.mode == UltraMode::Off && self.floor { FLOOR_MODE } else { self.mode };
         let mode = if group.priority == Some(Priority::Bulk) { mode.for_bulk() } else { mode };
@@ -1035,7 +1074,12 @@ impl UltraUnderlay {
                 } else {
                     (self.mode != self.configured).then_some(MAX_AGREED_OVERHEAD)
                 };
-                rs_parity_datagrams(&group, k, m, cap)
+                let most = if group.priority == Some(Priority::Bulk) {
+                    self.bulk_parities(&group, k, m, end)
+                } else {
+                    usize::MAX
+                };
+                rs_parity_datagrams(&group, k, m, cap, most)
             }
             UltraMode::Off | UltraMode::Duplicate { .. } => return,
         };
