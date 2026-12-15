@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-inputs",
-  "step": "Give this job its own bun",
-  "plumbing": true
-}

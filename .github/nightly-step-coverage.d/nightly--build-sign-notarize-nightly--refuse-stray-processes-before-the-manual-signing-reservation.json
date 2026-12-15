@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-sign-notarize-nightly",
-  "step": "Refuse stray processes before the manual signing reservation",
-  "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
-}

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-shipping-summary",
-  "step": "Unpack this run's scripts/ci",
-  "plumbing": true
-}

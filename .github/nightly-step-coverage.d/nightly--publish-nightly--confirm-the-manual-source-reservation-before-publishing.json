@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly",
-  "step": "Confirm the manual source reservation before publishing",
-  "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
-}

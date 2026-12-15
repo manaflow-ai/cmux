@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-sign-notarize-nightly",
-  "step": "Prepare pending notarization recovery artifact",
-  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next notarization handoff"
-}

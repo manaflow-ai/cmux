@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "attest-nightly-remote-daemon",
-  "step": "Put the pinned Node on PATH",
-  "plumbing": true
-}

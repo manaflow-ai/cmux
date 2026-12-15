@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "resolve-nightly-cmux-tui-client",
-  "step": "Source key of the iPhone host",
-  "plumbing": true
-}

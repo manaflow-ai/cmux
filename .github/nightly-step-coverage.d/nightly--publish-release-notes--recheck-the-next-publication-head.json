@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-release-notes",
-  "step": "Recheck the NEXT publication head",
-  "nightly_only": "reads live published tag, feed"
-}
