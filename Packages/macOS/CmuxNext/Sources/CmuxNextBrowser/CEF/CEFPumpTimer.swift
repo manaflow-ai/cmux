@@ -20,9 +20,23 @@ protocol CEFPumpTimer: AnyObject {
 /// during menu tracking, live resize and modal panels. It stays in the run
 /// loop while disarmed (fire date in the distant future), so arming costs no
 /// allocation. Owned and cancellable; there is no `asyncAfter`.
+///
+/// A fire date change is not free: `CFRunLoopTimerSetNextFireDate` looks the
+/// timer up in each of the main run loop's common modes. Sentry
+/// CMUXTERM-MACOS-4QGH and -4CJX (NEXT nightly 2026-12-04) sampled 0.7 s and
+/// 2.6 s main-thread stalls in that lookup from `disarm()`, which every CEF
+/// request with no wake made on a timer that was already parked. A parked timer now stays
+/// as it is: `disarm()` writes nothing until an `arm` or a fire moved it.
 final class CEFRunLoopPumpTimer: CEFPumpTimer {
     var onFire: (() -> Void)?
     private var timer: CFRunLoopTimer?
+    /// True while the fire date is the parked one: after `init`, `disarm()` and each fire (the
+    /// repeat interval re-parks it), false after an `arm`.
+    private(set) var isParked = true
+    /// The tolerance last set, so an `arm` with the same one sets none.
+    private var tolerance: TimeInterval = 0
+    /// Fire date writes so far (tests).
+    private(set) var fireDateWrites = 0
     /// Longer than any real wait: the timer repeats at this interval only so
     /// that it stays valid after a fire; every real fire date is set by `arm`.
     private static let parkedInterval: CFTimeInterval = 1.0e10
@@ -32,7 +46,10 @@ final class CEFRunLoopPumpTimer: CEFPumpTimer {
         let timer = CFRunLoopTimerCreateWithHandler(
             kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + Self.parkedInterval, Self.parkedInterval, 0, 0
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onFire?() } // main-proof: the timer is added only to CFRunLoopGetMain() (below)
+            MainActor.assumeIsolated { // main-proof: the timer is added only to CFRunLoopGetMain() (below)
+                self?.isParked = true // a fire moves the next fire date one parked interval out
+                self?.onFire?()
+            }
         }
         CFRunLoopAddTimer(CFRunLoopGetMain(), timer, .commonModes)
         self.timer = timer
@@ -40,14 +57,21 @@ final class CEFRunLoopPumpTimer: CEFPumpTimer {
 
     func arm(after delay: TimeInterval, tolerance: TimeInterval) {
         guard let timer else { return }
-        CFRunLoopTimerSetTolerance(timer, tolerance)
+        if tolerance != self.tolerance {
+            CFRunLoopTimerSetTolerance(timer, tolerance)
+            self.tolerance = tolerance
+        }
         // wakeup-allow: CEF external pump, one-shot at the delay CEF requests
         CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + max(0, delay))
+        isParked = false
+        fireDateWrites += 1
     }
 
     func disarm() {
-        guard let timer else { return }
+        guard let timer, !isParked else { return }
         CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + Self.parkedInterval)
+        isParked = true
+        fireDateWrites += 1
     }
 
     func invalidate() {

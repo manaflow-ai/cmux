@@ -48,6 +48,32 @@ import Testing
         #expect(memo.value { input.value } == 5)
     }
 
+    /// Observers that re-render on the main queue's next turn (`ObservationLoop`: each toolbar button's
+    /// `DensityBinding` in every window) read the new value once between them, not once each: the settling
+    /// window closes before their renders run (Sentry NEXT Nightly 2026-12-04, `TokenMemo.counted` under
+    /// `DensityBinding.start` in 2-7 s main-thread hangs).
+    @Test func reRendersOnTheNextTurnShareOneCompute() async {
+        let input = Input(), memo = TokenMemo<Int>()
+        let read = { memo.value { input.value * 10 } }
+        _ = read()
+        await mainTurn()
+        let renders = 8
+        let seen = Fired()
+        for _ in 0..<renders {
+            _ = withObservationTracking { read() } onChange: {
+                Task { @MainActor in
+                    if memo.value({ input.value * 10 }) == 20 { seen.count += 1 }
+                }
+            }
+        }
+        let before = memo.computes
+        input.value = 2
+        await mainTurn()
+        await mainTurn()
+        #expect(seen.count == renders)
+        #expect(memo.computes - before == 1)
+    }
+
     @Test func aScopedDensityIsNeverKept() {
         let memo = TokenMemo<String>()
         #expect(memo.value { Metrics.tokens.id } == DesignSettings.shared.densityTokens.id)

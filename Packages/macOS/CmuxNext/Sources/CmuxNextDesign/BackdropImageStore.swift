@@ -21,8 +21,9 @@ public final class BackdropImageStore {
     public static let shared = BackdropImageStore(snapshots: defaultSnapshots, desktop: .live())
 
     /// Draws the living wallpapers of every window this store serves (``BackdropShaderView``); nil
-    /// without Metal.
-    public let shaders = BackdropShaderRenderer()
+    /// without Metal. Made on the first read, which a window's backdrop does only when it shows a
+    /// shader: opening the GPU here, in the store's init at launch, stalled the main thread.
+    public private(set) lazy var shaders: BackdropShaderRenderer? = BackdropShaderRenderer()
 
     /// The longest side, in pixels, of a decoded backdrop: by default the largest screen's.
     public let maxPixelSize: Int

@@ -96,11 +96,11 @@ struct AppCrashReporting: Sendable {
         guardian.install()
     }
 
-    /// The home of the acpmux daemon this app starts (the same rule as its agent panes).
+    /// The home of the acpmux daemon this app starts (its agent panes' rule), without the signature checks (main at launch).
     static func acpmuxHome(environment: AppEnvironment) -> URL? {
         let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-        return AcpmuxEnvironment.resolve(build: environment.build, bundledBinDirectory: bin,
-                                         environment: ProcessInfo.processInfo.environment)?.home
+        return AcpmuxEnvironment.homeSkippingTrustCheck(build: environment.build, bundledBinDirectory: bin,
+                                                        environment: ProcessInfo.processInfo.environment)
     }
 
     /// The owner's state root: the parent of its sessions directory, which
