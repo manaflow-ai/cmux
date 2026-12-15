@@ -69,7 +69,7 @@ fn cloud_repo_local_then_recent_then_installation_and_ambiguity() {
 #[test]
 fn cloud_repo_connect_then_same_add_resumes_without_message() {
     let fake = Fake {
-        install_url: RefCell::new(Some("https://github.com/apps/cmux/installations/new".into())),
+        install_url: RefCell::new(Some("https://github.com/apps/cmux-gh/installations/new".into())),
         ..Default::default()
     };
     let error = add(&fake, &args("project")).unwrap_err().0;
@@ -218,25 +218,25 @@ fn cloud_repo_recovery_strips_wire_fields_and_access_denial_names_org() {
 // Shared hostile-link corpus exercises the same validator at every boundary.
 pub(super) const UNSAFE_INSTALL_URLS: &[&str] = &[
     "",
-    "http://github.com/apps/cmux",
+    "http://github.com/apps/cmux-gh",
     "javascript:alert(1)",
-    "https://evil.example/apps/cmux",
-    "https://github.com.evil.example/apps/cmux",
-    "https://github.com@evil.example/apps/cmux",
-    "https://user@github.com/apps/cmux",
-    "https://@github.com/apps/cmux",
-    "https://user:secret@github.com/apps/cmux",
-    "https://github.com:444/apps/cmux",
-    "https://github.com/apps/cmux\n",
-    "https://git\thub.com/apps/cmux",
+    "https://evil.example/apps/cmux-gh",
+    "https://github.com.evil.example/apps/cmux-gh",
+    "https://github.com@evil.example/apps/cmux-gh",
+    "https://user@github.com/apps/cmux-gh",
+    "https://@github.com/apps/cmux-gh",
+    "https://user:secret@github.com/apps/cmux-gh",
+    "https://github.com:444/apps/cmux-gh",
+    "https://github.com/apps/cmux-gh\n",
+    "https://git\thub.com/apps/cmux-gh",
     "https://github.com/apps/\rcmux",
-    " https://github.com/apps/cmux",
+    " https://github.com/apps/cmux-gh",
 ];
 
 #[test]
 fn cloud_repo_install_link_validation_and_engine_outputs_share_one_policy() {
     for url in
-        ["https://github.com/apps/cmux/installations/new", "https://github.com:443/apps/cmux"]
+        ["https://github.com/apps/cmux-gh/installations/new", "https://github.com:443/apps/cmux-gh"]
     {
         assert!(engine::valid_install_url(url));
         assert_eq!(Failure::needs_github(url).0["install_url"], url);

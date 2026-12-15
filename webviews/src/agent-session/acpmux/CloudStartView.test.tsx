@@ -508,7 +508,7 @@ test("a seed that needs the GitHub App links its install from the clone row", ()
         state: "running",
         phase: "copy",
         fallback: "seed.needs_github",
-        installUrl: "https://github.com/apps/cmux/installations/new",
+        installUrl: "https://github.com/apps/cmux-gh/installations/new",
       },
     },
     undefined,
@@ -516,7 +516,7 @@ test("a seed that needs the GitHub App links its install from the clone row", ()
     "en",
   );
   expect(rows[1]?.link).toEqual({
-    href: "https://github.com/apps/cmux/installations/new",
+    href: "https://github.com/apps/cmux-gh/installations/new",
     label: "Install the cmux GitHub App to clone it next time",
   });
 });

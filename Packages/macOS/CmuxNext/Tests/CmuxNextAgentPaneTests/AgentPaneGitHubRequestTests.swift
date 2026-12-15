@@ -164,7 +164,7 @@ struct AgentPaneGitHubRequestTests {
 
     /// The picker's own Connect GitHub (in the team a Cloud start's machine is made in): only a page it answers opens.
     @Test func thePickersConnectOpensOnlyThePageItAnswers() {
-        let page = URL(string: "https://github.com/apps/cmux/installations/new")!
+        let page = URL(string: "https://github.com/apps/cmux-gh/installations/new")!
         var opened: [URL] = []
         let open = AgentPaneGitHubConnect(.open(page)) { opened.append($0) }
         let connected = AgentPaneGitHubConnect(.connected) { opened.append($0) }
@@ -195,7 +195,7 @@ struct AgentPaneGitHubRequestTests {
     }
 
     @Test func signedOutConnectRetriesTheSameRequestAfterSignIn() async {
-        let page = URL(string: "https://github.com/apps/cmux/installations/new?repository=acme/api")!
+        let page = URL(string: "https://github.com/apps/cmux-gh/installations/new?repository=acme/api")!
         var signIns = 0
         var connects = 0
         var opened: [URL] = []

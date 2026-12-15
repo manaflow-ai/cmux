@@ -157,7 +157,7 @@ test("a copy's files and bytes, its fallback and an https install link reach the
       state: "running",
       phase: "copy",
       fallback: "seed.needs_github",
-      install_url: "https://github.com/apps/cmux/installations/new",
+      install_url: "https://github.com/apps/cmux-gh/installations/new",
       progress: { received_bytes: 10, bytes_total: 20, files_done: 1, files_total: 2 },
     },
   });
@@ -165,7 +165,7 @@ test("a copy's files and bytes, its fallback and an https install link reach the
     state: "running",
     phase: "copy",
     fallback: "seed.needs_github",
-    installUrl: "https://github.com/apps/cmux/installations/new",
+    installUrl: "https://github.com/apps/cmux-gh/installations/new",
     progress: { receivedBytes: 10, bytesTotal: 20, filesDone: 1, filesTotal: 2 },
   });
   // The final answer keeps why the seed copied; it does not repeat it.
@@ -174,7 +174,7 @@ test("a copy's files and bytes, its fallback and an https install link reach the
     state: "done",
     phase: "complete",
     fallback: "seed.needs_github",
-    installUrl: "https://github.com/apps/cmux/installations/new",
+    installUrl: "https://github.com/apps/cmux-gh/installations/new",
   });
   const unsafe = cloudStartPushed(begun(), {
     key: "k-1",

@@ -1947,7 +1947,7 @@ fn a_copy_answers_how_the_push_went() {
         Ok(super::pushed_fields(&json!({
             "ok": true, "mode": "copy", "unchanged": false, "bundle_bytes": 0,
             "head": null, "fallback_code": "seed.needs_github", "fallback_why": "private",
-            "install_url": "https://github.com/apps/cmux/installations/new",
+            "install_url": "https://github.com/apps/cmux-gh/installations/new",
             "skipped_files": [{"path": ".env", "kind": "secret", "why": "secret"}],
         })))
     };
@@ -1955,7 +1955,7 @@ fn a_copy_answers_how_the_push_went() {
     assert_eq!(answer["copied"], json!(true), "{answer}");
     assert_eq!(answer["mode"], json!("copy"));
     assert_eq!(answer["fallback_code"], json!("seed.needs_github"));
-    assert_eq!(answer["install_url"], json!("https://github.com/apps/cmux/installations/new"));
+    assert_eq!(answer["install_url"], json!("https://github.com/apps/cmux-gh/installations/new"));
     assert_eq!(answer["skipped_files"][0]["path"], json!(".env"));
     assert!(answer.get("head").is_none() && answer.get("bundle_bytes").is_none(), "{answer}");
 }

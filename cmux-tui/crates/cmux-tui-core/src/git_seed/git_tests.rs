@@ -21,7 +21,7 @@ fn progress_lines_give_objects_and_bytes() {
 fn failures_are_told_apart() {
     let auth = Failure {
         lines: vec![
-            "cmux github credential: o/n: needs_github: install the cmux app at https://github.com/apps/cmux/installations/new.".into(),
+            "cmux github credential: o/n: needs_github: install the cmux app at https://github.com/apps/cmux-gh/installations/new.".into(),
             "fatal: could not read Username for 'https://github.com': terminal prompts disabled".into(),
         ],
     };
@@ -29,7 +29,7 @@ fn failures_are_told_apart() {
     assert!(!auth.disk_full());
     assert_eq!(
         auth.install_url().as_deref(),
-        Some("https://github.com/apps/cmux/installations/new")
+        Some("https://github.com/apps/cmux-gh/installations/new")
     );
     assert!(auth.message().starts_with("fatal: could not read Username"));
     let full = Failure::of("fatal: write error: No space left on device");

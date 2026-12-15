@@ -19,7 +19,7 @@ const retry = {
 };
 const needsGithub: RepoRecovery = {
   code: "repo.needs_github",
-  installUrl: "https://github.com/apps/cmux/installations/new",
+  installUrl: "https://github.com/apps/cmux-gh/installations/new",
   retry,
 };
 const needsGithubNoUrl: RepoRecovery = { code: "repo.needs_github", retry };
@@ -28,7 +28,7 @@ const needsGithubNoUrl: RepoRecovery = { code: "repo.needs_github", retry };
 const noAccess: RepoRecovery = {
   code: "repo.no_access",
   org: "acme",
-  installUrl: "https://github.com/apps/cmux/installations/new",
+  installUrl: "https://github.com/apps/cmux-gh/installations/new",
   retry: { action: "cloud.repo.add", args: { session: "cloud-demo", repo: "acme/cmux-platform" } },
 };
 const { installUrl: _link, ...noAccessNoLink } = noAccess;

@@ -45,7 +45,7 @@ fn cloud_repo_socket_sends_shared_action_and_preserves_recovery() {
     let socket = scratch.path().join("repo.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let result = json!({"code":"repo.needs_github", "message":"Connect GitHub; this add continues on its own once connected.",
-        "install_url":"https://github.com/apps/cmux/installations/new",
+        "install_url":"https://github.com/apps/cmux-gh/installations/new",
         "retry":{"action":"cloud.repo.add","args":{"session":"chat","repo":"project"},"wait_action":"cloud.repo.wait_github"}});
     let response = result.clone();
     let server = std::thread::spawn(move || {
@@ -83,12 +83,12 @@ fn cloud_repo_catalog_and_attachment_commands_use_the_shared_contract() {
             "--complete",
             "false",
             "--install-url",
-            "https://github.com/apps/cmux"
+            "https://github.com/apps/cmux-gh"
         ]))
         .unwrap(),
         (
             "cloud.repo.sync",
-            json!({"repos":[],"complete":false,"install_url":"https://github.com/apps/cmux"})
+            json!({"repos":[],"complete":false,"install_url":"https://github.com/apps/cmux-gh"})
         )
     );
     for args in [

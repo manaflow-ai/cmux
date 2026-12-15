@@ -116,7 +116,7 @@ fn cloud_repo_remember_rejects_invalid_attachment_without_mutating_catalog() {
 #[test]
 fn cloud_repo_install_links_are_checked_on_sync_and_when_reading_old_records() {
     let mux = mux("cloud-repo-install-link-validation");
-    let trusted = "https://github.com/apps/cmux/installations/new?state=mac";
+    let trusted = "https://github.com/apps/cmux-gh/installations/new?state=mac";
     for url in crate::cloud_repos::tests::UNSAFE_INSTALL_URLS {
         let failure = sync(&mux, &json!({"repos":[],"install_url":url})).unwrap_err().0;
         assert_eq!(failure["code"], "seed.bad_request");

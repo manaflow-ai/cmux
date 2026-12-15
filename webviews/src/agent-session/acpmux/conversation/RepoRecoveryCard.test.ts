@@ -9,7 +9,7 @@ describe("repository tool recovery", () => {
       status: "failed",
       output: JSON.stringify({
         code: "repo.needs_github",
-        install_url: "https://github.com/apps/cmux/installations/new",
+        install_url: "https://github.com/apps/cmux-gh/installations/new",
         retry: {
           action: "cloud.repo.add",
           args: { session: "s", repo: "acme/demo" },
@@ -19,7 +19,7 @@ describe("repository tool recovery", () => {
     });
     expect(recovery).toMatchObject({
       code: "repo.needs_github",
-      installUrl: "https://github.com/apps/cmux/installations/new",
+      installUrl: "https://github.com/apps/cmux-gh/installations/new",
     });
     expect(recovery?.retry?.wait_action).toBe("cloud.repo.wait_github");
   });
@@ -45,11 +45,11 @@ describe("repository tool recovery", () => {
 
   test("Claude Code's MCP title and its text-only output (the one-line refusal, then the payload)", () => {
     const output = [
-      "This chat's GitHub grant does not cover manaflow-ai: the cmux GitHub App is not installed on manaflow-ai for this cmux team. Install it from the chat's Install GitHub App button or https://github.com/apps/cmux/installations/new, then retry.",
+      "This chat's GitHub grant does not cover manaflow-ai: the cmux GitHub App is not installed on manaflow-ai for this cmux team. Install it from the chat's Install GitHub App button or https://github.com/apps/cmux-gh/installations/new, then retry.",
       JSON.stringify({
         code: "repo.no_access",
         org: "manaflow-ai",
-        install_url: "https://github.com/apps/cmux/installations/new",
+        install_url: "https://github.com/apps/cmux-gh/installations/new",
         retry: { action: "cloud.repo.add", args: { session: "s", repo: "manaflow-ai/cmux" } },
       }),
     ].join("\n");
@@ -64,7 +64,7 @@ describe("repository tool recovery", () => {
     ).toMatchObject({
       code: "repo.no_access",
       org: "manaflow-ai",
-      installUrl: "https://github.com/apps/cmux/installations/new",
+      installUrl: "https://github.com/apps/cmux-gh/installations/new",
       retry: { action: "cloud.repo.add", args: { repo: "manaflow-ai/cmux" } },
     });
     // Another server's tool of the same name, and a shell call titled like one, are not this card.

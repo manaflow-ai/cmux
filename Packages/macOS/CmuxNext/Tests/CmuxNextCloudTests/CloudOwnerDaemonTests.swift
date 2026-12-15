@@ -57,7 +57,7 @@ import Testing
         await #expect(throws: CloudAPIError.self) { try await notHolds.acpmuxPersonHolds("m1", nonce: "n1") }
     }
 
-    static let page = "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"
+    static let page = "https://github.com/apps/cmux-gh/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"
 
     /// The person's GitHub reads and Connect GitHub are the daemon's `cloud.owner.github_*`; their answers read as the
     /// routes' did (the status's raw body through the same parsers, a repository list's refusal as not connected).
@@ -105,7 +105,7 @@ import Testing
         let down = owner(Seen()) { _ in #"{"ok":false,"error":{"kind":"http","status":503}}"# }
         #expect(await down.gitHubRepos(team: "team_a", query: nil) == .failure(.unavailable))
         #expect(await down.gitHubConnect(key: "k") == .noAnswer)
-        let elsewhere = owner(Seen()) { _ in #"{"ok":true,"body":{"authorize_url":"https://example.com/apps/cmux/installations/new","connection":"c"}}"# }
+        let elsewhere = owner(Seen()) { _ in #"{"ok":true,"body":{"authorize_url":"https://example.com/apps/cmux-gh/installations/new","connection":"c"}}"# }
         #expect(await elsewhere.gitHubConnect(key: "k") == .refused)
         let unknown = owner(Seen()) { _ in #"{"ok":true,"body":{"state":"unknown"}}"# }
         #expect(await unknown.gitHubAppStatus(team: "team_a").app == .unknown)

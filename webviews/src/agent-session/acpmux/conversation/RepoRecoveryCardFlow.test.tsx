@@ -97,7 +97,7 @@ const retry = {
   args: { session: "s", repo: "acme/demo" },
   wait_action: "cloud.repo.wait_github",
 };
-const url = "https://github.com/apps/cmux/installations/new";
+const url = "https://github.com/apps/cmux-gh/installations/new";
 
 test("a connect that didn't take waits for GitHub again on its own and ends in the connected chip", async () => {
   const { calls, request } = host({
