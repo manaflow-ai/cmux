@@ -419,6 +419,7 @@ impl Hub {
             }
             if let Some(acp) = &acp {
                 add_variant_efforts(&mut models, &acp.efforts);
+                super::meta_fast::add_fast(&mut models, &acp.fast);
             }
             if super::muse_effort::native(&profile.argv) {
                 super::muse_effort::catalog(&mut models);
@@ -450,6 +451,10 @@ impl Hub {
             }
             let (probe_error, confirmed, checking) = self.probe_view(name);
             if let Some(reason) = probe_error {
+                // A sign-in the agent's login clears: the picker offers that login.
+                if crate::recovery::probe_wants_sign_in(&reason) {
+                    entry.set("probeSignIn", json!(true));
+                }
                 entry.set("probeError", json!(reason));
                 if confirmed {
                     // A chat start was refused (sign-in): it stands until an answer, never checking.

@@ -523,6 +523,37 @@ import Testing
         #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "not_installed"])
     }
 
+    /// Settings > Models > GitHub Copilot > Connect: the daemon refuses the Copilot device code.
+    /// Its answer read as no answer ("Couldn't reach GitHub Copilot. Check your connection.").
+    @Test func copilotDeviceRefusalSaysUnsupportedNotNetwork() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.subscriptionDeviceBegin.rawValue] = .failure(
+                AcpmuxRPCError(code: -32602, name: "subscription.unsupported", message: "This subscription cannot be connected here")
+            )
+        }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "copilot", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "unsupported"])
+    }
+
+    /// The person line (the live path) told an answered refusal apart from no answer only by its
+    /// reason: a refusal without one became "chatgpt.network".
+    @Test func personLineRefusalWithoutAReasonIsNotANetworkFailure() {
+        #expect(SettingsModels.personLineFailure(answered: true, reason: nil) == "failed")
+        #expect(SettingsModels.personLineFailure(answered: true, reason: "subscription.unsupported") == "subscription.unsupported")
+        #expect(SettingsModels.personLineFailure(answered: false, reason: nil) == "chatgpt.network")
+        func shown(_ reason: String) -> String {
+            SettingsModels.chatGPTDeviceError(PageError(code: "cmux.models.\(reason)", message: "Sign-in did not complete"))
+        }
+        #expect(shown(SettingsModels.personLineFailure(answered: true, reason: nil)) == "failed")
+        #expect(shown(SettingsModels.personLineFailure(answered: true, reason: "subscription.unsupported")) == "unsupported")
+        #expect(shown(SettingsModels.personLineFailure(answered: false, reason: nil)) == "network")
+    }
+
     @Test func grokDeviceApprovalUsesTheNativeLoginAndRefreshesModels() async throws {
         let daemon = Daemon()
         let opened = Opened()
