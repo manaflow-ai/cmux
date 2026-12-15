@@ -70,6 +70,7 @@ MARKER = "scripts/ci/language_boundaries.py"
 TRACKED = {
     MARKER,
     "scripts/ci/apfs_clone.py",
+    "scripts/ci/app_ffi_pin.py",
     "scripts/ci/base-red-fix-hook.sh",
     "scripts/ci/base_red_fix_dedup.py",
     # ci.yml reads these from the base commit until cmux#75720 removes the delta CI job path.
