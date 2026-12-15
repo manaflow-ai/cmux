@@ -18622,6 +18622,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
+            # Machine-readable preflight Check Run (cmux#84421) and opt-in format autofix (cmux#84423) for hookless MCP agents.
+            "agent-preflight.yml", "pr-format-autofix.yml",
             "cmux-next-pr-closed-cancel.yml", "language-boundaries.yml",
             "required-checks-drift.yml",
             "cmux-next-chromium-currency.yml",
@@ -18666,6 +18668,12 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         # cmux#78472 introduces .github/workflows/webviews-base-verdict.yml; allow absent before merge and
         # classified once present so neither feat-cmux-next nor #78472 goes red across the landing.
         "webviews-base-verdict.yml": "cmux#78472 adds it",
+        # cmux#84421 introduces .github/workflows/agent-preflight.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84421 goes red across the landing.
+        "agent-preflight.yml": "cmux#84421 adds it",
+        # cmux#84423 introduces .github/workflows/pr-format-autofix.yml; allow absent before merge and
+        # classified once present so neither feat-cmux-next nor #84423 goes red across the landing.
+        "pr-format-autofix.yml": "cmux#84423 adds it",
     }
 
     @classmethod
