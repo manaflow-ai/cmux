@@ -85,10 +85,10 @@ jobs:
     if: inputs.promote != true
     # Why: tests/test_devbox_bubblewrap.py runs docker build and docker run, so the job needs a runner whose user can use Docker.
     # No owned runner gives its user Docker (run 49606011096 failed with permission denied on /var/run/docker.sock on
-    # cmux-linux). cmux-need-4c is the RFD 0185 need label for a 4-core Linux VM; its pool members are the Blacksmith and
-    # Namespace shapes, both cmux-has-docker carriers. Later, once an owned Docker runner without fleet secrets exists,
+    # cmux-linux). cmux-need-4c is the RFD 0185 need label for a 4-core Linux VM (Blacksmith and Namespace members, cmux-has-docker
+    # carriers); a re-run spills to Namespace (scripts/ci/owned_linux_spill.py rung, tests/test_ci_owned_linux_spill.py). Later, once an owned Docker runner without fleet secrets exists,
     # ask for cmux-linux plus cmux-has-docker instead.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-4c'] }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-4c' || 'nscloud-ubuntu-24.04-amd64-4x16' }}
     timeout-minutes: 10
     defaults:
       run:

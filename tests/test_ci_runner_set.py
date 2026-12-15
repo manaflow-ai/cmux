@@ -53,6 +53,8 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'cloud-vm-image-contract.yml': ('needs /var/run/docker.sock for docker build: no owned runner gives its runner user Docker, so the job asks for the cmux-need-4c need label (Docker-capable carriers) on attempt 1 and a Namespace shape on a re-run; cmux-linux plus cmux-has-docker has no online runner (RFD 0185)',
+     {'contract'}),
     'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
      {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
