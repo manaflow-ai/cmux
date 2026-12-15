@@ -220,7 +220,7 @@ enum ConversationRowBuilder {
         appendLeadingRows(store: store, hidesLoadingRow: hidesLoadingRow, into: &rows)
         let messages = store.messages
         let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
-        let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, threadBlocks: true)
+        let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, threadBlocks: true, tapbacksSplitRuns: ConversationFeatures.iOSTapbacks)
         var typingPlaced = context.typingIDs.isEmpty
         for (index, original) in messages.enumerated() {
             appendRows(for: original, entry: plan.entries[index], context: context, memo: memo, typingPlaced: &typingPlaced, into: &rows)
@@ -272,7 +272,7 @@ enum ConversationRowBuilder {
         rows.reserveCapacity((boundary + 1) * 2 + 1 + previous.count - keepFrom)
         appendLeadingRows(store: store, hidesLoadingRow: false, into: &rows)
         let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
-        let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, limit: boundary + 1, threadBlocks: true)
+        let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, limit: boundary + 1, threadBlocks: true, tapbacksSplitRuns: ConversationFeatures.iOSTapbacks)
         var typingPlaced = true
         for index in 0...boundary {
             appendRows(for: messages[index], entry: plan.entries[index], context: context, typingPlaced: &typingPlaced, into: &rows)
@@ -299,7 +299,7 @@ enum ConversationRowBuilder {
             // Only a bubble shows the quote (an unsent reply is a notice).
             guard case let .message(model) = rows[row] else { continue }
             guard model.rowID == rowID else { return nil }
-            let entry = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: i..<(i + 1), threadBlocks: true).entries[0]
+            let entry = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: i..<(i + 1), threadBlocks: true, tapbacksSplitRuns: ConversationFeatures.iOSTapbacks).entries[0]
             var single: [ConversationRow] = []
             var placed = true
             appendRows(for: messages[i], entry: entry, context: context, typingPlaced: &placed, into: &single)
@@ -357,7 +357,7 @@ enum ConversationRowBuilder {
             if let row = index(id), row < cut { return nil }
         }
         let context = Context(store: store, info: info, isGroup: info.kind == .group, meID: store.meID, typingIDs: store.typingParticipantIDs, translations: store.translations)
-        let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: start..<messages.count, threadBlocks: true)
+        let plan = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: start..<messages.count, threadBlocks: true, tapbacksSplitRuns: ConversationFeatures.iOSTapbacks)
         memo?.beginPass(info: info, meID: context.meID, messageCount: messages.count)
         var rows = Array(previous[..<cut])
         rows.reserveCapacity(cut + (messages.count - start) * 2 + 2)
@@ -392,7 +392,7 @@ enum ConversationRowBuilder {
             let rowID = messages[i].rowID
             guard let row = index(rowID), row < cut else { continue }
             guard case .message = previous[row] else { return nil }
-            let entry = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: i..<(i + 1), threadBlocks: true).entries[0]
+            let entry = ConversationRunPlan(messages: messages, meID: context.meID, typingParticipantIDs: context.typingIDs, range: i..<(i + 1), threadBlocks: true, tapbacksSplitRuns: ConversationFeatures.iOSTapbacks).entries[0]
             var single: [ConversationRow] = []
             var placed = true
             appendRows(for: messages[i], entry: entry, context: context, typingPlaced: &placed, into: &single)
@@ -528,10 +528,12 @@ enum ConversationRowBuilder {
             // Without its root loaded the block has no quote, so no line either.
             replyThread: root == nil ? nil : entry.replyThread,
             isEmojiOnly: message.attachments.isEmpty && message.linkPreview == nil && isEmojiOnly(message.text),
-            reactionKinds: message.reactions.reduce(into: [ConversationReaction]()) { kinds, mark in
+            // No badge where tapbacks are off (`ConversationFeatures.iOSTapbacks`), even for
+            // reactions given on another device: the row lays out as if there were none.
+            reactionKinds: !ConversationFeatures.iOSTapbacks ? [] : message.reactions.reduce(into: [ConversationReaction]()) { kinds, mark in
                 if !kinds.contains(mark.reaction) { kinds.append(mark.reaction) }
             },
-            hasMyReaction: message.reactions.contains { $0.participantID == meID },
+            hasMyReaction: ConversationFeatures.iOSTapbacks && message.reactions.contains { $0.participantID == meID },
             meID: meID,
             linkSplit: ConversationLinkSplit.split(text: message.text, preview: message.linkPreview),
             translation: translation?.caption

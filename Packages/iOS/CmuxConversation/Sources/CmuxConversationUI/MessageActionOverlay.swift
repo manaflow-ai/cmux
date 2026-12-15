@@ -162,6 +162,9 @@ final class MessageActionOverlay: UIView {
     /// Whether the custom-emoji circle and the recent-emoji slots are offered
     /// (`ConversationFeatures.customEmojiReactions`).
     private let offersCustomEmoji: Bool
+    /// Whether the tapback bar is offered at all (`ConversationFeatures.iOSTapbacks`):
+    /// without it the long-press shows the lifted bubble and its menu alone.
+    private let offersTapbacks: Bool
     private let mode: Mode
     /// Long-press lifts the bubble by a fixed 26 pt on its long side
     /// (`MessagePressTiming`); double-tap leaves it in place.
@@ -204,10 +207,13 @@ final class MessageActionOverlay: UIView {
         items: [MenuItem],
         mode: Mode,
         reactors: [(name: String, initials: String, reaction: ConversationReaction)],
-        offersCustomEmoji: Bool = ConversationFeatures.customEmojiReactions
+        offersCustomEmoji: Bool = ConversationFeatures.customEmojiReactions,
+        offersTapbacks: Bool = ConversationFeatures.iOSTapbacks
     ) {
         self.mode = mode
-        self.offersCustomEmoji = offersCustomEmoji
+        self.offersTapbacks = offersTapbacks
+        // The custom-emoji circle belongs to the tapback bar: no bar, no circle.
+        self.offersCustomEmoji = offersTapbacks && offersCustomEmoji
         self.snapshot = snapshot
         self.sourceFrame = sourceFrame
         self.isOutgoing = isOutgoing
@@ -263,6 +269,8 @@ final class MessageActionOverlay: UIView {
         addSubview(snapshotClip)
 
         // Tapback capsule: the six tapbacks plus recent emoji, scrollable.
+        // Not offered: the capsule stays empty and hidden.
+        reactionBar.isHidden = !offersTapbacks
         addSubview(reactionBar)
         reactionBar.contentView.addSubview(reactionScroll)
         reactionScroll.showsHorizontalScrollIndicator = false
@@ -274,7 +282,7 @@ final class MessageActionOverlay: UIView {
             recents.removeAll { $0 == mine }
             recents.insert(mine, at: 0)
         }
-        for reaction in ConversationReaction.allCases + recents.map(ConversationReaction.emoji) {
+        for reaction in offersTapbacks ? ConversationReaction.allCases + recents.map(ConversationReaction.emoji) : [] {
             let button = UIButton(type: .custom)
             let glyph: UIView
             if let emoji = reaction.emoji {
@@ -342,7 +350,7 @@ final class MessageActionOverlay: UIView {
         addSubview(emojiField)
         // With custom emoji off, only the six classics (and an emoji I
         // already gave, so I can remove it) remain.
-        for view in [emojiButton, tailDot] as [UIView] { view.isHidden = !offersCustomEmoji }
+        for view in [emojiButton, tailDot] as [UIView] { view.isHidden = !self.offersCustomEmoji }
 
         if let detailCard {
             // Messages: a glass card at the top, one column per reactor with
@@ -446,7 +454,8 @@ final class MessageActionOverlay: UIView {
         let menuSize = menuSize
         let lift = (previewScale - 1) / 2
         var rest = sourceFrame
-        let topLimit = max(safe.top, topInset) + 8 + Metrics.barHeight + Metrics.barGap
+        // Room above the bubble for the tapback bar, when there is one.
+        let topLimit = max(safe.top, topInset) + 8 + (offersTapbacks ? Metrics.barHeight + Metrics.barGap : 0)
         let bottomLimit = bounds.height - safe.bottom - 8 - (menu.isHidden ? 0 : menuSize.height + Metrics.menuGap)
         // Keep the bubble in place when possible; shift only as far as needed.
         if rest.maxY + rest.height * lift > bottomLimit { rest.origin.y = bottomLimit - rest.height * (1 + lift) }
@@ -543,7 +552,9 @@ final class MessageActionOverlay: UIView {
             pressHidden = []
         }
         layoutFinal()
-        UIAccessibility.post(notification: .screenChanged, argument: detailCard ?? reactionButtons.first)
+        // VoiceOver starts on the reactor card, the first tapback, or (no bar) the menu's first row.
+        let firstFocus: UIView? = detailCard ?? reactionButtons.first ?? menuStack.arrangedSubviews.first(where: { $0 is MenuRow })
+        UIAccessibility.post(notification: .screenChanged, argument: firstFocus)
         // Reduce Motion: every piece fades in at its place, as system context
         // menus do; no lift, grow or stretch.
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
@@ -735,7 +746,7 @@ final class MessageActionOverlay: UIView {
 
     @objc private func backgroundTapped(_ tap: UITapGestureRecognizer) {
         let point = tap.location(in: self)
-        guard !reactionBar.frame.contains(point) || isPickingCustomEmoji, !menu.frame.contains(point) || menu.isHidden || menu.alpha == 0,
+        guard reactionBar.isHidden || !reactionBar.frame.contains(point) || isPickingCustomEmoji, !menu.frame.contains(point) || menu.isHidden || menu.alpha == 0,
               emojiButton.isHidden || !emojiButton.frame.contains(point), !thoughtClose.frame.contains(point) else { return }
         dismiss()
     }
@@ -971,6 +982,9 @@ extension ConversationViewController {
     /// bubble until `commitPressedActions()` (or `cancelPressedActions()`).
     @discardableResult
     func presentActions(for model: MessageRowModel, cell: MessageCell, mode: MessageActionOverlay.Mode, pressing: Bool = false) -> MessageActionOverlay? {
+        // Without tapbacks (`ConversationFeatures.iOSTapbacks`) only the menu opens: the
+        // double-tap bar and the reactor card have nothing to show.
+        guard ConversationFeatures.iOSTapbacks || mode == .menu else { return nil }
         // A tapped badge becomes the tapback capsule, so that preview leaves it out.
         let detail = mode == .reactionDetail && !cell.reactionBadge.isHidden
         let contentFrame = detail ? (cell.cellLayout?.contentFrame ?? cell.liftedContentFrame) : cell.liftedContentFrame

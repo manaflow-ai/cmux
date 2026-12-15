@@ -1105,13 +1105,6 @@ public final class ChiefDemoHook {
     /// The header controls Chief took over (avatar, name, trailing).
     public var headerTakenOver: Bool { container?.headerTakenOver ?? false }
 
-    /// Tapbacks the newest incoming message, as picking one in the bar does.
-    public func react(_ name: String) {
-        guard let reaction = ConversationReaction(rawValue: name), let store = controller?.store,
-              let message = store.messages.last(where: { $0.senderID != store.meID && $0.seq != nil }) else { return }
-        store.react(messageID: message.id, reaction: reaction)
-    }
-
     /// Scrolls the transcript to the top (true) or the bottom (false).
     public func scroll(toTop: Bool) {
         guard let view = controller?.view,

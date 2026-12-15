@@ -13,12 +13,15 @@ public enum ConversationAccessibilityText {
     ///   - senderName: Display name of an incoming message's sender.
     ///   - reactorName: Display name for a participant id; return nil for me.
     ///   - time: Spoken time; defaults to the short time of `sentAt`.
+    ///   - speaksReactions: False where tapbacks are not shown (the iPhone,
+    ///     `ConversationFeatures.iOSTapbacks`): the label leaves them out.
     public static func messageLabel(
         _ message: ConversationMessage,
         isOutgoing: Bool,
         senderName: String?,
         reactorName: (String) -> String?,
-        time: String? = nil
+        time: String? = nil,
+        speaksReactions: Bool = true
     ) -> String {
         var parts: [String] = []
         if isOutgoing {
@@ -45,7 +48,7 @@ public enum ConversationAccessibilityText {
         }
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { parts.append(text) }
-        for mark in message.reactions {
+        for mark in message.reactions where speaksReactions {
             parts.append(reactionPhrase(mark.reaction, by: reactorName(mark.participantID)))
         }
         parts.append(time ?? message.sentAt.formatted(date: .omitted, time: .shortened))

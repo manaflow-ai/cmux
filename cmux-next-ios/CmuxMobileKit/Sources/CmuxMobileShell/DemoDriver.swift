@@ -1090,17 +1090,14 @@ struct DemoDriver {
         await pause(2.0)
     }
 
-    /// The Chief tab (its root is the conversation), send (receipt, Chief's tapback, typing,
-    /// reply), tapback Chief's reply, send again, scroll.
+    /// The Chief tab (its root is the conversation), send (receipt, typing, reply), send
+    /// again, scroll. The iPhone offers no tapbacks (`ConversationFeatures.iOSTapbacks`).
     private func chief() async {
         let hook = ChiefDemoHook.shared
         shell.tab = .chief
         await pause(2.4)
         hook.lab("send thanks! what's the status?")
-        await pause(6.5)
-        // The tapback bar has no lab verb upstream; react through the store.
-        hook.react("thumbsup")
-        await pause(2.2)
+        await pause(8.7)
         hook.lab("send yes, allow it")
         await pause(6.5)
         hook.scroll(toTop: true)
