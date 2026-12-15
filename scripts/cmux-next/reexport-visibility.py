@@ -52,6 +52,24 @@ def file_of(module: tuple[str, ...], src: Path) -> Path | None:
             if (src / name).exists():
                 return src / name
         return None
+    # A path attribute changes the source file Rust associates with a module.
+    # Resolve it before conventional child.rs / child/mod.rs locations, which
+    # may also exist in a larger crate. The path is relative to the declaring
+    # module's directory.
+    parent = file_of(module[:-1], src)
+    if parent is not None:
+        text = strip_comments(parent.read_text(errors="replace"))
+        child = re.escape(module[-1])
+        path_attr = re.compile(
+            r'(?ms)(?:#\[[^\]]*\]\s*)*'
+            r'#\[\s*path\s*=\s*["\']([^"\']+)["\']\s*\]'
+            r'(?:\s*#\[[^\]]*\]\s*)*'
+            rf'mod\s+{child}\s*;'
+        ).search(text)
+        if path_attr:
+            candidate = parent.parent / path_attr.group(1)
+            if candidate.is_file():
+                return candidate
     rel = Path(*module[1:])
     for candidate in (src / rel.with_suffix(".rs"), src / rel / "mod.rs"):
         if candidate.exists():
