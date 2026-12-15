@@ -647,7 +647,9 @@ impl<D: Daemon> Caller<D> {
                         continue;
                     }
                     if reply.get("ok").and_then(Value::as_bool) != Some(true) {
-                        return Err(Attempt::Worker("the worker refused session attachment".into()));
+                        return Err(Attempt::Worker(
+                            "the worker refused session attachment".into(),
+                        ));
                     }
                     break;
                 }
