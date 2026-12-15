@@ -32,15 +32,20 @@ const DOLLARS_CLOSE_RE = /\$\$/;
 
 /// The index of the line that opens a display equation not yet closed (-1 when none), whether the
 /// last line closes one, and the fence depth before the last line when no display stays open.
+/// That depth steps on every line, a display's too (a fence line inside a closed `$$` counts), as
+/// the tail's fence always has; until a display opens it equals `fence`.
 function scanDisplayAndFence(lines: string[]): { open: number; closesLast: boolean; fenceBeforeLast: number } {
   let fence = 0;
   let fenceBeforeLast = 0;
+  let everyLine = 0;
+  let displaySeen = false;
   let open = -1;
   let closer: RegExp = DOLLARS_CLOSE_RE;
   const lastIndex = lines.length - 1;
   for (let index = 0; index < lines.length; index += 1) {
-    if (index === lastIndex) fenceBeforeLast = fence;
+    if (index === lastIndex) fenceBeforeLast = displaySeen ? everyLine : fence;
     const line = lines[index]!;
+    if (displaySeen) everyLine = fenceStep(everyLine, line);
     if (open >= 0) {
       if (closer.test(line)) {
         open = -1;
@@ -53,6 +58,7 @@ function scanDisplayAndFence(lines: string[]): { open: number; closesLast: boole
     const dollars = DOLLARS_OPEN_RE.exec(line);
     if (dollars && !dollars[1]!.includes("$$")) [open, closer] = [index, DOLLARS_CLOSE_RE];
     else if (DISPLAY_OPEN_RE.test(line) && !DISPLAY_CLOSE_RE.test(line)) [open, closer] = [index, DISPLAY_CLOSE_RE];
+    if (open >= 0) displaySeen = true;
   }
   return { open, closesLast: false, fenceBeforeLast };
 }

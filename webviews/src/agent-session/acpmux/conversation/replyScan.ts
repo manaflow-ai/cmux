@@ -46,10 +46,13 @@ export class ReplyScan {
       source.length >= this.lastSource.length &&
       source.startsWith(this.lastSource);
     const closedEnd = Math.min(closed.end, source.length);
+    // The scan reads complete lines past the parser's closed end, so a text that was not only
+    // appended to keeps what it read only while that text is unchanged (the closed end alone does
+    // not vouch for it: a rewrite can move the closed end past text the scan read before it).
+    const readTo = Math.max(this.foldersEnd, this.notesEnd, this.notesTried);
     if (
       closed.generation !== this.generation ||
-      (!appended && (this.foldersEnd > closedEnd || this.notesEnd > closedEnd)) ||
-      closedEnd < Math.min(this.foldersEnd, closedEnd)
+      (!appended && (readTo > this.lastSource.length || !source.startsWith(this.lastSource.slice(0, readTo))))
     ) {
       this.reset(closed.generation);
     } else if (!appended) {

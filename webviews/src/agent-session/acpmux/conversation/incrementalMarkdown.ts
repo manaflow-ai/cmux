@@ -37,7 +37,6 @@ export function clearWholeParsesForTest(): void {
 const LIST_START = /^(\s*)([-*+]|\d+[.)])\s+/;
 const HEADING_START = /^#{1,6}\s/;
 const TOP_FENCE_OPEN = /^`{3,}[^\s`]*[^`]*$/;
-const FENCE_OPEN_LINE = /^\s*(`{3,})([^\s`]*)[^`]*$/;
 const FENCE_LINE_START = /^\s*```/;
 const RULE_LINE_SINGLE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const DISPLAY_OPEN = /^\s*\\\[/;
@@ -45,13 +44,18 @@ const DISPLAY_CLOSE = /\\\]\s*$/;
 /// A line opening a `$$` display that does not close on it (Markdown.tsx displayMath).
 const DOLLARS_OPEN = /^\s*\$\$(?!.*\$\$)/;
 const DOLLARS_CLOSE = /\$\$/;
+/// A code line of backticks that cannot close the fence, held until its line ends (safeTail.ts).
+const HELD_TICK_LINE = /^\s*`+[^`]*$/;
 
+/// An open fence that is the tail's last block: the blocks before it (parsed with it once, when it
+/// opened) and the start of its body, the line after the fence line that opened it.
 type CodeTailCache = {
   kind: "code";
   key: string;
   lang: string;
   bodyStart: number;
-  lastBlock: KeyedBlock | null;
+  prefixBlocks: KeyedBlock[];
+  lastBlock: KeyedBlock;
 };
 
 type TableTailCache = {
@@ -185,6 +189,12 @@ export class IncrementalMarkdown {
   private scanPrevHasPipe = false;
   private scanHasCR = false;
   private scanFences = 0;
+  /// Where the body of the fence open at `scanPos` starts (-1 when none is open).
+  private scanFenceBody = -1;
+  /// A display equation (`$$`, `\[`) opened in this generation. Its lines can parse apart from the
+  /// scanner's view of them (a fence line inside one, a closer with text after it), so the text then
+  /// takes no tight boundaries and no fence cache, and a finished text is checked against a whole parse.
+  private sawDisplay = false;
   private tailCache: TailCache | null = null;
   /// The source has an odd number of fence lines: its last block is a fence still arriving.
   fenceOpen = false;
@@ -244,6 +254,8 @@ export class IncrementalMarkdown {
         this.fenceOpen = known.fenceOpen;
         this.tailSynced = false;
         this.tailCache = null;
+        // What the restored text holds is not known without reading it; grown, it parses carefully.
+        this.sawDisplay = true;
         return;
       }
     }
@@ -279,6 +291,7 @@ export class IncrementalMarkdown {
       if (start > this.closedEnd && this.scanFenced === 0 && !this.scanDisplay) {
         const blankBoundary = this.scanPrevBlank && /^\S/.test(line) && !LIST_START.test(line);
         const tightBoundary =
+          !this.sawDisplay &&
           !this.scanPrevBlank &&
           !this.scanPrevHasPipe &&
           !line.includes("|") &&
@@ -289,13 +302,19 @@ export class IncrementalMarkdown {
         }
       }
       if (FENCE_LINE_START.test(line)) this.scanFences += 1;
-      if (!this.scanDisplay && fenceStep(this.scanFenced, line) !== this.scanFenced) {
-        this.scanFenced = fenceStep(this.scanFenced, line);
+      const fenced = this.scanDisplay ? this.scanFenced : fenceStep(this.scanFenced, line);
+      if (fenced !== this.scanFenced) {
+        this.scanFenceBody = this.scanFenced === 0 ? newline + 1 : -1;
+        this.scanFenced = fenced;
       } else if (this.scanFenced === 0) {
         if (this.scanDisplay) this.scanDisplay = !this.scanCloser.test(line);
-        else if (DOLLARS_OPEN.test(line)) [this.scanDisplay, this.scanCloser] = [true, DOLLARS_CLOSE];
-        else if (DISPLAY_OPEN.test(line))
-          [this.scanDisplay, this.scanCloser] = [!DISPLAY_CLOSE.test(line.replace(DISPLAY_OPEN, "")), DISPLAY_CLOSE];
+        else if (DOLLARS_OPEN.test(line))
+          [this.scanDisplay, this.scanCloser, this.sawDisplay] = [true, DOLLARS_CLOSE, true];
+        else if (DISPLAY_OPEN.test(line)) {
+          this.scanDisplay = !DISPLAY_CLOSE.test(line.replace(DISPLAY_OPEN, ""));
+          this.scanCloser = DISPLAY_CLOSE;
+          this.sawDisplay = true;
+        }
       }
       this.scanPrevBlank = !line.trim();
       this.scanPrevHasPipe = !this.scanPrevBlank && line.includes("|");
@@ -326,8 +345,12 @@ export class IncrementalMarkdown {
       const rest = source.slice(this.closedEnd);
       // `parse` already keeps each tail block's object when it draws the same.
       this.tail = this.parse(streaming ? safeTail(rest) : rest, this.closed.length);
-      this.seedTailCache(source, trailingLine);
+      this.seedTailCache(source, trailingLine, streaming);
     }
+
+    // A finished text with a display equation draws what a whole parse draws: its boundaries were
+    // taken by the scanner's reading of the display, which the parser's can differ from.
+    if (!streaming && this.sawDisplay) this.matchWholeParse(source);
 
     if (fresh) {
       const key = wholeKey(source, messageAt);
@@ -357,6 +380,25 @@ export class IncrementalMarkdown {
     this.closedEnd = 0;
     this.tail = [];
     this.closedFences = 0;
+    this.sawDisplay = false;
+    this.resetTailState();
+  }
+
+  /// Replaces the blocks with a whole parse of `source` when they differ from it (blocks that draw
+  /// the same keep their objects), and scans again from the start on the next update.
+  private matchWholeParse(source: string): void {
+    const whole = parseMarkdown(source, { messageAt: this.messageAt });
+    const drawn = [...this.closed, ...this.tail];
+    this.lastParsedLength += source.length;
+    if (whole.length === drawn.length && whole.every((block, index) => sameBlock(block, drawn[index]!.block))) return;
+    this.generation += 1;
+    this.tail = whole.map((block, index) => {
+      const old = drawn[index];
+      return old && sameBlock(old.block, block) ? old : { key: String(index), block };
+    });
+    this.closed = [];
+    this.closedEnd = 0;
+    this.closedFences = 0;
     this.resetTailState();
   }
 
@@ -370,6 +412,7 @@ export class IncrementalMarkdown {
     this.scanPrevHasPipe = false;
     this.scanHasCR = false;
     this.scanFences = 0;
+    this.scanFenceBody = -1;
     this.tailCache = null;
   }
 
@@ -382,28 +425,24 @@ export class IncrementalMarkdown {
       return null;
     }
 
-    // 1. Open fenced code block: scanner already confirmed `scanFenced > 0` up to `scanPos`.
+    // 1. Open fenced code block: scanner already confirmed `scanFenced > 0` up to `scanPos`. The
+    // cache holds only for the fence it was seeded on (another can close and open in one delta).
     if (this.scanFenced > 0) {
-      if (!streaming && fenceStep(this.scanFenced, trailingLine) === 0) {
+      const cache = this.tailCache;
+      if (
+        (!streaming && fenceStep(this.scanFenced, trailingLine) === 0) ||
+        cache?.kind !== "code" ||
+        cache.bodyStart !== this.scanFenceBody
+      ) {
+        this.tailCache = null;
         return null;
       }
-      if (this.tailCache?.kind !== "code") {
-        this.tailCache = this.initCodeTailCache(source);
-      }
-      const cache = this.tailCache;
-      if (cache?.kind !== "code") return null;
-      const held = streaming && isHeldFenceTail(trailingLine, this.scanFenced);
-      const safeEnd = held ? Math.max(cache.bodyStart, this.scanPos - 1) : source.length;
-      const code = source.slice(cache.bodyStart, safeEnd);
+      const code = this.openCode(source, cache.bodyStart, trailingLine, streaming);
       this.lastParsedLength += trailingLine.length;
-      if (cache.lastBlock && cache.lastBlock.block.type === "code" && cache.lastBlock.block.code === code) {
-        return [cache.lastBlock];
+      if (cache.lastBlock.block.type !== "code" || cache.lastBlock.block.code !== code) {
+        cache.lastBlock = { key: cache.key, block: { type: "code", lang: cache.lang, code, open: true } };
       }
-      const block: MdBlock = { type: "code", lang: cache.lang, code, open: true };
-      const prev = this.tail[0];
-      const keyed = prev && prev.key === cache.key && sameBlock(prev.block, block) ? prev : { key: cache.key, block };
-      cache.lastBlock = keyed;
-      return [keyed];
+      return cache.prefixBlocks.length === 0 ? [cache.lastBlock] : [...cache.prefixBlocks, cache.lastBlock];
     }
 
     if (this.tailCache?.kind === "code") {
@@ -568,33 +607,43 @@ export class IncrementalMarkdown {
     return null;
   }
 
-  private initCodeTailCache(source: string): CodeTailCache | null {
-    let pos = this.closedEnd;
-    while (pos < this.scanPos) {
-      const nl = source.indexOf("\n", pos);
-      if (nl < 0) return null;
-      const line = source.slice(pos, nl);
-      if (!line.trim()) {
-        pos = nl + 1;
-        continue;
-      }
-      const match = FENCE_OPEN_LINE.exec(line);
-      if (!match) return null;
-      return {
-        kind: "code",
-        key: String(this.closed.length),
-        lang: match[2] || "text",
-        bodyStart: nl + 1,
-        lastBlock: null,
-      };
-    }
-    return null;
+  /// The open fence's code as the tail draws it: streaming, a closer still being typed is held with
+  /// the newline before it, and a line of backticks that cannot close it is held until it ends
+  /// (safeTail.ts).
+  private openCode(source: string, bodyStart: number, trailingLine: string, streaming: boolean): string {
+    if (!streaming) return source.slice(bodyStart);
+    if (isHeldFenceTail(trailingLine, this.scanFenced))
+      return source.slice(bodyStart, Math.max(bodyStart, this.scanPos - 1));
+    if (HELD_TICK_LINE.test(trailingLine)) return source.slice(bodyStart, this.scanPos);
+    return source.slice(bodyStart);
+  }
+
+  /// A cache for the open fence the tail just parsed to, when it is the tail's last block and the
+  /// cache draws it as that parse did.
+  private initCodeTailCache(source: string, trailingLine: string, streaming: boolean): CodeTailCache | null {
+    const bodyStart = this.scanFenceBody;
+    const last = this.tail.at(-1);
+    if (bodyStart <= this.closedEnd || !last || last.block.type !== "code" || !last.block.open) return null;
+    if (last.block.code !== this.openCode(source, bodyStart, trailingLine, streaming)) return null;
+    return {
+      kind: "code",
+      key: last.key,
+      lang: last.block.lang,
+      bodyStart,
+      prefixBlocks: this.tail.slice(0, -1),
+      lastBlock: last,
+    };
   }
 
   /// Seed incremental table/list cache once a normal tail parse sees a growing table or list.
-  private seedTailCache(source: string, trailingLine: string): void {
-    if (this.scanHasCR || this.scanDisplay || this.scanFenced > 0 || trailingLine.includes("\r")) return;
-    if (this.tailCache !== null || this.scanPos <= this.closedEnd || this.tail.length === 0) return;
+  private seedTailCache(source: string, trailingLine: string, streaming: boolean): void {
+    if (this.scanHasCR || this.scanDisplay || trailingLine.includes("\r")) return;
+    if (this.tailCache !== null || this.tail.length === 0) return;
+    if (this.scanFenced > 0) {
+      if (!this.sawDisplay) this.tailCache = this.initCodeTailCache(source, trailingLine, streaming);
+      return;
+    }
+    if (this.scanPos <= this.closedEnd) return;
 
     const lastEntry = this.tail.at(-1)!;
     if (this.tail.length === 1 && lastEntry.block.type === "table" && lastEntry.block.rows.length >= 1) {
