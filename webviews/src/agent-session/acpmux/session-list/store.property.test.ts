@@ -97,6 +97,10 @@ test("every published session-list snapshot equals a whole rebuild of the same s
     fc.property(fc.array(op, { minLength: 1, maxLength: 40 }), (ops) => {
       const store = new SessionListStore();
       for (const id of SIDS) store.open(id);
+      // An asked or renamed question publishes nothing alone (question ids stay opaque until the
+      // page or the next change publishes them: session-list.test.ts "question ids are opaque"), so
+      // a sid is not compared from its ask until it publishes again.
+      const quiet = new Set<string>();
       for (const step of ops) {
         switch (step.kind) {
           case "change":
@@ -105,18 +109,21 @@ test("every published session-list snapshot equals a whole rebuild of the same s
           case "ask":
             try {
               store.questionAsked(step.sid, step.id, "recent");
+              quiet.add(step.sid);
             } catch {
               // list.busy / list.sid: the driver refuses it, nothing changed.
             }
             break;
           case "rename":
             store.renameQuestion(step.sid, step.from, step.to);
+            quiet.add(step.sid);
             break;
           case "close":
             store.closeQuestion(step.sid, step.id);
             break;
           case "closeSid":
             store.close(step.sid);
+            quiet.delete(step.sid);
             break;
           case "open":
             store.open(step.sid);
@@ -126,8 +133,11 @@ test("every published session-list snapshot equals a whole rebuild of the same s
         // publishes now.
         for (const id of SIDS) {
           if (!store.has(id)) continue;
+          const before = store.snapshot(id);
           store.commit(id);
           const published = store.snapshot(id)!;
+          if (published !== before) quiet.delete(id);
+          if (quiet.has(id)) continue;
           expect(published).toStrictEqual(fresh(store, id));
         }
       }

@@ -7,7 +7,7 @@
 //   sealed.note_3mb_escaped    the same 3 MB of newlines and quotes (every char escapes in JSON)
 //   sealed.page_10k_events     one page of 10,000 events, noted then sliced near its end
 //   sealed.pages_10k_slice     10,000 kept pages of one shape, a slice that only the oldest holds
-//   preset.approvals_5k        5,000 requests and 5,000 decisions of one preset, in shuffled seq order
+//   preset.approvals_5k        2,500 requests and 2,500 decisions of one preset, in shuffled seq order
 //   bun bench/webview-caches-worst-case.bench.ts [ROUNDS=5]
 /// <reference types="bun" />
 import { PresetApprovalFold } from "../src/agent-session/acpmux/conversation/presetApproval";
@@ -104,16 +104,19 @@ const shuffled = (count: number) => {
   return order;
 };
 const ask = { preset: "lane", digest: "d1", harness: "claude", policy: "never" };
-for (const [side, make] of [
-  ["fast", () => new PresetApprovalFold()],
-  ["reference", () => new PresetApprovalFoldReference()],
+// Each record recomputes its key's cards from every record held (presetApproval.ts), so one key's
+// history costs O(n^2) in total even on the fast path; the reference is O(n^2) per record, so it
+// runs at 1,000 records (at 10,000 it took 310 s on a fleet runner, the fast path 9.7 s).
+for (const [side, make, records] of [
+  ["fast", () => new PresetApprovalFold(), 5_000],
+  ["reference", () => new PresetApprovalFoldReference(), 1_000],
 ] as const) {
   const result = time(Math.max(1, Math.floor(ROUNDS / 2)), () => {
     const fold = make();
-    for (const seq of shuffled(10_000)) {
+    for (const seq of shuffled(records)) {
       if (seq % 2) fold.request(seq, seq, ask);
       else fold.decide(seq, { preset: "lane", digest: "d1", outcome: "approved" });
     }
   });
-  report("preset.approvals_5k", side, result, 500);
+  report(side === "fast" ? "preset.approvals_5k" : "preset.approvals_1k", side, result, 5_000);
 }
