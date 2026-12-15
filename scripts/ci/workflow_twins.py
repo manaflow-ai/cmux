@@ -21,6 +21,8 @@ workflows, never compared. For each job of a twin:
 Runner labels, not the expression: each branch writes its own clauses around them (feat-cmux-next's fork-PR
 fallback, main's vars.CI_OVERFLOW_LINUX), and those are each branch's own; the labels a job lands on are not.
 workflow_twins_known_drift.tsv holds the jobs that already differed when this came in; a new one fails.
+On a verified pull request merge, differences in whole workflows identical to the first parent are reported as
+base drift. Pushes, explicit refs and checkouts without both merge parents still check every workflow.
 tests/test_ci_owned_pool_sources.py runs drift() on ci-guards.yml's runs of both branches, against the other
 branch's freshly fetched tip; a feat-cmux-next pull request skips that group, so ci/steps.toml's
 workflow-twins step runs this file against a scratch checkout of main's workflows.
@@ -33,7 +35,9 @@ workflow-twins step runs this file against a scratch checkout of main's workflow
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -142,11 +146,40 @@ def differing(here: sources.Tree, other: sources.Tree) -> dict[tuple[str, str], 
     return found
 
 
-def drift(here: sources.Tree, other: sources.Tree, known: set[tuple[str, str]] | None = None) -> list[str]:
-    """One line for each twin job that differs between the copies and is not in KNOWN_DRIFT."""
+def pull_request_base() -> sources.Tree | None:
+    """Only the checked-out Actions PR merge proves which first parent to compare.
+
+    An infra job can run this guard in a different checkout. A push, a head
+    checkout or a shallow tree missing either parent keeps the full check.
+    """
+    if not (os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+            and os.environ.get("GITHUB_BASE_REF") in ("main", "feat-cmux-next")
+            and re.fullmatch(r"refs/pull/[0-9]+/merge", os.environ.get("GITHUB_REF", ""))):
+        return None
+    result = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--parents", "-n", "1", "HEAD"],
+                            capture_output=True, text=True)
+    commits = result.stdout.split()
+    if result.returncode or len(commits) != 3 or commits[0] != os.environ.get("GITHUB_SHA"):
+        return None
+    return sources.Tree(ROOT, commits[1])
+
+
+def drift(here: sources.Tree, other: sources.Tree, known: set[tuple[str, str]] | None = None,
+          *, base: sources.Tree | None = None) -> list[str]:
+    """Report new twin drift. Only a proven PR merge may attribute an unchanged file to its base."""
     known = known_drift() if known is None else known
-    return [f"{path} job {key}: {said}" for (path, key), said in differing(here, other).items()
-            if (path, key) not in known]
+    lines = []
+    for (path, key), said in differing(here, other).items():
+        if (path, key) in known:
+            continue
+        line = f"{path} job {key}: {said}"
+        # Compare the whole file, not just a job id. Even a different runner
+        # on an already divergent job must fail. An unreadable base also fails.
+        if base is not None and (text := here.read(path)) and text == base.read(path):
+            print(f"workflow twins: unchanged on PR base {base}: {line}", file=sys.stderr)
+        else:
+            lines.append(line)
+    return lines
 
 
 def agreed(here: sources.Tree, other: sources.Tree, known: set[tuple[str, str]] | None = None) -> list[str]:
@@ -188,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     for row in agreed(ours, theirs):
         print(f"::notice::workflow twins: {row.replace(chr(9), ' job ')} agrees again; delete its row in "
               f"{KNOWN_DRIFT.relative_to(ROOT)}")
-    lines = drift(ours, theirs)
+    lines = drift(ours, theirs, base=pull_request_base() if args.ref is None else None)
     for line in lines:
         print(line)
     if lines:

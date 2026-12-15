@@ -345,7 +345,7 @@ class OwnedPoolSources(unittest.TestCase):
         # token floor; cmux#63743 moved main's ui-proof-stale-sweep.yml and feat-cmux-next's copy stayed behind.
         if self.other is None:
             self.skipTest(f"{self.ref} is not available, so no twin was compared")
-        lines = workflow_twins.drift(sources.Tree(ROOT), self.other)
+        lines = workflow_twins.drift(sources.Tree(ROOT), self.other, base=workflow_twins.pull_request_base())
         self.assertFalse(lines, "\n".join([workflow_twins.HINT] + lines))
 
     def test_the_markers_come_from_the_pool_code(self) -> None:
@@ -505,6 +505,58 @@ JIT = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-n
 
 class WorkflowTwins(unittest.TestCase):
     """scripts/ci/workflow_twins.py: a workflow on both branches runs on one runner and reads one token floor."""
+
+    def check_merge(self, here: sources.Tree, base: sources.Tree, other: sources.Tree,
+                    *, event: str = "pull_request", sha: str = "a" * 40, parents: str = "b" * 40 + " " + "c" * 40):
+        case = OwnedPoolSources("test_twin_workflows_share_runner_and_floor")
+        case.other = other
+        env = {"GITHUB_EVENT_NAME": event, "GITHUB_REF": "refs/pull/123/merge", "GITHUB_SHA": sha,
+               "GITHUB_BASE_REF": FEAT, "GITHUB_ACTIONS": "true"}
+
+        def fixture_git(args, **kwargs):
+            self.assertEqual(args, ["git", "-C", str(ROOT), "rev-list", "--parents", "-n", "1", "HEAD"])
+            return subprocess.CompletedProcess([], 0, "a" * 40 + " " + parents + "\n", "")
+
+        def tree(root, ref=None):
+            if root == other.root:
+                return other
+            self.assertEqual(root, ROOT)
+            if ref is None:
+                return here
+            self.assertEqual(ref, "b" * 40)
+            return base
+
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(subprocess, "run", fixture_git), \
+                mock.patch.object(sources, "Tree", tree):
+            result = workflow_twins.main(["--other-dir", str(other.root)])
+            try:
+                case.test_twin_workflows_share_runner_and_floor()
+            except AssertionError:
+                self.assertEqual(result, 1)
+                raise
+            self.assertEqual(result, 0)
+
+    def test_pr_does_not_own_unchanged_twin_drift(self):
+        other = self.tree({"a.yml": _sweep(JIT, True)})
+        base = self.tree({"a.yml": _sweep("cmux-linux", False)})
+        here = self.tree({"a.yml": _sweep("cmux-linux", False), "b.yml": _sweep(JIT, True)})
+        self.check_merge(here, base, other)
+
+    def test_pr_still_owns_runner_or_floor_changes_on_an_already_drifted_twin(self):
+        other = self.tree({"a.yml": _sweep(JIT, True)})
+        base = self.tree({"a.yml": _sweep("cmux-linux", True)})
+        for change in (_sweep("cmux-has-netem", True), _sweep("cmux-linux", False)):
+            with self.subTest(change=change), self.assertRaisesRegex(AssertionError, "a.yml job sweep"):
+                self.check_merge(self.tree({"a.yml": change}), base, other)
+
+    def test_unproven_merge_and_push_check_all_twins(self):
+        other = self.tree({"a.yml": _sweep(JIT, True)})
+        base = self.tree({"a.yml": _sweep("cmux-linux", False)})
+        with self.assertRaisesRegex(AssertionError, "a.yml job sweep"):
+            self.check_merge(base, self.tree({}), other)
+        for kwargs in ({"event": "push"}, {"sha": "d" * 40}, {"parents": "b" * 40}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(AssertionError, "a.yml job sweep"):
+                self.check_merge(base, base, other, **kwargs)
 
     def tree(self, workflows: dict[str, str]) -> sources.Tree:
         root = Path(tempfile.mkdtemp(prefix="workflow-twins-"))
