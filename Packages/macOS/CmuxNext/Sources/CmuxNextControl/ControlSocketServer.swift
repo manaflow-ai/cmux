@@ -18,53 +18,10 @@ import os
 /// Authorization follows the old `SocketControlMode` model: `cmuxOnly`
 /// admits processes started inside this cmux (descended from this app or
 /// from a process running one of `trustedExecutables`, the bundled cmux
-/// binary that hosts every terminal), and `automation` admits the same user.
-/// The socket file is always 0600.
+/// binary that hosts every terminal) but not from `untrustedProcesses`, and
+/// `automation` admits the same user. The socket file is always 0600.
 public final class ControlSocketServer: Sendable {
-    public struct Configuration: Sendable {
-        public var path: String
-        public var accessMode: ControlAccessMode
-        /// Tightens and validates an existing parent as cmux's canonical state directory.
-        public var protectStateDirectory: Bool
-        /// Process whose descendants `.cmuxOnly` admits (default: this app).
-        public var trustedAncestor: pid_t
-        /// Executables whose processes' descendants `.cmuxOnly` also admits:
-        /// the bundled `bin/cmux`, which runs the daemon and the terminal
-        /// hosts that survive app and daemon restarts (real paths).
-        public var trustedExecutables: Set<String>
-        /// Longest accepted request line.
-        public var maxLineBytes: Int
-        /// Parsed request lines that may wait per connection before reading pauses.
-        public var maxQueuedLinesPerConnection: Int
-        /// Unsent response bytes per connection before the client is dropped. One reply
-        /// longer than this is answered with a `response_too_large` error instead.
-        public var maxOutboxBytesPerConnection: Int
-        /// A symlink to `path` kept at the socket's old name, for tools that
-        /// still use it; made only where nothing is, removed on stop.
-        public var compatibilityLink: String?
-
-        public init(
-            path: String,
-            accessMode: ControlAccessMode,
-            protectStateDirectory: Bool = false,
-            trustedAncestor: pid_t = getpid(),
-            trustedExecutables: Set<String> = [],
-            maxLineBytes: Int = 4 << 20,
-            maxQueuedLinesPerConnection: Int = 64,
-            maxOutboxBytesPerConnection: Int = 8 << 20,
-            compatibilityLink: String? = nil
-        ) {
-            self.path = path
-            self.accessMode = accessMode
-            self.protectStateDirectory = protectStateDirectory
-            self.trustedAncestor = trustedAncestor
-            self.trustedExecutables = trustedExecutables
-            self.maxLineBytes = maxLineBytes
-            self.maxQueuedLinesPerConnection = maxQueuedLinesPerConnection
-            self.maxOutboxBytesPerConnection = maxOutboxBytesPerConnection
-            self.compatibilityLink = compatibilityLink
-        }
-    }
+    public typealias Configuration = ControlSocketServerConfiguration
 
     public enum StartError: Error, Sendable, Equatable, CustomStringConvertible {
         case disabled
@@ -93,6 +50,8 @@ public final class ControlSocketServer: Sendable {
         return configuration
     }
     public let router: ControlRouter
+    /// Each open connection's peer pid, for methods that name who asked (``callerProcess(_:)``).
+    let peers = ControlConnectionPeers()
     let acceptQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept")
     let state: Mutex<ServerState>
 
@@ -363,6 +322,7 @@ public final class ControlSocketServer: Sendable {
                 let connection = ControlConnection(id: id, descriptor: client, limits: limits)
                 connection.onClosed = { [weak self] in
                     _ = self?.state.withLock { $0.connections.removeValue(forKey: id) }
+                    self?.peers.remove(id)
                     // A confirmation still waiting for this client ends now.
                     ControlConnectionClosures.shared.closed(id)
                 }
@@ -374,6 +334,7 @@ public final class ControlSocketServer: Sendable {
                 return
             }
             let id = connection.id
+            peers.insert(id, pid: peer.pid)
             var configuration = baseConfiguration
             configuration.accessMode = accessMode
             let authorizer = ControlAuthorizer(configuration: configuration, peer: peer, consent: consent)
