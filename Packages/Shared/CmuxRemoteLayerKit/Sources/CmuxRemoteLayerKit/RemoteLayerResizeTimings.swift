@@ -25,6 +25,9 @@ final class RemoteLayerGeometryArrivals: Sendable {
         }
     }
 
+    /// Read and not handled yet (tests).
+    var waiting: Int { reads.withLock { $0.count } }
+
     /// A new connection: nothing read yet.
     func reset() {
         reads.withLock { $0.removeAll() }

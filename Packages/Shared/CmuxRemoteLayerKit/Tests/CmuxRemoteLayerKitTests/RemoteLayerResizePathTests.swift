@@ -157,6 +157,18 @@ struct RemoteLayerResizePathHelperTests {
         #expect(condition(), sourceLocation: sourceLocation)
     }
 
+    /// Keeps the main thread busy until `condition` holds (at most 3 s), and then a little longer: the channel queues
+    /// a message's delivery on the main queue right after counting it.
+    static func block(until condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) {
+        var waited = 0
+        while !condition(), waited < 300 {
+            usleep(10_000)
+            waited += 1
+        }
+        #expect(condition(), sourceLocation: sourceLocation)
+        usleep(50_000)
+    }
+
     static func geometry(width: Double) -> RemoteLayerMessage {
         .geometry(.init(width: width, height: 300, screenX: 100, screenY: 100, scale: 2))
     }
@@ -172,11 +184,12 @@ struct RemoteLayerResizePathHelperTests {
 
     @Test func aBurstOfSizesIsDrawnOnceAtTheNewest() async throws {
         guard !NSScreen.screens.isEmpty else { return }
-        let (_, channel, received, path) = try await Self.connected()
-        defer { channel.close(); unlink(path) }
+        let (helper, channel, received, path) = try await Self.connected()
+        // The helper's channel holds it weakly (an app keeps its helper): kept here, or it is gone after `hello`.
+        defer { withExtendedLifetime(helper) {}; channel.close(); unlink(path) }
         for width in [410.0, 420, 430] { channel.send(Self.geometry(width: width)) }
         // The main thread is busy while all three are read: it gets to them only together.
-        usleep(100_000)
+        Self.block(until: { helper.arrivals.waiting == 3 })
         try await Self.until { received.resizedWidths.last == 430 }
         #expect(received.resizedWidths == [400, 430])
     }
@@ -184,13 +197,13 @@ struct RemoteLayerResizePathHelperTests {
     @Test func theNewestSizeIsDrawnInTheTurnThatDeliversIt() async throws {
         guard !NSScreen.screens.isEmpty else { return }
         let order = OSAllocatedUnfairLock(initialState: [String]())
-        let (_, channel, received, path) = try await Self.connected { size in
+        let (helper, channel, received, path) = try await Self.connected { size in
             if size.width == 500 { order.withLock { $0.append("drawn") } }
         }
-        defer { channel.close(); unlink(path) }
+        defer { withExtendedLifetime(helper) {}; channel.close(); unlink(path) }
         channel.send(Self.geometry(width: 500))
         // The main thread is busy while the geometry is read, so its delivery is queued first; then other work is.
-        usleep(100_000)
+        Self.block(until: { helper.arrivals.waiting == 1 })
         DispatchQueue.main.async { order.withLock { $0.append("queued after") } }
         try await Self.until { received.resizedWidths.last == 500 && order.withLock { $0.count } == 2 }
         // Drawn in the delivery's turn, not a turn later behind the work queued after it.

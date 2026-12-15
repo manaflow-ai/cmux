@@ -79,7 +79,7 @@ public final class RemoteLayerHelper {
     /// The newest geometry not applied yet: a burst of them (a live resize) is applied once, at its newest.
     private var pendingGeometry: RemoteLayerMessage.Geometry?
     /// The geometries read and not handled yet: one with none read after it is drawn at once.
-    private let arrivals = RemoteLayerGeometryArrivals()
+    let arrivals = RemoteLayerGeometryArrivals()
     /// DEV: each size's timings, when the environment asks (``RemoteLayerResizeTimings``).
     private let timings = RemoteLayerResizeTimings.fromEnvironment()
     /// DEV: the earlier resize path, to compare (``RemoteLayerResizeTuning``).
