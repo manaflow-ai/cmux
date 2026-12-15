@@ -30,6 +30,9 @@ pub fn is_limit_error(message: &str) -> bool {
 
 /// A usage window or rate limit can recover without changing the person's sign-in.
 pub(crate) fn is_usage_limit_error(message: &str) -> bool {
+    // The pool also answers 429 when every account is exhausted. Its explicit capacity
+    // cause takes precedence over the HTTP code: switching or holding one account cannot
+    // restore the pool, and helpers must enter the same capacity recovery as their parent.
     let m = message.to_lowercase();
     // The gateway's whole pool was spent ("Request rejected (429) · no non-exhausted claude
     // accounts available"): capacity, whatever status it carries, not this account's limit.

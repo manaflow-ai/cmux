@@ -18,7 +18,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
 import { AFTER_SEND, findRowIndex } from "./chatFind";
 import { cutLongRuns } from "./runParts";
-import { keptPrefix, PrefixFilter, noteKeptPrefix } from "./prefixFlatMap";
+import { keptPrefix, noteKeptPrefix, PrefixFilter } from "./prefixFlatMap";
 import { renderCall } from "./renderCall";
 import { compactShortTurnsOn } from "./compactShortTurns";
 import { hasTimestamp, showsTimestamp, type TurnTimes } from "./timestamps";
@@ -40,7 +40,7 @@ import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wr
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName, toolLabel } from "../toolPaths";
-import { commandLine, commandSaid, scriptNoun } from "./commandActions";
+import { scriptNoun, commandLine, commandSaid } from "./commandActions";
 import { awaitsPermission, isDraftCall, isRunning, toolGroups, countsFailed } from "./toolGroups";
 import { toolRunPhrases } from "./toolRunSummary";
 import { acpmuxMcpSends } from "./acpmuxMcpSends";
@@ -67,7 +67,7 @@ import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
 import { agentCall } from "./agentCalls";
 import { hidesEveryCall } from "./mcpPresentation";
-import { hasThoughtHeading, isThought, isQuietThought, thoughtDuration } from "./thoughts";
+import { isThought, isQuietThought, thoughtDuration, hasThoughtHeading } from "./thoughts";
 import { SILENT_MS } from "./thinkingModel";
 import {
   BACKGROUND_TURN,
@@ -90,8 +90,8 @@ import {
   backgroundRunFoldFor,
   backgroundRunRowId,
   foldBackgroundRuns,
-  openBackgroundRuns,
   harnessWork,
+  openBackgroundRuns,
 } from "./backgroundRuns";
 import { turnFoldStyle, type TurnFoldStyle, CLAUDE_IN_PLACE } from "./turnFoldStyle";
 import { resendsAttachments } from "../inlinePrompt";
@@ -2894,6 +2894,8 @@ function shapeTurn(
         kind: WORKED,
         foldOpen: open,
         status: final ? summary.status : "completed",
+        // The held turn's header uses the daemon's exact capacity-wait identity.
+        ...(final && summary.turnId && { turnId: summary.turnId }),
         toolCount,
         ...(named && { workedMessages: { sent: sent(), received } }),
         // The turn's one outer count, over runs that count their own (Leo, 2026-11-07: "do you think we should distinguish the absolute top level one versus the inner ones").

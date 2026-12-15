@@ -10,6 +10,7 @@
 // The daemon's field names live in ``readRetry`` and ``RETRY_METHOD`` alone.
 import type { ConnectionQuietKeys } from "../../../ui/lasting";
 import { AutoRetryLoop, type AutoRetryOptions } from "../autoRetry";
+import { readCapacityWait } from "../capacityWait";
 import type { StringKey, Translate } from "../i18n";
 import type { RetrySummary } from "../protocol/generated/types";
 import type { Subagent } from "./subagent";
@@ -45,11 +46,16 @@ export function readRetry(raw: unknown): RetryState | null | undefined {
 /// Folds a subagent record's retry fields into `agent` (subagentFold.ts `apply`). A retry that
 /// went away while the subagent still failed means acpmux gave up: the line says how many tries.
 export function applyRetry(
-  agent: Pick<Subagent, "retry" | "retryable" | "retriedOut" | "state" | "error">,
-  change: { retry?: unknown; retryable?: unknown; error?: unknown },
+  agent: Pick<Subagent, "retry" | "retryable" | "retriedOut" | "state" | "error" | "capacityWait">,
+  change: { retry?: unknown; retryable?: unknown; error?: unknown; capacityWait?: unknown },
 ): void {
   if (typeof change.retryable === "boolean") agent.retryable = change.retryable;
   if (typeof change.error === "string" && change.error.trim()) agent.error = change.error.replace(/\s+/g, " ").trim();
+  if (Object.prototype.hasOwnProperty.call(change, "capacityWait")) {
+    const wait = readCapacityWait(change.capacityWait);
+    if (wait) agent.capacityWait = wait;
+    else delete agent.capacityWait;
+  }
   const retry = readRetry(change.retry);
   if (retry === undefined) return;
   // A cleared wait may have fired or run out: only the `subagent_retry` record says which
@@ -101,7 +107,10 @@ export type SessionRetryFields = { retry?: RetryState; retryDeciding?: true; sta
 /// `capabilities`: from acpmux's `initialize`; undefined means try the method. If named and
 /// lacking this row's: no Retry.
 export function subagentRetry(
-  agent: Pick<Subagent, "state" | "parent" | "retry" | "retriedOut" | "retryable" | "child" | "harness">,
+  agent: Pick<
+    Subagent,
+    "state" | "parent" | "retry" | "retriedOut" | "retryable" | "child" | "harness" | "capacityWait"
+  >,
   capabilities?: ReadonlySet<string>,
   child?: SessionRetryFields,
 ): RetryPhase {
@@ -110,6 +119,8 @@ export function subagentRetry(
   if (child?.state !== undefined && child.state !== "failed") return NONE;
   const retry = agent.retry ?? child?.retry;
   if (retry) return { kind: "retrying", retry };
+  // The daemon keeps a capacity hold while the resume is in flight, after `retry` clears.
+  if (agent.capacityWait) return SETTLING;
   if (child?.retryDeciding) return SETTLING;
   const served = (capability: string) => !capabilities || capabilities.has(capability);
   const action: RetryAction | undefined = agent.child
@@ -138,11 +149,21 @@ export const retrying = (agent: Parameters<typeof subagentRetry>[0], child?: Ses
   return phase.kind === "retrying" ? phase.retry : undefined;
 };
 
-/// A subagent's retry fields as one cache-key part (runningTray.ts, App.tsx): any change redraws
-/// its rows.
-export function retryKey(agent: Pick<Subagent, "retry" | "retriedOut" | "retryable" | "error">): string {
+/// The fields a subagent's retry is read from, as one cache-key part (runningTray.ts, App.tsx): a
+/// change to any of them redraws its rows.
+export function retryKey(
+  agent: Pick<Subagent, "retry" | "retriedOut" | "retryable" | "error" | "capacityWait">,
+): string {
   const part = (r?: RetryState) => (r ? `${r.attempt}/${r.of}/${r.reason ?? ""}` : "");
-  return [part(agent.retry), part(agent.retriedOut), agent.retryable ?? "", agent.error ?? ""].join("\u0001");
+  const wait = agent.capacityWait;
+  return [
+    part(agent.retry),
+    part(agent.retriedOut),
+    agent.retryable ?? "",
+    agent.error ?? "",
+    wait?.reason ?? "",
+    wait?.resumesAt ?? "",
+  ].join("\u0001");
 }
 
 const REASON: Record<string, StringKey> = {
