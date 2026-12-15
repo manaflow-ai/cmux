@@ -16,7 +16,6 @@ extension CEFTab: BrowserUserClosing {
         guard !isClosed, !handedOff, committedURL != nil, let browserID, let shim = runtime.shim, state.processExit == nil else { return false }
         // A second close while the page asks: the question stays, and so does the tab.
         if asksBeforeUnload { return true }
-        if !hasDocument, !pastFirstRealPage, committedURL?.absoluteString == "about:blank", PageBackground.isRealPage(pendingURL) { return false }
         let waits = shim.tryClose(browserID) == 0
         if waits { runtime.pump?.scheduleRunIfDue() }
         return waits
