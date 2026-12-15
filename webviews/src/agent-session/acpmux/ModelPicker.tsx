@@ -1147,7 +1147,20 @@ export function ModelPicker(given: ModelPickerProps) {
         : shownSections(selected, runsHere, lang).older.length,
     [modelsNeeded, searching, starredView, selected, listsModels, runsHere, lang],
   );
-  const refreshStatus = localRefreshStatus ?? catalogRefresh?.status ?? "idle";
+  // The host's own "fetching" ends as failed after the same bound as a press (Cursor, 2026-12-14:
+  // a daemon answer that never came read "Refreshing models" for good, and each catalog update
+  // cleared the press's own bounded failure). Only a change of the host's status starts it again.
+  const hostStatus = catalogRefresh?.status;
+  const hostBoundMs = catalogRefresh?.boundMs ?? CATALOG_REFRESH_BOUND_MS;
+  const [hostOverdue, setHostOverdue] = useState(false);
+  useEffect(() => {
+    setHostOverdue(false);
+    if (hostStatus !== "fetching") return;
+    const bound = setTimeout(() => setHostOverdue(true), hostBoundMs);
+    return () => clearTimeout(bound);
+  }, [hostStatus, hostBoundMs]);
+  const refreshStatus =
+    localRefreshStatus ?? (hostStatus === "fetching" && hostOverdue ? "error" : (hostStatus ?? "idle"));
   const refreshCatalog = useCallback(() => {
     if (!catalogRefresh || refreshStatus === "fetching") return;
     setLocalRefreshStatus("fetching");
