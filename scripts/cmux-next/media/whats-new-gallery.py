@@ -111,14 +111,27 @@ def gallery_sources(commit: str) -> list[str]:
             if n.startswith("webviews/") and re.search(r"\.gallery\.tsx?$", n)]
 
 
+def shallow_roots() -> set[str]:
+    """The commits a shallow fetch cut the parents off (.git/shallow): the workflow fetches 8 days of history."""
+    path = Path(git("rev-parse", "--git-path", "shallow").strip())
+    if not path.is_absolute():
+        path = ROOT / path
+    return set(path.read_text().split()) if path.exists() else set()
+
+
 def plan(days: int, everything: bool, exists=published) -> list[dict]:
     since = time.time() - days * 86400
     rows = []
+    # In a shallow fetch every file looks added by the cut commit. A highlight "born" there is older than the
+    # history fetched, so older than the window, and has no parent to render a before at. 2026-12-15, run
+    # 49508746192: 2026-11-13-explicit-dictation.md read as added by merge 6009dfc8a13e (2026-12-09), whose
+    # parents the fetch left out, and `rev-parse 6009dfc8a13e^` failed the plan on every push.
+    cut = shallow_roots()
     for name in sorted(git("ls-files", "--", notes.HIGHLIGHTS).split()):
         if not name.endswith(".md"):
             continue
         born = git("log", "--diff-filter=A", "--format=%ct %H", "-1", "HEAD", "--", name).split()
-        if not born or int(born[0]) < since:
+        if not born or int(born[0]) < since or born[1] in cut:
             continue
         meta, _ = notes.front_matter((ROOT / name).read_text(encoding="utf-8"))
         if notes.CLIP.fullmatch(meta.get("clip", "")):
