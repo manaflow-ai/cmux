@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49450080730",
+  "recorded_at": "2026-12-15T03:02:01Z",
+  "reason": "cmux-tui 4bd5f2dc24c5 changes the image's cmux-tui (pinned 9e6694679f47)",
+  "dry_run": false,
+  "cmux_tui": "4bd5f2dc24c509402c98f3b33f66bcf741589903",
+  "fixes": [
+    {
+      "sha": "2089051eb9436e2bf7c3a8eed69bfad9de002929",
+      "mergedAt": "2026-12-15T01:53:16Z",
+      "subject": "Computer Use doctor: reconcile worker startup with the later status response (#83365)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T03:02:01Z",
+    "snapshot_id": "sh-6dc6bc3b4ca849cb8dd31763c33feceb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49450080730): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8a6bcaa156c86485b3115d54c03cf6a72312773a",
+    "image": "cloud-native-auto-4bd5f2dc-49450080730-1",
+    "revision": "ci-49450080730-1",
+    "at": "2026-12-15T03:02:01Z"
+  },
+  "rolled_back": false
+}
