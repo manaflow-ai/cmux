@@ -27,6 +27,7 @@ from typing import Iterable, Sequence
 from engine import Finding
 
 HERE = pathlib.Path(__file__).resolve().parent
+BASELINE_REL = pathlib.PurePosixPath("scripts/cmux-doctor/baseline.tsv")
 BASELINE_PATH = HERE / "baseline.tsv"
 POLICY_PATH = HERE / "ratchet-policy.json"
 BASELINE_HEADER = (
@@ -62,6 +63,7 @@ def load_baseline(path: pathlib.Path = BASELINE_PATH) -> collections.Counter[Key
 
 def write_baseline(findings: Iterable[Finding], path: pathlib.Path = BASELINE_PATH) -> int:
     rows = sorted("\t".join(finding_key(f)) for f in findings)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(BASELINE_HEADER + "".join(r + "\n" for r in rows), encoding="utf-8")
     return len(rows)
 
