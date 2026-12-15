@@ -30,8 +30,9 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
         app.launch()
 
-        let escape = app.buttons["terminal.key.escape"]
-        XCTAssertTrue(escape.waitForExistence(timeout: 30), "the terminal's key row\n\(app.debugDescription)")
+        // Tab is in the default key row (Escape left it with Customize Keys).
+        let keyRow = app.buttons["terminal.key.tab"]
+        XCTAssertTrue(keyRow.waitForExistence(timeout: 30), "the terminal's key row\n\(app.debugDescription)")
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 15), "the tabs button\n\(app.debugDescription)")
         let screen = app.windows.firstMatch.frame
@@ -59,7 +60,7 @@ final class TabZoomFrameTimeUITests: XCTestCase {
             let frame = bar.frame
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: frame.maxX - 24, dy: frame.midY)).tap()
-            XCTAssertTrue(tabs.waitForExistence(timeout: 10) && escape.waitForExistence(timeout: 10),
+            XCTAssertTrue(tabs.waitForExistence(timeout: 10) && keyRow.waitForExistence(timeout: 10),
                           "back on the terminal page, cycle \(cycle)\n\(app.debugDescription)")
             RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         }
@@ -107,8 +108,9 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
         app.launch()
 
-        let escape = app.buttons["terminal.key.escape"]
-        XCTAssertTrue(escape.waitForExistence(timeout: 30), "the terminal's key row\n\(app.debugDescription)")
+        // Tab is in the default key row (Escape left it with Customize Keys).
+        let keyRow = app.buttons["terminal.key.tab"]
+        XCTAssertTrue(keyRow.waitForExistence(timeout: 30), "the terminal's key row\n\(app.debugDescription)")
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 15), "the tabs button\n\(app.debugDescription)")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -130,9 +132,9 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         for cycle in 0 ..< 3 {
             open({ !$0.hasPrefix("zsh") }, "a card of another tab, cycle \(cycle)")
             XCTAssertTrue(tabs.waitForExistence(timeout: 10), "a page after the card tap, cycle \(cycle)\n\(app.debugDescription)")
-            XCTAssertFalse(escape.exists, "the terminal's page was left, cycle \(cycle)\n\(app.debugDescription)")
+            XCTAssertFalse(keyRow.exists && keyRow.isHittable, "the terminal's page was left, cycle \(cycle)\n\(app.debugDescription)")
             open({ $0.hasPrefix("zsh") }, "the terminal's card, cycle \(cycle)")
-            XCTAssertTrue(escape.waitForExistence(timeout: 10) && escape.isHittable,
+            XCTAssertTrue(keyRow.waitForExistence(timeout: 10) && keyRow.isHittable,
                           "the terminal's live page landed, cycle \(cycle)\n\(app.debugDescription)")
         }
 
