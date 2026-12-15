@@ -34,9 +34,29 @@ fn every_refusing_harness_signed_out_reads_as_a_sign_in() {
         ("muse", "log in to Muse before opening a session (code -32000)"),
         ("pi", "Authentication required: Configure an API key or log in with an OAuth provider. (code -32000)"),
         ("grok", "Authentication required (code -32000)"),
+        ("antigravity", "Authentication required (code -32000)"),
+        ("cursor", "Authentication required (code -32000)"),
+        ("kiro", "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first. Then reconnect to start the Kiro agent. (code -32000)"),
     ] {
         assert!(probe_wants_sign_in(refusal), "{harness}: {refusal}");
     }
+}
+
+/// Gemini CLI with no login names a key, words the shared reading keeps for a provider's key in
+/// Models; from Gemini itself, with no Gemini sign-in on file, its Google sign-in is owed.
+#[test]
+fn gemini_signed_out_reads_as_its_own_sign_in() {
+    let refused = "Gemini API key is missing or not configured. (code -32000)";
+    assert!(!probe_wants_sign_in(refused), "another agent's Gemini provider asks for a key");
+    for on_file in [Some(false), None] {
+        let refusal = signed_out_refusal("gemini", refused, on_file)
+            .unwrap_or_else(|| panic!("gemini signed out ({on_file:?}) was not a sign-in"));
+        assert!(probe_wants_sign_in(&refusal), "{refusal}");
+        assert!(refusal.contains("`gemini`"), "{refusal}");
+    }
+    assert!(signed_out_refusal("gemini", refused, Some(true)).is_none(), "a sign-in on file");
+    assert!(signed_out_refusal("opencode", refused, Some(false)).is_none(), "its Gemini provider");
+    assert!(signed_out_refusal("gemini", "the model probe timed out", None).is_none());
 }
 
 /// Agents that answer `session/new` signed out with no model, or only a model no prompt can use.

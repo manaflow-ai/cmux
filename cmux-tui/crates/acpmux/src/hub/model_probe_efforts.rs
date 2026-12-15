@@ -84,6 +84,28 @@ pub(super) fn no_provider_refusal(
     (!has_model_option && !has_models).then(|| format!("Authentication required: {refusal}"))
 }
 
+/// The probe's refusal for an agent of `family` whose `session/new` was refused with `message`,
+/// when that refusal is its own sign-in in words the shared reading (`probe_wants_sign_in`) keeps
+/// for a provider's key: Gemini CLI with no login answers "Gemini API key is missing or not
+/// configured." (gemini 0.x, scratch HOME 2026-12-14), which `gemini`'s own Google sign-in clears,
+/// where the same words from another agent's Gemini provider ask for a key in Models. Only with no
+/// Gemini sign-in on file (`signed_in_on_file`: none, or a wrapper's own).
+pub(super) fn signed_out_refusal(
+    family: &str,
+    message: &str,
+    signed_in_on_file: Option<bool>,
+) -> Option<String> {
+    let lower = message.to_ascii_lowercase();
+    (family == "gemini"
+        && signed_in_on_file != Some(true)
+        && lower.contains("gemini api key is missing"))
+    .then(|| {
+        "Authentication required: Gemini CLI is not signed in. Run `gemini` and sign in with \
+         Google."
+            .to_owned()
+    })
+}
+
 /// Whether Prime Agent's `session/new` answer lists models of Prime Inference alone (each choice
 /// a `["provider","model"]` pair), or none: what it offers with no provider signed in.
 fn lists_only_prime_inference(session_new: &Value) -> bool {
@@ -144,7 +166,7 @@ pub(super) fn setup_owed_refusal(
         // Muse and DeepSeek keep every sign-in where `file_auth` reads it (its module docs).
         "muse" => "Authentication required: Muse Code is not signed in. Run `muse login`.",
         "deepseek" => {
-            "Authentication required: DeepSeek is not signed in. Set DEEPSEEK_API_KEY or sign in with `dsh web`."
+            "Authentication required: DeepSeek is not signed in. Run `dsh web` and sign in."
         }
         _ => return None,
     };

@@ -696,7 +696,14 @@ impl Hub {
             let res = child
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                .map_err(|e| {
+                    let message = e.to_string();
+                    // Gemini CLI signed out names a key; its own Google sign-in clears it.
+                    anyhow::anyhow!(
+                        efforts::signed_out_refusal(&probed_family, &message, signed_in_on_file)
+                            .unwrap_or(message)
+                    )
+                })?;
             let res = early.into_answer(res);
             // oh-my-pi or Hermes with no model provider lists no model at all, Prime Agent only Prime
             // Inference's default: a sign-in owed.
