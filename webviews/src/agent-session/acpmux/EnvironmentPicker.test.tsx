@@ -640,7 +640,7 @@ test("Move to… heads with a way back to the main list", async () => {
   expect(document.querySelector('.acpmux-env-popover [data-action="moveTo"]')).not.toBeNull();
 });
 
-test("AutoCloud gated off: Auto stays the one plain row, with no chevron", async () => {
+test("AutoCloud stays the one plain row when no machine targets are available", async () => {
   const { container } = await renderDevices(DEVICES, autoChat(false, []));
   await open(container);
   expect(document.querySelector('.acpmux-env-popover [data-action="autoPlaces"]')).toBeNull();

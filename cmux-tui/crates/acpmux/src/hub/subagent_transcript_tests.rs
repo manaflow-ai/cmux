@@ -543,3 +543,159 @@ fn the_line_index_is_bounded() {
     assert_eq!(text.lines.len(), INDEXED_LINES);
     let _ = std::fs::remove_dir_all(home);
 }
+
+fn compress(dir: &Path, agent: &str) {
+    let plain = dir.join(format!("agent-{agent}.jsonl"));
+    let raw = std::fs::read(&plain).unwrap();
+    let mut out = Vec::new();
+    let mut encoder = zstd::stream::write::Encoder::new(&mut out, 3).unwrap();
+    // The window disk hygiene's `zstd --long=31` may use: past the default decoder's limit.
+    encoder.window_log(31).unwrap();
+    encoder.long_distance_matching(true).unwrap();
+    std::io::Write::write_all(&mut encoder, &raw).unwrap();
+    encoder.finish().unwrap();
+    std::fs::write(dir.join(format!("agent-{agent}.jsonl.zst")), out).unwrap();
+    std::fs::remove_file(plain).unwrap();
+}
+
+/// On a long-running host, most subagent transcripts were compressed in place by disk
+/// hygiene (`agent-<id>.jsonl.zst`) and each answered `transcript.missing`.
+#[test]
+fn a_transcript_compressed_in_place_reads_like_the_plain_one() {
+    let home = store("zst");
+    let dir = home.join("projects/-work/s1/subagents");
+    write(&dir, "b20", 5);
+    let (plain, plain_cut) = read(&[(home.clone(), "s1".into())], None, "b20").unwrap();
+    compress(&dir, "b20");
+    let (text, truncated) = read(&[(home.clone(), "s1".into())], None, "b20").unwrap();
+    assert_eq!(
+        (text.bytes.as_slice(), &text.lines, truncated),
+        (plain.bytes.as_slice(), &plain.lines, plain_cut)
+    );
+    assert!(text.message(0).is_object());
+    // A workflow agent's too.
+    let run = home.join("projects/-work/s1/subagents/workflows/wf_z");
+    write(&run, "a20", 3);
+    compress(&run, "a20");
+    assert_eq!(read(&[(home.clone(), "s1".into())], Some("wf_z"), "a20").unwrap().0.lines.len(), 4);
+    // Another session's compressed agent stays out of reach.
+    let other = home.join("projects/-work/s0/subagents");
+    write(&other, "b21", 2);
+    compress(&other, "b21");
+    assert!(read(&[(home.clone(), "s1".into())], None, "b21").is_err());
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// A compressed transcript over `FILE_BYTES` is cut exactly as the plain one: its last 32 MiB.
+#[test]
+fn a_long_compressed_transcript_is_read_from_its_end() {
+    let home = store("zst-long");
+    let dir = home.join("projects/-work/s1/subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let head = r#"{"type":"assistant","message":{"content":[{"type":"text","text":""#;
+    let tail = r#""}]}}"#;
+    let pad = (1 << 20) - 1 - head.len() - tail.len();
+    let line = format!("{head}{}{tail}\n", "x".repeat(pad));
+    std::fs::write(dir.join("agent-b22.jsonl"), line.repeat(80)).unwrap();
+    compress(&dir, "b22");
+    let (text, truncated) = read(&[(home.clone(), "s1".into())], None, "b22").unwrap();
+    assert!(truncated);
+    assert_eq!(text.lines.len(), 32);
+    assert!(text.message(0).is_object(), "the first line is whole");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// Writes `agent-<agent>.meta.json` beside a transcript, naming the Agent call `tool_use`.
+fn write_meta(dir: &Path, agent: &str, tool_use: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    let meta = json!({"agentType": "lean", "description": "Review PR #1", "toolUseId": tool_use});
+    std::fs::write(dir.join(format!("agent-{agent}.meta.json")), meta.to_string()).unwrap();
+}
+
+/// Claude Code 2.1.337: the parent's tool result says `agentId: 0a46a8d46023ede10`, every line
+/// of the transcript says it too, yet the file is `agent-a0a9c2a310e4ed870.jsonl`; only its
+/// meta's `toolUseId` links the Agent call to it.
+#[test]
+fn a_background_agent_is_found_by_its_agent_call() {
+    let home = store("tool-use");
+    let dir = home.join("projects/-work/s1/subagents");
+    let call = "toolu_01GXyXTD0E7QaeamXQDVNzOw";
+    // The file Claude Code wrote: named by another id than the one its tool result reports.
+    write(&dir, "a0a9c2a310e4ed870", 3);
+    write_meta(&dir, "a0a9c2a310e4ed870", call);
+    write(&dir, "b30", 2);
+    write_meta(&dir, "b30", "toolu_other");
+    let sessions = [(home.clone(), "s1".to_string())];
+    // The reported agentId names no file.
+    assert!(read(&sessions, None, "0a46a8d46023ede10").is_err());
+    // The call alone, and the reported id with the call as the fallback.
+    assert_eq!(find(&sessions, None, None, Some(call)).unwrap().0.lines.len(), 4);
+    assert_eq!(
+        find(&sessions, None, Some("0a46a8d46023ede10"), Some(call)).unwrap().0.lines.len(),
+        4
+    );
+    // An agentId that names a file wins over the call.
+    assert_eq!(find(&sessions, None, Some("b30"), Some(call)).unwrap().0.lines.len(), 3);
+    assert!(find(&sessions, None, None, Some("toolu_none")).is_err());
+    // Compressed in place, the call still finds it.
+    compress(&dir, "a0a9c2a310e4ed870");
+    assert_eq!(find(&sessions, None, None, Some(call)).unwrap().0.lines.len(), 4);
+    // Another session's agent with that call stays out of reach.
+    let other = home.join("projects/-work/s0/subagents");
+    write(&other, "c30", 2);
+    write_meta(&other, "c30", "toolu_s0");
+    assert!(find(&sessions, None, None, Some("toolu_s0")).is_err());
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_meta_or_folder_never_names_an_agent() {
+    let home = store("tool-use-links");
+    let project = home.join("projects/-work");
+    let elsewhere = home.join("elsewhere");
+    write(&elsewhere, "d30", 2);
+    write_meta(&elsewhere, "d30", "toolu_linked");
+    let dir = project.join("s1/subagents");
+    write(&dir, "d31", 2);
+    std::os::unix::fs::symlink(
+        elsewhere.join("agent-d30.meta.json"),
+        dir.join("agent-d31.meta.json"),
+    )
+    .unwrap();
+    let sessions = [(home.clone(), "s1".to_string())];
+    assert!(find(&sessions, None, None, Some("toolu_linked")).is_err());
+    // A session folder that is a link lists names, and opens none of them.
+    std::os::unix::fs::symlink(&elsewhere, project.join("s2")).unwrap();
+    std::fs::write(project.join("s2.jsonl"), "{}\n").unwrap();
+    let linked = [(home.clone(), "s2".to_string())];
+    assert!(find(&linked, None, None, Some("toolu_linked")).is_err());
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[tokio::test]
+async fn handle_takes_a_tool_use_id_and_refuses_a_path() {
+    let home = store("tool-use-handle");
+    let dir = home.join("projects/-work/s1/subagents");
+    write(&dir, "a0a9c2a310e4ed870", 3);
+    write_meta(&dir, "a0a9c2a310e4ed870", "toolu_01GXyXTD0E7QaeamXQDVNzOw");
+    let hub = transcript_hub(&home);
+    let page = handle(
+        &hub,
+        &json!({"sessionId": "chat", "agentId": "0a46a8d46023ede10",
+            "toolUseId": "toolu_01GXyXTD0E7QaeamXQDVNzOw"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page["lines"], 4);
+    let page =
+        handle(&hub, &json!({"sessionId": "chat", "toolUseId": "toolu_01GXyXTD0E7QaeamXQDVNzOw"}))
+            .await
+            .unwrap();
+    assert_eq!(page["lines"], 4);
+    for bad in [json!({"sessionId": "chat", "toolUseId": "../x"}), json!({"sessionId": "chat"})] {
+        let refused = handle(&hub, &bad).await.unwrap_err();
+        assert_eq!(refused.data.unwrap()["reason"], "transcript.id", "{bad}");
+    }
+    let _ = std::fs::remove_dir_all(home);
+}

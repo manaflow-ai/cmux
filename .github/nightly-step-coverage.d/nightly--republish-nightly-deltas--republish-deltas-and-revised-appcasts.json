@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "republish-nightly-deltas",
+  "step": "Republish deltas and revised appcasts",
+  "nightly_only": "republishes deltas to GitHub release"
+}

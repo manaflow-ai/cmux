@@ -73,8 +73,10 @@ test("the picker's warning color follows the shared full-access rule", async () 
     "yolo",
     "auto-approve",
     "skip-permissions",
+    // Muse's "Allow all" (2026-12-14).
+    "allowAll",
   ])
     expect(unrestricted(id), id).toBe(true);
-  for (const id of ["default", "agent", "read-only", "plan", "full-auto", "fullscreen", "full-context"])
+  for (const id of ["default", "agent", "read-only", "plan", "full-auto", "fullscreen", "full-context", "onRequest", "promptUnmatched"])
     expect(unrestricted(id), id).toBe(false);
 });

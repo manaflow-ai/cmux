@@ -59,16 +59,26 @@ extension KeptChatFacesFile {
         public let icons: HarnessIcons
     }
 
-    /// The file beside the sidebar snapshot at `sidebar`, its faces laid into `turns` before the first window.
-    @MainActor public static func launch(beside sidebar: URL?, turns: AgentTurnStateStore = .shared) -> Launch {
+    /// Reads and decodes the kept chat faces file off the main actor on `work`'s file lane while AppKit starts.
+    public static func startLaunchRead(beside sidebar: URL?, on work: BackgroundWork) -> Task<KeptChatFaces?, Never> {
         let file = beside(folder: sidebar?.deletingLastPathComponent())
-        return Launch(file: file, icons: file?.seed(turns) ?? .none)
+        return Task {
+            guard let file else { return nil }
+            return try? await work.run(.userBlocking, mayBlock: .files) { file.read() }
+        }
+    }
+
+    /// The file beside the sidebar snapshot at `sidebar`, its faces laid into `turns` before the first window.
+    /// Pass `preloaded` (from ``startLaunchRead(beside:on:)``) to skip synchronous disk I/O and decoding on `@MainActor`.
+    @MainActor public static func launch(beside sidebar: URL?, preloaded: KeptChatFaces?? = nil, turns: AgentTurnStateStore = .shared) -> Launch {
+        let file = beside(folder: sidebar?.deletingLastPathComponent())
+        return Launch(file: file, icons: file?.seed(turns, preloaded: preloaded) ?? .none)
     }
 
     /// Lays the file's faces into `turns` before the first window and answers the kept harness icons
     /// (``HarnessIconBook``'s `kept`): one call at launch.
-    @MainActor public func seed(_ turns: AgentTurnStateStore = .shared) -> HarnessIcons {
-        guard let kept = read() else { return .none }
+    @MainActor public func seed(_ turns: AgentTurnStateStore = .shared, preloaded: KeptChatFaces?? = nil) -> HarnessIcons {
+        guard let kept = preloaded ?? read() else { return .none }
         turns.seed(kept)
         return HarnessIcons(specs: kept.harnessIcons)
     }

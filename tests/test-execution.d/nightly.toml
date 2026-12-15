@@ -119,7 +119,23 @@ path = "tests/test_nightly_guard_steps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_handoff_upload_concurrency.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_helpers_beside_release_build.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_helpers_gitignore_on_disk.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_helpers_joined_before_stray_fence.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_inline_helper_lookup_budget.py"
 lane = "linux-guard"
 
 [[test]]
@@ -136,7 +152,15 @@ path = "tests/test_nightly_legacy_publish_linux.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_light_jobs_not_xl.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_lint_fix_forward.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_live_code_signer.py"
 lane = "linux-guard"
 
 [[test]]
@@ -159,13 +183,12 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_artifact_check.py"
-lane = "manual"
-reason = "Run by hand with python3 when nightly_next_artifact_check.py or the canary and launch-smoke workflows change; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_build_step_bound.py"
 lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that nightly-next-one's Release compile has its own timeout-minutes, so a stalled compile cannot hold the push slot for the job's 300 minutes; run python3 tests/test_nightly_next_build_step_bound.py yourself after changing that step (about 1 s, no Mac)."
+reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that the nightly-next-one signer compiles nothing and nightly-next-build's Release compile has its own timeout-minutes, so a stalled compile cannot hold the push slot; run python3 tests/test_nightly_next_build_step_bound.py yourself after changing that step (about 1 s, no Mac)."
 
 [[test]]
 path = "tests/test_nightly_next_canary_mode.py"
@@ -228,7 +251,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_next_launch_smoke.py"
 lane = "manual"
-reason = "Run by hand with python3 when nightly_next_launch_smoke.py or its workflow changes; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_nightly_next_launch_smoke.py"
 
 [[test]]
 path = "tests/test_nightly_next_live_feed_check.py"
@@ -237,7 +260,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_next_network_bounds.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_nightly_next_network_bounds.py yourself after changing the workflow steps it reads."
+reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_nightly_next_network_bounds.py"
 
 [[test]]
 path = "tests/test_nightly_next_notary_full_import.py"
@@ -302,8 +325,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_rollback_drill.py"
-lane = "manual"
-reason = "Run by hand after changing nightly-next-rollback-drill.yml, nightly-next-rollback.yml's drill call or scripts/ci/nightly_next_rollback_drill.py: python3 tests/test_nightly_next_rollback_drill.py (no network, no secrets); kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_rolling_dmg_identity.py"
@@ -382,11 +404,14 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the o
 
 [[test]]
 path = "tests/test_nightly_overlay_after_warm_checkout.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_overlay_after_warm_checkout.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_overlay_source_outside_workspace.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_overlay_step_finds_its_script.py"
 lane = "linux-guard"
 
 [[test]]
@@ -427,6 +452,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_published_feed_check.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_rc_dry_publishes_nothing.py"
 lane = "linux-guard"
 
 [[test]]
@@ -486,6 +515,10 @@ path = "tests/test_nightly_signing_on_cmux15.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_sim_push_baseline.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_sim_scenarios.py"
 lane = "linux-guard"
 
@@ -497,6 +530,10 @@ lane = "linux-guard"
 path = "tests/test_nightly_spm_artifact_preflight.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_spm_artifact_preflight.py"
+
+[[test]]
+path = "tests/test_nightly_standalone_signer_builds_app.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_status.py"
@@ -555,13 +592,21 @@ lane = "manual"
 reason = "Runs the warm nightly-next builder's checkout step from nightly.yml beside temp fleet git mirrors of cmux and its submodules, behind a proxy that refuses github.com, and needs every submodule a verified mirror holds read from it (run 45782377330 timed out reading them from github.com); run python3 tests/test_nightly_warm_checkout_submodules_from_mirror.py yourself after changing that step (about 3 s, git only, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_web_node_restore.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_web_restore.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_why_index.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_workflow_scripts_before_checkout.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_workflow_size.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_verify_final_dmg_staple_modes.py"
 lane = "linux-guard"

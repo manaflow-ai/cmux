@@ -7,7 +7,7 @@
 use crate::fade::cubic_bezier;
 use crate::spring::MAX_FRAME;
 use crate::{
-    EASE_IN_EASE_OUT_CONTROL_POINTS, EASE_OUT_CONTROL_POINTS, MotionPolicy, MotionTween,
+    EASE_IN_EASE_OUT_CONTROL_POINTS, EASE_OUT_CONTROL_POINTS, MotionPolicy, MotionSpring, MotionTween,
     SpringParameters, SpringValue,
 };
 
@@ -70,12 +70,27 @@ pub fn cubic_bezier_progress(t: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 
 /// decreases. The color transition's spring curve: a color never passes its
 /// target or dips back toward its source.
 pub fn spring_progress_monotone(time: f64, spring: SpringParameters) -> f64 {
-    let mut reached: f64 = 0.;
     let time = time.max(0.);
-    // Sampled at 1/240 s up to `time`: the running maximum of the closed form.
+    if time == 0. {
+        return 0.;
+    }
+    if time.is_infinite() {
+        return 1.;
+    }
+    let spring = spring.finite_or(MotionSpring::Move.base());
+    // A critically damped or overdamped unit step from rest is monotone:
+    // its velocity is nonnegative for all t >= 0. The final sample is
+    // already the running maximum, so one exact solve replaces the scan.
+    if spring.damping_fraction >= 1. {
+        let (x, _) = SpringValue::solve(-1., 0., time, spring);
+        return 0_f64.max((1. + x).clamp(0., 1.));
+    }
+    // Keep the sampled envelope for underdamped tuning. Once it reaches
+    // the clamped maximum, later samples cannot change the result.
+    let mut reached: f64 = 0.;
     let step = 1. / 240.;
     let mut t = 0.;
-    while t < time {
+    while t < time && reached < 1. {
         t = (t + step).min(time);
         let (x, _) = SpringValue::solve(-1., 0., t, spring);
         reached = reached.max((1. + x).clamp(0., 1.));
@@ -137,8 +152,9 @@ impl TweenValue {
     /// false (a running tween is not restarted). A new target restarts the
     /// whole `duration` from the current value, with no velocity carried;
     /// a duration that is not positive and finite applies it at once.
+    /// Non-finite targets are ignored, preserving any in-flight tween.
     pub fn retarget(&mut self, target: f64, duration: f64) -> bool {
-        if target == self.target || target.is_nan() {
+        if target == self.target || !target.is_finite() {
             return false;
         }
         self.from = self.value;

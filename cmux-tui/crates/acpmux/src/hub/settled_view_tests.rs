@@ -3,7 +3,7 @@
 //! an older one.
 
 use super::*;
-use crate::hub::settled_view::{FILE, SettledKey, fork_seqs};
+use crate::hub::settled_view::{FILE, MAX_RECORDS, SettledKey, fork_seqs};
 use crate::store::{LocalStore, SessionMeta, Store};
 
 fn root(name: &str) -> PathBuf {
@@ -57,7 +57,13 @@ fn a_key_is_the_newest_pages_shape_only() {
     assert_eq!(k.kinds, json!(["transcript"]));
     assert!(SettledKey::of_attach(&json!({"afterSeq": 3, "limit": 400})).is_none());
     assert!(SettledKey::of_attach(&json!({"beforeSeq": 3, "limit": 400})).is_none());
-    assert!(SettledKey::of_attach(&json!({"limit": 401})).is_none(), "more than one open page");
+    // The open page is `MAX_RECORDS` (#75544 raised it from 400 to 1000): that one is a key, one
+    // more is not.
+    assert!(SettledKey::of_attach(&json!({"limit": MAX_RECORDS})).is_some());
+    assert!(
+        SettledKey::of_attach(&json!({"limit": MAX_RECORDS + 1})).is_none(),
+        "more than one open page"
+    );
     // The default limit (2000) is past what a view holds.
     assert!(SettledKey::of_attach(&json!({})).is_none());
 }

@@ -6,6 +6,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
+import { drawAnchoredList, drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -147,8 +148,17 @@ const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { streamingRow } = await import("../src/agent-session/acpmux/streamingRow");
+const { ListEngine } = await import("../src/agent-session/acpmux/list/listEngine");
+const engine = ListEngine.prototype as unknown as { pass: (...args: unknown[]) => unknown };
+const listPass = engine.pass;
+let anchoredPasses = 0;
+engine.pass = function (this: unknown, ...args: unknown[]) {
+  anchoredPasses += 1;
+  return listPass.apply(this, args);
+};
 
 afterAll(async () => {
+  engine.pass = listPass;
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -170,13 +180,11 @@ const transcript: AcpmuxRow[] = Array.from({ length: TURNS }, (_, index) => [
 const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
 const nodeFor = (id: string) => dom.window.document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${id}"]`)!;
 
-const LIST_FLAG = "cmux.acpmux.anchoredList";
-
 test("glide excludes only the actual live pin through rejected, acquired, and held handoffs", async () => {
   // The shipped list's mechanism: its follow chase pins the live line (pinnedLiveLine.ts) and its tail
   // glide leaves the pinned row out. The anchored list has no chase, no pin and no glide: the case
   // below says what it does with the same rows.
-  dom.window.localStorage.setItem(LIST_FLAG, "0");
+  const restoreList = drawShippedList(dom.window);
   observers.length = 0;
   passes.length = 0;
   translatingLive = true;
@@ -224,7 +232,7 @@ test("glide excludes only the actual live pin through rejected, acquired, and he
       root.unmount();
       streamingRow.clear();
     });
-    dom.window.localStorage.removeItem(LIST_FLAG);
+    restoreList();
   }
 });
 
@@ -232,9 +240,10 @@ test("the anchored list places the live line under the reply's new height in the
   // What the pin and the glide's clearance give the reader in the shipped list, no row drawn over the
   // next one while the reply grows, the anchored list gives by placement alone: each pass writes the
   // live line's place under the reply's drawn height, and no row is moved by a translate or clipped.
-  dom.window.localStorage.setItem(LIST_FLAG, "1");
+  const restoreList = drawAnchoredList(dom.window);
   observers.length = 0;
   passes.length = 0;
+  anchoredPasses = 0;
   translatingLive = false;
   const root = createRoot(dom.window.document.getElementById("root")!);
   const expanded = new Set<string>();
@@ -251,6 +260,7 @@ test("the anchored list places the live line under the reply's new height in the
       ),
     );
     await act(nextFrame);
+    expect(anchoredPasses).toBeGreaterThan(0);
     const answer = nodeFor(LAST);
     const live = nodeFor("thinking-live");
     expect(answer).not.toBeNull();
@@ -284,6 +294,6 @@ test("the anchored list places the live line under the reply's new height in the
       root.unmount();
       streamingRow.clear();
     });
-    dom.window.localStorage.removeItem(LIST_FLAG);
+    restoreList();
   }
 });

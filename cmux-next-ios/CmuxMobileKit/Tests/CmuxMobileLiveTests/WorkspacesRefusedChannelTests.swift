@@ -123,9 +123,18 @@ import Testing
         try await refusedAsUnavailable(rig)
 
         // The link misses a probe; its redial is held, then dials while the Mac still refuses.
+        // The missed link is kept beside the redial for `LinkController.standbySettle` on the test clock, and wins if
+        // it answers in that time (cmux#81397). It stays silent through it, so the redial is the link once it lands.
+        // Before, the test made the link answer again at once: its standby probe answered, the kept link won, no
+        // new link came, and the wait below ran out (pr pipeline / ios on base and cmux#83274, 2026-12-13/14).
+        let kept = rig.clock.now.advanced(by: LinkController.standbySettle)
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
         rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        try await waitFor(rig, "the missed link kept beside its redial, settling") { rig.clock.isSleeping(until: kept) }
+        rig.clock.advance(by: LinkController.standbySettle)
+        try await waitFor(rig, "the kept link's settle to end") { !rig.clock.isSleeping(until: kept) }
+        try await lost.letWokenTasksRun()
         rig.dialer.silent = false
         rig.dialer.releaseDials()
         try await waitFor(rig, "the redial's link served, its dial-step open refused, a new loop running") {

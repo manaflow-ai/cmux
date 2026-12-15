@@ -161,7 +161,7 @@ COMMIT's tree), so a host with no app can plan or dry-run.
 metadata, the cmux build and its companions, and the web bundles, each under the state folder by
 content (a key, a commit or a sha256), each checked when it is fetched. A later `apply SHA` then reads
 them from there, checks each against the sha256 it was fetched with, and only swaps. Run it once CI
-has published SHA (`glaeda-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
+has published SHA (`cmux-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
 that merges can run it right away. A part the app already runs is skipped: a `bin/cmux` (and its
 companions) that already hash to SHA's build, and an overlay whose commit has SHA's web key. The
 receipt names it under `unchanged`. A build file the cache lacks but the app's bin/ already has (same
@@ -222,9 +222,8 @@ DEFAULT_APP = "/Applications/cmux NIGHTLY.app"
 BIN = "Contents/Resources/bin"
 APP_ABI = "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/web-abi.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-# What a temporary checkout of SHA needs to compute its web source key (web-bundle-key.py reads
-# the files): everything but the large folders no web bundle imports.
-WEB_KEY_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "!/ghostty/"]
+WEB_KEY_BOOTSTRAP = ["/webviews/", "/scripts/cmux-next/web-bundle-key.py", "/scripts/cmux-next/build-web-bundles.sh",
+                     "/scripts/webviews_bun_version.py", "/.node-version"]
 
 
 class Phases:
@@ -1849,13 +1848,12 @@ def _web_key(repo: Path, sha: str) -> str:
     tree = scratch / "tree"
     try:
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), sha)
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE)
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP)
         git(tree, "checkout", "-q", sha)
-        # The inputs the key names outside those folders (web/data, a cmux-tui binding) come back.
         named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                               capture_output=True, text=True, check=True).stdout.split()
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE,
-            *[f"/{p.rstrip('/')}" for p in named if not p.startswith(":")])
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP,
+            *[f"/{name.removeprefix(':(glob)').strip('/')}" for name in named if name])
         done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--source"],
                               capture_output=True, text=True)
         key = done.stdout.strip()

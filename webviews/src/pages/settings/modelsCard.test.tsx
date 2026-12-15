@@ -2,6 +2,7 @@
 import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { chatgptDeviceError, mockChatGPTDevice, mockModels, runMockModels, advanceMockClaudeToken } from "./mockModels";
+import { providerCatalog } from "./providerCatalog";
 import type { ModelsState } from "./ops";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
@@ -211,8 +212,8 @@ test("reconnecting a standalone ChatGPT row uses that account", async () => {
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt-2"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
   expect(panel()?.textContent).toContain("Signed in as other@example.com");
-  await click(action(panel()!, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: second.id, openBrowser: true }]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: second.id, servesCloud: true }]);
 });
 
 test.each([false, true])(
@@ -223,9 +224,9 @@ test.each([false, true])(
     plan.enabled = false;
     const rendered = await render(models, cloud ? "/settings/cloud" : "/settings/models");
     await chooseAction(rendered, plan.id, "signInAgain");
-    await click(action(panel()!, "connectChatGPTDevice")!);
+    await click(action(panel()!, "connectChatGPT")!);
     expect(rendered.provider.modelRuns).toEqual([
-      { action: "connectChatGPTDevice", id: plan.id, openBrowser: true, ...(cloud && { servesCloud: true }) },
+      { action: "connectChatGPT", id: plan.id, ...(cloud && { servesCloud: true }) },
     ]);
   },
 );
@@ -236,11 +237,11 @@ test("Cloud reauthentication of a disabled ChatGPT plan does not request turning
   plan.enabled = false;
   const rendered = await render(models, "/settings/cloud");
   await chooseAction(rendered, plan.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   await press(panel()!.querySelector("h2")!, "Escape");
   expect(rendered.provider.modelRuns).toEqual([
-    { action: "connectChatGPTDevice", id: plan.id, openBrowser: true },
-    { action: "cancelChatGPTDevice" },
+    { action: "connectChatGPT", id: plan.id, servesCloud: true },
+    { action: "cancelChatGPT" },
   ]);
 });
 
@@ -260,8 +261,8 @@ test("a sign-in from another build offers to reconnect the same row", async () =
   await click(menuButton(rendered, plan.id));
   expect(menuItem("signInAgain").textContent).toBe("Sign in again");
   await click(menuItem("signInAgain"));
-  await click(action(panel()!, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: plan.id, openBrowser: true }]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }]);
 });
 
 test("a Kimi Code sign-in from another build directs cleanup to that build", async () => {
@@ -348,11 +349,12 @@ test("the picker groups subscriptions and all key providers, and filters by name
   expect(choice("openrouter").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   expect(choice("opencode-go").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
   expect(choice("chatgpt").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
-  // API keys and gateways are one grid, every key shown, the common ones first.
+  // Related plans and keys occupy the same rows of one scroller.
   const keys = [...catalog().querySelectorAll('[data-models-group="keys"] [data-models-choice]')].map((row) =>
     row.getAttribute("data-models-choice"),
   );
-  expect(keys.slice(0, 6)).toEqual(["anthropic", "openai", "google", "xai", "openrouter", "deepseek"]);
+  expect(keys.filter((_, index) => index % 2 === 0).slice(0, 4)).toEqual(["openai", "anthropic", "google", "xai"]);
+  expect(new Set(keys).size).toBe(keys.length);
   expect(keys).toContain("bedrock");
   expect(choice("bedrock").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   const search = document.activeElement as HTMLInputElement;
@@ -699,11 +701,12 @@ test("an owner sees no team connections section", async () => {
   expect(card(rendered).textContent).not.toContain("No organization connections yet.");
 });
 
-test("an owner's members switch sends the policy change", async () => {
+test("an owner sees no connection policy or member rules on Models", async () => {
   const rendered = await render(mockModels.macLogins);
-  const row = card(rendered).querySelector<HTMLElement>('[data-models-row="chooseRunout"]')!;
-  await click(row.querySelector('[role="switch"]')!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "members", chooseRunout: true }]);
+  expect(card(rendered).querySelector('[data-models-section="policy"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-row="spread"]')).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Spread usage across my subscriptions");
 });
 
 test("Escape closes an in-flight device dialog and cancels the attempt", async () => {
@@ -998,14 +1001,14 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   models.personal.connections.push({ ...first, id: "chatgpt-2", email: "second@example.com" });
   const rendered = await render(models);
   await chooseAction(rendered, first.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   await act(async () =>
     rendered.provider.setModels({
       ...models,
-      deviceTarget: first.id,
-      chatgptDevice: {
-        phase: "failed",
+      chatgpt: {
+        attempt: null,
         error: "different_account",
+        target: first.id,
         actual: "wrong@example.com",
         expected: "first@example.com",
       },
@@ -1017,10 +1020,9 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   await chooseAction(rendered, target, "signInAgain");
   expect(panel()?.querySelector("[role=alert]")).toBeNull();
   expect(panel()?.textContent).not.toContain("wrong@example.com");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
-    action: "connectChatGPTDevice",
-    openBrowser: true,
+    action: "connectChatGPT",
     id: target,
   });
 });
@@ -1265,16 +1267,15 @@ test("in the column view the arrows move across Plans and the keys grid and down
   await press(search, "ArrowDown");
   expect(active()).toBe(plans[0]);
   await press(search, "ArrowRight");
-  expect(active()).toBe("anthropic");
-  await press(search, "ArrowRight");
   expect(active()).toBe("openai");
   await press(search, "ArrowRight");
-  expect(active()).toBe("openai");
-  // Down a grid row: OpenAI's column, one row on (the grid is two wide).
+  expect(active()).toBe("openrouter");
+  await press(search, "ArrowRight");
+  expect(active()).toBe("openrouter");
   await press(search, "ArrowDown");
-  expect(active()).toBe("xai");
+  expect(active()).toBe("deepseek");
   await press(search, "ArrowLeft");
-  expect(active()).toBe("google");
+  expect(active()).toBe("anthropic");
   await press(search, "ArrowLeft");
   expect(active()).toBe(plans[1]);
   await press(search, "ArrowUp");
@@ -1729,6 +1730,45 @@ test.each(["grok", "copilot"])("Connect opens %s sign-in dialog", async (provide
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 
+test("SuperGrok names a missing sign-in link instead of a bare failure", async () => {
+  const rendered = await render(mockModels.empty);
+  await click(add());
+  await click(choice("grok")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "failed", error: "no_url" },
+    }),
+  );
+  await click(action(panel()!, "connectChatGPTDevice")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "failed", error: "no_url" },
+    }),
+  );
+  expect(panel()?.textContent).toContain("Grok didn't show a sign-in link. Update Grok and try again.");
+  expect(panel()?.textContent).not.toContain("That did not finish");
+});
+
+test("SuperGrok waits on its browser page when the unified Grok CLI shows no code", async () => {
+  const rendered = await render(mockModels.empty);
+  await click(add());
+  await click(choice("grok")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "waiting", userCode: "", verificationURL: "", expiresAt: Date.now() / 1000 + 900 },
+    }),
+  );
+  expect(panel()?.querySelector("code")).toBeNull();
+  expect(panel()?.querySelector('[data-chatgpt-device="waiting"]')).not.toBeNull();
+  expect(panel()?.textContent).not.toContain("That did not finish");
+});
+
 test.each(["nvidia", "mistral", "groq"])("a fixed %s endpoint connects with its key alone", async (id) => {
   const rendered = await render({ ...mockModels.empty, connectionTools: true });
   await pick(id);
@@ -2073,3 +2113,17 @@ test("Antigravity with no agy on this Mac offers Install and Connect, which inst
     { action: "signIn", id: "antigravity" },
   ]);
 });
+
+// Detected accounts, the retired Gemini entry and local presets are not separate Connect choices.
+const separateConnections = providerCatalog.filter(
+  (provider) => !provider.detectedOnly && !["gemini", "ollama", "lm-studio"].includes(provider.id),
+);
+
+test.each(separateConnections.map((provider) => provider.id))(
+  "Connect opens the matching provider form for %s",
+  async (id) => {
+    await render(mockModels.empty);
+    await pick(id);
+    expect(panel()?.dataset.modelsDialog).toBe(id);
+  },
+);

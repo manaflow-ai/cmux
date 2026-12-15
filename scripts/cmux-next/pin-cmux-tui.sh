@@ -114,8 +114,9 @@
 #        | browser-host-path [--tree|--pin] (where fetch puts cmux-browser-host)
 #        | agent-screen-detection-path [--tree|--pin] (where fetch puts cmux-agent-screen-detection)
 #        | launch-preread-path [--tree|--pin] (where fetch puts cmux-launch-preread)
-#        | acpmux-path (where a tree fetch puts acpmux; CMUX_TUI_TREE_TARGET=x86_64-apple-darwin:
-#          its x86_64 slice, which fetch-acpmux brings when CMUX_NEXT_ACPMUX_ARCHS asks for x86_64)
+#        | acpmux-path (where fetch-acpmux puts the selected target companion, acpmux.exe on Windows;
+#          defaults to host target, CMUX_TUI_TREE_TARGET overrides it. On macOS arm64,
+#          fetch-acpmux also brings the x86_64 slice when CMUX_NEXT_ACPMUX_ARCHS asks for it.)
 #        | resolve-commit (the commit that published this tree; waits for it)
 #        | resolve-exact (release and RC builds: resolve-commit for HEAD itself, printed
 #          as commit=, key=, source_commit= (HEAD), tip_key=, behind=0 and behind_hours=0
@@ -459,7 +460,7 @@ print(max(1, wait))
 ' "$1" "$2" "$(date +%s)"
 }
 
-# github_get <url>: one GitHub REST GET (with GH_TOKEN when set), the body on
+# github_get <url>: one GitHub REST GET, the body on
 # stdout. Exit 0 read; 1 any other failure, as a plain `curl -f` read; 4 still
 # refused for the rate limit because its reset is past rate_limit_deadline.
 # RATE_LIMIT_MOVES_TO_A_SPARE: a rate-limited read goes out again at once on the
@@ -467,10 +468,17 @@ print(max(1, wait))
 # waits. Nightly 46095639816 read the runs on github.token alone; the installation's
 # hour was spent ("API rate limit exceeded for installation", 02:35Z), so every
 # check for 25 min answered unknown while the tree's run was building.
+# The Nightly read pool takes precedence for these GETs. The workflow token is
+# tried last, including when an App token expires during the job.
 github_get() {
-  local url="$1" headers body rc status wait auth=() spares=() spare_at=0
-  [[ -n "${GH_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer $GH_TOKEN")
-  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
+  local url="$1" headers body rc status wait refusal auth=() spares=() spare_at=0
+  local primary="${GH_TOKEN:-}" spare_tokens="${GH_TOKEN_SPARES:-}"
+  if [[ -n "${CMUX_TUI_TREE_READ_TOKEN:-}" ]]; then
+    primary="$CMUX_TUI_TREE_READ_TOKEN"
+    spare_tokens="${CMUX_TUI_TREE_READ_SPARES:-} ${GH_TOKEN:-}"
+  fi
+  [[ -n "$primary" ]] && auth=(-H "Authorization: Bearer $primary")
+  read -r -a spares < <(printf '%s\n' "$spare_tokens") || true
   headers="$(mktemp "${TMPDIR:-/tmp}/cmux-tui-api.XXXXXX")" || return 1
   while :; do
     : > "$headers"
@@ -483,17 +491,27 @@ github_get() {
     if (( rc == 0 )) && [[ -z "$status" || "$status" == 2?? ]]; then
       rm -f "$headers"; printf '%s\n' "$body"; return 0
     fi
-    if (( rc != 0 )) || ! wait="$(rate_limit_wait "$status" "$headers" < <(printf '%s\n' "$body"))"; then
+    if (( rc != 0 )); then
       rm -f "$headers"; return 1
     fi
-    while (( spare_at < ${#spares[@]} )) && [[ -z "${spares[$spare_at]}" || "${spares[$spare_at]}" == "${GH_TOKEN:-}" ]]; do
+    refusal="rate limit"
+    if ! wait="$(rate_limit_wait "$status" "$headers" < <(printf '%s\n' "$body"))"; then
+      if [[ -z "${CMUX_TUI_TREE_READ_TOKEN:-}" || ( "$status" != 401 && "$status" != 403 ) ]]; then
+        rm -f "$headers"; return 1
+      fi
+      refusal="read credential refused"
+    fi
+    while (( spare_at < ${#spares[@]} )) && [[ -z "${spares[$spare_at]}" || "${spares[$spare_at]}" == "$primary" ]]; do
       spare_at=$(( spare_at + 1 ))
     done
     if (( spare_at < ${#spares[@]} )); then
-      echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}; reading again on spare token $(( spare_at + 1 )) of ${#spares[@]}" >&2
+      echo "note: GitHub API $refusal (HTTP $status) on ${url%%\?*}; reading again on spare token $(( spare_at + 1 )) of ${#spares[@]}" >&2
       auth=(-H "Authorization: Bearer ${spares[$spare_at]}")
       spare_at=$(( spare_at + 1 ))
       continue
+    fi
+    if [[ -z "$wait" ]]; then
+      rm -f "$headers"; return 1
     fi
     if (( $(date +%s) + wait > rate_limit_deadline )) || ! job_deadline_fits "$wait" "GitHub read ${url%%\?*}"; then
       echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}: it resets in ${wait}s, past this check's rate-limit wait (CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=$rate_limit_budget)" >&2
@@ -625,9 +643,13 @@ def job_log(job):
     """The job's log through gh, or None (no gh, no token, a log GitHub does not serve)."""
     import subprocess
     repo = os.environ.get("GITHUB_REPOSITORY") or "manaflow-ai/cmux"
+    env = os.environ.copy()
+    if env.get("CMUX_TUI_TREE_READ_TOKEN"):
+        env["GH_TOKEN_SPARES"] = " ".join((env.get("CMUX_TUI_TREE_READ_SPARES", ""), env.get("GH_TOKEN", "")))
+        env["GH_TOKEN"] = env["CMUX_TUI_TREE_READ_TOKEN"]
     try:
         done = subprocess.run(["gh", "api", f"repos/{repo}/actions/jobs/{job.get('id')}/logs"],
-                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, env=env)
     except Exception:
         return None
     return done.stdout if done.returncode == 0 else None
@@ -1286,6 +1308,7 @@ local_build_matches() {
 # sha256, or `none` when that build published none, in <dir>/<file>.sha256.
 fetch_tree_companion() {
   local key="$1" dir="$2" artifact="$3" file="$4" state owner want temp asset
+  local manifest="${5:-}" manifest_owner="${6:-}"
   state="$dir/$file.sha256"
   asset="cmux-tui-$artifact-$TARGET"
   if [[ -f "$state" ]]; then
@@ -1300,9 +1323,15 @@ fetch_tree_companion() {
     return 0
   fi
   temp="$(mktemp -d "$dir/.$artifact.XXXXXX")"
-  download "$BASE/$owner/manifest.json" "$temp/manifest.json" || {
-    rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
-  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$temp/manifest.json" "$asset")"
+  if [[ -n "$manifest" ]]; then
+    [[ "$manifest_owner" == "$owner" ]] || {
+      rm -rf "$temp"; echo "error: tree $key source changed during companion fetch" >&2; exit 1; }
+  else
+    manifest="$temp/manifest.json"
+    download "$BASE/$owner/manifest.json" "$manifest" || {
+      rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
+  fi
+  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$manifest" "$asset")"
   if [[ "$want" == none ]]; then
     rm -rf "$temp"
     rm -f "$dir/$file"
@@ -1442,7 +1471,57 @@ fetch_tree() {
   fetch_tree_companions "$key" "$dir"
 }
 
-# Fetch only the attested acpmux companion for the resolved macOS tree. The
+# The Windows companion is attested by the Windows completion record, not
+# source.json's Unix manifest: Windows can be built by a later commit of the
+# same tree. Verify the publication selected by wait_for_tree (including a
+# compatibility key) and the already verified daemon digest before using it.
+fetch_tree_windows_acpmux() {
+  local key="$1" dir="$2" daemon_sha="$3" temp="$4" asset file want url
+  asset="cmux-tui-acpmux-$TARGET.exe"
+  file=acpmux.exe
+  url="$BASE/tree/$key/$asset"
+  download "$BASE/tree/$key/completion-windows.json" "$temp/completion-windows.json" || {
+    echo "error: tree $key has no Windows completion record; no verified ACPmux" >&2
+    exit 1
+  }
+  want="$(python3 - "$temp/completion-windows.json" "$key" "$(tree_asset)" "$daemon_sha" "$asset" <<'PY_WINDOWS_ACPMUX'
+import json
+import re
+import sys
+
+path, key, daemon, daemon_sha, asset = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as stream:
+        completion = json.load(stream)
+    if completion.get("schemaVersion") != 1 or completion.get("key") != key:
+        raise ValueError("completion does not identify the requested tree")
+    if not re.fullmatch(r"[0-9a-f]{40}", completion.get("sourceCommit", "")):
+        raise ValueError("completion does not identify a Windows source commit")
+    binaries = completion["binaries"]
+    if not re.fullmatch(r"[0-9a-f]{64}", daemon_sha) or binaries.get(daemon) != daemon_sha:
+        raise ValueError("completion does not attest the selected daemon")
+    digest = binaries.get(asset, "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("completion has no valid ACPmux digest")
+    print(digest)
+except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    sys.exit(f"error: invalid Windows completion: {error}")
+PY_WINDOWS_ACPMUX
+)" || exit 1
+  if [[ ! -f "$dir/$file" || "$(sha256_of "$dir/$file")" != "$want" ]]; then
+    download "$url" "$temp/$file" || {
+      echo "error: could not download $url" >&2; exit 1; }
+    [[ "$(sha256_of "$temp/$file")" == "$want" ]] || {
+      echo "error: $url does not match its Windows completion digest" >&2; exit 1; }
+    chmod 755 "$temp/$file"
+    mv -f "$temp/$file" "$dir/$file"
+  fi
+  chmod 755 "$dir/$file"
+  printf '%s\n' "$want" > "$dir/$file.sha256"
+  echo "using attested same-tree acpmux companion: $dir/$file"
+}
+
+# Fetch only the attested acpmux companion for the requested host target. The
 # app build calls this before build-acpmux.sh and does not need the daemon or
 # the app/cloud/browser/plugin companions, which are fetched later by the
 # bundle job. Keep the tree publication and source manifest checks from the
@@ -1450,7 +1529,7 @@ fetch_tree() {
 fetch_tree_acpmux() {
   local key dir temp_dir owner manifest_sha published_sha source_file
   key="$(checkout_tree_key)"
-  TARGET="$GATE_TARGET"
+  TARGET="$(host_tree_target)"
   refuse_dirty_source
   dir="$(tree_dir "$key")"
   mkdir -p "$dir"
@@ -1461,6 +1540,10 @@ fetch_tree_acpmux() {
   require_target_in_tree "$key" "$(checkout_legacy_tree_key)"
   wait_for_tree "$key" "$temp_dir/sha256" "$(checkout_legacy_tree_key)"
   published_sha="$published"
+  if [[ -n "$(exe_suffix)" ]]; then
+    fetch_tree_windows_acpmux "$published_key" "$dir" "$published_sha" "$temp_dir"
+    return 0
+  fi
   source_file="$dir/source.json"
   download "$BASE/tree/$published_key/source.json" "$temp_dir/source.json" 2>/dev/null || {
     echo "error: could not download $BASE/tree/$published_key/source.json" >&2
@@ -1481,7 +1564,9 @@ fetch_tree_acpmux() {
     exit 1
   }
   mv -f "$temp_dir/source.json" "$source_file"
-  fetch_tree_companions "$key" "$dir" acpmux
+  # The manifest above already attests this tree. Use that same snapshot
+  # for the companion digest, avoiding another network request.
+  fetch_tree_companion "$key" "$dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
   [[ -x "$dir/acpmux" && -f "$dir/acpmux.sha256" && "$(cat "$dir/acpmux.sha256")" != none ]] || {
     echo "error: tree $key has no verified acpmux companion" >&2
     exit 1
@@ -1494,13 +1579,13 @@ fetch_tree_acpmux() {
   # names the missing architecture instead of a failed fetch (a developer Mac's
   # RAM bench at 7802ece0, 2026-11-22: the fetch succeeded, reload.sh then said
   # "no published acpmux of its cmux-tui tree could be fetched").
-  if acpmux_wants_x86_64; then
+  if [[ "$TARGET" == "$GATE_TARGET" ]] && acpmux_wants_x86_64; then
     local x86_dir
     TARGET=x86_64-apple-darwin
     x86_dir="$(tree_dir "$key")"
     mkdir -p "$x86_dir"
     cp -f "$source_file" "$x86_dir/source.json"
-    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux
+    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
     TARGET="$GATE_TARGET"
     if [[ -x "$x86_dir/acpmux" && "$(cat "$x86_dir/acpmux.sha256")" != none ]]; then
       echo "using attested same-tree x86_64 acpmux companion: $x86_dir/acpmux"
@@ -2162,19 +2247,29 @@ resolve_newest_published_tree() {
   for same_path in ${same_paths[@]+"${same_paths[@]}"}; do
     tip_blobs+=("$(git rev-parse -q --verify "HEAD:$same_path" 2>/dev/null || echo missing)")
   done
-  # A depth-1 CI checkout holds no window; deepen once (best effort). Only
-  # this commit's history: a bare `fetch --deepen` deepens every branch of
-  # origin, which outlasted path routing's 5 minutes (#18698).
-  if [[ "$(git rev-parse --is-shallow-repository)" == true ]] && (( $(git rev-list --count HEAD) < limit )); then
-    git fetch --no-recurse-submodules -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
-      || echo "warning: could not deepen the shallow checkout; searching the history it has" >&2
-  fi
   temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tree.XXXXXX")"
   # shellcheck disable=SC2064 # expand now: the trap must remove this temp dir
   trap "rm -rf '$temp_dir'" EXIT
-  # Commit-date order covers both parents of a merge (a safe-push auto-merge
-  # puts the previous branch tip on the second parent).
-  while read -r rev; do
+  # HEAD is always first in a single-tip date-ordered walk. Probe it before
+  # fetching any history: a verified tip needs no ancestor, especially on
+  # a hosted RC runner with only a depth-64 checkout and a 300-commit window.
+  local index revs=("$tip") ancestor
+  for ((index = 0; index < limit; index++)); do
+    if (( index == 1 )); then
+      # Only a tip miss needs the history. Deepen this tip once, best effort;
+      # a bare fetch --deepen would fetch every branch (#18698).
+      if [[ "$(git rev-parse --is-shallow-repository)" == true ]] && (( $(git rev-list --count "$tip") < limit )); then
+        git fetch --no-recurse-submodules -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
+          || echo "warning: could not deepen the shallow checkout; searching the history it has" >&2
+      fi
+      # Preserve date order over both parents of merges, and exclude the
+      # already-probed tip. Never fetch past the original candidate bound.
+      while IFS= read -r ancestor; do
+        [[ "$ancestor" == "$tip" ]] || revs+=("$ancestor")
+      done < <(git rev-list --date-order --max-count="$limit" "$tip")
+    fi
+    (( index < ${#revs[@]} )) || break
+    rev="${revs[$index]}"
     checked=$((checked + 1))
     rev_time="$(git log -1 --format=%ct "$rev")"
     behind_hours=$(( (tip_time - rev_time) / 3600 ))
@@ -2264,7 +2359,7 @@ resolve_newest_published_tree() {
       } >> "$GITHUB_STEP_SUMMARY"
     fi
     return 0
-  done < <(git rev-list --date-order --max-count="$limit" HEAD)
+  done
   if [[ "${CMUX_TUI_TREE_CHANNEL_LOOK:-}" == 1 ]] && resolve_channel_tree "$tip" "$tip_time" "$tip_key" "$max_age" "$temp_dir"; then
     return 0
   fi
@@ -2617,7 +2712,7 @@ PY
   acpmux-path)
     # Tree mode only: a pin fetch brings no acpmux.
     TARGET="$(host_tree_target)"
-    echo "$(tree_dir "$(checkout_tree_key)")/acpmux"
+    echo "$(tree_dir "$(checkout_tree_key)")/acpmux$(exe_suffix)"
     ;;
   browser-host-path)
     mode_from_args "$@"
