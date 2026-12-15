@@ -41,8 +41,11 @@ the head's combined status and one of the dispatched run (a dispatch whose answe
 refuses).
 The list is read from local git when gh-merge-green names its cmux checkout (--repo-dir): a fetch of the base
 into refs/gh-merge-green/check-paths/PID/BRANCH, then git show, then the ref is deleted. gh-quota refuses source reads through the API, and on
-2026-12-13 that read refused #82136 twice as "not green". Without a checkout, or when its fetch fails, it falls
-back to the contents API. A list neither can read is "couldn't read" (exit 4), never a failed check.
+2026-12-13 that read refused #82136 twice as "not green". Without a checkout, or when its fetch fails, it is read
+with no API call and no gh (public_read: git ls-remote, then raw.githubusercontent.com at that
+commit), and only then from the contents API: on 2026-12-15 a host with no local git refused #80968 as "couldn't
+read" while the gh-quota hub could not judge the contents call. A list none can read is "couldn't read" (exit 4),
+never a failed check, and its reason names each route's own failure, not gh-quota's progress lines.
 
 Prints `checked=<what>` and `waited=<seconds>`. Exit 0: pass; 1: refused (the reason on stderr); 3: GitHub
 rate-limited a read (the reset time on stderr); 4: the check-path list could not be read (nothing was judged).
@@ -60,6 +63,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote
 
 BRANCH = "feat-cmux-next"
 CHECK_PATHS = "scripts/ci/check-paths.txt"
@@ -113,6 +117,73 @@ def _load_rate_limit():
 _rate = _load_rate_limit()
 
 
+# A public repository's file at a branch or a commit, with no GitHub API call and no gh: `git ls-remote` names the
+# branch's commit (git's smart HTTP, no API quota), and raw.githubusercontent.com serves the file at that commit. A
+# commit URL there never goes stale; a branch URL is cached for minutes, so a branch is always resolved first. A
+# private repository, a missing file and an unreachable host all raise PublicUnanswered, and the caller asks its next
+# route: a 404 here is never taken for "the file is not there". gh-merge-green's workflow_source asks it too
+# (`merge_check_paths.py public-read OWNER/REPO REV PATH`). GH_MERGE_GREEN_PUBLIC_READ=0 turns it off (the
+# gh-merge-green tests, whose fixtures must not be answered by the real repository).
+PUBLIC_TIMEOUT = 40  # each step; the guarded git wrapper on a busy host took 23 s for one ls-remote on 2026-12-15
+RAW = "https://raw.githubusercontent.com"
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+class PublicUnanswered(Exception):
+    """The no-API read could not answer; the caller tries its next route."""
+
+
+def _public_run(argv: list[str], **kwargs) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=PUBLIC_TIMEOUT, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise PublicUnanswered(f"{argv[0]} {argv[1]} took over {PUBLIC_TIMEOUT}s") from None
+    except OSError as error:
+        raise PublicUnanswered(f"{argv[0]}: {error}") from None
+
+
+def public_read(repo: str, rev: str, path: str) -> str:
+    if os.environ.get("GH_MERGE_GREEN_PUBLIC_READ") == "0":
+        raise PublicUnanswered("turned off (GH_MERGE_GREEN_PUBLIC_READ=0)")
+    sha = rev if FULL_SHA.fullmatch(rev) else None
+    if sha is None:
+        ref = f"refs/heads/{rev}"
+        out = _public_run(["git", "ls-remote", f"https://github.com/{repo}.git", ref],
+                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if out.returncode != 0:
+            raise PublicUnanswered(f"git ls-remote {ref} failed: {(out.stderr or out.stdout).strip()[-200:]}")
+        sha = next((line.split("\t", 1)[0] for line in out.stdout.splitlines()
+                    if line.endswith(f"\t{ref}") and FULL_SHA.fullmatch(line.split("\t", 1)[0])), None)
+        if sha is None:
+            raise PublicUnanswered(f"git ls-remote named no {ref}")
+    url = f"{RAW}/{repo}/{sha}/{quote(path)}"
+    out = _public_run(["curl", "-fsSL", "--max-time", str(PUBLIC_TIMEOUT), url])
+    if out.returncode != 0:
+        raise PublicUnanswered(f"{url} failed: {(out.stderr or out.stdout).strip()[-200:]}")
+    return out.stdout
+
+
+# The gh-quota wrapper's own progress lines on stderr. 2026-12-15: a failed contents read reported only
+# "gh-quota: waiting up to 80s for the gh hub (pid 46956) to judge this call..." because the reason kept the first
+# 200 characters of stderr, which these lines filled; the wrapper's real refusal came after them.
+GH_NOISE = re.compile(r"^(gh-quota: waiting |Deprecated command\. Use cmux-gh)")
+
+
+def gh_failure(text: str) -> str:
+    """What a failed gh call said, without gh-quota's progress lines; the end of it when it is long."""
+    lines = [line for line in text.strip().splitlines() if line.strip() and not GH_NOISE.match(line)]
+    return " ".join(lines)[-300:] or text.strip()[-300:]
+
+
+def wrapper_failure(text: str) -> bool:
+    """A gh call the gh-quota wrapper failed before GitHub answered it: it said only its own progress lines, or its
+    first word after them is its own. 2026-12-15: #80968's gate refused twice on one such call (a contents read, then
+    actions/runs/ID) while the wrapper's hub restarted (pid 65152, 46956, 23683): the call was never sent, and the
+    next ask, a few seconds later, was answered."""
+    lines = [line for line in text.strip().splitlines() if line.strip() and not GH_NOISE.match(line)]
+    return not lines or lines[0].startswith("gh-quota:")
+
+
 class Api:
     """The GitHub reads and the one dispatch, through gh."""
 
@@ -132,18 +203,24 @@ class Api:
                 env = ({**os.environ, "GLAEDA_GH_ALLOW_API_SOURCE": "1"}
                        if any("/contents/" in arg for arg in args) else None)
                 out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=GH_TIMEOUT, env=env)
-                break
             except subprocess.TimeoutExpired:
                 if attempt == GH_ATTEMPTS:
                     raise Refused(f"gh api {what} took over {GH_TIMEOUT}s, {GH_ATTEMPTS} times in a row") from None
                 print(f"note: gh api {what} took over {GH_TIMEOUT}s (attempt {attempt} of {GH_ATTEMPTS}); asking again",
                       file=sys.stderr)
                 time.sleep(GH_RETRY_PAUSE)
+                continue
+            if (out.returncode == 0 or attempt == GH_ATTEMPTS or _rate.is_rate_limited(out.stderr)
+                    or not wrapper_failure(out.stderr or out.stdout)):
+                break
+            print(f"note: gh api {what} failed in the gh-quota wrapper, not at GitHub (attempt {attempt} of "
+                  f"{GH_ATTEMPTS}): {gh_failure(out.stderr or out.stdout)}; asking again", file=sys.stderr)
+            time.sleep(GH_RETRY_PAUSE)
         if out.returncode != 0:
             if _rate.is_rate_limited(out.stderr):
                 raise RateLimited(f"GitHub rate-limited gh api {args[0]} ({out.stderr.strip()[:200]}); "
                                   + _rate.describe(_rate.read_limits(), after_limit=True))
-            raise Refused(f"gh api {args[0]} failed: {(out.stderr or out.stdout).strip()[:200]}")
+            raise Refused(f"gh api {args[0]} failed: {gh_failure(out.stderr or out.stdout)}")
         return out.stdout
 
     def _git(self, *args: str) -> subprocess.CompletedProcess:
@@ -189,13 +266,17 @@ class Api:
         return True, show.stdout
 
     def check_paths(self, branch: str) -> str | None:
-        """The base's check-paths.txt, or None when it is not there, from local git first, then the contents API.
+        """The base's check-paths.txt, or None when it is not there: local git, the no-API read, the contents API.
 
         Raises Unreadable when neither can read it, RateLimited when the API fallback is rate-limited.
         """
         ok, local = self._local_check_paths(branch)
         if ok:
             return local
+        try:
+            return public_read(self.repo, branch, CHECK_PATHS)
+        except PublicUnanswered as error:
+            public = str(error)
         try:
             return self.gh(f"repos/{self.repo}/contents/{CHECK_PATHS}?ref={branch}",
                            "-H", "Accept: application/vnd.github.raw")
@@ -205,7 +286,7 @@ class Api:
             if re.search(r"HTTP 404|Not Found", str(error)):
                 return None
             raise Unreadable(f"couldn't read {CHECK_PATHS} on {branch}: local git: {local}; "
-                             f"the contents API: {error}") from None
+                             f"the no-API read: {public}; the contents API: {error}") from None
 
     def status(self, sha: str) -> dict | None:
         data = self.json(f"repos/{self.repo}/commits/{sha}/status?per_page=100")
@@ -458,6 +539,17 @@ def _result(api: Api, sha: str, before: dict | None, run_id: int, limit: float, 
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["public-read"]:
+        if len(argv) != 4:
+            print("usage: merge_check_paths.py public-read OWNER/REPO REV PATH", file=sys.stderr)
+            return 2
+        try:
+            sys.stdout.write(public_read(*argv[1:]))
+        except PublicUnanswered as error:
+            print(f"public-read: {error}", file=sys.stderr)
+            return 1
+        return 0
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("repo")
     parser.add_argument("number")
