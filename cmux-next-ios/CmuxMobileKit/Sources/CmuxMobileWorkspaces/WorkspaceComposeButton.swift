@@ -378,11 +378,11 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private func newAgentWorkspace(_ options: WorkspaceCreationOptions) -> some View {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
-            ComposeOptionButton(symbol: "sparkle", title: "New \(Self.agentName(harness)) Workspace",
+            ComposeOptionButton(symbol: CmuxSymbol.agent, title: "New \(Self.agentName(harness)) Workspace",
                                 detail: "\(Self.agentName(harness)) in a terminal") { run { create(.agent(harness), nil) } }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
-            ComposeDisclosureRow(symbol: "sparkle", title: "New Agent Workspace",
+            ComposeDisclosureRow(symbol: CmuxSymbol.agent, title: "New Agent Workspace",
                                  detail: harnesses.map(Self.agentName).formatted(.list(type: .or)),
                                  isExpanded: expanded == .agentWorkspace) { toggle(.agentWorkspace) }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace")
@@ -390,7 +390,7 @@ struct WorkspaceComposeButton: View, Equatable {
             if expanded == .agentWorkspace {
                 VStack(spacing: 0) {
                     ForEach(harnesses, id: \.self) { harness in
-                        ComposeChildButton(symbol: "sparkle", title: Self.agentName(harness), detail: "In a terminal") {
+                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: "In a terminal") {
                             run { create(.agent(harness), nil) }
                         }
                         .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
@@ -640,8 +640,6 @@ private struct ComposeOptionLabel: View {
     @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
     /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
     @AppStorage("devswitch.compose.glyphs") private var glyphSwitch = ""
-    /// Developer > Switches > Agent Glyph (`DevSwitch.composeAgentGlyph`).
-    @AppStorage("devswitch.compose.agentGlyph") private var agentSwitch = ""
 
     /// A custom glyph family sits on the soft tile unless New Workspace Icons names a treatment.
     private var style: ComposeIconStyle {
@@ -682,8 +680,7 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch),
-                          agent: ComposeAgentGlyph(agentSwitch), column: tile)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), column: tile)
     }
 
     private var words: some View {
@@ -735,7 +732,6 @@ struct ComposeOptionIcon: View {
     let symbol: String
     let style: ComposeIconStyle
     var family: ComposeGlyphFamily = .symbols
-    var agent: ComposeAgentGlyph = .symbols
     let column: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -743,10 +739,10 @@ struct ComposeOptionIcon: View {
         icon.accessibilityHidden(true)
     }
 
-    /// The custom glyph for this row: Agent Glyph's on the agent rows, else the family's; empty for none.
+    /// The custom glyph family's mark for this row; empty for none. The agent rows keep buddy
+    /// (`CmuxSymbol.agent`) in every family: it is the agent's mark everywhere.
     private var parts: [ComposeGlyphPart] {
-        guard let role = ComposeGlyphRole(symbol: symbol) else { return [] }
-        if role == .agentChat || role == .agent, !agent.parts.isEmpty { return agent.parts }
+        guard let role = ComposeGlyphRole(symbol: symbol), role != .agent else { return [] }
         return family.parts(role)
     }
 
@@ -756,7 +752,7 @@ struct ComposeOptionIcon: View {
             // On a tile the glyph fills 60% of it, like the symbols; bare it takes more of the column.
             ComposeGlyphView(parts: parts, size: column * (large ? 0.72 : 0.6))
         } else {
-            Image(systemName: symbol).font(font).imageScale(large ? .large : .medium)
+            Image(symbol: symbol).font(font).imageScale(large ? .large : .medium)
         }
     }
 
@@ -815,7 +811,7 @@ private struct ComposeChildButton: View {
             HStack(spacing: 14) {
                 // The icon only decorates; at Accessibility sizes its column goes to the words.
                 if !typeSize.isAccessibilitySize {
-                    Image(systemName: symbol)
+                    Image(symbol: symbol)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(theme.colors.label2.color)
                         .frame(width: tile)

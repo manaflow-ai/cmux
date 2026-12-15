@@ -550,7 +550,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         switch kind {
         case .agent(let start):
             let id = start == .macDefault ? "agent" : "agent:\(start.harness ?? "")|\(start.model ?? "")"
-            return TabsKitNewTabOption(id: id, title: newAgentChatTitle, systemImage: "sparkle", kind: TabsKitTabKind("agent"))
+            return TabsKitNewTabOption(id: id, title: newAgentChatTitle, systemImage: CmuxSymbol.agent, kind: TabsKitTabKind("agent"))
         case .terminal:
             return TabsKitNewTabOption(id: "terminal", title: "New Terminal", systemImage: "apple.terminal", kind: .terminal)
         case .browser:
@@ -607,7 +607,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let session = AgentSessionDirectory.shared.existingStore(id: tab.id, macID: workspace.macID)?.displayTitle ?? tab.subtitle ?? tab.title
             return TabsKitTab(
                 id: tab.id, kind: TabsKitTabKind("agent"), title: session, subtitle: "\(tab.title) · \(workspace.title)",
-                systemImage: tab.isPinned ? "pin.fill" : "sparkle",
+                systemImage: tab.isPinned ? "pin.fill" : CmuxSymbol.agent,
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),

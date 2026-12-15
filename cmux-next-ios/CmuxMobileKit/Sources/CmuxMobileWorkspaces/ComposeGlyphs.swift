@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import SwiftUI
 
 /// The New Workspace panel's glyph families (Developer > Switches > New Workspace Glyphs,
@@ -27,7 +28,7 @@ enum ComposeGlyphRole {
     init?(symbol: String) {
         switch symbol {
         case "bubble.left.and.bubble.right": self = .agentChat
-        case "sparkle": self = .agent
+        case CmuxSymbol.agent: self = .agent
         case "apple.terminal": self = .terminal
         case "globe": self = .browser
         case "clock.arrow.circlepath": self = .recent
@@ -44,8 +45,6 @@ enum ComposeGlyphRole {
 enum ComposeGlyphPart {
     case stroke(String, Double)
     case fill(String, Double)
-    /// A fill whose inner subpaths are holes (even-odd), like the eyes cut out of a block.
-    case cutout(String, Double)
     case text(String, Double)
 }
 
@@ -72,8 +71,6 @@ struct ComposeGlyphView: View {
                 .opacity(opacity)
         case let .fill(d, opacity):
             ComposeGlyphShape(d: d).opacity(opacity)
-        case let .cutout(d, opacity):
-            ComposeGlyphShape(d: d).fill(style: FillStyle(eoFill: true)).opacity(opacity)
         case let .text(mark, opacity):
             Text(verbatim: mark)
                 .font(.system(size: (mark.count <= 2 ? 15 : 11.5) * scale, weight: .semibold, design: .monospaced))

@@ -70,6 +70,5 @@ extension DevSwitches {
         .chatStackStill,
         .composeIcons,
         .composeGlyphs,
-        .composeAgentGlyph,
     ]
 }

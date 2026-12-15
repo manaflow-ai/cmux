@@ -170,7 +170,7 @@ extension WorkspaceTabsSource {
 
     static func symbol(_ tab: WorkspaceTab) -> String {
         switch tab.kind {
-        case .agent: "sparkle"
+        case .agent: CmuxSymbol.agent
         case .terminal: "apple.terminal"
         case .browser: "globe"
         case .simulator: "iphone"
@@ -244,7 +244,7 @@ extension WorkspaceTabsSource {
             })
         case .prompt(let prompt):
             rows.append(PaletteCommand(id: "newTab.chat", title: "Ask in New Agent Chat", subtitle: prompt,
-                                       systemImage: "sparkle", section: .text) { [weak self] in
+                                       systemImage: CmuxSymbol.agent, section: .text) { [weak self] in
                 self?.submitText(.prompt(prompt))
             })
         }

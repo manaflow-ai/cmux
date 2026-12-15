@@ -378,7 +378,7 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
         case .terminal: "apple.terminal"
         case .browser: "globe"
         case .simulator: "iphone"
-        case .agent: "sparkle"
+        case .agent: "cmux.buddy"
         }
     }
 }

@@ -426,7 +426,7 @@ public struct TabsKitThumbnailCard: View {
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
                 } else {
-                    Image(systemName: tab.systemImage)
+                    Image(tabsSymbol: tab.systemImage)
                         .font(.system(size: 72, weight: .light))
                         .foregroundStyle(theme.colors.secondaryLabel)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
