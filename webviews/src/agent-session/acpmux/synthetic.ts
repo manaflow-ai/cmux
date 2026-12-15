@@ -9,13 +9,23 @@ import type { AcpmuxRow } from "./model";
  * `short`: one-line prompts answered "ok N", as the Codex reference chat the thread
  * minimap's density is compared with (#20560).
  */
-export function syntheticRows(count: number, mix: "mixed" | "short" = "mixed"): AcpmuxRow[] {
+export function syntheticRows(count: number, mix: "mixed" | "short" | "document" = "mixed"): AcpmuxRow[] {
   const rows: AcpmuxRow[] = [];
   let seq = 0;
   const next = (row: Omit<AcpmuxRow, "version" | "at">) => {
     seq += 1;
     rows.push({ ...row, version: 1, at: seq * 1_000 });
   };
+  if (mix === "document") {
+    next({ id: "document-user", kind: "user", text: "Make a launch checklist in Markdown." });
+    next({
+      id: "document-assistant",
+      kind: "assistant",
+      text: "```markdown\n# Launch checklist\n\n- Test the installer\n- Publish the guide\n- Announce the release\n```",
+    });
+    next({ id: "document-end", kind: "turnSummary", durationMs: 1_000, toolCount: 0, status: "completed" });
+    return rows;
+  }
   const turns = Math.max(1, Math.floor(count / 3));
   for (let turn = 0; turn < turns; turn += 1) {
     if (mix === "short") {

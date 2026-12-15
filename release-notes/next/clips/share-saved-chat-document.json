@@ -1,0 +1,18 @@
+{
+  "caption": "Choose Share after saving to share just the document, not the chat.",
+  "launch_args": ["--showcase"],
+  "settings": {"layout": {"mainPane": "off"}},
+  "frameInterval": 0.25,
+  "menus": true,
+  "steps": [
+    {"title": "Open a workspace", "cmux": ["action", "run", "newTab", "--name", "Launch", "--focus", "--cwd", "/tmp"]},
+    {"title": "Open a chat", "cmux": ["agent", "new-chat", "--cwd", "/tmp"]},
+    {"title": "Wait for the chat", "rpc": {"method": "debug.agent_pane", "params": {"action": "chat_state"}}},
+    {"title": "Start the example chat", "rpc": {"method": "debug.agent_pane", "params": {"action": "send_prompt", "text": "Make a launch checklist"}}, "wait": 4},
+    {"title": "Show the checklist", "rpc": {"method": "debug.agent_pane", "params": {"action": "seed_rows", "fixture": "document", "count": 3}}, "wait": 1},
+    {"title": "Open preview", "rpc": {"method": "debug.agent_pane", "params": {"action": "click", "selector": "button[aria-label='Open preview']"}}, "wait": 1.5, "clip": true},
+    {"title": "Save the document", "rpc": {"method": "debug.agent_pane", "params": {"action": "click", "selector": ".acpmux-artifact-actions button[aria-label='Save']"}}, "wait": 2.5, "clip": true},
+    {"title": "Cancel without sharing", "rpc": {"method": "debug.key", "params": {"key": "escape"}}, "wait": 0.5}
+  ],
+  "crop": [0.2, 0, 0.8, 0.8]
+}
