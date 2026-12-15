@@ -206,7 +206,7 @@ pub(crate) mod auto_resume_delays {
         Ok(Option::<Value>::deserialize(d)?.and_then(|v| checked_delays(&v)))
     }
 
-    fn checked_delays(v: &Value) -> Option<Vec<u64>> {
+    pub(crate) fn checked_delays(v: &Value) -> Option<Vec<u64>> {
         let refuse = |why: String| -> Option<Vec<u64>> {
             tracing::warn!("autoResumeDelaysMs: {why}; using the default waits");
             None

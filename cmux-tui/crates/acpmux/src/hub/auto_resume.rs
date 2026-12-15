@@ -294,6 +294,8 @@ pub(in crate::hub) fn resent_command(text: &str) -> Option<&str> {
     (t == "/compact" || t.starts_with("/compact ")).then_some(t)
 }
 
+#[cfg(test)]
+use crate::hub_parts::auto_resume_delays::checked_delays;
 use crate::hub_parts::auto_resume_delays::{MAX_DELAY_MS, MIN_DELAY_MS};
 
 /// The prompt-id suffix of an automatic continuation, before its attempt number.
