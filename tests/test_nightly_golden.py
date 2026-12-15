@@ -91,7 +91,8 @@ class TipCompileRedLineTest(unittest.TestCase):
         calls = []
         with mock.patch.object(golden, "gh_call", side_effect=lambda *a, **k: calls.append(a) or True), \
                 mock.patch.object(golden, "alert", return_value=0) as alert:
-            self.assertEqual(golden.red("o/r", "a" * 40, "Packages/x.mm:1:1: error: y", "nightly", "https://run"), 0)
+            self.assertEqual(golden.red("o/r", "a" * 40, "Packages/x.mm:1:1: error: y", "nightly", "https://run",
+                                        also_alert=True), 0)
         self.assertEqual(calls[0][0], "repos/o/r/statuses/" + "a" * 40)
         self.assertIn("context=nightly-next/tip-compile-red", calls[0])
         self.assertIn("state=failure", calls[0])

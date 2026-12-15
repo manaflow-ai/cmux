@@ -22,7 +22,7 @@ if ! python3 scripts/ci/background_build.py join --state "$state" optchat-chief;
   # until one touches the failing file (request-nightly-next.sh, red_ancestor_holds).
   if [[ "${BUILD_TRACK:-}" == nightly-next && -f scripts/ci/nightly_golden.py ]]; then
     python3 -I scripts/ci/nightly_golden.py red --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
-      --log "$state/optchat-chief.log" --source "nightly OptChat Chief bundle" || true
+      --log "$state/optchat-chief.log" --source "nightly OptChat Chief bundle" --alert || true
   fi
   exit 1
 fi

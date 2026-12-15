@@ -301,15 +301,16 @@ def alert(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
     return 0
 
 
-def red(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
-    """nightly tip-compile-red: the loud annotation, the status the tick reads, then the fail-fast alert."""
+def red(repo: str, sha: str, err: str, source: str, run_url: str, *, also_alert: bool = False) -> int:
+    """nightly tip-compile-red: the loud annotation and the status the tick reads (and the fail-fast alert when asked:
+    the Release build alerts at its first failure, before a cache retry, and records the red only once it is final)."""
     print(f"::error title=nightly tip-compile-red::{sha[:12]} {err}")
     if re.fullmatch(r"[0-9a-f]{40}", sha):
         if not gh_call(f"repos/{repo}/statuses/{sha}", "-f", "state=failure", "-f", f"context={TIP_RED_CONTEXT}",
                        "-f", f"description={err[:140]}", "-f", f"target_url={run_url}", wait_s=120):
             print(f"::warning title=tip-compile-red not recorded::{TIP_RED_CONTEXT} on {sha} could not be written; "
                   "the tick may promote a descendant that fails the same way")
-    return alert(repo, sha, err, source, run_url)
+    return alert(repo, sha, err, source, run_url) if also_alert else 0
 
 
 def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_ref: bool = False) -> int:
@@ -519,6 +520,8 @@ def main(argv: list[str]) -> int:
         p.add_argument("--result", default="failure")
         p.add_argument("--source", default="nightly")
         p.add_argument("--run-url", default="")
+        if name == "red":
+            p.add_argument("--alert", action="store_true", help="also open or update the fail-fast issue")
     ns = ap.parse_args(argv)
     if ns.cmd == "advance-ref":
         if not re.fullmatch(r"[0-9a-f]{40}", ns.sha):
@@ -534,7 +537,7 @@ def main(argv: list[str]) -> int:
         return 0
     if ns.cmd == "red":
         err = resolve_paths(error_line(text))
-        return red(ns.repo, ns.sha, err, ns.source, run_url) if err else 0
+        return red(ns.repo, ns.sha, err, ns.source, run_url, also_alert=ns.alert) if err else 0
     if ns.cmd == "alert":
         return alert(ns.repo, ns.sha, error_line(text), ns.source, run_url)
     if ns.cmd == "record":

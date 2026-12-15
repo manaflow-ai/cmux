@@ -155,11 +155,14 @@ class WiringTest(unittest.TestCase):
 
     def test_every_nightly_next_build_job_records_its_compile_red(self) -> None:
         text = (ROOT / "scripts/ci/nightly-steps/app-build-release.sh").read_text()
-        fn = text[text.index("nightly_fail_fast() {"):]
+        fn = text[text.index("nightly_next_build_job() {"):]
         fn = fn[:fn.index("\n}\n")]
         for job in ("nightly-next-one", "nightly-next-build", "nightly-next-prebuild"):
             self.assertIn(job, fn)
-        self.assertIn("nightly_golden.py red", fn)
+        self.assertIn("nightly_golden.py red", text)
+        # The red is final: recorded with no retry left, or after the retry failed, never before a retry.
+        self.assertIn('[[ "$release_status" -eq 0 || -n "$release_retry" ]] || nightly_compile_red', text)
+        self.assertIn('nightly_compile_red "$RUNNER_TEMP/nightly-release-build-retry.log"', text)
         chief = (ROOT / "scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh").read_text()
         self.assertIn("nightly_golden.py red", chief)
 
