@@ -584,6 +584,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyBarHost = keyBar
         composerHost = composer
         jumpRowHost = jumpRow
+        JumpPillRise.set(jumpRow.view, shown: false)
         // Not clipped: the keys' glass lifts past the row on touch. Hide
         // Toolbar folds the row by hiding it, and unfolding fades it in
         // (`dockChanged`), so it never draws over the composer while it grows.
@@ -751,7 +752,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // The pill keeps its own height above the key row, shown or not;
             // the stack's top is `jumpRowSpace` above the key row: the pill's
             // height while it shows, 0 otherwise (the hidden pill then sits
-            // over the page's last rows, outside the stack).
+            // over the page's last rows, outside the stack, at alpha 0).
             jumpRow.view.bottomAnchor.constraint(equalTo: keyBarClip.topAnchor),
             jumpRow.view.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
             jumpRow.view.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
@@ -1317,15 +1318,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         layoutJumpRow()
     }
 
-    /// The pill shows or hides (`TerminalJumpToBottomRow`): the stack gives
-    /// it its row or takes it back, and the page's insets follow in this
-    /// pass, like the composer card's. Only the stack's top moves: the pill
-    /// is built and laid out from the page's first layout, so a show costs
-    /// no SwiftUI layout of it (the first one took 36 to 46 ms of a drag's
-    /// frames on a 120 Hz iPhone when the pill was built here).
+    /// The pill shows or hides (`TerminalJumpToBottomRow`): it rises or goes
+    /// (`JumpPillRise`), the stack gives it its row or takes it back, and the
+    /// page's insets follow in this pass, like the composer card's. The pill
+    /// is built, laid out and drawn from the page's first layout, so a show
+    /// builds nothing (the first one took 36 to 46 ms of a drag's frames on a
+    /// 120 Hz iPhone while SwiftUI built the pill here).
     func jumpRowShows(_ shows: Bool) {
-        jumpRowShown = shows
+        setJumpPill(shown: shows)
         layoutJumpRow()
+    }
+
+    private func setJumpPill(shown: Bool) {
+        guard shown != jumpRowShown, let pill = jumpRowHost?.view else { return }
+        jumpRowShown = shown
+        JumpPillRise.set(pill, shown: shown)
     }
 
     private func layoutJumpRow() {
@@ -3437,10 +3444,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // came one frame later).
         guard !visible, let host = jumpRowHost?.view else { return }
         UIView.performWithoutAnimation {
-            // SwiftUI's pass now (the pill goes transparent), then its row.
+            // SwiftUI's pass now, so its next report is of a change from
+            // hidden (a show that follows in this turn would otherwise be
+            // no change to it); the pill and its row go here.
             host.setNeedsLayout()
             host.layoutIfNeeded()
-            jumpRowShown = false
+            setJumpPill(shown: false)
             setJumpRowSpace()
         }
         updateBottomBacking()

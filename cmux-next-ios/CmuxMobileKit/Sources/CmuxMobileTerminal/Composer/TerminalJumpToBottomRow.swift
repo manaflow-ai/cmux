@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import SwiftUI
+import UIKit
 
 /// The terminal's Jump to bottom pill: the top row of the bottom stack, above
 /// the key row and below the terminal's last drawn row (CMUX-10). It takes
@@ -20,15 +21,15 @@ struct TerminalJumpToBottomRow: View {
 
     var body: some View {
         let shows = showsJumpToBottom
-        // The pill is built with the page, at its own size, and stays in the
-        // tree: hidden, it is transparent, takes no touch and is no
-        // accessibility element, and the stack gives it no row
-        // (`TerminalViewController.jumpRowShows`), so it sits over the page's
-        // last rows without drawing. Inserted when it showed, its glyph, text
-        // and glass were built and laid out for the first time on a frame in
-        // the middle of the drag that brought it: 36 to 46 ms of the main
-        // thread on an iPhone at 120 Hz, the same with the pill kept in the
-        // tree at 0 pt (SwiftUI renders nothing for a view with no height).
+        // Built with the page, at its own size, and never changed after:
+        // showing and hiding are the hosting view's alpha and transform
+        // (`JumpPillRise`) and the row the stack gives it
+        // (`TerminalViewController.jumpRowShows`). Inserted when it showed,
+        // the pill's glyph, text and glass were built and laid out for the
+        // first time on a frame in the middle of the drag that brought it:
+        // 36 to 46 ms of the main thread on an iPhone at 120 Hz. Kept in the
+        // tree but transparent (`opacity(0)`) or 0 pt tall it cost the same:
+        // SwiftUI builds none of that for content it does not draw.
         Button {
             model.scrollToBottom()
         } label: {
@@ -43,16 +44,6 @@ struct TerminalJumpToBottomRow: View {
         .accessibilityIdentifier("terminal.jumpToBottom")
         .padding(.bottom, TerminalDockMetrics.keyRowGap)
         .frame(maxWidth: .infinity, alignment: .center)
-        // It rises out of the key row: up 14 pt from 92 % and transparent, on
-        // a light spring. Shown with the rise; gone at once when following
-        // starts (a Jump to bottom tap: qa11 wt-fling-c, the row still drawn
-        // after the page reached the bottom, and a row shrinking over 0.2 s
-        // moved the page's inset on every frame of the jump).
-        // Reduce Motion: no animation.
-        .modifier(JumpRise(progress: shows ? 1 : 0))
-        .animation(shows ? Animation.cmuxMobileSnappy.unlessReduceMotion : nil, value: shows)
-        .allowsHitTesting(shows)
-        .accessibilityHidden(!shows)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
             model.controller?.jumpRowHeightChanged(height)
         }
@@ -62,16 +53,30 @@ struct TerminalJumpToBottomRow: View {
     }
 }
 
-/// The pill's entrance: from 14 pt low, 92 % and transparent (0) to its
-/// place (1).
-private struct JumpRise: ViewModifier {
-    var progress: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(progress)
-            .scaleEffect(0.92 + 0.08 * progress, anchor: .bottom)
-            .offset(y: 14 * (1 - progress))
+/// The pill's entrance, on its hosting view: it rises out of the key row, up
+/// 14 pt from 92 % (scaled about its bottom edge) and transparent, on the
+/// spring of `Animation.cmuxMobileSnappy` (0.35 s, bounce 0.12). Gone at
+/// once when following starts (a Jump to bottom tap: qa11 wt-fling-c, the
+/// row still drawn after the page reached the bottom). Reduce Motion: no
+/// animation. Hidden, the view takes no touch and holds no accessibility
+/// element.
+@MainActor
+enum JumpPillRise {
+    static func set(_ pill: UIView, shown: Bool) {
+        pill.isUserInteractionEnabled = shown
+        pill.accessibilityElementsHidden = !shown
+        pill.layer.removeAllAnimations()
+        guard shown, !UIAccessibility.isReduceMotionEnabled else {
+            pill.alpha = shown ? 1 : 0
+            pill.transform = .identity
+            return
+        }
+        pill.alpha = 0
+        pill.transform = CGAffineTransform(a: 0.92, b: 0, c: 0, d: 0.92, tx: 0, ty: 14 + pill.bounds.height * 0.04)
+        UIView.animate(springDuration: 0.35, bounce: 0.12, initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction]) {
+            pill.alpha = 1
+            pill.transform = .identity
+        }
     }
 }
 #endif
