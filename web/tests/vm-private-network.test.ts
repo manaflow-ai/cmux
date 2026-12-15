@@ -11,6 +11,8 @@ import {
   resolveOwnerNetwork,
   revokeVmAccessGrant,
   revokeVmTunnel,
+  teamNetworkCidr,
+  teamNetworkCidrCandidates,
   tunnelSlugForDevice,
 } from "../services/vms/privateNetwork";
 import {
@@ -358,6 +360,25 @@ describe("account slugs", () => {
   });
 });
 
+describe("team network CIDR pool", () => {
+  test("returns every unique aligned /20 in the production pool", () => {
+    const candidates = teamNetworkCidrCandidates("team-1");
+    expect(candidates).toHaveLength(1024);
+    expect(new Set(candidates).size).toBe(candidates.length);
+    expect(candidates[0]).toBe(teamNetworkCidr("team-1"));
+    const low = ipv4ToInt("10.128.0.0");
+    const high = ipv4ToInt("10.191.255.255");
+    for (const cidr of candidates) {
+      const [address, prefix] = cidr.split("/");
+      const base = ipv4ToInt(address!);
+      expect(prefix).toBe("20");
+      expect(base % 4096).toBe(0);
+      expect(base).toBeGreaterThanOrEqual(low);
+      expect(base + 4095).toBeLessThanOrEqual(high);
+    }
+  });
+});
+
 describe("resolveOwnerNetwork", () => {
   test("directory timeout aborts the lookup signal", async () => {
     let signal: AbortSignal | undefined;
@@ -598,8 +619,13 @@ describe("resolveOwnerNetwork", () => {
   test("creates a new isolated team network for a capable multi-member team", async () => {
     let ensureOptions: { slug?: string; displayName?: string; cidr?: string; membersRule?: boolean } | undefined;
     let upserts = 0;
+    const events: string[] = [];
     const repo = {
       ...testRepo({ network: networkRow() }),
+      reserveTeamNetworkCidr: ({ candidates }: { candidates: readonly string[] }) => Effect.sync(() => {
+        events.push("reserve");
+        return candidates[0]!;
+      }),
       upsertNetwork: () => Effect.sync(() => {
         upserts += 1;
         return networkRow();
@@ -608,6 +634,7 @@ describe("resolveOwnerNetwork", () => {
     const gateway = {
       ...testGateway(),
       ensureNetwork: (_provider: string, options: { slug: string; displayName?: string; membersRule?: boolean }) => {
+        events.push("ensure");
         ensureOptions = options;
         return Effect.succeed({ id: "vpc-created-team", slug: options.slug, cidr: TEAM_NETWORK.cidr, cidrV6: TEAM_NETWORK.cidrV6 });
       },
@@ -621,8 +648,10 @@ describe("resolveOwnerNetwork", () => {
     expect(ensureOptions).toEqual({
       slug: networkSlugForTeam("team-1"),
       displayName: networkSlugForTeam("team-1"),
+      cidr: teamNetworkCidr("team-1"),
       membersRule: false,
     });
+    expect(events).toEqual(["reserve", "ensure"]);
     expect(upserts).toBe(0);
     expect(result).toMatchObject({ scope: "team", memberIngress: true, providerNetworkId: "vpc-created-team", slug: networkSlugForTeam("team-1") });
   });

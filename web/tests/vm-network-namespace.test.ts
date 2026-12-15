@@ -147,6 +147,43 @@ describe("first network provisioning", () => {
     expect(requests[0]!.cidr).toBeUndefined();
   });
 
+  test("a namespaced team network keeps the provider /24 and skips production reservation", async () => {
+    const requests: Array<{ slug: string; cidr?: string }> = [];
+    let reservations = 0;
+    const gateway = {
+      supportsPrivateNetworking: () => true,
+      getNetwork: () => Effect.succeed(null),
+      ensureNetwork: (_provider: string, options: { slug: string; cidr?: string }) => Effect.sync(() => {
+        requests.push(options);
+        return { id: "vpc-team-dev", slug: options.slug, cidr: "10.16.1.0/24", cidrV6: null };
+      }),
+    } as unknown as VmProviderGatewayShape;
+    const repo = {
+      findNetwork: () => Effect.succeed(null),
+      upsertNetwork: () => Effect.die("unused"),
+      reserveTeamNetworkCidr: () => Effect.sync(() => {
+        reservations += 1;
+        return "10.128.0.0/20";
+      }),
+    } as unknown as VmRepositoryShape;
+    const previous = process.env.CMUX_VM_NETWORK_NAMESPACE;
+    process.env.CMUX_VM_NETWORK_NAMESPACE = DEV.CMUX_VM_NETWORK_NAMESPACE;
+    try {
+      const network = await Effect.runPromise(resolveOwnerNetwork({
+        userId: "user-1",
+        provider: "freestyle",
+        billingTeamId: "team-1",
+        teamDirectory: { listMemberIds: async () => ["user-1", "user-2"] },
+      }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, gateway)))));
+      expect(requests).toEqual([{ slug: networkSlugForTeam("team-1", DEV) }]);
+      expect(reservations).toBe(0);
+      expect(network.scope).toBe("team");
+    } finally {
+      if (previous === undefined) delete process.env.CMUX_VM_NETWORK_NAMESPACE;
+      else process.env.CMUX_VM_NETWORK_NAMESPACE = previous;
+    }
+  });
+
   // Dev databases created before namespaces hold a row that points at the
   // user's production network, so their tunnels kept landing there.
   test("a namespaced deployment replaces a row outside its namespace", async () => {
