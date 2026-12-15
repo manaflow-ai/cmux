@@ -419,7 +419,6 @@ fn extract_local_refs(kind: ArtifactKind, text: &str) -> Vec<String> {
         // `![alt](target)`: split on the markers instead of indexing bytes, so no slice can panic.
         let mut rest = text;
         while let Some((_, after_bang)) = rest.split_once("![") {
-            rest = after_bang;
             let Some((_, target_and_tail)) = after_bang.split_once("](") else { break };
             let Some((target, tail)) = target_and_tail.split_once(')') else { break };
             push(target);
