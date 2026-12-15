@@ -145,6 +145,15 @@ GUARDS: list[Guard] = [
     (LIVE_SLEEPS_GUARD,
      ["python3", "-I", "tests/test_ios_kit_live_test_sleeps.py"],
      ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/", "tests/test_ios_kit_live_test_sleeps.py")),
+    # 2026-12-15: cmux-doctor (scripts/cmux-doctor) as a ratchet. Its baseline.tsv lists the findings feat-cmux-next has;
+    # --ratchet fails on a finding beyond it of a rule ratchet-policy.json marks "block" (measured false-positive rate
+    # 0 of 20 sampled hits each: json-stringify-equality, swift-tracking-area-invisiblerect, whole-store-subscribe), and
+    # on a fixed finding the baseline still lists, so the count only goes down. Warn-only rules print, never fail. The
+    # pre-push hook runs the same check with --changed. A tree without the doctor (a base before it) prints nothing
+    # the merge adds. About 3 s.
+    ("cmux-doctor ratchet (blocking rules)",
+     ["python3", "-I", "scripts/cmux-doctor/cmux-doctor.py", "--root", "{root}", "--ratchet"],
+     ("webviews/src/", "Packages/macOS/CmuxNext/Sources/", "cmux-tui/crates/", "scripts/cmux-doctor/")),
 ]
 
 # The CI copy guard (ci/steps.d/ci-copy-of-cmux-infra.toml: a new file under scripts/ci/ or a hand edit of a file
