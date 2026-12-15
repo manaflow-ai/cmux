@@ -60,12 +60,13 @@ def file_of(module: tuple[str, ...], src: Path) -> Path | None:
     if parent is not None:
         text = strip_comments(parent.read_text(errors="replace"))
         child = re.escape(module[-1])
-        path_attr = re.compile(
-            r'(?ms)(?:#\[[^\]]*\]\s*)*'
-            r'#\[\s*path\s*=\s*["\']([^"\']+)["\']\s*\]'
-            r'(?:\s*#\[[^\]]*\]\s*)*'
-            rf'mod\s+{child}\s*;'
-        ).search(text)
+        path_attr = None
+        path_re = re.compile(r'#\[\s*path\s*=\s*["\']([^"\']+)["\']\s*\]')
+        mod_re = re.compile(rf'\s*(?:#\[[^\]]*\]\s*)*mod\s+{child}\s*;')
+        for attr in path_re.finditer(text):
+            if mod_re.match(text, attr.end()):
+                path_attr = attr
+                break
         if path_attr:
             candidate = parent.parent / path_attr.group(1)
             if candidate.is_file():
