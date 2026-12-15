@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49638000101",
+  "recorded_at": "2026-12-15T20:30:26Z",
+  "reason": "cmux-tui 6c069cf5d409 changes the image's cmux-tui (pinned a6dc5bbaaa71)",
+  "dry_run": false,
+  "cmux_tui": "6c069cf5d409a9e0d28c5725bf1a2ba86a0e9360",
+  "fixes": [
+    {
+      "sha": "6c069cf5d409a9e0d28c5725bf1a2ba86a0e9360",
+      "mergedAt": "2026-12-15T19:57:15Z",
+      "subject": "acpmux broker-forward: a slow open sends the next call to the faster owner (#84918)"
+    },
+    {
+      "sha": "fbafd466cce4238ecb72629d2ad1bf9443d42d69",
+      "mergedAt": "2026-12-15T19:57:03Z",
+      "subject": "acpmux: a stalled address of a name does not hold a daemon HTTP call; the next A record is dialed (#84922)"
+    },
+    {
+      "sha": "059ce7f91d172e9420abbda52a0dc30b74f1dc61",
+      "mergedAt": "2026-12-15T19:56:03Z",
+      "subject": "fix(cli): app inner: live code and the socket reach the instance; drive it through its own debug methods (#84853)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T20:30:26Z",
+    "snapshot_id": "sh-818585a3b1d548f6a902ded596d0bb3b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49638000101): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b44f3a986e1fea9f77373e330aa793a008e274e8",
+    "image": "cloud-native-auto-6c069cf5-49638000101-1",
+    "revision": "ci-49638000101-1",
+    "at": "2026-12-15T20:30:26Z"
+  },
+  "rolled_back": false
+}
