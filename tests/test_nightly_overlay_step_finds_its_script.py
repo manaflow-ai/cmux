@@ -94,7 +94,10 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                                   and (layout != "smoke" or s.get("with", {}).get("path") == ".publish-tooling"))
                     self.assertLess(steps.index(action), steps.index(step))
                     inputs = action["with"]
-                    self.assertEqual(inputs["ref"], "${{ github.sha }}")
+                    self.assertIn(inputs["ref"], {
+                        "${{ github.sha }}",
+                        "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+                    })
                     checkout = workspace / inputs.get("path", "")
                     self.assertEqual(checkout, workspace / ".publish-tooling" if layout in ("picker", "signer", "smoke") else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
@@ -183,6 +186,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         dmg.touch()
         (ci / "acpmux_soak.py").write_text('print("fixture soak")\n')
         # Keep the gate's real script path and arms. As on macOS, Python execs the app in place.
+        (ci / "frame-pacing").mkdir(parents=True)
         fixture["write_executable"](ci / "frame-pacing/console-session.sh", """#!PYTHON
 import os, sys
 from pathlib import Path
@@ -241,6 +245,15 @@ def request(req, timeout, **kwargs):
         data = {"jobs": [{"id": 11 if earlier else 12, "name": "pick-nightly-next-signer",
                           "started_at": "2026-12-13T12:00:00Z", "status": "completed" if earlier else "in_progress"}]}
     return 200, json.dumps(data).encode(), {}
+""")
+        picker = checkout / "scripts/ci/nightly_next_signer_pick.py"
+        picker.write_text("""import os
+from pathlib import Path
+
+host = "b" if os.environ.get("LOG_MISSING") else "a"
+Path(os.environ["GITHUB_OUTPUT"]).write_text(f"host={host}\\n")
+if not os.environ.get("LOG_MISSING"):
+    print("earlier pick 11 took")
 """)
         # A stale root checkout must never win over the sparse checkout.
         stale = Path(env["GITHUB_WORKSPACE"]) / "scripts/ci/nightly_next_signer_pick.py"

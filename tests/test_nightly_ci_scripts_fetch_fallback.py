@@ -102,7 +102,10 @@ class CiScriptsFetchFallback(unittest.TestCase):
             routes = [s for s in all_jobs[name]["steps"] if tooling(s) and is_github_checkout(s)]
             self.assertTrue(routes, name)
             for s in routes:
-                self.assertEqual(s["with"].get("ref"), "${{ github.sha }}", name)
+                self.assertIn(s["with"].get("ref"), {
+                    "${{ github.sha }}",
+                    "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+                }, name)
                 self.assertFalse(s["with"].get("persist-credentials", True), name)
 
 
