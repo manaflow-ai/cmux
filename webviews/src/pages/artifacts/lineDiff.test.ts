@@ -173,10 +173,11 @@ describe("artifacts lineDiff work budget", () => {
     ["100k-line full rewrite", rewrite(100_000)],
     ["50k lines, every fifth changed", everyFifth(50_000)],
     ["50k lines, 3,000 scattered edits", scattered(50_000, 3_000)],
-  ])("%s stays within the fixed search budget", (_name, [before, after]) => {
+  ])("%s stays within the search budget", (_name, [before, after]) => {
     const lineCount = before.split("\n").length + after.split("\n").length;
     const work = lineDiffWork(before, after);
-    expect(work.search).toBeLessThanOrEqual(20_000);
+    // A rewrite with no table fallback searches one step per eight differing lines, 2,000 to 20,000.
+    expect(work.search).toBeLessThanOrEqual(Math.min(20_000, Math.max(2_000, Math.floor(lineCount / 8))));
     expect(work.walk).toBeLessThanOrEqual(20_000 + 2 * lineCount);
     // Past 4M cells the old table showed remove/add at once; the fallback table must not run here.
     expect(work.cells).toBe(0);
@@ -193,7 +194,8 @@ describe("artifacts lineDiff work budget", () => {
     const before = Array.from({ length: 1_500 }, () => alphabet[Math.floor(rand() * alphabet.length)]!);
     const after = Array.from({ length: 1_500 }, () => alphabet[Math.floor(rand() * alphabet.length)]!);
     const work = lineDiffWork(text(before), text(after));
-    expect(work.search).toBeGreaterThanOrEqual(20_000);
+    // Its search allowance is one step per 256 table cells, so a failed search stays a small share.
+    expect(work.search).toBeLessThanOrEqual(Math.floor((1_500 * 1_500) / 256));
     // Never more table than the old O(N*M) LCS allotted to the same input.
     expect(work.cells).toBeGreaterThan(0);
     expect(work.cells).toBeLessThanOrEqual(1_500 * 1_500);

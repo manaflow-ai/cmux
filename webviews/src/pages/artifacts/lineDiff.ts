@@ -1,11 +1,10 @@
 // A revision's change to a text file as unified hunks: the common prefix and suffix are trimmed, the
 // rest is a linear-space Myers O((N+M)D) shortest-edit-script diff, and each hunk keeps a few lines
-// of context. One work budget covers the whole diff: `SEARCH_STEPS` frontier steps (they grow with
-// the square of the edit count) and `WALK_STEPS` plus `WALK_PER_LINE` matched-line steps per differing
-// line. A span still unsolved when either runs out gets the exact LCS table when the whole differing
-// middle fits in `MAX_CELLS` (as it did before Myers, so the result is never longer), else shows as
-// removed then added. A large rewrite so costs about what the table's fallback did, while sparse
-// edits in large files stay minimal.
+// of context. One work budget covers the whole diff: frontier steps (they grow with the square of the
+// edit count) and matched-line steps (see `searchLimit` and `WALK_STEPS`). A span still unsolved when
+// either runs out gets the exact LCS table when the whole differing middle fits in `MAX_CELLS` (as it
+// did before Myers, so the result is never longer), else shows as removed then added. A large rewrite
+// so costs about what the table's fallback did, while sparse edits in large files stay minimal.
 
 /** `noNewline`: the file ends on this line with no newline after it, as git's "\\ No newline at end of file". */
 export type DiffLine = { type: "context" | "add" | "del"; text: string; noNewline?: boolean };
@@ -18,8 +17,14 @@ const CONTEXT = 3;
 /** Half-edit-distance bound for Myers divide-and-conquer (max total edits = 2 * MAX_HALF_D = 8,192).
  *  Keeps both scratch frontier buffers under 64 KB total even on 50,000-line files. */
 const MAX_HALF_D = 4_096;
-/** Frontier steps (diagonals visited) one diff may take; about a 200-edit script fits. */
+/** Frontier steps (diagonals visited) one diff may take: at most `SEARCH_STEPS` (about a 200-edit
+ *  script) and at least `SEARCH_MIN` (about 60 edits), else one per `SEARCH_LINES_PER_STEP` differing
+ *  lines shown as remove/add or `SEARCH_CELLS_PER_STEP` LCS table cells, whichever fallback the diff
+ *  has. A step costs several times a line or cell, so a search that fails adds only a small share. */
 const SEARCH_STEPS = 20_000;
+const SEARCH_MIN = 2_000;
+const SEARCH_LINES_PER_STEP = 8;
+const SEARCH_CELLS_PER_STEP = 256;
 /** Matched-line steps (snake walking) one diff may take: this many, plus `WALK_PER_LINE` per line of
  *  its differing middle span, since a sparse edit in a large file walks each matched line about twice. */
 const WALK_STEPS = 20_000;
@@ -29,9 +34,16 @@ const MAX_CELLS = 4_000_000;
 
 /** Work for one diff: past the search or walk limit, every span not yet solved falls back to the
  *  LCS table while `cells` stays within `cellLimit`, then to remove/add. */
-type Budget = { search: number; walk: number; walkLimit: number; cells: number; cellLimit: number };
+type Budget = {
+  search: number;
+  searchLimit: number;
+  walk: number;
+  walkLimit: number;
+  cells: number;
+  cellLimit: number;
+};
 
-const newBudget = (): Budget => ({ search: 0, walk: 0, walkLimit: 0, cells: 0, cellLimit: 0 });
+const newBudget = (): Budget => ({ search: 0, searchLimit: 0, walk: 0, walkLimit: 0, cells: 0, cellLimit: 0 });
 
 export function lineHunks(before: string, after: string, context = CONTEXT): DiffHunk[] {
   const lines = lineDiff(split(before), split(after), newBudget());
@@ -104,8 +116,11 @@ function lineDiff(a: Line[], b: Line[], budget: Budget): DiffLine[] {
   } else if (m === 0) {
     for (let i = start; i < a1; i += 1) out.push(makeDiffLine("del", a[i]!));
   } else {
-    budget.walkLimit = WALK_STEPS + WALK_PER_LINE * (n + m);
     budget.cellLimit = (n + 1) * (m + 1) <= MAX_CELLS ? n * m : 0;
+    const fallbackSteps =
+      budget.cellLimit > 0 ? budget.cellLimit / SEARCH_CELLS_PER_STEP : (n + m) / SEARCH_LINES_PER_STEP;
+    budget.searchLimit = Math.min(SEARCH_STEPS, Math.max(SEARCH_MIN, Math.floor(fallbackSteps)));
+    budget.walkLimit = WALK_STEPS + WALK_PER_LINE * (n + m);
     const maxStep = Math.min(Math.ceil((n + m) / 2), MAX_HALF_D);
     const bufLen = 2 * maxStep + 3;
     const vf = new Int32Array(bufLen);
@@ -181,7 +196,7 @@ function findMiddleSplit(
   maxStep: number,
   budget: Budget,
 ): MiddleSplit | null {
-  if (budget.search >= SEARCH_STEPS || budget.walk >= budget.walkLimit) return null;
+  if (budget.search >= budget.searchLimit || budget.walk >= budget.walkLimit) return null;
   const n = a1 - a0;
   const m = b1 - b0;
   const delta = n - m;
@@ -190,8 +205,14 @@ function findMiddleSplit(
   const offset = limit + 1;
   vf[offset + 1] = 0;
   vb[offset + 1] = 0;
+  // Counted in locals and stored back once: the frontier loop is the hot path.
+  let search = budget.search;
+  let walk = budget.walk;
+  const searchLimit = budget.searchLimit;
+  const walkLimit = budget.walkLimit;
+  let found: MiddleSplit | null = null;
 
-  for (let d = 0; d <= limit; d += 1) {
+  frontiers: for (let d = 0; d <= limit; d += 1) {
     // Forward frontier: diagonal k = x - y.
     for (let k = -d; k <= d; k += 2) {
       const goDown = k === -d || (k !== d && vf[offset + k - 1]! < vf[offset + k + 1]!);
@@ -204,12 +225,12 @@ function findMiddleSplit(
         ey += 1;
       }
       vf[offset + k] = ex;
-      budget.search += 1;
-      budget.walk += ex - sx;
+      search += 1;
+      walk += ex - sx;
       if (odd) {
         const rk = delta - k;
         if (rk >= -(d - 1) && rk <= d - 1 && ex + vb[offset + rk]! >= n) {
-          return {
+          found = {
             leftA: goDown ? sx : sx - 1,
             leftB: goDown ? sy - 1 : sy,
             rightA: ex,
@@ -220,9 +241,10 @@ function findMiddleSplit(
             snakeA: sx,
             snakeLen: ex - sx,
           };
+          break frontiers;
         }
       }
-      if (budget.search >= SEARCH_STEPS || budget.walk >= budget.walkLimit) return null;
+      if (search >= searchLimit || walk >= walkLimit) break frontiers;
     }
 
     // Reverse frontier: u = n - x, v = m - y, reverse diagonal rk = u - v = delta - k.
@@ -237,14 +259,14 @@ function findMiddleSplit(
         ev += 1;
       }
       vb[offset + rk] = eu;
-      budget.search += 1;
-      budget.walk += eu - su;
+      search += 1;
+      walk += eu - su;
       if (!odd) {
         const fk = delta - rk;
         if (fk >= -d && fk <= d && vf[offset + fk]! + eu >= n) {
           const snakeA = n - eu;
           const snakeLen = eu - su;
-          return {
+          found = {
             leftA: snakeA,
             leftB: m - ev,
             rightA: goUp ? n - su : n - su + 1,
@@ -255,12 +277,15 @@ function findMiddleSplit(
             snakeA,
             snakeLen,
           };
+          break frontiers;
         }
       }
-      if (budget.search >= SEARCH_STEPS || budget.walk >= budget.walkLimit) return null;
+      if (search >= searchLimit || walk >= walkLimit) break frontiers;
     }
   }
-  return null;
+  budget.search = search;
+  budget.walk = walk;
+  return found;
 }
 
 function diffRange(
@@ -341,26 +366,26 @@ function diffRange(
 
 /** The exact O(N*M) LCS of one span, for a span the Myers budget left unsolved. */
 function lcsRange(a: Line[], a0: number, a1: number, b: Line[], b0: number, b1: number, out: DiffLine[]): void {
-  const n = a1 - a0;
-  const m = b1 - b0;
-  // lcs[i][j]: the common subsequence length of a[a0 + i..a1] and b[b0 + j..b1].
-  const width = m + 1;
-  const lcs = new Uint32Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i -= 1)
-    for (let j = m - 1; j >= 0; j -= 1)
-      lcs[i * width + j] = same(a[a0 + i]!, b[b0 + j]!)
+  const x = a.slice(a0, a1);
+  const y = b.slice(b0, b1);
+  // lcs[i][j]: the common subsequence length of x[i..] and y[j..], one row per line of x.
+  const width = y.length + 1;
+  const lcs = new Uint32Array((x.length + 1) * width);
+  for (let i = x.length - 1; i >= 0; i--)
+    for (let j = y.length - 1; j >= 0; j--)
+      lcs[i * width + j] = same(x[i]!, y[j]!)
         ? lcs[(i + 1) * width + j + 1]! + 1
         : Math.max(lcs[(i + 1) * width + j]!, lcs[i * width + j + 1]!);
   let i = 0;
   let j = 0;
-  while (i < n && j < m) {
-    if (same(a[a0 + i]!, b[b0 + j]!)) {
-      out.push(makeDiffLine("context", a[a0 + i]!));
+  while (i < x.length && j < y.length) {
+    if (same(x[i]!, y[j]!)) {
+      out.push(makeDiffLine("context", x[i]!));
       i += 1;
       j += 1;
-    } else if (lcs[(i + 1) * width + j]! >= lcs[i * width + j + 1]!) out.push(makeDiffLine("del", a[a0 + i++]!));
-    else out.push(makeDiffLine("add", b[b0 + j++]!));
+    } else if (lcs[(i + 1) * width + j]! >= lcs[i * width + j + 1]!) out.push(makeDiffLine("del", x[i++]!));
+    else out.push(makeDiffLine("add", y[j++]!));
   }
-  while (i < n) out.push(makeDiffLine("del", a[a0 + i++]!));
-  while (j < m) out.push(makeDiffLine("add", b[b0 + j++]!));
+  while (i < x.length) out.push(makeDiffLine("del", x[i++]!));
+  while (j < y.length) out.push(makeDiffLine("add", y[j++]!));
 }
