@@ -742,6 +742,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     // MARK: Rows
 
     private func configure(_ cell: UICollectionViewCell & PagedListSizingView, _ id: Item.ID) {
+        if !stale.isEmpty { stale.remove(id) }
         guard let item = items[id] else { return }
         let row = row
         if appearance == .insetGrouped {
@@ -1135,7 +1136,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var reconfigure = changed
         if edgeChanged, edgeShown, newShowsEdge { reconfigure.append(.edge) }
         if newerEdgeChanged, newerEdgeShown, newShowsNewerEdge { reconfigure.append(.newerEdge) }
-        snapshot.reconfigureItems(reconfigure)
+        // Only rows' values changed (the same rows in the same sections, the same edges): the data
+        // source keeps what it has, and the changed rows draw their new values in their cells. A whole
+        // snapshot apply diffs every row of the list (about 6 ms a change under the sections stress
+        // load) to tell it what it already knows.
+        let contentOnly = loaded && !rowsChanged && !edgeChanged && !newerEdgeChanged
+        if !contentOnly { snapshot.reconfigureItems(reconfigure) }
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
         // the list's own: the layout pass doesn't pin them first.
@@ -1155,8 +1161,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         keptStarts = nil
         PagedListTiming.add("pre", since: tPre)
         PagedListTiming.named["reconf", default: (0, 0, 0, 0)].count += reconfigure.count
+        PagedListTiming.named[contentOnly ? "skip" : "whole", default: (0, 0, 0, 0)].count += 1
         let tA = PagedListTiming.now()
-        dataSource.apply(snapshot, animatingDifferences: false)
+        if contentOnly {
+            redrawRows(reconfigure)
+        } else {
+            dataSource.apply(snapshot, animatingDifferences: false)
+            stale.removeAll()
+        }
         let tB = PagedListTiming.now()
         PagedListTiming.applyNs += tB - tA
         keptStarts = nil
@@ -1232,6 +1244,23 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// Whether `.end` shows a row (an end label).
     var edgeHasEndView = false
+
+    /// Rows whose value changed with no apply while no cell on screen showed them: a cell made
+    /// ahead of showing draws the new value as it shows (``collectionView(_:willDisplay:forItemAt:)``).
+    private var stale = Set<Item.ID>()
+
+    /// Draws changed rows' new values without a snapshot apply: a cell on screen now, one made
+    /// ahead of showing as it shows, and one not made yet when the data source makes it.
+    private func redrawRows(_ ids: [CellID]) {
+        for id in ids {
+            guard case .row(let rowID) = id, let indexPath = dataSource.indexPath(for: id) else { continue }
+            if let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewCell & PagedListSizingView {
+                configure(cell, rowID)
+            } else {
+                stale.insert(rowID)
+            }
+        }
+    }
 
     /// What the last update was given (``update(sections:edge:newerEdge:)`` skips the same again).
     private struct UpdateInput: Equatable {
@@ -1948,6 +1977,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             self.pullToRefresh = nil
             collectionView.accessibilityRefresh = nil
         }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard !stale.isEmpty, case .row(let id)? = dataSource.itemIdentifier(for: indexPath), stale.contains(id),
+              let cell = cell as? UICollectionViewCell & PagedListSizingView else { return }
+        configure(cell, id)
     }
 
     // MARK: Prefetching
