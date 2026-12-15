@@ -136,7 +136,8 @@
     "pagefind": "^1.5.2",
     "sharp": "0.34.5",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vercel-cli-ignore": "npm:ignore@4.0.6"
   },
   "overrides": {
     "fast-xml-builder": "^1.2.0",
