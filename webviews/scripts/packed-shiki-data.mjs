@@ -110,19 +110,26 @@ export function packMonacoMessages(source, id) {
   return `import { unpackJson } from ${JSON.stringify(UNPACK_MODULE)};\n${replaced}`;
 }
 
+// Rust-side Rolldown hook filter covering PACKED_MODULE and MONACO_MESSAGES_MODULE (with optional query).
+const PACKED_LOAD_FILTER =
+  /\/(?:(?:@shikijs\/(?:langs|themes)|@pierre\/theme)\/dist\/[^/]+|@shikijs\/engine-oniguruma\/dist\/wasm-inlined)\.mjs(?:\?.*)?$|\/monaco-editor\/esm\/vs\/nls\/lang\/[^/]+\.js(?:\?.*)?$/;
+
 export function packedShikiData() {
   return {
     name: "cmux-packed-shiki-data",
     apply: "build",
     enforce: "pre",
-    load(id) {
-      const path = id.split("?")[0];
-      if (MONACO_MESSAGES_MODULE.test(path)) {
-        return { code: packMonacoMessages(readFileSync(path, "utf8"), path), map: null };
-      }
-      if (!PACKED_MODULE.test(path)) return null;
-      const code = packModule(readFileSync(path, "utf8"), path);
-      return code == null ? null : { code, map: null };
+    load: {
+      filter: { id: PACKED_LOAD_FILTER },
+      handler(id) {
+        const path = id.split("?")[0];
+        if (MONACO_MESSAGES_MODULE.test(path)) {
+          return { code: packMonacoMessages(readFileSync(path, "utf8"), path), map: null };
+        }
+        if (!PACKED_MODULE.test(path)) return null;
+        const code = packModule(readFileSync(path, "utf8"), path);
+        return code == null ? null : { code, map: null };
+      },
     },
   };
 }
