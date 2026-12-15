@@ -20,9 +20,17 @@ public final class BackdropImageStore {
     /// The app's store, with snapshots in the app's caches folder.
     public static let shared = BackdropImageStore(snapshots: defaultSnapshots, desktop: .live())
 
+    private var _shaders: BackdropShaderRenderer??
     /// Draws the living wallpapers of every window this store serves (``BackdropShaderView``); nil
-    /// without Metal.
-    public let shaders = BackdropShaderRenderer()
+    /// without Metal. Created lazily on first living-wallpaper use so launch skips Metal init when unused.
+    public var shaders: BackdropShaderRenderer? {
+        if let existing = _shaders { return existing }
+        let made = BackdropShaderRenderer()
+        _shaders = made
+        return made
+    }
+    /// Whether ``shaders`` has been initialized yet.
+    public var hasInitializedShaders: Bool { _shaders != nil }
 
     /// The longest side, in pixels, of a decoded backdrop: by default the largest screen's.
     public let maxPixelSize: Int

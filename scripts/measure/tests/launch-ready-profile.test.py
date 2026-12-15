@@ -39,6 +39,17 @@ class TaggedBacktraceTests(unittest.TestCase):
                                               ("0x10245f24c", "cmux", "0x10245f24c")])
         self.assertTrue(all(w == 1000000 for _, w, _ in self.samples))
 
+    def test_kperf_stacks_keep_frames_images_and_references(self):
+        xml = (HERE / "fixtures" / "launch-ready-profile-tagged.xml").read_bytes()
+        xml = xml.replace(b"tagged-backtrace", b"kperf-bt")
+        self.assertEqual(module.parse(xml, 11153), (self.samples, self.others, self.images))
+
+    def test_empty_direct_stack_does_not_shadow_wrapped_stack(self):
+        xml = b"""<root><backtrace id="1"><frame name="work"/></backtrace>
+            <row><sample-time>1</sample-time><thread fmt="Main Thread (cmux, pid: 42)"/>
+            <backtrace/><kperf-bt><backtrace ref="1"/></kperf-bt></row></root>"""
+        self.assertEqual(module.parse(xml, 42)[0], [(1, 1000000, [("work", "?", "")])])
+
     def test_other_processes_kept_apart(self):
         self.assertEqual(self.others, [(250592458, 1000000, "simdiskimaged (478)")])
 
@@ -79,7 +90,8 @@ class ProcessIdentityTests(unittest.TestCase):
             <row><thread fmt="Main Thread (other, pid: 1)"/></row>
             <row><thread fmt="worker (cmux, pid: 42)"/></row>
             <row><thread fmt="Main Thread (cmux, pid: 42)"/></row>
-            <row><thread fmt="Main Thread (cmux, pid: 42)"/><sample-time>1</sample-time><backtrace/></row>
+            <row><thread fmt="Main Thread (cmux, pid: 42)"/><sample-time>1</sample-time>
+            <backtrace/><unknown-stack fmt="private">secret</unknown-stack></row>
         </root>"""
         buf = io.StringIO()
         with mock.patch.object(module.sys, "argv", ["profile", "test.trace", '{"pid":42}', "head"]), \
@@ -88,7 +100,8 @@ class ProcessIdentityTests(unittest.TestCase):
             module.main()
         self.assertEqual(exit_code.exception.code, 0)
         self.assertEqual(buf.getvalue().strip(), "LR-PROFILE head no main-thread samples for pid 42 "
-                         "rows=4 pid_rows=3 main_rows=2 timed_main_rows=1 stacks=0")
+                         "rows=4 pid_rows=3 main_rows=2 timed_main_rows=1 stacks=0 "
+                         "columns=thread:1,sample-time:1,backtrace:1,unknown-stack:1")
 
 
 class SavedSamplesTests(unittest.TestCase):
