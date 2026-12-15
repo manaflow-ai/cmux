@@ -90,7 +90,7 @@ final class AgentWidgetsBridge {
 
     /// WidgetKit's push token (nil in a build whose extension has no `aps-environment`) and the
     /// read key's hash; the key is made the first time a token exists.
-    static func widgetPushCredentials(store: WidgetStore) async -> WidgetPushRegistration.Credentials? {
+    nonisolated static func widgetPushCredentials(store: WidgetStore) async -> WidgetPushRegistration.Credentials? {
         guard let info = await WidgetCenter.shared.currentPushInfo, !info.token.isEmpty,
               let key = store.pushReadKey(create: true) else { return nil }
         return WidgetPushRegistration.Credentials(token: info.token, readKeyHash: WidgetPushReadKey.hash(key))
