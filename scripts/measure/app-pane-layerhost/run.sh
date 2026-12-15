@@ -27,9 +27,8 @@ swiftc -O "$here/lhbench.swift" -o "$work/lhbench"
 clang -fobjc-arc -c "$here/vdisplay.m" -o "$work/vdisplay.o"
 swiftc -O -import-objc-header "$here/vdisplay.h" "$here/lhvideo.swift" "$work/vdisplay.o" -o "$work/lhvideo"
 
-start_doom() {  # [-cacontext]: a fresh Doom; prints its pid
-  local old; old="$(pgrep -f "$doom/Doom.app/Contents/MacOS/doom-window" || true)"
-  [[ -n "$old" ]] && kill $old && sleep 0.5
+start_doom() {  # [-cacontext]: a fresh Doom (ends the one it started before); prints its pid
+  if [[ -s "$work/doom.pid" ]]; then kill "$(cat "$work/doom.pid")" 2>/dev/null || true; sleep 0.5; fi
   rm -f "$work/ctx.txt"
   open -n -g "$doom/Doom.app" --args -iwad "$doom/wad/freedoom1.wad" -ontop "$@"
   for _ in $(seq 1 40); do
@@ -37,7 +36,7 @@ start_doom() {  # [-cacontext]: a fresh Doom; prints its pid
     sleep 0.25
   done
   sleep 1.5
-  pgrep -nf "$doom/Doom.app/Contents/MacOS/doom-window"
+  pgrep -nf "$doom/Doom.app/Contents/MacOS/doom-window" | tee "$work/doom.pid"
 }
 
 bench() {  # MODE SAMPLES HOLD
