@@ -40,6 +40,13 @@ A run at its branch's tip is kept whatever its pull request's state: a host swee
 pull_request run at a tip without an open pull request, so that check would only cost reads.
 Every cancel is one row in the step summary.
 
+Each candidate costs at most one jobs read. Sweep 49605854870 (2026-12-15) spent 171 calls of the repository's shared
+GITHUB_TOKEN hour, about 1,000 an hour at six sweeps, and cancelled nothing: each of its 78 superseded-base candidates
+was read twice in a row (unstarted(), then base_started()), and 75 were base push runs that had already started, which
+every later sweep read twice again. One read now answers both checks, and a base push run read as started is kept
+without a read from then on: base_started() only grows on an attempt-1 run (a re-run is attempt 2, kept anyway), so
+the ids go to SHED_STARTED_FILE, which the workflow carries from sweep to sweep in the Actions cache.
+
 The tips must be the whole of GitHub's branch list. On 2026-12-15 the sweep's `git ls-remote` on an owned runner VM
 was answered by the runner's git mirror (a url.insteadOf rewrite), which named 3 heads instead of about 54,500, and
 every lane branch read as gone: sweeps 49452027935 (03:04Z), 49462369415 (04:21Z), 49464639693 and 49465969057
@@ -468,6 +475,22 @@ class GitHub:
         raise SystemExit(f"git ls-remote failed: {last}")
 
 
+def load_started(path: str) -> set[int]:
+    """Run ids an earlier sweep read as base_started(): such a run is kept, so it is never read again."""
+    try:
+        return {int(i) for i in json.loads(Path(path).read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def save_started(path: str, started: set[int], listed: set[int]) -> None:
+    """Keep the ids still listed queued or in progress; a finished run drops out of the listing and the file."""
+    try:
+        Path(path).write_text(json.dumps(sorted(started & listed)), encoding="utf-8")
+    except OSError as error:
+        print(f"::warning::{path}: {error}", file=sys.stderr)
+
+
 def summary_line(text: str) -> None:
     print(text)
     path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -505,14 +528,20 @@ def main(argv: list[str] | None = None) -> int:
     # A started run whose remaining jobs all wait for a runner (a light gate job finished, nothing running) holds
     # most of a superseded commit's queued jobs: its jobs are read, and it is shed only when nothing of it runs.
     active, failed_active = gh.queued_runs(since, now, "in_progress")
+    started_file = os.environ.get("SHED_STARTED_FILE") or ""
+    started = load_started(started_file) if started_file else set()
     jobs: dict[int, list[dict[str, Any]]] = {}
     # needs_jobs reads the queued runs too: a queued newer run of a workflow is what supersedes a base run.
     for run in needs_jobs(runs + active, repo, tips, args.max_job_reads):
         if not gh.can_spend_on_reads(args.keep_calls_pct):
             break
+        if run["id"] in started and run.get("head_branch") in BASE_BRANCHES:
+            continue  # a started base push run is kept: its jobs are not read again
         listed = gh.run_jobs(run["id"])
         if listed is not None:
             jobs[run["id"]] = listed
+            if run.get("head_branch") in BASE_BRANCHES and base_started(listed):
+                started.add(run["id"])
     runs += active
     failed_pages += failed_active
     picks, counts = plan(runs, repo, tips, args.max, jobs)
@@ -537,10 +566,16 @@ def main(argv: list[str] | None = None) -> int:
         result = "dry run"
         if gh.limited is not None and not args.dry_run:
             break
+        if not args.dry_run and why == "superseded-base" and run["id"] in started:
+            summary_line(f"| {run['id']} | | | | | | {why} | kept: a base push run that started finishes |")
+            continue
         if not args.dry_run:
             # Read again right before the cancel: a runner may have taken a job since the first read. A run listed
             # `queued` is read too: its listed status is no proof nothing of it runs (feat-cmux-next's copy, #59845).
+            # This one read also answers base_started() below.
             fresh = gh.run_jobs(run["id"])
+            if fresh is not None and why == "superseded-base" and base_started(fresh):
+                started.add(run["id"])
             if fresh is None or not unstarted(fresh):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
                 continue
@@ -556,8 +591,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
         if not args.dry_run and why == "superseded-base":
             # A base push run is read whatever its listed status: one whose job finished or was claimed is kept.
-            fresh = gh.run_jobs(run["id"])
-            if fresh is None or base_started(fresh):
+            if base_started(fresh):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a base push run that started finishes |")
                 continue
         if not args.dry_run:
@@ -575,6 +609,8 @@ def main(argv: list[str] | None = None) -> int:
         summary_line(f"| [{run['id']}]({run.get('html_url', '')}) | {(run.get('name') or '').replace('|', '/')} "
                      f"| {run.get('event')} | {run.get('head_branch')} | {(run.get('head_sha') or '')[:10]} "
                      f"| {run.get('created_at')} | {why} | {result} |")
+    if started_file:
+        save_started(started_file, started, {r["id"] for r in runs})
     summary_line(f"\ncancelled {done}, errors {errors}, candidates {eligible}, API calls {gh.calls}, "
                  f"quota left {gh.remaining}/{gh.limit}")
     if gh.limited is not None:
