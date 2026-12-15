@@ -1125,7 +1125,10 @@
             "text": "Prompts, menus and popovers use the same glass as macOS, following your Liquid Glass and Reduce Transparency settings. Off, they take the theme's tint."
           },
           "kind": "toggle",
-          "swift_owner": "MatchSystemGlassSetting",
+          "swift_owner": {
+            "type": "LiquidGlassSetting",
+            "prefixed": true
+          },
           "default": true,
           "keywords": [
             "glass",
