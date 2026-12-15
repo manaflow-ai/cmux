@@ -83,10 +83,11 @@ export function ChangesSection({
   const folds = ordered.length > CHANGES_SHOWN;
   // Show more grows the list in place and Show less closes it over the rows that go (foldMotion.ts).
   const fold = useFoldMotion<HTMLUListElement>(all, (list) => heightAbove(list, list.children[CHANGES_SHOWN]));
+  const { ref: foldRef } = fold;
   const shown = folds && !fold.drawn ? ordered.slice(0, CHANGES_SHOWN) : ordered;
   return (
     <>
-      <ul ref={fold.ref} className="acpmux-session-info-list" data-section="changes">
+      <ul ref={foldRef} className="acpmux-session-info-list" data-section="changes">
         <WindowedRows
           items={shown}
           render={(pr) => (

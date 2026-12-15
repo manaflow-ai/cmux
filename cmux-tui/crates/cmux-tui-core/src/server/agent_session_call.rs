@@ -221,7 +221,7 @@ pub(super) fn call(
         // The person's picks, on the tab's own session; acpmux's answer goes back unchanged (a
         // set_config_option answers the agent's whole `configOptions`, which the page shows).
         AgentSessionCommand::SetModel(SetModelParams { model_id, .. }) => {
-            let ok = is_setting_id(&model_id);
+            let ok = cmux_agent_pane_policy::params::is_model_id(&model_id, None);
             setting(attachment, ok, "session/set_model", json!({"modelId": model_id}))
         }
         AgentSessionCommand::SetMode(SetModeParams { mode_id, .. }) => {
@@ -229,7 +229,11 @@ pub(super) fn call(
             setting(attachment, ok, "session/set_mode", json!({"modeId": mode_id}))
         }
         AgentSessionCommand::SetConfig(SetConfigParams { config_id, value, .. }) => {
-            let ok = is_setting_id(&config_id) && is_setting_id(&value);
+            let ok = if config_id == "model" {
+                cmux_agent_pane_policy::params::is_model_id(&value, None)
+            } else {
+                is_setting_id(&config_id) && is_setting_id(&value)
+            };
             let params = json!({"configId": config_id, "value": value});
             setting(attachment, ok, "session/set_config_option", params)
         }
