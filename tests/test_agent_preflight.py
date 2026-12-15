@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 from unittest import mock
 
 import yaml
@@ -403,6 +404,61 @@ class AgentPreflightInfraTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "INFRA", result)
         self.assertNotEqual(code, 0)
         self.assertIn("403", result["next_action"])
+
+    def test_a_200_with_an_empty_pr_context_is_infra_and_exits_red_never_pass(self) -> None:
+        # #84938 (run 49637999644): an exhausted installation token, no PR context, and the check
+        # said "PASS, ready to land". A 200 that names no PR, title or checks is no context either.
+        repo, base_sha, head_sha = self._repo({"docs/note.txt": "plain\n"})
+        pr = {"number": 1, "title": "docs: note", "body": None, "head": {"sha": head_sha}, "draft": False}
+        runs = {"total_count": 1, "check_runs": [{"id": 1, "name": "ci", "status": "completed", "conclusion": "success"}]}
+        cases = {
+            "every response empty": ({}, {}),
+            "no title": ({**pr, "title": ""}, runs),
+            "no body key": ({k: v for k, v in pr.items() if k != "body"}, runs),
+            "another PR": ({**pr, "number": 2}, runs),
+            "no check runs": (pr, {"total_count": 0, "check_runs": []}),
+            "no check_runs key": (pr, {}),
+        }
+        for label, (pr_resp, runs_resp) in cases.items():
+            with self.subTest(label):
+                def fake_api(method: str, url: str, token: str, payload: Any = None, timeout: float = 20.0) -> Any:
+                    if url.endswith("/pulls/1"):
+                        return pr_resp
+                    if "/check-runs" in url:
+                        return runs_resp
+                    return {}
+                out = tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False)
+                out.close()
+                self.addCleanup(os.unlink, out.name)
+                argv = [
+                    "check", "--repo", str(repo), "--trusted-scripts-root", str(ROOT), "--base", base_sha,
+                    "--head", head_sha, "--pr", "1", "--repo-slug", "o/r", "--fetch-github", "--json-out", out.name,
+                ]
+                with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), mock.patch.object(ap, "_gh_api", side_effect=fake_api):
+                    code = ap.main(argv)
+                result = json.loads(Path(out.name).read_text(encoding="utf-8"))
+                self.assertEqual(result["verdict"], "INFRA", f"{label}: {result['verdict']}")
+                self.assertEqual(code, 2, label)
+
+    def test_a_complete_pr_context_with_a_null_body_is_not_infra(self) -> None:
+        # GitHub sends "body": null for a PR with no description: that is a real answer.
+        repo, base_sha, head_sha = self._repo({"docs/note.txt": "plain\n"})
+        pr = {"number": 1, "title": "docs: note", "body": None, "head": {"sha": head_sha}, "draft": False}
+        runs = {"total_count": 1, "check_runs": [{"id": 1, "name": "ci", "status": "completed", "conclusion": "success"}]}
+
+        def fake_api(method: str, url: str, token: str, payload: Any = None, timeout: float = 20.0) -> Any:
+            return pr if url.endswith("/pulls/1") else runs if "/check-runs" in url else {"statuses": []}
+        out = tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False)
+        out.close()
+        self.addCleanup(os.unlink, out.name)
+        argv = [
+            "check", "--repo", str(repo), "--trusted-scripts-root", str(ROOT), "--base", base_sha,
+            "--head", head_sha, "--pr", "1", "--repo-slug", "o/r", "--fetch-github", "--json-out", out.name,
+        ]
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), mock.patch.object(ap, "_gh_api", side_effect=fake_api):
+            ap.main(argv)
+        result = json.loads(Path(out.name).read_text(encoding="utf-8"))
+        self.assertNotEqual(result["verdict"], "INFRA", result.get("infra_errors"))
 
 
 class AgentPreflightWorkflowContractTests(unittest.TestCase):
