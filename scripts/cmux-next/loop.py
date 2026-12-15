@@ -318,10 +318,30 @@ def reservation_hold(holder: str | None = None) -> str | None:
     return f"host reserved by {r['owner']} until {until} ({r['purpose']}); background builds wait for its end"
 
 
+FAILURE_CHARS = 2000
+
+
+def failure_text(text: str, limit: int = FAILURE_CHARS) -> str:
+    """A failure's text cut to `limit` chars that still names its cause: the first line (which command, which exit
+    code), the first compiler error with the lines under it, then as much of the tail as fits. A plain [-N:] slice
+    kept only the tail, so a failed cargo build's error read as a page of warnings with neither exit code nor error."""
+    text = text or ""
+    if len(text) <= limit:
+        return text
+    lines = text.splitlines()
+    head = [lines[0][:limit // 4]]
+    first = next((i for i, line in enumerate(lines) if i and re.match(r"\s*error(\[E\d+\])?:", line)), None)
+    if first is not None:
+        head += ["..."] + [line[:200] for line in lines[first:first + 12]]
+    head_s = "\n".join(head)[:limit // 2]
+    room = limit - len(head_s) - 5
+    return f"{head_s}\n...\n{text[-room:]}"
+
+
 def run(argv, check=True, capture=True, env=None, cwd=None, timeout=None) -> subprocess.CompletedProcess:
     res = subprocess.run(argv, capture_output=capture, text=True, env=env, cwd=cwd, timeout=timeout)
     if check and res.returncode != 0:
-        tail = ((res.stderr or "") + (res.stdout or ""))[-3000:] if capture else ""
+        tail = failure_text((res.stderr or "") + (res.stdout or ""), 3000) if capture else ""
         raise RuntimeError(f"{' '.join(map(str, argv[:6]))} exited {res.returncode}: {tail}")
     return res
 
@@ -1937,7 +1957,7 @@ class CargoJob:
         try:
             cargo_build(p, state)
         except Exception as e:  # noqa: BLE001 - the app build's bundle phase and join() report it
-            self.error = str(e)[-2000:] or type(e).__name__
+            self.error = failure_text(str(e)) or type(e).__name__
         self.seconds = round(time.monotonic() - self.t, 2)
         self.ready.write_text("ok\n" if self.error is None else f"error: {self.error}\n")
 
@@ -2014,7 +2034,7 @@ def cargo_build(p, state, force: bool = False) -> float | None:
                          "--profile", cargo_profile(), "-p", "cmux-tui", "-p", "acpmux", "--bins"], state)
     res = run(argv, check=False, cwd=p["checkout"] / "cmux-tui", env=env, timeout=3600)
     if res.returncode != 0:
-        raise RuntimeError(f"cargo build exited {res.returncode}: {(res.stderr or '')[-3000:]}")
+        raise RuntimeError(f"cargo build exited {res.returncode}: {failure_text(res.stderr or '', 3000)}")
     touch_live_units(cargo_out(p), res.stdout or "")
     state.setdefault("cargo", {})[cargo_profile()] = sha
     return round(time.monotonic() - t, 2)
@@ -3299,7 +3319,7 @@ def remote_apply(args) -> int:
             out["disk_refused"] = True
             out["error"] = str(e)
         except Exception as e:  # noqa: BLE001 - reported to the caller as JSON
-            out["error"] = str(e)[-2000:]
+            out["error"] = failure_text(str(e))
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
         annotate_dev_build_receipt(out)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
