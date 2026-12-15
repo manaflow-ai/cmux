@@ -10,11 +10,15 @@ import {
   SNAPSHOT_GLOBAL,
   SNAPSHOT_HOST_TAG,
   SNAPSHOT_LIVE_GLOBAL,
+  SNAPSHOT_LOAD_HOLD_ATTRIBUTE,
+  SNAPSHOT_LOAD_HOLD_QUERY,
+  SNAPSHOT_LOAD_HOLD_STORAGE_KEY,
   SNAPSHOT_MISS_GLOBAL,
   SNAPSHOT_SHOWN_GLOBAL,
   type SnapshotLive,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
+  setChatLoadPhase,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -163,6 +167,49 @@ export function chatSnapshotReport(): Record<string, unknown> {
   };
 }
 
+const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
+
+function snapshotLoadHoldMs(doc: Document): number {
+  const view = doc.defaultView;
+  if (!view) return 0;
+  let raw: string | null = null;
+  try {
+    raw = new URL(view.location.href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY);
+  } catch {
+    raw = null;
+  }
+  if (raw === null) {
+    try {
+      raw = view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  const value = Number(raw);
+  return raw !== null && Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+}
+
+/// Capture-only: ctrl+option+shift+H on the page turns the hold on for the next load (9 s) or off again, so a
+/// look that can only send keys can film the loading state. Nothing else sets it, and it starts off.
+export function watchSnapshotLoadHoldChord(doc: Document = document): () => void {
+  const view = doc.defaultView;
+  if (!view) return () => {};
+  const onKey = (event: KeyboardEvent) => {
+    if (!(event.ctrlKey && event.altKey && event.shiftKey && event.code === "KeyH")) return;
+    try {
+      if (view.localStorage.getItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY)) {
+        view.localStorage.removeItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY);
+      } else {
+        view.localStorage.setItem(SNAPSHOT_LOAD_HOLD_STORAGE_KEY, "9000");
+      }
+    } catch {
+      // Storage refused: the hold stays off.
+    }
+  };
+  view.addEventListener("keydown", onKey, true);
+  return () => view.removeEventListener("keydown", onKey, true);
+}
+
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
 /// and no frame shows both or neither. `doc` is the page's document.
 export function removeChatSnapshot(doc: Document = document, held?: { ms: number; matched: boolean }): boolean {
@@ -174,10 +221,18 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   stopCoverWait = undefined;
   const host = doc.querySelector(SNAPSHOT_HOST_TAG);
   const root = doc.getElementById("root");
+  const holdMs = snapshotLoadHoldMs(doc);
+  const view = doc.defaultView;
+  if (host && view && holdMs > 0 && !host.hasAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE)) {
+    host.setAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE, "");
+    view.setTimeout(() => removeChatSnapshot(doc, held), holdMs);
+    return true;
+  }
   if (root) root.style.removeProperty("opacity");
   if (!host) return false;
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
   host.remove();
+  setChatLoadPhase(doc, "loaded");
   handOverSkeleton(doc);
   const value = shown();
   if (value) value.swappedAt = performance.now();
