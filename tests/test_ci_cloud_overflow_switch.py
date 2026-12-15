@@ -1391,6 +1391,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(fallback, wait)
         self.assertGreaterEqual(watch["timeout-minutes"], 40 + 60)
 
+    def test_watch_can_publish_health_while_its_old_size_is_stalled(self) -> None:
+        # Run 49427074651: 4 and 8 started while 2 (including the writer), 16 and 32 queued.
+        watch = yaml.safe_load(self.text)["jobs"]["watch"]
+        self.assertNotIn("needs", watch)
+        self.assertEqual(watch["permissions"], {"actions": "write", "contents": "read"})
+        tree = parse_expression(watch["runs-on"][3:-2])
+        label = evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai"})
+        self.assertNotIn(label, switch.HEALTH_LABELS)
+        self.assertEqual(label, REPAIR_LABEL)
+        self.assertEqual(evaluate_runs_on(tree, {"github.repository_owner": "fork"}), "ubuntu-24.04")
+
+        stalled = {f"blacksmith-{size}vcpu-ubuntu-2404" for size in (2, 16, 32)}
+        jobs = [{**(probe_job(6) if size in stalled else probe_job(6, runner_name="live", status="in_progress")),
+                 "name": switch.probe_job_name(size)} for size in switch.HEALTH_LABELS]
+        writer = FakeSwitch()
+        code, out, _ = run_main(BLACKSMITH_STEADY, FakeActions(jobs), writer)
+        self.assertEqual((code, writer.writes), (0, []))
+        self.assertIn("outcome=partial", out)
+        self.assertIn("all_started=false", out)
+        self.assertEqual({size for size, state in writer.health[-1]["labels"].items() if state == "stalled"}, stalled)
+
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
         # Its own bounded selector, never a single label: on 2026-11-03 the literal
         # blacksmith-6vcpu-macos-26 was dead and the watch queued 19 minutes (run 41688532704),
