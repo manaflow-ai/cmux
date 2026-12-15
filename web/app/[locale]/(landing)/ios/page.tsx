@@ -84,7 +84,6 @@ export async function generateMetadata({
 
 export default function IosLanding() {
   const t = useTranslations("ios");
-  const common = useTranslations("common");
   const locale = useLocale();
   const language = screenshotLocales.has(locale) ? locale : "en";
   const gallery = [
@@ -149,7 +148,7 @@ export default function IosLanding() {
             style={ctaButtonStyle}
           >
             <AppleMark size={19} />
-            {common("download")}
+            {t("ctaAppStore")}
           </a>
           <GitHubButton />
         </div>
@@ -227,7 +226,7 @@ export default function IosLanding() {
             style={ctaButtonStyle}
           >
             <AppleMark size={19} />
-            {common("download")}
+            {t("ctaAppStore")}
           </a>
           <GitHubButton location="ios-bottom" />
         </div>

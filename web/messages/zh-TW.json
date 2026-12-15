@@ -5686,6 +5686,7 @@
     "done": "完成"
   },
   "ios": {
+    "ctaAppStore": "在 App Store 下載",
     "chiefAlt": "與 Chief 聊聊 Mac 上的專案",
     "workspacesAlt": "iPhone 版 cmux 中的 Mac 工作區列表",
     "galleryTitle": "看看 iPhone 版 cmux",

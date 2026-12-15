@@ -5692,6 +5692,7 @@
     "done": "เสร็จสิ้น"
   },
   "ios": {
+    "ctaAppStore": "ดาวน์โหลดบน App Store",
     "chiefAlt": "การสนทนากับ Chief เกี่ยวกับโปรเจกต์บน Mac",
     "workspacesAlt": "รายการพื้นที่ทำงานของ Mac ใน cmux บน iPhone",
     "galleryTitle": "สำรวจ cmux สำหรับ iPhone",

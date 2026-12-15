@@ -335,6 +335,7 @@
     }
   },
   "ios": {
+    "ctaAppStore": "App Storeでダウンロード",
     "metaTitle": "cmux iOS — iPhone と iPad でターミナルを",
     "metaDescription": "cmux iOS アプリは、Mac のターミナルを自分の Tailscale やローカルネットワーク経由で iPhone・iPad にリアルタイムでミラーリング。どこからでもコーディングエージェントを操作できます。",
     "title": "cmux iOS",
