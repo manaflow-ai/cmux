@@ -1161,29 +1161,50 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         querying += 1
         defer { querying -= 1 }
         let starts = sectionStarts()
+        // The visible cells are the last layout pass's. An offset move since then that no pass has laid
+        // out yet (a spring step or a jump, then an update in the same frame) can leave every one of them
+        // outside the viewport: the anchor came back empty, the update kept no reader (`@n`), and the
+        // rows it brought moved the row being read by their height (PagedList stress, up-fast-huge on
+        // 394b973d: `o+1917.7,@n`, follows=false, the reader moved 1315.7 pt). The rows the layout puts
+        // in the viewport now are taken then (`@v` in the trail).
+        func pick(_ take: ([IndexPath]) -> Anchor?) -> Anchor? {
+            let viewport = collectionView.bounds
+            let shown = take(collectionView.indexPathsForVisibleItems)
+            if let row = shown?.rows.first, let path = dataSource.indexPath(for: row.id),
+               collectionView.layoutAttributesForItem(at: path)?.frame.intersects(viewport) == true { return shown }
+            let laid = collectionView.collectionViewLayout.layoutAttributesForElements(in: viewport)?
+                .filter { $0.representedElementCategory == .cell }.map(\.indexPath) ?? []
+            guard let anchor = take(laid) else { return shown }
+            note("@v", 0)
+            return anchor
+        }
         if fromBottom {
             let bottom = bottomEdgeY
-            var rows: [Anchor.Row] = []
-            for indexPath in collectionView.indexPathsForVisibleItems.sorted().reversed() {
-                guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                      attributes.frame.minY < bottom - 0.5,
-                      let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
-                rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes, bottom: true), bottom: true))
+            return pick { paths in
+                var rows: [Anchor.Row] = []
+                for indexPath in paths.sorted().reversed() {
+                    guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
+                          attributes.frame.minY < bottom - 0.5,
+                          let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
+                    rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes, bottom: true), bottom: true))
+                }
+                return rows.isEmpty ? nil : Anchor(rows: rows, fromBottom: true, reading: readingIndex(in: rows, fromBottom: true))
             }
-            return rows.isEmpty ? nil : Anchor(rows: rows, fromBottom: true, reading: readingIndex(in: rows, fromBottom: true))
         }
         let top = readerTop
-        var rows: [Anchor.Row] = []
-        var straddles = false
-        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
-            guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                  attributes.frame.maxY > top + 0.5,
-                  let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
-            if rows.isEmpty { straddles = attributes.frame.minY < top - 0.5 }
-            rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes)))
+        return pick { paths in
+            var rows: [Anchor.Row] = []
+            var straddles = false
+            for indexPath in paths.sorted() {
+                guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
+                      attributes.frame.maxY > top + 0.5,
+                      let id = dataSource.itemIdentifier(for: indexPath), case .row = id else { continue }
+                if rows.isEmpty { straddles = attributes.frame.minY < top - 0.5 }
+                rows.append(Anchor.Row(id: id, index: flat(indexPath, starts), windowY: windowY(attributes)))
+            }
+            return rows.isEmpty ? nil
+                : Anchor(rows: rows, straddles: straddles && rows.count > 1, reading: readingIndex(in: rows, fromBottom: false))
         }
-        return rows.isEmpty ? nil
-            : Anchor(rows: rows, straddles: straddles && rows.count > 1, reading: readingIndex(in: rows, fromBottom: false))
     }
 
     /// Where the row the last pass read (``passReading``) is among an anchor's rows, when that pass read
