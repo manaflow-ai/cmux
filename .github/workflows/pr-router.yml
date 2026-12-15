@@ -1211,9 +1211,12 @@ jobs:
   pipeline:
     name: pr pipeline
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
+    # The Swift logic ratchet is a cheap gate too: red on about a quarter of the pull request runs that route it, while
+    # the pipeline's linux and ios jobs ran on beside it for nothing. Leo, 2026-12-15: "accelerate our checks to fail
+    # fast and loud". A skipped ratchet (a person's pull request) does not hold it.
     # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
-    needs: [route, fast-gates]
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') }}
+    needs: [route, fast-gates, swift-logic-ratchet]
+    if: ${{ !cancelled() && needs.route.result == 'success' && ((needs.fast-gates.result != 'failure' && needs.swift-logic-ratchet.result != 'failure') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') }}
     uses: ./.github/workflows/pr-pipeline.yml
     concurrency:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-${{ needs.route.outputs.qkey || github.run_id }}
