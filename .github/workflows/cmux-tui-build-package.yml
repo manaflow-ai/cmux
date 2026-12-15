@@ -332,6 +332,11 @@ jobs:
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
           ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+          # Pass fresh cloud runner health so plan-build never pins fat legs onto a stalled cloud size
+          # (e.g. blacksmith-32vcpu/16vcpu stalled while Namespace sizes start; RC runs 49401538525, 49415885267).
+          CI_CLOUD_LABEL_HEALTH: ${{ vars.CI_CLOUD_LABEL_HEALTH }}
+          CI_OVERFLOW_LINUX_XL: ${{ vars.CI_OVERFLOW_LINUX_XL }}
+          CI_OVERFLOW_LINUX_L: ${{ vars.CI_OVERFLOW_LINUX_L }}
         shell: bash
         run: |
           python3 -I scripts/ci/cmux_tui_select_targets.py >> "$GITHUB_OUTPUT"

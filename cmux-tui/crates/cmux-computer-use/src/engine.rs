@@ -290,11 +290,15 @@ impl Engine {
     }
 
     /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke): no agent's Computer Use is active any more, so
-    /// every cursor hides and every preview turns done.
+    /// person's Revoke). Discard the cached observations and geometry as
+    /// well as the cursors, so the next authorized look is fresh.
     pub fn revoke_sessions(&self) {
         self.sessions.revoke_all(None);
         self.cursor.end_where(|_| true);
+        lock(&self.seen).clear();
+        lock(&self.last_display).clear();
+        lock(&self.agent_front).clear();
+        self.forget_all_session_seen();
     }
 
     /// The live preview's cards and watchers.
@@ -425,9 +429,11 @@ impl Engine {
         let args = if args.is_object() { args.clone() } else { json!({}) };
         // The target app's windows before an observing action: a sheet,
         // popover or window it opens is an effect a window capture misses.
-        let windows_before = (tools::OBSERVES.contains(&name) && name != "batch")
-            .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
-            .flatten();
+        let windows_before = (tools::OBSERVES.contains(&name)
+            && name != "batch"
+            && args.get("observe").and_then(Value::as_bool) != Some(false))
+        .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
+        .flatten();
         let acted = self.acted_id(&args);
         // Whether the agent had a screenshot of the window before acting: only
         // then can the state say its pixels changed or not.
@@ -1040,87 +1046,6 @@ impl Engine {
     ) -> Option<Refusal> {
         policy::is_blocked(config, app)
             .or_else(|| saved.is_never(&app.id).then_some(Refusal::NeverAllowed))
-    }
-
-    /// The on-screen windows over `window_id`'s window, from any process,
-    /// sorted ids (None when the window or the list cannot be read).
-    fn window_ids_over_target(&self, window_id: &str) -> Option<Vec<String>> {
-        let w = self.window(window_id).ok()?;
-        self.desktop.window_ids_over(&w.frame).ok()
-    }
-
-    /// Windows as list_windows answers them (`window_id`, `app_name`; a
-    /// blocked app's title emptied and marked denied), those `keep` takes.
-    fn window_list(
-        &self,
-        config: &PolicyConfig,
-        keep: impl Fn(&Window) -> bool,
-    ) -> Result<Vec<Value>, ToolOutput> {
-        let saved = self.sessions.saved();
-        let names = self.app_names();
-        Ok(self
-            .windows()?
-            .into_iter()
-            .filter(|w| keep(w))
-            .map(|w| {
-                let t = self.target_of(&w, &names);
-                let blocked = self.blocked(config, &saved, &t);
-                let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
-                set_key(&mut v, "window_id", json!(w.id));
-                if let Some(o) = v.as_object_mut() {
-                    o.remove("id");
-                }
-                set_key(&mut v, "app_name", json!(t.name));
-                // Another agent session drives it: acting on it is refused.
-                if let Some(label) = crate::leases::held_by_other(&w.id) {
-                    set_key(&mut v, "leased_by", json!(label));
-                }
-                if let Some(r) = blocked {
-                    set_key(&mut v, "title", json!(""));
-                    set_key(&mut v, "denied", json!(true));
-                    set_key(&mut v, "denied_reason", json!(r.code()));
-                }
-                v
-            })
-            .collect())
-    }
-
-    fn windows(&self) -> Result<Vec<Window>, ToolOutput> {
-        self.desktop.list_windows().map_err(|e| ToolOutput::desktop(&e))
-    }
-
-    fn window(&self, id: &str) -> Result<Window, ToolOutput> {
-        self.desktop.window(id).map_err(|e| ToolOutput::desktop(&e))?.ok_or_else(|| {
-            ToolOutput::error(
-                "target_not_found",
-                format!("no window {id:?}; call list_windows for current ids"),
-            )
-        })
-    }
-
-    fn app_names(&self) -> HashMap<String, String> {
-        self.desktop
-            .list_apps()
-            .map(|apps| apps.into_iter().map(|a| (a.id.to_ascii_lowercase(), a.name)).collect())
-            .unwrap_or_default()
-    }
-
-    /// The app of one window, named by the desktop's lookup for it alone.
-    fn app_of(&self, window: &Window) -> TargetApp {
-        TargetApp {
-            id: window.app_id.clone(),
-            name: self.desktop.app_name(window).unwrap_or_else(|| window.app_id.clone()),
-        }
-    }
-
-    fn target_of(&self, window: &Window, names: &HashMap<String, String>) -> TargetApp {
-        TargetApp {
-            id: window.app_id.clone(),
-            name: names
-                .get(&window.app_id.to_ascii_lowercase())
-                .cloned()
-                .unwrap_or_else(|| window.app_id.clone()),
-        }
     }
 
     /// The policy check, asking the person when the mode says so.
@@ -2090,7 +2015,7 @@ impl Engine {
             OriginKind::Remote { machine, .. } => format!("remote:{machine}"),
         };
         let mut line = json!({
-            "ts": ts as u64, "session": ctx.session, "agent": ctx.label, "origin": origin,
+            "ts": ts as u64, "session": ctx.session, "agent": safe_label(&ctx.label), "origin": origin,
             "tool": tool, "app": app.map(|a| a.id.clone()),
             "ok": !out.is_error, "code": out.code,
             "route": out.body.get("route"),
@@ -2241,6 +2166,9 @@ mod record_glue;
 
 #[path = "engine_window_name.rs"]
 mod window_name;
+
+#[path = "engine_windows.rs"]
+mod windows;
 
 #[path = "engine_pointer.rs"]
 mod pointer_glue;
