@@ -148,7 +148,7 @@ fn parse_create(args: &[String], cwd: &Path) -> Result<Action, String> {
             "--mime" => input.mime_type = Some(next_flag_value(flag, inline, args, &mut i)?),
             "--session" => input.session_id = next_flag_value(flag, inline, args, &mut i)?,
             "--workspace" => {
-                input.workspace_id = Some(next_flag_value(flag, inline, args, &mut i)?)
+                input.workspace_id = Some(next_flag_value(flag, inline, args, &mut i)?);
             }
             "--id" => input.id = Some(next_flag_value(flag, inline, args, &mut i)?),
             "--note" => input.note = Some(next_flag_value(flag, inline, args, &mut i)?),
@@ -223,7 +223,7 @@ fn parse_list(args: &[String], cwd: &Path) -> Result<Action, String> {
         match flag {
             "--session" => filter.session_id = Some(next_flag_value(flag, inline, args, &mut i)?),
             "--workspace" => {
-                filter.workspace_id = Some(next_flag_value(flag, inline, args, &mut i)?)
+                filter.workspace_id = Some(next_flag_value(flag, inline, args, &mut i)?);
             }
             "--kind" => {
                 let raw = next_flag_value(flag, inline, args, &mut i)?;

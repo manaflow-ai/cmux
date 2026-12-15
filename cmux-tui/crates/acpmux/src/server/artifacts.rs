@@ -184,10 +184,15 @@ fn handle_get(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         "storagePath": content.storage_path.map(|p| p.display().to_string()),
     });
     if include_content {
-        if let Some(text) = content.text {
-            out["content"] = Value::String(text);
-        } else {
-            out["contentBase64"] = Value::String(BASE64.encode(&content.bytes));
+        if let Some(obj) = out.as_object_mut() {
+            if let Some(text) = content.text {
+                obj.insert("content".to_owned(), Value::String(text));
+            } else {
+                obj.insert(
+                    "contentBase64".to_owned(),
+                    Value::String(BASE64.encode(&content.bytes)),
+                );
+            }
         }
     }
     Ok(out)

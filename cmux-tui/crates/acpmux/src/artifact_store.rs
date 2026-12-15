@@ -338,7 +338,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn generate_id() -> String {
     let raw = uuid::Uuid::now_v7().simple().to_string();
-    format!("art_{}", &raw[..16])
+    format!("art_{}", raw.get(..16).unwrap_or(&raw))
 }
 
 fn sanitize_title(raw: &str) -> Result<String> {
@@ -416,48 +416,32 @@ fn extract_local_refs(kind: ArtifactKind, text: &str) -> Vec<String> {
     };
 
     if kind == ArtifactKind::Markdown {
-        let bytes = text.as_bytes();
-        let mut i = 0;
-        while i + 1 < bytes.len() {
-            if bytes[i] == b'!'
-                && bytes[i + 1] == b'['
-                && let Some(close_bracket) = text[i + 2..].find("](")
-            {
-                let target_start = i + 2 + close_bracket + 2;
-                if let Some(close_paren) = text[target_start..].find(')') {
-                    push(&text[target_start..target_start + close_paren]);
-                    i = target_start + close_paren + 1;
-                    continue;
-                }
-            }
-            i += 1;
+        // `![alt](target)`: split on the markers instead of indexing bytes, so no slice can panic.
+        let mut rest = text;
+        while let Some((_, after_bang)) = rest.split_once("![") {
+            rest = after_bang;
+            let Some((_, target_and_tail)) = after_bang.split_once("](") else { break };
+            let Some((target, tail)) = target_and_tail.split_once(')') else { break };
+            push(target);
+            rest = tail;
         }
     }
 
     if matches!(kind, ArtifactKind::Html | ArtifactKind::Markdown | ArtifactKind::React) {
-        for attr in ["src=\"", "src='", "href=\"", "href='"] {
-            let quote = attr.as_bytes()[attr.len() - 1] as char;
-            let mut offset = 0;
-            while let Some(pos) = text[offset..].find(attr) {
-                let start = offset + pos + attr.len();
-                if let Some(end) = text[start..].find(quote) {
-                    let candidate = &text[start..start + end];
-                    let is_src = attr.starts_with("src=");
-                    let lower = candidate.to_ascii_lowercase();
-                    let is_asset_href = lower.ends_with(".css")
-                        || lower.ends_with(".png")
-                        || lower.ends_with(".jpg")
-                        || lower.ends_with(".jpeg")
-                        || lower.ends_with(".webp")
-                        || lower.ends_with(".gif")
-                        || lower.ends_with(".svg");
-                    if is_src || is_asset_href {
-                        push(candidate);
-                    }
-                    offset = start + end + 1;
-                } else {
-                    break;
+        for (attr, quote) in [("src=\"", '"'), ("src='", '\''), ("href=\"", '"'), ("href='", '\'')]
+        {
+            let is_src = attr.starts_with("src=");
+            let mut rest = text;
+            while let Some((_, after_attr)) = rest.split_once(attr) {
+                let Some((candidate, tail)) = after_attr.split_once(quote) else { break };
+                let lower = candidate.to_ascii_lowercase();
+                let is_asset_href = [".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]
+                    .iter()
+                    .any(|ext| lower.ends_with(ext));
+                if is_src || is_asset_href {
+                    push(candidate);
                 }
+                rest = tail;
             }
         }
     }
@@ -473,13 +457,15 @@ fn read_source_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
     if !meta.is_file() {
         bail!("artifact source {} is not a regular file", path.display());
     }
-    if meta.len() as usize > max_bytes {
+    if usize::try_from(meta.len()).unwrap_or(usize::MAX) > max_bytes {
         bail!("artifact source {} exceeds limit of {max_bytes} bytes", path.display());
     }
     let mut file = std::fs::File::open(path)
         .with_context(|| format!("open artifact source {}", path.display()))?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.by_ref().take((max_bytes + 1) as u64).read_to_end(&mut bytes)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.by_ref()
+        .take(u64::try_from(max_bytes).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes {
         bail!("artifact source {} exceeds limit of {max_bytes} bytes", path.display());
     }
