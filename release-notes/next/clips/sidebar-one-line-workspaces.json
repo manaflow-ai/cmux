@@ -1,5 +1,5 @@
 {
-  "caption": "Turn off Workspaces as Tabs to show directories, then switch back to one line per workspace.",
+  "caption": "Turn off Compact Workspace List to show directories, then switch back to one line per workspace.",
   "frameInterval": 0.25,
   "settings": {
     "sidebar": {
