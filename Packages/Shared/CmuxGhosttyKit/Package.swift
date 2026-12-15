@@ -242,6 +242,12 @@ import PackageDescription
 // finds every other row in scrollback once. A new C API option; no existing
 // function changes.
 //
+// Since 75b1fa096..accba6518 (release/cmux-vt-1.0.1-cell-bg, fork PR #105):
+// overwriting a wrapped wide char clears the spacer head at the end of the
+// row above and marks that row dirty, so a render state no longer keeps a
+// stale SpacerHead cell there (found by cmux's render differential, #84380).
+// No C API change.
+//
 // A pin change is one reviewed commit that changes the URL and the checksum
 // together (the zip's sha256, also in the release's SHA256SUMS). Never pin
 // a7c40619a or 3e9dfca98 (apple-v6 without the lib prefix on the macOS
@@ -265,8 +271,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "GhosttyNextKit",
-            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-75b1fa096ece582a98cc4e8b2dbc32beb3d8281b-apple-v6/GhosttyNextKit.xcframework.zip",
-            checksum: "90904c5553dd4e487d2c71a3d1885416a8b493d437bb12a3747b81d3dae38e38"
+            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-accba65180610e78d2b01e8912b53cb36b39676d-apple-v6/GhosttyNextKit.xcframework.zip",
+            checksum: "573254e7e9ed12443a332973d472baf8fa81981a5cf20718c29c5c3db97ce5b4"
         ),
     ]
 )
