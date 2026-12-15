@@ -402,7 +402,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
 /// call for it). `pinch(withScale:velocity:)` puts its fingers near the element's corners, so on a
 /// page with the keyboard up the lower one comes down on the keyboard, which is not the app's: the
 /// app sees one finger, no pinch (the first run of this suite, 2026-12-04).
-private enum TwoFingers {
+enum TwoFingers {
     private typealias RecordInit = @convention(c) (Unmanaged<AnyObject>, Selector, NSString, Int) -> Unmanaged<AnyObject>?
     private typealias TouchInit = @convention(c) (Unmanaged<AnyObject>, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
     private typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
