@@ -174,6 +174,9 @@ class Pool:
     # never waits on one without: run 44150654568's tests-build-and-lag took the light root label and
     # XCTest timed out enabling automation mode on cmux21. True when unknown (a State built by hand).
     gui: bool = True
+    # A Blacksmith label with no start for BLACKSMITH_DEAD_MINUTES or a fresh RUNNER_POOLS `_dead` mark: dead, not
+    # only behind a queue. Stalled covers both; this tells them apart when every label is stalled.
+    dead: bool = False
 
     @property
     def available(self) -> int:
@@ -382,7 +385,11 @@ def _pick_blacksmith(state: State) -> Choice:
     # A stalled or dead label (Pool.stalled) is the last resort: least loaded among the moving ones first. This
     # comes before the reservation filter so that, with every moving label held, a run queues on a held moving
     # label rather than on a dead one.
-    eligible = [pool for pool in eligible if not pool.stalled] or eligible
+    # With every label stalled, a saturated label (it still starts jobs, behind a queue) beats a dead one: a dead
+    # label reads empty, so the least-loaded rule below took it first. 2026-12-15: compile admission of run
+    # 49433094743 (attempt 5, pr_retry_runner) queued 100+ min on blacksmith-12vcpu-macos-26, marked `_dead`.
+    eligible = ([pool for pool in eligible if not pool.stalled]
+                or [pool for pool in eligible if not pool.dead] or eligible)
     # A label holding queued release, nightly or app FFI release work is never the overflow either: the
     # least-loaded choice below used to ignore the reservation. Only when every moving label is held does a run
     # queue on one, as it would on any full label.
@@ -562,6 +569,7 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
                       "stalled": stalled(count(label, "queued"), count(label, "running"),
                                          count(label, "oldest_queued_minutes"), age) or label in gone
                                          or large_backed_up(label, count(label, "queued")),
+                      "dead": label in gone,
                       "waited": count(label, "oldest_queued_minutes") + age if count(label, "queued") else 0.0}
               for label in BLACKSMITH}
     blacksmith = tuple(Pool(label, CAPACITY[label], **counts[label],

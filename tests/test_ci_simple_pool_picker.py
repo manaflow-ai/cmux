@@ -851,6 +851,29 @@ class AQueuedReleaseBuildHoldsItsLabel(unittest.TestCase):
             dataclasses.replace(pool(mac15, 10, running=0, queued=1), stalled=True)))
         self.assertEqual(picker.pick(state).label, small)
 
+    def test_with_every_label_stalled_a_saturated_label_beats_an_empty_dead_one(self):
+        large, small, mac15 = picker.BLACKSMITH
+        # Run 49433094743 (2026-12-15): every label stalled, the dead 12 vCPU one read 0 queued and 0 running, so
+        # the least-loaded rule sent compile admission there and it waited 100+ min with nothing starting.
+        state = picker.State(jobs=1, blacksmith=(
+            dataclasses.replace(pool(large, 5), stalled=True, dead=True),
+            dataclasses.replace(pool(small, 10, running=10, queued=6), stalled=True),
+            dataclasses.replace(pool(mac15, 10), stalled=True, dead=True)))
+        self.assertEqual(picker.pick(state).label, small)
+        # Every label dead: the pick is unchanged (it still names one).
+        all_dead = tuple(dataclasses.replace(item, dead=True) for item in state.blacksmith)
+        self.assertIn(picker.pick(picker.State(jobs=1, blacksmith=all_dead)).label, picker.BLACKSMITH)
+
+    def test_a_runner_pools_dead_mark_reaches_the_pool(self):
+        now = dt.datetime.now(dt.timezone.utc)
+        mark = (now - dt.timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        large = picker.BLACKSMITH[0]
+        state = picker.state_from(jobs=1, env={"RUNNER_POOLS": json.dumps({"_dead": {large: mark}})}, fork=False,
+                                  runners=None, snapshot=None, fallback=picker.BLACKSMITH[1], owned_enabled=False)
+        pools = {item.label: item for item in state.blacksmith}
+        self.assertTrue(pools[large].dead)
+        self.assertFalse(pools[picker.BLACKSMITH[1]].dead)
+
     def test_with_every_moving_label_held_a_run_takes_a_held_moving_label_over_a_dead_one(self):
         large, small, mac15 = picker.BLACKSMITH
         # The dead label is the only unheld one. Filtering reservations first left only it, so the run went to a
