@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49640289886",
+  "recorded_at": "2026-12-15T20:40:10Z",
+  "reason": "cmux-tui 64871c209000 changes the image's cmux-tui (pinned 6c069cf5d409)",
+  "dry_run": false,
+  "cmux_tui": "64871c2090009c41579ad5eb3b8a7c44aba26f3e",
+  "fixes": [
+    {
+      "sha": "d25cc538fc2186d1afe1bfeef7004e3734316d06",
+      "mergedAt": "2026-12-15T19:59:54Z",
+      "subject": "acpmux: keep capacity and 429 retries parked indefinitely (#84858)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T20:40:10Z",
+    "snapshot_id": "sh-3c41d08a6a414297ba8ca831edc6bc14",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49640289886): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7bd2e6d95549838aa7755c42295e97b263e327a2",
+    "image": "cloud-native-auto-64871c20-49640289886-1",
+    "revision": "ci-49640289886-1",
+    "at": "2026-12-15T20:40:10Z"
+  },
+  "rolled_back": false
+}
