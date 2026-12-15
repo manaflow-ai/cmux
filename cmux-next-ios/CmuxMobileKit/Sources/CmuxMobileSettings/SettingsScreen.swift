@@ -83,6 +83,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             ScrollViewReader { proxy in
             List {
                 accountSection.id("top")
+                // Registered rows with a section of their own under the account (cmux Wrapped).
+                if SettingsFeatureRows.catalog.contains(where: { $0.placement == .top }) {
+                    Section { SettingsFeatureRowList(placement: .top, context: rowContext) }
+                }
                 // Plan: the current plan and the App Store plans screen; nothing
                 // when the root injected no billing model (billing off in v1,
                 // BillingGate; mock, DEBUG, staging).

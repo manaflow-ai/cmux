@@ -17,6 +17,8 @@ struct SettingsRowContext {
 struct SettingsFeatureRows: Identifiable, Sendable {
     /// The section the rows sit in, after that section's own rows.
     enum Placement: Sendable {
+        /// A section of their own, right under the account.
+        case top
         /// The untitled section with Chief Calls, Terminal, Browser and Composer: after Compact workspace list.
         case general
         /// Developer (DEBUG and Demo builds only): after "Demo at next launch".

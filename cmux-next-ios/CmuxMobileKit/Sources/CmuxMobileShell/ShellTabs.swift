@@ -122,6 +122,8 @@ private struct SettingsTabContent: View {
         ) {
             SidebarToolbarItem(sidebar: shell.sidebar)
         }
+        // cmux Wrapped reads the account's Macs through the live backend (nil in mock mode).
+        .cmuxWrappedSource(shell.creator.backend as? any WrappedSessionSource)
     }
 }
 

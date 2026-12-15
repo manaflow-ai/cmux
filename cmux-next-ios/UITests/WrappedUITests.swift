@@ -1,0 +1,139 @@
+import UIKit
+import XCTest
+
+/// cmux Wrapped (Settings → cmux Wrapped) on the DEBUG fixture year (`-cmux-mobile-wrapped-fixture`): every card
+/// in light and dark, at the default and the largest accessibility text size, the day-one deck of a new
+/// account, the unreachable screen, and one played-through tour. Each capture is a screenshot attachment
+/// named `wrapped~<case>~<nn>-<card>`; `testTour` marks `WRAPPED clip=tour event=start|end t=EPOCH` so a `video`
+/// run's recording cuts into the flow (`cmux-next-ios-sim.sh test ui=WrappedUITests video`).
+final class WrappedUITests: XCTestCase {
+    private static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+    private static let fullDeck = ["intro", "agents", "turns", "rhythm", "busiestDay", "streak", "clock", "projects",
+                                   "harnesses", "models", "pullRequests", "firstChat", "setup", "summary"]
+
+    override func setUp() { continueAfterFailure = true }
+
+    @MainActor
+    private func launch(fixture: String, look: XCUIDevice.Appearance, paused: Bool = true, extra: [String] = []) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.appearance = look
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
+                                "-cmux-mobile-tab", "settings", "-cmux-mobile-wrapped",
+                                "-cmux-mobile-wrapped-fixture", fixture] + (paused ? ["-cmux-mobile-wrapped-paused"] : []) + extra
+        app.launch()
+        app.passFirstRunSetup(appearTimeout: 1)
+        return app
+    }
+
+    /// Waits for the story (its close button), then for the fixture's read and the first card's entrance.
+    @MainActor
+    @discardableResult
+    private func story(_ app: XCUIApplication) -> Bool {
+        let pause = app.buttons["wrapped.pause"]
+        guard pause.waitForExistence(timeout: 40) else {
+            XCTFail("no Wrapped story\n\(app.debugDescription)")
+            return false
+        }
+        // The cards' entrance animations have no signal to wait on.
+        Self.settle(2.2)
+        return true
+    }
+
+    @MainActor func testCardsDark() { captureDeck(look: .dark, name: "dark", extra: []) }
+    @MainActor func testCardsLight() { captureDeck(look: .light, name: "light", extra: []) }
+    @MainActor func testCardsLargestTextDark() { captureDeck(look: .dark, name: "ax-dark", extra: Self.largestText) }
+    @MainActor func testCardsLargestTextLight() { captureDeck(look: .light, name: "ax-light", extra: Self.largestText) }
+
+    /// A new account: no session this year, so the day-one deck (intro, day one, setup, share card).
+    @MainActor func testNewAccount() {
+        for (look, name) in [(XCUIDevice.Appearance.dark, "empty-dark"), (.light, "empty-light")] {
+            let app = launch(fixture: "empty", look: look)
+            guard story(app) else { app.terminate(); continue }
+            walk(app, cards: ["intro", "fresh", "setup", "summary"], name: name)
+            XCTAssertTrue(app.buttons["wrapped.share"].waitForExistence(timeout: 5), "\(name): no Share on the share card")
+            app.terminate()
+        }
+    }
+
+    /// No Mac could be read: the reason and Try Again, never a card with made-up numbers.
+    @MainActor func testUnreachable() {
+        for (look, name) in [(XCUIDevice.Appearance.dark, "unreachable-dark"), (.light, "unreachable-light")] {
+            let app = launch(fixture: "unreachable", look: look)
+            XCTAssertTrue(app.buttons["wrapped.retry"].waitForExistence(timeout: 30), "\(name): no Try Again")
+            XCTAssertFalse(app.buttons["wrapped.pause"].exists, "\(name): a story with no Mac read")
+            Self.settle(1)
+            capture(name: "wrapped~\(name)~00-unreachable")
+            app.terminate()
+        }
+    }
+
+    /// The whole flow as a person sees it: cards advance on their own, a tap moves on, the share card ends it,
+    /// Replay starts over, Close leaves.
+    @MainActor func testTour() {
+        let app = launch(fixture: "full", look: .dark, paused: false)
+        let close = app.buttons["wrapped.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 40), "no Wrapped")
+        mark("start")
+        // Two cards on their own (7 s each), then tap through the rest at a reading pace.
+        Self.settle(15)
+        for _ in 0..<14 where !app.buttons["wrapped.share"].exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.55)).tap()
+            Self.settle(3.2)
+        }
+        XCTAssertTrue(app.buttons["wrapped.share"].waitForExistence(timeout: 10), "the tour never reached the share card")
+        Self.settle(2)
+        capture(name: "wrapped~tour~share")
+        app.buttons["wrapped.replay"].tap()
+        Self.settle(3)
+        capture(name: "wrapped~tour~replayed")
+        close.tap()
+        XCTAssertTrue(app.buttons["settings.wrapped"].waitForExistence(timeout: 10), "Close did not go back to Settings")
+        Self.settle(1)
+        capture(name: "wrapped~tour~settings-row")
+        mark("end")
+        app.terminate()
+    }
+
+    @MainActor
+    private func captureDeck(look: XCUIDevice.Appearance, name: String, extra: [String]) {
+        let app = launch(fixture: "full", look: look, extra: extra)
+        guard story(app) else { app.terminate(); return }
+        walk(app, cards: Self.fullDeck, name: name)
+        XCTAssertTrue(app.buttons["wrapped.share"].exists, "\(name): the deck did not end on the share card")
+        app.terminate()
+    }
+
+    /// Captures each card, tapping the right side to move on (the story is paused, so nothing moves by itself).
+    @MainActor
+    private func walk(_ app: XCUIApplication, cards: [String], name: String) {
+        for (position, card) in cards.enumerated() {
+            capture(name: String(format: "wrapped~%@~%02d-%@", name, position, card))
+            guard position < cards.count - 1 else { break }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.6)).tap()
+            Self.settle(2.4)
+        }
+    }
+
+    @MainActor
+    private func capture(name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func mark(_ event: String) {
+        let line = "WRAPPED clip=tour event=\(event) t=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+        print(line)
+        let attachment = XCTAttachment(string: line)
+        attachment.name = "wrapped-clip-\(event)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private static func settle(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
