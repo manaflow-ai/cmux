@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49570547732",
+  "recorded_at": "2026-12-15T15:18:57Z",
+  "reason": "cmux-tui 1f9a3a322638 changes the image's cmux-tui (pinned e9746e884662)",
+  "dry_run": false,
+  "cmux_tui": "1f9a3a322638815b5de684d146cb6ccf38aa5337",
+  "fixes": [
+    {
+      "sha": "1f9a3a322638815b5de684d146cb6ccf38aa5337",
+      "mergedAt": "2026-12-15T14:18:21Z",
+      "subject": "acpmux: install_gone_exit reads its test override in every build, not only Debug (#84192)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T15:18:57Z",
+    "snapshot_id": "sh-2636ff987abd429f9ffe4d1d0c10461a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49570547732): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "19deb06bf69f1d2a3cbfc7b3236578fde348f3d1",
+    "image": "cloud-native-auto-1f9a3a32-49570547732-1",
+    "revision": "ci-49570547732-1",
+    "at": "2026-12-15T15:18:57Z"
+  },
+  "rolled_back": false
+}
