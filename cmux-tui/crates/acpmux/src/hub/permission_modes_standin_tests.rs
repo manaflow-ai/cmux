@@ -3,8 +3,11 @@
 //! mode... do we need to do that for some of the other models that don't have that as well?").
 //! The modes below are what each agent's `session/new` answered on 2026-12-14.
 use super::of_probed;
+use crate::config::{Config, HarnessProfile};
+use crate::hub::Hub;
 use crate::hub::start_mode::{
-    SYNTHETIC_FULL_ACCESS_ID, full_access_mode, full_access_standin, start_full_access,
+    SYNTHETIC_FULL_ACCESS_ID, asking_mode, asks, full_access_mode, full_access_standin,
+    mode_below_full_access, start_full_access,
 };
 use serde_json::{Value, json};
 
@@ -41,7 +44,11 @@ fn harnesses_that_ask_with_no_full_access_mode_offer_cmux_full_access() {
         let mut want = owned(offered);
         want.push(SYNTHETIC_FULL_ACCESS_ID.to_owned());
         assert_eq!(ids(&got), want, "{family}");
-        assert_eq!(full_access_standin(family, &owned(offered)).as_deref(), Some(backing), "{family}");
+        assert_eq!(
+            full_access_standin(family, &owned(offered)).as_deref(),
+            Some(backing),
+            "{family}"
+        );
     }
     // Grok's and Cursor's Ask (questions only, no edits or commands) never backs Full access.
     assert_eq!(full_access_standin("grok", &owned(&["plan", "ask"])), None);
@@ -75,5 +82,68 @@ fn only_the_person_picks_full_access_on_the_new_stand_ins() {
         start_full_access("antigravity", &owned(&["default", "auto"])).as_deref(),
         Some(SYNTHETIC_FULL_ACCESS_ID)
     );
-    assert_eq!(start_full_access("muse", &owned(&["allowAll", "onRequest"])).as_deref(), Some("allowAll"));
+    assert_eq!(
+        start_full_access("muse", &owned(&["allowAll", "onRequest"])).as_deref(),
+        Some("allowAll")
+    );
+}
+
+/// Grok (`grok agent stdio` 2.0.15) and Cursor (`cursor-agent acp` 2026.12.10) both expose an
+/// `ask` mode that is read-only Q&A ("no edits or command execution"), not "asks before each
+/// change". At `defaultPermissionMode = "ask"`, leaving full access, or local asking checks,
+/// acpmux must pick `default` (Grok) / `agent` (Cursor) instead of falling back to Q&A `ask`,
+/// without changing remote Web eligibility (`web_modes::WebModeTable`).
+#[tokio::test]
+async fn grok_and_cursor_ask_start_mode_uses_agent_not_readonly_qa_ask() {
+    let grok = owned(&["default", "plan", "ask"]);
+    let cursor = owned(&["agent", "plan", "ask"]);
+    assert_eq!(asking_mode("grok", &grok).as_deref(), Some("default"));
+    assert_eq!(asking_mode("cursor", &cursor).as_deref(), Some("agent"));
+    assert_eq!(mode_below_full_access("grok", &grok).as_deref(), Some("default"));
+    assert_eq!(mode_below_full_access("cursor", &cursor).as_deref(), Some("agent"));
+    assert!(asks("default", "grok"));
+    assert!(asks("agent", "cursor"));
+    // Local asking mapping never opens remote Web eligibility.
+    let web = crate::web_modes::WebModeTable::default();
+    assert!(web.modes("grok").is_empty());
+    assert!(web.modes("cursor").is_empty());
+
+    let mut cfg = Config::default();
+    cfg.default_permission_mode = Some("ask".into());
+    let grok_profile: HarnessProfile =
+        serde_json::from_value(json!({"kind": "acp", "argv": ["grok", "agent", "stdio"]})).unwrap();
+    let cursor_profile: HarnessProfile =
+        serde_json::from_value(json!({"kind": "acp", "argv": ["cursor-agent", "acp"]})).unwrap();
+    cfg.harnesses.insert("grok".into(), grok_profile);
+    cfg.harnesses.insert("cursor".into(), cursor_profile);
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    {
+        let mut probed = hub.probed_choices.lock().unwrap();
+        probed.insert("grok".into(), (Some(modes(&["default", "plan", "ask"])), None));
+        probed.insert("cursor".into(), (Some(modes(&["agent", "plan", "ask"])), None));
+    }
+
+    let grok_start = hub.start_mode_answer(Some("grok".into()), None, None, false).await.unwrap();
+    assert_eq!(grok_start["modeId"], json!("default"), "grok: {grok_start}");
+    let cursor_start =
+        hub.start_mode_answer(Some("cursor".into()), None, None, false).await.unwrap();
+    assert_eq!(cursor_start["modeId"], json!("agent"), "cursor: {cursor_start}");
+
+    // Fresh daemon with only startup-probed choices must expose synthetic Full access in
+    // `_acpmux/harnesses` `reported.modes` so a New Tab can pick it before any chat opens.
+    let view = hub.harnesses_view().await;
+    for (name, expected_modes, own_start) in [
+        ("grok", vec!["default", "plan", "ask", SYNTHETIC_FULL_ACCESS_ID], "default"),
+        ("cursor", vec!["agent", "plan", "ask", SYNTHETIC_FULL_ACCESS_ID], "agent"),
+    ] {
+        let reported: Vec<&str> = view["harnesses"][name]["reported"]["modes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        assert_eq!(reported, expected_modes, "{name}: {view}");
+        assert_eq!(view["harnesses"][name]["reported"]["startModeId"], json!(own_start), "{name}");
+    }
+    hub.shutdown_all().await;
 }

@@ -65,9 +65,26 @@ pub fn with_verdicts(rows: &[HarnessHealth]) -> Vec<Value> {
 /// `rows`, a health check that may predate the harness's model probe, with each probe refusal
 /// since: a row whose sign-in reads unknown takes the sign-in a later probe's error names.
 pub fn with_probe_refusals(
-    rows: Vec<HarnessHealth>,
-    _probe_errors: &std::collections::HashMap<String, String>,
+    mut rows: Vec<HarnessHealth>,
+    probe_errors: &std::collections::HashMap<String, String>,
 ) -> Vec<HarnessHealth> {
+    for row in &mut rows {
+        let Some(error) = probe_errors.get(&row.id) else {
+            continue;
+        };
+        // The same rule a check applies to the probe error it sees (`mod.rs`): a sign-in the
+        // message names, never a transport failure; a known sign-in stays the check's.
+        if row.auth != Auth::Unknown
+            || (!super::names_sign_in(error) && !crate::recovery::probe_needs_person(error))
+        {
+            continue;
+        }
+        let auth = super::auth_failure(error);
+        if auth != Auth::Unknown {
+            row.auth = auth;
+            row.auth_detail = Some(error.clone());
+        }
+    }
     rows
 }
 
