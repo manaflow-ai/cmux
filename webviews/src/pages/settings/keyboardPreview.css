@@ -1,0 +1,116 @@
+/* Live keymap & ⌘1–⌘9 target strip preview at the top of Settings > Keyboard. */
+:root[data-settings-look="refined"] .settings .kb-preview-wrap {
+  margin-bottom: var(--ds-space-4);
+}
+
+:root[data-settings-look="refined"] .settings .kb-preview-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .kb-pane {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 3%, var(--polish-base));
+  border: 1px solid var(--look-line);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .kb-keys {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+}
+
+:root[data-settings-look="refined"] .settings .kb-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 22px;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: var(--ds-radius-sm);
+  background: var(--look-control-fill);
+  border: 1px solid var(--look-control-line);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-ink);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .kb-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .kb-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+  border: 1px solid var(--look-line);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+  white-space: nowrap;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .kb-slot[data-active] {
+  background: color-mix(in srgb, var(--polish-ink) 9%, transparent);
+  border-color: var(--look-control-line);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .kb-slot-hint {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .kb-slot-ellipsis {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  padding-inline: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .kb-meta {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  :root[data-settings-look="refined"] .settings .kb-preview-card {
+    grid-template-columns: 1fr;
+  }
+}
