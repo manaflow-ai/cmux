@@ -2,15 +2,16 @@ import AppKit
 
 /// The phone tab's iPhone Use status: while a real iPhone is shown and isn't ready over Bluetooth, one small glass
 /// row over the bottom of the screen says the single next step ("Allow cmux to use Bluetooth." with its button,
-/// "On your iPhone, open Settings > Bluetooth…"), and Dismiss (per phone, for this run of the app). Never a sheet,
-/// never a window; the same line shows in Settings > iPhone Use.
+/// "On your iPhone, open Settings > Bluetooth…"), All Steps… (Settings > iPhone Use, where the whole checklist shows)
+/// and Dismiss (per phone, for this run of the app). Never a sheet, never a window.
 @MainActor
 final class PhoneSetupLink {
     let label = NSTextField(labelWithString: "")
     let button = NSButton()
+    let steps = NSButton()
     let close = NSButton()
     private(set) lazy var view: NSView = {
-        let row = NSStackView(views: [label, button, close])
+        let row = NSStackView(views: [label, button, steps, close])
         row.orientation = .horizontal
         row.spacing = 6
         row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 6)
@@ -30,6 +31,11 @@ final class PhoneSetupLink {
         button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         button.contentTintColor = .controlAccentColor
         button.setAccessibilityIdentifier("phone.bluetoothStatus.allow")
+        steps.title = IPhoneBluetoothStatusStrings.showSteps
+        steps.isBordered = false
+        steps.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        steps.contentTintColor = .controlAccentColor
+        steps.setAccessibilityIdentifier("phone.bluetoothStatus.steps")
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: IPhoneBluetoothStatusStrings.dismiss)
         close.isBordered = false
         close.imageScaling = .scaleProportionallyDown
@@ -58,6 +64,8 @@ extension PhoneTabView {
         ])
         setupLink.button.target = self
         setupLink.button.action = #selector(allowBluetooth)
+        setupLink.steps.target = self
+        setupLink.steps.action = #selector(showSetupSteps)
         setupLink.close.target = self
         setupLink.close.action = #selector(dismissSetupLink)
         row.isHidden = true
@@ -81,6 +89,10 @@ extension PhoneTabView {
 
     @objc func allowBluetooth() {
         service.allowBluetooth?()
+    }
+
+    @objc func showSetupSteps() {
+        service.openIPhoneUseSettings?()
     }
 
     @objc func dismissSetupLink() {

@@ -34,6 +34,8 @@ public final class PhoneService {
     @ObservationIgnored public var statusReader: IPhoneBluetoothStatusReader?
     /// Asks for the one Bluetooth permission (the app sets it; nil: no button).
     @ObservationIgnored public var allowBluetooth: (@MainActor () -> Void)?
+    /// Opens Settings > iPhone Use, where the whole setup checklist shows (the app sets it; nil: no link).
+    @ObservationIgnored public var openIPhoneUseSettings: (@MainActor () -> Void)?
     /// Phones whose tab status line the person dismissed, for this run of the app.
     public var statusLineDismissed: Set<PhoneDeviceID> = []
     @ObservationIgnored private var statusReadAt: ContinuousClock.Instant?

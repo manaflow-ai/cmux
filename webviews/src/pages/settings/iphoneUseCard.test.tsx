@@ -149,3 +149,54 @@ test("the Bluetooth status shows the iPhone and its one next step, with Allow Bl
   expect(card(page.container)!.querySelector("[data-iphone-setup-open]")).toBeNull();
   page.unmount();
 });
+
+test("the setup checklist shows every step, marks the one to do now, and hides how-to lines of finished steps", async () => {
+  const page = await renderPage({ path: PATH });
+  await settle();
+  const step = (id: string, state: "done" | "current" | "todo" | "unknown") => ({
+    id,
+    state,
+    title: `${id} title`,
+    detail: `${id} how-to`,
+  });
+  const steps = [
+    step("trust", "done"),
+    step("macBluetooth", "done"),
+    step("allowBluetooth", "done"),
+    step("pair", "current"),
+    step("developerMode", "todo"),
+    step("assistiveTouch", "todo"),
+  ];
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone_use: {
+        ...saved,
+        status: { phone_name: "Aziz's iPhone", line: "Pair.", ready: false, allow_bluetooth: false, steps },
+      },
+    }),
+  );
+  await settle();
+  const items = [...card(page.container)!.querySelectorAll<HTMLElement>("[data-iphone-step]")];
+  expect(items.map((item) => item.dataset.iphoneStep)).toEqual(steps.map((s) => s.id));
+  expect(items.map((item) => item.dataset.state)).toEqual(steps.map((s) => s.state));
+  const current = card(page.container)!.querySelectorAll('[aria-current="step"]');
+  expect(current).toHaveLength(1);
+  expect(current[0]!.textContent).toContain("pair how-to");
+  page.unmount();
+});
+
+test("an app that sends no steps still shows the one status line and no checklist", async () => {
+  const page = await renderPage({ path: PATH });
+  await settle();
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone_use: { ...saved, status: { phone_name: "Aziz's iPhone", line: "Pair.", ready: false, allow_bluetooth: false } },
+    }),
+  );
+  await settle();
+  expect(card(page.container)!.querySelector("[data-iphone-status-line]")!.textContent).toBe("Pair.");
+  expect(card(page.container)!.querySelector("[data-iphone-step]")).toBeNull();
+  page.unmount();
+});

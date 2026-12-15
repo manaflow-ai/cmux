@@ -117,12 +117,14 @@ public final class PhoneTabView: NSView {
             picker.isEnabled = false
         } else {
             picker.isEnabled = true
-            for device in service.devices {
-                let title = "\(device.name) · \(device.osVersion)" + (device.mode == .device ? " · \(PhoneStrings.realDevice)" : "")
-                picker.addItem(withTitle: title)
-                picker.lastItem?.representedObject = device.id.description
+            for section in PhonePickerSection.sections(service.devices) {
+                if let header = section.header { picker.menu?.addItem(.sectionHeader(title: header)) }
+                for device in section.devices {
+                    picker.addItem(withTitle: device.pickerTitle)
+                    picker.lastItem?.representedObject = device.id.description
+                }
             }
-            if let deviceID, let index = service.devices.firstIndex(where: { $0.id == deviceID }) { picker.selectItem(at: index) }
+            if let deviceID { picker.selectItem(at: picker.indexOfItem(withRepresentedObject: deviceID.description)) }
         }
         let caps = selected.map(service.capabilities) ?? []
         let ready = selected?.state.isReady == true

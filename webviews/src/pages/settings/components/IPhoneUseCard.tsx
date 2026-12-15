@@ -4,15 +4,18 @@
 // the saved iPhone approvals from the host lists' `iphone_use`, live through
 // cmux.settings.host.changed, each with Forget, which runs the app action `phone.approval.forget`.
 // The Bluetooth status row shows the connected iPhone and its one next step (or Ready), with Allow
-// Bluetooth (the app action `phone.allowBluetooth`) when that is the step; no permission rows here.
+// Bluetooth (the app action `phone.allowBluetooth`) when that is the step, and under it the whole setup as a
+// checklist (owner 2026-12-14: one line alone left people unsure what comes next): each step done, now, still to
+// come, or one cmux can't read (AssistiveTouch). Still no window and no wizard; no permission rows here.
 import { useId } from "react";
 import { Button } from "../../../ui/Button";
 import { useRowState, useSettingsState, useStore } from "../context";
-import type { IPhoneUseApproval, IPhoneUseStatus } from "../ops";
+import type { IPhoneUseApproval, IPhoneUseStatus, IPhoneUseStep } from "../ops";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { RowFrame, RowStatus } from "./SettingRow";
 import { IPHONE_USE_MODE, IPHONE_USE_ROWS } from "../cardRows";
+import "../iphoneSteps.css";
 
 export { IPHONE_USE_MODE, IPHONE_USE_ROWS };
 
@@ -122,6 +125,37 @@ function Approvals({
   );
 }
 
+/** The setup checklist: every step in order, the current one marked, each with its one how-to line. */
+function Steps({ steps }: { steps: IPhoneUseStep[] }) {
+  const labelId = useId();
+  return (
+    <div className="iphone-steps">
+      <div className="iphone-steps-title" id={labelId}>
+        {t("settingsWindow.iphoneUse.steps")}
+      </div>
+      <ol className="iphone-steps-list" aria-labelledby={labelId}>
+        {steps.map((step) => (
+          <li
+            key={step.id}
+            className="iphone-step"
+            data-iphone-step={step.id}
+            data-state={step.state}
+            aria-current={step.state === "current" ? "step" : undefined}
+          >
+            <span className="iphone-step-mark" aria-label={t(`settingsWindow.iphoneUse.step.${step.state}`)}>
+              {step.state === "done" ? "✓" : step.state === "unknown" ? "?" : ""}
+            </span>
+            <span className="iphone-step-text">
+              <span className="iphone-step-title">{step.title}</span>
+              <span className="row-help iphone-step-detail">{step.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 /** The Bluetooth status: the connected iPhone's name and one line, its single next step or Ready, with Allow
  * Bluetooth (the app action `phone.allowBluetooth`) only when that is the step. No window, no wizard. */
 function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | undefined; disabled: boolean }) {
@@ -152,6 +186,7 @@ function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | unde
           </Button>
         )}
       </div>
+      {status.steps && status.steps.length > 0 && <Steps steps={status.steps} />}
     </div>
   );
 }

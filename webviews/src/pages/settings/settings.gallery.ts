@@ -250,6 +250,42 @@ const focusApprovals: PageFixtureStep = {
   selector: '[data-card="computer-use"] [data-approval] button',
   action: "focus",
 };
+/** The iPhone Use setup checklist as the app sends it (IPhoneBluetoothSteps.swift): steps before `current` done,
+ * `current` the one to do now (-1: none, a Bluetooth problem; 6: ready), AssistiveTouch a check once ready. */
+const IPHONE_STEPS: [string, string, string][] = [
+  ["trust", "Connect and trust", "Plug your iPhone into this Mac with a cable, unlock it and tap Trust."],
+  ["macBluetooth", "Turn on Bluetooth", "On this Mac: System Settings > Bluetooth."],
+  ["allowBluetooth", "Allow Bluetooth", "cmux becomes your iPhone’s keyboard and pointer. macOS asks once."],
+  ["pair", "Pair your iPhone", "On your iPhone: Settings > Bluetooth, tap “Aziz’s MacBook Pro”, then Pair."],
+  [
+    "developerMode",
+    "Turn on Developer Mode",
+    "On your iPhone: Settings > Privacy & Security > Developer Mode, then restart. Screenshots and opening apps need it.",
+  ],
+  [
+    "assistiveTouch",
+    "Show the pointer",
+    "On your iPhone: Settings > Accessibility > Touch > AssistiveTouch. cmux can’t check this one.",
+  ],
+];
+function iphoneSteps(current: number, doneBefore = current) {
+  return IPHONE_STEPS.map(([id, title, detail], index) => ({
+    id,
+    title,
+    detail,
+    state:
+      id === "assistiveTouch"
+        ? current >= 5
+          ? ("unknown" as const)
+          : ("todo" as const)
+        : index < doneBefore
+          ? ("done" as const)
+          : index === current
+            ? ("current" as const)
+            : ("todo" as const),
+  }));
+}
+
 const focusIPhoneUse: PageFixtureStep = {
   selector: '[data-card="iphone-use"] [data-iphone-mode][data-checked] input',
   action: "focus",
@@ -1622,7 +1658,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: null, line: "Plug in your iPhone with a cable.", ready: false, allow_bluetooth: false },
+        status: { phone_name: null, line: "Plug in your iPhone with a cable.", ready: false, allow_bluetooth: false, steps: iphoneSteps(0) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
@@ -1634,7 +1670,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "Plug in your iPhone, unlock it and tap Trust.", ready: false, allow_bluetooth: false },
+        status: { phone_name: "Aziz's iPhone", line: "Plug in your iPhone, unlock it and tap Trust.", ready: false, allow_bluetooth: false, steps: iphoneSteps(0) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
@@ -1646,7 +1682,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "Turn on Bluetooth on this Mac.", ready: false, allow_bluetooth: false },
+        status: { phone_name: "Aziz's iPhone", line: "Turn on Bluetooth on this Mac.", ready: false, allow_bluetooth: false, steps: iphoneSteps(1) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
@@ -1658,7 +1694,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "Allow cmux to use Bluetooth.", ready: false, allow_bluetooth: true },
+        status: { phone_name: "Aziz's iPhone", line: "Allow cmux to use Bluetooth.", ready: false, allow_bluetooth: true, steps: iphoneSteps(2) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
@@ -1670,7 +1706,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "On your iPhone, open Settings > Bluetooth and tap “Aziz’s MacBook Pro”, then Pair.", ready: false, allow_bluetooth: false },
+        status: { phone_name: "Aziz's iPhone", line: "On your iPhone, open Settings > Bluetooth and tap “Aziz’s MacBook Pro”, then Pair.", ready: false, allow_bluetooth: false, steps: iphoneSteps(3) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
@@ -1682,7 +1718,7 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it.", ready: false, allow_bluetooth: false },
+        status: { phone_name: "Aziz's iPhone", line: "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it.", ready: false, allow_bluetooth: false, steps: iphoneSteps(4) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
@@ -1694,11 +1730,29 @@ Object.assign(variants, {
       computer_use: computerUseReady,
       iphone_use: {
         approvals: [],
-        status: { phone_name: "Aziz's iPhone", line: "Ready. If no pointer shows, turn on AssistiveTouch: Settings > Accessibility > Touch.", ready: true, allow_bluetooth: false },
+        status: { phone_name: "Aziz's iPhone", line: "Ready. Ask an agent to use your iPhone, for example “take a screenshot of my iPhone”.", ready: true, allow_bluetooth: false, steps: iphoneSteps(5) },
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
-    note: "Ready, with the AssistiveTouch reminder.",
+    note: "Ready: every step done, AssistiveTouch left for the person to check, and what to ask an agent.",
+  }),
+  "iphone-use-status-problem": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: {
+          phone_name: "Aziz's iPhone",
+          line: "Update cmux to use iPhone Use: its Computer Use helper is too old.",
+          ready: false,
+          allow_bluetooth: false,
+          steps: iphoneSteps(-1, 2),
+        },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "A Bluetooth problem with no step of its own: Trust and Bluetooth done, the line says what is wrong.",
   }),
   "iphone-use-full-access": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },

@@ -522,7 +522,21 @@ export type IPhoneUseState = {
 
 /** A saved iPhone Use answer for a phone; `phone.approval.forget` (args `{phone}`) removes it.
  * `phone_id` is the phone's id (`dev:<udid>`), `name` its display name. */
-export type IPhoneUseStatus = { phone_name: string | null; line: string; ready: boolean; allow_bluetooth: boolean };
+export type IPhoneUseStatus = {
+  phone_name: string | null;
+  line: string;
+  ready: boolean;
+  allow_bluetooth: boolean;
+  /** The whole setup as a checklist, in order (host-localized); absent from an older app. */
+  steps?: IPhoneUseStep[];
+};
+/** One setup step: done, the one to do now (current), still to come (todo), or one cmux can't read (unknown). */
+export type IPhoneUseStep = {
+  id: string;
+  state: "done" | "current" | "todo" | "unknown";
+  title: string;
+  detail: string;
+};
 export type IPhoneUseApproval = { phone_id: string; name: string; decision: "always" | "never" | "deny" };
 
 /** A button of the Accounts part; host-localized. */

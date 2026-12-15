@@ -5,7 +5,9 @@ struct PhoneStrings {
     static var noPhones: String {
         t("phone.noPhones", "No phones. Add an iOS simulator in Xcode or an Android emulator in Android Studio.")
     }
-    static var realDevice: String { t("phone.realDevice", "Device") }
+    /// The picker's section headers: real phones, then simulators and emulators.
+    static var realPhones: String { t("phone.picker.devices", "Devices") }
+    static var simulators: String { t("phone.picker.simulators", "Simulators") }
     static var boot: String { t("phone.boot", "Boot") }
     static var booting: String { t("phone.booting", "Booting…") }
     static var home: String { t("phone.home", "Home") }
