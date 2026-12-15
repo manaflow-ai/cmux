@@ -3163,6 +3163,7 @@ jobs:
               cp "Resources/$resource" "$(dirname "$cli")/$resource"
             fi
           done
+          bash scripts/ci/stage-cli-version-source.sh "$cli" "$PWD"
           echo "CMUX_CLI_PATH=$cli" >> "$GITHUB_ENV"
           echo "Testing $cli"
 
@@ -3565,6 +3566,7 @@ jobs:
               cp "Resources/$resource" "$(dirname "$cli")/$resource"
             fi
           done
+          bash scripts/ci/stage-cli-version-source.sh "$cli" "$PWD"
           echo "CMUX_CLI_PATH=$cli" >> "$GITHUB_ENV"
           echo "Testing $cli"
 
