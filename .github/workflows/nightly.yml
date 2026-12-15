@@ -2583,19 +2583,9 @@ jobs:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
           ARCHS: ${{ needs.decide.outputs.compile_archs }}
         run: bash scripts/ci/nightly-steps/mobile-host-source-key.sh
-      - name: Leave the build slot to a newer nightly-next push
-        id: superseded
-        if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TIP_SHA: ${{ needs.decide.outputs.head_sha }}
-          REPOSITORY: ${{ github.repository }}
-          LOOP_RETRY: *same-loop-retry-47
-          SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
-        run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
       - name: Pack signing inputs and license source facts
         id: signing-inputs
-        if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true' && steps.superseded.outputs.superseded != 'true' && needs.decide.outputs.one_job != 'true' && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.continue_only != 'true'
+        if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true' && needs.decide.outputs.one_job != 'true' && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.continue_only != 'true'
         shell: bash
         timeout-minutes: 10
         env:
@@ -2607,7 +2597,10 @@ jobs:
           for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
             git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
           done
-          # The license source facts read the build's pins and its ghostty-next gitlinks.
+          # The license source facts read the build's pins and its ghostty-next gitlinks; the supersede
+          # check after this step runs this tree's scripts, so put the tree back on the way out.
+          orig="$(git rev-parse HEAD)"
+          trap 'git checkout -f --detach "$orig" >/dev/null 2>&1 || true' EXIT
           git checkout --detach "$BUILD_SHA"
           if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
             bash scripts/ci/init-submodule.sh ghostty-next
@@ -2644,6 +2637,16 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 1  # retention-class: handoff
+      - name: Leave the build slot to a newer nightly-next push
+        id: superseded
+        if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIP_SHA: ${{ needs.decide.outputs.head_sha }}
+          REPOSITORY: ${{ github.repository }}
+          LOOP_RETRY: *same-loop-retry-47
+          SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
+        run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
       - *drop-mirror-borrowing-git-store
 
   # Why: jobs/check-nightly-webviews.md
@@ -3192,7 +3195,7 @@ jobs:
         with:
           name: nightly-signing-inputs-${{ github.sha }}
           path: ${{ runner.temp }}/signing-inputs
-      - name: Admit this run's signing scripts by their digest
+      - name: Admit this run's signing scripts by their digest (lays scripts/ci, no checkout)
         id: signer-scripts
         if: always()
         shell: bash
