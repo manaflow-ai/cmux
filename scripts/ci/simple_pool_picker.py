@@ -29,8 +29,8 @@ shortest expected wait (expected_wait_minutes()) instead of a Blacksmith queue (
 blacksmith-12vcpu-macos-26 queued 5+ hours, about 95 PRs behind 318 queued
 runs). Only a run with no owned pool to wait on (a fork, owned pools off, an
 unread runner list) still takes the least-loaded Blacksmith label. An owned
-pick's retry_runner stays a Blacksmith label (_retry_label): it also carries
-the jobs the minis cannot run, and the bot's attempt 3.
+pick's retry_runner sends the bot's attempt 3 to Blacksmith unless every
+compatible pool is known dead. Then each job keeps its owned role.
 """
 
 from __future__ import annotations
@@ -210,13 +210,13 @@ class State:
     # waited behind the fleet once. Off unless the caller says so (main(), wait_on_owned()).
     wait_on_owned: bool = False
     # vars.CI_BLACKSMITH_MACOS (blacksmith_allowed()): off, a run an online owned pool can take waits there, never
-    # on a Blacksmith queue; its retry_runner stays the paid escape (_retry_label()).
+    # on a Blacksmith queue. The rescue bot can still use a live paid pool (_retry_label()).
     blacksmith_on: bool = True
 
 
 # The off switch for Blacksmith macOS (Leo, 2026-11-11: "just stop using blacksmith temporarily"), the same
 # repository variable feat-cmux-next's placement reads (next_macos_cascade.BLACKSMITH_SWITCH). Only `on`
-# lets a same-repository run that an owned pool can take be placed on, or retried on, a Blacksmith macOS
+# lets a same-repository run that an owned pool can take start on a Blacksmith macOS
 # label. On 2026-11-17, with it off, run 43990120167's compile admission waited on the owned light pool
 # and the shards it did not own took the Blacksmith retry_runner, blacksmith-12vcpu-macos-26: five hours queued.
 BLACKSMITH_SWITCH = "CI_BLACKSMITH_MACOS"
@@ -234,7 +234,7 @@ class Choice:
     xcode_app: str = ""
     owned: bool = False
     blocked: bool = False
-    # For an owned pick: the Blacksmith pool rescue attempt 3 moves its jobs to.
+    # For an owned pick, the paid rescue pool. Empty lets each job keep its owned role.
     retry_label: str = ""
     # For a run that overflows to the 6vcpu macOS 26 pool: a free 12vcpu slot
     # for its compile admission, the job every other one waits on.
@@ -344,22 +344,16 @@ def _xcode_version(path: str) -> tuple[int, ...]:
 def _retry_label(state: State, owned: Pool) -> str:
     """Choose a Blacksmith rescue image with the owned pool's Xcode when known.
 
-    It stays a Blacksmith label even when every one is full, and whatever vars.CI_BLACKSMITH_MACOS says:
-    ci-macos.yml sends an owned run's jobs the minis cannot run (the SDK 15 helper build, for one) to
-    pr_retry_runner, so an owned label here would fail them, and github-actions[bot]'s attempt 3 (the
-    rescue's OWNED_WAIT_BOUND_SECONDS move) takes it to leave the owned queue: an owned label here would
-    put that escape back in the queue it left, with nothing bounding the wait. A free, moving label comes
-    first (_pick_blacksmith). With the switch off, write_outputs() names every job in owned_jobs instead,
-    so no other job reads this label.
+    The bot can leave the owned queue even with the switch off or a full paid pool.
+    If every compatible pool is dead, an empty retry lets ci-macos.yml fall through
+    to each job's own root, GUI or side runner. The SDK 15 helper has its own route.
     """
     wanted = _xcode_version(owned.xcode_app)
-    if wanted:
-        matching = tuple(pool for pool in state.blacksmith if _xcode_version(pool.xcode_app) == wanted)
-        if matching:
-            lane = _pick_blacksmith(dataclasses.replace(state, blacksmith=matching))
-            return lane.label if lane.label and not lane.blocked else state.fallback
-    lane = _pick_blacksmith(dataclasses.replace(
-        state, blacksmith=tuple(pool for pool in state.blacksmith if not pool.xcode_app)))
+    matching = tuple(pool for pool in state.blacksmith if wanted and _xcode_version(pool.xcode_app) == wanted)
+    candidates = matching or tuple(pool for pool in state.blacksmith if not pool.xcode_app)
+    if candidates and all(pool.dead for pool in candidates):
+        return ""
+    lane = _pick_blacksmith(dataclasses.replace(state, blacksmith=candidates))
     return lane.label if lane.label and not lane.blocked else state.fallback
 
 
@@ -812,7 +806,7 @@ def write_outputs(choice: Choice, jobs: int, path: str | None = None,
             if lane not in owned_jobs and not (lane == "swift-package" and helper_build):
                 owned_jobs.append(lane)
     values.update(runner=choice.label, xcode_app=choice.xcode_app,
-                  retry_runner=choice.retry_label if choice.owned and choice.retry_label else choice.label,
+                  retry_runner=choice.retry_label if choice.owned else choice.label,
                   # ci-macos.yml's shards read pr_shard_runner before pr_gui_runner, so on a pool with a gui
                   # label this stays empty: there the shards take the gui label, one runner per mini, and wait
                   # in GitHub's queue for a mini whose gui token is free. On the pool label (60 slots, up to 11
