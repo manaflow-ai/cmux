@@ -12,7 +12,8 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use super::{ForeignEntry, Ordered, edit_file, render_json};
+use super::super::{ForeignEntry, Ordered, render_json};
+use super::edit_file;
 
 /// How an agent's config holds its MCP servers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

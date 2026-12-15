@@ -576,7 +576,7 @@ impl Backend for LiveBackend {
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command_args) = super::parse_globals(args).ok()?;
     let (scope, rest) = command_args.split_first()?;
-    (scope == "mcp").then(|| run(global, rest))
+    (scope == "mcp").then(|| super::setup::mcp_install::run_or(global, rest, run))
 }
 
 /// `cmux [global options] mcp <command>`.
@@ -584,12 +584,8 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
     let usage = messages::messages().usage;
     match args {
         [flag] if matches!(flag.as_str(), "-h" | "--help" | "help") => {
-            println!("{usage}\n\n{}", super::setup::mcp_install::USAGE);
+            println!("{usage}");
             0
-        }
-        // Terminal agents' own configs: `setup/mcp_install.rs`.
-        rest if super::setup::mcp_install::owns(rest) => {
-            super::setup::mcp_install::run(&global, rest)
         }
         [command] if command == "serve" => serve(global, true),
         [command, flag] if command == "serve" && flag == "--all-tools" => serve(global, false),

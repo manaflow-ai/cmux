@@ -28,9 +28,10 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use acpmux::desktop_link::{self, ServerFile};
+use acpmux::desktop_link::GUEST_ENV as LINK_GUEST_ENV;
+use acpmux::desktop_link::write::server::{self as desktop_link, ServerFile};
 use serde_json::{Value, json};
 
 use super::super::agents_doctor::on_path;
@@ -47,11 +48,11 @@ const SERVE: [&str; 2] = ["mcp", "serve"];
 /// The suffix of the copy kept of a file before cmux changes it.
 const BACKUP_SUFFIX: &str = ".cmux-backup";
 /// The env key of the guest entry `cmux acp desktop link` writes (acpmux `desktop_link.rs`).
-const GUEST_ENV: &str = desktop_link::GUEST_ENV;
+const GUEST_ENV: &str = LINK_GUEST_ENV;
 /// The longest a `claude mcp` call may take.
 const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(in crate::cli) const USAGE: &str = "usage: cmux mcp status | install [AGENT ...] [--dry-run] [--yes] | uninstall [AGENT ...] [--dry-run] | verify AGENT
+const USAGE: &str = "usage: cmux mcp status | install [AGENT ...] [--dry-run] [--yes] | uninstall [AGENT ...] [--dry-run] | verify AGENT
   status     Which terminal agents are on this Mac and which have cmux's MCP server
   install    Add cmux's MCP server (cmux mcp serve) to each agent's own config; no AGENT: every
              agent found. Shows the change first and asks (--yes: do not ask; --dry-run: only show)
@@ -552,54 +553,23 @@ fn claude_write(env: &Env, found: &Found, entry: Option<&Value>) -> Result<(), S
     Ok(())
 }
 
-/// Runs `program` with `args` within [`CLI_TIMEOUT`]; its stderr's last line is the error.
+/// Runs `program` with `args` within [`CLI_TIMEOUT`] (`cmux_process`: at the bound its process
+/// group is ended); its stderr's last line is the error.
 fn run_bounded(program: &Path, args: &[&str]) -> Result<(), String> {
-    use std::io::Read as _;
     let line = std::iter::once(program.display().to_string())
         .chain(args.iter().map(|a| quote_arg(a)))
         .collect::<Vec<_>>()
         .join(" ");
-    let mut child = std::process::Command::new(program)
+    let out = cmux_process::Command::new(program)
         .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
+        .output_within(CLI_TIMEOUT)
         .map_err(|error| format!("`{line}`: {error}"))?;
-    let stderr = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            text
-        })
-    });
-    let deadline = Instant::now() + CLI_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                // A bounded wait for one child, polled in 20 ms steps: std has no wait with a
-                // timeout (as `setup/mcp.rs` `run_cli`).
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("`{line}` did not finish in {}s", CLI_TIMEOUT.as_secs()));
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("`{line}`: {error}"));
-            }
-        }
-    };
-    if status.success() {
+    if out.status.success() {
         return Ok(());
     }
-    let text = stderr.and_then(|reader| reader.join().ok()).unwrap_or_default();
+    let text = String::from_utf8_lossy(&out.stderr);
     let last = text.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim().to_owned();
-    Err(format!("`{line}` failed ({status}): {last}"))
+    Err(format!("`{line}` failed ({}): {last}", out.status))
 }
 
 /// The report of `status`.
@@ -670,15 +640,28 @@ fn parse(args: &[String]) -> Result<Request, String> {
     Ok(request)
 }
 
+/// `cmux mcp …`: these commands, else `serve` and `tools` (`fallback`, cli/mcp.rs).
+pub(in crate::cli) fn run_or(
+    global: GlobalArgs,
+    args: &[String],
+    fallback: impl FnOnce(GlobalArgs, &[String]) -> i32,
+) -> i32 {
+    if owns(args) { run(&global, args) } else { fallback(global, args) }
+}
+
 /// Whether `args` (after `mcp`) is one of these commands.
-pub(in crate::cli) fn owns(args: &[String]) -> bool {
+fn owns(args: &[String]) -> bool {
     args.first()
         .is_some_and(|verb| matches!(verb.as_str(), "status" | "install" | "uninstall" | "verify"))
 }
 
 /// `cmux [global options] mcp status|install|uninstall|verify …`.
-pub(in crate::cli) fn run(global: &GlobalArgs, args: &[String]) -> i32 {
+fn run(global: &GlobalArgs, args: &[String]) -> i32 {
     let json_out = matches!(global.output, OutputMode::Json | OutputMode::JsonLines);
+    if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+        println!("{USAGE}");
+        return 0;
+    }
     let request = match parse(args) {
         Ok(request) => request,
         Err(why) => {

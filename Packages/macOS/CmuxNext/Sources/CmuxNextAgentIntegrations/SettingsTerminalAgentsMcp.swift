@@ -83,9 +83,9 @@ public final class SettingsTerminalAgentsMcp: PageProvider {
                 let row = answer?["agents"]?.arrayValue?.first
                 if let preview = row?["preview"], preview != .null {
                     previews[id] = preview
-                    errors[id] = nil
+                    if errors[id] != nil { errors[id] = nil }
                 } else {
-                    previews[id] = nil
+                    if previews[id] != nil { previews[id] = nil }
                     errors[id] = Self.refusal(answer, id: id) ?? "The change could not be prepared."
                 }
             } else {
@@ -109,8 +109,8 @@ public final class SettingsTerminalAgentsMcp: PageProvider {
             let reply = try? await awaitConcurrently({ try await runCLI(cli, ["--json", "mcp", action] + ids) })
             let answer = reply.flatMap { try? JSONValue.parse($0.1) }
             for id in ids {
-                previews[id] = nil
-                checks[id] = nil
+                if previews[id] != nil { previews[id] = nil }
+                if checks[id] != nil { checks[id] = nil }
                 errors[id] = answer == nil ? "cmux did not answer." : Self.refusal(answer, id: id)
             }
             await refresh()

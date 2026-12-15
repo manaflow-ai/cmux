@@ -4,7 +4,7 @@
 //! running cmux app (`app ping`), since a server that starts but finds no app answers every tool
 //! with an error. Bounded throughout: a server that never answers is reported, not waited on.
 
-use std::io::{BufRead as _, Write as _};
+use std::io::{BufRead as _, Write};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -103,13 +103,16 @@ pub(super) fn verify(env: &Env, agent: Agent) -> Value {
     report
 }
 
-/// `initialize` and `tools/list` over the server's stdio; its tools.
+/// `initialize` and `tools/list` over the server's stdio; its tools. The server is a
+/// `cmux_process` child (ended with its process group when this returns), and its stdout is read
+/// on a scoped thread, joined once the child is gone, so a server that never answers is a timeout
+/// here, not a hang.
 fn handshake(
     command: &str,
     args: &[String],
     vars: &[(String, String)],
 ) -> Result<Vec<Value>, String> {
-    let mut child = std::process::Command::new(command)
+    let mut child = cmux_process::Command::new(command)
         .args(args)
         .envs(vars.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::piped())
@@ -117,25 +120,28 @@ fn handshake(
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|error| format!("could not start {command}: {error}"))?;
-    let result = talk(&mut child);
-    let _ = child.kill();
-    let _ = child.wait();
-    result
-}
-
-fn talk(child: &mut std::process::Child) -> Result<Vec<Value>, String> {
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
-    // Lines on their own thread, so a server that never answers is a timeout here, not a hang.
     let (tx, rx) = mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
             }
-        }
-    });
+        });
+        let result = talk(&mut stdin, &rx);
+        // The reader ends when the pipe closes: end the server before the scope joins it.
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        result
+    })
+}
+
+fn talk(stdin: &mut impl Write, rx: &mpsc::Receiver<String>) -> Result<Vec<Value>, String> {
     let deadline = Instant::now() + HANDSHAKE;
     let mut send = |message: Value| -> Result<(), String> {
         writeln!(stdin, "{message}")
@@ -150,10 +156,10 @@ fn talk(child: &mut std::process::Child) -> Result<Vec<Value>, String> {
             "clientInfo": {"name": "cmux-mcp-verify", "version": "1"},
         },
     }))?;
-    answer(&rx, 1, deadline)?;
+    answer(rx, 1, deadline)?;
     send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
     send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))?;
-    let list = answer(&rx, 2, deadline)?;
+    let list = answer(rx, 2, deadline)?;
     Ok(list["tools"].as_array().cloned().unwrap_or_default())
 }
 
@@ -186,29 +192,19 @@ fn answer(rx: &mpsc::Receiver<String>, id: u64, deadline: Instant) -> Result<Val
 
 /// `<command> app ping` with the entry's env: whether that cmux reaches its running app.
 fn ping(command: &Path, vars: &[(String, String)]) -> Result<(), String> {
-    let mut child = std::process::Command::new(command)
+    let status = cmux_process::Command::new(command)
         .args(["--json", "app", "ping"])
         .envs(vars.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|error| format!("could not run {}: {error}", command.display()))?;
-    let deadline = Instant::now() + PING;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) => return Err("cmux is not running (open cmux, then test again)".into()),
-            Ok(None) if Instant::now() < deadline => {
-                // A bounded wait for one child, polled in 20 ms steps: std has no wait with a
-                // timeout.
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) | Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("cmux did not answer in {}s", PING.as_secs()));
-            }
+        .status_within(PING);
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => Err("cmux is not running (open cmux, then test again)".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+            Err(format!("cmux did not answer in {}s", PING.as_secs()))
         }
+        Err(error) => Err(format!("could not run {}: {error}", command.display())),
     }
 }
