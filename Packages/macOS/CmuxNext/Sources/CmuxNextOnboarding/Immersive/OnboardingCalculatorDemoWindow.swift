@@ -5,7 +5,7 @@ import QuartzCore
 
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
 /// driven by the shared `AgentCursorKite` (`CmuxAgentCursorKit`) pointer used by Browser Use and
-/// desktop Computer Use, with critically damped CoreAnimation glides, comet trail, click ripples,
+/// desktop Computer Use, with critically damped CoreAnimation motion, click ripples,
 /// tactile key presses, live readout updates, and synced `mouse-click.wav` SFX. Completely
 /// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
@@ -473,7 +473,7 @@ private final class CalculatorCursorOverlayView: NSView {
 
     @discardableResult
     func glide(to target: CGPoint, animated: Bool, speed: Double) -> CFTimeInterval {
-        kite.glide(to: target, animated: animated, speed: speed)
+        kite.glide(to: target, animated: animated, speed: speed, trail: false)
     }
 
     func pulseClick(animated: Bool) {

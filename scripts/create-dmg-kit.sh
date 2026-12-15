@@ -17,6 +17,10 @@ case "${1:-}" in
   pack)
     prefix="${npm_config_prefix:-$RUNNER_TEMP/npm-global}"
     [[ -f "$prefix/lib/node_modules/create-dmg/cli.js" ]] || { echo "no create-dmg under $prefix" >&2; exit 1; }
+    # RUNNER_TEMP is reused by persistent self-hosted runners. Stage each kit in
+    # a fresh directory so a prior pack cannot add stale or nested node modules.
+    kit="$(mktemp -d "$RUNNER_TEMP/create-dmg-kit.XXXXXX")"
+    trap 'rm -rf -- "$kit"' EXIT
     mkdir -p "$kit/bin"
     cp -L "$(command -v node)" "$kit/bin/node"
     cp -R "$prefix/lib" "$kit/lib"
@@ -33,6 +37,9 @@ EOF
   run)
     shift
     [[ $# -gt 0 ]] || { echo "usage: create-dmg-kit.sh run CMD..." >&2; exit 2; }
+    # A signer can reuse RUNNER_TEMP too. Extract into an empty directory so
+    # the tool and its dependencies always come from this kit archive.
+    rm -rf -- "$kit"
     mkdir -p "$kit"
     tar -C "$kit" -xzf "$kit_tar"
     [[ -x "$kit/bin/create-dmg" ]] || { echo "$kit_tar holds no bin/create-dmg" >&2; exit 1; }

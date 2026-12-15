@@ -1,6 +1,6 @@
 {
   "workflow": "nightly.yml",
   "job": "recover-nightly-next-notarization",
-  "step": "Initialize cmux-next notices submodule",
+  "step": "Admit this run's signing scripts by their digest (no checkout, no git token)",
   "plumbing": true
 }
