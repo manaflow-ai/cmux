@@ -210,19 +210,23 @@ pub(super) fn default_capacity_wait(index: usize, session_id: &str) -> u64 {
 /// Gateway: upstream request failed"): the gateway or its upstream is down, and the outage ends
 /// when it answers again. On 2026-12-14 two Codex lanes used up every configured attempt on that
 /// 502 and sat failed, their work lost to an API fault. Every other transport error (a dropped stream, a reset
-/// connection) keeps its configured attempts. Off (`[]`) stays off.
+/// connection) keeps its configured attempts. An explicit empty wait list still leaves capacity and
+/// 429 outages parked with the built-in backoff, while finite retries for other errors remain off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
-    let outage = match reason {
-        RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
+    match reason {
+        // Capacity and HTTP 429 are durable outages. They must not turn into a dead lane merely
+        // because a caller disabled finite retry waits with `[]`.
+        RetryReason::Capacity | RetryReason::RateLimit => true,
+        RetryReason::Disk => !delays.is_empty(),
         RetryReason::Transport => {
-            super::turn_errors::is_refused_connection(error)
+            let outage = super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
                 || super::turn_errors::is_route_account_signed_out(error)
-                || super::turn_errors::is_gateway_error(error)
+                || super::turn_errors::is_gateway_error(error);
+            outage && !delays.is_empty()
         }
         RetryReason::AgentExited | RetryReason::Context => false,
-    };
-    outage && !delays.is_empty()
+    }
 }
 
 /// The wait before capacity attempt `index` (from 0): the configured wait, at most

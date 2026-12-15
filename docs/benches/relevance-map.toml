@@ -6036,6 +6036,7 @@ tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.t
 [[unit]]
 name = "scripts:code-index"
 paths = ["scripts/code-index/**"]
+tests = ["python3 tests/test_code_index_module_maps.py", "python3 tests/test_code_index_swift_scip.py"]
 
 [[unit]]
 name = "scripts:dev"

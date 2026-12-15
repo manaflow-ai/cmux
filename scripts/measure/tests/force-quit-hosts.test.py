@@ -27,6 +27,11 @@ expect('python3 scripts/ci/quit_gamut_check.py --dmg "$out/$side.dmg"' in gamut,
 expect('out="$PWD/.build/quit-gamut"' in gamut, "quit-gamut.sh's output folder")
 done = subprocess.run(["bash", str(ROOT / "scripts/measure/force-quit-hosts.sh")], capture_output=True, text=True)
 expect(done.returncode == 2 and "head= is required" in done.stderr, "no head= is refused")
+# Fleet job a02b2398: a cold base build outgrew quit-gamut's default budget, and a fleet step's env is closed, so the
+# budget is an arg the wrapper passes on.
+done = subprocess.run(["bash", str(ROOT / "scripts/measure/force-quit-hosts.sh"), "build_timeout=4800"],
+                      capture_output=True, text=True)
+expect(done.returncode == 2 and "head= is required" in done.stderr, "build_timeout= is passed on, not refused")
 
 expect("forcequit" in q.PATHS, "forcequit is a quit path")
 expect(q.quit_app is f.quit_app and q.Gamut.round is f.round_ and q.Gamut.record_start is f.record_start,

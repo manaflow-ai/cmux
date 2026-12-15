@@ -228,7 +228,7 @@ def run_checks() -> None:
     workflow_jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
     workflow_sha = "${{ github.sha }}"
     matrix_tools = {
-        ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/language_boundaries.py", "scripts/ci/github_refusal.py",
+        ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
         "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
         "scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh",
         "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
@@ -357,7 +357,22 @@ def run_checks() -> None:
           "publish-nightly's `sparse-checkout: scripts` is the tooling checkout")
 
     shipping = [name for name, body in blocks.items() if name not in exempt and "actions/checkout@" in body]
-    for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly", "build-nightly-ghostty-cli-helper"):
+    # The signer consumes the prepared app and its scripts/inputs pack. It must not
+    # fetch the source tree or a host git mirror, since signing is isolated from
+    # compilation and source reads. Its trusted controls checkout is handled below.
+    signer = blocks.get("build-sign-notarize-nightly", "")
+    signer_needs = re.search(r"^    needs: \[(.*)\]", signer, re.MULTILINE)
+    check(bool(signer_needs) and RESOLVE in signer_needs.group(1),
+          "build-sign-notarize-nightly must need the resolver that publishes signing inputs")
+    check("build-sign-notarize-nightly" not in shipping,
+          "build-sign-notarize-nightly must receive signing inputs without a source checkout")
+    check("actions/checkout@" not in signer and "./.github/actions/mirror-checkout" not in signer,
+          "build-sign-notarize-nightly must not fetch source or use a host git mirror")
+    check("nightly-signing-inputs-${{ github.sha }}" in signer,
+          "build-sign-notarize-nightly must download this run's signing inputs artifact")
+    check("WANT_SHA256: ${{ needs.resolve-nightly-cmux-tui-client.outputs.signing_inputs_sha256 }}" in signer,
+          "build-sign-notarize-nightly must verify the resolver's signing inputs digest")
+    for name in ("build-nightly-app", "publish-nightly", "build-nightly-ghostty-cli-helper"):
         check(name in shipping, f"{name} must check out the source (guard setup)")
     for name in shipping:
         body = blocks[name]

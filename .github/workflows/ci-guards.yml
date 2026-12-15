@@ -1719,6 +1719,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_next_macos_cascade.py
 
+      - name: Validate owned job waits have a same-tree rescue route
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_job_wait_rescue.py
+
       - name: Validate that no job runs on a GitHub-hosted Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_github_hosted_macos.py
@@ -2493,6 +2497,7 @@ jobs:
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_no_retired_gcp_labels.py
           python3 tests/test_ci_overflow_holds_no_secret.py
+          python3 tests/test_ci_overflow_jobs_bring_their_tools.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
