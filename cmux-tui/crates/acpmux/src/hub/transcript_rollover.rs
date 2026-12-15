@@ -305,10 +305,11 @@ impl Hub {
             // Refuse an unusable continuation before disturbing the live harness. The turn
             // lock is held, and the preflight neither writes a copy nor changes session ids.
             let read = file.clone();
-            let checked = tokio::task::spawn_blocking(move || preflight_claude(&read, TAIL_MAX_BYTES))
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|r| r);
+            let checked =
+                tokio::task::spawn_blocking(move || preflight_claude(&read, TAIL_MAX_BYTES))
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|r| r);
             if let Err(e) = checked {
                 return Ok(refused(&e.to_string()));
             }
@@ -317,8 +318,10 @@ impl Hub {
             if !session.read_meta(|now| same_rollover_source(&meta, now)) {
                 return Ok(refused("transcript source changed"));
             }
-            if self.shutting_down() || session.turn().is_some()
-                || !session.pending_permissions().is_empty() || self.holds_work_below(session)
+            if self.shutting_down()
+                || session.turn().is_some()
+                || !session.pending_permissions().is_empty()
+                || self.holds_work_below(session)
             {
                 return Ok(refused("no longer idle"));
             }

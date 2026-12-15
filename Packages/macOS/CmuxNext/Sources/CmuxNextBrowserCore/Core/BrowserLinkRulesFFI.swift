@@ -22,7 +22,7 @@ package nonisolated struct BrowserLinkRulesFFI {
     }
 
     /// One `cmux_layout_reducer_json` call, retried once at the size it asks for.
-    private static func callData(_ operation: String, _ data: Data) -> Data? {
+    package static func callData(_ operation: String, _ data: Data) -> Data? {
         var capacity = 512
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity); var outputLength = 0

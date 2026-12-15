@@ -55,7 +55,9 @@ class Classify(unittest.TestCase):
         self.assertIn("id: seed", text[seed:drop])
         block = text[drop:compile_step]
         self.assertIn("steps.seed.outcome != 'success'", block)
-        self.assertIn('rm -rf -- "$CARGO_TARGET_DIR"', block)
+        self.assertIn("uses: ./.github/actions/drop-partial-dir", block)
+        self.assertIn("path: ${{ env.CARGO_TARGET_DIR }}", block)
+        self.assertIn("continue-on-error: true", block)
 
     def test_the_copy_kept_outside_the_tree_runs_with_its_siblings(self):
         # The compile step copies the watch script to $RUNNER_TEMP and runs it there with `python3 -I`, so a
