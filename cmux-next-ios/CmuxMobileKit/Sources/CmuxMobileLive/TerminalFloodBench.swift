@@ -28,6 +28,13 @@ import SwiftUI
 ///   through the native keyboard path (`insertText`, as the software keyboard calls it), 8 a
 ///   second, and each key's main-thread time is measured.
 /// - `-CmuxMobileFloodBenchLiveRows 24`: rows of the agent's live area.
+/// - `-CmuxMobileFloodBenchAgentStyle codex` (agent): the screen the way Codex CLI draws it
+///   instead. Its live area stands on the last rows of the screen and is drawn with absolute
+///   cursor moves; lines above it go in through a scroll region from the screen's first row
+///   (`ESC[1;Nr`, a move to row N, `\r\n` and the line for each, `ESC[r`, a move back).
+///   Every eighth such frame reaches the phone in three pieces, a render apart, cut after
+///   each change of the region (a PTY read ends anywhere): the cursor stands at the screen's
+///   home between them.
 /// - `-CmuxMobileFloodBenchNoFocus`: the agent workload types without giving the terminal the
 ///   keyboard (no software keyboard, no input delegate).
 /// - `-CmuxMobileFloodBenchPrefillRows 14000` (agent): a long session. That many lines of tool
@@ -178,6 +185,7 @@ final class TerminalFloodBench {
             agentLiveRows: isAgent ? (liveRows > 0 ? liveRows : 24) : 0,
             agentLines: defaults.integer(forKey: "CmuxMobileFloodBenchAgentLines"),
             agentHz: defaults.integer(forKey: "CmuxMobileFloodBenchAgentHz"),
+            agentCodex: defaults.string(forKey: "CmuxMobileFloodBenchAgentStyle") == "codex",
             historyRows: isAgent ? defaults.integer(forKey: "CmuxMobileFloodBenchHistoryRows") : 0,
             linkDelay: defaults.double(forKey: "CmuxMobileFloodBenchLinkMs") / 1000
         )
@@ -573,11 +581,13 @@ final class FloodDaemon: @unchecked Sendable {
     private var agentScreen = AgentScreen()
     /// The fake PTY's grid, columns and rows (agent workload).
     private var agentGridNow: [Int] = [80, 40]
+    /// The rest of a frame that reaches the phone in pieces (`AgentScreen.throughRegion`), one a render.
+    private var agentPieces: [String] = []
 
     var emittedTotal: Int { lock.withLock { emitted } }
 
     init(corpus: Data, bytesPerSecond: Double, chunk: Int, topline: Bool, agentLiveRows: Int = 0, agentLines: Int = 0,
-         agentHz: Int = 0, historyRows: Int = 0, linkDelay: Double = 0) {
+         agentHz: Int = 0, agentCodex: Bool = false, historyRows: Int = 0, linkDelay: Double = 0) {
         self.historyRows = agentLiveRows > 0 ? max(0, historyRows) : 0
         self.linkDelay = max(0, linkDelay)
         self.agentLiveRows = agentLiveRows
@@ -592,6 +602,7 @@ final class FloodDaemon: @unchecked Sendable {
         first.onSend = { [weak self, weak first] line in self?.request(line, on: first) }
         lane.onSend = { [weak self] line in self?.request(line, on: self?.lane) }
         agentScreen.linesPerRender = max(0, agentLines)
+        agentScreen.throughRegion = agentCodex
         if self.historyRows > 0 {
             // The session as it was before the phone opened it: its rows are the Mac's alone.
             agentScreen.keepsHistory = true
@@ -682,6 +693,7 @@ final class FloodDaemon: @unchecked Sendable {
             agentLock.withLock {
                 agentGridNow = agentGrid.map { [$0.0, $0.1] } ?? [80, 40]
                 agentScreen.columns = agentGridNow[0]
+                agentScreen.gridRows = agentGridNow[1]
             }
             var state = try! JSONSerialization.data(withJSONObject: [
                 "event": "vt-state", "surface": 1, "cols": agentGrid?.0 ?? 80, "rows": agentGrid?.1 ?? 40,
@@ -699,6 +711,7 @@ final class FloodDaemon: @unchecked Sendable {
                 guard agentGridNow != [cols, rows] else { return }
                 agentGridNow = [cols, rows]
                 agentScreen.columns = cols
+                agentScreen.gridRows = agentGridNow[1]
                 agentScreen.forgetDrawn()
                 let replay = Data(agentScreen.redraw(rows: agentLiveRows).utf8)
                 lock.withLock { emitted += replay.count + 2 }
@@ -752,8 +765,10 @@ final class FloodDaemon: @unchecked Sendable {
                     if let grid {
                         agentGridNow = grid
                         agentScreen.columns = grid[0]
+                        agentScreen.gridRows = agentGridNow[1]
                     }
                     windowRows = asked
+                    agentPieces.removeAll()
                     let replay = agentScreen.replay(historyRows: asked, screenRows: agentGridNow[1], liveRows: agentLiveRows)
                     let data = Data(replay.text.utf8)
                     var state: [String: Any] = ["event": "vt-state", "surface": 1, "cols": agentGridNow[0], "rows": agentGridNow[1],
@@ -777,8 +792,10 @@ final class FloodDaemon: @unchecked Sendable {
                     guard agentGridNow != [cols, rows] else { return }
                     agentGridNow = [cols, rows]
                     agentScreen.columns = cols
+                    agentScreen.gridRows = agentGridNow[1]
                     // The whole history, as the daemon replays a resize; the window for a phone that declared it.
                     let window = declaresWindow ? windowRows : nil
+                    agentPieces.removeAll()
                     let replay = agentScreen.replay(historyRows: window, screenRows: rows, liveRows: agentLiveRows)
                     let data = Data(replay.text.utf8)
                     var resized: [String: Any] = ["event": "resized", "surface": 1, "cols": cols, "rows": rows,
@@ -841,8 +858,13 @@ final class FloodDaemon: @unchecked Sendable {
         guard lock.withLock({ flooding }) else { return }
         if agentLiveRows > 0 {
             agentLock.withLock {
+                if !agentPieces.isEmpty {
+                    main.push([output(Data(agentPieces.removeFirst().utf8))])
+                    return
+                }
                 agentScreen.advance()
-                main.push([output(Data(agentScreen.redraw(rows: agentLiveRows).utf8))])
+                agentPieces = agentScreen.render(rows: agentLiveRows)
+                main.push([output(Data(agentPieces.removeFirst().utf8))])
             }
             return
         }
@@ -894,6 +916,13 @@ struct AgentScreen {
     /// The Mac's scrollback is kept (`FloodDaemon.historyRows`): every line written above the live area, oldest first.
     var keepsHistory = false
     private(set) var history: [String] = []
+    /// Codex CLI's way (`-CmuxMobileFloodBenchAgentStyle codex`): the live area on the screen's
+    /// last rows, drawn with absolute moves; lines above it inserted through a scroll region.
+    var throughRegion = false
+    /// The grid's rows.
+    var gridRows = 40
+    private var regionFrames = 0
+    private var primed = false
 
     /// A replay from a reset: the newest `historyRows` rows above the screen (nil: all of them),
     /// the rest of the screen's rows, then the live area. With the history rows it sent and left out.
@@ -904,6 +933,8 @@ struct AgentScreen {
         let omitted = history.count - kept
         var out = history.suffix(kept).joined(separator: "\r\n")
         if kept > 0 { out += "\r\n" }
+        // (Codex's live area is drawn on the screen's last rows: the history scrolls clear of them.)
+        if throughRegion { out += String(repeating: "\r\n", count: max(0, min(liveRows, screenRows - 1) - 1)) }
         out += redraw(rows: liveRows)
         return (out, kept, omitted)
     }
@@ -951,18 +982,16 @@ struct AgentScreen {
     }
 
     /// The bytes of one render: the erase of the last one, a finished paragraph when due, the live area.
-    mutating func redraw(rows: Int) -> String {
-        // Back to the end of the last render, then erase it row by row upward.
-        var out = parkedAbove > 0 ? "\u{1B}[\(parkedAbove)B\r" : ""
-        for row in 0..<drawn {
-            out += "\u{1B}[2K" + (row < drawn - 1 ? "\u{1B}[1A" : "")
-        }
-        if drawn > 0 { out += "\u{1B}[G" }
+    mutating func redraw(rows: Int) -> String { render(rows: rows).joined() }
+
+    /// One render, in the pieces it reaches the phone in (one, but for a cut `throughRegion` frame).
+    mutating func render(rows: Int) -> [String] {
+        // The rows this render writes above the live area.
+        var above: [String] = []
         if tick > 0, tick % 45 == 0, !reply.isEmpty {
             paragraph += 1
             let text = "\u{1B}[1m\u{25CF}\u{1B}[22m " + reply.joined(separator: "\r\n  ").replacingOccurrences(of: "`", with: "")
-            out += text + "\r\n\r\n"
-            if keepsHistory { history += text.components(separatedBy: "\r\n") + [""] }
+            above += text.components(separatedBy: "\r\n") + [""]
             reply.removeAll()
         }
         // A busy agent's tool output (a diff, a build log): every line differs from its neighbours.
@@ -970,10 +999,55 @@ struct AgentScreen {
             linesDue -= 1
             line += 1
             let mark = line % 5 == 0 ? "\u{1B}[31m-\u{1B}[39m" : "\u{1B}[32m+\u{1B}[39m"
-            let text = "\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))"
-            out += text + "\r\n"
-            if keepsHistory { history.append(text) }
+            above.append("\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))")
         }
+        if keepsHistory { history += above }
+        if throughRegion { return regionRender(above: above, rows: rows) }
+        // Back to the end of the last render, then erase it row by row upward.
+        var out = parkedAbove > 0 ? "\u{1B}[\(parkedAbove)B\r" : ""
+        for row in 0..<drawn {
+            out += "\u{1B}[2K" + (row < drawn - 1 ? "\u{1B}[1A" : "")
+        }
+        if drawn > 0 { out += "\u{1B}[G" }
+        out += above.map { $0 + "\r\n" }.joined()
+        let (lines, shown) = liveLines(rows: rows)
+        out += lines.joined(separator: "\r\n") + "\r\n"
+        drawn = lines.count + 1
+        // The cursor goes to the end of the typed text in the box: 3 rows up (the hint row, the
+        // box's bottom edge, and the row after the last newline), after "│ > " and the text.
+        parkedAbove = 3
+        out += "\u{1B}[3A\u{1B}[\(5 + shown)G"
+        return [out]
+    }
+
+    /// Codex CLI's frame: the lines above go in through a region from the screen's first row to
+    /// the row above the live area (they scroll into the scrollback there), then the live area
+    /// is drawn where it stands and the cursor put back in its box.
+    private mutating func regionRender(above: [String], rows: Int) -> [String] {
+        let live = max(1, min(rows, gridRows - 1))
+        let top = gridRows - live
+        let (lines, shown) = liveLines(rows: live)
+        var area = ""
+        for index in 0..<live {
+            area += "\u{1B}[\(top + 1 + index);1H" + (index < lines.count ? lines[index] : "") + "\u{1B}[K"
+        }
+        area += "\u{1B}[\(top + 1 + max(0, lines.count - 3));\(5 + shown)H"
+        var prime = ""
+        if !primed, !keepsHistory, top >= 3 {
+            // Codex's live area starts under the prompt and moves down as lines go in above it. Here
+            // it stands on the last rows from the start, so the rows between are written once.
+            for row in 3...top { prime += "\u{1B}[\(row);1H\u{1B}[2m\u{00B7} earlier output \(row - 2)\u{1B}[22m" }
+        }
+        primed = true
+        guard !above.isEmpty else { return [prime + area] }
+        let region = prime + "\u{1B}[1;\(top)r"
+        let insert = "\u{1B}[\(top);1H" + above.map { "\r\n" + $0 + "\u{1B}[K" }.joined() + "\u{1B}[r"
+        regionFrames += 1
+        return regionFrames % 8 == 0 ? [region, insert, area] : [region + insert + area]
+    }
+
+    /// The live area's rows, and the length of the typed text shown in its box.
+    private func liveLines(rows: Int) -> (lines: [String], shown: Int) {
         let spinner = ["\u{00B7}", "\u{2722}", "\u{2733}", "\u{2736}", "\u{273B}", "\u{273D}"][tick % 6]
         let status = String("(\(tick / 30)s \u{00B7} \u{2191} \(tick * 13) tokens \u{00B7} esc to interrupt)".prefix(max(0, columns - 13)))
         var lines = ["\u{1B}[38;5;174m\(spinner) Thinking\u{2026}\u{1B}[39m \u{1B}[2m\(status)\u{1B}[22m", ""]
@@ -990,13 +1064,7 @@ struct AgentScreen {
                   "\u{1B}[2m\u{2502}\u{1B}[22m > " + shown + String(repeating: " ", count: box - 3 - shown.count) + "\u{1B}[2m\u{2502}\u{1B}[22m",
                   "\u{1B}[2m\u{2570}" + String(repeating: "\u{2500}", count: box) + "\u{256F}\u{1B}[22m",
                   "  \u{1B}[2m? for shortcuts\u{1B}[22m"]
-        out += lines.joined(separator: "\r\n") + "\r\n"
-        drawn = lines.count + 1
-        // The cursor goes to the end of the typed text in the box: 3 rows up (the hint row, the
-        // box's bottom edge, and the row after the last newline), after "│ > " and the text.
-        parkedAbove = 3
-        out += "\u{1B}[3A\u{1B}[\(5 + shown.count)G"
-        return out
+        return (lines, shown.count)
     }
 }
 
