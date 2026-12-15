@@ -39,7 +39,7 @@ struct PaneSwapDragTests {
             window.orderFrontRegardless()
             root.layoutSubtreeIfNeeded()
             for (pane, strip) in provider.strips {
-                drags.append(PaneSwapDrag(strip: strip, pane: pane, layout: { [root] in root },
+                drags.append(PaneSwapDrag(strip: strip, pane: pane, layout: { [root] in root }, dragKey: { "\(pane.rawValue)-tab" },
                                           swap: { [unowned self] in swaps.append(($0, $1)) }))
             }
         }
@@ -130,7 +130,7 @@ struct PaneSwapDragTests {
         window.orderFrontRegardless()
         defer { window.closeAfterTest() }
         strip.layoutSubtreeIfNeeded()
-        let drag = PaneSwapDrag(strip: strip, pane: "p1", layout: { nil }, swap: { _, _ in })
+        let drag = PaneSwapDrag(strip: strip, pane: "p1", layout: { nil }, dragKey: { "a" }, swap: { _, _ in })
         defer { withExtendedLifetime(drag) {} }
         let cell = try #require(strip.cells[TabID("b")])
         let point = strip.convert(strip.convert(CGPoint(x: cell.frame.midX, y: cell.frame.midY), from: strip.tabsClip), to: nil)
