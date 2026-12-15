@@ -143,6 +143,15 @@ export function keptPrefix(previous: readonly unknown[], rows: readonly unknown[
   return count;
 }
 
+/// Placement needs the exact boundary for the preceding reply's action row.
+/// A snapshot note can understate the prefix, so finish from its lower bound.
+export function exactKeptPrefix(previous: readonly unknown[], rows: readonly unknown[]): number {
+  let count = keptPrefix(previous, rows);
+  const limit = Math.min(previous.length, rows.length);
+  while (count < limit && previous[count] === rows[count]) count++;
+  return count;
+}
+
 /// How many trailing rows of `rows` are the same objects in the same order at the end of `previous`.
 /// Answers in O(1) when noted via `noteKeptSuffix`, rejects in O(1) when the last elements differ,
 /// and caches any fallback walk weakly by array pair.
