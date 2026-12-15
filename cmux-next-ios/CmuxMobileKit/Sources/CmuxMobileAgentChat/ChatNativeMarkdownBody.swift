@@ -18,11 +18,19 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     /// Bodies longer than this draw natively; shorter ones stay `MarkdownView`.
     static let minBytes = 1_400
 
-    /// Whether `text` draws here: long, and nothing in it needs the web renderer (math).
+    /// Whether `text` draws here: long, and only text (paragraphs, headings, lists, quotes, rules). Math needs
+    /// the web renderer, and a code block or a table would get the Feed's card, not the chat's `CodeCard`
+    /// (no highlighting, no copy button, looser lines: verifier 006 on a notice's output).
     @MainActor static func draws(_ text: String) -> Bool {
         guard text.utf8.count > minBytes else { return false }
         if let known = supported[text] { return known }
-        let draws = !MarkdownDocument(parsing: text).needsWebRenderer
+        let draws = MarkdownDocument(parsing: text).blocks.allSatisfy { block in
+            switch block.kind {
+            case .code, .table, .math: false
+            case .paragraph(let text): !MarkdownInlineMath.contains(text)
+            default: true
+            }
+        }
         if supported.count > 64 { supported.removeAll() }
         supported[text] = draws
         return draws
