@@ -30,6 +30,9 @@ const BUDGET = 1000 / 120;
 // PROFILE=1: an unminified production build, and one more round of switches under the CPU profiler,
 // printed as the top self time by function and by source file.
 const PROFILE = process.env.PROFILE === "1";
+// SELECTORS=1: one more round of switches traced with Chromium's selector stats, printed as the
+// selectors that cost the most style recalc time.
+const SELECTORS = process.env.SELECTORS === "1";
 
 const pct = (values: number[], p: number) => {
   if (!values.length) return 0;
@@ -132,6 +135,49 @@ async function profileSwitches(page: Page, cdp: Cdp, sections: string[], label: 
   console.log(`settings-frame-time ${label} profile self time by file:\n${top(byFile, 15).join("\n")}`);
 }
 
+type SelectorTiming = {
+  selector: string;
+  elapsed: number;
+  match_attempts: number;
+  match_count: number;
+  fast_reject_count?: number;
+};
+
+/** One round of every switch traced with Chromium's selector stats: the costliest selectors. */
+async function selectorSwitches(page: Page, sections: string[], label: string) {
+  const browser = page.context().browser()!;
+  await browser.startTracing(page, { categories: ["disabled-by-default-blink.debug", "devtools.timeline"] });
+  for (const section of sections) {
+    await timedFrame(page, "hash", section);
+    await settle(page);
+  }
+  const trace = JSON.parse((await browser.stopTracing()).toString()) as {
+    traceEvents: Array<{ name: string; args?: { selector_stats?: { selector_timings?: SelectorTiming[] } } }>;
+  };
+  const totals = new Map<string, { us: number; attempts: number; matches: number }>();
+  for (const event of trace.traceEvents) {
+    for (const timing of event.args?.selector_stats?.selector_timings ?? []) {
+      const total = totals.get(timing.selector) ?? { us: 0, attempts: 0, matches: 0 };
+      total.us += timing.elapsed;
+      total.attempts += timing.match_attempts;
+      total.matches += timing.match_count;
+      totals.set(timing.selector, total);
+    }
+  }
+  const all = [...totals.values()].reduce((sum, t) => sum + t.us, 0);
+  const top = [...totals]
+    .sort((a, b) => b[1].us - a[1].us)
+    .slice(0, 40)
+    .map(
+      ([selector, t]) =>
+        `  ${(t.us / 1000 / sections.length).toFixed(3)}ms/switch attempts=${Math.round(t.attempts / sections.length)} ` +
+        `matches=${Math.round(t.matches / sections.length)} ${selector.slice(0, 220)}`,
+    );
+  console.log(
+    `settings-frame-time ${label} selectors: ${totals.size} selectors, ${(all / 1000 / sections.length).toFixed(2)}ms/switch in all; costliest:\n${top.join("\n")}`,
+  );
+}
+
 async function run(page: Page, cdp: Cdp, label: string) {
   const sections = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLAnchorElement>("nav a[href*='/settings/']")]
@@ -162,6 +208,7 @@ async function run(page: Page, cdp: Cdp, label: string) {
         .join(",")}`,
   );
   if (PROFILE) await profileSwitches(page, cdp, sections, label);
+  if (SELECTORS) await selectorSwitches(page, sections, label);
   const per = (k: string) => f(split[k]! / Math.max(1, switches.length));
   console.log(
     `settings-frame-time ${label} switch-split per switch: script=${per("ScriptDuration")}ms ` +
