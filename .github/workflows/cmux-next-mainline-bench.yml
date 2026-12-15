@@ -160,6 +160,12 @@ jobs:
           git archive FETCH_HEAD -- $DRIVER_PATHS | tar -x -C "$RUNNER_TEMP/tip"
       - name: Install Rust
         run: ./scripts/install-rust-ci.sh || echo "::warning::no pinned Rust at ${{ matrix.sha }}; its Rust suites read as not measured"
+      # A backfilled commit may predate the action; the Bun restore after it is best-effort too.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         continue-on-error: true
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
@@ -247,6 +253,8 @@ jobs:
           python3 -I scripts/cmux-next/mainline-bench.py detect --order "$RUNNER_TEMP/order.txt" --class "$mclass" \
             --out "$RUNNER_TEMP/detect" | tee -a "$GITHUB_STEP_SUMMARY"
           bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/detect/trend.json" "bench-history/v1/$mclass/trend.json"
+          # The pinned class's copy at a fixed key, which NOW reads (cmuxterm-hq now_benches.py) without knowing the class.
+          bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/detect/trend.json" "bench-history/v1/trend.json"
           # At most 2 bisects a run (newest first); the rest wait for a later run.
           alarms="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[:2]))' "$RUNNER_TEMP/detect/alarms.json")"
           echo "alarms=$alarms" >> "$GITHUB_OUTPUT"
@@ -255,6 +263,7 @@ jobs:
             python3 -I scripts/cmux-next/mainline-bench.py mark-bisecting --alarms "$RUNNER_TEMP/detect/alarms.json" \
               --class "$mclass" --limit 2 --out "$RUNNER_TEMP/culprits.json"
             bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/$mclass/culprits.json"
+            bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/culprits.json"
           fi
 
   bisect:
@@ -287,6 +296,12 @@ jobs:
           git archive FETCH_HEAD -- $DRIVER_PATHS | tar -x -C "$RUNNER_TEMP/tip"
       - name: Install Rust
         run: ./scripts/install-rust-ci.sh || true
+      # A backfilled commit may predate the action; the Bun restore after it is best-effort too.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         continue-on-error: true
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
@@ -350,3 +365,4 @@ jobs:
           python3 -I scripts/cmux-next/mainline-bench.py publish --results "$RUNNER_TEMP/culprit" --class "$MCLASS" \
             --out "$RUNNER_TEMP/culprits.json" | tee -a "$GITHUB_STEP_SUMMARY"
           bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/$MCLASS/culprits.json"
+          bash scripts/bench/baselines-upload.sh --put "$RUNNER_TEMP/culprits.json" "bench-history/v1/culprits.json"
