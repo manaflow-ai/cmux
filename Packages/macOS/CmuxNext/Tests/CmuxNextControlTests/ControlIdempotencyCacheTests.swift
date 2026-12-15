@@ -131,7 +131,8 @@ struct ControlIdempotencyCacheTests {
         async let okOutcome = joinOk.outcome()
         await Task.yield()
         cache.finish("ok", with: .success(.string("done")))
-        #expect(await okOutcome == .success(.string("done")))
+        let resolvedOk = await okOutcome
+        #expect(resolvedOk == .success(.string("done")))
 
         #expect(normalize(cache.claim("drop", fingerprint: Self.fp("drop"))) == .run)
         guard case let .join(joinDrop) = cache.claim("drop", fingerprint: Self.fp("drop")) else {
@@ -141,7 +142,8 @@ struct ControlIdempotencyCacheTests {
         async let dropOutcome = joinDrop.outcome()
         await Task.yield()
         cache.forget("drop")
-        #expect(await dropOutcome == nil)
+        let resolvedDrop = await dropOutcome
+        #expect(resolvedDrop == nil)
     }
 
     @Test("Matches reference O(L) implementation across limits and randomized operations")
