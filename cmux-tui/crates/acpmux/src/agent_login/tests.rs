@@ -583,6 +583,50 @@ fn grok_link_and_code_in_plausible_shapes() {
     assert_eq!(offer(Agent::Gemini, GROK_SHAPES[0].0), None);
 }
 
+/// `grok login --device-auth` from the unified Grok CLI (2.0.15, `[unified]`), as it printed on
+/// stderr with no terminal, its challenge and uuid replaced. It shows no code: before this offer
+/// was read, Settings > Models > SuperGrok waited out `URL_WAIT` and said "That did not finish".
+const GROK_UNIFIED: &str = "Open this URL in a browser to sign in:\n\n  https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3DCHALLENGE%26uuid%3D00000000-0000-0000-0000-000000000000%26mode%3Dlogin%26redirectTarget%3Dcli%26surface%3Dgrok-build%26signInStarted%3D1&force_authkit=1\n\nWaiting for the sign-in to finish...\n";
+
+#[test]
+fn unified_grok_offers_its_cursor_page_with_no_code() {
+    let got = offer(Agent::Grok, GROK_UNIFIED).expect("the unified Grok CLI's page is an offer");
+    assert!(got.url.starts_with("https://cursor.com/api/auth/login?"), "{}", got.url);
+    assert!(got.url.ends_with("&force_authkit=1"), "{}", got.url);
+    assert_eq!(got.user_code, None);
+    assert_eq!(
+        super::parse::page_hosts(Agent::Grok, &got.url),
+        ["cursor.com", "accounts.x.ai", "auth.x.ai"]
+    );
+    // Still only Grok's and Cursor's own: Claude, Codex never take a cursor.com link.
+    assert_eq!(offer(Agent::Claude, GROK_UNIFIED), None);
+    assert_eq!(offer(Agent::Codex, GROK_UNIFIED), None);
+    assert_eq!(offer(Agent::Grok, "open https://cursor.com.evil.example/login \n"), None);
+    assert_eq!(offer(Agent::Grok, "open https://www.cursor.sh/login \n"), None);
+    // The link still arriving is no offer.
+    assert_eq!(offer(Agent::Grok, &GROK_UNIFIED[..GROK_UNIFIED.find("force_authkit").unwrap()]), None);
+}
+
+#[test]
+fn unified_grok_cursor_session_is_a_sign_in() {
+    let store = dir("grok-unified-store");
+    for signed_out in [
+        r#"{"cursor::session":{"refresh_token":""}}"#,
+        r#"{"cursor::session":{"key":"k"}}"#,
+        r#"{"cursor::other":{"refresh_token":"r"}}"#,
+    ] {
+        std::fs::write(store.join("auth.json"), signed_out).unwrap();
+        assert!(!signed_in_at(Agent::Grok, &store), "{signed_out}");
+    }
+    std::fs::write(
+        store.join("auth.json"),
+        r#"{"cursor::session":{"auth_mode":"m","refresh_token":"r","key":"k"}}"#,
+    )
+    .unwrap();
+    assert!(signed_in_at(Agent::Grok, &store));
+    let _ = std::fs::remove_dir_all(&store);
+}
+
 #[test]
 fn x_ai_sign_in_hosts_are_allowed() {
     assert!(allowed_url("https://accounts.x.ai/device").is_some());

@@ -493,6 +493,10 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           set -euo pipefail
+          if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
+            echo "Skipping Zig install: acpmux uses the bundled cmux-tui alias"
+            exit 0
+          fi
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 
@@ -502,6 +506,15 @@ jobs:
           CMUX_NEXT_ACPMUX_ARCHS: arm64,x86_64
         run: |
           set -euo pipefail
+          # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
+          echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
+          # Alias bundles symlink bin/acpmux -> bin/cmux from the resolved cmux-tui client; skip the
+          # ~30 min standalone universal acpmux compile when bundle-acpmux.sh uses mode=alias-to-cmux.
+          if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
+            echo "acpmux will use the bundled cmux-tui alias"
+            printf 'CMUX_NEXT_ACPMUX_BIN=\n' >> "$GITHUB_ENV"
+            exit 0
+          fi
           # ghostty-vt-sys runs ZIG first; the ghostty-next Zig (CMUX_VT_ZIG, 0.17) goes there, not the
           # default classic Zig on PATH (0.16), as nightly's refresh-build-in-tree-acpmux.sh does.
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
@@ -509,8 +522,6 @@ jobs:
           acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
           scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
           echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
-          # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
-          echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
 
       - name: Download pre-built GhosttyKit.xcframework
         if: steps.guard_release_assets.outputs.skip_all != 'true'

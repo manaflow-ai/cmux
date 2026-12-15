@@ -628,6 +628,10 @@ pub(crate) struct Pacer {
     /// Ranks by TCP port, either end's ([`Pacer::set_port_rank`]). Empty: every connection
     /// is [`UNRANKED`], and nothing is held for rank.
     port_ranks: Vec<(u16, u8)>,
+    /// Whether the connection [`Self::pop_connection`] last took a packet from is ranked
+    /// after the unranked ones: a transfer's stream, which leaves as bulk even while it is
+    /// slow enough to go with the interactive ones ([`Self::pop_classified`]).
+    last_was_transfer: bool,
     /// The virtual time of the weighted connection that sent last: where one that had
     /// nothing to send starts from.
     vclock: u64,
@@ -989,6 +993,12 @@ impl Pacer {
     /// stack emitted that are not TCP, interactive datagrams and connections
     /// are [`Priority::Interactive`], screen datagrams [`Priority::Screen`], paced bulk connections and bulk
     /// datagrams [`Priority::Bulk`].
+    ///
+    /// An interactive connection ranked after the unranked ones (a transfer's stream, by its
+    /// caller's word) leaves as [`Priority::Bulk`] too: it goes when the interactive ones go,
+    /// with bulk's repair. In the input class a slow upload's parity (four per four packets,
+    /// a group closed each pass) took the path it needed to grow out of this class: measured
+    /// on a 1.5 Mbit/s path, 30 to 36 KB/s with twice the bytes of the same upload unranked.
     pub(crate) fn pop_classified(
         &mut self,
         now: Instant,
@@ -1004,7 +1014,10 @@ impl Pacer {
             return Ok(Some((packet, Priority::Interactive)));
         }
         if let Some(packet) = self.pop_connection(now, true) {
-            return Ok(Some((packet, Priority::Interactive)));
+            // A transfer's stream that is slow enough to pass for interactive here still
+            // leaves as bulk ([`Pacer::last_was_transfer`]).
+            let class = if self.last_was_transfer { Priority::Bulk } else { Priority::Interactive };
+            return Ok(Some((packet, class)));
         }
         if let Some(packet) = self.pop_held_ack(now) {
             return Ok(Some((packet, Priority::Interactive)));
@@ -1124,6 +1137,7 @@ impl Pacer {
             .map(|(flow, _)| *flow)?;
         let ranked = !self.port_ranks.is_empty();
         let connection = self.connections.get_mut(&flow)?;
+        self.last_was_transfer = connection.rank > UNRANKED;
         let on_guard = connection.on_guard(holders);
         let mut packet = connection.queue.pop_front()?;
         if on_guard {
