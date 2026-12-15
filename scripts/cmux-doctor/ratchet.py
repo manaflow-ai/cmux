@@ -204,8 +204,12 @@ def format_result(result: RatchetResult, changed: bool) -> str:
     for f in result.new:
         mode = "block" if rule_blocks(result.policy, f.rule_id) else "warn"
         lines.append(f"cmux-doctor: new [{mode}] {f.rule_id} {f.file}:{f.line}: {code_key(f.snippet)}")
-        lines.append(f"  fix: {f.hint} (or `// cmux-doctor-ignore-next-line: {f.rule_id}` with the reason, when it is"
-                     " intended)")
+        if mode == "block":
+            # RFD 0023 section 4 (Leo: lint should be "OOPS", not a wall): one sentence naming the line and the fix.
+            lines.append(f"  OOPS: {f.file}:{f.line} adds {f.rule_id}; fix: {f.hint.rstrip('.')} "
+                         f"(an intended hit takes `// cmux-doctor-ignore-next-line: {f.rule_id}` with its reason).")
+        else:
+            lines.append(f"  fix: {f.hint} (warn only, never blocks)")
     for key in result.fixed:
         lines.append(f"cmux-doctor: fixed, still in baseline.tsv: {key[0]} {key[1]}: {key[2]}")
     for f, key in result.moved:

@@ -133,6 +133,7 @@ class CliTests(unittest.TestCase):
         bad = self.run_cli("--ratchet", "--changed", "--base", "main")
         self.assertEqual(bad.returncode, 1, bad.stdout)
         self.assertIn("new [block] json-stringify-equality webviews/src/new.ts:1", bad.stdout)
+        self.assertIn("OOPS: webviews/src/new.ts:1 adds json-stringify-equality; fix: ", bad.stdout)
         # Fixing the backlog: refused until the baseline shrinks, then green.
         (self.root / "webviews" / "src" / "new.ts").unlink()
         (self.root / "webviews" / "src" / "old.ts").write_text("export const same = 1;\n", encoding="utf-8")
