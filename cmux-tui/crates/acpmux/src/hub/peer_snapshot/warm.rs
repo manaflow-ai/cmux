@@ -168,6 +168,79 @@ fn after(at: Instant, d: Duration) -> Instant {
     at.checked_add(d).unwrap_or(at)
 }
 
+/// What [`plan`] reads of a row: a peer's listed row in a round ([`WarmRow`]), a JSON row in
+/// tests.
+pub(super) trait PlanRow {
+    fn session_id(&self) -> Option<&str>;
+    fn status(&self) -> Option<&str>;
+    fn stale(&self) -> bool;
+    fn created_at(&self) -> Option<u64>;
+    fn updated_at(&self) -> Option<u64>;
+    fn last_seq(&self) -> Option<u64>;
+    fn in_turn(&self) -> bool;
+}
+
+impl PlanRow for Value {
+    fn session_id(&self) -> Option<&str> {
+        self.get("sessionId").and_then(Value::as_str)
+    }
+    fn status(&self) -> Option<&str> {
+        self.get("status").and_then(Value::as_str)
+    }
+    fn stale(&self) -> bool {
+        self.get("stale") == Some(&Value::Bool(true))
+    }
+    fn created_at(&self) -> Option<u64> {
+        self.get("createdAt").and_then(Value::as_u64)
+    }
+    fn updated_at(&self) -> Option<u64> {
+        self.get("updatedAt").and_then(Value::as_u64)
+    }
+    fn last_seq(&self) -> Option<u64> {
+        self.get("lastSeq").and_then(Value::as_u64)
+    }
+    fn in_turn(&self) -> bool {
+        self.get("turn").is_some_and(|turn| !turn.is_null())
+    }
+}
+
+/// The fields of a peer's row a round plans on, copied out of the rows' lock from the row's hot
+/// fields (`PeerRow`). Before, each round parsed every open row of the peer whole
+/// (`PeerRow::value`: its text written out, tools and all, and read back as a tree) only to read
+/// these: 1,515 of the 39,754 busy daemon samples on the owner's Mac (2026-11-30, load 135-286).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WarmRow {
+    pub session_id: Box<str>,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub last_seq: Option<u64>,
+    pub in_turn: bool,
+}
+
+impl PlanRow for WarmRow {
+    fn session_id(&self) -> Option<&str> {
+        Some(&self.session_id)
+    }
+    fn status(&self) -> Option<&str> {
+        None
+    }
+    fn stale(&self) -> bool {
+        false
+    }
+    fn created_at(&self) -> Option<u64> {
+        Some(self.created_at)
+    }
+    fn updated_at(&self) -> Option<u64> {
+        Some(self.updated_at)
+    }
+    fn last_seq(&self) -> Option<u64> {
+        self.last_seq
+    }
+    fn in_turn(&self) -> bool {
+        self.in_turn
+    }
+}
+
 /// One chat a round reads: which session, the generation its row names, its params.
 #[derive(Debug, PartialEq)]
 pub(super) struct Ask {
@@ -186,38 +259,36 @@ pub(super) struct Ask {
 /// to read brings the next round after [`WARM_SETTLE`]. Before, its 24 newest-changed chats were
 /// the only ones planned, so of 100 chats on a host that died, 17 had no copy and 3 a partial one,
 /// and moved without their transcript (`scripts/measure/fleet-recovery-bench.py --n 100`, 76%).
-pub(super) fn plan(
+pub(super) fn plan<R: PlanRow>(
     peer: &str,
     keeps: bool,
-    rows: &[Value],
+    rows: &[R],
     covers: &Covers,
     read_at: &HashMap<Key, (u64, Instant)>,
     (now_ms, now): (u64, Instant),
 ) -> (Vec<Ask>, HashSet<String>, Option<Instant>) {
-    let u64_of = |row: &Value, k: &str| row.get(k).and_then(Value::as_u64);
-    let mut open: Vec<(&Value, u64)> = rows
-        .iter()
-        .filter(|row| {
-            let status = row.get("status").and_then(Value::as_str);
-            !matches!(status, Some("closed" | "unreachable"))
-                && row.get("stale") != Some(&Value::Bool(true))
-                && u64_of(row, "createdAt").is_some()
-                && u64_of(row, "lastSeq").is_some_and(|s| s > 0)
-        })
-        .filter_map(|row| {
-            let at = u64_of(row, "updatedAt")?;
-            (at.saturating_add(WARM_WITHIN_MS) >= now_ms).then_some((row, at))
-        })
-        .collect();
+    let mut open: Vec<(&R, u64)> = Vec::with_capacity(rows.len());
+    open.extend(
+        rows.iter()
+            .filter(|row| {
+                !matches!(row.status(), Some("closed" | "unreachable"))
+                    && !row.stale()
+                    && row.created_at().is_some()
+                    && row.last_seq().is_some_and(|s| s > 0)
+            })
+            .filter_map(|row| {
+                let at = row.updated_at()?;
+                (at.saturating_add(WARM_WITHIN_MS) >= now_ms).then_some((row, at))
+            }),
+    );
     open.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
     if !keeps {
         open.truncate(WARM_PER_PEER);
     }
     let (mut asks, mut planned, mut later) = (Vec::new(), HashSet::new(), None::<Instant>);
     for (row, _) in open {
-        let Some(mux) = row.get("sessionId").and_then(Value::as_str) else { continue };
-        let (Some(generation), Some(last)) = (u64_of(row, "createdAt"), u64_of(row, "lastSeq"))
-        else {
+        let Some(mux) = row.session_id() else { continue };
+        let (Some(generation), Some(last)) = (row.created_at(), row.last_seq()) else {
             continue;
         };
         planned.insert(mux.to_owned());
@@ -243,7 +314,7 @@ pub(super) fn plan(
         // moved without its last turns (`fleet-recovery-bench.py --n 100`, 11-27: 8 of 100, 92%).
         // That is one rewrite a turn, not one each interval: a turn still running waits
         // [`WARM_AGAIN`], and a copy as far as the row is not read at all.
-        let between_turns = row.get("turn").is_none_or(Value::is_null);
+        let between_turns = !row.in_turn();
         let every =
             if through.is_some() && !(keeps && between_turns) { WARM_AGAIN } else { WARM_EVERY };
         if let Some((read, at)) = read_at.get(&(peer.to_owned(), mux.to_owned()))
@@ -354,21 +425,27 @@ impl Hub {
         warm.kick.notify_one();
     }
 
-    /// The rows peer `peer` lists now that [`plan`] may read: only those are parsed, judged on
-    /// what each keeps hot (`peer_row.rs`).
-    fn peer_rows(&self, peer: &str) -> Vec<Value> {
+    /// The rows peer `peer` lists now that [`plan`] may read, as [`WarmRow`]s: judged and copied
+    /// out on what each keeps hot (`peer_row.rs`), no row parsed. `out` is the caller's, reused.
+    pub(crate) fn peer_rows_into(&self, peer: &str, out: &mut Vec<WarmRow>) {
+        out.clear();
         let rows = self.remote_sessions.read();
         let now = now_ms();
-        rows.of_peer(peer)
-            .map(|(_, r)| &r.summary)
-            .filter(|s| {
-                !matches!(s.status(), Some("closed" | "unreachable"))
-                    && !s.stale()
-                    && s.created_at().is_some()
-                    && s.updated_ms().saturating_add(WARM_WITHIN_MS) >= now
+        out.extend(rows.of_peer(peer).map(|(_, r)| &r.summary).filter_map(|s| {
+            let created_at = s.created_at()?;
+            let open = !matches!(s.status(), Some("closed" | "unreachable"))
+                && !s.stale()
+                && s.last_seq().is_some_and(|seq| seq > 0)
+                && s.updated_ms().saturating_add(WARM_WITHIN_MS) >= now;
+            open.then(|| WarmRow {
+                session_id: s.session_id()?.into(),
+                created_at,
+                updated_at: s.updated_ms(),
+                last_seq: s.last_seq(),
+                in_turn: s.in_turn(),
             })
-            .map(PeerRow::value)
-            .collect()
+            .flatten()
+        }));
     }
 
     /// One round of peer `peer`: reads what `plan` asks, one at a time, until the link refuses one.
@@ -399,7 +476,8 @@ impl Hub {
         let Some(covers) = self.peer_snapshots.covers(name) else {
             return Some(after(Instant::now(), WARM_EVERY));
         };
-        let rows = self.peer_rows(name);
+        let mut rows = Vec::new();
+        self.peer_rows_into(name, &mut rows);
         // Planned off the lock (it walks every row): only this peer's reads are copied out.
         let read_at: HashMap<Key, (u64, Instant)> = warm
             .state()
