@@ -22,6 +22,7 @@ class Conn:
                 if not c: raise ConnectionError("closed")
                 s.b += c
             line, s.b = s.b.split(b"\n", 1)
+            s.last = len(line) + 1
             m = json.loads(line)
             if m.get("id") == rid and "ok" in m: return m
 home = tempfile.mkdtemp(prefix="lrrows", dir="/tmp")
@@ -59,6 +60,15 @@ def slim_rows():
     m = k.call("list-workspaces"); k.k.close()
     if not m.get("ok"): raise RuntimeError(str(m)[:300])
     return {w.get("key"): json.dumps(w, sort_keys=True) for w in m["data"]["workspaces"]}
+def phone():
+    """A phone that reads the second slim row, and the cursor of the list it read first."""
+    k = Conn(sock); k.call("set-client-info", name="iPhone", kind="ios", capabilities=SLIM2)
+    d = k.call("list-workspaces", limit=100000)["data"]
+    return k, {"epoch": d.get("epoch"), "seq": d.get("seq")}, k.last
+def caught_up(k, cur):
+    """What that phone is sent for everything since its first list: rows, bytes, the reply's keys."""
+    m = k.call("list-workspaces", since=cur, limit=100000); d = m.get("data") or {}
+    return len(d.get("changed") or d.get("workspaces") or []), k.last, d.get("since_stale"), len(d.get("removed") or [])
 def slim_differ(a, b):
     return sum(1 for key, row in b.items() if a.get(key) != row), sum(len(row) for key, row in b.items() if a.get(key) != row)
 def differ(a, b):
@@ -119,7 +129,7 @@ def restart(what, kill_hosts):
     except OSError: pass
     t0 = time.time(); p, c = start()
     first = rows(c); t_first = time.time() - t0
-    first2 = slim_rows()
+    first2 = slim_rows(); ph, cur, first_bytes = phone()
     s, b = differ(held, first)
     states = {}
     for tabs in first.values():
@@ -139,6 +149,8 @@ def restart(what, kill_hosts):
         prev = now
     s10, b10 = differ(first, prev)
     last2 = slim_rows()
+    print("ROWS %s: a slim-v2 phone's catch-up 20 s after its first list (first page %d bytes, cursor %s): %d rows changed, %d bytes, since_stale %s, removed %d" % ((what, first_bytes, cur) + caught_up(ph, cur)))
+    ph.k.close()
     print("ROWS %s: slim-v2 rows (whole row as sent): first list against before the kill %d rows (%d bytes); 20 s later against the first list %d rows (%d bytes); 20 s later against before the kill %d rows" % (
         (what,) + slim_differ(held2, first2) + slim_differ(first2, last2) + (slim_differ(held2, last2)[0],)))
     for key, row in last2.items():
