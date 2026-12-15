@@ -75,7 +75,7 @@ extension SidebarPriorityPanelView: VisibleRowsList {
             let frame = slotFrame(index, width: width)
             let row: SidebarPriorityRowView
             if let handed = leavers.popLast() {
-                handed.prepareForReuse()
+                handed.resetForReuse()
                 handed.statusWords = panel.statusWords
                 handed.configure(entry, now: now)
                 listWork.configured()
@@ -96,7 +96,7 @@ extension SidebarPriorityPanelView: VisibleRowsList {
     func mount(_ entry: SidebarPriorityEntry, now: Date = Date()) -> SidebarPriorityRowView {
         let row: SidebarPriorityRowView
         if let pooled = rowPool.popLast() {
-            pooled.prepareForReuse()
+            pooled.resetForReuse()
             pooled.statusWords = panel.statusWords
             pooled.configure(entry, now: now)
             row = pooled
@@ -132,7 +132,7 @@ extension SidebarPriorityPanelView: VisibleRowsList {
         row.onDrag = nil
         row.onMove = nil
         opensUntil[ObjectIdentifier(row)] = nil
-        row.prepareForReuse()
+        row.resetForReuse()
         if row.superview != nil { row.removeFromSuperview() }
         if rowPool.count < Self.rowPoolLimit { rowPool.append(row) }
     }

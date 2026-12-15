@@ -118,7 +118,7 @@ import Testing
         let row = SidebarPriorityRowView(entry: first, now: now)
         #expect(row.accessibilityLabel() == ["Alpha", "box", SidebarPriorityRowView.chipText(.needsYou, now: now), "hello"].joined(separator: ", "))
 
-        row.prepareForReuse()
+        row.resetForReuse()
         let second = SidebarPriorityEntry(id: "b", title: "Beta", state: .done)
         row.configure(second, now: now)
         #expect(row.accessibilityLabel() == ["Beta", SidebarPriorityRowView.chipText(.done, now: now)].joined(separator: ", "))

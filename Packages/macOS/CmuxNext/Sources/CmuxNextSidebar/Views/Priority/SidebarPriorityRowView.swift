@@ -109,8 +109,8 @@ final class SidebarPriorityRowView: NSView {
         return self
     }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
+    /// Clears press, drag, hover and animation state before the panel hands this row to another chat.
+    func resetForReuse() {
         pressCancelled = false
         pressStart = nil
         dragging = false
