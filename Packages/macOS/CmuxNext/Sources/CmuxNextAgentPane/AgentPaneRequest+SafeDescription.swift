@@ -86,6 +86,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .chatsPage: "chatsPage"
         case .environment: "environment"
         case .cloudMachine: "cloudMachine"
+        case .cloudHybridKeepCount: "cloudHybridKeepCount"
         case .cloudRepository: "cloudRepository"
         case .gitHub(let request): request.method
         case .cloudEnvironment: "cloudEnvironment"

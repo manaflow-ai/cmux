@@ -821,6 +821,7 @@ public final class AgentPaneModel {
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
+        case .cloudHybridKeepCount(let request): return request.reply()
         case .cloudRepository(let request):
             return await request.reply(remoteChat: remoteChat, sessionID: sessionId,
                                        request: transport.cloudRepository ?? { [host] method, params, timeout in
