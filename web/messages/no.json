@@ -229,6 +229,7 @@
     "readTheDocs": "Les dokumentasjonen",
     "viewChangelog": "Se endringslogg",
     "otherPlatforms": "Andre plattformer",
+    "otherBuilds": "Andre bygg:",
     "copyCode": "Kopier kode",
     "copied": "Kopiert"
   },
@@ -3562,7 +3563,6 @@
       "classicCallout": "Gammelt: <link>cmux classic</link>",
       "tagline": "Multiplekseren med åpen kildekode for agentisk arbeid.",
       "subtitle": "Ghostty-terminaler, agentchatter og Chromium-nettlesere i én app, med Chief som koordinerer alt. Vertikale faner, varselsringer når agenter trenger oppmerksomhet, delte paneler og en CLI for programmerbarhet.",
-      "requirements": "Apple silicon · macOS 14 eller nyere",
       "heroAlt": "cmux: Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet",
       "docsLink": "Les dokumentasjonen",
       "showcases": {
@@ -5681,6 +5681,17 @@
     "successBody": "Vi sender deg en e-post når {platform}-versjonen er klar.",
     "successBodyAny": "Vi sender deg en e-post når cmux er klar for plattformen din.",
     "done": "Ferdig"
+  },
+  "ios": {
+    "ctaAppStore": "Last ned på App Store",
+    "chiefAlt": "Chat med Chief om prosjekter på Macen",
+    "workspacesAlt": "Liste over arbeidsområder fra Macen i cmux på iPhone",
+    "galleryTitle": "Se cmux for iPhone",
+    "terminalLabel": "{name} i terminalen",
+    "chatLabel": "Chat med {name}",
+    "browserLabel": "Nettleser",
+    "tabsLabel": "Faneoversikt",
+    "galleryItemAlt": "{name} i cmux på iPhone"
   },
   "browserDownloads": {
     "eyebrow": "cmux-nettleser",

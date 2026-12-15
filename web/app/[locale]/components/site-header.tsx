@@ -17,8 +17,9 @@ import { ContentLocaleLink } from "./content-locale-link";
 import { siteHrefs, type SiteEdition } from "./site-hrefs";
 import { ClassicBanner } from "./classic-banner";
 import { nextEditionLaunched } from "@/app/lib/next-edition";
-import { CMUX_RELEASE_PAGE_URLS } from "@/app/lib/download";
+import { downloadConfirmationHref } from "@/app/lib/download";
 import { ctaButtonStyle } from "./cta-styles";
+import { useDetectedMacArch } from "./use-detected-mac-arch";
 
 export function SiteHeader({
   section,
@@ -45,6 +46,11 @@ export function SiteHeader({
   const { home: homeHref, docs: docsHref } = hrefs;
   const isNext = hrefs.edition === "next";
   const downloadEdition = isNext || pathname === homeHref ? hrefs.edition : undefined;
+  const detectedArch = useDetectedMacArch();
+  const nextDownloadHref = downloadConfirmationHref({
+    arch: detectedArch,
+    edition: "next",
+  });
   const t = useTranslations("nav");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -130,13 +136,13 @@ export function SiteHeader({
               <div className="flex items-center gap-3">
                 <GitHubStarsBadge iconOnlyOnMobile />
                 <ThemeToggle />
-                <a
-                  href={CMUX_RELEASE_PAGE_URLS.next}
+                <Link
+                  href={nextDownloadHref}
                   className="hidden h-8 items-center whitespace-nowrap rounded-full bg-foreground px-4 text-[13px] font-medium transition-[opacity,transform] duration-150 hover:opacity-85 active:scale-[0.96] min-[940px]:inline-flex"
                   style={ctaButtonStyle}
                 >
                   {tc("download")}
-                </a>
+                </Link>
                 <MobileDrawerToggle
                   open={open}
                   onClick={toggle}
@@ -247,14 +253,14 @@ export function SiteHeader({
           <GitHubStarsBadge location="mobile_drawer" />
           <div className="pt-2">
             {isNext ? (
-              <a
-                href={CMUX_RELEASE_PAGE_URLS.next}
+              <Link
+                href={nextDownloadHref}
                 onClick={close}
                 className="inline-flex h-8 items-center whitespace-nowrap rounded-full bg-foreground px-4 text-[13px] font-medium transition-[opacity,transform] duration-150 hover:opacity-85 active:scale-[0.96]"
                 style={ctaButtonStyle}
               >
                 {tc("download")}
-              </a>
+              </Link>
             ) : (
               <DownloadButton size="sm" location="mobile_drawer" edition={downloadEdition} />
             )}

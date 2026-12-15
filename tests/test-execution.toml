@@ -2896,3 +2896,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_fast_checks_source_mtimes.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_appstore_distribution_certificate.py"
+lane = "linux-guard"

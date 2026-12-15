@@ -229,6 +229,7 @@
     "readTheDocs": "Dokumentation lesen",
     "viewChangelog": "Changelog ansehen",
     "otherPlatforms": "Andere Plattformen",
+    "otherBuilds": "Weitere Builds:",
     "copyCode": "Code kopieren",
     "copied": "Kopiert"
   },
@@ -3565,7 +3566,6 @@
       "classicCallout": "Alt: <link>cmux classic</link>",
       "tagline": "Der Open-Source-Multiplexer für agentisches Arbeiten.",
       "subtitle": "Ghostty-Terminals, Agent-Chats und Chromium-Browser in einer App, und Chief koordiniert alles. Vertikale Tabs, Benachrichtigungsringe wenn Agenten Aufmerksamkeit benötigen, geteilte Bereiche und eine CLI für Programmierbarkeit.",
-      "requirements": "Apple silicon · macOS 14 oder neuer",
       "heroAlt": "cmux: Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste",
       "docsLink": "Dokumentation lesen",
       "showcases": {
@@ -5684,6 +5684,17 @@
     "successBody": "Wir benachrichtigen dich per E-Mail, sobald die {platform}-Version bereit ist.",
     "successBodyAny": "Wir benachrichtigen dich per E-Mail, sobald cmux für deine Plattform bereit ist.",
     "done": "Fertig"
+  },
+  "ios": {
+    "ctaAppStore": "Im App Store laden",
+    "chiefAlt": "Chat mit Chief über Projekte auf dem Mac",
+    "workspacesAlt": "Liste der Mac-Arbeitsbereiche in cmux auf dem iPhone",
+    "galleryTitle": "Ein Blick in cmux für iPhone",
+    "terminalLabel": "{name} im Terminal",
+    "chatLabel": "Chat mit {name}",
+    "browserLabel": "Browser",
+    "tabsLabel": "Tabübersicht",
+    "galleryItemAlt": "{name} in cmux auf dem iPhone"
   },
   "browserDownloads": {
     "eyebrow": "cmux Browser",

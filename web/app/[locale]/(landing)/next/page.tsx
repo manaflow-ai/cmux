@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import Image from "next/image";
 import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
-import enMessages from "@/messages/en.json";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import {
   classicEditionHref,
@@ -23,6 +22,7 @@ import {
   ctaButtonDefaultSize,
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
+import { MacBuildLinks } from "@/app/[locale]/components/mac-build-links";
 import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
 import { CommunitySection } from "@/app/[locale]/components/community-section";
 import iosChiefDark from "@/app/[locale]/(landing)/assets/ios-101-chief-dark.png";
@@ -263,12 +263,9 @@ function ChipLink({
 export default function NextLandingPage() {
   const t = useTranslations("next");
   const tc = useTranslations("common");
-  const tAll = useTranslations();
+  const tIos = useTranslations("ios");
   const locale = useLocale();
   const tagline = t("landing.tagline");
-
-  const tIos = (key: keyof typeof enMessages.ios) =>
-    tAll.has(`ios.${key}`) ? tAll(`ios.${key}`) : enMessages.ios[key];
 
   const iosHighlights = [
     ["realtimeSync", "realtimeSyncDesc"],
@@ -346,21 +343,24 @@ export default function NextLandingPage() {
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
-        <p className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted">
-          <span>{t("landing.requirements")}</span>
+        <MacBuildLinks
+          edition="next"
+          location="next-hero"
+          className="mb-4"
+          showActiveBuild={false}
+        >
+          {" · "}
           {/* The way back to classic cmux, mirroring the home page's "New: try cmux NEXT" line. */}
-          <span>
-            {t.rich("landing.classicCallout", {
-              link: (chunks) => (
-                // A full page load: classic cmux is a different route tree, and a client
-                // navigation across the two keeps the NEXT page mounted.
-                <a href={crossEditionHref(locale, classicEditionHref("/"))} className={linkClass}>
-                  {chunks}
-                </a>
-              ),
-            })}
-          </span>
-        </p>
+          {t.rich("landing.classicCallout", {
+            link: (chunks) => (
+              // A full page load: classic cmux is a different route tree, and a client
+              // navigation across the two keeps the NEXT page mounted.
+              <a href={crossEditionHref(locale, classicEditionHref("/"))} className={linkClass}>
+                {chunks}
+              </a>
+            ),
+          })}
+        </MacBuildLinks>
 
         {/* The interactive cmux NEXT tour (#78178), directly on the page canvas. */}
         <div className="next-hero-stage mt-6">
@@ -427,7 +427,7 @@ export default function NextLandingPage() {
                 <div className="next-ios-phone is-back">
                   <Image
                     src={iosChiefLight}
-                    alt={tIos("screenshotAlt")}
+                    alt={tIos("chiefAlt")}
                     width={1318}
                     height={2717}
                     sizes="(max-width: 640px) 44vw, 240px"
@@ -436,7 +436,7 @@ export default function NextLandingPage() {
                   />
                   <Image
                     src={iosChiefDark}
-                    alt={tIos("screenshotAlt")}
+                    alt={tIos("chiefAlt")}
                     width={1318}
                     height={2717}
                     sizes="(max-width: 640px) 44vw, 240px"
@@ -447,7 +447,7 @@ export default function NextLandingPage() {
                 <div className="next-ios-phone is-front">
                   <Image
                     src={iosClaudeLight}
-                    alt={tIos("screenshotAlt")}
+                    alt={tIos("galleryItemAlt", { name: "Claude" })}
                     width={1318}
                     height={2717}
                     sizes="(max-width: 640px) 46vw, 252px"
@@ -456,7 +456,7 @@ export default function NextLandingPage() {
                   />
                   <Image
                     src={iosCodexDark}
-                    alt={tIos("screenshotAlt")}
+                    alt={tIos("galleryItemAlt", { name: "Codex" })}
                     width={1318}
                     height={2717}
                     sizes="(max-width: 640px) 46vw, 252px"
@@ -497,6 +497,7 @@ export default function NextLandingPage() {
           <DownloadButton location="next-bottom" edition="next" />
           <GitHubButton />
         </div>
+        <MacBuildLinks edition="next" location="next-bottom" className="mt-2.5 text-center" />
         <div className="mt-3 flex justify-center">
           <WaitlistCallout location="next-bottom" />
         </div>

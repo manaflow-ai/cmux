@@ -229,6 +229,7 @@
     "readTheDocs": "Pročitaj dokumentaciju",
     "viewChangelog": "Pogledaj zapisnik promjena",
     "otherPlatforms": "Druge platforme",
+    "otherBuilds": "Ostale verzije:",
     "copyCode": "Kopiraj kod",
     "copied": "Kopirano"
   },
@@ -3565,7 +3566,6 @@
       "classicCallout": "Staro: <link>cmux classic</link>",
       "tagline": "Multiplekser otvorenog koda za rad s agentima.",
       "subtitle": "Ghostty terminali, chatovi s agentima i Chromium preglednici u jednoj aplikaciji, a Chief sve koordinira. Vertikalni tabovi, notifikacijski prstenovi kada agenti trebaju pažnju, podijeljeni paneli i CLI za programabilnost.",
-      "requirements": "Apple silicon · macOS 14 ili noviji",
       "heroAlt": "cmux: Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci",
       "docsLink": "Pročitajte dokumentaciju",
       "showcases": {
@@ -5684,6 +5684,17 @@
     "successBody": "Poslat ćemo ti email kada {platform} verzija bude spremna.",
     "successBodyAny": "Poslat ćemo ti email kada cmux bude spreman za tvoju platformu.",
     "done": "Gotovo"
+  },
+  "ios": {
+    "ctaAppStore": "Preuzmi na App Storeu",
+    "chiefAlt": "Razgovor s Chiefom o projektima na Macu",
+    "workspacesAlt": "Lista radnih prostora s Maca u aplikaciji cmux na iPhoneu",
+    "galleryTitle": "Pogledajte cmux za iPhone",
+    "terminalLabel": "{name} u terminalu",
+    "chatLabel": "Razgovor s agentom {name}",
+    "browserLabel": "Preglednik",
+    "tabsLabel": "Pregled kartica",
+    "galleryItemAlt": "{name} u aplikaciji cmux na iPhoneu"
   },
   "browserDownloads": {
     "eyebrow": "cmux preglednik",
