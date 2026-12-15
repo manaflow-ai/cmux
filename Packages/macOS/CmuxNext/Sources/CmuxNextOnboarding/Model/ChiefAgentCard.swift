@@ -32,6 +32,6 @@ public nonisolated enum ChiefAgentCard {
     /// on this Mac's Claude Code; `hidden`: the state the person hid the card in (saved across launches).
     public static func shown(need: Need?, usesRoute: Bool, harness: String?, cloud: Bool, hidden: Need?) -> Need? {
         guard let need, !cloud, !usesRoute, runsOnClaudeCode(harness: harness) else { return nil }
-        return need == hidden ? nil : need
+        return need
     }
 }
