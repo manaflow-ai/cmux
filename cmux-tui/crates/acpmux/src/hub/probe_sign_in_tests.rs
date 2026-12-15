@@ -1,4 +1,5 @@
-//! A model probe that lists a harness's models reads it signed in (`record_probe_sign_in`).
+//! A model probe's answer as sign-in evidence: listing a harness's models reads it signed in
+//! (`record_probe_sign_in`); oh-my-pi with no model provider reads as its sign-in.
 
 use super::*;
 use crate::config::StoreMode;
