@@ -22,7 +22,16 @@ READ = re.compile(r'(?:appendingPathComponent\(\s*|appending\(path:\s*)"([^"\\]+
 
 
 def manifest() -> list[str]:
-    return [l.strip() for l in MANIFEST.read_text().splitlines() if l.strip() and not l.startswith("#")]
+    if MANIFEST.exists():
+        return [l.strip() for l in MANIFEST.read_text().splitlines() if l.strip() and not l.startswith("#")]
+    # ci-stable lays this manifest over the checkout in CI. Keep the guard runnable
+    # from a plain developer checkout before that overlay, using the same sparse list.
+    job = KIT_YML.read_text()
+    job = job[job.index("\n  kit-sim-fleet:"):]
+    block = job[job.index("sparse-checkout: |"):job.index("sparse-checkout-cone-mode")]
+    excluded = {"scripts/ci", ".github/actions/ci-infra-lay"}
+    return [line.strip() for line in block.splitlines()[1:]
+            if line.strip() and line.strip() not in excluded]
 
 
 def covered(read: str, entries: list[str]) -> bool:
