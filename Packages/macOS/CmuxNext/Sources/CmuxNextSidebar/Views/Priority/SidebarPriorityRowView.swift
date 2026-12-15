@@ -109,7 +109,8 @@ final class SidebarPriorityRowView: NSView {
         return self
     }
 
-    func prepareForReuse() {
+    override func prepareForReuse() {
+        super.prepareForReuse()
         pressCancelled = false
         pressStart = nil
         dragging = false
