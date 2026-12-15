@@ -637,7 +637,8 @@ public final class AcpmuxHub {
     public func source(sessionID: String, summary: AgentSessionSummary) -> AcpmuxSessionSource {
         let existing = (sources[sessionID] ?? []).compactMap(\.source)
         if let source = existing.last(where: { !$0.replay.requiresResync }) { return source }
-        let source = AcpmuxSessionSource(hub: self, sessionID: sessionID, summary: summary)
+        let source = AcpmuxSessionSource(hub: self, sessionID: sessionID, summary: summary,
+                                         sendOwner: existing.first(where: { $0.keepsSends }))
         sources[sessionID] = (existing + [source]).map { WeakSource(source: $0) }
         // An open chat stays held (MEM-CAP): one the hub does not hold is read by id.
         if sessions[sessionID] == nil { resolvePins() }
@@ -648,6 +649,10 @@ public final class AcpmuxHub {
     // Session actions must reach them as well as readers of the original generation.
     func emitLocal(_ event: AgentSessionEvent, sessionID: String) {
         for entry in sources[sessionID] ?? [] { entry.source?.receiveLocal(event) }
+    }
+
+    fileprivate func sendReaders(of owner: AcpmuxSessionSource) -> [AcpmuxSessionSource] {
+        (sources[owner.sessionID] ?? []).compactMap(\.source).filter { $0.sendOwner === owner }
     }
 
     fileprivate func refreshPermissions(sessionID: String) {
@@ -1037,15 +1042,22 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         hub.capabilities.contains(elevationCapability) ? chatKindsWithElevation : chatKinds
     }
 
-    init(hub: AcpmuxHub, sessionID: String, summary: AgentSessionSummary) {
+    fileprivate let sendOwner: AcpmuxSessionSource?
+
+    init(hub: AcpmuxHub, sessionID: String, summary: AgentSessionSummary, sendOwner: AcpmuxSessionSource? = nil) {
         self.hub = hub
         self.sessionID = sessionID
         self.summary = summary
+        self.sendOwner = sendOwner
         records = AcpmuxRecords(sessionID: sessionID)
-        restoredPending = hub.pendingPrompts.load(pendingKey)
-        keptPending = restoredPending
         restoreKept()
-        openSendStore(on: hub.keepsSendsOffline(), directory: hub.heldSendsDirectory)
+        if let sendOwner {
+            shown = sendOwner.shown
+        } else {
+            restoredPending = hub.pendingPrompts.load(pendingKey)
+            keptPending = restoredPending
+            openSendStore(on: hub.keepsSendsOffline(), directory: hub.heldSendsDirectory)
+        }
         if hub.isReady { linkUp() } else { sayNoLinkAtOpen() }
     }
 
@@ -1293,6 +1305,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     public func send(_ intent: AgentClientIntent) {
         guard let hub else { return }
+        if let sendOwner {
+            switch intent {
+            case .prompt, .cancel: return sendOwner.send(intent)
+            default: break
+            }
+        }
         let session = JSONValue.string(sessionID)
         if case .prompt(let text, let attachments, let steer, let promptID, let resend) = intent {
             // Every message shows at once, where the Mac's record of it will draw (Aziz, 2026-12-11:
@@ -1303,6 +1321,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             // down, or a chat this phone just started: I62), and one sent on a live link drew nothing
             // until the Mac's record came back over the link.
             show(text: text, attachments: attachments, promptID: promptID, steer: steer)
+            for reader in hub.sendReaders(of: self) {
+                reader.show(text: text, attachments: attachments, promptID: promptID, steer: steer)
+            }
             // Messages reach the Mac in the order they were sent: each waits for the one before
             // it to be written (or held) before its own goes (an upload can take a while).
             let sentAt = now()
@@ -1711,7 +1732,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// Writes the messages still waiting for the Mac's record (the shown ones, and an earlier
     /// run's not dealt with yet) when they changed.
     private func keepPending() {
-        guard let hub else { return }
+        guard sendOwner == nil, let hub else { return }
         let entries = restoredPending + (keepsSends ? [] : shown).filter { $0.attachments.isEmpty }.map {
             PendingPromptStore.Entry(promptID: $0.promptID, text: $0.text, steer: $0.steers != nil, at: $0.at)
         }
@@ -1850,6 +1871,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func giveBack(text: String, attachments: [AgentAttachment], promptID: String, reason: String) {
         sendEnded(promptID)
         let back = AgentSessionEvent.promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason)
+        returnDraft(back, promptID: promptID)
+        for reader in hub?.sendReaders(of: self) ?? [] {
+            reader.returnDraft(back, promptID: promptID)
+        }
+    }
+
+    private func returnDraft(_ back: AgentSessionEvent, promptID: String) {
         guard let gone = unshow(promptID) else {
             emit(back)
             return
