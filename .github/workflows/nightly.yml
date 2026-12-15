@@ -5628,7 +5628,9 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
-          path: nightly-delta/prebuilt/*.delta
+          path: |
+            nightly-delta/prebuilt/*.delta
+            nightly-delta/prebuilt/oversized-bases.txt
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
       - name: Upload the prebuilt deltas (retry)
@@ -5636,7 +5638,9 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
-          path: nightly-delta/prebuilt/*.delta
+          path: |
+            nightly-delta/prebuilt/*.delta
+            nightly-delta/prebuilt/oversized-bases.txt
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
