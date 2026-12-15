@@ -1279,6 +1279,28 @@ class ManualSourceAdmission(unittest.TestCase):
                 }))
 
 
+class ClassicHandoff(unittest.TestCase):
+    def test_only_next_push_uses_the_nightly_linux_pool(self):
+        caller = DOC['jobs']['nightly-handoff-gate']
+        workflow = yaml.safe_load((ROOT / caller['uses']).read_text(encoding='utf-8'))
+        job = workflow['jobs']['nightly-handoff-gate']
+        self.assertNotIn('if', job)
+        self.assertEqual(caller['if'], DOC['jobs']['decide']['if'])
+        route = parse_expression(job['runs-on'].removeprefix('${{').removesuffix('}}').strip())
+        for repo, event, branch, expected in (
+            ('manaflow-ai/cmux', 'push', 'nightly-next', OWN_LABEL),
+            ('manaflow-ai/cmux', 'push', 'main', 'caller'),
+            ('manaflow-ai/cmux', 'push', 'rc/v2', 'caller'),
+            ('manaflow-ai/cmux', 'schedule', 'main', 'caller'),
+            ('manaflow-ai/cmux', 'workflow_dispatch', 'nightly-next', 'caller'),
+            ('fork/cmux', 'push', 'nightly-next', 'caller'),
+        ):
+            with self.subTest(repo=repo, event=event, branch=branch):
+                ctx = {'github.repository': repo, 'github.event_name': event,
+                       'github.ref': 'refs/heads/' + branch, 'inputs.runner_label': 'caller'}
+                self.assertEqual(evaluate(route, ctx), expected)
+
+
 class SourceAdmission(unittest.TestCase):
     job_name = 'admit-nightly-next-source'
     context = {
