@@ -742,6 +742,12 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     public func navigate(to text: String) {
         guard let target = Self.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        navigate(to: target)
+    }
+
+    /// Sends the Mac's tab to `target` exactly (an address the phone's own page was at), with no
+    /// address-bar reading of it as typed text.
+    public func navigate(to target: URL) {
         notice = nil
         navigating = (target, url)
         url = target
