@@ -145,7 +145,7 @@ fn seen(f: &Facts) -> (Vec<String>, Vec<String>) {
 fn unknowns(f: &Facts, responsive: Option<bool>) -> Vec<&'static str> {
     let mut unknown = Vec::new();
     if f.evidence != "delivered" {
-        unknown.push("the input route did not report delivery");
+        unknown.push("delivery unreported");
     }
     if f.shows.is_none() {
         unknown.push("effect may not show (button, menu item, key chord or drawn content)");
@@ -241,7 +241,10 @@ pub(crate) fn decide_with_responsiveness(
     }
     Verdict {
         outcome: Outcome::Uncertain,
-        reason: format!("nothing visible changed, but {}; check before relying", unknown.join("; ")),
+        reason: format!(
+            "nothing visible changed, but {}; check before relying",
+            unknown.join("; ")
+        ),
     }
 }
 
