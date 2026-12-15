@@ -18,6 +18,17 @@ enum WidgetDebugLaunch {
     static var matrixEmpty: Bool { defaults.string(forKey: "cmux-mobile-widgets-matrix-data") == "empty" }
     static var studio: String? { defaults.string(forKey: "cmux-mobile-widgets-studio") }
     static var demo: Bool { defaults.bool(forKey: "cmux-mobile-widgets-demo") }
+
+    /// A starter, or `error`: a script that throws, for the error card at every size.
+    static func matrixStarter(id: String) -> WidgetStarters.Starter? {
+        if id == "error" {
+            return WidgetStarters.Starter(
+                id: "error", name: "Broken widget", prompt: "", symbol: "exclamationmark.triangle",
+                source: "function render(ctx) { var agents = cmux.agents(); return ui.text(agents[0].lastMesage.trim()); }"
+            )
+        }
+        return WidgetStarters.starter(id: id)
+    }
 }
 
 extension AgentWidgetsHost {

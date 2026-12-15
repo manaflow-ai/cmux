@@ -109,7 +109,7 @@ public struct AgentWidgetsScreen: View {
             }
         }
         #if DEBUG
-        .fullScreenCover(item: Binding(get: { matrix.flatMap(WidgetStarters.starter(id:)) }, set: { matrix = $0?.id })) { starter in
+        .fullScreenCover(item: Binding(get: { matrix.flatMap(WidgetDebugLaunch.matrixStarter(id:)) }, set: { matrix = $0?.id })) { starter in
             AgentWidgetMatrixView(starter: starter, snapshot: WidgetDebugLaunch.matrixEmpty ? .empty : .sample(), part: WidgetDebugLaunch.matrixPart)
         }
         #endif
