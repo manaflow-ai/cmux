@@ -219,6 +219,7 @@ whether it fails on a number.
 | `AgentPaneTransportBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBench.swift` | `CMUX_PANE_TRANSPORT_BENCH` | no |
 | `AgentPaneTransportBenchParse` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBenchParse.swift` | `CMUX_PANE_TRANSPORT_BENCH` | no |
 | `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
+| `AgentWatchBulkReplacePerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentWatchBulkReplacePerfTests.swift` | none | no (field equivalence, batching and observation signals) |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
 | `BrowserNewTabPage120HzBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserNewTabPage120HzBenchTests.swift` | none | yes: New Tab URL checks and display text stay under their 120 Hz budgets |
