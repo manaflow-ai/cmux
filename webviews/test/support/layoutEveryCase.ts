@@ -72,6 +72,7 @@ async function openCasePage(origin: string, label: string): Promise<Frames120> {
   const frames = await open120Hz(`${origin}${PAGE}?clock=frames&fps=${FPS}`, {
     clock: "frames",
     frameMs: 1000 / FPS,
+    quietNetwork: true,
     viewport: { width: 1400, height: 1000 },
   });
   frames.page.on("pageerror", (error) => console.error(`${label} page: ${error.message}`));

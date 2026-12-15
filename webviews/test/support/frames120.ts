@@ -18,6 +18,8 @@ import net from "node:net";
 import { chromium, type Browser, type Page } from "playwright";
 
 export const FRAME_MS = 1000 / 120;
+/// The longest a request holds the frames (`quietNetwork`): one past it (a stream, a stuck load) is let go.
+const QUIET_NETWORK_MS = 5000;
 
 /// The browser cannot draw on a test's clock: a full Chrome, not chrome-headless-shell (set
 /// CMUX_CHROME_HEADLESS_SHELL; scripts/ci/ensure-system-chrome.sh fetches it).
@@ -72,6 +74,7 @@ export async function open120Hz(
     clock = "wall",
     frameMs = FRAME_MS,
     screenshot,
+    quietNetwork = false,
   }: {
     viewport?: { width: number; height: number };
     clock?: "wall" | "frames";
@@ -81,6 +84,11 @@ export async function open120Hz(
     /// Each measured frame's pixels as BeginFrame drew them (a base64 JPEG; undefined for a frame
     /// that drew nothing new), for a clip of the run (stream-follow-smooth.test.ts).
     screenshot?: (jpeg: string | undefined) => void;
+    /// `clock: "frames"`: no frame begins while the page has a request in flight (one under
+    /// `QUIET_NETWORK_MS` old), so a lazy module, image or font lands after the same frame however
+    /// long the host took to serve it. Without it, a part played beside three others drew a lazily
+    /// loaded block a frame earlier than alone (layout-every-case: mermaid/zoom 4 flags, 3 alone).
+    quietNetwork?: boolean;
   } = {},
 ): Promise<Frames120> {
   const port = await freePort();
@@ -115,6 +123,30 @@ export async function open120Hz(
     } as never);
     const page = await opened;
     const cdp = await context.newCDPSession(page);
+    /// Requests in flight, by id, with the wall time each began (`quietNetwork`).
+    const inflight = new Map<string, number>();
+    if (quietNetwork && clock === "frames") {
+      cdp.on("Network.requestWillBeSent", (event) => void inflight.set(event.requestId, performance.now()));
+      cdp.on("Network.loadingFinished", (event) => void inflight.delete(event.requestId));
+      cdp.on("Network.loadingFailed", (event) => void inflight.delete(event.requestId));
+      await cdp.send("Network.enable");
+    }
+    /// Until no request younger than QUIET_NETWORK_MS is in flight; true if one was waited for.
+    const networkQuiet = async () => {
+      let waited = false;
+      for (;;) {
+        const now = performance.now();
+        let pending = false;
+        for (const [id, began] of inflight) {
+          if (now - began > QUIET_NETWORK_MS) inflight.delete(id);
+          else pending = true;
+        }
+        if (!pending) return waited;
+        waited = true;
+        // fixed-wait: a poll of the request set between two CDP events
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+    };
     // Only chrome-headless-shell has BeginFrame control; full Chrome's headless mode has no such
     // command, and its page would draw at 60 Hz on its own.
     // Keep the capability probe and every later controlled frame on one timeline.
@@ -155,6 +187,8 @@ export async function open120Hz(
         let args: { interval: number; frameTimeTicks?: number; screenshot?: object } = { interval: frameMs };
         if (clock === "frames") {
           await pageIdle();
+          // A response that landed while the frame waited runs its module or decode before the frame.
+          while (inflight.size && (await networkQuiet())) await pageIdle();
           if (frameAt !== undefined) {
             args = { interval: frameMs, frameTimeTicks: frameAt };
             frameAt += frameMs;
