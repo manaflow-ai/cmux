@@ -451,8 +451,10 @@ An app that already has its own `NSApplication` keeps it (its views then draw as
 `start(listen:)` instead of `run()`. cmux itself is one: started with `--remote-layer-listen PATH`, a cmux moves its
 main window's content into a helper listening at `PATH` and leaves the screen, and another cmux shows it with
 `cmux helper open --socket PATH`. That cmux runs cmux's own code, so it needs no adding; give it its own state,
-settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`). cmux never launches
-itself as a helper: launched, it would start as a whole second cmux.
+settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`), and, when it is the
+same app as the cmux that shows it, `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: one copy of an app runs per user, and a
+second copy without it hands off to the first and exits. cmux never launches itself as a helper: launched, it would
+start as a whole second cmux.
 
 ## Writing a helper in another language
 
