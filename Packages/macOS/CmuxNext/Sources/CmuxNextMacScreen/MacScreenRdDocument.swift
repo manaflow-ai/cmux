@@ -24,6 +24,7 @@ import Foundation
 ///     a=cmux-rd-displays:3342x2160,1920x1080          (answer: the host's displays)
 ///     a=cmux-rd-display-ids:1,69734208                (answer: the displays' CGDirectDisplayIDs, same order)
 ///     a=cmux-rd-current:0                             (answer: the display it streams)
+///     a=cmux-rd-window:4242                           (offer: one window instead of a display, the app pane)
 nonisolated struct MacScreenRdDocument: Equatable, Sendable {
     static let header = "cmux.rd/1"
     static let keyPrefix = "cmux-rd-key "
@@ -44,6 +45,9 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
     /// The host's displays' CGDirectDisplayIDs, in `displays` order (empty from an older host).
     var displayIDs: [UInt32] = []
     var currentDisplay: Int?
+    /// The window to show instead of a display (a CGWindowID): the app pane. The host streams it alone and drives its
+    /// app in the background (cmux-rd-host `mac/input.rs`). A host that predates it shows the display.
+    var window: UInt32?
 
     /// Whether this answer says `id` is gone: it lists its display ids and `id` is not one. An older host lists
     /// none, so it says nothing either way.
@@ -64,6 +68,7 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
         }
         if !displayIDs.isEmpty { lines.append("a=cmux-rd-display-ids:" + displayIDs.map(String.init).joined(separator: ",")) }
         if let currentDisplay { lines.append("a=cmux-rd-current:\(currentDisplay)") }
+        if let window { lines.append("a=cmux-rd-window:\(window)") }
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 
@@ -89,6 +94,7 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
             case "cmux-rd-cursor": cursor = value == "1" ? true : value == "0" ? false : nil
             case "cmux-rd-encode-profile": encodeProfile = value
             case "cmux-rd-current": currentDisplay = Int(value)
+            case "cmux-rd-window": window = UInt32(value).flatMap { $0 == 0 ? nil : $0 }
             case "cmux-rd-displays":
                 displays = value.split(separator: ",").compactMap { size in
                     let parts = size.split(separator: "x").compactMap { Double($0) }
