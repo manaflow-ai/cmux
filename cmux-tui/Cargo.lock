@@ -6093,6 +6093,7 @@ dependencies = [
  "ghostty-vt-sys",
  "memchr",
  "png",
+ "proptest",
  "simdutf8",
 ]
 

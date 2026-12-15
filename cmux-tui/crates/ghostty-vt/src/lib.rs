@@ -26,6 +26,9 @@ mod kitty_replay;
 mod mouse;
 mod render;
 mod render_cells;
+/// Differential property: fast frame path == pre-#84069 per-cell reference.
+#[cfg(any(test, feature = "reference"))]
+pub mod render_differential;
 mod screen_text;
 mod snapshot;
 mod terminal;
