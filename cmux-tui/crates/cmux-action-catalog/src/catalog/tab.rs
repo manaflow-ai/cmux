@@ -189,6 +189,24 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
+        id: "appPane.open",
+        group: GROUP,
+        title: t("ActionCatalog", "action.appPane.open", "Open App in Pane…"),
+        keywords: &["app", "app pane", "window", "embed", "embed app", "show app", "this mac", "application", "doom", "textedit"],
+        category: "tab",
+        symbol: "macwindow",
+        surfaces: PALETTE,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), ..SurfacePlan::DEFAULT },
+        // `app` (a name, bundle id or window title) or `window` (a CGWindowID from `cmux app-pane list`) names
+        // the window, `window` first; neither, from the palette, shows This Mac's windows to pick one.
+        // `device`: another of your Macs (Screen Sharing), named with `window`; none is this Mac.
+        arguments: &[args::APP.optional(), args::APP_PANE_WINDOW.optional(), args::DEVICE.optional()],
+        targets: &["pane"],
+        cli_name: "app-pane open",
+        description: Some("Shows one app window live in a new pane tab: its picture at the display's rate, and your keyboard and mouse go to that window's app in the background, so your pointer and front app stay yours. --app takes an app's name or bundle id (its frontmost window) or a window title; --window takes an id from `cmux app-pane list`. Without --device the window is this Mac's; --device names another of your Macs as `tab new-mac-screen` does, with --window."),
+        ..Action::DEFAULT
+    },
+    Action {
         id: "macScreen.open",
         group: GROUP,
         title: t("ActionCatalog", "action.macScreen.open", "Screen Sharing"),

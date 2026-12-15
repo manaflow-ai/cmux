@@ -17,8 +17,6 @@ const WATCH_EVERY: Duration = Duration::from_millis(100);
 /// Frames closer than this, in points, are the same (the window server reports whole points,
 /// a scaled display halves).
 const SAME_POINTS: f64 = 0.5;
-/// Bundle identifiers of cmux's own apps; their windows are never offered.
-const OWN_BUNDLE_PREFIX: &str = "com.cmuxterm.";
 
 /// One window a viewer may pick: its CGWindowID, title, and the size its stream gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,11 +41,15 @@ pub struct Candidate {
 /// Whether a viewer may pick `c`: on screen, the normal layer, titled, and not one of this
 /// process's or cmux's own windows (`own_pids`: this process and its parent, the app that ran it).
 pub fn offered(c: &Candidate, own_pids: &[i32]) -> bool {
-    c.on_screen
-        && c.layer == 0
-        && c.title.as_deref().is_some_and(|t| !t.trim().is_empty())
-        && !own_pids.contains(&c.pid)
-        && !c.bundle.as_deref().is_some_and(|b| b.starts_with(OWN_BUNDLE_PREFIX))
+    // The app pane's rule, shared with the app and `cmux app-pane list` (cmux-rd-proto `app_pane`).
+    cmux_rd_proto::app_pane::offered(
+        c.on_screen,
+        c.layer,
+        c.title.as_deref(),
+        c.pid,
+        c.bundle.as_deref(),
+        own_pids,
+    )
 }
 
 /// A window's frame as the window server reports it.
