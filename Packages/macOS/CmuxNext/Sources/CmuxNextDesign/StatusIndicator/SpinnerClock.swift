@@ -1,5 +1,73 @@
 public import Foundation
 public import QuartzCore
+import CmuxNextDesignTokens
+
+nonisolated enum SpinnerMaskKind: String, Encodable, Sendable {
+    case braille, native
+}
+
+nonisolated struct SpinnerBounds: Encodable, Sendable {
+    let x, y, width, height: Double
+
+    init(x: Double = 0, y: Double = 0, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+nonisolated struct SpinnerFrameRequest: Encodable, Sendable {
+    let mediaTime, unixTime, cycle, side, scale: Double?
+    let family: String?
+    let cell, fitted: SpinnerBounds?
+    let mask: [UInt8]?
+    let maskKind: SpinnerMaskKind?
+
+    init(mediaTime: Double? = nil, unixTime: Double? = nil, cycle: Double? = nil,
+         side: Double? = nil, scale: Double? = nil, family: String? = nil,
+         cell: SpinnerBounds? = nil, fitted: SpinnerBounds? = nil, mask: [UInt8]? = nil,
+         maskKind: SpinnerMaskKind? = nil) {
+        self.mediaTime = mediaTime
+        self.unixTime = unixTime
+        self.cycle = cycle
+        self.side = side
+        self.scale = scale
+        self.family = family
+        self.cell = cell
+        self.fitted = fitted
+        self.mask = mask
+        self.maskKind = maskKind
+    }
+}
+
+nonisolated struct SpinnerBrailleKey: Decodable, Sendable {
+    let pixels, scale: Int?
+    let family: String?
+}
+
+nonisolated struct SpinnerPoint: Decodable, Sendable {
+    let x, y: Double
+}
+
+nonisolated struct SpinnerFrameReply: Decodable, Sendable {
+    let phase, beginTime, referenceSize, nativePoints, fit, fontSize: Double?
+    let frames: [String]?
+    let fullCell: String?
+    let cacheLimit, pixels, nativeKey: Int?
+    let brailleKey: SpinnerBrailleKey?
+    let origin: SpinnerPoint?
+    let mask: [UInt8]?
+}
+
+nonisolated enum SpinnerCore {
+    static let op = "status.spinner_frame"
+    static let constants = DesignCore.value(op, as: SpinnerFrameReply.self, else: SpinnerFrameReply())
+
+    static func value(_ request: SpinnerFrameRequest) -> SpinnerFrameReply {
+        DesignCore.value(op, request, as: SpinnerFrameReply.self, else: SpinnerFrameReply())
+    }
+}
 
 /// The one time base every loading indicator loop counts its phase from: Unix time modulo the
 /// loop's period, read as the media clock on one Unix offset per process (``processEpoch``).
@@ -46,14 +114,13 @@ public nonisolated struct SpinnerClock: Sendable {
     public func beginTime(cycle: TimeInterval) -> CFTimeInterval {
         let now = mediaTime()
         guard cycle > 0 else { return now }
-        return now - phase(cycle: cycle) * cycle
+        return SpinnerCore.value(SpinnerFrameRequest(mediaTime: now, unixTime: unixTime(), cycle: cycle)).beginTime ?? now
     }
 
     /// How far through a `cycle`-second loop the shared clock is now, 0..<1.
     /// - Parameter cycle: Seconds of one full cycle.
     public func phase(cycle: TimeInterval) -> Double {
         guard cycle > 0 else { return 0 }
-        let into = unixTime().truncatingRemainder(dividingBy: cycle)
-        return (into < 0 ? into + cycle : into) / cycle
+        return SpinnerCore.value(SpinnerFrameRequest(unixTime: unixTime(), cycle: cycle)).phase ?? 0
     }
 }
