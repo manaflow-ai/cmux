@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49677290491",
+  "recorded_at": "2026-12-15T23:58:42Z",
+  "reason": "cmux-tui 706655b1d394 changes the image's cmux-tui (pinned bfc7e3c8e4be)",
+  "dry_run": false,
+  "cmux_tui": "706655b1d394138517fbac8304e4e8ab0ba894ac",
+  "fixes": [
+    {
+      "sha": "4432ff7517b16caa1402e9411b1087e5e5229f8e",
+      "mergedAt": "2026-12-15T23:18:15Z",
+      "subject": "acpmux: re-resolve approved request paths (#84963)"
+    },
+    {
+      "sha": "67c85b8a0346069a4241823100d3c83c8e487da6",
+      "mergedAt": "2026-12-15T15:13:39-08:00",
+      "subject": "fix(sandbox): keep git config and hooks read-only (#84955)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T23:58:42Z",
+    "snapshot_id": "sh-05565cf0edd140f0a05e3edecdf10154",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49677290491): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "23dd8d2e65a7bad2ce52cdc4fe90065e7ff475b9",
+    "image": "cloud-native-auto-706655b1-49677290491-1",
+    "revision": "ci-49677290491-1",
+    "at": "2026-12-15T23:58:42Z"
+  },
+  "rolled_back": false
+}
