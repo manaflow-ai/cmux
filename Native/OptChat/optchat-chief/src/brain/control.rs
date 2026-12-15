@@ -983,6 +983,7 @@ impl Brain {
             s.cancelled = false;
             s.paused = false;
             s.resume_attempts = 0;
+            s.outage_resumes = 0;
         }
         self.save();
         if Self::running(sub) {

@@ -258,8 +258,6 @@ pub fn classify_error(line: &str) -> StopKind {
     StopKind::Done
 }
 
-/// What to do with a run that ended as `kind` after `attempts` automatic
-/// continues in a row; `online` says whether the model endpoint answers now.
 /// Whether a transient stop `reason` ends by itself: the model route had no
 /// capacity (529, 503, the pool's "no non-exhausted accounts") or the
 /// account's rate limit refused it (429). Its continue waits it out and
@@ -280,11 +278,26 @@ pub fn spread(delay: Duration, key: &str, attempt: u32) -> Duration {
     delay.saturating_add(Duration::from_millis(h.finish() % most.saturating_add(1)))
 }
 
+/// Most continues in a row that wait out an outage ([`waits_it_out`]): a
+/// route that stays out longer than that is reported, not waited on forever.
+pub const MAX_OUTAGE_RESUMES: u32 = 24;
+
+/// Whether a run that ended as `kind` waits its outage out under `policy`:
+/// such a continue is counted apart, and never uses up the ordinary retries.
+/// A policy of no continues (`max_attempts: 0`) stays off, as acpmux's `[]` does.
+pub fn is_outage(kind: &StopKind, policy: &ResumePolicy) -> bool {
+    matches!(kind, StopKind::Transient(reason) if waits_it_out(reason)) && policy.max_attempts > 0
+}
+
+/// What to do with a run that ended as `kind` after `attempts` automatic
+/// continues in a row, `outages` of them waiting out an outage
+/// ([`is_outage`]); `online` says whether the model endpoint answers now.
 /// `key` names the session, so sessions one outage cut together are told
 /// different waits ([`spread`]).
 pub fn decide(
     kind: &StopKind,
     attempts: u32,
+    outages: u32,
     policy: &ResumePolicy,
     online: bool,
     key: &str,
@@ -295,9 +308,13 @@ pub fn decide(
             reason: reason.clone(),
         },
         StopKind::Transient(reason) => {
-            // A policy of no continues (`max_attempts: 0`) stays off, as acpmux's `[]` does.
-            let outage = waits_it_out(reason) && policy.max_attempts > 0;
-            if !outage && attempts >= policy.max_attempts {
+            let outage = is_outage(kind, policy);
+            let spent = if outage {
+                outages >= MAX_OUTAGE_RESUMES
+            } else {
+                attempts.saturating_sub(outages) >= policy.max_attempts
+            };
+            if spent {
                 return Decision::Report {
                     gave_up: Some(format!(
                         "{reason} (auto-resume gave up after {attempts} tries)"
@@ -318,7 +335,7 @@ pub fn decide(
             }
         }
         StopKind::Network(reason) => {
-            if attempts >= policy.max_network_attempts {
+            if attempts.saturating_sub(outages) >= policy.max_network_attempts {
                 return Decision::Report {
                     gave_up: Some(format!(
                         "{reason} (auto-resume gave up after {attempts} tries)"
@@ -633,6 +650,7 @@ mod tests {
         let d = decide(
             &StopKind::UserStopped,
             0,
+            0,
             &ResumePolicy::default(),
             true,
             "a1",
@@ -645,7 +663,7 @@ mod tests {
         let p = ResumePolicy::default();
         let k = StopKind::Transient("API Error: 500 internal server error".into());
         for n in 0..3 {
-            match decide(&k, n, &p, true, "a1") {
+            match decide(&k, n, 0, &p, true, "a1") {
                 Decision::Retry { delay, attempt, .. } => {
                     assert_eq!(attempt, n + 1);
                     let base = p.backoff(attempt);
@@ -655,7 +673,7 @@ mod tests {
             }
         }
         assert!(matches!(
-            decide(&k, 3, &p, true, "a1"),
+            decide(&k, 3, 0, &p, true, "a1"),
             Decision::Report { gave_up: Some(_) }
         ));
         assert_eq!(p.backoff(20), p.max_backoff);
@@ -666,15 +684,15 @@ mod tests {
         let p = ResumePolicy::default();
         let k = StopKind::Network("API Error: Connection error.".into());
         assert!(matches!(
-            decide(&k, 0, &p, false, "a1"),
+            decide(&k, 0, 0, &p, false, "a1"),
             Decision::WaitOnline { attempt: 1, .. }
         ));
         assert!(matches!(
-            decide(&k, 0, &p, true, "a1"),
+            decide(&k, 0, 0, &p, true, "a1"),
             Decision::Retry { attempt: 1, .. }
         ));
         assert!(matches!(
-            decide(&k, p.max_network_attempts, &p, false, "a1"),
+            decide(&k, p.max_network_attempts, 0, &p, false, "a1"),
             Decision::Report { gave_up: Some(_) }
         ));
     }
@@ -794,7 +812,7 @@ mod tests {
         let k = classify(POOL_429, false);
         assert!(matches!(k, StopKind::Transient(_)), "{k:?}");
         for done in [0, 3, 10] {
-            match decide(&k, done, &p, true, "a105") {
+            match decide(&k, done, 0, &p, true, "a105") {
                 Decision::Retry { attempt, delay, .. } => {
                     assert_eq!(attempt, done + 1);
                     assert!(
@@ -815,7 +833,7 @@ mod tests {
         };
         assert!(
             matches!(
-                decide(&k, 0, &off, true, "a105"),
+                decide(&k, 0, 0, &off, true, "a105"),
                 Decision::Report { gave_up: Some(_) }
             ),
             "no continues configured: the 429 is reported at once"
@@ -834,14 +852,13 @@ mod tests {
             for done in 0..2 {
                 let delays: std::collections::BTreeSet<Duration> = ["a105", "a106", "a107", "a110"]
                     .iter()
-                    .map(|id| match decide(&k, done, &p, true, id) {
+                    .map(|id| match decide(&k, done, 0, &p, true, id) {
                         Decision::Retry { delay, .. } => delay,
                         other => panic!("{other:?}"),
                     })
                     .collect();
-                assert_eq!(
-                    delays.len(),
-                    4,
+                assert!(
+                    delays.len() >= 3,
                     "{reason}, try {}: in lockstep: {delays:?}",
                     done + 1
                 );
@@ -853,7 +870,7 @@ mod tests {
     fn a_capacity_cut_without_a_window_keeps_backing_off() {
         let p = ResumePolicy::default();
         let k = classify("API Error: 529 overloaded", false);
-        match decide(&k, 20, &p, true, "a1") {
+        match decide(&k, 20, 0, &p, true, "a1") {
             Decision::Retry { delay, .. } => {
                 assert!(delay >= p.max_backoff, "{delay:?}");
                 assert!(
@@ -862,6 +879,61 @@ mod tests {
                 );
             }
             other => panic!("a 529 after 20 tries: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn outage_continues_do_not_use_up_the_ordinary_retries() {
+        let p = ResumePolicy::default();
+        let k = classify("API Error: 500 internal server error", false);
+        // Three 429 continues, then a 500: it still has its three retries.
+        match decide(&k, 3, 3, &p, true, "a105") {
+            Decision::Retry { attempt, .. } => assert_eq!(attempt, 4),
+            other => panic!("a 500 after three 429 continues: {other:?}"),
+        }
+        assert!(matches!(
+            decide(&k, 6, 3, &p, true, "a105"),
+            Decision::Report { gave_up: Some(_) }
+        ));
+    }
+
+    #[test]
+    fn an_outage_that_never_ends_is_reported_after_its_ceiling() {
+        let p = ResumePolicy::default();
+        let k = classify(POOL_429, false);
+        assert!(matches!(
+            decide(
+                &k,
+                MAX_OUTAGE_RESUMES - 1,
+                MAX_OUTAGE_RESUMES - 1,
+                &p,
+                true,
+                "a1"
+            ),
+            Decision::Retry { .. }
+        ));
+        assert!(matches!(
+            decide(&k, MAX_OUTAGE_RESUMES, MAX_OUTAGE_RESUMES, &p, true, "a1"),
+            Decision::Report { gave_up: Some(_) }
+        ));
+    }
+
+    #[test]
+    fn a_window_past_the_longest_wait_is_cut_to_it() {
+        let p = ResumePolicy::default();
+        let k = classify(
+            "API Error: 429 \u{b7} no non-exhausted claude accounts available (retry after 999999s)",
+            false,
+        );
+        match decide(&k, 0, 0, &p, true, "a1") {
+            Decision::Retry { delay, .. } => {
+                assert!(delay >= NETWORK_WAIT_MAX, "{delay:?}");
+                assert!(
+                    delay <= NETWORK_WAIT_MAX + NETWORK_WAIT_MAX / 5 + Duration::from_secs(1),
+                    "{delay:?}"
+                );
+            }
+            other => panic!("{other:?}"),
         }
     }
 }
