@@ -52,7 +52,7 @@ import Testing
         for _ in 0..<200 { await Task.yield() }
         #expect(source.heldPrompts.map(\.text) == ["first", "second"], "nothing comes back while offline")
         #expect(store.returnedDraft == nil)
-        var kept = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        var kept = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", sessionID: "s1", directory: folder))
         #expect(kept.load().map(\.text) == ["first", "second"], "kept on disk")
         #expect(hub.pendingPrompts.count == 0)
 
@@ -67,7 +67,7 @@ import Testing
     @Test func aRestoredSendHasOneOwnerEvenWhenTheOldPendingStoreContainsIt() async throws {
         let folder = directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        var previous = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        var previous = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", sessionID: "s1", directory: folder))
         let key = try #require(AgentTranscriptCache.key(accountID: "acct-1", macID: "mac-1", tabID: "s1"))
         let hub = AcpmuxHub()
         hub.heldSendsDirectory = folder
@@ -85,6 +85,27 @@ import Testing
         await settle { !mac.prompts.isEmpty && previous.load().isEmpty }
         #expect(mac.prompts.map(\.promptID) == ["p1"])
         #expect(store.returnedDraft == nil)
+    }
+
+    @Test func aReplacementSessionInTheSameTabCannotReplayTheOriginalSend() async throws {
+        let folder = directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = AcpmuxHub()
+        hub.heldSendsDirectory = folder
+        hub.pendingPrompts = .inMemory()
+        let original = hub.source(sessionID: "original", summary: Self.summary)
+        original.send(.prompt(text: "private", attachments: [], steer: false, promptID: "p1", resend: false))
+        await settle { original.heldPrompts.count == 1 }
+        let replacement = hub.source(sessionID: "replacement", summary: Self.summary)
+        #expect(replacement.shown.isEmpty)
+        #expect(replacement.heldPrompts.isEmpty)
+        replacement.send(.prompt(text: "next", attachments: [], steer: false, promptID: "p2", resend: false))
+        await settle { replacement.heldPrompts.count == 1 }
+        let reopened = AcpmuxHub()
+        reopened.heldSendsDirectory = folder
+        reopened.pendingPrompts = .inMemory()
+        #expect(reopened.source(sessionID: "original", summary: Self.summary).heldPrompts.map(\.text) == ["private"])
+        #expect(reopened.source(sessionID: "replacement", summary: Self.summary).heldPrompts.map(\.text) == ["next"])
     }
 
     @Test func reopeningAfterReplayOverflowSharesOneOrderedOutbox() async throws {
@@ -108,7 +129,7 @@ import Testing
         reopened.send(.prompt(text: "second", attachments: [], steer: false, promptID: "p2", resend: false))
         await settle { original.heldPrompts.count == 2 }
         #expect(reopened.shown.map(\.text) == ["first", "second"])
-        var disk = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        var disk = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", sessionID: "s1", directory: folder))
         #expect(disk.load().map(\.text) == ["first", "second"])
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         await settle { mac.prompts.count >= 2 && disk.load().isEmpty }
@@ -121,7 +142,7 @@ import Testing
         let mac = Mac()
         let folder = directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        var previous = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        var previous = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", sessionID: "s1", directory: folder))
         func text(_ value: String) -> [JSONValue] { [.object(["type": .string("text"), "text": .string(value)])] }
         previous.put(.init(promptID: "p2", text: "two", steer: false, tappedMs: 2_000, blocks: text("two")))
         previous.put(.init(promptID: "p1", text: "one", steer: false, tappedMs: 1_000, blocks: text("one")))
@@ -134,7 +155,7 @@ import Testing
         #expect(mac.prompts.map(\.text) == ["one", "two"])
         #expect(mac.prompts.allSatisfy { $0.resend }, "acpmux runs a promptId once")
         #expect(store.returnedDraft?.text == "with photo", "a send whose photo was not kept comes back")
-        var kept = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", tabID: "s1", directory: folder))
+        var kept = try #require(HeldSendStore(accountID: "acct-1", macID: "mac-1", sessionID: "s1", directory: folder))
         #expect(kept.load().isEmpty)
     }
 }
