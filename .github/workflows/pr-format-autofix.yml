@@ -72,7 +72,9 @@ jobs:
   format:
     name: format changed files
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'no-format-autofix')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: the per-PR formatter runs hosted for a fast response and its preinstalled rustfmt
+    # Hosted for every event: the dispatched run is now the automatic push path, and on 2026-12-15 its job
+    # waited over 5 minutes for cmux-linux (53 of 53 online runners busy) while the hosted job took seconds.
+    runs-on: ubuntu-24.04 # github-hosted-required: the per-PR formatter needs a fast response and the image's preinstalled rustfmt
     timeout-minutes: 10
     permissions:
       contents: read
