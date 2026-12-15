@@ -123,6 +123,9 @@ HEALTH_VARIABLE = "CI_CLOUD_LABEL_HEALTH"
 MIRRORS = {"LINUX_RUNNER": "linux"}
 # The persistent Linux pool's labels (cmux-runner-pool VMs; signing_runner_variables.SIGNING_ISOLATION_DEFERRED).
 PERSISTENT_LINUX_POOL_LABELS = frozenset({"cmux-fleet-linux-x64", "cmux-linux"})
+# The key owned_readings() adds to `online` when the janitor's roster read succeeded: only then does a sized owned label
+# missing from it mean "no runner carries it" rather than "not read".
+SIZED_ROSTER_READ = "\0roster-read"
 # Variables that hold one raw Blacksmith Linux label and that runs-on reads ahead of a Linux pool or literal
 # (`vars.X || ... fromJSON(vars.RUNNER_POOLS).linux_16`, `vars.X || 'blacksmith-...-ubuntu-2404'`), on main or
 # feat-cmux-next. They follow no pool, so moving a pool off a dead label left them on it: on 2026-11-18
@@ -141,6 +144,10 @@ RAW_LABEL_VARS = (
     "CI_NIGHTLY_NEXT_BUILD_RUNNER",
     "CI_TEST_COMPILE_GATEWAY",
     "CI_TRUSTED_RUNNER",
+    # feat-cmux-next's cmux-tui fat-LTO legs read `vars.CMUX_TUI_FAT_RUNNER || ... RUNNER_POOLS).linux_32` (cmux-tui-artifacts.yml,
+    # cmux-tui-build-package.yml). The coverage test reads main's workflows only, so it never saw them, and the variable
+    # stayed on blacksmith-32vcpu-ubuntu-2404 (set by hand 2026-12-06) with no writer to move it off a dead size.
+    "CMUX_TUI_FAT_RUNNER",
     "LINUX_ARM64_RUNNER",
     "LINUX_BUILD_RUNNER",
     "LINUX_RUNNER_DARWIN_CROSS",
@@ -148,7 +155,8 @@ RAW_LABEL_VARS = (
 RAW_HOME_KEY = "_raw_home"
 # The smallest size a RAW_LABEL_VARS variable may move to (memory_floor()): the cmux-tui tree build's fat-LTO legs
 # (cmux-tui-build-package.yml plan-build) were SIGKILLed out of memory on 4 and 2 vCPU on 2026-11-18.
-RAW_LABEL_MIN_VCPU = {"LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
+# CMUX_TUI_FAT_RUNNER's fat musl leg refuses a runner under FAT_LEG_MIN_GIB (24 GiB), so 8 vCPU (32 GB) is its floor too.
+RAW_LABEL_MIN_VCPU = {"CMUX_TUI_FAT_RUNNER": 8, "LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
 # Size tiers use the same vCPU ladder as the Blacksmith labels. A tier identifies machine capacity.
 # EPHEMERAL separately identifies labels whose runners are destroyed after a job.
 TIER_LINUX = re.compile(r"^cmux-linux-(\d+)vcpu$")
@@ -234,7 +242,12 @@ SLOW_KEY = "_slow"
 # median); 30 cuts the mean further (8 against 15 min) only by staying on macOS
 # 26 while its own oldest wait is 27-29 min, where 12 vCPU starves. 20 moves only onto a macOS 26 under 10 min.
 SLOW_SPILL_MINUTES = 20.0
-SLOW_SPILL = re.compile(r"^blacksmith-\d+vcpu-macos-[a-z0-9.-]+$")
+# Blacksmith x64 Linux sizes spill the same way, but only onto a Namespace member (spill_target()): every Blacksmith
+# Linux size shares the org's vCPU cap, so a saturated size never sheds onto another Blacksmith size. 2026-12-14
+# 23:08Z: blacksmith-16vcpu-ubuntu-2404 held 33 queued (oldest 28 min) and blacksmith-32vcpu-ubuntu-2404 6 (oldest 30)
+# while still starting 12-19 jobs an hour, so neither was ever marked dead, and Namespace had 144 of 180 vCPU free.
+SLOW_SPILL = re.compile(r"^blacksmith-\d+vcpu-(?:macos-[a-z0-9.-]+|ubuntu-\d{4})$")
+SLOW_SPILL_LINUX = re.compile(r"^blacksmith-\d+vcpu-ubuntu-\d{4}$")
 # Probe health older than this is from a run that did not finish; it decides nothing.
 HEALTH_MAX_AGE = dt.timedelta(minutes=25)
 # A janitor snapshot older than this (or undated, or from the future) decides nothing: the age the
@@ -247,7 +260,11 @@ UTC = dt.timezone.utc
 # moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
 # blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
 NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
-EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+# Namespace's macOS labels (nscloud-macos-<release>-arm64-<vCPU>x<GB>): a fresh VM per job, so ephemeral too; the
+# probe asks for each one a pool names (cloud_overflow_switch.HEALTH_LABELS).
+NAMESPACE_MACOS = re.compile(r"^nscloud-macos-[a-z0-9]+-arm64-\d+x\d+$")
+EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+"
+                       r"|nscloud-macos-[a-z0-9]+-arm64-\d+x\d+)$")
 
 
 def namespace(label: object) -> bool:
@@ -308,7 +325,14 @@ def per_job(label: object) -> bool:
 
 def persistent(label: object) -> bool:
     """An owned label whose runners stand registered, so its online count shows whether it can take a job."""
-    return owned_gcp(label) or label in PERSISTENT_LINUX_POOL_LABELS
+    return owned_gcp(label) or label in PERSISTENT_LINUX_POOL_LABELS or sized_owned(label)
+
+
+def sized_owned(label: object) -> bool:
+    """A sized owned Linux label (pr_runner_pool.OWNED_SIZED_LINUX, cmux-linux-16vcpu): a pool may name it, but only
+    while a runner is online on it. The janitor's roster lists it once any runner carries it, so a label the
+    roster read does not list has none (owned_readings())."""
+    return isinstance(label, str) and bool(pr_runner_pool.OWNED_SIZED_LINUX.fullmatch(label))
 
 
 def owned_lead(label: object) -> bool:
@@ -589,7 +613,7 @@ def parse_value(raw: str | None, pools: Mapping[str, Mapping[str, Any]]) -> tupl
         good = {label: since for label, since in (slow.items() if isinstance(slow, dict) else ())
                 if isinstance(label, str) and SLOW_SPILL.match(label) and parse_time(since) is not None}
         if not isinstance(slow, dict) or len(good) != len(slow):
-            dropped.append(f"{VARIABLE}.{SLOW_KEY} holds entries that are not Blacksmith macOS label -> zoned time; "
+            dropped.append(f"{VARIABLE}.{SLOW_KEY} holds entries that are not Blacksmith macOS or Linux label -> zoned time; "
                            "dropped")
         if good:
             clean[SLOW_KEY] = dict(sorted(good.items()))
@@ -1243,9 +1267,19 @@ def owned_readings(snapshot: Mapping[str, Any] | None, *, now: dt.datetime
         count = load.get("online") if isinstance(load, Mapping) else None
         if persistent(label) and isinstance(count, int) and not isinstance(count, bool) and count >= 0:
             online = {**(online or {}), str(label): count}
+    # A roster read that listed the owned labels (queue_janitor.attach_owned_idle()) lists a sized owned label only
+    # when a runner carries it: a sized label in no entry has none online, so a pool never moves onto it.
+    roster = snapshot.get("owned_runners")
+    if isinstance(roster, Mapping) and isinstance(roster.get("labels"), Mapping):
+        online = {**(online or {})}
+        for label, load in roster["labels"].items():
+            count = load.get("online") if isinstance(load, Mapping) else None
+            if sized_owned(label) and isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                online[str(label)] = count
+        online.setdefault(SIZED_ROSTER_READ, 0)
     return starts, online
 def slow_waits(snapshot: Mapping[str, Any] | None, *, now: dt.datetime) -> dict[str, float] | None:
-    """Blacksmith macOS label -> its oldest queued job's wait in minutes (0 with nothing queued, or not listed), from
+    """Blacksmith macOS or x64 Linux label (SLOW_SPILL) -> its oldest queued job's wait in minutes (0 with nothing queued, or not listed), from
     a fresh, complete janitor snapshot; None without one.
 
     None decides nothing: the slow marks keep their state and no pool spills or comes back (reconcile()). On
@@ -1356,7 +1390,9 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
         for label, since in expired.items():
             if per_job(label) and label in known:
                 proof_waits[label] = since
-    offline = {label for label in known if persistent(label) and online is not None and online.get(label) == 0
+    roster_read = online is not None and SIZED_ROSTER_READ in online
+    offline = {label for label in known if persistent(label) and online is not None
+               and online.get(label, 0 if roster_read and sized_owned(label) else None) == 0
                and label not in served_now}
     skipped = set(marks) | offline | {label for label in known if unproven(label, served)}
     slow = {label: since for label, since in (current.get(SLOW_KEY) or {}).items()
@@ -1446,6 +1482,9 @@ def spill_target(candidates: Sequence[str], slow_label: str, passed: set[str], c
     under half of SLOW_SPILL_MINUTES to move there, under all of it to stay there. Without a fresh reading (`waits`
     None) a pool already spilled stays and one not spilled does not move."""
     later = candidates[candidates.index(slow_label) + 1:]
+    if SLOW_SPILL_LINUX.match(slow_label):
+        # The other Blacksmith Linux sizes share its vCPU cap; only Namespace has room of its own.
+        later = [label for label in later if namespace(label)]
     target = next((label for label in later if label not in passed), None)
     if target is None:
         return None, f"{slow_label} is slow and no later member is free to take its jobs" if later else ""

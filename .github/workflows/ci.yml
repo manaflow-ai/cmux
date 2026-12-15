@@ -886,8 +886,9 @@ jobs:
           # Empty unless the step above minted it: idle owned runners, live.
           ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) || (steps.route-token-repo-bot.outputs.token || steps.route-token-repo.outputs.token) }}
           CI_PR_POOL_OVERFLOW: ${{ vars.CI_PR_POOL_OVERFLOW }}
-          # The Blacksmith macOS switch: not `on`, an owned pick names no Blacksmith retry_runner.
+          # Rescue retries may use a paid pool even with the switch off. Pass its health marks too.
           CI_BLACKSMITH_MACOS: ${{ vars.CI_BLACKSMITH_MACOS }}
+          RUNNER_POOLS: ${{ vars.RUNNER_POOLS }}
           POOL_ORDER: ${{ vars.CI_PR_POOL_ORDER }}
           POOL_MAX_QUEUED: ${{ vars.CI_PR_POOL_MAX_QUEUED }}
           POOL_QUEUE_ROUNDS: ${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}

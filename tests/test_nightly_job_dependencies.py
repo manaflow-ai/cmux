@@ -27,5 +27,22 @@ class NightlyJobDependencies(unittest.TestCase):
                 self.assertFalse(required.difference(needs_of(self.jobs[job])))
 
 
+    def test_remote_daemon_attestation_is_off_build_nightly_app_and_off_publish_path(self):
+        build_steps = [s.get("name", "") for s in self.jobs["build-nightly-app"]["steps"]]
+        self.assertNotIn("Attest immutable SSH daemon assets", build_steps)
+        self.assertNotIn("Pause before attesting again", build_steps)
+        self.assertNotIn("Attest immutable SSH daemon assets (again)", build_steps)
+
+        job = self.jobs["attest-nightly-remote-daemon"]
+        self.assertEqual(needs_of(job), ["decide", "build-nightly-app"])
+        self.assertTrue(job.get("continue-on-error"))
+        self.assertNotIn("macos", str(job.get("runs-on", "")).lower())
+        for step in job["steps"]:
+            run = str(step.get("run", ""))
+            self.assertNotIn("sleep 900", run)
+            self.assertNotIn("gh_budget_wait", run)
+        for name, consumer in self.jobs.items():
+            self.assertNotIn("attest-nightly-remote-daemon", needs_of(consumer), name)
+
 if __name__ == "__main__":
     unittest.main()

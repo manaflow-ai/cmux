@@ -40,6 +40,14 @@ A run at its branch's tip is kept whatever its pull request's state: a host swee
 pull_request run at a tip without an open pull request, so that check would only cost reads.
 Every cancel is one row in the step summary.
 
+The tips must be the whole of GitHub's branch list. On 2026-12-15 the sweep's `git ls-remote` on an owned runner VM
+was answered by the runner's git mirror (a url.insteadOf rewrite), which named 3 heads instead of about 54,500, and
+every lane branch read as gone: sweeps 49452027935 (03:04Z), 49462369415 (04:21Z), 49464639693 and 49465969057
+cancelled 223, 288, 138 and 125 runs as branch-gone, most at their open pull request's head (cmux#77345's three runs
+at 04:25:44Z, cmux#77297's private-names). So ls-remote now runs with no system, global or repository git config
+(no url.insteadOf can send it to a mirror), a read that names fewer than MIN_BRANCH_TIPS heads or misses a base
+branch sheds nothing, and each branch-gone branch is confirmed gone by GET /branches/NAME (404) before its cancel.
+
 The token's primary rate limit ("API rate limit exceeded for installation", shared with every workflow in the
 repository) is not an error of the sweep: a listing read that meets it stops the listing, the sweep sheds what it
 already listed, and it exits 0 with a warning naming the reset (2026-11-21: 34 of 100 sweeps died on that 403
@@ -58,6 +66,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -69,6 +78,9 @@ API = "https://api.github.com"
 LIST_CAP = 1000  # GitHub answers a filtered run listing with at most this many results.
 MIN_WINDOW = dt.timedelta(seconds=2)
 MAX_DEPTH = 16
+# A branch list with fewer heads than this is not GitHub's whole list (about 54,500 on 2026-12-15; a runner's git
+# mirror answered with 3): nothing is shed on it. SHED_MIN_BRANCH_TIPS overrides.
+MIN_BRANCH_TIPS = 1000
 
 PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|gh-pages)$")
 PROTECTED_WORKFLOW = re.compile(
@@ -264,6 +276,17 @@ def windows(since: dt.datetime, until: dt.datetime,
     return out
 
 
+def tips_incomplete(tips: dict[str, str], floor: int = MIN_BRANCH_TIPS) -> str:
+    """Why TIPS cannot be GitHub's whole branch list ("" when it can): too few heads, or a base branch missing.
+    Every verdict that reads a tip (superseded, branch-gone, superseded-base) needs the whole list."""
+    missing = sorted(BASE_BRANCHES - tips.keys())
+    if missing:
+        return f"the branch list names no {', '.join(missing)}"
+    if len(tips) < floor:
+        return f"the branch list names {len(tips)} heads, under the floor of {floor}"
+    return ""
+
+
 def parse_ls_remote(text: str) -> dict[str, str]:
     tips: dict[str, str] = {}
     for line in text.splitlines():
@@ -415,14 +438,28 @@ class GitHub:
         jobs = payload.get("jobs") or []
         return jobs if int(payload.get("total_count") or 0) == len(jobs) else None
 
+    def branch_exists(self, branch: str) -> bool | None:
+        """True or False from GET /branches/BRANCH (200 or 404); None when unread (the run is then kept)."""
+        try:
+            self.request("GET", f"/repos/{self.repo}/branches/{urllib.parse.quote(branch, safe='')}")
+            return True
+        except RuntimeError as error:
+            if "failed (404)" in str(error):
+                return False
+            print(f"::warning::{error}", file=sys.stderr)
+            return None
+
     def branch_tips(self) -> dict[str, str]:
         auth = base64.b64encode(f"x-access-token:{self.token}".encode()).decode()
-        env = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraheader",
+        # No system, global or repository config: a runner's url.<mirror>.insteadOf would send ls-remote to its git
+        # mirror, which may name only the few heads it caches (3 on 2026-12-15) and old tips.
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+               "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraheader",
                "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {auth}", "GIT_TERMINAL_PROMPT": "0"}
         last = ""
         for _ in range(3):
             proc = subprocess.run(["git", "ls-remote", "--heads", f"https://github.com/{self.repo}.git"],
-                                  capture_output=True, text=True, env=env, timeout=120)
+                                  capture_output=True, text=True, env=env, timeout=120, cwd=tempfile.gettempdir())
             tips = parse_ls_remote(proc.stdout) if proc.returncode == 0 else {}
             if tips:
                 return tips
@@ -447,6 +484,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--spacing", type=float, default=float(os.environ.get("SHED_CANCEL_SPACING_SECONDS") or 0.2))
     ap.add_argument("--max-job-reads", type=int, default=int(os.environ.get("SHED_MAX_JOB_READS") or 300))
     ap.add_argument("--keep-calls-pct", type=float, default=float(os.environ.get("SHED_KEEP_CALLS_PCT") or 25))
+    ap.add_argument("--min-branch-tips", type=int,
+                    default=int(os.environ.get("SHED_MIN_BRANCH_TIPS") or MIN_BRANCH_TIPS))
     args = ap.parse_args(argv)
     repo = os.environ["GH_REPO"]
     gh = GitHub(repo, os.environ["GH_TOKEN"])
@@ -455,6 +494,12 @@ def main(argv: list[str] | None = None) -> int:
     # the ls-remote: a branch missing from it was deleted, and a tip that differs is a newer push.
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     tips = gh.branch_tips()
+    partial = tips_incomplete(tips, args.min_branch_tips)
+    if partial:
+        # A partial branch list reads every branch it lacks as gone (2026-12-15: 3 heads, 288 runs at their pull
+        # requests' heads cancelled as branch-gone): nothing is listed or shed on it, and the next tick reads again.
+        summary_line(f"::warning::{partial}; no runs will be cancelled this sweep")
+        return 0
     since = now - dt.timedelta(hours=args.hours)
     runs, failed_pages = gh.queued_runs(since, now)
     # A started run whose remaining jobs all wait for a runner (a light gate job finished, nothing running) holds
@@ -487,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
         summary_line(f"| {why} | {n} |")
     summary_line("\n| run | workflow | event | branch | sha | created | why | result |\n|---|---|---|---|---|---|---|---|")
     done = errors = 0
+    gone: dict[str, bool | None] = {}
     for run, why in picks:
         result = "dry run"
         if gh.limited is not None and not args.dry_run:
@@ -497,6 +543,16 @@ def main(argv: list[str] | None = None) -> int:
             fresh = gh.run_jobs(run["id"])
             if fresh is None or not unstarted(fresh):
                 summary_line(f"| {run['id']} | | | | | | {why} | kept: a job started since the first read |")
+                continue
+        if not args.dry_run and why == "branch-gone":
+            # Confirmed gone by GitHub itself, once per branch, before any of its runs is cancelled.
+            branch = run.get("head_branch") or ""
+            if branch not in gone:
+                exists = gh.branch_exists(branch)
+                gone[branch] = None if exists is None else not exists
+            if gone[branch] is not True:
+                state = "unread" if gone[branch] is None else "exists"
+                summary_line(f"| {run['id']} | | | {branch} | | | {why} | kept: the branch {state} on GitHub |")
                 continue
         if not args.dry_run and why == "superseded-base":
             # A base push run is read whatever its listed status: one whose job finished or was claimed is kept.

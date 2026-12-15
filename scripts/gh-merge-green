@@ -824,6 +824,43 @@ git_patches() {
   fi
   git -C "$repo_dir" show --format= --find-renames "$sha"
 }
+# A workflow file of $repo at REV (the exact head sha, or the base branch), raw, from local git first. The gh-quota
+# wrapper (cmux-gh) refuses a contents-API read of source a checkout on the host holds ("git has the same bytes for
+# nothing"), and that refused every fast gate on a no-local-git host as "cannot read .github/workflows/cmux-next.yml"
+# (cmux#80968, cmux#83927, 2026-12-14). Where git cannot answer (no clone of $repo named here, a no-local-git
+# host, a failed fetch) the API is asked with GLAEDA_GH_ALLOW_API_SOURCE=1, the wrapper's pass for exactly that.
+workflow_source() { # REV FILE
+  local rev="$1" path=".github/workflows/$2" dir remote obj='' ref
+  if ! no_local_git_reason >/dev/null &&
+     dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}" &&
+     [ -n "$dir" ] && git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+    remote=$(git -C "$dir" remote -v 2>/dev/null | awk -v r="github.com[/:]$(tr '[:upper:]' '[:lower:]' <<<"$repo")(.git)?\$" \
+      'tolower($2) ~ r {print $1; exit}' || true)
+    remote=${remote:-origin}
+    if [ "$rev" = "$sha" ]; then
+      git -C "$dir" cat-file -e "$sha^{commit}" 2>/dev/null ||
+        timeout "${GH_MERGE_GREEN_GIT_TIMEOUT:-20}" git -C "$dir" fetch -q --no-tags --no-write-fetch-head \
+          "$remote" "refs/pull/$num/head" 2>/dev/null || true
+      git -C "$dir" cat-file -e "$sha^{commit}" 2>/dev/null && obj=$sha
+    else
+      # Keyed by run and deleted at once: parallel runs share the checkout, and no ref is left behind.
+      ref="refs/gh-merge-green/$num/$$/workflow-base"
+      if timeout "${GH_MERGE_GREEN_GIT_TIMEOUT:-20}" git -C "$dir" fetch -q --no-tags --no-write-fetch-head \
+          "$remote" "+refs/heads/$rev:$ref" 2>/dev/null; then
+        obj=$(git -C "$dir" rev-parse --verify -q "$ref^{commit}" 2>/dev/null || true)
+      fi
+      git -C "$dir" update-ref -d "$ref" 2>/dev/null || true
+    fi
+    if [ -n "$obj" ] && git -C "$dir" show "$obj:$path" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  # Then with no API call and no gh: git ls-remote, then raw.githubusercontent.com at that commit. 2026-12-15:
+  # through gh api this read waited on the gh-quota hub's judgment, and a host with no local git refused cmux#80968
+  # when the hub could not give one.
+  python3 "$script_dir/ci/merge_check_paths.py" public-read "$repo" "$rev" "$path" 2>/dev/null && return 0
+  GLAEDA_GH_ALLOW_API_SOURCE=1 gh api "repos/$repo/contents/$path?ref=$rev" -H 'Accept: application/vnd.github.raw' 2>/dev/null
+}
 workflow_on_base() {
   local file="$1" response
   # A missing optional workflow is a normal negative result.  Disable the
@@ -1045,10 +1082,16 @@ if [ "$base" = feat-cmux-next ]; then
   # Routing skips happen inside a run that concludes success, so the newest run
   # per event must succeed. A failed run is a red lane --override may waive;
   # one cancelled, skipped or timed out has no verdict to waive.
+  # A run skipped as a whole ran no job: a label or edit event on the same
+  # head (cmux-bot labelling #83927 made skipped run 49449336597 after success
+  # 49435894127). It judges no code, so it never hides a run that did run on
+  # this head; with only skipped runs, the newest skipped one still refuses.
   if ! next_verdicts=$(jq -r '
       (if type == "object" then (.workflow_runs // []) else [] end)
       | map(select(.head_sha == null or .head_sha == $sha))
       | group_by(.event // "")[]
+      | map(select(.conclusion != "skipped")) as $ran
+      | (if ($ran | length) > 0 then $ran else . end)
       | max_by(.id)
       | "\(.id) attempt \(.run_attempt // 1) (\(.event // "unknown")) is \(.conclusion // "unknown")"
       ' --arg sha "$sha" <<<"$next_runs_json" 2>/dev/null); then
@@ -1061,8 +1104,7 @@ if [ "$base" = feat-cmux-next ]; then
   # covers gets a run, so none yet means GitHub has not created it (#18100 merged
   # seconds after a push). Read the filter from this head and fail closed.
   if [ -z "$next_verdicts" ]; then
-    if ! next_workflow=$(gh api "repos/$repo/contents/.github/workflows/cmux-next.yml?ref=$sha" \
-        -H 'Accept: application/vnd.github.raw' 2>/dev/null) || [ -z "$next_workflow" ] \
+    if ! next_workflow=$(workflow_source "$sha" cmux-next.yml) || [ -z "$next_workflow" ] \
       || ! next_files=$(rest_changed_files); then
       refuse \
         "not green: no cmux-next run on $sha, and its paths filter or changed files cannot be read" \
@@ -1345,12 +1387,11 @@ fast_gate() {
   workflow_dir=$(mktemp -d)
   tmp_files+=("$workflow_dir")
   for workflow_file in cmux-next.yml ci.yml ci-web.yml; do
-    if ! workflow=$(gh api "repos/$repo/contents/.github/workflows/$workflow_file?ref=$sha" \
-        -H 'Accept: application/vnd.github.raw' 2>/dev/null) || [ -z "$workflow" ]; then
+    if ! workflow=$(workflow_source "$sha" "$workflow_file") || [ -z "$workflow" ]; then
       rm -rf "$workflow_dir"
       refuse \
         "not green: cannot read .github/workflows/$workflow_file on $sha, which names the fast gate's lanes" \
-        'restore GitHub contents API access, then retry (or merge with --full)'
+        'run it where git can read the head (GH_MERGE_GREEN_REPO_DIR, a cmux clone) or the GitHub contents API answers, then retry (or merge with --full)'
     fi
     printf '%s\n' "$workflow" >"$workflow_dir/$workflow_file"
   done
@@ -1358,8 +1399,7 @@ fast_gate() {
   # its own files from the head's filter still waits for routing. An unreadable or
   # unparsable filter counts as covered, so the gate waits for routing.
   local base_next_workflow
-  if base_next_workflow=$(gh api "repos/$repo/contents/.github/workflows/cmux-next.yml?ref=$base" \
-      -H 'Accept: application/vnd.github.raw' 2>/dev/null) && [ -n "$base_next_workflow" ]; then
+  if base_next_workflow=$(workflow_source "$base" cmux-next.yml) && [ -n "$base_next_workflow" ]; then
     covered=$(next_paths_covered "$base_next_workflow" "$files" 2>/dev/null) || covered=x
     # The base's copy also tells the gate whether the Mac fast tier runs on a pull request at all.
     printf '%s\n' "$base_next_workflow" >"$workflow_dir/cmux-next.base.yml"
@@ -1456,6 +1496,13 @@ check_paths_gate() {
   # A run was dispatched earlier in this merge: no further run gets a timeout past --wait.
   [ "$check_paths_dispatched" -eq 0 ] || rerun=(--rerun)
   [ "${1:-}" != final ] || label='final '
+  # The list is read from this cmux checkout's git (gh-quota refuses source reads through the API: #82136
+  # was refused twice on 2026-12-13 as "not green"); with no checkout, or no local git here, the API is asked.
+  local check_paths_repo_dir='' repo_dir_args=()
+  if ! no_local_git_reason >/dev/null; then
+    check_paths_repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}"
+  fi
+  [ -z "$check_paths_repo_dir" ] || repo_dir_args=(--repo-dir "$check_paths_repo_dir")
   check_paths_ran=0
   err=$(mktemp)
   tmp_files+=("$err")
@@ -1466,7 +1513,7 @@ check_paths_gate() {
   gate_waiting_since=$(( $(date +%s) - waited_seconds ))
   out=$(python3 "$script_dir/ci/merge_check_paths.py" "$repo" "$num" "$sha" --base "$base" --budget "$budget" \
       --interval "${GH_MERGE_GREEN_CHECK_PATHS_INTERVAL:-20}" "${check_only[@]+"${check_only[@]}"}" \
-      "${rerun[@]+"${rerun[@]}"}" 2>"$err") || status=$?
+      "${rerun[@]+"${rerun[@]}"}" "${repo_dir_args[@]+"${repo_dir_args[@]}"}" 2>"$err") || status=$?
   waited_seconds=$(( $(date +%s) - gate_waiting_since ))
   gate_waiting_since=''
   sed -n '/^note: /p' "$err" >&2
@@ -1478,6 +1525,10 @@ check_paths_gate() {
     why=$(sed '/^note: /d' "$err")
     rm -f "$err"
     [ "$status" -eq 3 ] && refuse_rate_limited "the check-path gate: ${why#rate-limited: }"
+    # Exit 4: the list could not be read, so nothing was judged; it is not a red and no override waives it.
+    [ "$status" -eq 4 ] && refuse \
+      "not merged: couldn't read the check paths for the ${label}check-path gate on $sha: $why" \
+      'nothing failed on the pull request: retry once local git (GH_MERGE_GREEN_REPO_DIR, a cmux clone) or the GitHub API can read scripts/ci/check-paths.txt'
     if [ -n "$override_reason" ]; then
       printf 'note: --override waives the %scheck-path gate on %s: %s\n' "$label" "$sha" "${why:-merge_check_paths.py failed}" >&2
       return 0
