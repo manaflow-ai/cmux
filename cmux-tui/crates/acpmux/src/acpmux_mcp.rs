@@ -751,7 +751,13 @@ async fn inbox_tool(daemon: &Arc<Client>, session: &str, name: &str, args: &Valu
             )
             .await;
         return match reply {
-            Ok(v) => ok(format!("Acknowledged {}.", v.get("condition").and_then(Value::as_str).unwrap_or(thread)), v),
+            Ok(v) => ok(
+                format!(
+                    "Acknowledged {}.",
+                    v.get("condition").and_then(Value::as_str).unwrap_or(thread)
+                ),
+                v,
+            ),
             Err(e) => refusal(e),
         };
     }

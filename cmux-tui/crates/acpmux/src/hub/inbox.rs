@@ -602,7 +602,11 @@ fn notice_of(provenance: Option<&Value>, text: &str) -> Option<Value> {
 /// A notice's condition (`notice_read::condition_key`), honoring an explicit sender key.
 fn notice_key(notice: &Value) -> Option<String> {
     let field = |k: &str| notice.get(k).and_then(Value::as_str);
-    Some(page_rule::key_for(field("sender").unwrap_or_default(), field("title"), field("condition")))
+    Some(page_rule::key_for(
+        field("sender").unwrap_or_default(),
+        field("title"),
+        field("condition"),
+    ))
 }
 
 pub(super) fn item_condition(item: &Item) -> Option<String> {
@@ -1840,10 +1844,14 @@ impl Hub {
                 .iter()
                 .rev()
                 .find(|i| i.prompt_id == target || i.thread == target)
-                .ok_or_else(|| RpcError::invalid_params("inbox.ack_target: no matching prompt or thread"))?;
+                .ok_or_else(|| {
+                    RpcError::invalid_params("inbox.ack_target: no matching prompt or thread")
+                })?;
             let notice = item.tool_notice.as_ref().or_else(|| crate::notice_read::read(&item.text));
             let Some(notice) = notice else {
-                return Err(RpcError::invalid_params("inbox.ack_notice: target has no condition notice"));
+                return Err(RpcError::invalid_params(
+                    "inbox.ack_notice: target has no condition notice",
+                ));
             };
             let sender = notice.get("sender").and_then(Value::as_str).unwrap_or(&item.from);
             let title = notice.get("title").and_then(Value::as_str);

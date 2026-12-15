@@ -172,14 +172,33 @@ impl Hub {
                 }
                 "inbox_acked" => {
                     if let Some(condition) = e.msg.get("condition").and_then(Value::as_str) {
-                        acks.insert(condition.to_owned(), InboxAck {
-                            condition: condition.to_owned(),
-                            actor: e.msg.get("actor").and_then(Value::as_str).unwrap_or_default().to_owned(),
-                            why: e.msg.get("why").and_then(Value::as_str).map(str::to_owned),
-                            at: e.msg.get("at").and_then(Value::as_u64).unwrap_or(e.at),
-                            severity: e.msg.get("severity").and_then(Value::as_u64).unwrap_or(0) as u8,
-                            causes: e.msg.get("causes").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
-                        });
+                        acks.insert(
+                            condition.to_owned(),
+                            InboxAck {
+                                condition: condition.to_owned(),
+                                actor: e
+                                    .msg
+                                    .get("actor")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                why: e.msg.get("why").and_then(Value::as_str).map(str::to_owned),
+                                at: e.msg.get("at").and_then(Value::as_u64).unwrap_or(e.at),
+                                severity: e.msg.get("severity").and_then(Value::as_u64).unwrap_or(0)
+                                    as u8,
+                                causes: e
+                                    .msg
+                                    .get("causes")
+                                    .and_then(Value::as_array)
+                                    .map(|a| {
+                                        a.iter()
+                                            .filter_map(Value::as_str)
+                                            .map(str::to_owned)
+                                            .collect()
+                                    })
+                                    .unwrap_or_default(),
+                            },
+                        );
                     }
                 }
                 "inbox_ack_cleared" => {
