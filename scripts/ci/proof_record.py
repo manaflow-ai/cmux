@@ -158,7 +158,7 @@ def parse(comment_body: str) -> dict | None:
     return record
 
 
-DEFAULT_BOTS = "quota-goblin-*[[]bot[]],cmux-bot[[]bot[]]"
+DEFAULT_BOTS = "quota-goblin-*[[]bot[]],yap-goblin-*[[]bot[]],cmux-bot[[]bot[]]"
 
 
 def trusted(comment: dict, bots: Iterable[str] = (), can_write: Callable[[str], bool] | None = None) -> bool:

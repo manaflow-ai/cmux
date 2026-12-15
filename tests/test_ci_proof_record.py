@@ -59,6 +59,16 @@ class ReadRetry(unittest.TestCase):
         self.assertEqual(len(seen), 2)
 
 
+class TrustedBots(unittest.TestCase):
+    def test_every_pool_app_a_fleet_comment_posts_as_is_trusted(self):
+        # cmux#81518 2026-12-15: a passing look record posted by yap-goblin-9000[bot] never counted, so the gate
+        # kept its "no look result within 6 h" failure after the look had passed.
+        bots = pr.DEFAULT_BOTS.split(",")
+        for login in ("quota-goblin-9000[bot]", "yap-goblin-9000[bot]", "cmux-bot[bot]"):
+            self.assertTrue(pr.trusted({"user": {"login": login, "type": "Bot"}}, bots), login)
+        self.assertFalse(pr.trusted({"user": {"login": "other-app[bot]", "type": "Bot"}}, bots))
+
+
 class Record(unittest.TestCase):
     def test_round_trip(self):
         body = pr.render(RECORD, "summary")

@@ -73,7 +73,10 @@ JIT_LABEL = "cmux-need-xl"
 
 def hosted_route(name: str, attempt: object) -> str:
     """The label an ephemeral (tail or loop) job resolves to on a manaflow-ai run: the JIT label on every attempt."""
-    del name, attempt
+    # The admission step reserves a source before the builder starts. Accept the exact
+    # reserved control selector during rollout, and keep the previous selector on older refs.
+    if name == "admit-nightly-next-source" and workflow_jobs.runs_on_cells(JOBS[name]) == [RESERVED_LINUX_CONTROL_RUNS_ON]:
+        return NIGHTLY_LINUX
     return JIT_LABEL
 
 
@@ -478,7 +481,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
                and name not in MATRIX_CONTROL_JOBS and name not in NIGHTLY_PINNED_JOBS
                and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
                and name not in RESERVED_LINUX_CONTROLS
-               and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
+               and (hosted_route(name, 1) == NIGHTLY_LINUX or (routes := manaflow_routes(name)) is None
+                    or any(OFF_THE_MINIS.search(route) for route in routes))}
         self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
                          | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
                          "a nightly job may not leave our minis")
@@ -492,7 +496,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                     if name in HOSTED_RESTORE_JOBS:
                         self.assertEqual(route, JIT_LABEL)  # a bare literal: manaflow-only by its dispatch input
                     else:
-                        self.assertIn(f"'{JIT_LABEL}'", route)
+                        self.assertIn(f"'{hosted_route(name, 1)}'", route)
         for name in HOSTED_PREFLIGHT_JOBS:
             with self.subTest(job=name):
                 self.assertEqual(credential_names(JOBS[name]), set(), "the preflight holds no secret")
@@ -521,7 +525,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(resolved.runs_on_cells,
                                  ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                                  f"'{JIT_LABEL}' }}}}"])
+                                  f"'{hosted_route(name, 1)}' }}}}"])
                 if name == "publish-nightly-next-github":
                     self.assertIn("secrets.CMUX_RELEASE_APP_KEY", json.dumps(job))
                 else:
