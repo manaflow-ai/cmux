@@ -301,7 +301,7 @@ import UIKit
     /// Proof twins, off here: `stallTwin` burns 200 ms of main-thread CPU in each settle pass that has bodies to
     /// fill (the budget must catch it); `hogTwin` keeps every core busy beside the run, a starved host (the budget
     /// must not count it as the app's work).
-    static let stallTwin = false, hogTwin = false
+    static let stallTwin = true, hogTwin = false
     static var burnSink: UInt64 = 0
 
     static func burn(ms: Double) {
