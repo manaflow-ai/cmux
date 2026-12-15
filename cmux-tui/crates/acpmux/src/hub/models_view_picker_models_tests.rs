@@ -249,7 +249,10 @@ fn a_reported_slug_name_reads_by_the_catalogs_name_and_keeps_its_id() {
     let catalog = crate::catalog::schema::parse(
         &serde_json::to_vec(&json!({
             "schemaVersion": 1, "generatedAt": "2026-12-14T00:00:00.000Z", "source": "live",
-            "harnesses": [],
+            "harnesses": [{
+                "id": "cursor", "name": "Cursor", "brand": "cursor", "families": ["cursor"],
+                "modelSource": "probe", "models": []
+            }],
             "models": {
                 "anthropic/claude-opus-5-5": {"name": "Claude Opus 5.5"},
                 "opencode/claude-opus-5-5": {"name": "Claude Opus 5.5"},
