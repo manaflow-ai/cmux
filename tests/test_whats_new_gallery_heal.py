@@ -74,5 +74,38 @@ class HealTests(unittest.TestCase):
         self.assertIn('--plan "$out/plan.json"', fn)
 
 
+class ShallowPlanTests(unittest.TestCase):
+    def test_a_highlight_older_than_the_shallow_fetch_is_not_planned(self):
+        """2026-12-15, run 49508746192: the workflow's `--shallow-since="8 days ago"` fetch made merge 6009dfc8a13e
+        (2026-12-09) look like it added 2026-11-13-explicit-dictation.md, an Improved highlight with no picture,
+        and `rev-parse 6009dfc8a13e^` (a parent the fetch left out) failed the plan on every push."""
+        root = os.path.join(HERE, "..")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            git(tmp, "init", "-q", src)
+            old = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+            files = {p: open(os.path.join(root, p)).read() for p in
+                     ("scripts/cmux-next/media/whats-new-gallery.py", "scripts/cmux-next/release-notes.py")}
+            files["release-notes/next/highlights/2026-01-01-old.md"] = "title: Old\ncategory: improved\n\nBody.\n"
+            files["webviews/src/Row.gallery.tsx"] = "a\n"
+            env = dict(os.environ, **old)
+            for path, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(src, path)), exist_ok=True)
+                open(os.path.join(src, path), "w").write(text)
+            git(src, "add", "-A")
+            subprocess.run(["git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "old"],
+                           check=True, env=env)
+            commit(src, {"README": "x\n"}, "recent")
+            work = os.path.join(tmp, "work")
+            subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-local", f"file://{src}", work],
+                           check=True, capture_output=True)
+            self.assertEqual(git(work, "rev-parse", "--is-shallow-repository"), "true")
+            out_path = os.path.join(tmp, "plan.json")
+            out = subprocess.run([sys.executable, "-I", os.path.join(work, "scripts/cmux-next/media/whats-new-gallery.py"),
+                                  "plan", "--all", "--out", out_path], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(json.load(open(out_path)), [])
+
+
 if __name__ == "__main__":
     unittest.main()
