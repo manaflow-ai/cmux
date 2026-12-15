@@ -1763,7 +1763,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 // Where every row is now, for the replay's rows to go to (`placeRebuiltRows`).
                 // A reset inside another one's replay: the document is still the first one's.
                 if rebuild != nil, replayGate.isReplaying || rebuildAwaitsReport, !model.isTUI {
-                    rebuild?.olderRows = rebuild?.olderRows == true || olderFetchOut
+                    if olderFetchOut { rebuild?.olderRows = true }
                 } else {
                     rebuild = model.isTUI ? nil : document.map { Rebuild(document: $0, total: scrollbar.total, olderRows: olderFetchOut) }
                     rebuildTouched = false
