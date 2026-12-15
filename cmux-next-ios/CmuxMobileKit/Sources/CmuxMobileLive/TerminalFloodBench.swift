@@ -568,7 +568,10 @@ final class FloodDaemon: @unchecked Sendable {
             // not ask for is held until the claim brings its own back (TerminalReclaimHold), and the
             // fake never brings it back, so the agent's output would wait there for the whole run.
             let agentGrid = agentLiveRows > 0 ? (object["cols"] as? Int).flatMap { cols in (object["rows"] as? Int).map { (cols, $0) } } : nil
-            agentLock.withLock { agentGridNow = agentGrid.map { [$0.0, $0.1] } ?? [80, 40] }
+            agentLock.withLock {
+                agentGridNow = agentGrid.map { [$0.0, $0.1] } ?? [80, 40]
+                agentScreen.columns = agentGridNow[0]
+            }
             var state = try! JSONSerialization.data(withJSONObject: [
                 "event": "vt-state", "surface": 1, "cols": agentGrid?.0 ?? 80, "rows": agentGrid?.1 ?? 40,
                 "data": Data("flood bench\r\n$ ".utf8).base64EncodedString(),
@@ -584,6 +587,7 @@ final class FloodDaemon: @unchecked Sendable {
                 // The lease refresh claims the same size again: the PTY does not resize.
                 guard agentGridNow != [cols, rows] else { return }
                 agentGridNow = [cols, rows]
+                agentScreen.columns = cols
                 agentScreen.forgetDrawn()
                 let replay = Data(agentScreen.redraw(rows: agentLiveRows).utf8)
                 lock.withLock { emitted += replay.count + 2 }
@@ -699,6 +703,10 @@ struct AgentScreen {
     private var drawn = 0
     /// A busy agent: lines of tool output written above the live area on every render.
     var linesPerRender = 0
+    /// The grid's columns. The status row is cut to them, as an agent's is: a row that wrapped
+    /// would take two rows where the erase counts one, and leave a copy in the scrollback on
+    /// every render (iPhone 16e, 51 columns).
+    var columns = 80
     private var linesDue = 0
     private var line = 0
     /// Rows the cursor was left above the end of the last render (it waits in the input box,
@@ -764,7 +772,8 @@ struct AgentScreen {
             out += "\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))\r\n"
         }
         let spinner = ["\u{00B7}", "\u{2722}", "\u{2733}", "\u{2736}", "\u{273B}", "\u{273D}"][tick % 6]
-        var lines = ["\u{1B}[38;5;174m\(spinner) Thinking\u{2026}\u{1B}[39m \u{1B}[2m(\(tick / 30)s \u{00B7} \u{2191} \(tick * 13) tokens \u{00B7} esc to interrupt)\u{1B}[22m", ""]
+        let status = String("(\(tick / 30)s \u{00B7} \u{2191} \(tick * 13) tokens \u{00B7} esc to interrupt)".prefix(max(0, columns - 13)))
+        var lines = ["\u{1B}[38;5;174m\(spinner) Thinking\u{2026}\u{1B}[39m \u{1B}[2m\(status)\u{1B}[22m", ""]
         let replyRows = max(1, rows - 7)
         for (index, line) in reply.suffix(replyRows).enumerated() {
             let styled = line.replacingOccurrences(of: "**", with: "")
