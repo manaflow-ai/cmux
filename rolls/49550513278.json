@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49550513278",
+  "recorded_at": "2026-12-15T13:38:07Z",
+  "reason": "cmux-tui 5acf96bc5f80 changes the image's cmux-tui (pinned b97eabb9f014)",
+  "dry_run": false,
+  "cmux_tui": "5acf96bc5f80404e0486e321f9d2f71a8d519a4a",
+  "fixes": [
+    {
+      "sha": "9c2ef4c200f10e0702db2c2ec95e8375b69ad621",
+      "mergedAt": "2026-12-15T12:52:59Z",
+      "subject": "computer use: a window whose app did not answer is \"did not answer\", not \"no accessibility element\" (#84515)"
+    },
+    {
+      "sha": "676527e1087221a257d2b5eef21874c7e057c85d",
+      "mergedAt": "2026-12-15T12:52:08Z",
+      "subject": "cli: say what became of a tab close whose answer did not come back (#84546)"
+    },
+    {
+      "sha": "e797c52ca3cfe1cfbd8e7ecc8335326e4a84fcf6",
+      "mergedAt": "2026-12-15T12:51:45Z",
+      "subject": "test(terminal-prediction): QuickCheck stateful differential oracle and minimal-counterexample shrinker (#84525)"
+    },
+    {
+      "sha": "dde2e379bba8b4336e0807ba3adb33157ad9fc46",
+      "mergedAt": "2026-12-15T12:50:31Z",
+      "subject": "bench+test: kitty graphics frames hold flat memory in a NEXT terminal (refutes the per-frame leak; 146-163 fps vs Ghostty 48) (#84358)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T13:38:07Z",
+    "snapshot_id": "sh-9f67e4981f04463f8a0dc389f4236cdc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49550513278): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0f0db6c54a4566ff14dd362a1bc23475fc50db5e",
+    "image": "cloud-native-auto-5acf96bc-49550513278-1",
+    "revision": "ci-49550513278-1",
+    "at": "2026-12-15T13:38:07Z"
+  },
+  "rolled_back": false
+}
