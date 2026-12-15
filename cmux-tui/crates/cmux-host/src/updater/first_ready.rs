@@ -467,7 +467,8 @@ pub fn run(paths: &Paths) -> bool {
     let Some(target) = channel::local_target() else { return true };
     let started = Instant::now();
     let deadline = started + BOUND;
-    let first = role::within(deadline, || before_ready(paths, target, deadline, &mut Machine(paths)));
+    let first =
+        role::within(deadline, || before_ready(paths, target, deadline, &mut Machine(paths)));
     log(&format!("before the first ready: {first:?} in {} ms", started.elapsed().as_millis()));
     if !matches!(first, First::Flipped(_)) {
         return true;

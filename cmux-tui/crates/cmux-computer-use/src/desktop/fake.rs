@@ -678,9 +678,7 @@ impl Desktop for FakeDesktop {
     fn capture(&self, target: &CaptureTarget) -> DResult<RawFrame> {
         let (frame, origin) = match target {
             CaptureTarget::Window(id) => {
-                let w = self
-                    .window(id)?
-                    .ok_or_else(|| DesktopError::TargetNotFound(id.clone()))?;
+                let w = self.window(id)?.ok_or_else(|| DesktopError::TargetNotFound(id.clone()))?;
                 (w.frame, Point { x: w.frame.x, y: w.frame.y })
             }
             CaptureTarget::Display(_) => {

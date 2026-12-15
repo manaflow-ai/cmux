@@ -114,9 +114,7 @@ pub(crate) fn downscale_pixels(frame: &RawFrame, max_edge: u32) -> (u32, u32, Co
     let columns: Vec<(u32, u32)> = (0..nw)
         .map(|nx| {
             let sx0 = (nx as u64 * w as u64 / nw as u64) as u32;
-            let sx1 = (((nx + 1) as u64 * w as u64).div_ceil(nw as u64) as u32)
-                .min(w)
-                .max(sx0 + 1);
+            let sx1 = (((nx + 1) as u64 * w as u64).div_ceil(nw as u64) as u32).min(w).max(sx0 + 1);
             (sx0, sx1)
         })
         .collect();
@@ -280,8 +278,7 @@ fn process_inner(
         points_per_pixel_y,
         origin: frame.origin,
     };
-    let unchanged =
-        previous == Some(digest) && previous_geometry.is_none_or(|old| old == geometry);
+    let unchanged = previous == Some(digest) && previous_geometry.is_none_or(|old| old == geometry);
     let png_base64 = match image {
         ImageOutput::Omit => None,
         ImageOutput::IfChanged if unchanged => None,

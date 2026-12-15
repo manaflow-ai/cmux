@@ -200,9 +200,8 @@ fn poll_windows(
     generation: u64,
     last: &mut HashMap<String, u64>,
 ) {
-    let current = || {
-        shared.wanted.lock().unwrap_or_else(PoisonError::into_inner).generation == generation
-    };
+    let current =
+        || shared.wanted.lock().unwrap_or_else(PoisonError::into_inner).generation == generation;
     for window in windows {
         // A newer stream request supersedes every remaining capture in this pass.
         if !current() {

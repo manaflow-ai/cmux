@@ -197,9 +197,11 @@ fn protected_targets_remain_protected_across_modes_and_approval_states() {
                 denied_apps: vec![],
                 ..if cloud { PolicyConfig::cloud_vm() } else { PolicyConfig::default() }
             };
-            for id in protected_ids().iter().map(|id| (*id).to_string()).chain(
-                protected_prefixes().iter().map(|prefix| format!("{prefix}fixture")),
-            ) {
+            for id in protected_ids()
+                .iter()
+                .map(|id| (*id).to_string())
+                .chain(protected_prefixes().iter().map(|prefix| format!("{prefix}fixture")))
+            {
                 let target = app(&id);
                 let mut saved = SavedApprovals::default();
                 saved.set_always(&id);
@@ -250,10 +252,7 @@ fn remote_policy_applies_to_discovery_observation_and_actions() {
         assert_eq!(decide(&config, &saved, &request), Decision::Refuse(Refusal::ForeignAccount));
         request.origin = &own;
         config.allow_own_machines = false;
-        assert_eq!(
-            decide(&config, &saved, &request),
-            Decision::Refuse(Refusal::RemoteNotAllowed)
-        );
+        assert_eq!(decide(&config, &saved, &request), Decision::Refuse(Refusal::RemoteNotAllowed));
         config.allow_own_machines = true;
         assert_eq!(decide(&config, &saved, &request), Decision::Allow);
     }

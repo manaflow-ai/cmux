@@ -534,7 +534,10 @@ async fn a_subscription_the_daemon_does_not_start_is_refused_with_a_reason() {
             .call(method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN, json!({"provider": provider}))
             .await;
         assert_eq!(reply["error"]["code"], -32602, "{provider}: {reply}");
-        assert_eq!(reply["error"]["data"]["reason"], "subscription.unsupported", "{provider}: {reply}");
+        assert_eq!(
+            reply["error"]["data"]["reason"], "subscription.unsupported",
+            "{provider}: {reply}"
+        );
     }
 }
 

@@ -214,9 +214,8 @@ mod tests {
     /// the width-only rule used for menus and overlays.
     #[test]
     fn projected_outcome_ids_match_full_window_decode() {
-        let mut plist = String::from(
-            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array>"#,
-        );
+        let mut plist =
+            String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array>"#);
         for (id, pid, layer, x, y, width, height, alpha) in [
             (1, 10, 0, -40, -20, 80, 60, 1.0),
             (2, 20, 101, 10, 10, 20, 1, 1.0),

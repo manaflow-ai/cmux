@@ -236,7 +236,10 @@ pub(crate) fn decide_with_responsiveness(
     }
     Verdict {
         outcome: Outcome::Uncertain,
-        reason: format!("nothing visible changed, but {}; check before relying", unknown.join("; ")),
+        reason: format!(
+            "nothing visible changed, but {}; check before relying",
+            unknown.join("; ")
+        ),
     }
 }
 

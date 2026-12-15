@@ -604,7 +604,10 @@ fn unified_grok_offers_its_cursor_page_with_no_code() {
     assert_eq!(offer(Agent::Grok, "open https://cursor.com.evil.example/login \n"), None);
     assert_eq!(offer(Agent::Grok, "open https://www.cursor.sh/login \n"), None);
     // The link still arriving is no offer.
-    assert_eq!(offer(Agent::Grok, &GROK_UNIFIED[..GROK_UNIFIED.find("force_authkit").unwrap()]), None);
+    assert_eq!(
+        offer(Agent::Grok, &GROK_UNIFIED[..GROK_UNIFIED.find("force_authkit").unwrap()]),
+        None
+    );
 }
 
 #[test]

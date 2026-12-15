@@ -9,35 +9,39 @@ use std::ops::Range;
 
 use crate::{Image, Piece, Table, append_folded_into, folded};
 
-/// Lookup table for bytes that may start Markdown syntax (`*_`#>[]!|<\~-+=`).
-const IS_MARKER: [bool; 256] = {
-    let mut t = [false; 256];
-    let bytes = b"*_`#>[]!|<\\~-+=";
-    let mut i = 0;
-    while i < bytes.len() {
-        t[bytes[i] as usize] = true;
-        i += 1;
-    }
-    t
-};
+/// Bytes that may start Markdown syntax (`*_`#>[]!|<\~-+=`).
+#[inline]
+const fn is_marker(b: u8) -> bool {
+    matches!(
+        b,
+        b'*' | b'_'
+            | b'`'
+            | b'#'
+            | b'>'
+            | b'['
+            | b']'
+            | b'!'
+            | b'|'
+            | b'<'
+            | b'\\'
+            | b'~'
+            | b'-'
+            | b'+'
+            | b'='
+    )
+}
 
-/// Lookup table for bytes that trigger inline Markdown processing (`\`![<*_~`).
-const IS_INLINE_MARKER: [bool; 256] = {
-    let mut t = [false; 256];
-    let bytes = b"\\`![<*_~";
-    let mut i = 0;
-    while i < bytes.len() {
-        t[bytes[i] as usize] = true;
-        i += 1;
-    }
-    t
-};
+/// Bytes that trigger inline Markdown processing (`\`![<*_~`).
+#[inline]
+const fn is_inline_marker(b: u8) -> bool {
+    matches!(b, b'\\' | b'`' | b'!' | b'[' | b'<' | b'*' | b'_' | b'~')
+}
 
 const NO_MATCH: u32 = u32::MAX;
 const CACHE_SCAN_LIMIT: usize = 64;
 
 pub(crate) fn parse(markdown: &str) -> (Vec<Piece>, Vec<Image>) {
-    if !markdown.bytes().any(|b| IS_MARKER[usize::from(b)]) {
+    if !markdown.bytes().any(is_marker) {
         let text = folded(markdown);
         let pieces = if text.is_empty() { Vec::new() } else { vec![Piece::Words(text)] };
         return (pieces, Vec::new());
@@ -113,7 +117,7 @@ pub(crate) fn parse(markdown: &str) -> (Vec<Piece>, Vec<Image>) {
         if body.is_empty() {
             continue;
         }
-        if !body.bytes().any(|b| IS_INLINE_MARKER[usize::from(b)]) {
+        if !body.bytes().any(is_inline_marker) {
             p.append_folded(body);
         } else {
             scratch.clear();
@@ -170,7 +174,7 @@ impl Parser {
     fn inline_into(&mut self, s: &str, mut out: Option<&mut String>) {
         let bytes = s.as_bytes();
         let len = bytes.len();
-        if !bytes.iter().any(|&b| IS_INLINE_MARKER[usize::from(b)]) {
+        if !bytes.iter().any(|&b| is_inline_marker(b)) {
             if let Some(o) = out {
                 o.push_str(s);
             }
@@ -181,11 +185,11 @@ impl Parser {
         let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
         let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
         while let Some(&b) = bytes.get(i) {
-            if !IS_INLINE_MARKER[usize::from(b)] {
+            if !is_inline_marker(b) {
                 let start = i;
                 i += 1;
                 while let Some(&nb) = bytes.get(i) {
-                    if IS_INLINE_MARKER[usize::from(nb)] {
+                    if is_inline_marker(nb) {
                         break;
                     }
                     i += 1;
@@ -386,7 +390,7 @@ fn build_bracket_matches(s: &str) -> Vec<u32> {
             && let Some(open) = stack.pop()
             && let Some(slot) = matches.get_mut(open)
         {
-            *slot = j as u32;
+            *slot = u32::try_from(j).unwrap_or(NO_MATCH);
         }
         j = j.saturating_add(1);
     }
@@ -404,7 +408,7 @@ fn build_paren_matches(bytes: &[u8]) -> Vec<u32> {
             && let Some(open) = stack.pop()
             && let Some(slot) = matches.get_mut(open)
         {
-            *slot = j as u32;
+            *slot = u32::try_from(j).unwrap_or(NO_MATCH);
         }
     }
     matches

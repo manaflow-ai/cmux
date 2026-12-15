@@ -144,8 +144,7 @@ impl Motion {
     }
 
     fn event(&mut self, ev: CursorEvent, now: Instant, overlay: &mut impl Overlay) {
-        let ends =
-            matches!(ev, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
+        let ends = matches!(ev, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
         if ends {
             if self.owner.as_deref() == Some(ev.session()) {
                 self.hide(overlay);

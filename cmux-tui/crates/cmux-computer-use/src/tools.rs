@@ -125,9 +125,8 @@ impl Tool {
 /// window and machine identity scoped to the enclosing batch.
 fn add_batch_action_properties(schema: &mut Value) {
     let settle = schema.pointer("/properties/settle").cloned();
-    let Some(fields) = schema
-        .pointer_mut("/properties/actions/items/properties")
-        .and_then(Value::as_object_mut)
+    let Some(fields) =
+        schema.pointer_mut("/properties/actions/items/properties").and_then(Value::as_object_mut)
     else {
         return;
     };

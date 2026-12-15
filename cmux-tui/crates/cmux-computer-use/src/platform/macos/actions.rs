@@ -1181,12 +1181,13 @@ fn select_check(row: &Ax) -> Option<readback::Check> {
 /// `confirmed` when the row reads back as the only selected one (and again
 /// after the settle, through `check`, built before the selection).
 fn select_outcome(d: &MacDesktop, row: &Ax, check: Option<readback::Check>) -> ActionOutcome {
-    let mut out = if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
-        ActionOutcome::confirmed("ax_select")
-    } else {
-        ActionOutcome::delivered("ax_select")
-    }
-    .showing("selection");
+    let mut out =
+        if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
+            ActionOutcome::confirmed("ax_select")
+        } else {
+            ActionOutcome::delivered("ax_select")
+        }
+        .showing("selection");
     out.expect = d.keep_check(check);
     if let Some(frame) = row.frame() {
         out = out.at(roles::center(&frame));

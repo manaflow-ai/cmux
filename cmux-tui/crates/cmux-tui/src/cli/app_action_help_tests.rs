@@ -56,7 +56,6 @@ fn every_offered_verb_has_its_own_help() {
     assert_eq!(verb_help("remote", "no-such-verb"), None);
 }
 
-
 #[test]
 fn compact_catalog_preserves_help_and_argument_metadata_in_source_order() {
     let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).expect("embedded catalog");
@@ -70,11 +69,19 @@ fn compact_catalog_preserves_help_and_argument_metadata_in_source_order() {
         assert_eq!(entry.offered, row["cli"] == "offered");
         assert_eq!(entry.title, row["title"].as_str().unwrap_or_default());
         assert_eq!(entry.usage_suffix, usage_line("", row));
-        let args: Vec<&str> = row["args"].as_array().into_iter().flatten()
-            .filter_map(|arg| arg["name"].as_str()).collect();
-        let required: Vec<&str> = row["args"].as_array().into_iter().flatten()
+        let args: Vec<&str> = row["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|arg| arg["name"].as_str())
+            .collect();
+        let required: Vec<&str> = row["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter(|arg| arg["required"].as_bool() == Some(true))
-            .filter_map(|arg| arg["name"].as_str()).collect();
+            .filter_map(|arg| arg["name"].as_str())
+            .collect();
         assert_eq!(entry.arguments.iter().map(String::as_str).collect::<Vec<_>>(), args);
         assert_eq!(entry.required.iter().map(String::as_str).collect::<Vec<_>>(), required);
     }

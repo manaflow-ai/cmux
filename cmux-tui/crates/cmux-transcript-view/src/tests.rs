@@ -68,15 +68,23 @@ fn reply_classification_is_lazy_and_invalidated_only_by_text_changes() {
     assert!(transcript.message(&chunk("agent_message_chunk", Some("a"), "Let me check the logs.")));
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), None);
 
-    assert!(transcript.layout(&view(1000.0, 100.0), &advance)
-        .iter().all(|line| line.style == Style::Quiet));
+    assert!(
+        transcript
+            .layout(&view(1000.0, 100.0), &advance)
+            .iter()
+            .all(|line| line.style == Style::Quiet)
+    );
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), Some(Style::Quiet));
 
     // Resizing only changes wrapping. An empty chunk changes neither cache.
     assert!(!transcript.message(&chunk("agent_message_chunk", Some("a"), "")));
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), Some(Style::Quiet));
-    assert!(transcript.layout(&view(800.0, 100.0), &advance)
-        .iter().all(|line| line.style == Style::Quiet));
+    assert!(
+        transcript
+            .layout(&view(800.0, 100.0), &advance)
+            .iter()
+            .all(|line| line.style == Style::Quiet)
+    );
 
     assert!(transcript.message(&chunk("agent_message_chunk", Some("a"), " The cache is stale.")));
     assert_eq!(transcript.rows.back().and_then(|row| row.reply_style), None);

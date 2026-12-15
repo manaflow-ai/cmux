@@ -58,9 +58,7 @@ pub struct CallRequest {
 // content. The wire representation is unchanged; Debug is for diagnostics.
 impl fmt::Debug for CallRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CallRequest")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
+        f.debug_struct("CallRequest").field("id", &self.id).finish_non_exhaustive()
     }
 }
 

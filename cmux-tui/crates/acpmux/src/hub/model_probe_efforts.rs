@@ -180,9 +180,7 @@ pub(super) async fn cursor_catalog(
     parse_cursor_catalog(&answer)
 }
 
-fn parse_cursor_catalog(
-    response: &Value,
-) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
+fn parse_cursor_catalog(response: &Value) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
     let Some(models) = response.get("models").and_then(Value::as_array) else {
         return Default::default();
     };

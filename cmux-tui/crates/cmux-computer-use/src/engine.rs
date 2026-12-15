@@ -1326,26 +1326,32 @@ impl Engine {
                                 && quiet
                                 && elapsed < s.ceiling
                                 && let Some(signal_count) = signals_now.filter(|n| *n > 0)
-                                && read.as_ref().and_then(|r| r.since_last_ms)
+                                && read
+                                    .as_ref()
+                                    .and_then(|r| r.since_last_ms)
                                     .is_some_and(|ms| ms >= QUIET_MS)
                                 && let Some(expect) = semantic_check.take()
                             {
-                                if let Err(e) = self.stops.check(&ctx.session)
-                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
-                                {
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
                                     break Err(e);
                                 }
                                 let holds = self.desktop.peek_back(&expect) == Some(true);
-                                if let Err(e) = self.stops.check(&ctx.session)
-                                    .and_then(|_| self.still_allowed(&self.config(), ctx, window_id, app))
-                                {
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
                                     break Err(e);
                                 }
                                 semantic = holds
                                     && watch.is_some_and(|w| w.signals().total() == signal_count);
                                 elapsed = (self.clock)().saturating_sub(start);
                             }
-                            if silent || semantic || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
+                            if silent
+                                || semantic
+                                || (changed_shot.is_some() && quiet)
+                                || elapsed >= s.ceiling
+                            {
                                 // One of the two is always set.
                                 match changed_shot.take().or(shot) {
                                     Some(last) => break Ok((last, elapsed)),

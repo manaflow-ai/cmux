@@ -344,10 +344,7 @@ fn contains_tip(w: &CgWindow, tip: Point) -> bool {
 /// The window an action at `tip` lands on: the frontmost visible window under
 /// it in `on_screen` (front to back), excluding this process's own panel.
 pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
-    on_screen
-        .iter()
-        .find(|w| w.pid != own_pid && contains_tip(w, tip))
-        .map(|w| w.id)
+    on_screen.iter().find(|w| w.pid != own_pid && contains_tip(w, tip)).map(|w| w.id)
 }
 
 /// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`

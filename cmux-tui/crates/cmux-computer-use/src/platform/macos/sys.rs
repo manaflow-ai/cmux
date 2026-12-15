@@ -350,9 +350,7 @@ impl Cf {
     /// The borrowed array remains live for the whole iterator.
     pub fn iter_items(&self) -> impl Iterator<Item = Cf> + '_ {
         // SAFETY: only read the count from a CFArray.
-        let n = unsafe {
-            if self.is_array() { CFArrayGetCount(self.0) } else { 0 }
-        };
+        let n = unsafe { if self.is_array() { CFArrayGetCount(self.0) } else { 0 } };
         (0..n).filter_map(move |i| {
             // SAFETY: self is the live array and i is within its count.
             Cf::retained(unsafe { CFArrayGetValueAtIndex(self.0, i) })

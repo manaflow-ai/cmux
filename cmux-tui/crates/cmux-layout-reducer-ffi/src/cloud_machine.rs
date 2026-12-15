@@ -5,8 +5,8 @@
 
 use cmux_cloud_machine::record::{self, Machine, Operation, Status};
 use cmux_cloud_machine::{
-    cap, changes, error, github, github_setup, limits, list_facts, models, preview,
-    push, reads, rules, vm_host,
+    cap, changes, error, github, github_setup, limits, list_facts, models, preview, push, reads,
+    rules, vm_host,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;

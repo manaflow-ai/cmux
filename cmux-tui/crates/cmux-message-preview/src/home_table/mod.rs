@@ -31,8 +31,6 @@ pub const MIN_COLUMN: f64 = 56.0;
 /// The source scheme of a table picture that is one of the message's attachments.
 pub const ATTACHMENT_SCHEME: &str = "cmux-attachment:";
 
-const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
-
 /// A column's alignment, from its delimiter row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Alignment {
@@ -600,6 +598,12 @@ pub(super) fn count_space_words(s: &str) -> usize {
 }
 
 #[inline]
+const fn hex_upper(nibble: u8) -> char {
+    let n = nibble & 0x0f;
+    if n < 10 { (b'0' + n) as char } else { (b'A' + (n - 10)) as char }
+}
+
+#[inline]
 fn is_url_keep_byte(raw: &[u8], i: usize, b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(
@@ -651,8 +655,8 @@ fn url_with_scheme(target: &str) -> Option<String> {
             out.push(b as char);
         } else {
             out.push('%');
-            out.push(HEX_UPPER[usize::from(b >> 4)] as char);
-            out.push(HEX_UPPER[usize::from(b & 15)] as char);
+            out.push(hex_upper(b >> 4));
+            out.push(hex_upper(b & 15));
         }
     }
     Some(out)

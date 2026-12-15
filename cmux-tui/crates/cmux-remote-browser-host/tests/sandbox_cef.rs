@@ -312,7 +312,9 @@ fn check_sandboxed_host(host: &Path, dir: &Path) -> Vec<(u32, String)> {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
                 && let Some(a) = v["listening"].as_str()
             {
-                let _ = addr_tx.send(a.parse::<SocketAddr>().map_err(|e| format!("bad listening address {a}: {e}")));
+                let _ = addr_tx.send(
+                    a.parse::<SocketAddr>().map_err(|e| format!("bad listening address {a}: {e}")),
+                );
                 // Keep draining stdout so the host never blocks on a full pipe.
                 let mut sink = Vec::new();
                 let _ = stdout.read_to_end(&mut sink);
@@ -347,9 +349,7 @@ fn check_sandboxed_host(host: &Path, dir: &Path) -> Vec<(u32, String)> {
         let kind = process_type(args).unwrap_or("browser");
         let seatbelt = args.contains("--seatbelt-client=");
         let status = sandbox_status(*pid);
-        eprintln!(
-            "pid {pid} type={kind} seatbelt_client={seatbelt} sandbox_check={status}"
-        );
+        eprintln!("pid {pid} type={kind} seatbelt_client={seatbelt} sandbox_check={status}");
         for weak in WEAKENING {
             assert!(
                 !args.split_whitespace().any(|a| a == *weak || a.starts_with(&format!("{weak}="))),

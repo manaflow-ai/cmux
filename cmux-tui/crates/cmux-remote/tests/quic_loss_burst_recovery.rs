@@ -369,11 +369,7 @@ async fn quic_window_climbs_back_after_a_loss_burst() {
     }
     results.totals.sort();
     results.recoveries.sort();
-    let within_2x = results
-        .recoveries
-        .iter()
-        .filter(|r| **r <= clean_median * 2)
-        .count();
+    let within_2x = results.recoveries.iter().filter(|r| **r <= clean_median * 2).count();
     if let (Some((total_p50, total_p99, total_max)), Some((rec_p50, rec_p99, rec_max))) =
         (sample_stats(&results.totals), sample_stats(&results.recoveries))
     {
@@ -387,7 +383,9 @@ async fn quic_window_climbs_back_after_a_loss_burst() {
             results.failures.len(),
         );
     } else {
-        eprintln!("loss-burst recovery: no completed transfers out of {runs}; no sample percentiles");
+        eprintln!(
+            "loss-burst recovery: no completed transfers out of {runs}; no sample percentiles"
+        );
     }
     assert!(
         results.failures.is_empty(),

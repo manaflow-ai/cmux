@@ -88,25 +88,21 @@ fn v1_and_v2_keep_their_wire_bytes() {
         .into_iter()
         .map(|text| Cell { text: text.into(), style })
         .collect();
-    let delta = Delta {
-        seq: 0,
-        at_ms: 300,
-        shift: -3,
-        spans: vec![Span::Set { row: 3, col: 7, cells }],
-    };
+    let delta =
+        Delta { seq: 0, at_ms: 300, shift: -3, spans: vec![Span::Set { row: 3, col: 7, cells }] };
 
     // V1 writes the whole style, the empty cell as 2 and each repeated cell separately.
     let delta_bytes = [
-        0, 0xac, 2, 5, 1, 3, 7, 15, 2, 1, 2, 3, 1, 237, 0x80, 1, 2, b'A', 1, 2, 0xc3,
-        0xa9, b'x', b'x', b'x', b'x',
+        0, 0xac, 2, 5, 1, 3, 7, 15, 2, 1, 2, 3, 1, 237, 0x80, 1, 2, b'A', 1, 2, 0xc3, 0xa9, b'x',
+        b'x', b'x', b'x',
     ];
     assert_eq!(delta.encode(), delta_bytes);
     assert_eq!(Delta::decode(&delta_bytes), Some(delta));
 
     // V2 adds the stream header and style index, writes the empty cell as 0 and uses a run.
     let lean_bytes = [
-        31, 1, b's', 20, 4, 1, 1, 2, 5, 1, 3, 7, 15, 0, 2, 1, 2, 3, 1, 237, 0x80, 1,
-        0, b'A', 1, 2, 0xc3, 0xa9, 2, 4, b'x',
+        31, 1, b's', 20, 4, 1, 1, 2, 5, 1, 3, 7, 15, 0, 2, 1, 2, 3, 1, 237, 0x80, 1, 0, b'A', 1, 2,
+        0xc3, 0xa9, 2, 4, b'x',
     ];
     let key = Frame { frame: 1, base: None, data: delta_bytes.to_vec() };
     let cursor = Cursor { x: 1, y: 2, visible: true };

@@ -1279,11 +1279,8 @@ mod window_state_tests {
             Ok(Some(Cf::string("Batch title").expect("fixture title"))),
             Err(AX_CANNOT_COMPLETE),
         ];
-        let actual = window_state_from_batch(
-            Ok(slots),
-            || panic!("unexpected title read"),
-            || Some(true),
-        );
+        let actual =
+            window_state_from_batch(Ok(slots), || panic!("unexpected title read"), || Some(true));
         assert_eq!(actual, ("Batch title".to_string(), true));
 
         let actual = window_state_from_batch(

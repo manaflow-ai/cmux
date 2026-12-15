@@ -393,13 +393,13 @@ mod cmux_next_comment_threads_journey {
         // 1.5 s bound: the first chase then named both threads ("2 review threads you took
         // have no answer in them yet"), so only 2 of the 3 chases matched (cmux-tui artifacts
         // run 49107165384, 7611b20a8). The CLI's reply is the surface round trips' answer.
-        let reply = json!({"root": ROOT, "id": answered, "author": "agent", "reply": "looking at it"});
+        let reply =
+            json!({"root": ROOT, "id": answered, "author": "agent", "reply": "looking at it"});
         client.ok("diff.comments.thread", reply, "reply-answered");
         let threads = client.threads();
         assert_eq!(threads[&ignored]["sentTo"], session.as_str(), "chase: {}", threads[&ignored]);
         assert_eq!(
-            threads[&answered]["chases"],
-            0,
+            threads[&answered]["chases"], 0,
             "chase: the reply landed after the first chase: {}",
             threads[&answered]
         );

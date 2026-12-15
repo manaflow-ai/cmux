@@ -1426,12 +1426,8 @@ fn caller_wanted_keys_have_priority_over_internal_parents() {
 /// A parent with a pending read can be retained by the mirror, the caller, or both.
 fn parent_cleanup_fixture(internal: bool, caller: bool) -> (MirrorState, (String, String)) {
     let mut mirror = MirrorState::default();
-    let key = ListKey {
-        last_activity: 1,
-        chat_id: "parent".into(),
-        origin: "local".into(),
-        past: false,
-    };
+    let key =
+        ListKey { last_activity: 1, chat_id: "parent".into(), origin: "local".into(), past: false };
     let parent = Client::<Value>::row_identity(&key);
     mirror.parent_facts.insert(parent.clone(), ParentFacts::default());
     mirror.wanted.insert(parent.clone(), key.clone());
@@ -1464,7 +1460,9 @@ fn mirror_last_child_release_preserves_caller_wanted_parent() {
         let second = ("local".to_owned(), "second".to_owned());
         mirror.child_parent.insert(first.clone(), parent.clone());
         mirror.child_parent.insert(second.clone(), parent.clone());
-        mirror.parent_children.insert(parent.clone(), HashSet::from([first.clone(), second.clone()]));
+        mirror
+            .parent_children
+            .insert(parent.clone(), HashSet::from([first.clone(), second.clone()]));
 
         Client::<Value>::detach_child(&mut mirror, &first);
         assert!(!mirror.child_parent.contains_key(&first));

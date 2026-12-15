@@ -42,7 +42,9 @@ fn palette_only() -> Vec<String> {
     let line = source
         .lines()
         .find(|line| line.contains("static let paletteOnly: Set<ActionID> = ["))
-        .expect("ActionID+PaletteOnly.swift declares `static let paletteOnly: Set<ActionID> = [...]`");
+        .expect(
+            "ActionID+PaletteOnly.swift declares `static let paletteOnly: Set<ActionID> = [...]`",
+        );
     let list = &line[line.find('[').expect("[") + 1..line.rfind(']').expect("]")];
     list.split(',')
         .map(|id| id.trim().trim_matches('"').to_owned())
@@ -56,7 +58,10 @@ fn palette_only_reads_the_apps_list() {
     let ids = palette_only();
     assert!(!ids.is_empty(), "no id parsed from ActionID.paletteOnly");
     for id in &ids {
-        assert!(cmux_action_catalog::find(id).is_some(), "palette-only {id} is not a catalog action");
+        assert!(
+            cmux_action_catalog::find(id).is_some(),
+            "palette-only {id} is not a catalog action"
+        );
     }
 }
 

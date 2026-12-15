@@ -508,9 +508,11 @@ fn preview_outbox_coalesces_latest_state_in_first_seen_order() {
             assert!(outbox.push(&json!({"event": "preview", "session": session, "card": null})));
         }
         let expected: Vec<Value> = (0..count)
-            .map(|index| json!({
-                "event": "preview", "session": format!("fixture-{index}"), "card": null
-            }))
+            .map(|index| {
+                json!({
+                    "event": "preview", "session": format!("fixture-{index}"), "card": null
+                })
+            })
             .collect();
         assert_eq!(outbox.pending(), expected);
         outbox.close();

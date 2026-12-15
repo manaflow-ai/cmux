@@ -38,10 +38,7 @@ fn assert_geometry(edges: &[TweenValue; 3]) {
     let [left, right, next_left] = positions(edges);
     assert!(left.is_finite() && right.is_finite() && next_left.is_finite());
     assert!(right >= left - 1e-9, "negative width: {left}, {right}");
-    assert!(
-        (next_left - right - 12.0).abs() < 1e-9,
-        "gap changed: {right}, {next_left}"
-    );
+    assert!((next_left - right - 12.0).abs() < 1e-9, "gap changed: {right}, {next_left}");
 }
 
 #[test]
@@ -51,11 +48,9 @@ fn synchronized_edges_keep_width_and_gap_across_interrupted_moves() {
     // Every edge changes destination and starts the same positive-duration
     // tween, satisfying the common-progress precondition. Use uneven frame
     // intervals and interrupt before either of the first two moves settles.
-    for (target, frame_count) in [
-        ([200.0, 260.0, 272.0], 3),
-        ([-80.0, 10.0, 22.0], 4),
-        ([20.0, 20.0, 32.0], 24),
-    ] {
+    for (target, frame_count) in
+        [([200.0, 260.0, 272.0], 3), ([-80.0, 10.0, 22.0], 4), ([20.0, 20.0, 32.0], 24)]
+    {
         let presented = positions(&edges);
         for (edge, destination) in edges.iter_mut().zip(target) {
             assert!(edge.retarget(destination, 0.2));

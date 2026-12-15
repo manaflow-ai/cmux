@@ -155,14 +155,10 @@ unsafe fn review_case(case: u8) -> i32 {
             {
                 return 130;
             }
-            if mkdir(c"directory".as_ptr(), 0o777) != -1
-                || *__errno_location() != EEXIST
-            {
+            if mkdir(c"directory".as_ptr(), 0o777) != -1 || *__errno_location() != EEXIST {
                 return 131;
             }
-            if mkdirat(at, c"missing/dir".as_ptr(), 0o777) != -1
-                || *__errno_location() != ENOENT
-            {
+            if mkdirat(at, c"missing/dir".as_ptr(), 0o777) != -1 || *__errno_location() != ENOENT {
                 return 132;
             }
             return 0;

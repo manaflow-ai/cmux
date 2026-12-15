@@ -63,7 +63,6 @@ fn recent_frecency_scores_keep_decay_and_empty_key_rules() {
     assert_eq!(top_frecency_keys(Some(&store), 10, 0.0), ["older", "recent"]);
 }
 
-
 /// The previous algorithm scores and sorts all eligible entries before grouping.
 fn full_sort_kept(
     request: &RankRequest,
@@ -84,8 +83,11 @@ fn full_sort_kept(
             keeps(entry) && !entry.frecency_key.as_deref().is_some_and(|key| hidden.contains(key))
         })
         .map(|(index, entry)| {
-            (index, entry.typing_section_index.or(entry.section_index).unwrap_or(0),
-             frecency_score(store, entry.frecency_key.as_deref(), now))
+            (
+                index,
+                entry.typing_section_index.or(entry.section_index).unwrap_or(0),
+                frecency_score(store, entry.frecency_key.as_deref(), now),
+            )
         })
         .collect();
     kept.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));

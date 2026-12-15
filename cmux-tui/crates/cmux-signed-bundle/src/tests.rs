@@ -169,7 +169,10 @@ fn two_builds_of_one_helper_id_never_take_turns_replacing_one_copy() {
                 assert_eq!((staged.app.clone(), inode), first[index], "round {round}: replaced");
             }
             let body = std::fs::read_to_string(staged.executable("helper")).unwrap();
-            assert_eq!(body, std::fs::read_to_string(source.join("Contents/MacOS/helper")).unwrap());
+            assert_eq!(
+                body,
+                std::fs::read_to_string(source.join("Contents/MacOS/helper")).unwrap()
+            );
         }
     }
     assert_eq!(copies.get(), 2, "one copy per build, then reused");

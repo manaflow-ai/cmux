@@ -990,7 +990,8 @@ mod merge_span_tests {
 
     #[test]
     fn merge_reuses_the_owned_span_buffer() {
-        let spans = vec![span(0, 1, style::LINK, Some("one")), span(1, 2, style::LINK, Some("one"))];
+        let spans =
+            vec![span(0, 1, style::LINK, Some("one")), span(1, 2, style::LINK, Some("one"))];
         let buffer = spans.as_ptr();
         let merged = merge(spans);
         assert_eq!(merged.as_ptr(), buffer);

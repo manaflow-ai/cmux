@@ -7,8 +7,8 @@
 use crate::fade::cubic_bezier;
 use crate::spring::MAX_FRAME;
 use crate::{
-    EASE_IN_EASE_OUT_CONTROL_POINTS, EASE_OUT_CONTROL_POINTS, MotionPolicy, MotionSpring, MotionTween,
-    SpringParameters, SpringValue,
+    EASE_IN_EASE_OUT_CONTROL_POINTS, EASE_OUT_CONTROL_POINTS, MotionPolicy, MotionSpring,
+    MotionTween, SpringParameters, SpringValue,
 };
 
 /// Chrome's `gfx::Tween::EASE_OUT` (ui/gfx/animation/tween.cc): 1-(1-t)^2,

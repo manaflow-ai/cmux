@@ -77,7 +77,11 @@ fn native_size_preview_passes_original_pixels_to_encoder() {
         let (hash, _) = super::encode_with(&frame, max_edge, None, |w, h, rgba| {
             assert_eq!((u32::from(w), u32::from(h)), (width, height));
             assert_eq!(rgba, frame.rgba.as_slice());
-            assert_eq!(rgba.as_ptr(), frame.rgba.as_ptr(), "preview must borrow native-size pixels");
+            assert_eq!(
+                rgba.as_ptr(),
+                frame.rgba.as_ptr(),
+                "preview must borrow native-size pixels"
+            );
             Some(vec![1])
         })
         .unwrap();
@@ -158,7 +162,6 @@ fn nothing_is_captured_without_a_running_card() {
     frames.windows.lock().unwrap().remove("7");
     wait_for("the done card to go", || !hub.streaming().contains(&"7".to_string()));
 }
-
 
 #[test]
 fn replacing_a_preview_pass_discards_inflight_work_and_skips_remaining_windows() {
@@ -262,10 +265,12 @@ fn unchanged_preview_never_invokes_jpeg_encoder() {
         origin: Point { x: 0.0, y: 0.0 },
     };
     let (hash, _) = super::encode(&frame, 960).unwrap();
-    assert!(super::encode_with(&frame, 960, Some(hash), |_, _, _| {
-        panic!("an unchanged preview must not invoke the JPEG encoder")
-    })
-    .is_none());
+    assert!(
+        super::encode_with(&frame, 960, Some(hash), |_, _, _| {
+            panic!("an unchanged preview must not invoke the JPEG encoder")
+        })
+        .is_none()
+    );
 
     // Identical bytes with a different width/height still need a new JPEG.
     frame.width = 20;

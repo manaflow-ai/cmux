@@ -100,7 +100,11 @@ const MAX_REGISTRY_BODY_BYTES: usize = 4 * 1024 * 1024;
 /// One bounded GET with a 10 second timeout; returns `Ok(None)` on 404/410
 /// and `Err` on transport/5xx errors so callers never treat an outage as absence.
 #[cfg(unix)]
-fn get_bounded(url: &str, max_bytes: usize, follow_redirects: bool) -> Result<Option<Vec<u8>>, String> {
+fn get_bounded(
+    url: &str,
+    max_bytes: usize,
+    follow_redirects: bool,
+) -> Result<Option<Vec<u8>>, String> {
     // reqwest's rustls-no-provider build needs the workspace's ring provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()

@@ -176,9 +176,8 @@ pub fn parse_keys_json(json: &str) -> Result<Vec<Key>, String> {
         let raw = base64::engine::general_purpose::STANDARD
             .decode(&entry.ed25519)
             .map_err(|_| format!("ed25519 key {} is not canonical base64", entry.id))?;
-        let raw: [u8; 32] = raw
-            .try_into()
-            .map_err(|_| format!("ed25519 key {} is not 32 bytes", entry.id))?;
+        let raw: [u8; 32] =
+            raw.try_into().map_err(|_| format!("ed25519 key {} is not 32 bytes", entry.id))?;
         if !ct_eq(&key_id(&raw), &entry.id) {
             return Err(format!("ed25519 key {} does not match its public key digest", entry.id));
         }
