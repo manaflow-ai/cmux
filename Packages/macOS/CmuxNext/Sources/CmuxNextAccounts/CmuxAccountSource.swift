@@ -10,6 +10,8 @@ public protocol CmuxAccountSource: AnyObject {
     var isSigningIn: Bool { get }
     var signInWaitsInBrowser: Bool { get }
     var signInFailed: Bool { get }
+    /// Why cmux NIGHTLY did not sign this signed-out build in (its refusal, in its words), or nil.
+    var nightlySignInFailure: String? { get }
     func beginSignIn(selectAccount: Bool) -> Task<Bool, Never>
     func cancelSignIn()
     func continueSignInInBrowser() -> Bool
@@ -17,6 +19,7 @@ public protocol CmuxAccountSource: AnyObject {
 
 public extension CmuxAccountSource {
     var accountProfileImageURL: String? { nil }
+    var nightlySignInFailure: String? { nil }
 }
 
 extension CmuxAccountState {
@@ -36,7 +39,8 @@ extension CmuxAccountState {
                   label: email ?? name,
                   avatar: avatar,
                   signingIn: source.isSigningIn, waitingForBrowser: source.signInWaitsInBrowser,
-                  failed: source.signInFailed, backend: backend, signInBackend: signInBackend)
+                  failed: source.signInFailed, nightlySignInFailure: source.isSignedIn ? nil : source.nightlySignInFailure,
+                  backend: backend, signInBackend: signInBackend)
     }
 
     private static func trimmed(_ value: String?) -> String? {

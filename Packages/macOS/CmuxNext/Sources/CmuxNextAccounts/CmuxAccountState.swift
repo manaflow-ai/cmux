@@ -19,6 +19,10 @@ public struct CmuxAccountState: Equatable, Sendable {
     /// auth's reasons are not in this app's catalogs, and their diagnostic
     /// details stay in the log.
     public var failed: Bool
+    /// Why cmux NIGHTLY did not sign this signed-out build in (`auth.session.request`: its refusal, or a request it
+    /// took and never answered), in NIGHTLY's words. The row says the sign-in from NIGHTLY failed and why; a failed
+    /// sign-in of the row's own (``failed``) is the newer news and wins.
+    public var nightlySignInFailure: String?
     /// A dev build's Cloud backend, as the row's note shows it (`CloudRuntimeSelection.developerBackendLabel`):
     /// which backend this build talks to, and whether a launch or the tag's `backend.json` chose it. Nil in
     /// release and RC builds, which never show it.
@@ -29,7 +33,8 @@ public struct CmuxAccountState: Equatable, Sendable {
 
     public init(signedIn: Bool, name: String? = nil, label: String? = nil, avatar: String? = nil,
                 signingIn: Bool = false, waitingForBrowser: Bool = false, failed: Bool = false,
-                backend: String? = nil, signInBackend: String? = nil) {
+                nightlySignInFailure: String? = nil, backend: String? = nil, signInBackend: String? = nil) {
+        self.nightlySignInFailure = nightlySignInFailure
         self.backend = backend
         self.signInBackend = signInBackend
         self.signedIn = signedIn

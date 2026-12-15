@@ -8,12 +8,14 @@ public import Foundation
 /// NIGHTLY's own session never crosses the socket.
 ///
 /// The client checks the server before it sends anything: the process listening on the socket must be
-/// this user's and signed by cmux's team as NIGHTLY. Any failure (no NIGHTLY, a refusal, a deny, a timeout,
-/// a malformed answer) is nil and the caller carries on signed out. Nothing here logs or keeps the tokens.
+/// this user's and signed by cmux's team as NIGHTLY. Every outcome is a ``SessionConsentAnswer``: the session, NIGHTLY's
+/// refusal with its code and message (a deny, a timeout, a mint that failed), or why NIGHTLY never answered (none
+/// listening, a timeout, a malformed answer), so the caller can say why it stays signed out. Nothing here logs or
+/// keeps the tokens.
 ///
 /// ```swift
 /// let client = SessionConsentClient(socketPath: SessionConsentClient.nightlySocketPath(), timeout: .seconds(150))
-/// let tokens = await client.requestTokens(bundleID: id, tag: tag, stackProjectID: project, apiOrigin: origin)
+/// let answer = await client.request(bundleID: id, tag: tag, stackProjectID: project, apiOrigin: origin)
 /// ```
 public struct SessionConsentClient: Sendable {
     /// cmux's Apple Developer team.
@@ -62,14 +64,15 @@ public struct SessionConsentClient: Sendable {
         return signer.identifier == Self.nightlyBundleID && signer.teamID == Self.teamIdentifier
     }
 
-    /// A NEW session for this build, minted by NIGHTLY after the person says yes there, as plain tokens; nil
-    /// for no NIGHTLY, a refusal, a deny, a timeout or anything malformed.
-    public func requestTokens(bundleID: String, tag: String?, stackProjectID: String,
-                              apiOrigin: String) async -> (accessToken: String?, refreshToken: String)? {
+    /// NIGHTLY's answer to a request for a NEW session of this build: the session it minted after the person said
+    /// yes there, its refusal, or why there was no answer.
+    public func request(bundleID: String, tag: String?, stackProjectID: String, apiOrigin: String) async -> SessionConsentAnswer {
         struct Params: Encodable { var bundleId: String, tag: String?, stackProjectId: String, apiOrigin: String }
         struct Request: Encodable { var id = 1, method = SessionConsentResponder.method, params: Params }
         let params = Params(bundleId: bundleID, tag: tag, stackProjectId: stackProjectID, apiOrigin: apiOrigin)
-        guard let line = try? JSONEncoder().encode(Request(params: params)) else { return nil }
+        guard let line = try? JSONEncoder().encode(Request(params: params)) else {
+            return .failed(reason: "the request could not be encoded", asked: false)
+        }
         let client = self
         return await withCheckedContinuation { continuation in
             // concurrency-allow: one bounded exchange of blocking socket calls (SO_SNDTIMEO/SO_RCVTIMEO cap each
@@ -81,9 +84,9 @@ public struct SessionConsentClient: Sendable {
     }
 
     /// Connects, checks the server, sends `request` (one line) and reads one answer line. Blocking.
-    func exchange(request: Data) -> (accessToken: String?, refreshToken: String)? {
+    func exchange(request: Data) -> SessionConsentAnswer {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { return nil }
+        guard descriptor >= 0 else { return .failed(reason: "no socket could be opened (errno \(errno))", asked: false) }
         defer { close(descriptor) }
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
         var noSigPipe: Int32 = 1
@@ -92,19 +95,30 @@ public struct SessionConsentClient: Sendable {
         var bound = timeval(tv_sec: Int(clamping: seconds), tv_usec: Int32(clamping: attoseconds / 1_000_000_000_000))
         setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size))
-        guard connect(descriptor, to: socketPath) else { return nil }
-        guard admitsServer(SessionConsentPeer(connection: descriptor)) else { return nil }
-        guard send(descriptor, request) else { return nil }
-        guard let line = readLine(descriptor) else { return nil }
-        return Self.tokens(fromResponse: line)
+        guard connect(descriptor, to: socketPath) else { return .failed(reason: "no cmux NIGHTLY is listening", asked: false) }
+        guard admitsServer(SessionConsentPeer(connection: descriptor)) else {
+            return .failed(reason: "the process on cmux NIGHTLY's socket is not this user's cmux NIGHTLY", asked: false)
+        }
+        guard send(descriptor, request) else { return .failed(reason: "the request could not be sent to cmux NIGHTLY", asked: false) }
+        switch readLine(descriptor) {
+        case .success(let line): return Self.answer(fromResponse: line)
+        case .failure(let failure): return .failed(reason: failure.reason, asked: true)
+        }
     }
 
-    /// The tokens in a response line, or nil for an error, a refusal or anything malformed.
-    static func tokens(fromResponse line: Data) -> (accessToken: String?, refreshToken: String)? {
-        guard let response = try? JSONValue.parse(line).objectValue, response["ok"]?.boolValue == true,
-              let result = response["result"]?.objectValue,
-              let refresh = result["refresh_token"]?.stringValue, !refresh.isEmpty else { return nil }
-        return (accessToken: result["access_token"]?.stringValue, refreshToken: refresh)
+    /// The answer in a response line: the session, NIGHTLY's refusal, or a failure for anything malformed.
+    static func answer(fromResponse line: Data) -> SessionConsentAnswer {
+        guard let response = try? JSONValue.parse(line).objectValue else {
+            return .failed(reason: "cmux NIGHTLY's answer could not be read", asked: true)
+        }
+        guard response["ok"]?.boolValue == true else {
+            let error = response["error"]?.objectValue
+            return .refused(code: error?["code"]?.stringValue ?? "unknown",
+                            message: error?["message"]?.stringValue ?? "cmux NIGHTLY gave no reason")
+        }
+        guard let result = response["result"]?.objectValue, let refresh = result["refresh_token"]?.stringValue,
+              !refresh.isEmpty else { return .failed(reason: "cmux NIGHTLY's answer had no session in it", asked: true) }
+        return .session(accessToken: result["access_token"]?.stringValue, refreshToken: refresh)
     }
 
     private func connect(_ descriptor: Int32, to path: String) -> Bool {
@@ -134,21 +148,26 @@ public struct SessionConsentClient: Sendable {
         return true
     }
 
-    /// Bytes up to the first newline, or nil on EOF, timeout or an oversized answer.
-    private func readLine(_ descriptor: Int32) -> Data? {
+    /// Why no answer line came.
+    struct ReadFailure: Error { var reason: String }
+
+    /// Bytes up to the first newline, or why there are none: closed, timed out, or an oversized answer.
+    private func readLine(_ descriptor: Int32) -> Result<Data, ReadFailure> {
         var received = Data()
         var chunk = Data(count: 4096)
         while received.count <= Self.maxResponseBytes {
             let count = chunk.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
             if count > 0 {
                 received.append(chunk.prefix(count))
-                if let newline = received.firstIndex(of: 0x0A) { return Data(received.prefix(upTo: newline)) }
+                if let newline = received.firstIndex(of: 0x0A) { return .success(Data(received.prefix(upTo: newline))) }
             } else if count < 0, errno == EINTR {
                 continue
+            } else if count < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+                return .failure(ReadFailure(reason: "cmux NIGHTLY did not answer within \(timeout)"))
             } else {
-                return nil
+                return .failure(ReadFailure(reason: "cmux NIGHTLY closed the connection without an answer"))
             }
         }
-        return nil
+        return .failure(ReadFailure(reason: "cmux NIGHTLY's answer was longer than \(Self.maxResponseBytes) bytes"))
     }
 }
