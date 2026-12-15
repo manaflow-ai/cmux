@@ -214,8 +214,8 @@ struct StoreIndexRebuildPerfTests {
         var mirror = SessionStateMirror()
         mirror.ephemeralWorkspaces = [wsRes]
         store.session.apply(.snapshot(mirror), in: store)
-        #expect(store.workspaces[0].isEphemeral == true)
-        #expect(store.workspaces[1].isEphemeral == false)
+        #expect(store.workspaces[0].ephemeral == true)
+        #expect(store.workspaces[1].ephemeral == false)
     }
 
     @Test func rebuildBenchmarkRealisticAndAdversarialScale() {
