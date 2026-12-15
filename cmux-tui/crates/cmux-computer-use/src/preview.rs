@@ -304,6 +304,10 @@ impl PreviewHub {
             }
             state.tick += 1;
             let tick = state.tick;
+            let handoff = state
+                .cards
+                .iter()
+                .any(|(other, c)| other != session && c.window.as_deref() == Some(window));
             let card = state.cards.entry(session.to_string()).or_default();
             if !label.is_empty() {
                 card.label = label.to_string();
@@ -315,7 +319,7 @@ impl PreviewHub {
             card.window = Some(window.to_string());
             card.rect = Some(rect);
             card.touched = tick;
-            if !same_window {
+            if !same_window || handoff {
                 state.stream_generation = state.stream_generation.wrapping_add(1);
             }
         });
@@ -323,15 +327,32 @@ impl PreviewHub {
 
     /// A cursor event of `session`: the card's pointer follows it.
     pub fn cursor(&self, event: &CursorEvent) {
-        let (at, click) = match event {
-            CursorEvent::Move { at, .. } | CursorEvent::Scroll { at, .. } => (*at, false),
-            CursorEvent::Click { at, .. } => (*at, true),
-            CursorEvent::Drag { to, .. } => (*to, false),
+        let (at, click, seed_only, look_rect) = match event {
+            CursorEvent::Move { at, .. } | CursorEvent::Scroll { at, .. } => {
+                (*at, false, false, None)
+            }
+            CursorEvent::Click { at, .. } => (*at, true, false, None),
+            CursorEvent::Drag { to, .. } => (*to, false, false, None),
+            CursorEvent::Typing { at: Some(at), .. }
+            | CursorEvent::Keys { at: Some(at), .. }
+            | CursorEvent::Paused { at: Some(at), .. } => (*at, false, true, None),
+            CursorEvent::Look { at, rect, .. } => {
+                let Some(at) = at.or_else(|| {
+                    rect.map(|r| Point { x: r.x + r.width / 2.0, y: r.y + r.height / 2.0 })
+                }) else {
+                    return;
+                };
+                (at, false, true, *rect)
+            }
             _ => return,
         };
         let session = event.session();
         self.publish(|state, out| {
             let Some(card) = state.cards.get_mut(session) else { return };
+            let target_rect = look_rect.or(card.rect);
+            if seed_only && card.pointer.is_some_and(|p| point_in_rect(p, target_rect)) {
+                return;
+            }
             card.pointer = Some(at);
             if click {
                 card.clicks += 1;
@@ -492,6 +513,16 @@ fn trim(state: &mut State, out: &mut Out) {
             out.lines.push(line(&oldest, None));
         }
     }
+}
+
+fn point_in_rect(at: Point, rect: Option<Rect>) -> bool {
+    let Some(rect) = rect else { return false };
+    if rect.width <= 0.0 || rect.height <= 0.0 {
+        return false;
+    }
+    let x = (at.x - rect.x) / rect.width;
+    let y = (at.y - rect.y) / rect.height;
+    (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)
 }
 
 fn line(session: &str, card: Option<&Card>) -> Value {
