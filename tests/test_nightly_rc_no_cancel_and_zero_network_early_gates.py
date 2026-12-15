@@ -52,7 +52,8 @@ def handoff_job(doc: dict) -> dict:
         assert caller["with"][key] == "${{ inputs." + flag + " && 'true' || 'false' }}", caller
     assert caller["with"]["runner_label"] == doc["jobs"]["pick-nightly-build-runner"]["runs-on"], caller
     job = callee["jobs"]["nightly-handoff-gate"]
-    assert job["runs-on"] == "${{ inputs.runner_label }}" and job["permissions"] == {}, job
+    assert job["permissions"] == {}, job
+    assert job["runs-on"].endswith(" || inputs.runner_label }}"), job
     return job
 
 
@@ -126,7 +127,10 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             if str(s.get("name", "")).startswith("Use local cmux-infra scripts/ci")
         )
         script = local_step["run"]
-        self.assertNotRegex(script, r"\bgit\b.*\b(fetch|ls-remote)\b|codeload\.github\.com|\bcurl\b")
+        overlay = Path("scripts/ci/nightly-steps/use-local-cmux-infra.sh")
+        self.assertIn(f"bash -e {overlay}", script)
+        body = (ROOT / overlay).read_text(encoding="utf-8")
+        self.assertNotRegex(script + "\n" + body, r"\bgit\b.*\b(fetch|ls-remote)\b|codeload\.github\.com|\bcurl\b")
 
         with tempfile.TemporaryDirectory() as tmp_s:
             tmp = Path(tmp_s)
