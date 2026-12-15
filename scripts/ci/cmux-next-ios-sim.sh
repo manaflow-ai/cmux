@@ -107,9 +107,13 @@
 #               whole 500+ MB zip over a lane VM's proxy route took past 19 minutes (2026-11-29).
 #               Rerun without slim for the app or the full video.
 #             profile record a CPU stack-sampling profile of the UI test run:
-#               `xctrace record --instrument 'Time Profiler' --all-processes`
-#               on the host (a simulator app is a host process, so every launch
-#               the tests make is in it); needs ui=. Not the 'Time Profiler'
+#               `xctrace record --instrument 'Time Profiler' --attach PID` on
+#               the app the tests launch (a simulator app is a host process),
+#               attached when it appears, so the profile starts a few seconds
+#               after launch and holds the first launch only; needs ui=. Not
+#               --all-processes: 100 s of every host process wrote 1.4 GB of
+#               samples that xctrace could not save within 800 s (job
+#               b9de5b4d, 2026-12-15). Not the 'Time Profiler'
 #               template: its os_log data source scans the host's whole log
 #               store when the recording stops and never finishes on the
 #               fleet's long-running hosts, and `--device <simulator>` never
@@ -2154,19 +2158,20 @@ for root in json.load(sys.stdin).get("testNodes", []):
 fi
 
 # --- UI test profile (test ui=... profile) ----------------------------------
-# Time Profiler on the host, every process, for the UI test run. The
-# recording counts as started when xctrace says so (its started notice, or the
-# "Ctrl-C to stop the recording" line it prints at the same moment), within
-# 120 s; otherwise it is stopped and the profile fails.
+# Time Profiler attached to the app the UI tests launch. A watcher waits for the
+# app's process in this iPhone's container (never the test runner's) and then
+# becomes `xctrace record --attach PID`. Only that process is sampled, so the
+# trace stays small and saves in seconds: recording every host process for a
+# 100 s test wrote 1.4 GB of samples, and xctrace had not saved them 800 s after
+# SIGINT (job b9de5b4d, 2026-12-15), so the trace could not be exported.
 profiler="" profile_waiter="" profile_trace="" profile_status=0 profile_t0=0
 
-# stop_profiler PID SECONDS: SIGINT makes xctrace save the trace (it
-# symbolicates; a 10 s recording of every process took 45 s to save on a busy
-# a cloud Mac); after SECONDS, TERM, then KILL. A step is never held by a stuck
-# xctrace, also not in cleanup.
+# stop_profiler PID SECONDS: SIGINT makes xctrace save the trace; after
+# SECONDS, TERM, then KILL. A step is never held by a stuck xctrace, also not
+# in cleanup. An xctrace that already ended (its app exited) is only reaped.
 stop_profiler() {
   local pid=$1 limit=${2:-900} i
-  kill -INT "$pid" 2>/dev/null || return 0
+  kill -INT "$pid" 2>/dev/null || { wait "$pid" 2>/dev/null || true; return 0; }
   for ((i = 0; i < limit; i++)); do
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
@@ -2189,56 +2194,35 @@ profile_fail() {
   profile_status=1
 }
 
+# ui_profile_start: the watcher, in the background ($profiler). It polls for
+# the app every 0.1 s, then execs xctrace on it, so $profiler is xctrace's pid
+# from then on; ui_profile_finish stops whichever it is.
 ui_profile_start() {
+  profile_trace="$work/ui-profile.trace"
+  rm -rf "$profile_trace"
   local gate
   if ! gate=$(bash scripts/ci/xctrace-kernel-ok.sh 2>&1); then
     profile_fail "not recorded on this host: $gate"
     return 0
   fi
-  profile_trace="$work/ui-profile.trace"
-  rm -rf "$profile_trace"
-  local notice="dev.cmux.ci.ios-sim.profile.$$" log="$work/ui-profile.log" i started=0 why t0=$SECONDS
-  notifyutil -1 "$notice" >/dev/null 2>&1 &
-  profile_waiter=$!
-  xcrun xctrace record --instrument 'Time Profiler' --all-processes --no-prompt \
-    --notify-tracing-started "$notice" --output "$profile_trace" >"$log" 2>&1 &
+  local log="$work/ui-profile.log"
+  # The app's executable under this iPhone's data folder, with or without launch arguments.
+  local pattern="/${ui_udid}/.*/CmuxMobileApp[.]app/CmuxMobileApp( |\$)"
+  : >"$log"
+  profile_t0=$SECONDS
+  (
+    t0=$SECONDS
+    while :; do
+      pid="$(pgrep -n -f "$pattern" 2>/dev/null || true)"
+      [[ -z "$pid" ]] || break
+      sleep 0.1
+    done
+    echo "cmux-next-ios-sim.sh: app pid $pid appeared $((SECONDS - t0)) s after the profile started; attaching" >>"$log"
+    exec xcrun xctrace record --instrument 'Time Profiler' --attach "$pid" --no-prompt \
+      --output "$profile_trace" >>"$log" 2>&1
+  ) &
   profiler=$!
-  # A bounded wait on xctrace's own started signal (notifyutil exits 0 on the
-  # notice; any other exit is no notice), its started line, or its exit.
-  why="did not start recording within 120 s"
-  for ((i = 0; i < 120; i++)); do
-    if grep -q 'Ctrl-C to stop the recording' "$log" 2>/dev/null; then
-      started=1
-      break
-    fi
-    if [[ -n "$profile_waiter" ]] && ! kill -0 "$profile_waiter" 2>/dev/null; then
-      if wait "$profile_waiter" 2>/dev/null; then started=1; profile_waiter=""; break; fi
-      profile_waiter=""
-    fi
-    if ! kill -0 "$profiler" 2>/dev/null; then
-      why="exited before it started recording"
-      break
-    fi
-    sleep 1
-  done
-  if [[ -n "$profile_waiter" ]]; then
-    kill "$profile_waiter" 2>/dev/null || true
-    wait "$profile_waiter" 2>/dev/null || true
-    profile_waiter=""
-  fi
-  if [[ $started -eq 1 ]] && kill -0 "$profiler" 2>/dev/null; then
-    profile_t0=$SECONDS
-    note "- UI test profile: recording (Time Profiler, all host processes), started in $((SECONDS - t0)) s"
-    return 0
-  fi
-  if kill -0 "$profiler" 2>/dev/null; then
-    stop_profiler "$profiler" 30
-  else
-    wait "$profiler" 2>/dev/null || true
-  fi
-  profiler=""
-  cp "$log" "$out/ui-profile.log" 2>/dev/null || true
-  profile_fail "xctrace $why (ui-profile.log)"
+  note "- UI test profile: waiting for the app's launch (Time Profiler, attached to the app)"
 }
 
 # ui_profile_finish: stop the recording (SIGINT saves the trace), check it has
@@ -2250,7 +2234,21 @@ ui_profile_finish() {
   limit=$(( (SECONDS - profile_t0) * 8 ))
   (( limit >= 300 )) || limit=300
   (( limit <= 3600 )) || limit=3600
-  stop_profiler "$profiler" "$limit"
+  if grep -q 'Ctrl-C to stop the recording' "$work/ui-profile.log" 2>/dev/null; then
+    stop_profiler "$profiler" "$limit"
+  else
+    # Still the watcher (the app never launched) or an xctrace that never started recording.
+    kill -TERM "$profiler" 2>/dev/null || true
+    wait "$profiler" 2>/dev/null || true
+    profiler=""
+    cp "$work/ui-profile.log" "$out/ui-profile.log" 2>/dev/null || true
+    if grep -q 'attaching' "$work/ui-profile.log" 2>/dev/null; then
+      profile_fail "xctrace did not start recording the app (ui-profile.log)"
+    else
+      profile_fail "the app never launched, nothing was recorded (ui-profile.log)"
+    fi
+    return 0
+  fi
   profiler=""
   # Without the dylib-overlap warnings xctrace prints for every simulator runtime library.
   grep -v -e 'dylibs overlap' -e '^ *0x[0-9a-f]*-0x' "$work/ui-profile.log" > "$out/ui-profile.log" 2>/dev/null || true
@@ -2505,7 +2503,7 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
     fi
   fi
   if [[ $ui_profile -eq 1 ]]; then
-    # Built first, so the recording (every host process) holds the tests and not the compiler.
+    # Built first, so the tests launch the app soon after the profile starts.
     ui_t0=$SECONDS
     set +e
     compile_open "UI suites, build-for-testing"
