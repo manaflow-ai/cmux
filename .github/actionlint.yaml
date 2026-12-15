@@ -7,6 +7,7 @@ self-hosted-runner:
     # See docs/ci-runners.md.
     - blacksmith-6vcpu-macos-15
     - blacksmith-6vcpu-macos-26
+    - blacksmith-6vcpu-macos-27
     - blacksmith-6vcpu-macos-latest
     - warp-macos-15-arm64-6x
     # macOS 26 needs route to Blacksmith cloud, not warp-macos-26-arm64-6x: our

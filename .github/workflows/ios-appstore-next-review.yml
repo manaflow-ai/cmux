@@ -1,15 +1,12 @@
 name: iOS App Store NEXT review upload (rc)
 
-# One-off App Store upload of cmux-next-ios (feat-cmux-next) to the "cmux" record
-# (com.cmux.app), run from an rc/ branch because the release environment admits
-# rc/** and #43514 (the main-branch version of this workflow) is not merged yet.
-# Same jobs as #43514's ios-app-store.yml, trimmed to archive + sign + upload;
-# the App Store version, review notes and submission are done with the asc CLI.
-# Push-triggered: each push to this branch uploads one build of APP_SHA.
-
+# An authorized upload changes .github/ios-appstore-upload.json on this protected branch.
+# Example shape: {"sha":"<40 hex chars from feat-cmux-next>","version":"1.0.1","build_number":"<UTC yyyyMMddHHmmss>"}
+# The release request is separate from workflow maintenance. No App Review submission or release.
 on:
   push:
     branches: [rc/cnx-ios-appstore-review]
+    paths: [.github/ios-appstore-upload.json]
 
 concurrency:
   group: ios-app-store-production
@@ -19,17 +16,10 @@ permissions:
   contents: read
 
 jobs:
-  # Proof of concept for capability-based runner selection. This job needs a
-  # macOS host with iOS runtimes and a working simctl; which vendor supplies
-  # that is .github/runners.json's problem, not this workflow's. On
-  # manaflow-ai the resolved label is blacksmith-6vcpu-macos-26, exactly what
-  # vars.MACOS_RUNNER_IOS holds today. See docs/ci-runner-capability-map.md.
   archive:
     name: Archive cmux-next-ios (unsigned, no secrets)
-    if: github.event_name == 'push'
-    # Holds no secret. macOS 27: App Store Connect warns (ITMS-90725) that from
-    # April 2027 uploads must be built with the iOS 27 SDK, which only Xcode 27
-    # carries; Blacksmith's macOS 26 image tops out at Xcode 26.6 (iOS 26.5 SDK).
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/rc/cnx-ios-appstore-review'
+    # Keep the unsigned archive on the macOS 27 runner with no release secrets.
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 120
     outputs:
@@ -38,15 +28,27 @@ jobs:
       build_number: ${{ steps.resolve.outputs.build_number }}
       ipad: ${{ steps.archive.outputs.ipad }}
     env:
-      INPUT_REF: ${{ github.event.inputs.ref }}
-      INPUT_BUILD_NUMBER: "20261206025600"
-      INPUT_MARKETING_VERSION: ${{ github.event.inputs.marketing_version }}
-      ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
+      ASC_APP_ID: '6783338052'
     steps:
+      - name: Read the protected upload request
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/ios-appstore-upload.json
+            /.github/scripts/ios_appstore_request.py
+          path: request
+      - name: Validate the upload request
+        id: request
+        working-directory: request
+        run: python3 -I .github/scripts/ios_appstore_request.py >> "$GITHUB_OUTPUT"
+
       - name: Checkout the app source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: 1690b2173885f2f927d580c845c0f62d762d292a
+          ref: ${{ steps.request.outputs.sha }}
           persist-credentials: false
           # testflight-build.sh archives the commit with `git archive`, and
           # check-tabskit-sync.sh compares packages with their upstream branches.
@@ -56,10 +58,14 @@ jobs:
       # package all come from it, whatever `ref` moves to meanwhile.
       - name: Resolve the commit, version and build number
         id: resolve
+        env:
+          INPUT_REF: ${{ steps.request.outputs.sha }}
+          BUILD_NUMBER: ${{ steps.request.outputs.build_number }}
+          VERSION: ${{ steps.request.outputs.version }}
         run: |
           set -euo pipefail
           SHA="$(git rev-parse HEAD)"
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve ${INPUT_REF:-feat-cmux-next} to a commit"; exit 1; }
+          [[ "$SHA" == "$INPUT_REF" ]] || { echo "::error::could not resolve ${INPUT_REF:-feat-cmux-next} to a commit"; exit 1; }
           # The release job signs this commit with production keys: only
           # commits already on feat-cmux-next (reviewed and merged) qualify.
           git fetch --no-tags origin feat-cmux-next:refs/remotes/origin/feat-cmux-next
@@ -78,16 +84,10 @@ jobs:
             for m in "${missing[@]}"; do echo "::error::$SHA has no $m"; done
             exit 1
           fi
-          # The App Store record's pending version is 1.0.0 (first release), whatever
-          # project.yml's MARKETING_VERSION says; the build must match it.
-          VERSION="${INPUT_MARKETING_VERSION:-1.0.0}"
-          if [ -z "$VERSION" ]; then
-            VERSION="$(awk '$0 == "    AppStore:" { inside = 1; next } inside { match($0, /^ */); if (RLENGTH <= 4 && length($0) > RLENGTH) exit } inside && /^      MARKETING_VERSION:/ { print $2; exit }' cmux-next-ios/project.yml)"
-          fi
-          [ -n "$VERSION" ] || VERSION="$(awk '/^    MARKETING_VERSION:/{print $2; exit}' cmux-next-ios/project.yml)"
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::marketing version '$VERSION' is not X.Y.Z"; exit 1; }
-          BUILD_NUMBER="${INPUT_BUILD_NUMBER:-$(date -u +%Y%m%d%H%M%S)}"
-          [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::build number '$BUILD_NUMBER' must be digits"; exit 1; }
+          [[ "$(python3 -I cmux-next-ios/scripts/app_review_gate.py version --lane appstore)" == "$VERSION" ]] || {
+            echo "::error::requested version differs from AppStore MARKETING_VERSION"; exit 1
+          }
+          test -f "cmux-next-ios/AppStoreReview/metadata/version/$VERSION/en-US.json"
           {
             echo "sha=$SHA"
             echo "version=$VERSION"
@@ -103,10 +103,9 @@ jobs:
       - name: Fetch shared-package upstream branches
         run: git fetch --no-tags origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
 
-      # The app source pins macOS 27 runners to Xcode 26.6, which this image may
-      # not carry and which builds with the iOS 26.5 SDK. Pin the newest
-      # installed Xcode 27 explicitly; select-ci-xcode.sh fails if it is absent.
-      - name: Select Xcode 27 (iOS 27 SDK)
+      # Use the newest installed stable Xcode 27 on both ephemeral runners.
+      - &select_xcode
+        name: Select Xcode 27 (iOS 27 SDK)
         run: |
           set -euo pipefail
           best="" best_v=""
@@ -114,6 +113,7 @@ jobs:
             [ -d "$app/Contents/Developer" ] || continue
             v="$(DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version 2>/dev/null | awk 'NR==1{print $2}')"
             case "$v" in 27|27.*) ;; *) continue ;; esac
+            case "$app" in *[Bb]eta*|*RC*|*[Pp]review*) continue ;; esac
             if [ -z "$best_v" ] || [ "$(printf '%s\n%s\n' "$best_v" "$v" | sort -V | tail -1)" = "$v" ]; then
               best="$app" best_v="$v"
             fi
@@ -146,9 +146,7 @@ jobs:
           export CMUX_MOBILE_BUILDS_ROOT="$root"
           ARGS=(--config AppStore --bundle-id com.cmux.app --ref "$SHA" --unsigned --no-asc
                 --marketing-version "$VERSION" --build-number "$BUILD_NUMBER")
-          if [ -n "${ASC_APP_ID:-}" ]; then
-            ARGS+=(--app-id "$ASC_APP_ID")
-          fi
+          ARGS+=(--app-id "$ASC_APP_ID" --app-name cmux)
           cmux-next-ios/scripts/testflight-build.sh "${ARGS[@]}"
           out="$(find "$root" -maxdepth 1 -type d -name "*-${SHA:0:10}-testflight" -print0 | xargs -0 ls -td | head -1)"
           app="$out/CmuxMobileApp.xcarchive/Products/Applications/CmuxMobileApp.app"
@@ -159,7 +157,7 @@ jobs:
           esac
           echo "- SDK: \`$dtsdk\`, $(plutil -extract DTXcodeBuild raw -o - "$app/Info.plist")" >> "$GITHUB_STEP_SUMMARY"
           # App Review needs iPad screenshots only for an app that runs on iPad.
-          if plutil -extract UIDeviceFamily json -o - "$app/Info.plist" | grep -q 2; then
+          if grep -q 2 <<<"$(plutil -extract UIDeviceFamily json -o - "$app/Info.plist")"; then
             echo "ipad=true" >> "$GITHUB_OUTPUT"
           else
             echo "ipad=false" >> "$GITHUB_OUTPUT"
@@ -194,38 +192,19 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/cmux-mobile-builds"
 
   upload-and-validate:
-    # Production secrets: GitHub releases them only to protected refs (the
-    # environment's deployment branch policy: main, rc/**, tags v*). The run is
-    # dispatched from main; the app source is the archive job's commit.
     environment: release
     name: Upload and validate production App Store build
-    if: github.event_name == 'push'
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/rc/cnx-ios-appstore-review'
     needs: [archive]
-    # It holds the App Store Connect key, so the capability map's answer is used only
-    # when it is the Blacksmith label: the map reads CMUX_CI_RUNNER_OVERRIDES, which may
-    # name any machine (tests/test_ci_fork_runner_routing.py).
+    # Pin the ephemeral signer to the same image as the regular cmux TestFlight upload.
     runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 90
     env:
       SHA: ${{ needs.archive.outputs.sha }}
       VERSION: ${{ needs.archive.outputs.version }}
       FINAL_BUILD_NUMBER: ${{ needs.archive.outputs.build_number }}
-      IPAD: ${{ needs.archive.outputs.ipad }}
-      ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
-      ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
-      ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
-      ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
+      ASC_APP_ID: '6783338052'
       ASC_TIMEOUT_SECONDS: "120"
-      # The App Store Connect record's name (testflight-build.sh checks the
-      # record is exactly this name and com.cmux.app before it uploads).
-      IOS_APPSTORE_APP_NAME: ${{ vars.IOS_APPSTORE_APP_NAME }}
-      INPUT_COPY_METADATA_FROM: ${{ github.event.inputs.copy_metadata_from }}
-      INPUT_SUBMIT_FOR_REVIEW: ${{ github.event.inputs.submit_for_review }}
-      INPUT_REFRESH_STORE_LISTING: ${{ github.event.inputs.refresh_store_listing }}
-      INPUT_RETARGET_INITIAL_DRAFT: ${{ github.event.inputs.retarget_initial_draft }}
-      # MANUAL holds an approved version until someone releases it in App Store
-      # Connect; AFTER_APPROVAL makes one dispatch (submit + release) the whole release.
-      IOS_APPSTORE_RELEASE_TYPE: ${{ github.event.inputs.release_when_approved == 'true' && 'AFTER_APPROVAL' || 'MANUAL' }}
       # The App Store profiles asc_ensure_signing.py keeps for CI's certificate.
       CMUX_MOBILE_PROFILE_NAME: cmux App Store CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME: cmux App Store CI Notification Content
@@ -263,43 +242,54 @@ jobs:
           git fetch --no-tags origin feat-cmux-next-tabs-kit:refs/remotes/origin/feat-cmux-next-tabs-kit feat-imsg-parity-gui:refs/remotes/origin/feat-imsg-parity-gui
           echo "$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
+      - *select_xcode
 
-      - name: Install asc CLI
+      - name: Install asc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_VERSION: 7.16.1
+          ASC_SHA256_ARM64: 2092ec94b3cd36fd9ac08713f8495be6ba8a5654b5308997767bb917d8537574
+          ASC_SHA256_AMD64: 4d8b7a60e028e7dce6b3ac35eecfb6e9650d3f813567613218ef035435853fb6
         run: |
           set -euo pipefail
-          BREW_BIN="$(command -v brew || true)"
-          if [ -z "$BREW_BIN" ] && [ -x /opt/homebrew/bin/brew ]; then
-            BREW_BIN=/opt/homebrew/bin/brew
+          arch=arm64; want="$ASC_SHA256_ARM64"
+          [[ "$(uname -m)" == arm64 ]] || { arch=amd64; want="$ASC_SHA256_AMD64"; }
+          dir="$HOME/Library/Caches/cmux-ci/asc/$ASC_VERSION-$arch"; bin="$dir/asc"
+          if [[ ! -x "$bin" || "$(shasum -a 256 "$bin" | awk '{ print $1 }')" != "$want" ]]; then
+            mkdir -p "$dir"; tmp="$(mktemp "$dir/asc.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$tmp" \
+              "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/$ASC_VERSION/asc_${ASC_VERSION}_macOS_$arch"
+            got="$(shasum -a 256 "$tmp" | awk '{ print $1 }')"
+            [[ "$got" == "$want" ]] || { rm -f "$tmp"; echo "::error::asc $ASC_VERSION $arch has sha256 $got, expected $want"; exit 1; }
+            chmod 755 "$tmp"; mv -f "$tmp" "$bin"
           fi
-          if [ -z "$BREW_BIN" ] && [ -x /usr/local/bin/brew ]; then
-            BREW_BIN=/usr/local/bin/brew
-          fi
-          if [ -z "$BREW_BIN" ]; then
-            echo "Homebrew is required to install asc CLI" >&2
-            exit 1
-          fi
-          "$BREW_BIN" list asc >/dev/null 2>&1 || "$BREW_BIN" install asc
-          dirname "$BREW_BIN" >> "$GITHUB_PATH"
+          echo "$dir" >> "$GITHUB_PATH"
+          "$bin" --version
 
-      - name: Verify asc CLI
+      - name: Install the pinned Sentry CLI for symbolication
         run: |
           set -euo pipefail
-          command -v asc
-          asc --version
+          mkdir -p "$RUNNER_TEMP/rc-tools"
+          cd "$RUNNER_TEMP/rc-tools"
+          curl -fsSL --retry 3 -o sentry-cli https://github.com/getsentry/sentry-cli/releases/download/3.8.4/sentry-cli-Darwin-universal
+          echo "b13d1efc827ba06b202e539c44e3ba3633b9b3f028e415de3392f320225ed91b  sentry-cli" | shasum -a 256 -c -
+          chmod 755 sentry-cli
+          echo "$PWD" >> "$GITHUB_PATH"
 
-      - name: Materialize App Store Connect API key
+      - name: Check shared team key identity before writing signing material
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
         run: |
           set -euo pipefail
-          if [ -z "${ASC_API_KEY_ID:-}" ] || [ -z "${ASC_API_ISSUER_ID:-}" ] || [ -z "${ASC_API_KEY_P8_BASE64:-}" ]; then
-            echo "Missing upload credential secrets" >&2
-            exit 1
-          fi
-          if [ -z "${ASC_APP_ID:-}" ]; then
-            echo "Missing configured app id repository variable" >&2
-            exit 1
-          fi
+          script=cmux-next-ios/scripts/testflight-build.sh
+          [[ -n "$ASC_API_KEY_ID" && "$ASC_API_KEY_ID" == "$(sed -n 's/^asc_key_id=//p' "$script")" &&
+             -n "$ASC_API_ISSUER_ID" && "$ASC_API_ISSUER_ID" == "$(sed -n 's/^asc_issuer=//p' "$script")" &&
+             -n "$ASC_API_KEY_P8_BASE64" ]] || {
+            echo "::error::Release credentials missing or different from the shared team key"; exit 1
+          }
+          umask 077
           KEY_DIR="$RUNNER_TEMP/appstoreconnect/private_keys"
           KEY_PATH="$KEY_DIR/AuthKey_${ASC_API_KEY_ID}.p8"
           mkdir -p "$KEY_DIR"
@@ -307,11 +297,28 @@ jobs:
           printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode > "$KEY_PATH"
           chmod 600 "$KEY_PATH"
           {
+            echo "ASC_API_KEY_ID=$ASC_API_KEY_ID"
+            echo "ASC_API_ISSUER_ID=$ASC_API_ISSUER_ID"
             echo "ASC_API_KEY_PATH=$KEY_PATH"
             echo "ASC_KEY_ID=$ASC_API_KEY_ID"
             echo "ASC_ISSUER_ID=$ASC_API_ISSUER_ID"
             echo "ASC_PRIVATE_KEY_PATH=$KEY_PATH"
           } >> "$GITHUB_ENV"
+
+      - name: Check live access and production app identity before signing
+        run: |
+          set -euo pipefail
+          asc auth status --validate --output json | python3 -I -c '
+          import json, sys
+          status = json.load(sys.stdin)
+          if not status.get("environmentCredentialsComplete") or status.get("credentials"):
+              sys.exit("Expected only the release environment credential")'
+          asc apps view --id "$ASC_APP_ID" --output json | python3 -I -c '
+          import json, sys
+          app = json.load(sys.stdin)["data"]
+          attrs = app["attributes"]
+          if (app["id"], attrs["name"], attrs["bundleId"]) != ("6783338052", "cmux", "com.cmux.app"):
+              sys.exit("Wrong App Store record")'
 
       - name: Import iOS distribution signing cert
         env:
@@ -384,10 +391,6 @@ jobs:
       - name: Ensure bundle ids, capabilities and App Store profiles
         run: |
           set -euo pipefail
-          # ASC refuses ?limit on this relationship (400); fixed on feat-cmux-next by the
-          # asc_ensure_signing capabilities-limit PR, patched here for this one-off run.
-          sed -i '' 's|bundleIdCapabilities?limit=200"|bundleIdCapabilities"|' cmux-next-ios/scripts/asc_ensure_signing.py
-          ! grep -q 'bundleIdCapabilities?limit' cmux-next-ios/scripts/asc_ensure_signing.py
           PROFILE_DIR="$RUNNER_TEMP/appstoreconnect/profiles"
           python3 -I cmux-next-ios/scripts/asc_ensure_signing.py \
             --bundle-id com.cmux.app \
@@ -412,24 +415,30 @@ jobs:
         id: upload
         env:
           CMUX_MOBILE_CI_ASC: "1"
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
         run: |
           set -euo pipefail
-          APP_NAME="${IOS_APPSTORE_APP_NAME:-}"
-          if [ -z "$APP_NAME" ]; then
-            APP_NAME="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' cmux-next-ios/AppStoreReview/metadata/app-info/en-US.json)"
-          fi
+          [[ -n "$CMUX_SENTRY_DSN" && -n "$SENTRY_AUTH_TOKEN" && -n "$SENTRY_ORG" && -n "$SENTRY_PROJECT" ]] || {
+            echo "::error::Missing iOS crash reporting configuration"; exit 1
+          }
           mkdir -p "$RUNNER_TEMP/archive"
           ditto -x -k "$RUNNER_TEMP/handoff/CmuxMobileApp.xcarchive.zip" "$RUNNER_TEMP/archive"
+          plist="$RUNNER_TEMP/archive/CmuxMobileApp.xcarchive/Products/Applications/CmuxMobileApp.app/Info.plist"
+          [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == "com.cmux.app" ]]
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$VERSION" ]]
+          [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$FINAL_BUILD_NUMBER" ]]
+          [[ "$(plutil -extract CmuxMobileSourceCommit raw "$plist")" == "$SHA" ]]
           CMUX_MOBILE_BUILDS_ROOT="$RUNNER_TEMP/cmux-mobile-builds" cmux-next-ios/scripts/testflight-build.sh \
             --config AppStore --ref "$SHA" \
-            --app-id "$ASC_APP_ID" --bundle-id com.cmux.app --app-name "$APP_NAME" \
+            --app-id "$ASC_APP_ID" --bundle-id com.cmux.app --app-name cmux \
             --from-archive "$RUNNER_TEMP/archive/CmuxMobileApp.xcarchive" --upload
           out="$(find "$RUNNER_TEMP/cmux-mobile-builds" -maxdepth 1 -type d -name "*-testflight" | head -1)"
           cat "$out/MANIFEST.md" >> "$GITHUB_STEP_SUMMARY"
           echo "final_build_number=$FINAL_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
 
-      # The upload made the last signature. Later steps (review package,
-      # validation, submission) run without the distribution identity.
       - name: Delete iOS signing keychain after the archive
         if: always()
         run: security delete-keychain ios-app-store.keychain >/dev/null 2>&1 || true
@@ -446,10 +455,6 @@ jobs:
             ${{ runner.temp }}/cmux-mobile-builds/*-testflight/logs/
           if-no-files-found: ignore
 
-      # The review package (App Review notes and store listing for NEXT) is the
-      # app commit's own: cmux-next-ios/scripts/asc_review_package.py and
-      # cmux-next-ios/AppStoreReview. The listing text went up with `asc metadata
-      # apply` above; sync-listing then sets and reads back each Support URL.
       - name: Summary
         if: always()
         run: |
@@ -459,12 +464,11 @@ jobs:
             echo "- app: \`cmux-next-ios\` at \`${SHA}\` (bundle id \`com.cmux.app\`)"
             echo "- signing: manual (CI-imported iOS distribution cert + App Store profiles from asc_ensure_signing.py)"
             echo "- version: \`${VERSION}\`, build number (CFBundleVersion): \`${FINAL_BUILD_NUMBER}\`"
-            echo "- submit for review: \`${INPUT_SUBMIT_FOR_REVIEW}\`"
-            echo "- release type: \`${IOS_APPSTORE_RELEASE_TYPE}\`"
+            echo "- upload outcome: ${{ steps.upload.outcome }}. No submission or release."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cleanup signing material
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/appstoreconnect" "$RUNNER_TEMP/release-certificate.pem" "$RUNNER_TEMP/archive" "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/cmux-mobile-builds"
+          rm -rf "$RUNNER_TEMP/ios-distribution.p12" "$RUNNER_TEMP/appstoreconnect" "$RUNNER_TEMP/release-certificate.pem" "$RUNNER_TEMP/archive" "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/cmux-mobile-builds"
           security delete-keychain ios-app-store.keychain >/dev/null 2>&1 || true
