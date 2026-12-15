@@ -105,6 +105,27 @@ fn ms(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
 }
 
+/// What one frame's own work costs, for `dropped_frames`.
+struct FrameClock {
+    wall: Instant,
+}
+
+impl FrameClock {
+    fn start() -> Self {
+        Self { wall: Instant::now() }
+    }
+
+    /// The frame's work so far, in ms.
+    fn busy_ms(&self) -> f64 {
+        ms(self.wall)
+    }
+
+    /// Whether the frame's work overran one 60 Hz frame.
+    fn dropped(&self) -> bool {
+        self.busy_ms() > FRAME_MS
+    }
+}
+
 fn terminal(cols: u16, rows: u16) -> Result<Terminal, String> {
     let mut term = Terminal::new(cols, rows, SCROLLBACK, ghostty_vt::Callbacks::default())
         .map_err(|error| format!("ghostty-vt terminal: {error:?}"))?;
@@ -249,6 +270,7 @@ fn terminal_run(scenario: &Scenario, inputs: &Inputs, metrics: &mut Metrics) -> 
             t = (due / FRAME_MS).ceil() * FRAME_MS;
         }
         let frame_started = Instant::now();
+        let frame_clock = FrameClock::start();
         let mut applied: Vec<(&'static str, f64)> = Vec::new();
         let mut resized_to = None;
         let mut themed = false;
@@ -302,7 +324,7 @@ fn terminal_run(scenario: &Scenario, inputs: &Inputs, metrics: &mut Metrics) -> 
         let build_ms = ms(build_started);
         let compute = ms(frame_started);
         metrics.push("frame_ms", "ms", compute);
-        metrics.count("dropped_frames", if compute > FRAME_MS { 1.0 } else { 0.0 });
+        metrics.count("dropped_frames", if frame_clock.dropped() { 1.0 } else { 0.0 });
         for (kind, apply_ms) in applied {
             metrics.push(&format!("{kind}_ms"), "ms", apply_ms + build_ms);
         }
