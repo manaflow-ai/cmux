@@ -62,18 +62,15 @@ extension WorkspaceTabsSource {
         switch surface {
         case .tabDrawer: drawerMenu(for: kit)
         case .pageMenu(besideDrawer: true):
-            // A web page's ≡ (its bottom row's, a system menu) is the short web page menu unless
-            // the switch picks a prototype.
+            // A web page's ≡ (its bottom row's) is the short web page menu unless the switch
+            // picks a prototype.
             PageMenuVariant.current() == .full && workspaceTab(kit.id)?.kind == .browser
                 ? webPageMenu(for: kit) : pageMenu(for: kit, variant: .current())
         case .pageMenu(besideDrawer: false): pageMenu(for: kit)
         }
     }
 
-    /// A web page's ≡ beside the drawer is a system menu of `webPageMenu(for:)` (no prototype picked).
-    public var webPageMenuIsSystemMenu: Bool { PageMenuVariant.current() == .full }
-
-    /// A web page's ≡ beside the drawer: a short system menu (Aziz, 2026-12-13: the ≡ menu "looks
+    /// A web page's ≡ beside the drawer: a short menu (Aziz, 2026-12-13: the ≡ menu "looks
     /// deformed": about 14 rows, wrapping two-line titles, a disabled Open in Safari, over the bottom
     /// row). At the top, the page's own tools (Find…, Copy Link, Share…, Open in Safari) and Open on
     /// iPhone or Mirror from Mac; More holds the drawer's other rows (Hard Reload, the tab's name,

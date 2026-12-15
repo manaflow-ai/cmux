@@ -101,7 +101,7 @@ final class TabMenuTrimUITests: XCTestCase {
             pause(0.8)
             shot(app, "\(a)-1-browser-page-menu")
             checkGone(app, "\(a) ≡ menu")
-            // The web page's ≡ is a short system menu: the tab's own rows are under More.
+            // The web page's ≡ is a short menu: the tab's own rows are under More.
             let more = menuItem(app, "More")
             XCTAssertTrue(more.waitForExistence(timeout: 3), "\(a) ≡ menu: no More\n\(app.debugDescription)")
             more.tap()

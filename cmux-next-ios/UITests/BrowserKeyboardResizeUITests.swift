@@ -66,8 +66,8 @@ final class BrowserKeyboardResizeUITests: XCTestCase {
             XCTAssertTrue(copy.waitForExistence(timeout: 5), "the page menu did not open\n\(app.debugDescription)")
             pause(0.6)
             attach(XCUIScreen.main.screenshot(), "menu-\(Self.name(appearance))")
-            // A system menu anchored to the ≡: its rows sit above the row, never over it, near
-            // the capsule's leading edge.
+            // It grows up out of the ≡ and rests above the row, never over it, at the capsule's
+            // leading edge.
             XCTAssertLessThanOrEqual(copy.frame.maxY, address.frame.minY + 1, "the menu covers the row")
             XCTAssertLessThanOrEqual(abs(copy.frame.minX - address.frame.minX), 40, "the menu is not by its button")
             XCTAssertGreaterThanOrEqual(copy.frame.minX, 7.5, "the menu runs off the screen")

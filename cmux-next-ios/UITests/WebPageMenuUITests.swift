@@ -96,7 +96,7 @@ final class WebPageMenuUITests: XCTestCase {
             }
             XCTAssertGreaterThanOrEqual(item.frame.minX, 0, "\(label): \(title) off the screen")
             XCTAssertLessThanOrEqual(item.frame.maxX, width, "\(label): \(title) off the screen")
-            // A one-line system menu row is under 60 pt tall at the default text size.
+            // A one-line row is under 60 pt tall at the default text size.
             XCTAssertLessThan(item.frame.height, 60, "\(label): \(title) is \(item.frame.height) pt tall")
         }
     }

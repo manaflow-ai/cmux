@@ -6,7 +6,7 @@ import SwiftUI
 import Testing
 @testable import CmuxMobileWorkspaces
 
-/// A web page's ≡ (its bottom row's system menu) beside the tab drawer: short, one line a row, no
+/// A web page's ≡ (its bottom row's menu) beside the tab drawer: short, one line a row, no
 /// dimmed rows, and every row the drawer lists still reachable (Aziz, 2026-12-13: the menu "looks
 /// deformed": about 14 rows, two-line titles such as "Mirror from Aziz's MacBook Pro (NIGH…", a
 /// disabled Open in Safari, over the bottom row).
@@ -60,7 +60,7 @@ import Testing
         #expect(all.allSatisfy(\.isEnabled), "\(all.filter { !$0.isEnabled }.map(\.title))")
         for item in top {
             #expect(item.title.count <= 18, "\(item.title) is long")
-            #expect(!item.title.contains("MacBook"), item.title)
+            #expect(!item.title.contains("MacBook"), "\(item.title)")
         }
     }
 

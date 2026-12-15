@@ -130,8 +130,6 @@ final class PageMenuVariantsUITests: XCTestCase {
     @MainActor
     private func menuIsOpen(_ app: XCUIApplication) -> Bool {
         app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch.exists || app.buttons["tabs.tabDrawer.close"].firstMatch.exists
-            // A web page's ≡ with no prototype picked: a system menu, whose rows are buttons by title.
-            || app.buttons["Close Tab"].firstMatch.exists
     }
 
     /// Closes whatever menu is up: the drawer's close button, or a tap outside the page menu.
@@ -140,7 +138,7 @@ final class PageMenuVariantsUITests: XCTestCase {
         let drawerClose = app.buttons["tabs.tabDrawer.close"].firstMatch
         if drawerClose.exists {
             drawerClose.tap()
-        } else if app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch.exists || app.buttons["Close Tab"].firstMatch.exists {
+        } else if app.descendants(matching: .any)["tabs.pageMenu.list"].firstMatch.exists {
             // Right of the 250-point panel, halfway down: the menu's dimmed outside.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.45)).tap()
         }

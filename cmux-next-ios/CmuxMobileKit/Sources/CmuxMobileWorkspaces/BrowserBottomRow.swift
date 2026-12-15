@@ -38,9 +38,6 @@ struct BrowserBottomRow: View {
     /// Opens the page menu out of the address capsule (its frame in `TabsKitContentContext.coordinateSpace`).
     var onMenu: (CGRect) -> Void = { _ in }
     var onReload: () -> Void = {}
-    /// The page menu's rows as a system menu on the ≡ (`WorkspaceTabsSource.webPageMenu(for:)`), built
-    /// as the menu opens; nil: the ≡ calls `onMenu`.
-    var systemMenu: (@MainActor () -> [[TabsKitMenuItem]])? = nil
     /// The page menu is open: the capsule's menu and reload glyphs dim, as the bar's did.
     var menuOpen = false
     /// The home indicator's inset (the accessory row already rests on it).
@@ -190,21 +187,16 @@ struct BrowserBottomRow: View {
             .accessibilityLabel(isPlaceholder ? "Search or enter website" : "Address, \(label)")
 
             if slots {
-                // Leading page-menu slot (48 pt): a system menu anchored to this button, or the
-                // kit's menu grown up out of this capsule (a page menu prototype's).
-                Group {
-                    if let systemMenu {
-                        Menu {
-                            TabsKitMenuContent(groups: systemMenu())
-                        } label: {
-                            menuGlyph(m)
-                        }
-                        .menuOrder(.fixed)
-                    } else {
-                        Button { onMenu(addressFrame) } label: { menuGlyph(m) }
-                            .buttonStyle(.cmuxPressGlass)
-                    }
+                // Leading page-menu slot (48 pt): the menu grows up out of this capsule.
+                Button { onMenu(addressFrame) } label: {
+                    PageMenuGlyph()
+                        .fill(theme.colors.label)
+                        .frame(width: 16.3, height: 12.3)
+                        .offset(x: 0.7)
+                        .frame(width: m.control, height: m.control)
+                        .contentShape(.rect)
                 }
+                .buttonStyle(.cmuxPressGlass)
                 .accessibilityLabel("Page Menu")
                 .accessibilityIdentifier("browser.pageMenu")
                 .opacity(dim)
@@ -251,15 +243,6 @@ struct BrowserBottomRow: View {
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: TabsKitContentContext.coordinateSpace) }) { addressFrame = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser.bottomSearch")
-    }
-
-    private func menuGlyph(_ m: Metrics) -> some View {
-        PageMenuGlyph()
-            .fill(theme.colors.label)
-            .frame(width: 16.3, height: 12.3)
-            .offset(x: 0.7)
-            .frame(width: m.control, height: m.control)
-            .contentShape(.rect)
     }
 
     /// Where Tabs sat in the old bar: shows the streamed page's keyboard. While it shows, the
