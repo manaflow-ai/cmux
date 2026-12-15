@@ -244,7 +244,7 @@ final class OnboardingService {
             recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } },
             openBilling: { [weak self] plan, open in _ = await self?.services.paidPlanUpgrade(open: open).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) },
             signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
-            trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })
+            trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) }, openCheckoutURL: { _ = NSWorkspace.shared.openInForeground($0) })
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
