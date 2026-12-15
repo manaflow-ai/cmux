@@ -3442,6 +3442,151 @@ public func FfiConverterTypeSendOutbox_lower(_ value: SendOutbox) -> UInt64 {
 
 
 /**
+ * A `sidebar.get` reply followed by its changed rows.
+ */
+public protocol SidebarDocFollowerProtocol: AnyObject, Sendable {
+    
+    /**
+     * Takes one `sidebar-doc-changed` event line.
+     */
+    func apply(event: Data)  -> SidebarDocStep
+    
+    /**
+     * The revision of the document held.
+     */
+    func revision()  -> UInt64
+    
+}
+/**
+ * A `sidebar.get` reply followed by its changed rows.
+ */
+open class SidebarDocFollower: SidebarDocFollowerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_sidebardocfollower(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_sidebardocfollower(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Takes one `sidebar-doc-changed` event line.
+     */
+open func apply(event: Data) -> SidebarDocStep  {
+    return try!  FfiConverterTypeSidebarDocStep_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_sidebardocfollower_apply(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(event),$0
+    )
+})
+}
+    
+    /**
+     * The revision of the document held.
+     */
+open func revision() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_sidebardocfollower_revision(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSidebarDocFollower: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SidebarDocFollower
+
+    public static func lift(_ handle: UInt64) throws -> SidebarDocFollower {
+        return SidebarDocFollower(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SidebarDocFollower) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SidebarDocFollower {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SidebarDocFollower, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSidebarDocFollower_lift(_ handle: UInt64) throws -> SidebarDocFollower {
+    return try FfiConverterTypeSidebarDocFollower.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSidebarDocFollower_lower(_ value: SidebarDocFollower) -> UInt64 {
+    return FfiConverterTypeSidebarDocFollower.lower(value)
+}
+
+
+
+
+
+
+/**
  * One terminal's prediction.
  */
 public protocol TerminalPredictionProtocol: AnyObject, Sendable {
@@ -8833,6 +8978,95 @@ public func FfiConverterTypeSendFailureKind_lower(_ value: SendFailureKind) -> R
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What a `sidebar-doc-changed` event did to the document held.
+ */
+
+public enum SidebarDocStep: Equatable, Hashable {
+    
+    /**
+     * The rows are in: `document` is the document now, as a `sidebar.get` reply.
+     */
+    case applied(document: Data
+    )
+    /**
+     * Nothing changed: the event is at or below the revision held.
+     */
+    case held
+    /**
+     * The document held may not be the Mac's: read `sidebar.get` again and make a new follower.
+     */
+    case reread
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SidebarDocStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSidebarDocStep: FfiConverterRustBuffer {
+    typealias SwiftType = SidebarDocStep
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SidebarDocStep {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .applied(document: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 2: return .held
+        
+        case 3: return .reread
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SidebarDocStep, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .applied(document):
+            writeInt(&buf, Int32(1))
+            FfiConverterData.write(document, into: &buf)
+            
+        
+        case .held:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .reread:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSidebarDocStep_lift(_ buf: RustBuffer) throws -> SidebarDocStep {
+    return try FfiConverterTypeSidebarDocStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSidebarDocStep_lower(_ value: SidebarDocStep) -> RustBuffer {
+    return FfiConverterTypeSidebarDocStep.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * What to do with a change event that arrived.
  */
 
@@ -9654,6 +9888,30 @@ fileprivate struct FfiConverterOptionTypeRepairNotes: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeRepairNotes.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSidebarDocFollower: FfiConverterRustBuffer {
+    typealias SwiftType = SidebarDocFollower?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSidebarDocFollower.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSidebarDocFollower.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -10724,6 +10982,18 @@ public func sendFailureKind(failure: SendFailure) -> SendFailureKind  {
 })
 }
 /**
+ * The follower of the document in `reply` (a whole `sidebar.get` reply), or nil when this build
+ * does not read that document whole (a newer Mac's row kind or field): the phone then reads the
+ * document again after each change, as before.
+ */
+public func sidebarDocFollower(reply: Data) -> SidebarDocFollower?  {
+    return try!  FfiConverterOptionTypeSidebarDocFollower.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_sidebar_doc_follower(
+        FfiConverterData.lower(reply),$0
+    )
+})
+}
+/**
  * The faces `facts`' tab offers.
  */
 public func terminalChatFaces(facts: TerminalChatFacts) -> TerminalChatFaces  {
@@ -10885,6 +11155,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_send_failure_kind() != 34256) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_sidebar_doc_follower() != 7493) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_chat_faces() != 48000) {
@@ -11125,6 +11398,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_sendoutbox_tick() != 63490) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_sidebardocfollower_apply() != 16707) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_sidebardocfollower_revision() != 31354) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_terminalprediction_echo_latency_us() != 57421) {

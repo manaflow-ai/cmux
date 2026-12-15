@@ -28,7 +28,11 @@ if [[ -z "$app" ]]; then
   # browser-idle-cost-live derives the socket tag from the last bundle ID component.
   tag="windowserver887"
   source_sha="$(git rev-parse HEAD)"
-  git submodule update --init --depth 1 ghostty ghostty-next
+  # Retry each download separately so a dropped transfer keeps the other checkout.
+  for sub in ghostty ghostty-next; do
+    python3 scripts/ci/git_fetch_retry.py --timeout 600 --stop-on-refusal -- \
+      git submodule update --init --depth 1 -- "$sub"
+  done
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --config bench --no-global-cli-links 2>&1 | tee "$out/reload.log"
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
 elif [[ ! "$source_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
