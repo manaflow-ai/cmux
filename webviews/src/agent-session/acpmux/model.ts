@@ -3238,8 +3238,9 @@ function fallbackRowHeight(
   // "Worked for" box (WorkingFor.tsx).
   if (row.kind === WORKED || row.kind === WORKING) return finish(toolRowHeight() + WORKED_GAP_PT * chromeScale);
   if (row.kind === WORKING || row.kind === THINKING) return finish(metaRow());
-  // The 20px date line with 8px above it.
-  if (row.kind === DATE) return finish(20);
+  // The date line takes no height (conversation/DateLine.tsx: it lies centered in the gap above
+  // its turn, like SINCE_DIVIDER), so appearing or going never layout-shifts the transcript.
+  if (row.kind === DATE) return finish(0);
   // A machine / Cloud handoff divider (`conversation/MovedDivider.tsx`): one 20px centered rule.
   if (row.kind === "moved") return finish(20);
   // A tagged ask's card (conversation/NextStepCard.tsx), the same waiting or answered
