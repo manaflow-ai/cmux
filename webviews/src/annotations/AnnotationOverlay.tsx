@@ -13,10 +13,12 @@ import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
 import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
+import { SCROLL_ONLY_THUMB_ATTRIBUTE, installScrollers, unmarkScrolling } from "../scrollers";
 import { MAX_ANNOTATION_ATTACHMENTS } from "./attachmentLimits";
 import { annotationElementOf, unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import { coversText, markerSpot, textNear } from "./markerClearance";
+import "../ui/glass/composerMaterial.css";
 import "./annotations.css";
 import "../theme/annotationEditor.css";
 
@@ -774,6 +776,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const [commandHeld, setCommandHeld] = useState(false);
   const [lines, setLines] = useState(1);
   const multiline = lines > 1;
+  const overflowing = lines > EDITOR_MAX_LINES;
   const field = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // The words as typed, for handlers bound before the next draw.
@@ -918,16 +921,37 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     field.current?.setSelectionRange(end, end);
   }, [focusTick]);
 
-  // The lines the words take at the field's width: measured wrapped at no height, before the paint.
+  // Ensure the shared scroll-only thumb rules and scrolling marks are active on every surface
+  // hosting the editor (chat, markdown viewer, diff viewer), and clear any mark on unmount.
+  useEffect(() => {
+    installScrollers(doc);
+    const node = field.current;
+    return () => {
+      if (node) unmarkScrolling(node);
+    };
+  }, [doc]);
+
+  // Shrinking back within the 4-line cap drops scrollability and immediately clears any thumb mark.
+  useLayoutEffect(() => {
+    const node = field.current;
+    if (node && !overflowing) unmarkScrolling(node);
+  }, [overflowing]);
+
+  // The lines the words take at the field's width: measured wrapped at no height with overflow hidden
+  // so measuring never flashes a scrollbar or loses scroll position while typing past the 4-line cap.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
-    const { whiteSpace, height: shown } = node.style;
+    const savedScrollTop = node.scrollTop;
+    const { whiteSpace, height: shown, overflowY } = node.style;
     node.style.whiteSpace = "pre-wrap";
+    node.style.overflowY = "hidden";
     node.style.height = "0px";
     const taken = node.scrollHeight;
     node.style.whiteSpace = whiteSpace;
+    node.style.overflowY = overflowY;
     node.style.height = shown;
+    if (savedScrollTop > 0 && node.scrollTop !== savedScrollTop) node.scrollTop = savedScrollTop;
     setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
   }, [value]);
 
@@ -980,9 +1004,10 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const sending = commandHeld && canSend;
   return (
     <Surface
-      role="card"
+      role="popover"
       ref={frame}
-      className={`cv-annotation-editor${origin ? " cv-annotation-editor--anchored" : ""}`}
+      className={`cv-annotation-editor ui-glass-floats${origin ? " cv-annotation-editor--anchored" : ""}`}
+      data-composer-material=""
       data-mode={mode}
       data-attaches={attaches ? "" : undefined}
       style={{
@@ -1019,7 +1044,9 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           ref={field}
           className="cv-annotation-editor__field"
           data-multiline={multiline ? "" : undefined}
+          data-overflowing={overflowing ? "" : undefined}
           data-mode={mode}
+          {...{ [SCROLL_ONLY_THUMB_ATTRIBUTE]: "" }}
           value={value}
           rows={1}
           aria-label={labels.note}
