@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49644892999",
+  "recorded_at": "2026-12-15T21:07:02Z",
+  "reason": "cmux-tui 834e4c53c52e changes the image's cmux-tui (pinned 15afe79253e3)",
+  "dry_run": false,
+  "cmux_tui": "834e4c53c52e90b7093c49e89fe76c9bf699ffb6",
+  "fixes": [
+    {
+      "sha": "834e4c53c52e90b7093c49e89fe76c9bf699ffb6",
+      "mergedAt": "2026-12-15T20:37:17Z",
+      "subject": "ghostty-vt: Kitty upload bodies skip the per-byte tracker pass (Kitty frames 12 to 480+ MB/s through vt_write) (#84857)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T21:07:02Z",
+    "snapshot_id": "sh-202a179aa3be4a7bad25ff6af615ec01",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49644892999): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d7b9f80dec64fc40a3581f365b42a506e5980955",
+    "image": "cloud-native-auto-834e4c53-49644892999-1",
+    "revision": "ci-49644892999-1",
+    "at": "2026-12-15T21:07:02Z"
+  },
+  "rolled_back": false
+}
