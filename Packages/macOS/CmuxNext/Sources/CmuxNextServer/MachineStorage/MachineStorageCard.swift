@@ -105,7 +105,7 @@ nonisolated enum MachineStorageCard {
                                          .volumeAvailableCapacityKey]
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         // Some volumes report 0 for important use; a 0 there falls back to the plain reading, and a 0
-        // from both is unknown (no disk line), never a full disk.
+        // from both is unknown (no disk line), never a full disk (as FileInfoReader.availableCapacity reads it).
         guard let values = try? home.blockingResourceValues(forKeys: keys), let total = values.volumeTotalCapacity,
               let available = [values.volumeAvailableCapacityForImportantUsage, values.volumeAvailableCapacity.map(Int64.init)]
                   .lazy.compactMap({ $0 }).first(where: { $0 > 0 }) else { return nil }
