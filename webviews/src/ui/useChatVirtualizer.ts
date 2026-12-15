@@ -155,18 +155,22 @@ class AnchorInputs {
 }
 
 /// Updates cached row sizes after a gap changes for a keyed row. This runs after React commits so
-/// TanStack's cache is never mutated while options are being read during render.
+/// TanStack's cache is never mutated while options are being read during render. A row wholly above the offset moves
+/// the offset with its gap in the same pass (the list's rule, `adjustsScrollOnResize`): nothing native anchors it, and
+/// with the rule off every page that landed while the reader scrolled up moved the rows in view by one gap (the
+/// scroll-up duress gate, WebKit: three -22.75 px frames with no offset write). The element's offset is read in first,
+/// since a wheel step may have moved it since the last scroll event.
 function syncGapSizesInInstance(
   instance: Virtualizer<HTMLDivElement, Element>,
   count: number,
   getItemKey: (index: number) => string | number,
   getItemGap: (index: number) => number,
   bakedGaps: Map<VirtualItem["key"], number>,
+  report: ((offset: number) => void) | null,
 ): void {
-  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
   const prevOnChange = instance.options.onChange;
-  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
   if (prevOnChange) instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  readOffsetIn(instance, report);
   try {
     let changed = false;
     for (let index = 0; index < count; index += 1) {
@@ -182,7 +186,6 @@ function syncGapSizesInInstance(
     }
     if (changed) freshMeasurements(instance);
   } finally {
-    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
     instance.options.onChange = prevOnChange;
   }
 }
@@ -431,7 +434,15 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     state.token = options.itemGapToken;
     state.count = options.count;
     state.keyVersion = options.itemKeyVersion;
-    if (changed) syncGapSizesInInstance(virtualizer, options.count, getItemKey, getItemGap, bakedGapsRef.current);
+    if (changed)
+      syncGapSizesInInstance(
+        virtualizer,
+        options.count,
+        getItemKey,
+        getItemGap,
+        bakedGapsRef.current,
+        readOffsetRef.current,
+      );
   }, [virtualizer, options.getItemGap, options.itemGapToken, options.count, options.itemKeyVersion, getItemKey]);
 
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
