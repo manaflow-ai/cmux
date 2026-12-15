@@ -537,6 +537,8 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     unmet = s.get("unhealthy")
     if unmet or s.get("state") == "unhealthy":
         return "unhealthy", "; ".join(unmet) if isinstance(unmet, list) else str(unmet or "unhealthy")
+    if s.get("state") == NO_CAPTURE:
+        return NO_CAPTURE, str(s.get("no_capture") or "its side app cannot take a screenshot")
     owner = str(s.get("owner") or "")
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
@@ -1961,6 +1963,11 @@ UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
 # 'cargo try over 12 GiB: 380 least recently written entries', 12.0 GiB, then 202 crates recompiled, aws-lc-sys and
 # bindgen among them; cargo 632 s for a push whose own Rust was unchanged).
 LIVE_STAMP = ".loop-live-units"
+
+
+def last_used(st: os.stat_result) -> float:
+    """When a cargo entry was last written or marked live by touch_live_units (which sets only the access time)."""
+    return max(st.st_mtime, st.st_atime)
 LIVE_BUILDS = max(1, int(os.environ.get("LOOP_LIVE_BUILDS", "3")))
 
 
@@ -1970,7 +1977,12 @@ def touch_live_units(prof: Path, stdout: str) -> int:
     reuses: cargo writes a unit only when it compiles it, so a third-party crate built once read as the oldest
     entry and went first, and the next build recompiled the whole dependency tree (a warm Mac, 2026-12-10:
     'cargo try over 12 GiB: 28917 least recently written entries', 13.8 GiB dropped; daemons phases of
-    239-1085 s a push). Returns the entries touched."""
+    239-1085 s a push). The mark is the access time only: cargo reads modification times, and a dependency's rlib
+    in deps/ written newer than a build script's own output inside build/NAME-HASH/ (a directory entry, whose inner
+    files the mark never reached) made cargo rerun every build script and recompile everything above it on every
+    build (a warm Mac, 2026-12-14: 237 of 838 units, ring, aws-lc-sys and zstd-sys among them, rebuilt by two
+    keep-warm builds 21 min apart with no Rust dependency change; cargo 445-563 s each). budget_profile and
+    trim_stale_deps read the later of the two times. Returns the entries touched."""
     hashes: set[str] = set()
     for line in stdout.splitlines():
         if not line.startswith("{"):
@@ -1993,7 +2005,8 @@ def touch_live_units(prof: Path, stdout: str) -> int:
             m = UNIT_HASH.search(e.name)
             if m and m.group(1) in hashes:
                 try:
-                    os.utime(e.path, (now, now), follow_symlinks=False)
+                    st = e.stat(follow_symlinks=False)
+                    os.utime(e.path, ns=(int(now * 1e9), st.st_mtime_ns), follow_symlinks=False)
                     touched += 1
                 except OSError:
                     pass
@@ -3434,7 +3447,7 @@ def trim_stale_deps(deps: Path, report: list) -> None:
         aside.mkdir(exist_ok=True)
         for e in os.scandir(deps):
             try:
-                if e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < cutoff:
+                if e.is_file(follow_symlinks=False) and last_used(e.stat(follow_symlinks=False)) < cutoff:
                     os.rename(e.path, aside / e.name)
                     moved += 1
             except OSError:
@@ -3574,7 +3587,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
             continue
         for e in os.scandir(d):
             try:
-                mtime = e.stat(follow_symlinks=False).st_mtime
+                mtime = last_used(e.stat(follow_symlinks=False))
             except OSError:
                 continue
             entries.append((mtime, Path(e.path)))
@@ -4225,6 +4238,72 @@ def slot_unmet(p, state: dict) -> list[str]:
     return unmet
 
 
+# A slot whose side app holds no Screen Recording grant reads `no-capture`, never free: no lease picks it (every lease
+# takes a first-pixel screenshot and its holder works by looking); a push, which takes none, still may. 2026-12-14,
+# a fleet Mac: both slots read free while `computer-use status` in their app said permissions.screen_capture
+# denied, so a lease got a slot whose every screenshot failed "the screen_capture permission is not granted". The
+# verdict lives on the host (slot-X/capture.json), so every client that reads status sees it. status asks a running
+# app at most every CAPTURE_PROBE_EVERY_S; a stopped app keeps its last verdict, a denial for CAPTURE_DENIED_TTL_S
+# (its next run asks again; a push or an explicit --slot lease runs it).
+NO_CAPTURE = "no-capture"
+CAPTURE_PROBE_EVERY_S = 600
+CAPTURE_DENIED_TTL_S = 6 * 3600
+
+
+def capture_verdict(text: str | None) -> dict | None:
+    """`computer-use status --json` from a slot's app: {"ok", "detail"} for its screen_capture grant, None when it
+    names none (the app is not running, an older CLI)."""
+    got = last_json(text)
+    perms = got.get("permissions") if isinstance(got, dict) else None
+    grant = perms.get("screen_capture") if isinstance(perms, dict) else None
+    if grant == "granted":
+        return {"ok": True, "detail": "screen_capture granted"}
+    if grant == "denied":
+        return {"ok": False, "detail": "its side app's screen_capture permission is denied (computer-use status): "
+                                       "a screenshot of its window fails"}
+    return None
+
+
+def read_capture(p) -> dict | None:
+    try:
+        got = json.loads((p["cache"] / "capture.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) and isinstance(got.get("ok"), bool) else None
+
+
+def write_capture(p, ok: bool, detail: str, now: float | None = None) -> dict:
+    verdict = {"ok": ok, "ts": time.time() if now is None else now, "detail": str(detail)[:300]}
+    try:
+        p["cache"].mkdir(parents=True, exist_ok=True)
+        tmp = p["cache"] / "capture.json.tmp"
+        tmp.write_text(json.dumps(verdict) + "\n")
+        tmp.replace(p["cache"] / "capture.json")
+    except OSError:
+        pass  # an unwritable cache keeps no verdict; status still answers
+    return verdict
+
+
+def capture_probe(p, slot: str) -> dict | None:
+    """Ask the slot's running app for its screen_capture grant (no screenshot, no prompt) and keep the answer."""
+    try:
+        res = side(p, "cli", side_name(slot), "--", "computer-use", "status", "--json", check=False, timeout=30,
+                   touch=False)
+    except Exception:  # noqa: BLE001 - a probe that hangs or fails says nothing; status still answers
+        return None
+    verdict = capture_verdict(res.stdout)
+    return write_capture(p, verdict["ok"], verdict["detail"]) if verdict else None
+
+
+def no_capture(verdict: dict | None, now: float | None = None) -> str | None:
+    """Why this slot cannot screenshot its window, from its kept verdict, else None."""
+    now = time.time() if now is None else now
+    if isinstance(verdict, dict) and verdict.get("ok") is False \
+            and now - float(verdict.get("ts") or 0) < CAPTURE_DENIED_TTL_S:
+        return str(verdict.get("detail") or "its last screenshot failed for want of the screen_capture permission")
+    return None
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
     try:
@@ -4236,8 +4315,12 @@ def shot(p, slot: str, out_png: str) -> dict:
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
-    return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2),
-            "detail": "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])}
+    detail = "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])
+    if ok:
+        write_capture(p, True, "a screenshot of its window succeeded")
+    elif "screen_capture permission is not granted" in detail:
+        write_capture(p, False, detail)
+    return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2), "detail": detail}
 
 
 def app_commit(p, slot: str) -> str | None:
@@ -4660,9 +4743,15 @@ def remote_status(args) -> int:
         state["lease"] = lease
         unmet = slot_unmet(p, state) if state.get("ready") else []
         state["unhealthy"] = unmet or None
+        cap = read_capture(p)
+        if state["running"] and (cap is None or time.time() - float(cap.get("ts") or 0) >= CAPTURE_PROBE_EVERY_S):
+            cap = capture_probe(p, state["slot"]) or cap
+        state["capture"] = cap
+        state["no_capture"] = no_capture(cap)
         # An app that quit while idle (stop_app) is a free slot: a lease or push starts it.
         state["state"] = ("leased" if lease and not lease["lapsed"] else
                           "busy" if state.get("busy") else "unhealthy" if unmet else
+                          NO_CAPTURE if state["no_capture"] and state.get("ready") else
                           "free" if state.get("ready") and (state["running"] is not False or state.get("stopped"))
                           else "down" if state.get("ready") else "setup")
         since = last_use(p, state, lease if lease and not lease["lapsed"] else None)

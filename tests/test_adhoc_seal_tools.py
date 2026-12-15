@@ -115,6 +115,34 @@ class AdhocSealToolsTests(unittest.TestCase):
         self.assertIn(f"{daemon} keeps its team signature", result.stderr)
 
 
+    def test_unsigned_framework_is_signed_and_signed_framework_is_left_alone(self):
+        good_fw = self.app / "Contents/Frameworks/Good.framework"
+        bad_fw = self.app / "Contents/Frameworks/Unsigned.framework"
+        good_fw.mkdir(parents=True)
+        bad_fw.mkdir(parents=True)
+        # Override codesign stub so --verify fails only for Unsigned.framework.
+        stub = self.bin / "codesign"
+        stub.write_text(stub.read_text().replace(
+            '  *" --verify "*) exit 0 ;;',
+            '  *" --verify "*) [[ "$last" == *Unsigned.framework ]] && exit 1 || exit 0 ;;',
+        ))
+        signed = self.seal()
+        self.assertIn(str(bad_fw), signed)
+        self.assertNotIn(str(good_fw), signed)
+        self.assertEqual(signed[-1], str(self.app))
+
+    def test_standalone_cmux_adhoc_seal_tools_resigns_multiple_tools(self):
+        tools = [self.tool(f"Resources/bin/tool-{i}") for i in range(4)]
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", TEAM_FILE=str(self.team),
+                   ADHOC_FILE=str(self.adhoc), SIGNED_LOG=str(self.log), TMPDIR=str(self.tmp))
+        script = f'set -euo pipefail; source "{LIB}"; cmux_adhoc_seal_tools "$1"'
+        res = subprocess.run(["bash", "-c", script, "seal-tools", str(self.app)], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        signed = set(self.log.read_text().splitlines())
+        for t in tools:
+            self.assertIn(str(t), signed)
+
+
 class NoCodesignPipedToGrepQTests(unittest.TestCase):
     """The class's detector: no script pipes codesign into `grep -q`. Under pipefail grep's early exit SIGPIPEs
     codesign and the pipeline fails, so a match reads as none (the adhoc-seal skip above, and
