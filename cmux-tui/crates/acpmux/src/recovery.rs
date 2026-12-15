@@ -258,6 +258,19 @@ pub fn probe_needs_person(message: &str) -> bool {
         || (lower.starts_with("connect ") && lower.ends_with(" in models"))
 }
 
+/// Whether a model probe's refusal `message` is the agent's own sign-in, which its login command
+/// clears: a refusal only the person can clear ([`probe_needs_person`]) that names no provider's
+/// API key ([`says_api_key`]) and no connection to set up in Models. acpmux marks such a probe
+/// `probeSignIn` (`hub/models_view.rs`, `hub/harness_view.rs`) so the picker offers the login on
+/// this reading, never on its own copy of the words (the person's Nightly, 2026-12-14: Cursor read
+/// Unavailable with a Refresh models row that could not help).
+pub fn probe_wants_sign_in(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    probe_needs_person(message)
+        && !says_api_key(message)
+        && !(lower.starts_with("connect ") && lower.ends_with(" in models"))
+}
+
 /// Whether `message` is OpenClaw's ACP bridge refused by its own local Gateway, which nothing
 /// starts until `openclaw onboard` runs: a fresh install answers every start with
 /// `ACP bridge failed: connect ECONNREFUSED 127.0.0.1:18789` (install sweep, 2026-12-13). That is
@@ -280,8 +293,18 @@ pub fn openclaw_gateway_not_started(family: &str, message: &str) -> bool {
 pub fn says_api_key(message: &str) -> bool {
     let m = message.to_lowercase();
     let key = ["api key", "api_key", "apikey", "x-api-key"].iter().any(|k| m.contains(k));
-    let login =
-        ["/login", "auth login", "please log in", "run login"].iter().any(|k| m.contains(k));
+    // Kiro ("run `kiro-cli login` first") and Cursor ("run 'agent login' first") name their own
+    // login beside a key variable: a login fixes it.
+    let login = [
+        "/login",
+        "auth login",
+        "please log in",
+        "run login",
+        "login` first",
+        "login' first",
+    ]
+    .iter()
+    .any(|k| m.contains(k));
     key && !login
 }
 
