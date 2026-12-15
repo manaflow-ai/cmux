@@ -35,35 +35,47 @@ class NightlyBuild(unittest.TestCase):
             info = bundle / "Contents/Info.plist"
             for actual in ("123", "456"):
                 info.write_bytes(plistlib.dumps({"CFBundleVersion": actual}))
-                out, err = io.StringIO(), io.StringIO()
-                args = ["fetch_browsers.py", "--cache", cache, "--nightly-build=123", "cmux-nightly"]
-                with patch.object(sys, "argv", args), redirect_stdout(out), redirect_stderr(err):
-                    fb.main()
-                if actual == "123":
-                    self.assertEqual(out.getvalue().strip(), f"cmux-nightly={bundle}")
-                else:
-                    self.assertEqual(out.getvalue(), "")
-                    self.assertIn("requested NIGHTLY 123, found 456", err.getvalue())
+                feed = b'<enclosure url="https://example.invalid/arm64-123.dmg"/>'
+                for option in (["--nightly-build=123"], []):
+                    out, err = io.StringIO(), io.StringIO()
+                    args = ["fetch_browsers.py", "--cache", cache, *option, "cmux-nightly"]
+                    with patch.object(sys, "argv", args), patch.object(fb, "get", return_value=feed), \
+                            redirect_stdout(out), redirect_stderr(err):
+                        fb.main()
+                    if actual == "123":
+                        self.assertEqual(out.getvalue().strip(), f"cmux-nightly={bundle}")
+                    else:
+                        self.assertEqual(out.getvalue(), "")
+                        self.assertIn("requested NIGHTLY 123, found 456", err.getvalue())
 
-    def test_probes_pass_the_build_and_stop_when_it_is_unavailable(self):
+    def test_probes_use_selected_bundle_and_stop_when_pin_is_unavailable(self):
         scripts = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as root:
-            # Run the wrappers in an empty workspace. The fake fetcher has only a rival.
-            for name, body in (("git", "pwd"), ("python3", 'echo "$@" >> calls; echo zed=/Zed.app')):
+            # Run both wrappers in an empty workspace and capture their fetch and launch arguments.
+            fake = 'echo "$@" >> calls; case "$1" in */fetch_browsers.py) echo "$BUNDLE" ;; esac'
+            for name, body in (("git", "pwd"), ("python3", fake)):
                 tool = Path(root) / name
                 tool.write_text("#!/bin/sh\n" + body + "\n")
                 tool.chmod(0o755)
+            calls = Path(root) / "calls"
+            env = dict(os.environ, PATH=root + os.pathsep + os.environ["PATH"])
             for probe, extra in (("rivals", ["apps=cmux,zed"]), ("idle-renderer-born", [])):
-                calls = Path(root) / "calls"
-                calls.write_text("")
-                result = subprocess.run(["bash", scripts / "measure" / (probe + ".sh"), "build=123", *extra],
-                                        env=dict(os.environ, PATH=root + os.pathsep + os.environ["PATH"]),
-                                        cwd=root, capture_output=True, text=True, timeout=15)
-                self.assertNotEqual(result.returncode, 0)
-                call, = calls.read_text().splitlines()
-                self.assertIn("--nightly-build=123", call.split())
-                self.assertIn("cmux-nightly", call.split())
-                self.assertIn("NIGHTLY", result.stderr)
+                script = scripts / "measure" / (probe + ".sh")
+                for option, bundle in (([], "cmux-nightly=/Latest.app"), (["build=123"], "cmux-nightly=/Pin.app"),
+                                       (["build=123"], "zed=/Zed.app")):
+                    calls.write_text("")
+                    result = subprocess.run(["bash", script, *option, *extra], env=dict(env, BUNDLE=bundle),
+                                            cwd=root, capture_output=True, text=True, timeout=15)
+                    fetch, *launch = calls.read_text().splitlines()
+                    self.assertEqual("--nightly-build=123" in fetch.split(), bool(option))
+                    self.assertIn("cmux-nightly", fetch.split())
+                    if bundle.startswith("cmux-nightly="):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(bundle.split("=")[1], launch[0])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(launch)
+                        self.assertIn("NIGHTLY", result.stderr)
 
 
 class NightlyDownload(unittest.TestCase):

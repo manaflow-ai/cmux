@@ -271,7 +271,8 @@ def main():
                 bundle = bundle_in(dest)
                 if bundle is None or not runs_here(bundle):
                     raise RuntimeError(f"no {platform.machine()} slice in the downloaded app ({url})")
-            if name == "cmux-nightly" and args.nightly_build is not None:
+            # A pinned fetch and a later appcast fetch can use the same cache entry.
+            if name == "cmux-nightly":
                 with open(os.path.join(bundle, "Contents", "Info.plist"), "rb") as handle:
                     actual = str(plistlib.load(handle)["CFBundleVersion"])
                 if actual != version:
