@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxAgentBrands
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
@@ -42,7 +43,6 @@ struct InlineTaskComposer: View {
     @State private var started: String?
     @State private var startedToken = 0
     // Attachments (the attach menu in the open card's bottom row).
-    @State private var photoItems: [PhotosPickerItem] = []
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
     @State private var usingCamera = false
@@ -129,26 +129,9 @@ struct InlineTaskComposer: View {
         .onChange(of: picking) { _, now in
             if !now, expanded { focused = true }
         }
-        .lazyPhotosPicker(isPresented: $choosingPhotos, selection: $photoItems,
-                          maxSelectionCount: attaching.libraryRoom, matching: .any(of: [.images, .videos]))
-        .fullScreenCover(isPresented: $usingCamera) {
-            CameraPicker { photo in
-                // task-owner: the camera photo's encode.
-                Task { await attaching.addCameraPhoto(photo, loading: $loadingAttachments) }
-            }
-            .ignoresSafeArea()
-        }
-        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            // task-owner: the files' reads, for this pick only.
-            Task { attachRefusal = await attaching.addFiles(urls, loading: $loadingAttachments) }
-        }
-        .onChange(of: photoItems) { _, items in
-            guard !items.isEmpty else { return }
-            photoItems = []
-            // task-owner: the photos' encodes, for this pick only.
-            Task { attachRefusal = await attaching.addLibraryItems(items, loading: $loadingAttachments) }
-        }
+        .modifier(InlineComposerPickers(
+            attaching: attaching, photos: $choosingPhotos, camera: $usingCamera, files: $choosingFiles,
+            loading: $loadingAttachments, refusal: $attachRefusal))
         .onChange(of: expanded) { _, now in
             if focused != now { focused = now }
         }

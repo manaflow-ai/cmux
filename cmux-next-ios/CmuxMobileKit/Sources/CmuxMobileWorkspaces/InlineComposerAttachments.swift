@@ -106,6 +106,42 @@ struct InlineComposerAttaching {
     }
 }
 
+/// The attach menu's three pickers on the composer: the library (photos and videos), the camera
+/// and Files. Each adds to the draft through ``InlineComposerAttaching``.
+struct InlineComposerPickers: ViewModifier {
+    let attaching: InlineComposerAttaching
+    @Binding var photos: Bool
+    @Binding var camera: Bool
+    @Binding var files: Bool
+    @Binding var loading: Int
+    @Binding var refusal: String?
+    @State private var photoItems: [PhotosPickerItem] = []
+
+    func body(content: Content) -> some View {
+        content
+            .lazyPhotosPicker(isPresented: $photos, selection: $photoItems,
+                              maxSelectionCount: attaching.libraryRoom, matching: .any(of: [.images, .videos]))
+            .fullScreenCover(isPresented: $camera) {
+                CameraPicker { photo in
+                    // task-owner: the camera photo's encode.
+                    Task { await attaching.addCameraPhoto(photo, loading: $loading) }
+                }
+                .ignoresSafeArea()
+            }
+            .fileImporter(isPresented: $files, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result else { return }
+                // task-owner: the files' reads, for this pick only.
+                Task { refusal = await attaching.addFiles(urls, loading: $loading) }
+            }
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                photoItems = []
+                // task-owner: the photos' and videos' reads, for this pick only.
+                Task { refusal = await attaching.addLibraryItems(items, loading: $loading) }
+            }
+    }
+}
+
 /// The open card's strip of what the draft carries: photo thumbnails and file chips, each with
 /// its remove button, and a placeholder for each one still loading. Scrolls sideways.
 struct InlineComposerAttachmentStrip: View {
