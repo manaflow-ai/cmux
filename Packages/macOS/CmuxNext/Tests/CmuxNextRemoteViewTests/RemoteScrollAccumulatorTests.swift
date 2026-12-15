@@ -39,4 +39,21 @@ import Testing
 
         #expect(accumulator.add(deltaX: Double(Int32.max) * 2, deltaY: Double(Int32.min) * 2, precise: false, phase: [], momentumPhase: []) == .scroll(dx: Int32.max, dy: Int32.min, precise: false))
     }
+
+    @Test(arguments: [true, false])
+    func switchingScrollUnitsClearsRemainders(precise: Bool) {
+        var accumulator = RemoteScrollAccumulator()
+
+        #expect(accumulator.add(deltaX: 0.009, deltaY: -0.009, precise: precise, phase: [], momentumPhase: []) == nil)
+        #expect(accumulator.add(deltaX: 0.002, deltaY: -0.002, precise: !precise, phase: [], momentumPhase: []) == nil)
+        #expect(accumulator.add(deltaX: 0.008, deltaY: -0.008, precise: !precise, phase: [], momentumPhase: []) == .scroll(dx: 1, dy: -1, precise: !precise))
+    }
+
+    @Test func cancelledMomentumClearsRemainderBeforeTheNextGesture() {
+        var accumulator = RemoteScrollAccumulator()
+
+        #expect(accumulator.add(deltaX: 0.009, deltaY: -0.009, precise: true, phase: [], momentumPhase: [.cancelled]) == nil)
+        #expect(accumulator.add(deltaX: 0.002, deltaY: -0.002, precise: true, phase: [], momentumPhase: []) == nil)
+        #expect(accumulator.add(deltaX: 0.008, deltaY: -0.008, precise: true, phase: [], momentumPhase: []) == .scroll(dx: 1, dy: -1, precise: true))
+    }
 }

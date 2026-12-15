@@ -3,12 +3,14 @@ public import AppKit
 /// Turns AppKit scroll deltas into `.scroll` events in hundredths, carrying
 /// the sub-hundredth remainder so a slow trackpad gesture is not lost to
 /// rounding. The wire has no phase field, so phases act here: a new gesture
-/// (`began`, or the first momentum event) drops the previous remainder, and
+/// (`began`, or the first momentum event) drops the previous remainder, as does
+/// a switch between points and lines, and
 /// momentum events are sent like the gesture (the host sees one smooth
 /// stream; the viewer's momentum curve is kept).
 public nonisolated struct RemoteScrollAccumulator: Sendable, Equatable {
     private var remainderX = 0.0
     private var remainderY = 0.0
+    private var lastPrecise: Bool?
 
     public init() {}
 
@@ -19,17 +21,19 @@ public nonisolated struct RemoteScrollAccumulator: Sendable, Equatable {
         deltaX: Double, deltaY: Double, precise: Bool,
         phase: NSEvent.Phase, momentumPhase: NSEvent.Phase
     ) -> RemoteInputEvent? {
-        if phase.contains(.began) || momentumPhase.contains(.began) || phase.contains(.mayBegin) {
+        if lastPrecise != precise || phase.contains(.began) || momentumPhase.contains(.began) || phase.contains(.mayBegin) {
             remainderX = 0
             remainderY = 0
         }
+        lastPrecise = precise
         let x = deltaX * 100 + remainderX
         let y = deltaY * 100 + remainderY
         let dx = x.rounded(.towardZero)
         let dy = y.rounded(.towardZero)
         remainderX = x - dx
         remainderY = y - dy
-        if phase.contains(.ended) || phase.contains(.cancelled) || momentumPhase.contains(.ended) {
+        if phase.contains(.ended) || phase.contains(.cancelled) || momentumPhase.contains(.ended)
+            || momentumPhase.contains(.cancelled) {
             remainderX = 0
             remainderY = 0
         }
