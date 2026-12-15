@@ -35,7 +35,7 @@ fn nothing_found_is_unknown_not_signed_out() {
         ("grok", "grok"),
         ("antigravity", "agy_acp_server.par"),
         ("antigravity", "agy"),
-        ("deepseek", "dsh"),
+        ("prime", "prime-agent"),
     ] {
         assert_eq!(auth(family, program, &env), None, "{family}");
     }
@@ -43,7 +43,7 @@ fn nothing_found_is_unknown_not_signed_out() {
         ("muse", "muse-acp"),
         ("muse", "muse"),
         ("muse-code", "muse"),
-        ("prime", "prime-agent"),
+        ("deepseek", "dsh"),
         ("hermes", "hermes"),
     ] {
         assert_eq!(auth(family, program, &env), Some(Auth::SignedOut), "{family}");
@@ -153,7 +153,7 @@ fn folder_variables_move_the_login_files() {
     write(&elsewhere.join("antigravity-acp/acp_token.json"), r#"{"refresh_token":"x"}"#);
     write(&elsewhere.join(".env"), "DEEPSEEK_API_KEY=k\nANTHROPIC_API_KEY=k\n");
     let moved = elsewhere.display().to_string();
-    assert_eq!(auth("deepseek", "dsh", &env(&dir, &[])), None);
+    assert_eq!(auth("deepseek", "dsh", &env(&dir, &[])), Some(Auth::SignedOut));
     assert_eq!(auth("deepseek", "dsh", &env(&dir, &[("DSH_HOME", &moved)])), Some(Auth::SignedIn));
     assert_eq!(
         auth("prime", "prime-agent", &env(&dir, &[("PRIME_AGENT_CODING_AGENT_DIR", &moved)])),
@@ -191,7 +191,11 @@ fn a_home_env_file_key_is_a_sign_in() {
     let dir = home("dotenv");
     let env = env(&dir, &[]);
     write(&dir.join(".dsh/.env"), "# DEEPSEEK_API_KEY=sk-commented\nDEEPSEEK_API_KEY=\"\"\n");
-    assert_eq!(auth("deepseek", "dsh", &env), None, "a comment or an empty value is no key");
+    assert_eq!(
+        auth("deepseek", "dsh", &env),
+        Some(Auth::SignedOut),
+        "a comment or an empty value is no key"
+    );
     write(&dir.join(".dsh/.env"), "OTHER=1\nexport DEEPSEEK_API_KEY='sk-secret-value'\n");
     let (auth_found, detail) = file_auth("deepseek", "dsh", &env).unwrap();
     assert_eq!(auth_found, Auth::SignedIn);
@@ -209,11 +213,7 @@ fn prime_counts_only_model_providers() {
     let env = env(&dir, &[]);
     let file = dir.join(".prime/agent/auth.json");
     write(&file, r#"{"serper":{"type":"api_key"},"mcp:linear":{"type":"oauth"}}"#);
-    assert_eq!(
-        auth("prime", "prime-agent", &env),
-        Some(Auth::SignedOut),
-        "web search and MCP are no sign-in"
-    );
+    assert_eq!(auth("prime", "prime-agent", &env), None, "web search and MCP are no sign-in");
     write(&file, r#"{"serper":{"type":"api_key"},"prime-inference":{"type":"api_key"}}"#);
     let (_, detail) = file_auth("prime", "prime-agent", &env).unwrap();
     assert!(detail.unwrap().ends_with("signs in 1 provider"));
@@ -329,7 +329,8 @@ fn a_muse_login_file_is_a_sign_in_and_watched_for_the_next_probe() {
     let named = dir.join("elsewhere/muse.json");
     let moved = env(&dir, &[("MUSE_AUTH_PATH", named.to_str().unwrap())]);
     assert_eq!(auth_file_paths("muse", &moved), vec![named.clone()]);
-    assert_eq!(auth("muse", "muse", &moved), Some(Auth::SignedOut));
+    // The CLI itself still reads the default file, which signs in: not signed out.
+    assert_eq!(auth("muse", "muse", &moved), None);
     write(&named, r#"{"providers": {"meta": {}}}"#);
     assert_eq!(auth("muse", "muse", &moved), Some(Auth::SignedIn));
     let _ = std::fs::remove_dir_all(&dir);
@@ -528,5 +529,32 @@ fn native_copilot_cli_reports_signed_out_and_watches_config_hosts_apps_and_token
         auth_fingerprint("github-copilot-cli", &no_tok).unwrap(),
         auth_fingerprint("github-copilot-cli", &with_tok).unwrap()
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// cmux#84290: Muse Code and DeepSeek keep every sign-in where acpmux reads it, so with none of
+/// them they are signed out, not unknown: the picker offers their login (`muse login`, `dsh web`)
+/// instead of "No models yet" (Muse refuses every session signed out) or a model no prompt can
+/// use (DeepSeek's ACP server still lists `deepseek-v4-flash`; both scratch HOME, 2026-12-14).
+#[test]
+fn muse_and_deepseek_with_no_sign_in_are_signed_out() {
+    let dir = home("signed-out-84290");
+    let plain = env(&dir, &[]);
+    for (family, program) in [("muse", "muse"), ("muse", "muse-acp"), ("deepseek", "dsh")] {
+        let (found, detail) = file_auth(family, program, &plain).unwrap_or_else(|| panic!("{family}"));
+        assert_eq!(found, Auth::SignedOut, "{family}");
+        assert!(detail.is_some(), "{family} says where it looked");
+    }
+    // Muse's CLI reads its default file whatever the launcher's `MUSE_AUTH_PATH` names: a login
+    // there is not signed out, and a login file it cannot read says nothing either way.
+    let named = dir.join("elsewhere/muse.json");
+    let moved = env(&dir, &[("MUSE_AUTH_PATH", named.to_str().unwrap())]);
+    assert_eq!(auth("muse", "muse", &moved), Some(Auth::SignedOut));
+    write(&dir.join(".config/muse/auth.json"), r#"{"providers": {"meta": {}}}"#);
+    assert_eq!(auth("muse", "muse", &moved), None);
+    write(&dir.join(".config/muse/auth.json"), "not json");
+    assert_eq!(auth("muse", "muse", &plain), None);
+    // A wrapper may sign it in elsewhere: no answer.
+    assert_eq!(auth("deepseek", "my-dsh-wrapper", &plain), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
