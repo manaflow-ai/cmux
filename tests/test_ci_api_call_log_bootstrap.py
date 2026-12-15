@@ -142,7 +142,10 @@ class Bootstrap(unittest.TestCase):
     def step(self, value: str, script: str, *, bash: str = "bash", extra_env: dict[str, str] | None = None,
              api_call_log: str = "") -> subprocess.CompletedProcess:
         """One `run:` step as the runner starts it: bash -e with the workflow's BASH_ENV, before any expansion."""
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("API_CALL_LOG", "GITHUB_", "GH_", "PYTHON"))}
+        # NODE_OPTIONS too: an elastic runner's job env carries its own --require=/opt/cmux-elastic/api-call-log.cjs,
+        # and this step must see only what BASH_ENV sets (cmux#84421, job 152608869829, read the runner's as the step's).
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("API_CALL_LOG", "GITHUB_", "GH_", "PYTHON", "NODE_OPTIONS"))}
         env.update(PATH=f"{self.bin}:{os.environ['PATH']}", RUNNER_TEMP=str(self.temp),
                    RUNNER_OS="macOS" if sys.platform == "darwin" else "Linux", BASH_ENV=expand(value, api_call_log),
                    GITHUB_WORKSPACE=str(self.workspace), GITHUB_WORKFLOW="wf", GITHUB_JOB="job",

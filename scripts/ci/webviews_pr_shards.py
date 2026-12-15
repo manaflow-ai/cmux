@@ -147,26 +147,27 @@ def read_beyond_imports(selector: "wa.Selector", f: str) -> tuple[str, set[str]]
 
 
 WEB_BUNDLE_KEY = Path(__file__).resolve().parents[1] / "cmux-next" / "web-bundle-key.py"
-_READS: dict[int, dict[str, set[str]]] = {}
 
 
 def out_of_tree_reads(selector: "wa.Selector") -> dict[str, set[str]]:
     """{path outside webviews/: the webviews files naming it} by web-bundle-key.py's named_paths, the rule that routes
     react-apps-check on such a path (its --checked inputs), so the router and the pick agree. Raises when the key
     script will not load: touched() then runs every shard."""
-    key = id(selector)
-    if key not in _READS:
+    # Kept on the selector itself: a cache keyed by id(selector) handed a new Selector the reads of a freed one that
+    # had the same id (a test building one Selector per change saw another tree's reads).
+    reads = getattr(selector, "_out_of_tree_reads", None)
+    if reads is None:
         import importlib.util
         spec = importlib.util.spec_from_file_location("cmux_web_bundle_key", WEB_BUNDLE_KEY)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         tops = module.repo_tops(str(selector.root))
-        reads: dict[str, set[str]] = {}
+        reads = {}
         for source, text in selector.text.items():
             for target in module.named_paths(source, text, tops):
                 reads.setdefault(target, set()).add(source)
-        _READS[key] = reads
-    return _READS[key]
+        selector._out_of_tree_reads = reads
+    return reads
 
 
 def touched(selector: "wa.Selector", files: list[str]) -> tuple[set[str] | None, str]:

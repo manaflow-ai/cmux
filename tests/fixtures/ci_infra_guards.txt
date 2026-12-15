@@ -727,6 +727,8 @@ tests/test_web_perf_validation_boundary.py
 tests/test_web_validation.py
 tests/test_webviews_batch_half.py
 tests/test_webviews_route_edges.py
+tests/test_webviews_route_pins.py
+tests/test_webviews_route_pins_fresh.py
 tests/test_webviews_tests_new_reds.py
 tests/test_webviews_tests_per_file.py
 tests/test_windows_msi.py

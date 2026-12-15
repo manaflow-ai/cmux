@@ -274,6 +274,106 @@ STRING_LITERAL = re.compile(r"""["']([a-z0-9][a-z0-9.-]*)["']""")
 JS_COMMENTS = re.compile(r"/\*[\s\S]*?\*/|(?<![:\"'`\\])//[^\n]*")
 
 
+# The pins a cmux tree carries itself (renewed in the same pull request that edits a pinned file, so feat-cmux-next
+# never holds a stale one: `webviews_affected.py --pins check` refuses the pull request otherwise). Without the file
+# the pins above count. Its values are loader signatures, "sig:<sha256>" of a file's loader lines (LOADER: what reads,
+# spawns, imports a computed path or names a path); an edit elsewhere in the file keeps the pin.
+PINS_FILE = WEB + "route-pins.json"
+PIN_KINDS = ("harness", "sweep", "runtime")
+LOADER = re.compile(r"""["'`][^"'`\n]*/[^"'`\n]*["'`]|\bpath\.\w+\(|process\.env|homedir|import\.meta|__dirname"""
+                    r"|fileURLToPath")
+
+
+def loader_lines(text: str) -> list[str]:
+    """The lines of a module that decide what it loads beyond its static imports: a match of UNTRACKED,
+    UNTRACKED_OUTSIDE_SRC or LOADER (a quoted path, path.* calls, the environment, the home folder), comments and
+    static import lines left out; and every UNTRACKED match whole (one can span lines)."""
+    body = JS_COMMENTS.sub("", text)
+    out = []
+    for line in body.splitlines():
+        s = line.strip()
+        if s and not STATIC_IMPORT.fullmatch(s) and (UNTRACKED.search(s) or UNTRACKED_OUTSIDE_SRC.search(s)
+                                                       or LOADER.search(s)):
+            out.append(s)
+    return out + sorted(m.group(0) for m in UNTRACKED.finditer(body))
+
+
+def signature(text: str) -> str:
+    return "sig:" + hashlib.sha256("\n".join(loader_lines(text)).encode()).hexdigest()
+
+
+def pin_matches(root: Path, f: str, digest: str) -> bool:
+    try:
+        data = (root / f).read_bytes()
+    except OSError:
+        return False
+    if digest.startswith("sig:"):
+        return signature(data.decode("utf-8", errors="replace")) == digest
+    return hashlib.sha256(data).hexdigest() == digest
+
+
+def tree_pins(root: Path) -> tuple[dict[str, str], dict[str, str], dict[str, str], str]:
+    """(harness, sweep, runtime pins, where from): the tree's PINS_FILE when it reads, else the pins above."""
+    try:
+        doc = json.loads((root / PINS_FILE).read_text(encoding="utf-8"))
+        kinds = [doc[k] for k in PIN_KINDS]
+        if all(isinstance(k, dict) and all(isinstance(v, str) for v in k.values()) for k in kinds):
+            return (*kinds, PINS_FILE)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return dict(GALLERY_HARNESS), dict(SWEEP_HELPERS), dict(RUNTIME_LOADS), "webviews_affected.py"
+
+
+def stale_tree_pins(root: Path) -> list[str]:
+    """The tree's PINS_FILE pins whose file is gone or not as reviewed: no import graph, so a guard runs it on every
+    pull request in about a second."""
+    harness, sweep, runtime, _ = tree_pins(root)
+    return [f"stale pin ({kind}): {f}, now {signature_of(root, f)}" for kind, pins in zip(PIN_KINDS, (harness, sweep, runtime))
+            for f, digest in sorted(pins.items()) if not pin_matches(root, f, digest)]
+
+
+def signature_of(root: Path, f: str) -> str:
+    try:
+        return signature((root / f).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return "gone (drop its pin)"
+
+
+def pins_problems(sel: "Selector") -> list[str]:
+    """What keeps the route edges from being whole at this tree: stale pins, and modules the import graph cannot
+    follow in the gallery roots' imports that no pin covers."""
+    out = [f"stale pin ({kind}): {f}" for kind, pins in zip(PIN_KINDS, (sel.harness_pins, sel.sweep_pins,
+                                                                        sel.runtime_pins)) for f in sel.stale(pins)]
+    out += [f"unpinned module the graph cannot follow in the gallery roots' imports: {f}" for f in sel.unpinned_roots()]
+    return out
+
+
+def renew_pins(root: Path) -> tuple[dict, list[str]]:
+    """The tree's pins at its current loader signatures, plus the unpinned root modules (to review), minus gone files;
+    and the files whose pin changed."""
+    sel = Selector(root)
+    kinds = {"harness": dict(sel.harness_pins), "sweep": dict(sel.sweep_pins), "runtime": dict(sel.runtime_pins)}
+    for f in sel.unpinned_roots():
+        kinds["harness"][f] = ""
+    changed: list[str] = []
+    for pins in kinds.values():
+        for f in sorted(pins):
+            if not (root / f).is_file():
+                del pins[f]
+                changed.append(f)
+                continue
+            new = signature((root / f).read_text(encoding="utf-8", errors="replace"))
+            if pins[f] != new:
+                pins[f] = new
+                changed.append(f)
+    doc = {"about": "webviews_affected.py route pins: loader signatures of the gallery harness, sweep helpers and "
+                    "runtime loads. Renew with `python3 scripts/ci/webviews_affected.py --pins renew` after reading "
+                    "the loader lines it prints: each may read only the gallery zone (webviews/ non-code files, "
+                    "GALLERY_OUTSIDE).",
+           **{k: dict(sorted(v.items())) for k, v in kinds.items()}}
+    return doc, sorted(set(changed))
+
+
 class Selector:
     def __init__(self, root: Path):
         self.root = root
@@ -292,8 +392,10 @@ class Selector:
         self._closures: dict[str, set[str]] = {}
         untracked = {f for f, text in self.text.items() if outside_doc(UNTRACKED, text, f.startswith(WEB + "src/"))
                      or (not f.startswith(WEB + "src/") or f in self.graph.tests) and UNTRACKED_OUTSIDE_SRC.search(text)}
-        reviewed = {f for f, digest in RUNTIME_LOADS.items() if NARROW and f in self.text
-                    and hashlib.sha256((root / f).read_bytes()).hexdigest() == digest}
+        self.harness_pins, self.sweep_pins, self.runtime_pins, self.pins_from = tree_pins(root)
+        reviewed = {f for f, digest in self.runtime_pins.items() if NARROW and f in self.text
+                    and pin_matches(root, f, digest)}
+        self._untracked = untracked
         self.always = {t for t in self.graph.tests if self.closure(t) & (untracked - reviewed)}
         self.preload = self.closure(PRELOAD)
         # Why a route edge layer is off or partly off (route_status): a stale pin or a module the graph cannot follow
@@ -317,9 +419,14 @@ class Selector:
         return not self.stale(pins)
 
     def stale(self, pins: dict[str, str]) -> list[str]:
-        """The pinned files whose content is not the reviewed one (edited since the review, or gone)."""
-        return sorted(f for f, digest in pins.items()
-                      if f not in self.text or hashlib.sha256((self.root / f).read_bytes()).hexdigest() != digest)
+        """The pinned files that are not as reviewed (a content pin: any edit; a sig: pin: a loader line edited), or
+        gone."""
+        return sorted(f for f, digest in pins.items() if f not in self.text or not pin_matches(self.root, f, digest))
+
+    def unpinned_roots(self) -> list[str]:
+        """Modules the graph cannot follow in GALLERY_ROOTS' imports that no harness pin covers."""
+        base = set().union(*(self.closure(r) for r in GALLERY_ROOTS))
+        return sorted((base & self._untracked) - set(self.harness_pins))
 
     def route_status(self) -> str:
         """One line on the route edges (gallery stage, sweep and Vite page tests): how many tests they map, and why
@@ -347,8 +454,8 @@ class Selector:
         # A stale pin (edited since review) is no longer reviewed: it counts as a module the graph cannot follow, so
         # only the tests that reach it stay always-run. Every stage test reaches GALLERY_ROOTS' closure, so a stale
         # or unfollowed module there still turns every route edge off.
-        stale = set(self.stale(GALLERY_HARNESS))
-        harness = set(GALLERY_HARNESS) - stale
+        stale = set(self.stale(self.harness_pins))
+        harness = set(self.harness_pins) - stale
         bad = (untracked - harness) | stale
         base = set().union(*(self.closure(r) for r in GALLERY_ROOTS))
         base_stale = sorted(base & stale)
@@ -380,9 +487,9 @@ class Selector:
             helpers = (self.closure(test) & untracked) - harness - {test}
             if any(f.startswith(WEB + "src/") for f in helpers):
                 continue
-            if helpers and helpers <= set(SWEEP_HELPERS):
+            if helpers and helpers <= set(self.sweep_pins):
                 if sweep is None:
-                    sweep = self.sweep_edges(ids, bad - set(SWEEP_HELPERS))
+                    sweep = self.sweep_edges(ids, bad - set(self.sweep_pins))
                 body = STATIC_IMPORT.sub("", JS_COMMENTS.sub("", self.text[test]))
                 configs = set(re.findall(r"vite\.config[\w.-]*", body))
                 if sweep and SWEEP_TEXT.fullmatch(body) and configs <= {GALLERY_CONFIG.removeprefix(WEB)}:
@@ -429,7 +536,7 @@ class Selector:
 
     def sweep_edges(self, ids: dict[str, set[str]], untracked: set[str]) -> set[str]:
         """Every gallery entry file and the sweep helpers, or nothing when the helpers' pins or an entry's reach fail."""
-        stale = self.stale(SWEEP_HELPERS)
+        stale = self.stale(self.sweep_pins)
         if stale:
             self._off("sweep tests", f"{len(stale)} SWEEP_HELPERS pins are stale", stale)
             return set()
@@ -439,7 +546,7 @@ class Selector:
             self._route_hits |= set(dynamic)
             self._off("sweep tests", "gallery entries reach stale pins or modules the import graph cannot follow", dynamic)
             return set()
-        return entries | set(SWEEP_HELPERS)
+        return entries | set(self.sweep_pins)
 
     def page_edges(self, config: str, untracked: set[str]) -> set[str] | None:
         """The config and every HTML page's module scripts under its root, or None when one cannot be followed."""
@@ -703,10 +810,17 @@ def changed(root: Path, base: str, head: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", required=True)
+    ap.add_argument("--base")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    ap.add_argument("--pins", choices=("check", "renew"),
+                    help=f"check: exit 1 when a route pin in {PINS_FILE} is stale or a root module is unpinned; "
+                         "renew: rewrite it at the current loader signatures and print the loader lines to review")
     args = ap.parse_args(argv)
+    if args.pins:
+        return pins_main(args.repo, args.pins)
+    if not args.base:
+        ap.error("--base is required without --pins")
     try:
         files = changed(args.repo, args.base, args.head)
     except subprocess.CalledProcessError as err:
@@ -723,6 +837,35 @@ def main(argv: list[str] | None = None) -> int:
     for f in sorted(selected):
         print(f.removeprefix(WEB))
     return 0
+
+
+def pins_main(root: Path, mode: str) -> int:
+    if mode == "renew":
+        doc, changed = renew_pins(root)
+        (root / PINS_FILE).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        print(f"webviews affected: {PINS_FILE}: {len(changed)} pins renewed", file=sys.stderr)
+        for f in changed:
+            if (root / f).is_file():
+                lines = loader_lines((root / f).read_text(encoding="utf-8", errors="replace"))
+                print(f"--- {f}: its loader lines (each may read only the gallery zone):", file=sys.stderr)
+                for line in lines:
+                    print(f"    {line[:160]}", file=sys.stderr)
+        return 0
+    sel = Selector(root)
+    if sel.pins_from != PINS_FILE:
+        print(f"webviews affected: {PINS_FILE} is missing or unreadable: run "
+              "`python3 scripts/ci/webviews_affected.py --pins renew` and commit it", file=sys.stderr)
+        return 1
+    problems = pins_problems(sel)
+    if not problems:
+        print(f"webviews affected: route pins whole ({sel.route_status()})", file=sys.stderr)
+        return 0
+    print("::error title=webviews route pins::This change leaves a route pin stale, so the browser tests mapped to "
+          "the pages they load would run only after merge. Read the loader lines of each file below, then run "
+          f"`python3 scripts/ci/webviews_affected.py --pins renew` and commit {PINS_FILE}.", file=sys.stderr)
+    for p in problems:
+        print(f"webviews affected: {p}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
