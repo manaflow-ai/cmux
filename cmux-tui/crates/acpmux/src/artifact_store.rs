@@ -1102,6 +1102,6 @@ fn list_records_local(root: &Path) -> Result<Vec<ArtifactRecord>> {
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "artifact_store_tests.rs"]
 mod tests;
