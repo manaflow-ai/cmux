@@ -29,15 +29,14 @@ describe("macOS architecture download URLs and confirmation params", () => {
       "https://github.com/manaflow-ai/cmux/releases/download/v0.65.2.2/cmux-macos.dmg",
     );
 
-    expect(macDownloadUrl("arm64", "next")).toBe(
-      "https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos-arm64.dmg",
-    );
-    expect(macDownloadUrl("x86_64", "next")).toBe(
-      "https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos-x86_64.dmg",
-    );
-    expect(macDownloadUrl("universal", "next")).toBe(
-      "https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos.dmg",
-    );
+    // cmux NEXT stable (v2.0.0 and later, release.yml on feat-cmux-next) publishes one
+    // universal cmux-macos.dmg and no per-arch DMGs, and the current classic latest has
+    // the same file, so every NEXT link must name it or it 404s once v2 is latest.
+    for (const arch of ["arm64", "x86_64", "universal"] as const) {
+      expect(macDownloadUrl(arch, "next")).toBe(
+        "https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos.dmg",
+      );
+    }
   });
 
   test("builds and parses download confirmation URLs cleanly", () => {
