@@ -297,6 +297,21 @@ async function runShotActions(page: Page, actions: readonly ShotAction[], timeou
   }
 }
 
+/** Whether a TCP request came from the CLI rather than a web page: browsers always send `Origin` or a
+ * `Sec-Fetch-*` header on a POST, and a DNS-rebound page puts the attacker domain in `Host`. */
+export function isCliRequest(req: Pick<http.IncomingMessage, "headers">, port: number): boolean {
+  const headers = req.headers;
+  if (
+    headers.origin !== undefined ||
+    headers["sec-fetch-site"] !== undefined ||
+    headers["sec-fetch-mode"] !== undefined
+  ) {
+    return false;
+  }
+  const host = (headers.host ?? "").toLowerCase();
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}` || host === `[::1]:${port}`;
+}
+
 export class VisualProofDaemon {
   private readonly options: Required<
     Pick<
@@ -559,6 +574,13 @@ export class VisualProofDaemon {
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     this.resetIdleTimer();
+    // Any web page can send a request to a loopback port (a form POST, or DNS rebinding), and `/shot` and `/diff`
+    // write files at paths the request names. On a TCP port, serve only the CLI: no browser Origin or Sec-Fetch
+    // header, and a Host that names this listener.
+    if (this.boundPort !== undefined && !isCliRequest(req, this.boundPort)) {
+      sendJson(res, 403, { error: "visual-proof daemon: browser or foreign-host request refused" });
+      return;
+    }
     const urlPath = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
 
     try {
