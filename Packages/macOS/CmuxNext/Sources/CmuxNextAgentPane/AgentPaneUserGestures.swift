@@ -10,7 +10,7 @@ import CmuxNextCompat
 /// covers a prompt held while a harness starts). Page script cannot set it.
 @MainActor public final class AgentPaneUserGestures {
     public static let lifetime: TimeInterval = 30
-    private var last: TimeInterval?
+    private var last: TimeInterval? { didSet { if last == nil, oldValue != nil { spentPageGesture = now() } } } // a spent credit spends its click's page-host gesture too
     /// The same gesture's scope-add credit.
     private var lastScope: TimeInterval?
     /// The same gesture's upload credit: one Enter pays for its send and for the upload of a file
@@ -19,8 +19,9 @@ import CmuxNextCompat
     /// press or click."). Only the person's own gesture gives it; posted input never does.
     private var lastUpload: TimeInterval?
     let now: @MainActor () -> TimeInterval
-    /// The person ledger's check of a page-host gesture and the last one a grant spent (``consume(pageGesture:)``).
-    public var personBacks: (@MainActor (TimeInterval) -> Bool)?, spentPageGesture: TimeInterval?
+    /// The person ledger's check of a page-host gesture, and when a grant last spent one (``consume(pageGesture:)``).
+    public var personBacks: (@MainActor (TimeInterval) -> Bool)?
+    var spentPageGesture: TimeInterval?
 
     public init(now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.now = now
