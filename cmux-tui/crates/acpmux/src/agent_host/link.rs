@@ -141,28 +141,7 @@ pub async fn spawn_with_fds(
     let inherit: Vec<std::os::fd::RawFd> =
         high.iter().map(std::os::fd::AsRawFd::as_raw_fd).collect();
     let no_new_privs = agents_no_new_privs(std::path::Path::new(AGENTS_NO_NEW_PRIVS_FLAG));
-    // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state. The host
-    // leads its own session so it outlives the controller and its group.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            for (i, fd) in inherit.iter().enumerate() {
-                // dup2 leaves the copy open across exec.
-                if libc::dup2(*fd, 3 + i as libc::c_int) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
-            #[cfg(target_os = "linux")]
-            if no_new_privs {
-                set_no_new_privs()?;
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = no_new_privs;
-            Ok(())
-        });
-    }
+    detach_host(&mut cmd, launcher.exe.as_os_str(), inherit, no_new_privs)?;
     let child = cmd
         .spawn()
         .map_err(|e| crate::agent::spawn_error(&format!("start {}", launcher.exe.display()), e))?;
@@ -209,6 +188,40 @@ pub async fn spawn_with_fds(
         BootstrapReply::SpawnFailed { message } => Err(anyhow!(message)),
     }
 }
+/// Set up `cmd` to start as an agent host: it leads its own session, so it outlives the controller and its
+/// group, with `inherit` as its descriptors 3, 4, ... and, on Linux with the flag on, no_new_privs.
+#[cfg(unix)]
+pub(crate) fn detach_host(
+    cmd: &mut tokio::process::Command,
+    argv0: &std::ffi::OsStr,
+    inherit: Vec<std::os::fd::RawFd>,
+    no_new_privs: bool,
+) -> Result<()> {
+    let _ = argv0;
+    // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            for (i, fd) in inherit.iter().enumerate() {
+                // dup2 leaves the copy open across exec.
+                if libc::dup2(*fd, 3 + i as libc::c_int) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            #[cfg(target_os = "linux")]
+            if no_new_privs {
+                set_no_new_privs()?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = no_new_privs;
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
 /// Windows port: agent hosts start through CreateProcess there (a later
 /// landing).
 #[cfg(not(unix))]
