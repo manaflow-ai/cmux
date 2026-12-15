@@ -382,9 +382,9 @@ import Testing
         }
     }
 
-    /// The card never ends before the launch's migration decided whether it asks, nor while it asks; Hide leaves the
-    /// ask unanswered (only Skip is a No, so the next launch asks again), and with the card gone the dialog asks.
-    @Test func theCardWaitsForTheClassicAnswerAndHideLeavesItUnanswered() async throws {
+    /// The card never ends before the launch's migration decided whether it asks, nor while it asks; Hide (skipping
+    /// setup) hands the ask to the dialog at once, so skipping never skips the import's one prompt.
+    @Test func theCardWaitsForTheClassicAnswerAndHideHandsItToTheDialog() async throws {
         let setup = FirstRunSetup(defaults: try defaults())
         #expect(setup.begin(isFirstRun: true, replacedKeys: Self.replaced))
         let agent = OnboardingAgent(id: "claude", name: "Claude Code", brand: "claude", auth: .signedIn)
@@ -401,8 +401,8 @@ import Testing
         await until { setup.classic != nil }
         #expect(!provider.allDone, "the cmux Classic row still asks")
         _ = try await provider.call("cmux.setup.hide", params: [:], context: click(1))
-        #expect(await launch.value == .unanswered, "Hide is no answer: only Skip is a No")
-        #expect(!setup.shows && run.dialogs == 0)
+        #expect(await launch.value == .declined && run.dialogs == 1, "Hide is no answer: the dialog asks in this launch")
+        #expect(!setup.shows && setup.classic == nil && setup.classicAnswer == nil)
 
         let after = LaunchRun()
         let again = after.start(setup)

@@ -5,19 +5,19 @@ public import CmuxNextOnboarding
 import CmuxNextImportSuggestions
 import Foundation
 
-/// The prompt every classic import shows before anything is restored: what the person is authorizing, in
-/// sentences (``ClassicImportPreviewStrings``), on the app's own dialog card.
+/// The prompt every classic import shows before anything is restored: a short title, at most one line
+/// (``ClassicImportPreviewStrings``) and Import / Not Now, on the app's own dialog card.
 extension ClassicImportPreview {
     public static let importButton = "import"
     public static let dialogIdentifier = "cmux.dialog.classicImport"
 
-    /// The one prompt for every entry point (the launch after onboarding, Settings › Import, the palette): the same
-    /// title, sentences and buttons. Not Now, not Cancel: the import waits, and the toast after it offers Import….
+    /// The one prompt for every entry point (the launch after onboarding, completed or skipped, Settings › Import,
+    /// the palette): the same title, line and buttons. Not Now, not Cancel: the import waits, and the toast after
+    /// it offers Import….
     public func dialogSpec() -> CmuxDialogSpec {
         CmuxDialogSpec(usesTransientMaterial: false,
-            // Once the daemon has read the save, put the concrete scope in the title. This gives the prompt a
-            // clear visual anchor while the sentences below explain what opening the workspaces will do. Keep the
-            // consent title generic because no classic data has been read at that point.
+            // Once the daemon has read the save, the title carries the count; before, it stays generic because no
+            // classic data has been read.
             title: counts.map { ClassicImportPreviewStrings.countTitle($0.workspaces) } ?? ClassicImportPreviewStrings.consentTitle,
             lines: promptLines(),
             buttons: [
@@ -39,13 +39,12 @@ extension ClassicImportPreview {
                                    agentChats: counts.agentChats)
     }
 
+    /// At most one short line under the title: what comes over before the read, then only a caution that applies.
     public func promptLines() -> [String] {
-        guard let counts else { return [ClassicImportPreviewStrings.consentData, ClassicImportPreviewStrings.consentEffects] }
-        return ClassicImportPreviewStrings(workspaces: counts.workspaces, browserTabs: counts.browserTabs, filePages: counts.localFilePages,
-                                    sshWorkspaces: counts.sshWorkspaces, agentChats: counts.agentChats,
-                                    skippedCloudVMs: counts.skippedCloudVMs, cleanup: counts.cleanupWorkspaces)
-            .lines(app: ClassicImportPreviewStrings.appName(bundleID), savedAt: Date(timeIntervalSince1970: savedAt),
-                   classicRunning: classicRunning)
+        guard let counts else { return [ClassicImportPreviewStrings.consentLine] }
+        let caution = ClassicImportPreviewStrings(cleanup: counts.cleanupWorkspaces)
+            .line(app: ClassicImportPreviewStrings.appName(bundleID), classicRunning: classicRunning)
+        return caution.map { [$0] } ?? []
     }
 }
 

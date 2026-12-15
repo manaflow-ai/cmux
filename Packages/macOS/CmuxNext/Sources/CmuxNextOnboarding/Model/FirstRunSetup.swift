@@ -198,11 +198,10 @@ public final class FirstRunSetup {
     public static func voiceOverOn() -> Bool { NSWorkspace.shared.isVoiceOverEnabled }
 
     /// The launch's classic import asks on the cmux Classic row: the answer is the person's own click there (Import,
-    /// or Skip, a No the migration keeps), or unanswered when the card leaves first (Hide: the next launch asks
-    /// again). Nil when no card shows, when none is drawn within ``cardWait`` (a cold launch draws it once Home's
-    /// chat starts, which can be after the migration asks), or when the last one drawn closes before an answer (its
-    /// page could not be made, or its window closed): the caller asks with its dialog, as before, so the migration
-    /// never waits on nothing.
+    /// or Skip, a No the migration keeps). Nil when no card shows, when none is drawn within ``cardWait`` (a cold
+    /// launch draws it once Home's chat starts, which can be after the migration asks), when the card leaves first
+    /// (Hide), or when the last one drawn closes before an answer (its page could not be made, or its window closed):
+    /// the caller asks with its dialog, so every launch that asks shows exactly one prompt and never waits on nothing.
     public func askClassic(_ offer: ClassicOffer) async -> ClassicImportAnswer? {
         guard shows, classicReply == nil else { return nil }
         classic = offer
@@ -254,10 +253,11 @@ public final class FirstRunSetup {
     }
 
     /// Hide, or first-run completion: the card leaves until explicitly reopened, and this Mac's first launch is finished.
-    /// An import still asking on the cmux Classic row is left unanswered, so the next launch asks again with its dialog.
+    /// An import still asking on the cmux Classic row goes to the dialog now: skipping setup never skips the import's
+    /// one prompt (before, Hide left it unanswered and that launch asked nothing).
     public func end() {
         guard defaults.string(forKey: Self.stateKey) != "ended" else { return }
-        resolveClassic(.unanswered)
+        resolveClassic(nil)
         defaults.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
         defaults.set("ended", forKey: Self.stateKey)
         shows = false
