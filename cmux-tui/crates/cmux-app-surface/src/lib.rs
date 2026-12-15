@@ -5,7 +5,7 @@
 //! no copy and no capture. The protocol is four messages ([`proto`]): surface handoff, resize
 //! (a new surface generation), frame ready, and input back.
 //!
-//! - The app links this crate's C ABI (`include/cmux_app_surface.h`, `cmux_app_surface_*`).
+//! - The app links this crate's C ABI (`sdk/cmux_app_surface.h`, `cmux_app_surface_*`).
 //! - cmux (the pane) uses [`mac::Host`] from Rust, or `cmux_app_surface_host_*` from Swift/ObjC.
 
 pub mod proto;

@@ -1,4 +1,4 @@
-//! C ABI (`include/cmux_app_surface.h`). The app side: `cmux_app_surface_*`. The pane side:
+//! C ABI (`sdk/cmux_app_surface.h`). The app side: `cmux_app_surface_*`. The pane side:
 //! `cmux_app_surface_host_*`. Every pointer argument may be null; null handles do nothing.
 
 use crate::mac::{BeginError, Client, Host, HostEvent, now_ns};

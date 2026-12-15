@@ -21,7 +21,7 @@ FD_URL=https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0
 FD_SHA256=3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59
 
 crate="$repo/cmux-tui/crates/cmux-app-surface"
-recipe="$(cat "$0" "$here"/*.m "$crate"/Cargo.toml "$crate"/include/*.h $(find "$crate/src" -name '*.rs' | sort) | shasum -a 256 | cut -c1-16)"
+recipe="$(cat "$0" "$here"/*.m "$crate"/Cargo.toml "$crate"/sdk/*.h $(find "$crate/src" -name '*.rs' | sort) | shasum -a 256 | cut -c1-16)"
 dest="$out/$recipe"
 mkdir -p "$out"
 if [[ -f "$dest/.done" ]]; then
@@ -52,7 +52,7 @@ mkdir -p "$work/stage/bin" "$work/stage/wad"
 cp "$work"/freedoom-0.13.0/freedoom1.wad "$work/stage/wad/"
 cp "$work"/freedoom-0.13.0/COPYING.txt "$work/stage/wad/FREEDOOM-COPYING.txt"
 
-cflags=(-O2 -g -arch arm64 -mmacosx-version-min=13.0 -DNORMALUNIX -D_DEFAULT_SOURCE -Wno-everything -I"$src" -I"$crate/include")
+cflags=(-O2 -g -arch arm64 -mmacosx-version-min=13.0 -DNORMALUNIX -D_DEFAULT_SOURCE -Wno-everything -I"$src" -I"$crate/sdk")
 objs=()
 for s in dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop d_main d_mode d_net f_finale f_wipe \
          g_game hu_lib hu_stuff info i_cdmus i_endoom i_joystick i_scale i_sound i_system i_timer memio m_argv \
@@ -67,7 +67,7 @@ wait
 frameworks=(-framework Cocoa -framework QuartzCore -framework IOSurface -framework CoreFoundation)
 clang "${cflags[@]}" -fobjc-arc -c "$here/doomgeneric_appsurface.m" -o "$work/doomgeneric_appsurface.o"
 clang "${cflags[@]}" "${objs[@]}" "$work/doomgeneric_appsurface.o" "$lib" -o "$work/stage/bin/doom-appsurface" -lm "${frameworks[@]}"
-clang -O2 -g -arch arm64 -mmacosx-version-min=14.0 -fobjc-arc -Wall -Wno-deprecated-declarations -I"$crate/include" \
+clang -O2 -g -arch arm64 -mmacosx-version-min=14.0 -fobjc-arc -Wall -Wno-deprecated-declarations -I"$crate/sdk" \
   "$here/app_surface_pane.m" "$lib" -o "$work/stage/bin/app-surface-pane" "${frameworks[@]}" \
   -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo
 codesign --force --sign - "$work/stage/bin/doom-appsurface" "$work/stage/bin/app-surface-pane" 2>/dev/null || true
