@@ -30,6 +30,7 @@ for (const arm of ["read", "pin"] as const) {
   const layouts: number[] = [];
   const layoutMs: number[] = [];
   let wrong = 0;
+  const parts: Record<string, number[]> = {};
   for (let run = 0; run < RUNS; run++) {
     const page = await browser.newPage();
     await page.route("http://localhost:9/", (route) =>
@@ -55,6 +56,7 @@ for (const arm of ["read", "pin"] as const) {
     layoutMs.push((((await metric("LayoutDuration")) - layoutBefore) * 1000) / FRAMES);
     ms.push(...result.ms);
     wrong += result.wrong;
+    for (const [name, values] of Object.entries(result.parts)) (parts[name] ??= []).push(...values);
     await page.close();
   }
   console.log(
@@ -62,5 +64,10 @@ for (const arm of ["read", "pin"] as const) {
       `  layouts/frame p50 ${pct(layouts, 50).toFixed(2)} p95 ${pct(layouts, 95).toFixed(2)}` +
       `  layout ms/frame p50 ${pct(layoutMs, 50).toFixed(3)} p95 ${pct(layoutMs, 95).toFixed(3)} (n=${RUNS} runs)  wrong pin: ${wrong} frames`,
   );
+  for (const [name, values] of Object.entries(parts))
+    if (values.length)
+      console.log(
+        `  ${name.padEnd(9)} ms p50 ${pct(values, 50).toFixed(3)} p95 ${pct(values, 95).toFixed(3)} (n=${values.length})`,
+      );
 }
 await browser.close();
