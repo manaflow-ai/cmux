@@ -295,7 +295,8 @@ pub fn decide(
             reason: reason.clone(),
         },
         StopKind::Transient(reason) => {
-            let outage = waits_it_out(reason);
+            // A policy of no continues (`max_attempts: 0`) stays off, as acpmux's `[]` does.
+            let outage = waits_it_out(reason) && policy.max_attempts > 0;
             if !outage && attempts >= policy.max_attempts {
                 return Decision::Report {
                     gave_up: Some(format!(
@@ -808,6 +809,17 @@ mod tests {
                 other => panic!("a pool 429 after {done} tries: {other:?}"),
             }
         }
+        let off = ResumePolicy {
+            max_attempts: 0,
+            ..p
+        };
+        assert!(
+            matches!(
+                decide(&k, 0, &off, true, "a105"),
+                Decision::Report { gave_up: Some(_) }
+            ),
+            "no continues configured: the 429 is reported at once"
+        );
     }
 
     #[test]
