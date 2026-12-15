@@ -81,6 +81,12 @@ final class InlineTaskComposerUITests: XCTestCase {
             XCTAssertTrue(send.waitForExistence(timeout: 5))
             waitForField(app).typeText("summarize today's CI failures")
             send.tap()
+            // At rest the capsule's mark goes from the started check to the refusal's warning,
+            // one mark at a time (Aziz, 2026-12-14: the two drew over each other mid-swap); the
+            // video records the swap.
+            XCTAssertTrue(waitGone(send), "the composer closed after the start")
+            Thread.sleep(forTimeInterval: 4)
+            shoot(app, "\(mode)-7a-refused-at-rest")
             // The refusal comes back after the optimistic start: open the composer to read it.
             let deadline = Date().addingTimeInterval(10)
             let failure = app.descendants(matching: .any).matching(identifier: "workspaces.inlineComposer.failure").firstMatch
@@ -91,6 +97,13 @@ final class InlineTaskComposerUITests: XCTestCase {
             XCTAssertTrue(failure.exists, "the refusal shows under the draft\n\(app.debugDescription)")
             settle()
             shoot(app, "\(mode)-7-error")
+
+            // Sent again, it starts: the warning gives way to the check, then the agent's mark.
+            send.tap()
+            XCTAssertTrue(waitGone(send), "the composer closed after the second start")
+            Thread.sleep(forTimeInterval: 1)
+            shoot(app, "\(mode)-7b-started-after-refusal")
+            Thread.sleep(forTimeInterval: 3)
             app.terminate()
         }
     }
