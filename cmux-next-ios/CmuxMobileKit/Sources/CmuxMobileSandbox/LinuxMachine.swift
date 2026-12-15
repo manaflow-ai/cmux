@@ -341,6 +341,10 @@ private final class GuestFiles: NSObject, WKURLSchemeHandler {
     init(folder: URL) { self.folder = folder }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        MainActor.assumeIsolated { serve(task) }
+    }
+
+    @MainActor private func serve(_ task: any WKURLSchemeTask) {
         let name = task.request.url?.lastPathComponent ?? ""
         let types = ["html": "text/html", "js": "text/javascript", "wasm": "application/wasm", "md": "text/plain"]
         guard !name.isEmpty, !name.contains(".."), task.request.url?.pathComponents.count == 2,
