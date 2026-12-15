@@ -2607,17 +2607,18 @@ jobs:
           for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
             git cat-file -e "$rev^{commit}" 2>/dev/null || git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
           done
+          # The license source facts read the build's pins and its ghostty-next gitlinks.
+          git checkout --detach "$BUILD_SHA"
+          if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
+            bash scripts/ci/init-submodule.sh ghostty-next
+          fi
           # Keep the workflow's controls separate even on a resume of an older build.
           git archive --prefix=.nightly-signing-control/ "$GITHUB_SHA" scripts .github/workflows/nightly.yml | tar -xf - -C "$d"
           git archive -o "$t" "$BUILD_SHA" LICENSE ':(top,glob)*.entitlements' cmux-tui/build-support/notices scripts \
             ':(exclude)scripts/verify-app-bundle-licenses.sh' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' \
             ':(exclude)scripts/gallery-matrix' ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys'
-          # An older build can predate --source-facts. Run the current verifier against its pins and gitlinks.
-          git checkout --detach "$BUILD_SHA"
+          # An older build can predate --source-facts: run the current verifier against its pins.
           cp "$d/.nightly-signing-control/scripts/verify-app-bundle-licenses.sh" scripts/
-          if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
-            bash scripts/ci/init-submodule.sh ghostty-next
-          fi
           mkdir "$d/.signer"
           bash scripts/verify-app-bundle-licenses.sh --source-facts "$d/.signer/license-source-facts.env"
           tar -rf "$t" scripts/verify-app-bundle-licenses.sh -C "$d" .nightly-signing-control .signer/license-source-facts.env
