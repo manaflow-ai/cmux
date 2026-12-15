@@ -4737,6 +4737,7 @@ jobs:
             /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
+            scripts/ci/language_boundaries.py
             scripts/fuzz/macos-matrix/images.json
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
