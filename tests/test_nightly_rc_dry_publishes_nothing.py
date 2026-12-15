@@ -257,10 +257,12 @@ def decide_step_env() -> dict:
     return {}
 
 
-def decide_outputs(ref: str = REF, rc_dry: str = "") -> dict:
+def decide_outputs(ref: str = REF, rc_dry: str = "", prepare_sha: str = "") -> dict:
     env = {k: v for k, v in os.environ.items() if k != "RC_DRY"}
     if rc_dry:
         env["RC_DRY"] = rc_dry
+    if prepare_sha:
+        env.update(RC_PREPARE_SHA=prepare_sha, RC_VARIANTS="all")
     with tempfile.TemporaryDirectory() as tmp:
         harness = Path(tmp) / "harness.js"
         harness.write_text(HARNESS, encoding="utf-8")
@@ -280,12 +282,14 @@ def analyse(ref: str = REF, rc_dry: str = "", prepare_sha: str = ""):
     if rc_dry:
         assert "rc_dry" in inputs, "nightly.yml has no rc_dry dispatch input"
         inputs["rc_dry"] = rc_dry
-    decide = decide_outputs(ref, rc_dry)
+    decide = decide_outputs(ref, rc_dry, prepare_sha)
     if prepare_sha:
-        # Exercise the workflow independently of the CI overlay installed on this checkout.
         inputs.update(rc_dry="prepare:" + prepare_sha, variants="all")
-        decide.update(rc_prepare_only="true", should_publish="false", no_publish="true", force="true",
-                      variants=json.dumps(["arm64", "x86_64", "universal"]), optional_variants="")
+        # The checked-in helper predates preparation. In that checkout only, model the
+        # accepted decision to evaluate downstream jobs. The old-helper veto is tested separately.
+        if "RC_PREPARE_SHA" not in DECIDE.read_text():
+            decide.update(rc_prepare_only="true", should_publish="false", no_publish="true", force="true",
+                          variants=json.dumps(["arm64", "x86_64", "universal"]), optional_variants="")
     off: dict[str, bool] = {}
 
     def make_lookup(job_name):
@@ -295,6 +299,8 @@ def analyse(ref: str = REF, rc_dry: str = "", prepare_sha: str = ""):
                 return {"ref": ref, "ref_name": ref[len("refs/heads/"):], "event_name": "workflow_dispatch",
                         "repository": "manaflow-ai/cmux", "repository_owner": "manaflow-ai", "run_attempt": "1",
                         "event.schedule": ""}.get(".".join(parts[1:]), U)
+            if path == "env.TRACK" and jobs[job_name].get("env", {}).get("TRACK") == "${{ needs.decide.outputs.track }}":
+                return decide["track"]
             if parts[0] == "inputs" and len(parts) == 2:
                 return inputs.get(parts[1], "")
             if parts[0] == "vars" and len(parts) == 2:
@@ -503,15 +509,18 @@ class RcPrepareOnly(unittest.TestCase):
                    GITHUB_EVENT_NAME="workflow_dispatch")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "outputs"
+            defaults = yaml.safe_load(WORKFLOW.read_text())[True]["workflow_dispatch"]["inputs"]
+            defaults = {name: spec.get("default", "") for name, spec in defaults.items()}
             for changes in ({}, {"rc_dry": "prepare:"}, {"rc_dry": "prepare:" + "b" * 40},
                             {"variants": "auto"}, {"probe_mode": "github-token"}, {"fast": True},
                             {"nightly_next_post_publish": "123"}, {"promote_nightly_next_sha": self.pin}):
-                inputs = {"rc_dry": "prepare:" + self.pin, "variants": "all", **changes}
+                inputs = {**defaults, "rc_dry": "prepare:" + self.pin, "variants": "all", **changes}
                 result = subprocess.run(["bash", "-e", "-c", admit["run"]], capture_output=True,
                                         env=dict(env, RC_INPUTS=json.dumps(inputs), GITHUB_OUTPUT=str(path)))
                 self.assertEqual(result.returncode == 0, not changes, changes)
             self.assertEqual(path.read_text().strip(), "sha=" + self.pin)
         verify = self.step("resolve-nightly-cmux-tui-client", "rc-source")
+        self.assertEqual(verify["env"]["BUILD_SHA"], "${{ steps.build.outputs.build_sha }}")
         for actual in ("", "b" * 40, self.pin):
             result = subprocess.run(["bash", "-e", "-c", verify["run"]], capture_output=True,
                                     env=dict(env, BUILD_SHA=actual))
@@ -526,6 +535,10 @@ class RcPrepareOnly(unittest.TestCase):
 
     def test_prepare_only_reaches_build_sign_verify_and_run_artifacts(self):
         jobs, off, decision, lookup = analyse(self.ref, prepare_sha=self.pin)
+        self.assertEqual(decision["rc_prepare_only"], "true")
+        self.assertEqual(decision["optional_variants"], "")
+        self.assertEqual(decision["should_publish"], "false")
+        self.assertEqual(decision["no_publish"], "true")
         allowed = {"runner-preflight", "nightly-handoff-gate", "decide", "resolve-nightly-ghostty-cli-helper",
                    "build-nightly-ghostty-cli-helper", "build-nightly-inputs", "pick-nightly-build-runner",
                    "build-nightly-app", "build-nightly-remote-daemon", "resolve-nightly-cmux-tui-client",
@@ -536,11 +549,20 @@ class RcPrepareOnly(unittest.TestCase):
         required = {"notarize-nightly", "upload-nightly-variant-artifacts", "upload-tested-dmg-digests",
                     "upload-signed-app-for-the-verify-job", "rc-source"}
         for name in allowed:
+            skipped = {}
+
+            def step_lookup(key):
+                return skipped.get(key, lookup(name)(key))
+
             for step in jobs[name].get("steps", []):
-                value = Evaluator(lookup(name)).evaluate(strip_expr(step.get("if", "true")))
+                value = Evaluator(step_lookup).evaluate(strip_expr(step.get("if", "true")))
                 if truthy(value) is False:
+                    if "id" in step:
+                        skipped[f"steps.{step['id']}.outcome"] = "skipped"
                     continue
                 required.discard(step.get("id"))
+                if not NOT_A_PUBLISH_STEP.search(step.get("name", "")):
+                    self.assertNotRegex(step.get("name", ""), PUBLISH_STEP)
                 self.assertNotRegex(step.get("name", ""), r"Sentry|Sparkle appcasts|Mint dispatch token|Prefetch the cmux-tui")
                 if step.get("name") == "Bundle the cmux-tui client":
                     self.assertEqual(Evaluator(lookup(name)).evaluate(
@@ -554,8 +576,10 @@ class RcPrepareOnly(unittest.TestCase):
                         self.assertIs(Evaluator(lookup(name)).evaluate(strip_expr(settings["overwrite"])), False)
         self.assertFalse(required)
         suffix = self.jobs["decide"]["outputs"]["rc_artifact_suffix"]
-        for key in ("github.sha", "github.run_id", "github.run_attempt"):
-            self.assertIn(key, suffix)
+        context = {"github.sha": self.pin, "github.run_id": "123", "github.run_attempt": "2"}
+        for prepare, expected in (("true", f"-prepare-{self.pin}-123-2"), ("false", "")):
+            context["steps.decide.outputs.rc_prepare_only"] = prepare
+            self.assertEqual(Evaluator(context.__getitem__).evaluate(strip_expr(suffix)), expected)
 
 
 class RcRunnerDependencies(unittest.TestCase):
