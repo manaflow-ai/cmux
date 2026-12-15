@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49670089487",
+  "recorded_at": "2026-12-15T23:16:06Z",
+  "reason": "cmux-tui f24825695818 changes the image's cmux-tui (pinned 7d3cef21514d)",
+  "dry_run": false,
+  "cmux_tui": "f24825695818f3f37eb8257085e943efb5d7d83e",
+  "fixes": [
+    {
+      "sha": "d9f6627a5f3dcc7e8fdab50a43a69e99419c2287",
+      "mergedAt": "2026-12-15T14:33:50-08:00",
+      "subject": "[c-b262fe911f] Bound remote permission restore reads (#83148)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T23:16:06Z",
+    "snapshot_id": "sh-f3b1e10f40a5401e9309936c5f050167",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49670089487): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "577e9eee874f85f34bd20171e685df8a94b85e09",
+    "image": "cloud-native-auto-f2482569-49670089487-1",
+    "revision": "ci-49670089487-1",
+    "at": "2026-12-15T23:16:06Z"
+  },
+  "rolled_back": false
+}
