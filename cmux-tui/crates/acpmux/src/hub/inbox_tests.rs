@@ -2699,11 +2699,7 @@ async fn a_notice_waits_for_its_automatic_continuation() {
     }
 
     hub.set_ending_for_test(&session, None);
-    hub.inbox_auto_resume_done(
-        &session,
-        notice,
-        Ok(json!({"stopReason": "end_turn"})),
-    );
+    hub.inbox_auto_resume_done(&session, notice, Ok(json!({"stopReason": "end_turn"})));
     let inbox = session.inbox();
     assert!(inbox.written.is_empty());
     assert!(inbox.carrying.is_empty());
