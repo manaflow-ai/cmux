@@ -45,7 +45,7 @@ public enum AttachmentUploadPhase: Equatable, Sendable {
 ///
 /// A failed try is tried again by itself, on a jittered backoff (``RetryPolicy``): the chip stays
 /// waiting for the first ``RetryPolicy/quiet`` (a link blip heals under it), then says it failed
-/// and keeps retrying in the background until ``RetryPolicy/giveUp``. Its Retry only skips the wait.
+/// and keeps retrying out of sight until ``RetryPolicy/giveUp``. Its Retry only skips the wait.
 @MainActor
 @Observable
 public final class AttachmentUploads {
@@ -244,8 +244,8 @@ public final class AttachmentUploads {
     }
 
     /// A try of `id` failed with `message`: it waits a jittered backoff and tries again. Inside the
-    /// quiet bound the chip keeps waiting; past it the chip says it failed (its ring comes back when
-    /// a background try moves bytes); past ``RetryPolicy/giveUp`` it stops and waits for Retry.
+    /// quiet bound the chip keeps waiting; past it the chip says it failed while tries go on out of
+    /// sight (one that lands makes it done); past ``RetryPolicy/giveUp`` it stops and waits for Retry.
     private func failed(_ id: String, message: String) {
         let now = clock()
         let since = failingSince[id] ?? now
@@ -272,7 +272,7 @@ public final class AttachmentUploads {
                 self.pump()
             case .failed?:
                 // Past the quiet bound: try in the background; the chip keeps saying it failed
-                // until bytes move. It waits its turn if the queue is full.
+                // until a try lands. It waits its turn if the queue is full.
                 if self.running < self.maxConcurrent { self.run(id, job) } else { self.failed(id, message: message) }
             default:
                 return
@@ -289,10 +289,9 @@ public final class AttachmentUploads {
         let started = generation[id, default: 0]
         let meter = ProgressMeter { [weak self] sent, total in
             Task { @MainActor [weak self] in
-                guard let self, self.generation[id] == started else { return }
-                // A background try after the chip said it failed shows its ring again once bytes move.
-                if case .failed? = self.phases[id], sent > 0 { self.phases[id] = .waiting }
-                guard self.phases[id]?.isActive == true else { return }
+                // A background try after the chip said it failed stays out of sight: its chip keeps its
+                // Retry (never turning into a Cancel under the person's finger) until the try lands.
+                guard let self, self.generation[id] == started, self.phases[id]?.isActive == true else { return }
                 // Reports hop to the main actor on tasks of their own, which may land out of order:
                 // the ring never runs backwards.
                 if case .uploading(let shown, _)? = self.phases[id], sent < shown { return }

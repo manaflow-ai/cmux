@@ -217,7 +217,7 @@ import Testing
         #expect(!uploads.blocksSend)
     }
 
-    @Test func pastTheQuietBoundTheChipSaysItFailedAndABackgroundTryBringsItBack() async {
+    @Test func pastTheQuietBoundTheChipSaysItFailedWhileABackgroundTryLandsIt() async {
         let gate = Gate(), time = Time()
         let uploads = driven(gate.uploader, time)
         uploads.add(id: "a", payload: .data(Data(count: 100)), name: "a.log")
@@ -229,12 +229,10 @@ import Testing
         await settle { gate.started.count == 3 }
         #expect(uploads.phase("a") == .failed(message: "The connection dropped."), "past the bound it says so")
         #expect(uploads.blocksSend)
-        gate.report("a.log", 0, of: 100)
-        await settle { false }
-        #expect(uploads.phase("a") == .failed(message: "The connection dropped."), "a background try that moves no bytes stays quiet")
         gate.report("a.log", 40, of: 100)
-        await settle { uploads.phase("a") == .uploading(sent: 40, total: 100) }
-        #expect(uploads.phase("a") == .uploading(sent: 40, total: 100), "bytes moving again bring the ring back")
+        await settle { false }
+        #expect(uploads.phase("a") == .failed(message: "The connection dropped."),
+                "a background try stays out of sight: the chip keeps its Retry, never a Cancel under the finger")
         gate.finish("a.log")
         await settle { uploads.phase("a")?.isDone == true }
         #expect(uploads.path("a") == "/mac/a.log")
