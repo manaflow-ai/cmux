@@ -59,6 +59,7 @@ import Testing
     @Test func groupsListUnderProjectsThenLooseRowsUnderRecentsNewestFirst() {
         #expect(Self.keys(Self.options()) == [
             .listHeader(.projects), Self.g("g"), Self.w("g1"),
+            .listHeader(.addMachine),
             .listHeader(.recents), Self.w("c"), Self.w("a"), Self.w("b"),
         ])
     }
@@ -76,9 +77,10 @@ import Testing
         let more = try #require(layout.row(for: .showMore(.projects)))
         #expect(more.isCollapsed)
         #expect(more.childCount == 2)
-        // The Show more row ends Projects: Recents follows it.
+        // The Show more row ends Projects: Add Machine follows it, then Recents.
+        let addMachine = try #require(layout.row(for: .listHeader(.addMachine)))
         let recents = try #require(layout.row(for: .listHeader(.recents)))
-        #expect(more.y < recents.y)
+        #expect(more.y < addMachine.y && addMachine.y < recents.y)
     }
 
     @Test func openedProjectsListEveryGroupAndShowFewer() throws {
@@ -113,13 +115,19 @@ import Testing
         o.flattensMachines = true
         #expect(Self.keys(o, sections) == [
             .listHeader(.projects), Self.g("g"), Self.w("g1"), Self.g("h"), Self.w("h1"),
+            .listHeader(.addMachine),
             .listHeader(.recents), Self.w("x"), Self.w("a"),
         ])
     }
 
     @Test func noGroupsDrawsNoProjectsHeader() {
         let sections = [SidebarSection(kind: .machine(Self.local), nodes: [.workspace(Self.ws("a")), .workspace(Self.ws("b"))])]
-        #expect(Self.keys(Self.options(), sections) == [.listHeader(.recents), Self.w("a"), Self.w("b")])
+        #expect(Self.keys(Self.options(), sections) == [.listHeader(.addMachine), .listHeader(.recents), Self.w("a"), Self.w("b")])
+    }
+
+    @Test func noLooseRowsKeepsAddMachineWithoutRecentsHeader() {
+        let sections = [SidebarSection(kind: .machine(Self.local), nodes: [Self.group("g", [Self.ws("g1")])])]
+        #expect(Self.keys(Self.options(), sections) == [.listHeader(.projects), Self.g("g"), Self.w("g1"), .listHeader(.addMachine)])
     }
 
     @Test func aFilterListsMatchesInPlace() {
@@ -127,13 +135,13 @@ import Testing
         o.filterMatches = [WorkspaceID("a"), WorkspaceID("g1")]
         let keys = Self.keys(o)
         #expect(!keys.contains(.listHeader(.projects)) && !keys.contains(.listHeader(.recents)))
-        #expect(keys.contains(Self.w("a")) && keys.contains(Self.w("g1")))
+        #expect(keys.contains(Self.w("a")) && keys.contains(Self.w("g1")) && keys.last == .listHeader(.addMachine))
     }
 
     @Test func offDrawsTheListAsBefore() {
         let keys = Self.keys(Self.options(.none))
         #expect(!keys.contains(.listHeader(.projects)) && !keys.contains(.listHeader(.recents)))
-        #expect(keys == [Self.w("a"), Self.g("g"), Self.w("g1"), Self.w("b"), Self.w("c")])
+        #expect(keys == [Self.w("a"), Self.g("g"), Self.w("g1"), Self.w("b"), Self.w("c"), .listHeader(.addMachine)])
     }
 
     @Test func groupByStatusWinsOverRecents() {
