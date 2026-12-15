@@ -44,7 +44,7 @@ import Testing
         #expect(shown.endsInCode)
         #expect(shown.text.hasSuffix("```text\ntest bench::row_0 ... ok\ntest bench::row_1 ... ok\ntest bench::row_2 ... ok\ntest bench::row_3 ... ok\n```"))
         #expect(shown.text.contains("…"))
-        #expect(shown.text.utf8.count < ChatLongFold.headBytes + 200)
+        #expect(shown.text.utf8.count < ChatLongFold.headBytes + 180)
         #expect(shown.restLines == 16)
         #expect(ChatLongFold.moreDetail(shown) == "16 more lines")
         #expect(!shown.isWhole)

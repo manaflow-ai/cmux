@@ -63,9 +63,12 @@ extension AnyTransition {
 /// state first (`TranscriptFoldHold.swap`); on the next turn of the main loop the change plays on the
 /// spring in SwiftUI (the body's `DisclosureReveal`) and in the list (`TranscriptFoldHold.resize`).
 @MainActor func toggleDisclosure(_ hold: TranscriptFoldHold, key: String? = nil, in disclosures: ChatDisclosures? = nil,
-                                 _ change: @escaping @MainActor () -> Void) {
+                                 snaps: Bool = false, _ change: @escaping @MainActor () -> Void) {
     hold.begin()
-    if UIAccessibility.isReduceMotionEnabled {
+    // `snaps`: a body that changes all at once (a long message's Show more and Show less) resizes in one
+    // frame, the tapped line held: animated, its fold row and its edge moved through the text for
+    // 0.3 to 0.5 s (verifier 002).
+    if snaps || UIAccessibility.isReduceMotionEnabled {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction, change)

@@ -34,10 +34,10 @@ struct ChatLongBody: View {
                 // transcript grows or shrinks the row (`toggleDisclosure`); the body never leaves it.
                 MarkdownView(markdown: shown.text, margin: 0)
                     .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
-                    .transaction { $0.animation = nil }
                 foldRow(level: level, shown: shown)
             }
             .clipped()
+            .transaction { $0.animation = nil }
         }
     }
 
@@ -104,14 +104,14 @@ struct ChatLongBody: View {
     /// while it opens or closes and the rows below follow its edge.
     private func change(to next: Int) {
         guard let rowID, let disclosures else {
-            withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { localLevel = next }
+            localLevel = next
             return
         }
         let current = level
         // The key whose change the transcript settles: the first chunk's when opening or closing the body,
         // the next chunk's when showing more of an open one.
         let key = next == 0 || current == 0 ? ChatLongFold.key(rowID: rowID) : ChatLongFold.chunkKey(rowID: rowID, current)
-        toggleDisclosure(hold, key: key, in: disclosures) {
+        toggleDisclosure(hold, key: key, in: disclosures, snaps: true) {
             if next == 0 {
                 disclosures.set(ChatLongFold.key(rowID: rowID), nil)
                 for chunk in 1..<max(current, 1) { disclosures.set(ChatLongFold.chunkKey(rowID: rowID, chunk), nil) }

@@ -60,8 +60,9 @@ enum ChatLongFold {
         var isWhole: Bool { restBytes == 0 }
     }
 
-    /// A preview's head before a command's output: at most this many bytes.
-    static let headBytes = 300
+    /// A preview's head before a command's output: at most this many bytes (about three lines on an
+    /// iPhone SE; 300 drew 7 to 9, verifier 002).
+    static let headBytes = 130
     /// The output lines a preview shows.
     static let outputLines = 4
 
