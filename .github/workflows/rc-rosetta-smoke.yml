@@ -30,6 +30,10 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Select Xcode for this job only
+        env:
+          CMUX_CI_SKIP_XCODE_SELECT: '1'
+        run: ./scripts/select-ci-xcode.sh
       - name: Check the launch fixtures and Rosetta before downloading
         run: |
           python3 -I scripts/ci/test_rosetta_rc_smoke.py
