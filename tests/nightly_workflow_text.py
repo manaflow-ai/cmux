@@ -40,10 +40,7 @@ STEP_CALL = re.compile(
     r'for r in [A-Za-z0-9_. -]+; do \[ ! -f "\$r/\$s" \] \|\| \{ s=\$r/\$s; break; \}; done; bash (?:-e )?"\$s"'
     r"|s=(?P<signing_path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh); "
     r'\[ -f "\$s" \] \|\| s="\.nightly-signing-control/\$s"; '
-    r'(?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?bash (?:-e )?"\$s"'
-    # #81951: a publication job's `bash "$PUBLISH_TOOLING/ci/nightly-steps/<step>.sh"` (PUBLISH_TOOLING is
-    # .publish-tooling/scripts, this tree's scripts/ laid out by the signer-scripts admission).
-    r'|bash (?:-e )?"\$PUBLISH_TOOLING/(?P<tooling_path>ci/nightly-steps/[A-Za-z0-9_.-]+\.sh)")[ \t]*$',
+    r'(?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?bash (?:-e )?"\$s")[ \t]*$',
     re.MULTILINE,
 )
 
@@ -73,8 +70,7 @@ def step_body(path: str) -> str:
 
 def expand(text: str) -> str:
     def inline(match: re.Match[str]) -> str:
-        tooling = match.group("tooling_path")
-        path = match.group("path") or match.group("loop_path") or match.group("signing_path") or f"scripts/{tooling}"
+        path = match.group("path") or match.group("loop_path") or match.group("signing_path")
         if not (ROOT / path).is_file():
             return match.group(0)
         indent = match.group("indent")
