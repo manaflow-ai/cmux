@@ -424,6 +424,86 @@ class GoldenRefWithoutCoreCallsTest(unittest.TestCase):
         self.assertFalse(self.gh_log.exists())
 
 
+class InfraFaultTitleTest(unittest.TestCase):
+    """12-14 21:44Z, cmux run 49397634875 (job 152047547332): cf49c547 compiled green, every REST call of the verdict
+    job was refused by the job token's spent hour, and the step's annotations "nightly golden verdict lost" and
+    "nightly golden ref not moved" carried no `infra fault` title, so NOW's cause key (cmuxterm-hq
+    now_base_red_causes.INFRA_FAULT, which reads only that title) blamed cf49c547 for 13 h. A verdict or ref move
+    lost to GitHub refusing or not answering carries the shared title; a bad request and a real compile error do not.
+    """
+    SHA = "c" * 40
+
+    def proc(self, rc, err=""):
+        return subprocess.CompletedProcess(["x"], rc, "", err)
+
+    def annotations(self, fn, runs):
+        import io
+        out = io.StringIO()
+        with mock.patch.object(golden, "run_bounded", side_effect=runs), mock.patch.dict(
+                golden.os.environ, {"NIGHTLY_GOLDEN_RATE_WAIT_SECONDS": "0"}), own_sleep(golden), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr"):
+            code = fn()
+        return code, [line for line in out.getvalue().splitlines() if line.startswith("::error")]
+
+    def test_a_verdict_lost_to_the_spent_hour_is_an_infra_fault(self):
+        code, notes = self.annotations(lambda: golden.record("o/r", self.SHA, "success", "", "https://run",
+                                                             defer_ref=True),
+                                       lambda *a, **k: self.proc(1, HELD))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("::error title=infra fault::nightly golden verdict lost: "), notes)
+        self.assertIn("0 core calls left", notes[0])
+        self.assertEqual(notes[0].count("::"), 2, notes)
+
+    def test_a_ref_move_lost_to_the_api_is_an_infra_fault(self):
+        # git cannot reach GitHub and every REST read is held: the ref is never read, never moved.
+        def run(cmd, **k):
+            if cmd[0] == "git":
+                return self.proc(128, "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host")
+            return self.proc(1, HELD)
+        code, notes = self.annotations(lambda: golden.move_golden("o/r", self.SHA), run)
+        self.assertFalse(code)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("::error title=infra fault::nightly golden ref not moved: "), notes)
+
+    def test_a_verdict_lost_to_a_bad_request_keeps_its_own_title(self):
+        code, notes = self.annotations(lambda: golden.record("o/r", self.SHA, "success", "", "https://run",
+                                                             defer_ref=True),
+                                       lambda *a, **k: self.proc(1, "gh: Validation Failed (HTTP 422)"))
+        self.assertEqual(code, 1)
+        self.assertEqual(notes, [f"::error title=nightly golden verdict lost::{golden.STATUS_CONTEXT}=success on "
+                                 f"{self.SHA} could not be written; the promote cannot see this compile. "
+                                 "Re-run the verdict job."])
+
+    def test_a_ref_move_refused_by_a_racing_writer_keeps_its_own_title(self):
+        def run(cmd, **k):
+            if cmd[:2] == ["git", "ls-remote"]:
+                return self.proc(0, "")
+            if cmd[0] == "git":
+                return self.proc(1, "! [rejected] refs/golden/compile (stale info)")
+            return self.proc(1, "gh: Reference update failed (HTTP 422)")
+        with mock.patch.object(golden, "read_golden", return_value=("ok", "a" * 40)), \
+                mock.patch.object(golden, "compare", side_effect=lambda r, base, head: (
+                    "ahead" if head == self.SHA else "behind")), \
+                mock.patch.object(golden, "_local_has", return_value=True), \
+                mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok"}):
+            code, notes = self.annotations(lambda: golden.move_golden("o/r", self.SHA), run)
+        self.assertFalse(code)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("::error title=nightly golden ref not moved::"), notes)
+
+    def test_a_real_compile_error_still_blames_the_commit(self):
+        # The status write works: the red is the compile error's own annotation, never an infra fault.
+        with mock.patch.object(golden, "gh_json", return_value=None):
+            code, notes = self.annotations(
+                lambda: golden.record("o/r", self.SHA, "failure", golden.error_line(SWIFT_ERROR), "https://run"),
+                lambda *a, **k: self.proc(0, ""))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith(f"::error title={golden.ANNOTATION_TITLE}::{self.SHA[:12]} "), notes)
+        self.assertNotIn("infra fault", notes[0])
+
+
 class GhCallTest(unittest.TestCase):
     def proc(self, rc, err=""):
         return mock.Mock(returncode=rc, stdout="", stderr=err)

@@ -68,6 +68,47 @@ TIP_RED_CONTEXT = "nightly-next/tip-compile-red"
 GOLDEN_REF = "refs/golden/compile"
 LABEL = "nightly-fail-fast"
 ANNOTATION_TITLE = "nightly compile error"
+# The shared title of a step that names its own failure a host's or a service's, never the commit's (cmux#80682's
+# fleet steps, nightly_interaction_latency.py). NOW's cause key (cmuxterm-hq now_base_red_causes.INFRA_FAULT) files a
+# red with this title as `infra:infra fault (WORKFLOW)`, never as its commit's. 12-14 21:44Z, cmux run 49397634875
+# (job 152047547332): cf49c547 compiled green, every REST call of the verdict job was refused by the job token's spent
+# hour, and the annotations "nightly golden verdict lost" and "nightly golden ref not moved" read as cf49c547's red
+# for 13 h. A lost verdict or ref move whose every failure was GitHub refusing or not answering now says so.
+INFRA_FAULT_TITLE = "infra fault"
+# A failure that is GitHub's or the network's, not this script's or the commit's: a rate limit or the gh shim's
+# reserve, an auth or permission refusal (401, 403, a push without `workflows`), a 429 or 5xx, a timeout or a dropped
+# connection. A 404 or 422 (a bad request) is not one.
+_API_FAULT = re.compile(
+    r"rate limit|abuse detection|core calls left|HTTP (?:401|403|429|5\d\d)|returned error: (?:401|403|429|5\d\d)|"
+    r"Resource not accessible|without `?workflows`? permission|Permission to \S+ denied|Authentication failed|"
+    r"timed out|timeout|couldn't respond to your request in time|connection (?:reset|refused|timed out)|"
+    r"Could not resolve host|unexpected EOF|TLS|Failed to connect|network is unreachable", re.IGNORECASE)
+# The failed GitHub answers (gh api and git's network calls) since the last mark_faults(), for api_fault().
+_FAULTS: list[str] = []
+
+
+def mark_faults() -> int:
+    """Where a step's own failures start in _FAULTS."""
+    return len(_FAULTS)
+
+
+def note_fault(text: str) -> None:
+    _FAULTS.append(" ".join((text or "").split())[:300] or "no answer")
+
+
+def api_fault(since: int) -> str:
+    """GitHub's last reason when every failure since mark SINCE was GitHub's or the network's (_API_FAULT); "" when
+    there was none or one was not (a bad request is this script's, never named infra)."""
+    seen = _FAULTS[since:]
+    if not seen or not all(_API_FAULT.search(t) for t in seen):
+        return ""
+    return seen[-1]
+
+
+def infra_fault_annotation(what: str, detail: str, reason: str) -> str:
+    """`::error title=infra fault::WHAT: DETAIL ... GitHub's REASON`: one line, no workflow-command breaks."""
+    text = f"{what}: {detail} GitHub or the network refused it ({reason}); this is no verdict on the commit."
+    return f"::error title={INFRA_FAULT_TITLE}::" + text.replace("\r", " ").replace("\n", " ").replace("::", ": ")
 
 _TS = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -167,6 +208,8 @@ def gh_run(args: list[str], stdin: str | None = None, timeout: int = 60) -> subp
         except subprocess.TimeoutExpired:
             out = subprocess.CompletedProcess(["gh", "api", *args], 124, "", f"gh api {args[0]} timed out after {timeout}s")
         if out.returncode == 0 or not transient(out.stderr) or attempt == len(TRANSIENT_WAITS):
+            if out.returncode != 0:
+                note_fault(out.stderr)
             return out
         print(f"nightly_golden: gh api {args[0]} transient failure (try {attempt + 1}): {out.stderr.strip()[:200]}",
               file=sys.stderr)
@@ -335,11 +378,15 @@ def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_re
         # A failure with no compiler error is the machine, the cache or the network, not the commit: it stays
         # uncompiled (never golden, never red), and the next push compiles on.
         state, desc = "pending", "inconclusive: the compile failed with no compiler error (see the run)"
+    since = mark_faults()
     posted = gh_call(f"repos/{repo}/statuses/{sha}", "-f", f"state={state}", "-f", f"context={STATUS_CONTEXT}",
                      "-f", f"description={desc}", "-f", f"target_url={run_url}")
     if not posted:
-        print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
-              "written; the promote cannot see this compile. Re-run the verdict job.")
+        detail = (f"{STATUS_CONTEXT}={state} on {sha} could not be written; the promote cannot see this compile. "
+                  "Re-run the verdict job.")
+        reason = api_fault(since)
+        print(infra_fault_annotation("nightly golden verdict lost", detail, reason) if reason else
+              f"::error title=nightly golden verdict lost::{detail}")
     if state == "success" and not defer_ref:
         moved = move_golden(repo, sha)
         return 0 if posted and moved else 1
@@ -352,6 +399,7 @@ def _ls_remote_golden(repo: str) -> tuple[str, str] | None:
     """GOLDEN_REF read with `git ls-remote` over HTTPS: no REST core call. None when git could not answer."""
     out = _git(["ls-remote", _remote_url(repo), GOLDEN_REF], _git_env())
     if out is None or out.returncode != 0:
+        note_fault("git ls-remote timed out" if out is None else out.stderr)
         if out is not None:
             print(f"nightly_golden: git ls-remote {GOLDEN_REF} failed: {out.stderr.strip()[-300:]}", file=sys.stderr)
         return None
@@ -507,6 +555,7 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
         depth = ["--depth=1"] if _is_shallow() else []
         got = _git(["fetch", "--no-recurse-submodules", "--no-tags", *depth, url, expect], _git_env(tokens[-1]))
         if got is None or got.returncode != 0:
+            note_fault("git fetch timed out" if got is None else got.stderr)
             if got is not None:
                 print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
             return False
@@ -517,6 +566,7 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
             print(f"nightly_golden: git push moved {GOLDEN_REF} to {sha[:12]} (token {n} of {len(tokens)})",
                   file=sys.stderr)
             return True
+        note_fault("git push timed out" if out is None else out.stderr)
         if out is not None:
             # The whole refusal, one line: a tail cut at 300 characters showed only the URL (run 49390988611).
             why = " | ".join(x.strip() for x in out.stderr.splitlines() if x.strip())[:600]
@@ -537,6 +587,7 @@ def move_golden(repo: str, sha: str) -> bool:
     minutes (MOVE_WAITS) before the step fails.
     """
     ref = GOLDEN_REF.removeprefix("refs/")
+    since = mark_faults()
     for attempt in range(1, len(MOVE_WAITS) + 2):
         if attempt > 1:
             time.sleep(MOVE_WAITS[attempt - 2])
@@ -564,9 +615,11 @@ def move_golden(repo: str, sha: str) -> bool:
             return True
         print(f"nightly_golden: attempt {attempt}: {GOLDEN_REF} did not move to {sha[:12]} (write ok: {wrote})",
               file=sys.stderr)
-    print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after "
-          f"{len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; the promote still sees the older golden commit. "
-          "Re-run the verdict job.")
+    detail = (f"{GOLDEN_REF} did not move to {sha} after {len(MOVE_WAITS) + 1} writes over {sum(MOVE_WAITS)} s; "
+              "the promote still sees the older golden commit. Re-run the verdict job.")
+    reason = api_fault(since)
+    print(infra_fault_annotation("nightly golden ref not moved", detail, reason) if reason else
+          f"::error title=nightly golden ref not moved::{detail}")
     return False
 
 
