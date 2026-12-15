@@ -113,6 +113,9 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             vec![opencode_auth_file(env, &home)]
         }
         "pi" => vec![dir("PI_CODING_AGENT_DIR", home.join(".pi/agent")).join("auth.json")],
+        // oh-my-pi keeps its provider logins in `agent.db` (table `auth_credentials`), which `omp
+        // login` writes and checkpoints as it exits (omp 19.6.0).
+        "omp" => vec![dir("PI_CODING_AGENT_DIR", home.join(".omp/agent")).join("agent.db")],
         "cursor" => vec![
             dir("XDG_CONFIG_HOME", home.join(".config")).join("cursor/auth.json"),
             home.join(".cursor/auth.json"),
@@ -130,7 +133,10 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
             dir("GROK_HOME", home.join(".grok")).join("auth.json"),
             home.join(".grok/user-settings.json"),
         ],
-        "deepseek" => vec![dir("DSH_HOME", home.join(".dsh")).join(".env")],
+        "deepseek" => {
+            let dsh = dir("DSH_HOME", home.join(".dsh"));
+            vec![dsh.join(".env"), dsh.join(".credentials.yaml")]
+        }
         "prime" => {
             vec![dir("PRIME_AGENT_CODING_AGENT_DIR", home.join(".prime/agent")).join("auth.json")]
         }
@@ -486,7 +492,9 @@ pub(crate) fn file_auth(
             .map(holds)
         }),
         "deepseek" => set(&["DEEPSEEK_API_KEY"]).or_else(|| {
-            dotenv_sets(&dir("DSH_HOME", home.join(".dsh")).join(".env"), &["DEEPSEEK_API_KEY"])
+            let dsh = dir("DSH_HOME", home.join(".dsh"));
+            dotenv_sets(&dsh.join(".env"), &["DEEPSEEK_API_KEY"])
+                .or_else(|| dsh_credentials_signed_in(&dsh.join(".credentials.yaml")))
         }),
         "prime" => set(&["PRIME_API_KEY"]).or_else(|| {
             let file =
@@ -672,6 +680,49 @@ fn providers_where(file: &Path, counts: impl Fn(&str) -> bool) -> Option<(Auth, 
         let what = if count == 1 { "1 provider".to_owned() } else { format!("{count} providers") };
         signed_in(format!("{} signs in {what}", file.display()))
     })
+}
+
+/// `dsh web` saves its browser account sign-in in `$DSH_HOME/.credentials.yaml` under
+/// `records:` as `deepseek-account-platform/<profile>:` with a non-empty `token:` field;
+/// `deepseek-account-platform/device:` holds only a device id written before sign-in.
+fn dsh_credentials_signed_in(file: &Path) -> Option<(Auth, Option<String>)> {
+    let meta = std::fs::metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > JSON_CAP {
+        return None;
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let mut in_account_record = false;
+    let mut record_indent = 0usize;
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        if in_account_record && indent <= record_indent {
+            in_account_record = false;
+        }
+        if !in_account_record {
+            if let Some(key) = trimmed.strip_suffix(':') {
+                let key = key.trim_matches(|c| c == '"' || c == '\'');
+                if key.starts_with("deepseek-account-platform/")
+                    && key != "deepseek-account-platform/device"
+                {
+                    in_account_record = true;
+                    record_indent = indent;
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("token:") {
+            let value = rest.trim().trim_matches(|c| c == '"' || c == '\'');
+            if !value.is_empty() && value != "null" && value != "~" {
+                return Some(signed_in(format!(
+                    "{} holds a DeepSeek account sign-in",
+                    file.display()
+                )));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

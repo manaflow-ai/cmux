@@ -115,7 +115,7 @@ nonisolated enum CEFKeyTagMigration {
         let sources = CEFSafeStorageKeyTag.known.filter { $0 != target }
         guard !sources.isEmpty else { return .done }
         let files = FileManager.checked
-        guard files.fileExists(atPath: root.appending(path: "Local State").path) else { return .freshProfile }
+        guard CEFKeychainMigration.hasProfile(root: root) else { return .freshProfile }
         guard let profiles = try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return .incomplete(rekeyed: 0)
         }

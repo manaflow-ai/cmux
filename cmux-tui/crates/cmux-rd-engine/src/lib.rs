@@ -98,6 +98,26 @@ pub struct EngineConfig {
     pub resolution_ladder: Option<LadderConfig>,
 }
 
+/// The lowest target of a page stream: the floor of the phone's media lane
+/// (`cmux-mobile-link` `SenderConfig`), which is the slowest path a page is
+/// streamed over.
+pub const PAGE_MIN_BPS: u64 = 250_000;
+
+impl EngineConfig {
+    /// A page stream's limits (`cmux-remote-browser-host`): the defaults at
+    /// the page's size, with a target floor as low as the slowest viewer's
+    /// path ([`PAGE_MIN_BPS`]). hostd times the host's datagrams through a
+    /// bottleneck at the lane's target, and the host's own controller
+    /// follows it down, but never under its floor: at the default 1 Mbit/s
+    /// a lane at 250 kbit/s still got 1 Mbit/s and more (1.2 Mbit/s on a 1.5
+    /// Mbit/s link, verify M3 2026-12-14), so the path's queue never drained
+    /// and the lane never left its floor. A path with room is not affected:
+    /// the target only goes this low when the path says so.
+    pub fn page(width: u32, height: u32, max_fps: u32, max_datagram: usize) -> Self {
+        Self { width, height, max_fps, max_datagram, min_bps: PAGE_MIN_BPS, ..Self::default() }
+    }
+}
+
 impl Default for EngineConfig {
     fn default() -> Self {
         let cc = CcConfig::default();
