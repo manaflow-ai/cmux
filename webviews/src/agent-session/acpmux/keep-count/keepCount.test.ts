@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { countLine, hoursLine, hoursShare, type KeepCount, nextLine } from "./keepCount";
+import { countLine, hoursLine, hoursShare, keepCountOf, type KeepCount, nextLine } from "./keepCount";
 
 // keep_count.rs's wire answer for Plus, 2 kept, 41 hours (its wire-shape test holds the same).
 const plus2: KeepCount = {
@@ -47,4 +47,43 @@ test("the taste counts its hours over the week and spent hours clamp the share",
     key: "keepCount.next.frees",
     values: { after: 1, slots: 3 },
   });
+});
+
+test("parses every native next action and rejects malformed replies", () => {
+  const valid = {
+    plan: "plus",
+    kept: 2,
+    slots: 3,
+    hoursUsed: 41,
+    hours: 100,
+    window: "month",
+    hoursLow: false,
+    next: { do: "keeps", after: 3 },
+  };
+  expect(keepCountOf(valid)).toEqual(valid);
+  expect(keepCountOf({ ...valid, next: { do: "startsTrial", slots: 1, hours: 10 } })).toEqual({
+    ...valid,
+    next: { do: "startsTrial", slots: 1, hours: 10 },
+  });
+  expect(keepCountOf({ ...valid, next: { do: "full" } })).toEqual({ ...valid, next: { do: "full" } });
+  expect(keepCountOf({ ...valid, next: { do: "hoursUsedUp" } })).toEqual({ ...valid, next: { do: "hoursUsedUp" } });
+  expect(keepCountOf({ ...valid, next: { do: "frees", after: 1 } })).toEqual({
+    ...valid,
+    next: { do: "frees", after: 1 },
+  });
+
+  for (const invalid of [
+    { ...valid, extra: true },
+    { ...valid, plan: "basic" },
+    { ...valid, kept: -1 },
+    { ...valid, kept: 1.5 },
+    { ...valid, kept: true },
+    { ...valid, hoursUsed: "41" },
+    { ...valid, hours: false },
+    { ...valid, window: "year" },
+    { ...valid, next: { do: "full", extra: true } },
+    { ...valid, next: { do: "unknown" } },
+  ]) {
+    expect(keepCountOf(invalid)).toBeUndefined();
+  }
 });

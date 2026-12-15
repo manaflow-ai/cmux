@@ -72,7 +72,7 @@ public nonisolated enum AgentPaneCloudHybridKeepCountRequest: Equatable, Sendabl
 
     /// The request for `method` and `params`, nil when the page breaks the contract.
     public init?(method: String, params: [String: Any]?) {
-        guard method == Self.methods.first, let params else { return nil }
+        guard Self.methods.contains(method), let params else { return nil }
         let keys = Set(params.keys)
         guard keys == ["kept", "on"] || keys == ["kept", "on", "plan"],
               let kept = Self.uint32(params["kept"]),

@@ -237,7 +237,7 @@ export function SessionInfoCloudRows({
                 <CloudToggle view={view} look={toggleLook} form="icon" onChange={setLit} />
               </>
             ) : (
-              <WithFacts facts={[{ value: help }]}> 
+              <WithFacts facts={[{ value: help }]}>
                 {(facts) => (
                   <label {...facts} className="acpmux-session-info-switch">
                     <span className="acpmux-session-info-row__name">{name}</span>
