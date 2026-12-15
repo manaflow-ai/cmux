@@ -1585,8 +1585,8 @@ def test_production_release_credential_scope() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ios-app-store.yml").read_text(encoding="utf-8")
     step = workflow.split("      - name: Check release credential scope", 1)[1].split("      - name:", 1)[0]
     guard = textwrap.dedent(step.split("run: |", 1)[1].split("          umask", 1)[0])
-    release = dict(SHA="4c2d7c1b1b5a87e903d778ee6d1ece2d274bc4ea", VERSION="1.0.1",
-                   FINAL_BUILD_NUMBER="20261215072312", ASC_API_KEY_ID="EXAMPLE123",
+    release = dict(SHA="4df3826a8d5a0a2b37cb566597d9c75ac43dc31e", VERSION="1.0.1",
+                   FINAL_BUILD_NUMBER="20261215141542", ASC_API_KEY_ID="EXAMPLE123",
                    ASC_API_ISSUER_ID="94d76068-119d-45cd-8700-86eb7a1a6235", ASC_API_KEY_P8_BASE64="fixture")
     for change, allowed in [({}, True), ({"SHA": "b" * 40}, False), ({"VERSION": "1.0.2"}, False),
                             ({"FINAL_BUILD_NUMBER": "20261215072313"}, False), ({"ASC_API_KEY_ID": ""}, False),

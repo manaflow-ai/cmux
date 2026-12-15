@@ -336,8 +336,8 @@ jobs:
             echo "::error::Missing release credential or incorrect issuer"; exit 1
           }
           if [[ "$ASC_API_KEY_ID" != "RUML2V4CW7" ]]; then
-            [[ "$VERSION" == "1.0.1" && "$FINAL_BUILD_NUMBER" == "20261215072312" &&
-               "$SHA" == "4c2d7c1b1b5a87e903d778ee6d1ece2d274bc4ea" ]] || {
+            [[ "$VERSION" == "1.0.1" && "$FINAL_BUILD_NUMBER" == "20261215141542" &&
+               "$SHA" == "4df3826a8d5a0a2b37cb566597d9c75ac43dc31e" ]] || {
               echo "::error::This build requires the shared team key"; exit 1
             }
           fi
