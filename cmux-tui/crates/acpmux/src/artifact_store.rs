@@ -419,14 +419,15 @@ fn extract_local_refs(kind: ArtifactKind, text: &str) -> Vec<String> {
         let bytes = text.as_bytes();
         let mut i = 0;
         while i + 1 < bytes.len() {
-            if bytes[i] == b'!' && bytes[i + 1] == b'[' {
-                if let Some(close_bracket) = text[i + 2..].find("](") {
-                    let target_start = i + 2 + close_bracket + 2;
-                    if let Some(close_paren) = text[target_start..].find(')') {
-                        push(&text[target_start..target_start + close_paren]);
-                        i = target_start + close_paren + 1;
-                        continue;
-                    }
+            if bytes[i] == b'!'
+                && bytes[i + 1] == b'['
+                && let Some(close_bracket) = text[i + 2..].find("](")
+            {
+                let target_start = i + 2 + close_bracket + 2;
+                if let Some(close_paren) = text[target_start..].find(')') {
+                    push(&text[target_start..target_start + close_paren]);
+                    i = target_start + close_paren + 1;
+                    continue;
                 }
             }
             i += 1;
