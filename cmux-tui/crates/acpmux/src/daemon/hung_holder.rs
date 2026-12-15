@@ -33,6 +33,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[allow(unused_imports)]
+pub(crate) use crate::daemon_parts::load_stretch::{MAX_STRETCH, cpu_stretch, current_stretch};
+
 /// How long a holder that served may neither answer a probe nor beat before it is replaced: about
 /// 15 s, seven missed beats in a row. Progress is the accept loop's beat: the loop's own interval
 /// ([`BEAT_EVERY`]) fired, so the runtime polls it, and it accepted or did not fail. A busy daemon
@@ -143,24 +146,9 @@ impl Bounds {
     }
 }
 
-/// How far a stall bound stretches on a busy host: 1 up to the overload line, then to
-/// [`MAX_STRETCH`] at 100% CPU busy (`gauges::cpu_stretch`); an unread CPU does not stretch it.
-pub(crate) fn cpu_stretch(cpu_busy_pct: Option<f64>) -> f64 {
-    crate::gauges::cpu_stretch(cpu_busy_pct, MAX_STRETCH)
-}
-
-/// The most a stall bound stretches: 15 s serving becomes 2 min, still well under the 29-minute
-/// silent holder this module exists for.
-pub(crate) const MAX_STRETCH: f64 = 8.0;
-
 /// The longest the starting bound stretches to: a start silent for 8 min is replaced at any load.
 // timeout: hazard is a start hung between its bind and its accept loop on a loaded host; fallback is the replace.
 pub(crate) const MAX_STARTING_STALL: Duration = Duration::from_secs(8 * 60);
-
-/// [`cpu_stretch`] on this host now: the meter's cached CPU, no process spawned.
-pub(crate) fn current_stretch() -> f64 {
-    cpu_stretch(crate::gauges::host_cpu_busy_pct())
-}
 
 /// `base` stretched by [`cpu_stretch`] at `cpu_busy_pct`: a bound on work a busy host only
 /// slows (a `ps`, a config read), never one that ends a hung holder.

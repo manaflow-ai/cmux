@@ -6,6 +6,12 @@ use anyhow::anyhow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[allow(unused_imports)]
+pub(crate) use crate::daemon_parts::lock_probe::lock_has_live_holder;
+#[cfg(unix)]
+#[allow(unused_imports)]
+pub(crate) use crate::daemon_parts::lock_probe::{holder_pid, live_holder_pid, lock_is_held};
+
 /// The daemon lock, held while the daemon runs. Dropping it unlocks
 /// explicitly: a child forked but not yet exec'd shares the open file
 /// description, so closing this descriptor alone would leave the lock held
@@ -105,53 +111,6 @@ fn shell_word(word: &str) -> String {
     }
 }
 
-/// The pid the lock's holder wrote into it ([`record_pid`]), when that process still runs.
-#[cfg(unix)]
-fn holder_pid(file: &std::fs::File) -> Option<u32> {
-    use std::os::unix::fs::FileExt;
-    let mut buf = [0u8; 16];
-    let n = file.read_at(&mut buf, 0).ok()?;
-    // The first line; the socket follows it ([`record_pid`]).
-    let text = std::str::from_utf8(buf.get(..n)?).ok()?;
-    let pid: libc::pid_t = text.lines().next()?.trim().parse().ok()?;
-    if pid <= 0 {
-        return None;
-    }
-    // A zombie (exited, not reaped yet) holds nothing: it is not the holder.
-    cmux_process::pid::alive(pid).then_some(pid as u32)
-}
-
-#[cfg(unix)]
-fn lock_is_held(file: &std::fs::File) -> bool {
-    use std::os::unix::io::AsRawFd;
-    // SAFETY: flock only probes this descriptor and the shared lock is released
-    // before returning.
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
-    if rc == 0 {
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        false
-    } else {
-        std::io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK)
-    }
-}
-
-/// Whether a live daemon holds the lock at `path`, read from the pid it wrote there, without
-/// taking the lock or creating the file: a listing asks this to tell a daemon in a restart's
-/// handover (wait for it) from none at all (start none, `running.rs`).
-#[cfg(unix)]
-pub(super) fn lock_has_live_holder(path: &Path) -> bool {
-    std::fs::File::open(path).is_ok_and(|file| lock_is_held(&file))
-}
-
-/// The live holder's pid of the lock at `path`, read from the pid it wrote there, without taking
-/// the lock or creating the file.
-#[cfg(unix)]
-pub(crate) fn live_holder_pid(path: &Path) -> Option<u32> {
-    let file = std::fs::File::open(path).ok()?;
-    let pid = holder_pid(&file)?;
-    lock_is_held(&file).then_some(pid)
-}
-
 /// Whether two paths name the same file: equal, or equal once canonical (a missing file through
 /// its canonical folder).
 pub(super) fn same_path(left: &Path, right: &Path) -> bool {
@@ -194,18 +153,6 @@ pub(crate) fn socket_held_by_other(socket: &Path) -> Option<u32> {
         }
         Some(pid)
     })
-}
-
-/// Windows: the lock covers the file, so its holder's pid cannot be read; ask the lock itself. A
-/// shared try fails while a daemon holds it exclusively; when none does, it is taken and dropped
-/// at once. A daemon that tries the lock in that instant reports `lockHeld`, and both starters
-/// try again (`start_and_connect`, `start_keyed`), so the probe can delay a start, never fail it.
-#[cfg(windows)]
-pub(super) fn lock_has_live_holder(path: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(path) else {
-        return false;
-    };
-    matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
 }
 
 /// Write this daemon's pid and the socket it serves into the lock it now holds: the pid for the

@@ -1,6 +1,7 @@
 //! The daemon's panic log hook and the debug-build test panic triggers (tests/panic_log.rs).
 
 use super::*;
+pub(crate) use crate::daemon_parts::test_panic;
 
 /// Debug builds only: `thread` makes a worker thread panic once the hook
 /// is installed (tests/panic_log.rs). Its line carries `"test": true`.
@@ -30,18 +31,6 @@ pub(super) fn install_panic_log() {
             .name(TEST_PANIC_THREAD.into())
             .spawn(|| test_panic("acpmux test panic"));
     }
-}
-
-/// Debug builds and unit tests: the one panic the test triggers raise (below, and the agent host's
-/// translator seam, `agent_host/host.rs` `test_translator_panic`).
-#[cfg(any(test, debug_assertions))]
-#[allow(
-    clippy::panic,
-    reason = "debug-build and test-build trigger for the acpmux panic log; release builds have no seam"
-)]
-pub(crate) fn test_panic(message: &str) -> ! {
-    // crash-allow: debug-only test trigger for the acpmux panic log
-    panic!("{message}");
 }
 
 /// Debug builds only: `ACPMUX_TEST_PANIC=<task>` makes that task of the daemon panic
