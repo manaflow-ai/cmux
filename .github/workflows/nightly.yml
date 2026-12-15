@@ -7573,8 +7573,6 @@ jobs:
       - *nd-tooling
       - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
-      - *nd-xcode
-      - *nd-sdk
       - name: Download the prebuilt deltas
         uses: *a-download-v4
         with:
@@ -7603,11 +7601,10 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1  # retention-class: handoff
-      - name: Wipe this job's credentials and temp files
+      - name: Wipe this job's credentials, temp files and checkout
         if: always()
         working-directory: .nightly-next-deltas
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
-      - *nd-remove
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe || s=$?; cd / && rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas"; exit "${s:-0}"
   nightly-next-deltas-publish:
     needs: [decide, nightly-next-one, nightly-next-deltas]
     if: "!cancelled() && needs.nightly-next-deltas.outputs.signed == 'true'"

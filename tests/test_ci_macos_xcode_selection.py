@@ -41,6 +41,9 @@ EXEMPT = {
     ("release.yml", "build-ghostty-cli-helper"):
         "Zig-only Ghostty CLI helper, built against the macOS 15 image's SDK 15 "
         "default like the helper in ci-macos.yml",
+    ("nightly.yml", "nightly-next-deltas"):
+        "RFD 0217, the signer only signs: it signs the deltas nightly-next-deltas-prebuild built with "
+        "Sparkle's prebuilt tools; compiles nothing, no Xcode",
     ("nightly.yml", "build-nightly-ghostty-cli-helper"):
         "Zig-only Ghostty CLI helper, built with the submodule's Zig against "
         "the macOS 26 runner's default SDK; its cache key names that SDK",
