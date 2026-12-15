@@ -1421,6 +1421,30 @@ def _gh_api(method: str, url: str, token: str, payload: dict[str, Any] | None = 
         return json.loads(raw) if raw.strip() else {}
 
 
+def pr_context_gaps(pr_number: int, pr_meta: Any, runs_resp: Any) -> list[str]:
+    """What a 200 left out that a real answer always has; a verdict judged on blanks is no verdict.
+
+    GitHub sends every key of a pull request ("body": null when it has no description) and a title
+    is required. The PR's checks are never empty while this job runs: this workflow's own job is one.
+    """
+    if not isinstance(pr_meta, dict) or not pr_meta:
+        return ["empty pull request"]
+    gaps: list[str] = []
+    if pr_meta.get("number") != pr_number:
+        gaps.append(f"pull request number {pr_meta.get('number')!r}, asked for {pr_number}")
+    if not str(pr_meta.get("title") or "").strip():
+        gaps.append("no title")
+    if "body" not in pr_meta:
+        gaps.append("no body field")
+    if not str((pr_meta.get("head") or {}).get("sha") or ""):
+        gaps.append("no head sha")
+    if not isinstance(runs_resp, dict) or not isinstance(runs_resp.get("check_runs"), list):
+        gaps.append("no check_runs list")
+    elif not runs_resp["check_runs"]:
+        gaps.append("zero check runs")
+    return gaps
+
+
 def fetch_github_pr_context(repo_slug: str, pr_number: int, head_sha: str, token: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     pr_meta = _gh_api("GET", f"{api}/repos/{repo_slug}/pulls/{pr_number}", token)
@@ -1435,6 +1459,10 @@ def fetch_github_pr_context(repo_slug: str, pr_number: int, head_sha: str, token
             comments_text = [str(c.get("body") or "") for c in (comments or []) if isinstance(c, dict)]
         except Exception:  # noqa: BLE001
             pass
+    gaps = pr_context_gaps(pr_number, pr_meta, runs_resp)
+    if gaps:
+        # #84938 (run 49637999644): no PR context, and the verdict was "PASS, ready to land".
+        raise ValueError("GitHub answered without the PR context: " + "; ".join(gaps))
     return (
         pr_meta if isinstance(pr_meta, dict) else {},
         list(runs_resp.get("check_runs") or []) if isinstance(runs_resp, dict) else [],
