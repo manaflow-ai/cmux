@@ -6610,7 +6610,13 @@ jobs:
       # when the cert enters at x61.
       - name: Package unsigned app for signer shadow
         if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
-        run: mkdir -p prepared-app-handoff && tar -C "$(dirname "$CHANNEL_APP_PATH")" -czf prepared-app-handoff/cmux-prepared-app.tar.gz "$(basename "$CHANNEL_APP_PATH")"
+        run: |
+          set -eo pipefail
+          mkdir -p prepared-app-handoff
+          compressor=(gzip -1)
+          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 4 -6); fi
+          tar -C "$(dirname "$CHANNEL_APP_PATH")" -cf - "$(basename "$CHANNEL_APP_PATH")" |
+            "${compressor[@]}" > prepared-app-handoff/cmux-prepared-app.tar.gz
       - name: Record unsigned app digest for signer shadow
         if: *same-if-40
         env:
