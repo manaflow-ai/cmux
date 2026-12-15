@@ -26,7 +26,7 @@ _spec = spec_from_file_location("windowserver_harness", BENCH_DIR.parent / "cmux
 assert _spec and _spec.loader
 _harness = module_from_spec(_spec)
 _spec.loader.exec_module(_harness)
-from bench_launch import tag_of  # noqa: E402
+from bench_launch import account_home, tag_of  # noqa: E402
 import windowserver_gpu as gpu_module  # noqa: E402
 
 
@@ -123,6 +123,18 @@ class WindowServerTest(unittest.TestCase):
         body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
         exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), namespace)
         return namespace
+
+    def test_browser_log_uses_app_home_when_shell_home_is_redirected(self):
+        # Evaluate only the log path. Running the whole script would launch a tagged app.
+        path = BENCH_DIR.parent / "cmux-next/browser-idle-cost-live.py"
+        assignment = next(node for node in ast.parse(path.read_text()).body
+                          if isinstance(node, ast.Assign) and any(
+                              isinstance(target, ast.Name) and target.id == "CEF_LOG" for target in node.targets))
+        namespace = {"os": os, "account_home": account_home, "INFO": {"CFBundleIdentifier": "app.dev.bench"}}
+        with patch.dict(os.environ, HOME="/isolated"), patch("bench_launch.pwd.getpwuid",
+                                                            return_value=SimpleNamespace(pw_dir="/account")):
+            exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(path), "exec"), namespace)
+        self.assertEqual(namespace["CEF_LOG"], "/account/Library/Application Support/app.dev.bench/Chromium/cef.log")
 
     def test_retained_workspace_cycle_and_invalid_evidence(self) -> None:
         focused = ["source"]
