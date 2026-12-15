@@ -39,81 +39,60 @@ export const WAVE_STATE_ATTRIBUTE = "data-wave-state";
 /// The tick's parts the wave draws (threadMinimap.css).
 const PARTS = ["acpmux-minimap__bar", "acpmux-minimap__dot"];
 
-type TickEntry = { tick: HTMLElement; childCount: number; parts: HTMLElement[] };
-
-function collectParts(tick: HTMLElement): HTMLElement[] {
-  const parts: HTMLElement[] = [];
-  for (const part of tick.children) {
-    if (part instanceof HTMLElement && PARTS.some((name) => part.classList.contains(name))) parts.push(part);
-  }
-  return parts;
-}
-
-/// O(1) index of mounted tick elements and their animated parts, rebuilt only when the list's
-/// child window changes instead of running `list.querySelector` per tick on every 120Hz wave frame.
+/// The mounted ticks' animated parts by row, so a 120Hz wave frame reads a map instead of running
+/// `list.querySelector` per tick. A MutationObserver marks it stale on any change under the list
+/// (a tick mounted, replaced or renumbered, a part added), and the next read rebuilds it once.
 class TickPartsIndex {
   private list: HTMLElement | null = null;
-  private readonly entries = new Map<number, TickEntry>();
-  private childCount = -1;
-  private firstChild: Element | null = null;
-  private lastChild: Element | null = null;
+  private readonly entries = new Map<number, readonly HTMLElement[]>();
+  private observer: MutationObserver | undefined;
+  private stale = true;
 
   clear(): void {
+    this.observer?.disconnect();
+    this.observer = undefined;
     this.list = null;
     this.entries.clear();
-    this.childCount = -1;
-    this.firstChild = null;
-    this.lastChild = null;
+    this.stale = true;
   }
 
   partsFor(list: HTMLElement, index: number): readonly HTMLElement[] | undefined {
     if (list !== this.list) {
       this.clear();
       this.list = list;
-    }
-    let cached = this.entries.get(index);
-    if (cached && cached.tick.isConnected && cached.tick.dataset.tick === String(index)) {
-      if (cached.tick.childElementCount !== cached.childCount) {
-        cached.parts = collectParts(cached.tick);
-        cached.childCount = cached.tick.childElementCount;
+      const Observer = list.ownerDocument.defaultView?.MutationObserver;
+      if (Observer) {
+        this.observer = new Observer(() => {
+          this.stale = true;
+        });
+        this.observer.observe(list, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["data-tick"],
+        });
       }
-      return cached.parts;
     }
-    if (
-      list.childElementCount !== this.childCount ||
-      list.firstElementChild !== this.firstChild ||
-      list.lastElementChild !== this.lastChild
-    ) {
+    // Records not yet delivered (a change earlier in this task) count too. Without an observer every
+    // read rebuilds, as correct as the lookups it replaces.
+    if (!this.observer || this.observer.takeRecords().length > 0) this.stale = true;
+    if (this.stale) {
+      this.stale = false;
       this.reindex(list);
-      cached = this.entries.get(index);
-      if (cached && cached.tick.isConnected && cached.tick.dataset.tick === String(index)) return cached.parts;
     }
-    return undefined;
+    return this.entries.get(index);
   }
 
   private reindex(list: HTMLElement): void {
     this.entries.clear();
-    this.childCount = list.childElementCount;
-    this.firstChild = list.firstElementChild;
-    this.lastChild = list.lastElementChild;
-    const register = (tick: HTMLElement) => {
-      const raw = tick.dataset.tick;
-      if (raw === undefined) return;
-      const idx = Number(raw);
-      if (Number.isInteger(idx)) {
-        this.entries.set(idx, { tick, childCount: tick.childElementCount, parts: collectParts(tick) });
+    for (const tick of list.querySelectorAll<HTMLElement>("[data-tick]")) {
+      const index = Number(tick.dataset.tick);
+      if (!Number.isInteger(index) || this.entries.has(index)) continue;
+      const parts: HTMLElement[] = [];
+      for (const part of tick.children) {
+        if (part instanceof HTMLElement && PARTS.some((name) => part.classList.contains(name))) parts.push(part);
       }
-    };
-    for (const child of list.children) {
-      if (child instanceof HTMLElement && child.dataset.tick !== undefined) {
-        register(child);
-      } else if (child.firstElementChild instanceof HTMLElement && child.firstElementChild.dataset.tick !== undefined) {
-        register(child.firstElementChild);
-      }
-    }
-    // Fallback for synthetic DOM shapes where `[data-tick]` is nested deeper than `ol > li > button`.
-    if (this.entries.size === 0 && this.childCount > 0) {
-      for (const tick of list.querySelectorAll<HTMLElement>("[data-tick]")) register(tick);
+      this.entries.set(index, parts);
     }
   }
 }
