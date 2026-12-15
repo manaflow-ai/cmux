@@ -19,8 +19,8 @@ struct MacScreenDevicesSettingsCache {
     struct CachedDeviceRow {
         var platform: String
         var presence: String
-        var screenAction: MacScreenDevicesSettings.State.Device.ScreenAction?
-        var removeConfirm: MacScreenDevicesSettings.State.Device.Confirm
+        var screenAction: MacScreenDevicesSettings.State.ScreenAction?
+        var removeConfirm: MacScreenDevicesSettings.State.Confirm
     }
 
     typealias DevicePass = [DeviceRowKey: CachedDeviceRow]
@@ -80,23 +80,15 @@ struct MacScreenDevicesSettingsCache {
                 "seen": seen as Any,
             ], as: MacScreenDevicesSettings.Wire.Device.self)
             let confirm = row?.remove ?? [:]
-            let screenAction: MacScreenDevicesSettings.State.Device.ScreenAction? = row?.screen.map { screen in
-                MacScreenDevicesSettings.State.Device.ScreenAction(
-                    kind: screen.kind,
-                    title: screen.title.string,
-                    disabled: screen.disabled
-                )
-            }
-            let removeConfirm = MacScreenDevicesSettings.State.Device.Confirm(
-                title: confirm["title"]?.string ?? "",
-                body: confirm["body"]?.string ?? "",
-                confirm: confirm["confirm"]?.string ?? ""
-            )
             resolved = CachedDeviceRow(
                 platform: row?.platform.string ?? "",
                 presence: row?.presence.string ?? "",
-                screenAction: screenAction,
-                removeConfirm: removeConfirm
+                screenAction: row?.screen.map { .init(kind: $0.kind, title: $0.title.string, disabled: $0.disabled) },
+                removeConfirm: .init(
+                    title: confirm["title"]?.string ?? "",
+                    body: confirm["body"]?.string ?? "",
+                    confirm: confirm["confirm"]?.string ?? ""
+                )
             )
         }
         nextCache[key] = resolved
