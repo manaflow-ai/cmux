@@ -79,7 +79,22 @@ await requireBrowserLane("transcript-scroll-budget-browser.test.ts", async () =>
       page.evaluate(() => (window as unknown as { __scrolled: Promise<void> }).__scrolled.then(() => true)),
       new Promise<false>((resolve) => setTimeout(() => resolve(false), 2000)),
     ]);
-    if (!moved) throw new Error("scroll budget: a wheel step did not scroll the transcript");
+    if (!moved) {
+      const state = await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+        return {
+          scroller: !!scroller,
+          top: scroller?.scrollTop,
+          height: scroller?.scrollHeight,
+          client: scroller?.clientHeight,
+          rows: document.querySelectorAll(".acpmux-row").length,
+          seeded: "__seeded" in window,
+        };
+      });
+      throw new Error(
+        `scroll budget: a wheel step of ${dy} px did not scroll the transcript: ${JSON.stringify(state)}`,
+      );
+    }
     await clock.step(FRAME_MS);
   }
 
