@@ -16,16 +16,7 @@ phase_env=(SRCROOT="$PWD" CONFIGURATION=Release ARCHS="$archs"
   UNLOCALIZED_RESOURCES_FOLDER_PATH=cmux.app/Contents/Resources
   TARGET_TEMP_DIR="$RUNNER_TEMP/nightly-helper-bundle")
 [ -d "build-universal/Build/Products/Release/cmux.app/Contents/Resources" ] || { echo "no Release cmux.app to bundle into" >&2; exit 1; }
-if ! python3 scripts/ci/background_build.py join --state "$state" optchat-chief; then
-  # nightly tip-compile-red: no compile before the nightly builds the Chief (#81610 broke it on 2026-12-13 and six
-  # nightlies failed here in a row). A compiler error is the commit's: record it so the tick holds its descendants
-  # until one touches the failing file (request-nightly-next.sh, red_ancestor_holds).
-  if [[ "${BUILD_TRACK:-}" == nightly-next && -f scripts/ci/nightly_golden.py ]]; then
-    python3 -I scripts/ci/nightly_golden.py red --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
-      --log "$state/optchat-chief.log" --source "nightly OptChat Chief bundle" --alert || true
-  fi
-  exit 1
-fi
+python3 scripts/ci/background_build.py join --state "$state" optchat-chief
 env "${phase_env[@]}" CMUX_NEXT_OPTCHAT_CHIEF_BIN="${CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN:?}" \
   CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1 scripts/cmux-next/bundle-optchat-chief.sh
 # The iPhone host does not hold the nightly (Leo, 2026-11-25: "are we able to decouple"): a failed build
