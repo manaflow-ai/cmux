@@ -286,3 +286,39 @@ fn a_cursor_login_or_logout_changes_its_fingerprint_and_a_settings_edit_does_not
     assert_eq!(auth_fingerprint("cursor", &env).unwrap(), signed_out, "a logout");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Muse's launcher keeps its sign-in in `$MUSE_AUTH_PATH`, else
+/// `<XDG_CONFIG_HOME or ~/.config>/muse/auth.json`, one entry per provider under `providers` (the
+/// `muse` launcher script, Muse 1.4.28): a `muse login` there is a sign-in, and that file is what
+/// a login changes, so the probe that read Muse signed out runs again once it is written.
+#[test]
+fn a_muse_login_file_is_a_sign_in_and_watched_for_the_next_probe() {
+    let dir = home("muse-login");
+    let plain = env(&dir, &[]);
+    let file = dir.join(".config/muse/auth.json");
+    assert!(auth_file_paths("muse", &plain).contains(&file), "{:?}", auth_file_paths("muse", &plain));
+    write(&file, r#"{"schema_version": 1, "providers": {}}"#);
+    assert_eq!(auth("muse", "muse", &plain), None, "no provider is no sign-in");
+    write(&file, r#"{"schema_version": 1, "providers": {"meta": {"kind": "oauth"}}}"#);
+    assert_eq!(auth("muse", "muse", &plain), Some(Auth::SignedIn));
+    let named = dir.join("elsewhere/muse.json");
+    let moved = env(&dir, &[("MUSE_AUTH_PATH", named.to_str().unwrap())]);
+    assert_eq!(auth_file_paths("muse", &moved), vec![named.clone()]);
+    assert_eq!(auth("muse", "muse", &moved), None);
+    write(&named, r#"{"providers": {"meta": {}}}"#);
+    assert_eq!(auth("muse", "muse", &moved), Some(Auth::SignedIn));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `openclaw onboard` writes the `openclaw.json` OpenClaw's ACP bridge needs: that file is the
+/// one its setup changes, so the probe that read it not set up runs again once it is written.
+#[test]
+fn openclaws_setup_file_is_watched_for_the_next_probe() {
+    let dir = home("openclaw-setup");
+    let plain = env(&dir, &[]);
+    assert_eq!(auth_file_paths("openclaw", &plain), vec![dir.join(".openclaw/openclaw.json")]);
+    let state = dir.join("state");
+    let moved = env(&dir, &[("OPENCLAW_STATE_DIR", state.to_str().unwrap())]);
+    assert_eq!(auth_file_paths("openclaw", &moved), vec![state.join("openclaw.json")]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
