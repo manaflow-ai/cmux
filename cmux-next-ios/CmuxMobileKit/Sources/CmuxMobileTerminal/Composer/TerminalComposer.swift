@@ -22,6 +22,8 @@ struct TerminalComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     /// The finger on the field, for its drawn surface's touch light (`ComposerFieldSurface`).
     @State private var fieldPress = ComposerFieldPress()
+    /// What the attach menu's rows do (`TerminalAttachMenu`): kept for the composer's life.
+    @State private var attachActions = TerminalAttachActions()
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
@@ -45,7 +47,7 @@ struct TerminalComposer: View {
                         // The attach menu is built once (`TerminalAttachMenu`): a menu rebuilt while
                         // it is open drops the finger's highlight, so its rows could not be picked.
                         if model.attachmentsAvailable {
-                            TerminalAttachMenu(model: model, paste: { pasteFromClipboard() }).equatable()
+                            attachMenu
                         }
                         TerminalComposerVoiceButton(model: model)
                         fieldContainer
@@ -97,6 +99,15 @@ struct TerminalComposer: View {
             guard case .success(let urls) = result else { return }
             Task { await loadFiles(urls) }
         }
+    }
+
+    /// The attach menu, its Paste reaching it through one object kept for the composer's life
+    /// (`TerminalAttachActions`), never as a new closure: a closure is a new value on every redraw,
+    /// so the menu looked changed to SwiftUI and was built again.
+    private var attachMenu: some View {
+        let actions = attachActions
+        actions.paste = { pasteFromClipboard() }
+        return TerminalAttachMenu(model: model, actions: actions).equatable()
     }
 
     /// The text's inset from the field's leading edge.
@@ -306,6 +317,13 @@ struct TerminalComposer: View {
 }
 #endif
 
+/// What the attach menu's rows do in the composer: one instance for the composer's life (its
+/// `@State`), its Paste set again on each redraw to the composer's current one.
+@MainActor final class TerminalAttachActions {
+    /// The composer's Paste (it reads the pasteboard on the person's own tap).
+    var paste: @MainActor () -> Void = {}
+}
+
 /// The composer's paperclip menu, classic's order: Photo Library, Choose Files, Paste; then
 /// Camera, which cmux NEXT offers as well. Its rows never change while the page is open, so it
 /// is equal to any other for the same page and SwiftUI builds it once: the composer around it
@@ -314,10 +332,10 @@ struct TerminalComposer: View {
 /// model when tapped.
 struct TerminalAttachMenu: View, Equatable {
     let model: TerminalModel
-    /// The composer's Paste (it reads the pasteboard on the person's own tap).
-    let paste: @MainActor () -> Void
+    /// The composer's one actions object (the same instance on every redraw).
+    let actions: TerminalAttachActions
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model === rhs.model }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model === rhs.model && lhs.actions === rhs.actions }
 
     var body: some View {
         #if DEBUG
@@ -326,7 +344,7 @@ struct TerminalAttachMenu: View, Equatable {
         return Menu {
             Button("Photo Library", systemImage: "photo.on.rectangle") { model.showPhotoPicker = true }
             Button("Choose Files", systemImage: "folder") { model.showFileImporter = true }
-            Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+            Button("Paste", systemImage: "doc.on.clipboard") { actions.paste() }
             Section {
                 if TerminalCameraPicker.isAvailable {
                     Button("Camera", systemImage: "camera") { model.showCamera = true }

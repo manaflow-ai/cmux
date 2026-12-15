@@ -50,6 +50,8 @@ struct ChatComposer: View {
     /// Fork Conversation… in the picker's menu (the tab's destinations); nil: no row.
     var fork: (@MainActor () -> Void)?
     @State private var showPhotos = false
+    /// What the + menu's rows do (`ChatPlusMenu`): kept for the composer's life.
+    @State private var menuActions = ChatPlusMenuActions()
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
     @State private var showCamera = false
@@ -404,15 +406,19 @@ struct ChatComposer: View {
 
     /// Its own view, built again only when what it lists changes (`ChatPlusMenu`): the card
     /// redraws with every letter typed and with its other state (the queue, the running turn).
+    /// Its rows' actions reach it through one object kept for the composer's life, never as new
+    /// closures: a closure is a new value on every redraw, so the menu looked changed to SwiftUI
+    /// and was built again (iOS 27 did not always let `.equatable()` stop that).
     private var plusMenu: some View {
-        ChatPlusMenu(store: store, commands: commands, actions: ChatPlusMenu.Actions(
-            camera: { showCamera = true },
-            photos: { showPhotos = true },
-            files: { showFiles = true },
-            command: { name in
-                text = "/\(name) "
-                focus.wrappedValue = true
-            }))
+        let actions = menuActions
+        actions.camera = { showCamera = true }
+        actions.photos = { showPhotos = true }
+        actions.files = { showFiles = true }
+        actions.command = { name in
+            text = "/\(name) "
+            focus.wrappedValue = true
+        }
+        return ChatPlusMenu(store: store, commands: commands, actions: actions)
             .equatable()
     }
 
@@ -1165,28 +1171,30 @@ struct ChatComposerUsageRing: View {
     }
 }
 
+/// What the + menu's rows do, in the composer. One instance for the composer's life (its
+/// `@State`), its closures set again on each redraw to the composer's current ones: every field of
+/// `ChatPlusMenu` is then the same value from one redraw to the next.
+@MainActor final class ChatPlusMenuActions {
+    var camera: @MainActor () -> Void = {}
+    var photos: @MainActor () -> Void = {}
+    var files: @MainActor () -> Void = {}
+    /// A command picked: its name goes into the draft.
+    var command: @MainActor (String) -> Void = { _ in }
+}
+
 /// The chat composer's + menu: Camera, Photos, Files, then Plan Mode, Permission Mode and
 /// Commands. Equal to another for the same chat and commands, so the card's redraws (each letter
 /// typed, the queue, the running turn) leave it as it is: a menu rebuilt while it is open drops
 /// the finger's highlight and the tap with it. Its body reads the store's modes and the current
 /// one, so a mode list or a mode switch still rebuilds it.
 struct ChatPlusMenu: View, Equatable {
-    /// What its rows do, in the composer. Plain actions, not bindings: they take no part in
-    /// the comparison and carry no state of their own into this view.
-    struct Actions {
-        let camera: @MainActor () -> Void
-        let photos: @MainActor () -> Void
-        let files: @MainActor () -> Void
-        /// A command picked: its name goes into the draft.
-        let command: @MainActor (String) -> Void
-    }
-
     let store: AgentChatStore
     let commands: [ACPAvailableCommand]
-    let actions: Actions
+    /// The composer's one actions object (the same instance on every redraw).
+    let actions: ChatPlusMenuActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.store === rhs.store && lhs.commands == rhs.commands
+        lhs.store === rhs.store && lhs.actions === rhs.actions && lhs.commands == rhs.commands
     }
 
     var body: some View {
