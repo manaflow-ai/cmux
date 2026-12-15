@@ -26,6 +26,9 @@ final class SearchTabUITests: XCTestCase {
         for title in ["Chief", "Workspaces", "Settings"] {
             XCTAssertGreaterThan(search.frame.minX, bar.buttons[title].frame.maxX, "Search right of \(title)")
         }
+        // Apart, not one more tab: inline tab buttons abut each other (iOS 27 lays Search inline
+        // unless it is the bar's prominent tab).
+        XCTAssertGreaterThan(search.frame.minX - bar.buttons["Settings"].frame.maxX, 8, "Search apart from the tabs")
         sleep(1)
         attach(app, "search-bar-\(name)")
 
