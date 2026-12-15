@@ -416,6 +416,7 @@ import UIKit
         func step() async {
             rig.scroll.contentOffset.y -= 2
             await Self.frames(rig.window, 1)
+            usleep(200_000) // PROOF ONLY: one late frame, as a busy simulator gives
         }
         for _ in 0 ..< 3 { await step() }
         try #require(WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript did not read as moving")
