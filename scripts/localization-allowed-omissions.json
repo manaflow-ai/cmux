@@ -7263,12 +7263,6 @@
     "class": "brand",
     "source": "Muse Code"
   },
-  "home.engine.reactions.prompt": {
-    "source": "Instructions",
-    "identityLocales": {
-      "fr": "Instructions is the standard French noun for a prompt's instructions, spelled as in English; the translated entry is still required."
-    }
-  },
   "addDevice.platform.windows": {
     "class": "brand",
     "source": "Windows"
