@@ -855,6 +855,10 @@ workflow_source() { # REV FILE
       return 0
     fi
   fi
+  # Then with no API call and no gh: git ls-remote, then raw.githubusercontent.com at that commit. 2026-12-15:
+  # through gh api this read waited on the gh-quota hub's judgment, and a host with no local git refused cmux#80968
+  # when the hub could not give one.
+  python3 "$script_dir/ci/merge_check_paths.py" public-read "$repo" "$rev" "$path" 2>/dev/null && return 0
   GLAEDA_GH_ALLOW_API_SOURCE=1 gh api "repos/$repo/contents/$path?ref=$rev" -H 'Accept: application/vnd.github.raw' 2>/dev/null
 }
 workflow_on_base() {
