@@ -36,7 +36,7 @@ struct StoreIndexRebuildPerfTests {
                     var tab = TabSnapshot(
                         surface: surface,
                         tabResourceID: ResourceID(rawValue: "tab_\(s)"),
-                        terminalID: TerminalID(rawValue: s),
+                        terminalID: TerminalID(rawValue: "term_id_\(s)"),
                         terminalResourceID: termRes,
                         kind: isAgent ? .conversation : .pty
                     )
