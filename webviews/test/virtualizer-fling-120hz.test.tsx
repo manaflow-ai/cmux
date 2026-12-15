@@ -10,7 +10,11 @@ import { JSDOM } from "jsdom";
 import { act, useImperativeHandle, useRef, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
-import { useChatVirtualizer, type ChatVirtualizerHandle } from "../src/ui/useChatVirtualizer";
+import type { ChatVirtualizerHandle } from "../src/ui/useChatVirtualizer";
+import { importWithDom } from "./support/importWithDom";
+
+// Loaded with a document in place (test/import-order-lint.test.ts): this file installs its own DOM per test.
+const { useChatVirtualizer } = await importWithDom(() => import("../src/ui/useChatVirtualizer"));
 
 setDefaultTimeout(30_000);
 
