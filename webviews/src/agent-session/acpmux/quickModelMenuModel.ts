@@ -439,7 +439,8 @@ export type QuickFamilies = {
   onPick(model: QuickModel): boolean | void;
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
-  onLaunch?(id: string): void;
+  /// False when the harness refused the launch (signed out, needs setup): the menu stays open.
+  onLaunch?(id: string): boolean | void;
   /// A started chat's pick of another harness's model (or launch route, `id` absent), held as its
   /// next message's target (forkHold.ts): its row is the checked one and its tab opens first, and
   /// the columns' settings show its `effort` and `fast`.

@@ -23,6 +23,48 @@ def nonblank(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def lifecycle_readback_errors(name, case, expected_parent):
+    """Check declared identity readbacks, not the truth of the native observations."""
+    errors = []
+    readback = case.get("readback")
+    snapshots = {}
+    for phase in ("before", "after"):
+        snapshot = readback.get(phase) if isinstance(readback, dict) else None
+        if not isinstance(snapshot, dict):
+            errors.append(f"{name}: {phase} readback required")
+            continue
+        roles = {}
+        for role in ("parent", "child"):
+            item = snapshot.get(role)
+            if (not isinstance(item, dict) or not nonblank(item.get("instance_id"))
+                    or not nonblank(item.get("generation")) or not isinstance(item.get("commit"), str)
+                    or not SHA.fullmatch(item["commit"])):
+                errors.append(f"{name}: {phase} {role} invalid identity")
+                continue
+            roles[role] = (item["instance_id"], item["generation"], item["commit"])
+            if role == "parent" and item["commit"] != expected_parent:
+                errors.append(f"{name}: {phase} parent commit mismatch")
+        if len(roles) == 2:
+            if roles["parent"][0] == roles["child"][0]:
+                errors.append(f"{name}: {phase} roles share an instance_id")
+            if roles["parent"][1] == roles["child"][1]:
+                errors.append(f"{name}: {phase} roles share a generation")
+            snapshots[phase] = roles
+    if len(snapshots) != 2:
+        return errors
+    before, after = snapshots["before"], snapshots["after"]
+    if before["parent"] != after["parent"]:
+        errors.append(f"{name}: parent identity changed")
+    old, new = before["child"], after["child"]
+    if (old[0], old[2]) != (new[0], new[2]):
+        errors.append(f"{name}: child identity or commit changed")
+    if name == "detach_reattach" and old[1] != new[1]:
+        errors.append(f"{name}: child generation changed")
+    if name == "child_crash" and old[1] == new[1]:
+        errors.append(f"{name}: child recovery generation unchanged")
+    return errors
+
+
 def validate(receipt, root, expected_parent):
     errors = []
     if not isinstance(receipt, dict):
@@ -50,6 +92,8 @@ def validate(receipt, root, expected_parent):
         if (type(duration) not in (int, float) or duration < 0
                 or duration > 1e12 or not math.isfinite(duration)):
             errors.append(f"{name}: invalid duration_s")
+        if name in ("detach_reattach", "child_crash"):
+            errors.extend(lifecycle_readback_errors(name, case, expected_parent))
         paths = case.get("artifacts")
         if not isinstance(paths, list) or not paths:
             errors.append(f"{name}: artifacts required")

@@ -24,9 +24,11 @@ const PER_MODEL_FAMILIES: [&str; 2] = ["opencode", "pi"];
 
 /// The longest the walk runs, inside the probe's own 50 s bound: about 60 selections a second
 /// were measured, so a few hundred models fit with room for a slow machine.
+// timeout: a bounded background walk; past it the probe keeps the levels read so far.
 const WALK_BUDGET: Duration = Duration::from_secs(20);
 
 /// The longest one selection waits for its answer.
+// timeout: one unanswered selection must not hold the whole walk; the model keeps no levels.
 const STEP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Whether `family` names a model's levels only once that model is selected.
