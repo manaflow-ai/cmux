@@ -154,14 +154,25 @@ grep -q '^probe open .* B 6 term$' "$calls" || die "read: no measured launch"
 # Production-reader arm: runs exactly the bundle's helper, retains its report, measures the whole process.
 reader="$LB_ROOT/copy/cmux NEXT.app/Contents/Resources/bin/cmux-launch-preread"
 mkdir -p "$(dirname "$reader")"
-printf '#!/usr/bin/env bash\necho "preread $*" >>"%s"\necho '\''{"bytes":15000,"stop":"done"}'\''\n' "$calls" >"$reader"
+printf '#!/usr/bin/env bash\necho "preread $*" >>"%s"\necho "$FAKE_REPORT"\n' "$calls" >"$reader"
+export FAKE_REPORT
+FAKE_REPORT='{"event":"cmux-launch-preread","bundle":"'"$LB_ROOT"'/copy/cmux NEXT.app","total_bytes":15000,"stop":"byte_cap","files":[{"status":"partial","bytes":15000}]}'
 chmod +x "$reader"
 : >"$calls"
 out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)" || die "preread failed: $out"
 grep -q '^preread $' "$calls" || die "preread: helper did not run with default caps"
 grep -q '^LB-PREREAD .* wall_ms=120 cpu_ms=60 maxrss=1179648$' < <(printf '%s\n' "$out") || die "preread: cost row: $out"
-grep -q '^LB-PREREAD-REPORT .* {"bytes":15000,"stop":"done"}$' < <(printf '%s\n' "$out") || die "preread: missing JSON: $out"
+grep -Fxq "LB-PREREAD-REPORT reboot=3 arm=preread $FAKE_REPORT" < <(printf '%s\n' "$out") || die "preread: missing JSON: $out"
 grep -q '^LB-READ ' < <(printf '%s\n' "$out") && die "preread: also ran uncapped cat"
+# The reader exits zero even when it did no work. A capped dry run also reports positive bytes.
+for bad in '{"stop":"no_bundle"}' 'invalid' "${FAKE_REPORT/partial/planned}" "${FAKE_REPORT/NEXT.app/Other.app}"; do
+  : >"$calls"
+  set +e; out="$(FAKE_REPORT="$bad" FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3 2>&1)"; rc=$?; set -e
+  [[ $rc == 3 && "$out" == *"invalid cmux-launch-preread report"* ]] || die "preread: accepted invalid report: $out"
+  [[ "$out" == *"LB-PREREAD-REPORT reboot=3 arm=preread $bad"* ]] || die "preread: lost report: $out"
+  [[ "$out" != *"LB-PREREAD reboot="* ]] || die "preread: recorded a cost: $out"
+  grep -q '^probe open' "$calls" && die "preread: launched after invalid report"
+done
 chmod -x "$reader"
 : >"$calls"
 set +e; out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)"; rc=$?; set -e
