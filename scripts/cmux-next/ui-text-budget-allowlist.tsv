@@ -98,6 +98,12 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings	b
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings	backdrop.rembrandt-storm-galilee.title	7	6
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/Localizable.xcstrings	backdrop.velde-small-ship-storm.title	8	6
 Packages/macOS/CmuxNext/Sources/CmuxNextFocusUI/Resources/ActionLatencyHUD.xcstrings	actionLatencyHUD.header	7	6
+# existing copy, over limit at check's introduction: home.chiefOnboarding.followUp.line
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/Resources/Localizable.xcstrings	home.chiefOnboarding.followUp.line	14	12
+# existing copy, over limit at check's introduction: home.chiefOnboarding.harness.noneReady
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/Resources/Localizable.xcstrings	home.chiefOnboarding.harness.noneReady	27	12
+# existing copy, over limit at check's introduction: home.chiefOnboarding.memory.line
+Packages/macOS/CmuxNext/Sources/CmuxNextHome/Resources/Localizable.xcstrings	home.chiefOnboarding.memory.line	13	12
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/Resources/Localizable.xcstrings	home.composer.attach.invalidName	7	6
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/Resources/Localizable.xcstrings	home.firstRun.hero.body	31	25
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/Resources/Localizable.xcstrings	home.firstRun.intro	41	25
@@ -107,6 +113,8 @@ Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/Resources/Home.xcstrings	home
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/Resources/Home.xcstrings	home.engine.renameInvalidName	10	6
 Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/Resources/HostedChief.xcstrings	home.chief.hostedBrainFailed	21	20
 Packages/macOS/CmuxNext/Sources/CmuxNextImportSuggestions/Resources/ImportSuggestions.xcstrings	importSuggestions.settings.empty	15	10
+# existing copy, over limit at check's introduction: layout.dockEmpty.explainer
+Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Resources/Localizable.xcstrings	layout.dockEmpty.explainer	18	10
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/Resources/CmuxRemote.xcstrings	remote.confirm.shareOther.title	7	6
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/Resources/Localizable.xcstrings	devices.error.invalidAction	8	6
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/Resources/Localizable.xcstrings	devices.relay.checkNone	17	10
@@ -160,12 +168,16 @@ Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/Localizable.xcstrings	
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/Localizable.xcstrings	updater.pulled.nothingKept	12	10
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/Localizable.xcstrings	updater.secondCopy.switchLine	14	12
 Packages/macOS/CmuxNext/Sources/CmuxNextWorkspaceNaming/Resources/WorkspaceNaming.xcstrings	workspaceNaming.nameFromActivity.oldDaemon	14	6
+# existing copy, over limit at check's introduction: mobile.transport.tailscale.footerUp
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/Resources/Localizable.xcstrings	mobile.transport.tailscale.footerUp	37	25
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/Resources/Localizable.xcstrings	chiefCall.status.microphoneDenied	14	12
 schemas/settings/source/sidebar.json	settings.sidebar.priorityView.enabled.summary	11	10
 webviews/src/agent-session/acpmux/Localizable.xcstrings	agentPair.paused.alternating	15	12
 webviews/src/agent-session/acpmux/Localizable.xcstrings	agentPair.paused.cap	17	12
 webviews/src/agent-session/acpmux/Localizable.xcstrings	agentPair.paused.repeating	16	12
 webviews/src/agent-session/acpmux/Localizable.xcstrings	composer.cloudStartingPlaceholder	7	6
+# existing copy, over limit at check's introduction: githubCloudSetup.local.description
+webviews/src/agent-session/acpmux/Localizable.xcstrings	githubCloudSetup.local.description	28	25
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelChecks	9	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelFailing	11	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepo	27	25
