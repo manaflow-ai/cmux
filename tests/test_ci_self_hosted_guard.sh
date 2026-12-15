@@ -1083,9 +1083,13 @@ check_no_github_hosted_runners() {
     # spill or owned label may pick its runner (tests/test_ci_fork_runner_routing.py, outsider-triggered rows): a
     # fork's code never reaches the fleet. It holds a read-only token, no secret, and runs base tooling only (#79808).
     "backend-migrations.yml:    runs-on: ubuntu-24.04 # github-hosted-required: pull_request_target runs a fork's pull request"
+    # Short PR private-names gate runs hosted on pull_request so PRs never queue behind the shared pool.
+    "private-names.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR private-names check runs hosted so PRs never wait behind the shared pool"
     # Dispatch-only Intel compatibility leg; Blacksmith has no Intel macOS image.
     # GitHub retired macos-14, so it is no longer an exception (#17068).
     "ci-macos-compat.yml:          - os: macos-15-intel"
+    # Short PR path router runs hosted on pull_request so PRs never queue behind the shared pool.
+    "cmux-next.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: short PR path router runs hosted so PRs never wait behind the shared pool"
     # The nightly publishers' operator switch: `vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04'` only compares the
     # variable with that word (cmux#40221); equal, the publishers take the one-job cmux-need-secret-nightly VM. No
     # branch picks a GitHub-hosted label (scripts/ci/check_no_hosted_runs_on.py reads the expression).

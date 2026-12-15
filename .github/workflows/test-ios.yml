@@ -346,7 +346,7 @@ jobs:
               glaeda-*)
                 {
                   echo "retry_label=$label"
-                  printf 'retry_runs_on=["%s","glaeda-ios-sim"]\n' "$label"
+                  printf 'retry_runs_on=["%s","mac-ios-sim"]\n' "$label"
                 } | tee -a "$GITHUB_OUTPUT"
                 ;;
               *)

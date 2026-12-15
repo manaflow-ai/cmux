@@ -28,12 +28,20 @@ import { markDiffOpen } from "../diff-viewer/openTiming";
 let stopFollowingEmpty: (() => void) | undefined;
 
 /** The config the classic host (and the dev server) embeds in the page, or null. */
-function readEmbeddedConfig(): DiffViewerConfig | null {
-  const element = document.getElementById("cmux-diff-viewer-config");
+export function readEmbeddedConfig(doc: Document = document): DiffViewerConfig | null {
+  const element = doc.getElementById("cmux-diff-viewer-config");
   if (!element?.textContent) {
     return null;
   }
-  return JSON.parse(element.textContent);
+  try {
+    const parsed: unknown = JSON.parse(element.textContent);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as DiffViewerConfig;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -74,7 +82,10 @@ export function mountDiffSurface(rootElement: HTMLElement): Promise<void> {
         applyDiffViewerAppearance(resolveDiffViewerAppearance(config.payload?.appearance)),
       );
       installSolidBackdrop();
-      return empty.pickDiffConfig(rootElement, page, { labels: config.payload?.labels, lost: empty.parseDiffLost(config) });
+      return empty.pickDiffConfig(rootElement, page, {
+        labels: config.payload?.labels,
+        lost: empty.parseDiffLost(config),
+      });
     },
   ).then(() => undefined);
 }

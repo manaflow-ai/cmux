@@ -9,7 +9,6 @@
 //! The person, 2026-12-13, on Claude Opus 5.5 under Grok: "why does composer 2.5 and claude
 //! opus 5.5 not have thinking here". Composer 2.5 lists no levels, so it keeps none.
 use super::*;
-use cmux_json::JsonSet as _;
 
 /// The marker on the effort option made up here, never sent back to the agent.
 const MARK: &str = "_cmuxModelMetaEffort";
