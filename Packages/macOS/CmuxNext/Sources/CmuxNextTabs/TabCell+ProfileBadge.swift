@@ -3,16 +3,12 @@ import CmuxNextDesign
 import QuartzCore
 
 /// The browser profile dot of a tab whose profile differs from the one its
-/// workspace gives new tabs (plans/cmux-next/data-model.md section 5). Only a
-/// profile with a color draws one: a colorless profile draws no mark (Leo
-/// 2026-12-15: "why is there this empty dot circle on the right in the chief
-/// web page tabs? should we remove them?"); its name stays in the hover card
-/// and in VoiceOver, which read `item.profileBadge`.
+/// workspace gives new tabs (plans/cmux-next/data-model.md section 5).
 extension TabCell {
     static let profileDotSize: CGFloat = 6
 
     func updateProfileBadge() {
-        guard item.profileBadge?.color != nil else {
+        guard item.profileBadge != nil else {
             profileLayer?.removeFromSuperlayer()
             profileLayer = nil
             return
@@ -29,10 +25,20 @@ extension TabCell {
     }
 
     /// theme-scoped: callers run it inside `themeScope.perform`.
-    /// Fills the dot with the profile's color.
+    /// A colored profile fills the dot; a profile without a color draws a
+    /// ring, so it never reads as the unread dot.
     func applyProfileDotColors() {
-        guard let dot = profileLayer, let color = item.profileBadge?.color else { return }
-        dot.backgroundColor = color.markColor.cgColor
+        guard let dot = profileLayer else { return }
+        if let color = item.profileBadge?.color {
+            dot.backgroundColor = color.markColor.cgColor
+            dot.borderWidth = 0
+        } else {
+            // A ring; with appearance.borders none a faint fill instead
+            // (still unlike the solid unread dot).
+            dot.backgroundColor = Borders.drawsLines ? nil : Palette.textTertiary.withAlphaComponent(0.45).cgColor
+            dot.borderWidth = Metrics.lineWidth(1)
+            dot.borderColor = Palette.textTertiary.cgColor
+        }
     }
 
     /// Places the dot at the end of the title area when the title keeps a
