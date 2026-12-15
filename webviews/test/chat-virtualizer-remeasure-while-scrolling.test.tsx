@@ -5,7 +5,7 @@
 // estimate and the rows after it drew over the image until the chat was opened again.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { act, useImperativeHandle, useRef, type Ref } from "react";
+import { act, startTransition, useImperativeHandle, useRef, type Ref } from "react";
 import type { Root } from "react-dom/client";
 import { resizeObservers } from "./support/resizeObservers";
 import { teardownDom } from "./support/domTeardown";
@@ -63,11 +63,13 @@ function Harness({
   drawn = DRAWN,
   height = 400,
   renderVirtualItems = false,
+  suspend,
 }: {
   probe: Ref<Probe>;
   drawn?: number[];
   height?: number;
   renderVirtualItems?: boolean;
+  suspend?: () => never;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLElement[]>([]);
@@ -85,6 +87,7 @@ function Harness({
     initialRect: { width: 600, height },
   });
   useImperativeHandle(probe, () => ({ handle, scroller: scroller.current, rows: rows.current }));
+  suspend?.();
   const rendered = renderVirtualItems ? handle.virtualItems.map(({ index }) => index) : drawn.map((_, index) => index);
   return (
     <div ref={scroller} style={{ height, overflow: "auto" }}>
@@ -268,6 +271,24 @@ test("a visible reply growing in scrollback moves the next row before the observ
       deliver([{ target: rows[1]! }, { target: rows[2]! }]);
       // Check the committed placement before act flushes deferred renders.
       expect(nextTop()).toBe(232);
+      expect(element.scrollTop).toBe(50);
+    });
+    // A pending render has installed new virtualizer options but cannot run its layout
+    // effects. The mounted rows must still move before the browser paints.
+    const pending = new Promise<never>(() => {});
+    let attempted = false;
+    const suspend = (): never => {
+      attempted = true;
+      throw pending;
+    };
+    await act(async () => {
+      startTransition(() => root!.render(<Harness probe={probe} drawn={drawn} height={200} suspend={suspend} />));
+    });
+    expect(attempted).toBe(true);
+    drawn[1] = 84;
+    act(() => {
+      deliver([{ target: rows[1]! }]);
+      expect(nextTop()).toBe(241);
       expect(element.scrollTop).toBe(50);
     });
     drawn[7] = 102;

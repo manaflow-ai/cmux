@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   observeElementOffset,
@@ -254,6 +255,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
   const visibleGrowth = useRef(false);
+  const [, updatePlacement] = useState(0);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   useLayoutEffect(() => {
@@ -293,6 +295,14 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         }
       }
       return size;
+    },
+    // TanStack notifies once after measuring the whole batch. Without a scroll correction
+    // React can defer its render past paint while the next line still sits inside the reply.
+    // Supply the callback on every render, including renders that suspend before commit.
+    onChange: (_instance, sync) => {
+      if (!visibleGrowth.current) return;
+      visibleGrowth.current = false;
+      if (!sync) flushSync(() => updatePlacement((revision) => revision + 1));
     },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
@@ -347,22 +357,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         onProgrammaticWriteRef.current?.(el.scrollTop);
       }
     },
-  });
-
-  // React Virtual normally flushes only scroll corrections. A visible reply can grow over
-  // the following line without changing scrollTop. Promote the batch's existing notification
-  // so the new positions commit before paint, with one render for all entries.
-  useLayoutEffect(() => {
-    const resolved = virtualizer.options;
-    const notify = resolved.onChange;
-    resolved.onChange = (instance, sync) => {
-      const growth = visibleGrowth.current;
-      visibleGrowth.current = false;
-      notify(instance, sync || growth);
-    };
-    return () => {
-      resolved.onChange = notify;
-    };
   });
 
   // The scroll-up bench's probe (`resizeMovesScroll`): virtual-core reads the size-change rule from the instance, not
