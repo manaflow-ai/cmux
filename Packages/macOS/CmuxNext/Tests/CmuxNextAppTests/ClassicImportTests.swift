@@ -34,7 +34,7 @@ struct ClassicImportTests {
         let plan = ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 0, cleanupWorkspaces: 2),
                                         bundleID: "com.cmuxterm.app", savedAt: 1, classicRunning: false)
         let lines = plan.promptLines()
-        #expect(lines.last == ClassicImportPreviewStrings.interruptedClose(2), "\(lines)")
+        #expect(lines == [ClassicImportPreviewStrings.interruptedClose(2)], "\(lines)")
         // One prompt for the launch and Settings › Import: the same lines, and its Cancel reads Not Now.
         let spec = plan.dialogSpec()
         #expect(spec.lines == lines && spec.cancelButton?.title == ClassicImportPreviewStrings.notNow)
@@ -326,7 +326,7 @@ struct ClassicImportTests {
             $0.spec.identifier == "cmux.dialog.classicImport"
         }, "classic import showed no preview")
         #expect(preview.spec.title == ClassicImportPreviewStrings.consentTitle)
-        #expect(preview.spec.lines.count >= 2 && preview.spec.lines.allSatisfy { !$0.isEmpty }, "\(preview.spec.lines)")
+        #expect(preview.spec.lines == [ClassicImportPreviewStrings.consentLine], "\(preview.spec.lines)")
         #expect(preview.spec.defaultButton?.id == ClassicImportConfirmation.importButton)
         #expect(preview.spec.cancelButton?.id == "cancel")
         #expect(try await connection.listWorkspaces().workspaces.count == before,
