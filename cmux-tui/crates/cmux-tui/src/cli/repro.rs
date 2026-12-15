@@ -162,7 +162,7 @@ fn create_verb(words: &[String]) -> Result<i32, String> {
         capsule.id,
         capsule.observed.exit_code,
         capsule.observed.duration_ms,
-        &capsule.repo.base_sha[..12.min(capsule.repo.base_sha.len())],
+        short_sha(&capsule.repo.base_sha),
         capsule.diff_files.len()
     );
     for line in &capsule.expected.signature {
@@ -216,7 +216,7 @@ fn show_verb(words: &[String]) -> Result<i32, String> {
         c.observed.exit_code, c.observed.duration_ms, c.observed.os, c.observed.arch
     );
     for (f, sha) in &c.fingerprint.files {
-        let _ = writeln!(o, "lockfile  {f} {}", &sha[..12.min(sha.len())]);
+        let _ = writeln!(o, "lockfile  {f} {}", short_sha(sha));
     }
     for (t, v) in &c.fingerprint.tools {
         let _ = writeln!(o, "tool      {t}: {v}");
@@ -333,4 +333,26 @@ fn shell_join(words: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// At most the first 12 Unicode scalar values of a revision or hash string,
+/// never slicing inside a multi-byte UTF-8 codepoint.
+pub(crate) fn short_sha(s: &str) -> &str {
+    match s.char_indices().nth(12) {
+        Some((end, _)) => &s[..end],
+        None => s,
+    }
+}
+
+#[cfg(test)]
+mod short_sha_tests {
+    use super::*;
+
+    #[test]
+    fn short_sha_preserves_multibyte_utf8_boundaries() {
+        assert_eq!(short_sha("0123456789abcdef"), "0123456789ab");
+        assert_eq!(short_sha("short"), "short");
+        assert_eq!(short_sha("0123456789🚀rest"), "0123456789🚀r");
+        assert_eq!(short_sha("哈希值测试数据一二三四五六七"), "哈希值测试数据一二三四五");
+    }
 }

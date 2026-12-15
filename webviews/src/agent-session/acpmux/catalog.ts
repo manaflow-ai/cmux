@@ -108,7 +108,7 @@ export class HarnessCatalogCache {
 /// and stays, and so does a confirmed chat-start refusal (`refusalConfirmed`: sign-in, auth).
 export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
   return catalog.map((entry) => {
-    if (!entry.probeFailed || entry.refusalConfirmed) return entry;
+    if (!entry.probeFailed || entry.refusalConfirmed || entry.signInRefusal) return entry;
     const { unavailable: _unavailable, probeFailed: _probeFailed, signInRefusal: _signInRefusal, ...rest } = entry;
     return { ...rest, checking: true as const };
   });
@@ -180,9 +180,10 @@ export function useRefreshOnPickerOpen(shown: boolean) {
           predicate: (query) => {
             if (includeStale && query.isStale()) return true;
             const rows = query.state.data as HarnessCatalog | undefined;
-            return rows?.some((row) =>
-              row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row)),
-            ) ?? false;
+            return (
+              rows?.some((row) => row.checking || (row.id === "grok" && !row.unavailable && !probedModels(row))) ??
+              false
+            );
           },
         },
         { cancelRefetch: false },

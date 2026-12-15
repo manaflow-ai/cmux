@@ -1360,3 +1360,5 @@ mod grok;
 mod sign_in;
 #[path = "probe_signed_out_tests.rs"]
 mod signed_out;
+#[path = "probe_omp_kiro_tests.rs"]
+mod omp_kiro;

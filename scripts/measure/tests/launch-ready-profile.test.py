@@ -71,6 +71,42 @@ class SavedSamplesTests(unittest.TestCase):
                       "spans (ms): main_start..window_on_screen 2, window_on_screen..first_window_frame_committed 0", lines)
         self.assertIn("LR-PROFILE head self     2.0 ms CGFontGetDescriptor", lines)
 
+    def test_first_frame_phases(self):
+        marks = {
+            "main_start": 1.0,
+            "window.display_done": 2.0,
+            "window.flush_done": 3.0,
+            "frame.loop_1": 4.0,
+            "frame.loop_2": 5.0,
+            "frame.loop_3": 6.0,
+            "frame.loop_4": 7.0,
+            "first_window_frame_committed": 8.0,
+        }
+        samples = [(i * 1_000_000, 1_000_000, [("work", "cmux", "0x1")]) for i in range(1, 9)]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            module.report("head", samples, 0, marks, 1.5, 8.0)
+        lines = buf.getvalue().splitlines()
+        self.assertIn("LR-PROFILE head phase window.flush_done..frame.loop_1 1.0 ms of 1 ms wall", lines)
+        self.assertFalse(any(" interval " in line for line in lines))
+
+    def test_flush_to_loop_includes_interleaved_launch_marks(self):
+        marks = {
+            "window.ordered_front": 1.0, "window.display_done": 2.0, "window.flush_done": 3.0,
+            "first_window_flushed": 4.0, "frame.loop_1": 9.0, "first_window_frame_committed": 10.0,
+        }
+        samples = [(i * 1_000_000, 1_000_000, [("work", "cmux", "0x1"), ("caller", "cmux", "0x2")])
+                   for i in range(1, 11)]
+        run = {"window_on_screen": 6.0, "marks": marks}
+        module.save(self.path, samples, 0, 10, {}, run, "head")
+        lines = self.output()
+        self.assertIn("LR-PROFILE head total 10.0 ms sampled on the main thread, 0..10 ms", lines)
+        self.assertIn("LR-PROFILE head phase window.ordered_front..window.display_done 1.0 ms of 1 ms wall", lines)
+        self.assertIn("LR-PROFILE head phase first_window_flushed..window_on_screen 2.0 ms of 2 ms wall", lines)
+        self.assertIn("LR-PROFILE head interval window.flush_done..frame.loop_1 6.0 ms of 6 ms wall", lines)
+        self.assertIn("LR-PROFILE head span window.flush_done..frame.loop_1 self     6.0 ms work", lines)
+        self.assertIn("LR-PROFILE head span window.flush_done..frame.loop_1 incl     6.0 ms caller", lines)
+
     def test_names_from_the_dsym_symbol_table(self):
         # 0x10245f24c is the call's return address: 0x10015f24b at the link address, inside the first symbol.
         nm = os.path.join(self.tmp.name, "llvm-nm")
