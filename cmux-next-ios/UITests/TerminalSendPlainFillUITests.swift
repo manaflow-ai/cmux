@@ -141,16 +141,21 @@ final class TerminalSendPlainFillUITests: XCTestCase {
             XCTFail("\(look) \(state): no send button")
             return
         }
-        let circle = send.screenshot()
-        let zoom = XCTAttachment(screenshot: circle)
+        // The circle is cut from the same screenshot as the screen, at the frame read right after it:
+        // `send.screenshot()` is a second capture, and when an upload finished between the two (the
+        // label goes "Uploading attachments" to "Send") it came back as the whole screen, so the ring
+        // read the terminal behind it (testSendingDark, 2026-12-15).
+        let frame = send.frame
+        let circle = try Self.crop(screen.image, to: frame)
+        let zoom = XCTAttachment(image: circle)
         zoom.name = "\(look)-\(state)-send"
         zoom.lifetime = .keepAlways
         add(zoom)
 
-        let ring = try Self.ringLumas(circle.image)
+        let ring = try Self.ringLumas(circle)
         let spread = (ring.max() ?? 0) - (ring.min() ?? 0)
         let mean = ring.reduce(0, +) / Double(max(ring.count, 1))
-        let note = XCTAttachment(string: String(format: "frame %@\nring luma mean %.1f spread %.1f\n%@", "\(send.frame)",
+        let note = XCTAttachment(string: String(format: "frame %@\nring luma mean %.1f spread %.1f\n%@", "\(frame)",
                                                 mean, spread, ring.map { String(format: "%.0f", $0) }.joined(separator: " ")))
         note.name = "\(look)-\(state)-ring"
         note.lifetime = .keepAlways
@@ -158,6 +163,16 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         if strict {
             XCTAssertLessThanOrEqual(spread, 10, "\(look) \(state): the send circle is one plain fill, not glass (ring \(ring))")
         }
+    }
+
+    /// The part of a screenshot under `frame` (points), at the screenshot's own scale.
+    private static func crop(_ image: UIImage, to frame: CGRect) throws -> UIImage {
+        let cg = try XCTUnwrap(image.cgImage)
+        let scale = CGFloat(cg.width) / image.size.width
+        let pixels = CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale)
+            .integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        let cut = try XCTUnwrap(cg.cropping(to: pixels), "the send circle's frame \(frame) is on the screen")
+        return UIImage(cgImage: cut, scale: scale, orientation: .up)
     }
 
     /// Rec. 709 lumas (0-255) at 16 points on rings 80% and 88% of the way out from the circle's centre:
