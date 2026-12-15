@@ -7103,7 +7103,20 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      - *x1
+      # The builder already has a Mac; a slow optional historical lookup must yield to its local build.
+      - &inline-helper-reuse
+        name: Find an earlier helper with the same inputs
+        id: reuse
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_HELPER_LOOKUP_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ github.token }}
+          CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: '20'
+          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+        run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
       - *one-zig-kept
       - name: Cache Zig packages
         if: *same-if-23
@@ -7370,7 +7383,7 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x1
+      - *inline-helper-reuse
       - *x2
       - *one-zig-kept
       - name: Restore Zig packages
