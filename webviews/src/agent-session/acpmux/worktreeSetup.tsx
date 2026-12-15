@@ -11,6 +11,7 @@
 // this worktree only, and Run Setup approves that recipe (`git.worktree.setup.run` with `approve`,
 // its fingerprint). A failed, timed-out or interrupted setup offers Retry, which runs it again.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BottomPin } from "../../ui/bottomPin";
 import { usePageNow } from "../../ui/pageClock";
 import { isFinalSetupState, type ResolvedWorktreeRecipe } from "../../worktreeRecipe";
 import { AlertCircle, Check, ChevronDown, ChevronRight, Spinner } from "./conversation/icons";
@@ -103,11 +104,16 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
       ? undefined
       : setupStatus(run.state);
   const log = useRef<HTMLPreElement>(null);
-  const pinned = useRef(true);
+  // Whether the reader is at the log's bottom, which new output keeps them at: a scroll is decided at
+  // the next output or frame, with no layout read in the scroll event (ui/bottomPin.ts).
+  const [pin] = useState(() => new BottomPin(8));
   useLayoutEffect(() => {
     const element = log.current;
-    if (element && pinned.current) element.scrollTop = element.scrollHeight;
-  }, [view.output]);
+    if (!element) return;
+    if (pin.pinnedAt(element)) element.scrollTop = element.scrollHeight;
+    pin.measure(element);
+  }, [view.output, pin]);
+  useEffect(() => () => pin.dispose(), [pin]);
   return (
     <div className="acpmux-worktree-setup__details acpmux-cloud-start">
       <div className="acpmux-cloud-start__checklist">
@@ -141,10 +147,7 @@ export function SetupDetails({ view, now, hasScript }: { view: SetupView; now: n
         <pre
           ref={log}
           className="acpmux-worktree-setup__output selectable"
-          onScroll={(event) => {
-            const element = event.currentTarget;
-            pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
-          }}
+          onScroll={(event) => pin.scrolled(event.currentTarget)}
         >
           {view.output}
         </pre>
