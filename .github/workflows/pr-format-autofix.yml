@@ -118,14 +118,26 @@ jobs:
           set -euo pipefail
           mkdir -p pr-head
           git -C pr-head init --quiet
-          git -C pr-head remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -C pr-head remote add pr-head "https://github.com/${GITHUB_REPOSITORY}.git"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
+          # Blobless shallow fetch (trees only, ~2s), then sparse-checkout ONLY PR-changed files + formatter configs.
           timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-            fetch --quiet --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "refs/pull/$PR_NUM/head" || \
+            fetch --quiet --no-tags --no-recurse-submodules --depth=1 --filter=blob:none pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || \
             timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
-              fetch --quiet --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "$HEAD_SHA"
-          git -C pr-head -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
+              fetch --quiet --no-tags --no-recurse-submodules --depth=1 --filter=blob:none pr-head "$BASE_SHA" "$HEAD_SHA"
+          git -C pr-head sparse-checkout init --no-cone
+          {
+            git -C pr-head diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$HEAD_SHA"
+            printf '%s\n' \
+              "cmux-tui/Cargo.toml" \
+              "cmux-tui/rustfmt.toml" \
+              "Native/OptChat/rustfmt.toml" \
+              "biome.json"
+          } | awk 'NF && !seen[$0]++ { print "/" $0 }' > "$RUNNER_TEMP/autofix-sparse.txt"
+          git -C pr-head sparse-checkout set --no-cone --stdin < "$RUNNER_TEMP/autofix-sparse.txt"
+          timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+            -c core.hooksPath=/dev/null checkout --quiet --detach "$HEAD_SHA"
 
       - name: Format changed files and emit patch
         id: run
