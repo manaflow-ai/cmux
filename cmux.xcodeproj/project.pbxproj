@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		IC000021 /* AppIcon-Debug.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000011 /* AppIcon-Debug.icon */; };
+		IC000022 /* AppIcon-Nightly.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000012 /* AppIcon-Nightly.icon */; };
+		IC000023 /* AppIcon-RC.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000013 /* AppIcon-RC.icon */; };
+		IC000020 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000010 /* AppIcon.icon */; };
 		CE7A00000000000000000015 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A5001101 /* Assets.xcassets */; };
 		CE7A00000000000000000047 /* CmuxNextApp in Embed Frameworks */ = {isa = PBXBuildFile; productRef = CE7A00000000000000000014 /* CmuxNextApp */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		CE7A00000000000000000012 /* CmuxNextApp in Frameworks */ = {isa = PBXBuildFile; productRef = CE7A00000000000000000014 /* CmuxNextApp */; };
@@ -40,7 +44,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		IC000002 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = AppIcon.icon; sourceTree = "<group>"; };
+		IC000011 /* AppIcon-Debug.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcons/AppIcon-Debug.icon; sourceTree = "<group>"; };
+		IC000012 /* AppIcon-Nightly.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcons/AppIcon-Nightly.icon; sourceTree = "<group>"; };
+		IC000013 /* AppIcon-RC.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcons/AppIcon-RC.icon; sourceTree = "<group>"; };
+		IC000010 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcons/AppIcon.icon; sourceTree = "<group>"; };
 		A5001101 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000012 /* cmux-computer-use */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "cmux-computer-use"; path = "skills/cmux-computer-use"; sourceTree = SOURCE_ROOT; };
 		CE7A00000000000000000004 /* cmux-next.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "cmux-next.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -141,7 +148,10 @@
 			children = (
 				CE7A00000000000000000022 /* Resources */,
 				A5001101 /* Assets.xcassets */,
-				IC000002 /* AppIcon.icon */,
+				IC000010 /* AppIcon.icon */,
+				IC000011 /* AppIcon-Debug.icon */,
+				IC000012 /* AppIcon-Nightly.icon */,
+				IC000013 /* AppIcon-RC.icon */,
 				A5001017 /* ghostty.h */,
 				A5001042 /* Products */,
 				CE7A00000000000000000021 /* App */,
@@ -263,6 +273,10 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				IC000021 /* AppIcon-Debug.icon in Resources */,
+				IC000022 /* AppIcon-Nightly.icon in Resources */,
+				IC000023 /* AppIcon-RC.icon in Resources */,
+				IC000020 /* AppIcon.icon in Resources */,
 				CE7A00000000000000000015 /* Assets.xcassets in Resources */,
 				CE7A00000000000000000019 /* InfoPlist.xcstrings in Resources */,
 				CE7A0000000000000000001D /* LICENSE in Resources */,
