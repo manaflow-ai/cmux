@@ -404,6 +404,8 @@ public final class WorkspaceSync {
     /// read again after a topology or personal change (`arrangementStale`).
     @ObservationIgnored public private(set) var arrangement: SidebarArrangement?
     @ObservationIgnored private var arrangementStale = true
+    /// Why, counted and said with the read (`ArrangementReadReasons`).
+    @ObservationIgnored let readReasons = ArrangementReadReasons()
     /// The arrangement replies this line holds, and the follower of its sidebar document.
     @ObservationIgnored private var reads = ArrangementReads()
     /// Document events merged into the document held on this sync (tests).
@@ -630,6 +632,7 @@ public final class WorkspaceSync {
         if self.macID != macID { arrangement = nil }
         reads.lineEnded(sameMac: self.macID == macID)
         arrangementStale = true
+        readReasons.stale("bind")
         listsKnown = false
         listsPages = false
         // This line's daemon says what it serves in its own setup answer.
@@ -648,10 +651,12 @@ public final class WorkspaceSync {
         // This line holds the rows from here: nothing the line before handed on runs after this.
         connectionSerial += 1
         let events = client.orderedEvents
+        let reasons = readReasons
         eventTask = Task.detached { [weak self] in
             for await line in events {
                 guard !Task.isCancelled else { break }
                 let event = DaemonEvent.parse(line.data)
+                reasons.line(line.data, coarse: event == .treeChanged, macID: macID)
                 let exited = event == .treeChanged ? DaemonEvent.surfaceEnd(line.data) : nil
                 await self?.receive(event, sequence: line.sequence, from: client, exited: exited)
             }
@@ -1045,6 +1050,7 @@ public final class WorkspaceSync {
     /// One line of the daemon's event stream, read as the line's task reads it (tests).
     func receiveLine(_ line: Data) {
         let event = DaemonEvent.parse(line)
+        readReasons.line(line, coarse: event == .treeChanged, macID: macID)
         if event == .treeChanged, let exited = DaemonEvent.surfaceEnd(line) { noteExited(exited) }
         enqueue(event, sequence: nil)
     }
@@ -1218,6 +1224,7 @@ public final class WorkspaceSync {
                             continue
                         case .resubscribe:
                             arrangementStale = true
+                            readReasons.stale("resubscribe")
                             // Rows may have been lost with the subscription.
                             reads.documentStale = true
                             _ = try await client.request("subscribe", params: ["tree_events": "deltas"])
@@ -1766,6 +1773,7 @@ public final class WorkspaceSync {
     /// follows it, not when the change's rows arrive.
     public func invalidateArrangement() {
         arrangementStale = true
+        readReasons.stale("own_change")
         reads.documentStale = true
     }
 
@@ -1806,6 +1814,7 @@ public final class WorkspaceSync {
             reads.follower = nil
             reads.documentStale = true
             arrangementStale = true
+            readReasons.stale("document_rows")
             throw DaemonReplyError(message: "sidebar document rows do not follow the document held")
         }
     }
@@ -1819,6 +1828,7 @@ public final class WorkspaceSync {
         guard let follower = reads.personalFollower, let held = arrangement else {
             // No reply followed on this line (yet): as the coarse event.
             arrangementStale = true
+            readReasons.stale("personal_no_follower")
             throw DaemonReplyError(message: "no list-personal reply is followed on this line")
         }
         let takesKnown: Bool = daemonCapabilities?.contains(ArrangementReads.personalKnownCapability) == true
@@ -1851,6 +1861,7 @@ public final class WorkspaceSync {
             fallthrough
         case .reread:
             // The follower may be ahead of or behind the reply held: the whole read makes a new one.
+            readReasons.stale(ArrangementReadReasons.personalReread(line, held: reads.personalKnown?.revision))
             reads.personalFollower = nil
             reads.personalKnown = nil
             arrangementStale = true
@@ -1928,6 +1939,7 @@ public final class WorkspaceSync {
         reads.follower = made.follower
         reads.documentStale = false
         arrangement = made.arrangement
+        readReasons.read(macID: loadMac, personalBytes: personalReply?.data.count, unchanged: personalKept, documentRead: readsDocument)
     }
 
     /// The Mac's order, groups, rooms and pins from `list-personal`, `sidebar.get` and

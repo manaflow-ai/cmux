@@ -95,23 +95,64 @@ impl Follower {
         };
         let previous = self.held.as_ref().map(|held| held.revision);
         // Both change sets or neither: a client applies an event whole or reads the reply.
-        let changes = match &self.held {
-            Some(held)
-                if held.rest == now.rest && held.numbered_by_place && now.numbered_by_place =>
-            {
+        let (changes, why_none) = match &self.held {
+            None => (None, "nothing held".to_string()),
+            Some(held) if held.rest != now.rest => {
+                (None, format!("other parts changed ({})", differing_parts(&held.rest, &now.rest)))
+            }
+            Some(held) if !(held.numbered_by_place && now.numbered_by_place) => {
+                (None, "rows not numbered by their place".to_string())
+            }
+            Some(held) => {
                 let pins = if held.pins == now.pins {
                     Some(None)
                 } else {
                     personal_pins::changes(&held.pins, &now.pins).map(Some)
                 };
-                personal_rows::changes(&held.workspaces, &now.workspaces).zip(pins)
+                match (personal_rows::changes(&held.workspaces, &now.workspaces), pins) {
+                    (Some(rows), Some(pins)) => (Some((rows, pins)), String::new()),
+                    (None, _) => {
+                        (None, "a row that stays changed, or a row has no key".to_string())
+                    }
+                    (_, None) => (None, "the pins have no change set".to_string()),
+                }
             }
-            _ => None,
         };
         let event = personal_changed_json(now.revision, previous, changes);
+        // One line per event, so a run can say which adds cost the client a whole `list-personal`
+        // read and why (a pair read it whole 38 times for 100 workspaces added, 2026-12-15, and
+        // nothing named the cause). Part names and counts only.
+        eprintln!(
+            "personal-changed: client {} revision {}->{} change set {} rows {}->{} pins {}->{} bytes {}",
+            self.client,
+            previous.map_or_else(|| "none".to_string(), |revision| revision.to_string()),
+            now.revision,
+            if why_none.is_empty() { "sent".to_string() } else { format!("left out: {why_none}") },
+            self.held.as_ref().map_or(0, |held| held.workspaces.len()),
+            now.workspaces.len(),
+            self.held.as_ref().map_or(0, |held| held.pins.len()),
+            now.pins.len(),
+            event.to_string().len(),
+        );
         self.held = Some(now);
         event
     }
+}
+
+/// The names of the parts (`sessions`, `profiles`, `groups`, `terminals`, ...) that differ.
+fn differing_parts(before: &Value, after: &Value) -> String {
+    let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
+        return "not an object".to_string();
+    };
+    let mut names: Vec<&str> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|name| before.get(name.as_str()) != after.get(name.as_str()))
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names.join(", ")
 }
 
 /// `changes`: the workspace rows' change set and, when a pin changed, the pins'.
