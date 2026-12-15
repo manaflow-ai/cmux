@@ -204,10 +204,10 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "claude" => "claude auth login",
         "gemini" => "gemini",
         "copilot" => "copilot login",
-        // Muse's official CLI owns browser/API-key sign-in. The ACP adapter
-        // starts that CLI, so keep the same command available to both health
-        // cards and `cmux harness login muse`.
+        // Muse's CLI owns its sign-in; the ACP adapter starts that CLI.
         "muse" => "muse login",
+        // Prime Agent names no login command: its own app's /login signs in.
+        "prime" => "prime-agent",
         "opencode" => "opencode auth login",
         "opencode-v2" => "opencode2 auth login",
         "grok" => "grok login --device-auth",
