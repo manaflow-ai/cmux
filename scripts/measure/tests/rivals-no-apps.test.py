@@ -13,11 +13,13 @@ import rivals
 
 
 class RivalsExit(unittest.TestCase):
-    def run_and_report(self, apps, *, available=False, gui=True, idle=True, soak=None):
+    def run_and_report(self, apps, *, available=False, gui=True, idle=True, partial=False, soak=None):
         def session(run, app, round_no, purge):
             run.record(app.name, round_no, "fresh-window", 123)
             if idle:
                 run.record(app.name, round_no, "soak-memory-start", 456)
+                if not partial:
+                    run.completed_soaks.add((app.name, round_no))
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -67,6 +69,12 @@ class RivalsExit(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(result["rows"]["fresh-window"]["cmux"]["median"], 123)
         self.assertEqual(result["rows"].get("soak-memory-start"), None)
+        self.assertIn("no complete idle soak was recorded", text)
+
+    def test_partial_idle_series_does_not_count_as_complete(self):
+        status, result, text = self.run_and_report("cmux", available=True, partial=True)
+        self.assertEqual(status, 1)
+        self.assertEqual(result["rows"]["soak-memory-start"]["cmux"]["median"], 456)
         self.assertIn("no complete idle soak was recorded", text)
 
     def test_zero_soak_keeps_launch_only_run_successful(self):

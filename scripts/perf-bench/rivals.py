@@ -719,24 +719,6 @@ class Run:
             handle.write(json.dumps(sample) + "\n")
         log(f"{app} r{round_no} {row} = {sample['value']}" + (f" ({extra.get('note')})" if extra.get("note") else ""))
 
-    def has_completed_soak(self, app: str, round_no: int) -> bool:
-        """Return whether this app has a usable signed-out idle soak in the samples."""
-        if (app, round_no) in self.completed_soaks:
-            return True
-        try:
-            with open(self.samples_path) as handle:
-                for line in handle:
-                    if not line.strip():
-                        continue
-                    sample = json.loads(line)
-                    if (sample.get("browser") == app and sample.get("round") == round_no
-                            and sample.get("row") == "soak-memory-start"
-                            and sample.get("value") is not None):
-                        return True
-        except (OSError, json.JSONDecodeError):
-            return False
-        return False
-
     def quiet(self) -> float:
         import procs
         deadline = time.monotonic() + self.args.quiet_wait
@@ -1095,14 +1077,12 @@ class Run:
                     except Exception as error:  # one app's failure costs its row, never the other apps' numbers
                         log(f"{app.name} round {round_no} failed: {error!r}")
                         self.record(app.name, round_no, "fresh-window", None, note=f"session failed: {error}"[:200])
-                    if a.soak > 0 and not self.has_completed_soak(app.name, round_no):
+                    if a.soak > 0 and (app.name, round_no) not in self.completed_soaks:
                         self.record(app.name, round_no, "soak-memory-start", None,
                                     note="no complete idle soak was recorded")
         finally:
             caffeinate.terminate()
-        if a.soak > 0 and not any(self.has_completed_soak(app.name, round_no)
-                                  for app in chosen
-                                  for round_no in range(1, a.rounds + 1)):
+        if a.soak > 0 and not self.completed_soaks:
             log("No requested app produced a complete idle soak.")
             return 1
         return 0
