@@ -77,9 +77,10 @@ class ScriptTest(unittest.TestCase):
                 (bin_dir / name).write_text(body, encoding="utf-8")
                 (bin_dir / name).chmod(0o755)
             derived = tmp_path / "dd"
-            (derived / "Build/Products").mkdir(parents=True)
+            # The pool build's own DerivedData (tests/test_ios_sim_pool_own_derived_data.py).
+            (derived / "pool-build/Build/Products").mkdir(parents=True)
             if xctestrun:
-                (derived / "Build/Products/CmuxMobileKit-Package_iphonesimulator26.0-arm64.xctestrun").write_text(
+                (derived / "pool-build/Build/Products/CmuxMobileKit-Package_iphonesimulator26.0-arm64.xctestrun").write_text(
                     "", encoding="utf-8")
             log = tmp_path / "xcb.log"
             tree = tmp_path / "tree.json"

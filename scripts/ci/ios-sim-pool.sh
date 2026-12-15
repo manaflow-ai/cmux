@@ -55,7 +55,11 @@ case "${1:-}" in
 pack)
   set -e
   start=$(date +%s)
-  derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
+  # The pool build has its own DerivedData, never the Mac fallback's (ci/steps.toml ios-kit): a pack cut off at the
+  # step's timeout left its xcodebuild holding the shared build.db, and the fallback's `xcodebuild test` 30 s later
+  # failed "unable to attach DB ... build.db: database is locked" before any test ran (job 152636401901, 2026-12-15).
+  # Inside the slot, so a warm slot keeps it warm. Guard: tests/test_ios_sim_pool_own_derived_data.py.
+  derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}/pool-build"
   (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal)
   bash scripts/ci/ios_link_ffi.sh 8
   (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing -scheme CmuxMobileKit-Package \

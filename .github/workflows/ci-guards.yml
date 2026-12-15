@@ -3165,6 +3165,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_kit_sim_test_without_building.py
 
+      - name: Validate the pool build never shares the Mac's simulator DerivedData
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_sim_pool_own_derived_data.py
+
       - name: Validate the dev loop and benches split build-for-testing from test-without-building
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_sim_kit_build_test_split.py

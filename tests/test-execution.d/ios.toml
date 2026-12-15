@@ -245,6 +245,10 @@ path = "tests/test_ios_sim_one_build.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_sim_pool_own_derived_data.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
 
