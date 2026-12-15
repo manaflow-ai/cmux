@@ -1005,6 +1005,17 @@ jobs:
           job: acpmux-tests
           key: ${{ needs.changes.outputs.acpmux_tests_tree }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Test the per-test verdict
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: python3 tests/test_cargo_test_verdict.py

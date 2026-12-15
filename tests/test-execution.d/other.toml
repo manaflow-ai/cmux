@@ -1001,11 +1001,11 @@ path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
 
 [[test]]
-path = "tests/test_one_agent_cursor.py"
+path = "tests/test_onboarding_splash_lead_in_parity.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_onboarding_splash_lead_in_parity.py"
+path = "tests/test_one_agent_cursor.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1200,6 +1200,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_rc_tui_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_react_apps_shard_fail_fast.py"
 lane = "linux-guard"
 
 [[test]]

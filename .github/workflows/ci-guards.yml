@@ -1533,6 +1533,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_affected_jobs.py
 
+      - name: Validate Swift isolation target discovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_swift_isolation_typecheck.py
+
       - name: Validate the portable SwiftPM rolling cache keys
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_swift_packages_linux_cache.py
@@ -2554,6 +2558,7 @@ jobs:
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
+          python3 tests/test_react_apps_shard_fail_fast.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py

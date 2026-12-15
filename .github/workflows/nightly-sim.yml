@@ -82,22 +82,22 @@ jobs:
           echo "run_nightly=$run_nightly" >> "$GITHUB_OUTPUT"
           echo "nightly-sim scope: run_nightly=$run_nightly"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
         with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: tests
+          what: tests
 
-      # The replay reconstructs each scenario from its declared inputs in an empty workspace.
+      # The PR's own scripts/ci, before ci-stable's can supply a missing helper; the test is ci-stable's.
       - name: Replay Nightly preflight and runner picker from empty workspaces
         if: ${{ steps.scope.outputs.run_nightly != 'false' }}
         timeout-minutes: 1
         run: python3 -I tests/test_nightly_overlay_step_finds_its_script.py
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
 
       - name: Set up Node (the decide harness)
         if: ${{ steps.scope.outputs.run_nightly != 'false' }}
