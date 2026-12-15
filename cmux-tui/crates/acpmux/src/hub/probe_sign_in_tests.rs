@@ -97,3 +97,24 @@ for line in sys.stdin:
     assert!(crate::recovery::probe_needs_person(&message), "{message}");
     assert!(message.contains("omp login"), "{message}");
 }
+
+/// Gemini CLI with no sign-in (0.73.0, this Mac and a scratch HOME, 2026-12-14) answers every
+/// `session/new` with "Gemini API key is missing or not configured." although its login is
+/// `gemini`'s own Google sign-in, which picks the auth method too. For a Gemini-family harness that
+/// refusal is a sign-in owed (Log In runs `gemini`); for any other family it stays a provider key
+/// set up elsewhere ([`a_probe_failure_no_login_clears_is_not_marked`]).
+#[tokio::test]
+async fn geminis_own_missing_key_refusal_is_its_sign_in() {
+    let mut cfg: Config = serde_json::from_value(json!({"harnesses": {"acme": {
+        "argv": ["gemini", "--experimental-acp"], "family": "gemini",
+    }}}))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let h = Hub::new(cfg, store);
+    h.record_probe_error("acme", "Gemini API key is missing or not configured. (code -32000)".into())
+        .await;
+    let (model_row, harness_row) = rows(&h).await;
+    assert_eq!(model_row["probeSignIn"], json!(true), "_acpmux/models");
+    assert_eq!(harness_row["probeSignIn"], json!(true), "_acpmux/harnesses");
+}
