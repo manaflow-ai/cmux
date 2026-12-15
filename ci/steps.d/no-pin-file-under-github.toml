@@ -14,4 +14,6 @@ timeout = 120
 title = "No .github pin file, and nothing names one"
 about = "tests/test_no_pin_file_under_github.py on every CI-wiring or test change: no *.pin under .github, and no tracked file outside cmux-infra's copy names one (RFD 0284)"
 inputs = [".github/**", "ci/**", "scripts/ci/**", "tests/**"]
-run = "python3 tests/test_no_pin_file_under_github.py"
+# Through new_red_only.sh (inputs hold it by scripts/ci/**): a pin the base already names warns, and only a new one
+# fails the landing head (tests/test_new_red_only.py, test_a_land_gate_that_runs_one_test_file_compares_with_the_base).
+run = 'scripts/ci/new_red_only.sh "No .github pin file" -- python3 tests/test_no_pin_file_under_github.py'

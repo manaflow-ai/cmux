@@ -148,7 +148,7 @@ test("deep walk over a multi-worktree parent folder skips eager bulk storms, kee
   );
 }, 30_000);
 
-test("projectFolder overlaps root listing with mounts, batches git config into one call, and cleans up mounts on root failure", async () => {
+test("projectFolder returns after mounts while root listing warms in the background", async () => {
   const home = join(dir, "proj-home");
   const api = { home, chatsDir: join(home, "chats") } as MachineApi;
   const req = (id: string, sid: string): MachineFolderProjectRequest => ({
@@ -181,37 +181,39 @@ test("projectFolder overlaps root listing with mounts, batches git config into o
     },
   );
   expect(res.cwd).toContain("proj");
-  // Mounts started while the root listing was still in flight (overlapped, not serial).
-  expect(events.indexOf("mount:nfs4")).toBeLessThan(events.indexOf("fetch:done"));
+  // Mounts started while the root listing was still in flight, and the response did not wait for the listing.
+  expect(events).toContain("mount:nfs4");
+  expect(events).not.toContain("fetch:done");
+  await Bun.sleep(100);
+  expect(events).toContain("fetch:done");
   // All PROJECTED_GIT_CONFIG settings went in a single privileged shell invocation instead of 5 serial spawns.
   const gitCmds = cmds.filter((c) => c[0] === "sh" && c[2]?.includes("git config --system"));
   expect(gitCmds).toHaveLength(1);
   for (const [k, v] of PROJECTED_GIT_CONFIG) expect(gitCmds[0]![2]).toContain(`git config --system ${k} ${v}`);
 
-  // When the computer fails to answer the root listing, both overlay and lower mounts are torn down cleanly.
+  // A failed background listing does not undo a usable mount or hold the session start.
   const failCmds: string[][] = [];
-  await expect(
-    projectFolder(
-      req("fd_failclean01", "s_fail"),
-      api,
-      async () => {
-        await Bun.sleep(40);
-        return Response.json({ error: "not connected", code: "EIO" }, { status: 503 });
+  const failedListing = await projectFolder(
+    req("fd_failclean01", "s_fail"),
+    api,
+    async () => {
+      await Bun.sleep(40);
+      return Response.json({ error: "not connected", code: "EIO" }, { status: 503 });
+    },
+    {
+      platform: "linux",
+      filesystems: async () => "nodev\tnfs4\n",
+      execRoot: async (cmd) => {
+        failCmds.push(cmd);
+        return { code: 0, out: "" };
       },
-      {
-        platform: "linux",
-        filesystems: async () => "nodev\tnfs4\n",
-        execRoot: async (cmd) => {
-          failCmds.push(cmd);
-          return { code: 0, out: "" };
-        },
-      },
-    ),
-  ).rejects.toThrow(/reading the folder from the person's computer failed/);
+    },
+  );
+  expect(failedListing.cwd).toContain("proj");
+  expect(failCmds.some((cmd) => cmd[0] === "mount" && cmd.includes("overlay"))).toBe(true);
+  await Bun.sleep(60);
   const umounts = failCmds.filter((c) => c[0] === "umount" && c[1] === "-l").map((c) => c[2]);
-  expect(umounts).toHaveLength(2);
-  expect(umounts[0]).toContain("proj"); // dest unmounted before lower
-  expect(umounts[1]).toContain("lower");
+  expect(umounts).toHaveLength(0);
 });
 
 test("foldersFeature binds inline FolderStart.projection without waiting for POST /v1/folders/:id and wakes relay immediately on early serve", async () => {

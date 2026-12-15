@@ -452,6 +452,72 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
 }
 
 #[test]
+fn trim_lets_go_of_answered_noticed_messages_never_read_past_the_bound() {
+    // A chat whose notices carried its messages into turns that ended, few of them read: none
+    // was let go, so its inbox and its point grew with every message.
+    let mut inbox = Inbox::default();
+    for n in 0..KEEP * 4 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, "x");
+        i.noticed = true;
+        // All but the last are answered; one errored notice keeps its message to go in again.
+        if n + 1 < KEEP * 4 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        }
+        if n == 7 {
+            i.answered = Some(Err(RpcError::internal("the agent died")).into());
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    assert_eq!(inbox.items.len(), KEEP, "the bound holds for unread answered messages");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest go first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-7"), "an errored notice's message stays");
+    let last = format!("m-{}", KEEP * 4 - 1);
+    assert!(inbox.items.iter().any(|i| i.prompt_id == last), "an unanswered one stays");
+}
+
+#[test]
+fn trim_lets_go_of_read_ones_before_unread_ones() {
+    let mut inbox = Inbox::default();
+    for n in 0..KEEP + 2 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, "x");
+        i.noticed = true;
+        i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        // Two read ones, newest of all: they go before the older unread ones.
+        i.read = n >= KEEP;
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    assert_eq!(inbox.items.len(), KEEP);
+    assert!(inbox.items.iter().all(|i| !i.read), "the read ones went first");
+}
+
+/// Under duress: the inbox of one chat fed 20,000 messages, each carried by a notice that
+/// ended, a few read. Before the fix it held every unread one; after, at most [`KEEP`].
+#[test]
+fn inbox_stays_flat_under_a_long_run_of_answered_notices() {
+    let mut inbox = Inbox::default();
+    let mut peak = 0usize;
+    let text = "y".repeat(1024);
+    for n in 0..20_000u64 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n, &text);
+        i.noticed = true;
+        i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
+        i.read = n % 50 == 0;
+        inbox.items.push(i);
+        trim(&mut inbox);
+        peak = peak.max(inbox.items.len());
+    }
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    eprintln!(
+        "inbox duress: 20000 answered notices, peak {peak} items, end {} items, {bytes} text bytes",
+        inbox.items.len()
+    );
+    assert!(peak <= KEEP + 1, "peak {peak} items");
+    assert!(bytes <= KEEP_BYTES);
+}
+
+#[test]
 fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
     let mut inbox = Inbox::default();
     let big = "x".repeat(KEEP_BYTES / 4);

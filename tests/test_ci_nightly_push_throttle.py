@@ -478,6 +478,7 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     # nightly_version.py, fetches through net-retry.sh (git_fetch_retry.py), then checks; all stdlib only.
     # The "Read the Node pins" step reads the Node pins (.node-version*) the build jobs install.
     assert paths == ["/scripts/ci/nightly-publication-marker.py", "/scripts/ci/app_input_digest.py",
+                     "/scripts/ci/result_key.py",
                      "/scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh",
                      "/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh",
                      "/scripts/ci/nightly-steps/net-retry.sh",
@@ -491,9 +492,12 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
         for path in paths:
             relative = path.lstrip("/")
             source = ROOT / relative
-            if source.is_dir():
-                continue
             target = root / relative
+            if source.is_dir():
+                # The checkout's pattern takes the whole directory (scripts/ci/), so the copy does too:
+                # the ci-infra lay's helpers import their scripts/ci siblings (ci_process_tree).
+                shutil.copytree(source, target, dirs_exist_ok=True)
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
         marker = subprocess.run(
@@ -505,7 +509,8 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
         # The saved-data step's helpers start from the sparse copy alone (no import from the rest of the tree).
         for helper in ("scripts/cmux-next/safe_storage_keys.py", "scripts/ci/nightly_version.py",
                        "scripts/ci/git_fetch_retry.py"):
-            subprocess.run([sys.executable, "-I", helper, "--help"], cwd=root, capture_output=True, check=True)
+            ran = subprocess.run([sys.executable, "-I", helper, "--help"], cwd=root, capture_output=True, text=True)
+            assert ran.returncode == 0, f"{helper} --help exited {ran.returncode}: {ran.stderr[-2000:]}"
         subprocess.run(["bash", "-n", "scripts/ci/nightly-steps/net-retry.sh"], cwd=root, check=True)
 
 
@@ -530,8 +535,9 @@ def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
     assert "continue-on-error" not in guard, "a refusal must fail the nightly"
     assert guard["env"]["HEAD_SHA"] == "${{ steps.decide.outputs.head_sha }}"
     assert guard["env"]["FEEDS"] == "${{ steps.decide.outputs.feeds }}"
+    # #75579 added the unchanged-app-input skip; #80723 dropped the RC duplicate-run term.
     assert job["outputs"]["should_build"] == (
-        "${{ steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' "
+        "${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' "
         "&& steps.decide.outputs.should_build || 'false' }}")
 
 

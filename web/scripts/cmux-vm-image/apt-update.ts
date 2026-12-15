@@ -25,8 +25,23 @@
  */
 const ARCHIVE_SOURCES_BASE64 = "VHlwZXM6IGRlYgpVUklzOiBodHRwOi8vYXJjaGl2ZS51YnVudHUuY29tL3VidW50dS8KU3VpdGVzOiBub2JsZSBub2JsZS11cGRhdGVzIG5vYmxlLWJhY2twb3J0cwpDb21wb25lbnRzOiBtYWluIHJlc3RyaWN0ZWQgdW5pdmVyc2UgbXVsdGl2ZXJzZQpTaWduZWQtQnk6IC91c3Ivc2hhcmUva2V5cmluZ3MvdWJ1bnR1LWFyY2hpdmUta2V5cmluZy5ncGcKClR5cGVzOiBkZWIKVVJJczogaHR0cDovL3NlY3VyaXR5LnVidW50dS5jb20vdWJ1bnR1LwpTdWl0ZXM6IG5vYmxlLXNlY3VyaXR5CkNvbXBvbmVudHM6IG1haW4gcmVzdHJpY3RlZCB1bml2ZXJzZSBtdWx0aXZlcnNlClNpZ25lZC1CeTogL3Vzci9zaGFyZS9rZXlyaW5ncy91YnVudHUtYXJjaGl2ZS1rZXlyaW5nLmdwZwo=";
 
-export function aptUpdateCommand(options: { aptArgs?: string; log: string; sources: string; saved: string }): string {
+/**
+ * `archiveOnly`: skip the dated snapshot and read the public archive at once (the archive branch below, with its
+ * message). For an install that needs the base's current versions, which a snapshot older than the base lacks
+ * (bake.ts installGraduated's fallback).
+ */
+export function aptUpdateCommand(options: { aptArgs?: string; log: string; sources: string; saved: string; archiveOnly?: boolean }): string {
   const aptGet = options.aptArgs ? `apt-get ${options.aptArgs}` : "apt-get";
+  if (options.archiveOnly) {
+    return [
+      "apt_update_ok=0;",
+      `echo 'apt-update: archive only; reading archive.ubuntu.com/security.ubuntu.com' > ${options.log};`,
+      `cp ${options.sources} ${options.saved};`,
+      `printf %s ${ARCHIVE_SOURCES_BASE64} | base64 -d > ${options.sources};`,
+      `if timeout 300s ${aptGet} -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q --error-on=any >>${options.log} 2>&1; then apt_update_ok=1; else echo "apt-update: archive update failed (exit $?)" >> ${options.log}; fi;`,
+      `if [ "$apt_update_ok" -ne 1 ]; then tail -30 ${options.log}; exit 1; fi`,
+    ].join(" ");
+  }
   return [
     "apt_update_ok=0;",
     `probe_url="$(awk '/^URIs:/{u=$2} /^Suites:/{s=$2} END{sub(/\\/$/, "", u); print u "/dists/" s "/InRelease"}' ${options.sources})";`,

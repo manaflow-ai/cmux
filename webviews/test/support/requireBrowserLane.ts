@@ -22,8 +22,11 @@ async function unlaunchableEngines(): Promise<string[]> {
     try {
       // Playwright's own launch timeout is three minutes; a broken engine fails sooner.
       await (await playwright[engine].launch({ headless: true, timeout: 30_000 })).close();
-    } catch {
-      missing.push(engine);
+    } catch (error) {
+      // Name the launch error: "cannot launch chromium" alone hid why a run whose setup step
+      // launched every engine still failed here.
+      const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.slice(0, 300);
+      missing.push(reason ? `${engine} (${reason})` : engine);
     }
   }
   return missing;

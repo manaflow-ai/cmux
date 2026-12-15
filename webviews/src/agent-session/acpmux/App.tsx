@@ -1,3 +1,5 @@
+import { loginTerminal } from "./loginTerminal";
+import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
@@ -173,7 +175,12 @@ import type { HeldCloneDraft } from "./localCloneStart";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
-import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
+import {
+  activeNewTabBoot,
+  dismissNewTabBoot,
+  markDocumentBecameChat,
+  newTabBootOutlivesPage,
+} from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
@@ -206,6 +213,7 @@ import {
 import {
   createPaneQueryClient,
   harnessCatalogKey,
+  rereadHarnesses,
   useHarnessCatalog,
   useHarnessesListed,
   type HarnessCatalogSource,
@@ -241,7 +249,13 @@ import {
 import type { BrowseRequest } from "./browseProject";
 import { cloudRepositoryPick, cloudV2ChipFolder } from "./sourcePickerModel";
 import { noteHandedBack, onHandedBackRecorded, wasRecorded } from "./handedBack";
-import { handBackQuotes, quoteIntoComposer, replayHeldForComposer, restoreComposerDraft } from "./composerRestore";
+import {
+  handBackQuotes,
+  QueueReturns,
+  quoteIntoComposer,
+  replayHeldForComposer,
+  restoreComposerDraft,
+} from "./composerRestore";
 import {
   linkAttachment,
   linkItems,
@@ -365,7 +379,7 @@ import {
   callIds,
 } from "./session-info/subagentScope";
 import { pendingToolCalls, waitingSubagents } from "./summary/subagentStatusListModel";
-import { SubagentTray } from "./subagents/SubagentTray";
+import { SubagentTray } from "./lazyScreens";
 import { tuckTray } from "./subagents/trayPullTabModel";
 import { agentProgressSource } from "./subagents/agentProgressSource";
 import { AgentProgressContext, AgentProgressStore } from "./subagents/agentProgressStore";
@@ -506,8 +520,7 @@ import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
 import { pullRequestRef } from "./chips/pullRequestCardModel";
 import { ArtifactContext, type Artifact } from "./conversation/artifactPreview";
 import { artifactVersionsForSession, visibleArtifact, type OpenedArtifact } from "./conversation/artifactPin";
-import { uniqueArtifacts } from "./conversation/artifactDedupe";
-import { writtenArtifacts } from "./conversation/writtenArtifactsModel";
+import { writtenArtifactVersions } from "./conversation/writtenArtifactsModel";
 import { artifactVersions, finishedReplyDocuments } from "./conversation/artifactVersions";
 import { artifactLiveSource, mergeArtifactVersions } from "./conversation/artifactLive";
 import { RenderPages, renderPages, renderVersions } from "./conversation/renderCall";
@@ -724,13 +737,14 @@ import {
   boundFamilyRoutes,
   harnessAuthStates,
   isHarnessUnsigned,
+  listedHarnessesKey,
   shortUnsignedBrand,
   signedOutHarnesses,
 } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
 import { ModelSwitchCatalog } from "./modelSwitch";
-import { localAccountSignIn, loginFor } from "./localAccountSignIn";
+import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { hostLineText, peerLinkFailure } from "./hostLine";
@@ -901,6 +915,13 @@ import {
   TranscriptRowsContext,
   useRowsValue,
 } from "./pane/rowsStore";
+const QUEUED_PROMPTS_ROW: AcpmuxRow = {
+  id: "pane-queued-prompts",
+  kind: "queuedPrompts",
+  version: 0,
+  at: 0,
+};
+
 export { VirtualTranscript } from "./VirtualTranscript";
 export type { ScrollAnchor } from "./VirtualTranscript";
 import "./pane/bridgeGlobals";
@@ -920,7 +941,7 @@ import {
 import { keepLeftoverChips, takeLeftoverChips } from "./composer/leftoverChips";
 import { stashTab } from "./composer/draftStash";
 import { postTyping, newChatDraft, postNewChatDraft, keptAttachments } from "./pane/draftHost";
-import { postScrollAnchor, fetchScrollAnchor } from "./pane/scrollAnchorHost";
+import { postScrollAnchor, fetchScrollAnchor, withRecord } from "./pane/scrollAnchorHost";
 import {
   beginCloudSendWith,
   sendHeldForPlanWith,
@@ -932,6 +953,7 @@ import {
 } from "./pane/useCloudSend";
 import { postOpenInWindow, quickChatName, postStartInBackground } from "./pane/quickHost";
 import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane/trustHost";
+import { notifyHarnessHealthChanged, subscribeHarnessHealth } from "./harnessHealthStore";
 import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
@@ -1756,7 +1778,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The queue as drawn (queuedMessages.ts `useShownQueue`): an entry that comes and goes within TRANSIENT_SHOW_MS never paints, in the composer queue or waiting card (Leo, 2026-11-17: "i also dont like seeing the flicker flash of the Queued blah blah blah something"). Both read this list, so they match per frame.
   const shownQueue = useShownQueue(snapshot.queue, snapshot.sessionId ?? snapshot.summary?.sessionId);
   // The person's own queued prompts: another agent's message never draws in the composer's queue.
-  const queueIds = useMemo(() => ownQueue(shownQueue).map((entry) => entry.id), [shownQueue]);
   // Another chat ends the replay: returning opens it live.
   if (replaying && snapshot.sessionId !== replaying) setReplaying(undefined);
   // A /btw failure belongs to its chat: another chat drops it.
@@ -1812,7 +1833,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const current = liveArtifact ?? artifact;
     const scanned = artifactRows
       ? current.path
-        ? uniqueArtifacts(writtenArtifacts(artifactRows).filter((item) => item.path === current.path))
+        ? writtenArtifactVersions(artifactRows, current.path)
         : (renderVersions(pages, current) ?? artifactVersions(finishedReplyDocuments(artifactRows), current))
       : undefined;
     // The live source holds the opened fence's streamed slot; versions finished after opening (later rewrite, newly paged reply) still join.
@@ -2142,6 +2163,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [healthRecheck, setHealthRecheck] = useState(0);
   const [authRouteVersion, setAuthRouteVersion] = useState(0);
   const recheckHealth = useCallback(() => setHealthRecheck((count) => count + 1), []);
+  useEffect(() => subscribeHarnessHealth(recheckHealth), [recheckHealth]);
+  const harnessUpdated = useCallback(() => notifyHarnessHealthChanged(), []);
   const recheckAuth = useCallback(() => {
     setAuthRouteVersion((version) => version + 1);
     setHealthRecheck((count) => count + 1);
@@ -2214,7 +2237,36 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's folder, where a login terminal opens.
   const cwdRef = useRef(snapshot.summary?.cwd);
   cwdRef.current = snapshot.summary?.cwd;
+  const loginCatalog = useRef(pickerState.catalog);
+  loginCatalog.current = pickerState.catalog;
+  // A Log In's terminal is followed until the harness reads signed in or lists models, each look
+  // re-reading the lists (acpmux re-probes a harness whose sign-in files changed), then auth is
+  // read at once: a login in a split beside the composer never takes the pane's focus.
+  const followLogin = useCallback(
+    (harness: string) =>
+      watchLogin(harness, {
+        check: async (id) => {
+          const { health } = await readHarnessHealth({ id, refresh: true });
+          await rereadHarnesses(queryClient).catch(() => undefined);
+          return health ?? undefined;
+        },
+        listed: (id) =>
+          loginCatalog.current.harnesses.some((h) => (h.acpmuxHarness ?? h.id) === id && h.models.length > 0),
+        signedIn: recheckAuth,
+      }),
+    [readHarnessHealth, recheckAuth, queryClient],
+  );
+  const openLogIn = useCallback(
+    (harness: string, login: string) => {
+      healthStale.current = true;
+      followLogin(harness);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+    },
+    [followLogin],
+  );
   const signedOutRechecked = useRef(0);
+  // A sign-in in any terminal re-probes its harness, which then lists models: read the rows again.
+  const listedKey = listedHarnessesKey(pickerState.catalog);
   useEffect(() => {
     const client = directClient.current;
     // A read matching what the pane holds keeps its objects: each new copy redrew the whole pane,
@@ -2240,7 +2292,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => {
       live = false;
     };
-  }, [connected, agentLocal, healthRecheck, catalogSource]);
+  }, [connected, agentLocal, healthRecheck, catalogSource, listedKey]);
   // Every outdated agent CLI on this Mac for the model menus (Leo 2026-11-12, ask-3fdf0982ec): the
   // chat's own via its offer (Restart Chat follows), others updated in place.
   const harnessName = useCallback(
@@ -2260,7 +2312,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     own: healthHarness,
     nameFor: harnessName,
     native: callNative,
-    onUpdated: recheckHealth,
+    onUpdated: harnessUpdated,
     offered: harnessOffered,
     // A one-agent app look (Claude Code app profile) offers only the chat's own agent's update.
     ownOnly: ownHarnessUpdatesOnly,
@@ -2435,27 +2487,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           () => callNative("action.run", { id: CONNECT_ACTIONS.cloudSignIn }),
         ).catch(() => undefined);
       },
-      logIn: (_harness, login) => {
-        healthStale.current = true;
-        void callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).catch(() => undefined);
-      },
-      openLogIn: (_harness, login) => {
-        healthStale.current = true;
-        return callNative("tab.open", {
-          kind: "terminal",
-          text: login,
-          ...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {}),
-          run: true,
-        }).then(
-          () => true,
-          () => false,
-        );
-      },
+      logIn: (harness, login) => void openLogIn(harness, login),
+      openLogIn,
     }),
     [
       signedOut,
@@ -2471,6 +2504,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       healthRecheck,
       authObservation,
       snapshot.summary?.cwd,
+      openLogIn,
     ],
   );
   // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
@@ -2514,23 +2548,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             }),
             // A CLI with one login of its own signs in with the command acpmux names for it, in a
             // terminal tab on this click; coming back to the chat checks the harnesses again.
-            logIn: async (harness) => {
-              const login = loginFor(healthRowsRef.current, catalogRef.current, harness);
-              if (!login) return "none";
+            logIn: (harness) => {
               healthStale.current = true;
-              return callNative("tab.open", {
-                kind: "terminal",
-                text: login,
-                ...(cwdRef.current ? { cwd: cwdRef.current } : {}),
-                run: true,
-              }).then(
-                () => "opened" as const,
-                () => "refused" as const,
+              followLogin(harness);
+              return openAccountLogin(
+                healthRowsRef.current,
+                catalogRef.current,
+                harness,
+                cwdRef.current || undefined,
+                callNative,
               );
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth],
+    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -4450,6 +4481,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     healthLocal,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     connected,
     cloudMachineID,
     cloudTeamMachine,
@@ -4464,6 +4496,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   ]);
   // Declared before the turn actions, which read them (pane/useTurnActions.ts `turnActionsFrom`).
   const composerHandle = useRef<ComposerHandle | null>(null);
+  // The prerendered New Tab composer can focus before React knows this tab is a chat. Once the
+  // hydrated composer mounts, return focus to the chat composer after dismissing that boot field.
+  const focusChatComposerAfterBoot = useRef(false);
   // A prompt that timed out and returned to the composer, then was taken by acpmux, leaves it again.
   useEffect(() => onHandedBackRecorded((back) => composerHandle.current?.withdraw(back.text, back.attachments)), []);
   /// The newest snapshot, for host requests (pane.context).
@@ -4735,6 +4770,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (turn) openDiff(turn.rowId, path);
   };
   const [registry, setRegistry] = useState<NativeRegistry>(defaultRegistry);
+  const [queueTranscriptTarget, setQueueTranscriptTarget] = useState<HTMLDivElement | null>(null);
+  const chatRegistry = useMemo<NativeRegistry>(
+    () => ({
+      ...registry,
+      queuedPrompts: function QueuedPromptsSlot() {
+        return <div ref={setQueueTranscriptTarget} />;
+      },
+    }),
+    [registry],
+  );
   /// For a transcript acting on nothing live (replay, read-only subagent): recaps draw no × (ReadOnlyRecapRow),
   /// memory offers no Accept or Dismiss, preset approvals no Approve or Not now.
   const noDismissRegistry = useMemo(
@@ -4983,9 +5028,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       move: (kind, session) =>
         shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
       policy: async (session, policy) => {
-        if (!shownIs(session)) return;
+        if (!shownIs(session)) return undefined;
         const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
         if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+        return meta;
       },
     });
     return () => setCloudV2Mover(undefined);
@@ -5209,8 +5255,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
-  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  // AutoCloud is a normal Cloud placement choice. The Cloud release flag and Cloud v2 rules below
+  // still decide whether this page can offer it.
   const autoCloudLab = useAutoCloudLab();
   // Cloud v2 has no Auto start: its AutoCloud is a moved chat's own choice on its machine row (cloudV2Place.ts),
   // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.
@@ -5585,8 +5631,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => cloudInference.connect(undefined);
   }, []);
   const cloudIncluded = useCloudInference();
-  const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
   const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  const cloudIncludedOffer = useMemo(
+    () => (cloudV2Picked ? includedOffer(cloudIncluded) : undefined),
+    [cloudV2Picked, cloudIncluded],
+  );
   useEffect(() => {
     if (!cloudV2Picked) return;
     // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
@@ -5602,7 +5651,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     includedPreselectedHere.current = true;
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
-  }, [includedOfferId]);
+  }, [cloudIncludedOffer]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
   const includedPreselectedHere = useRef(false);
@@ -7811,6 +7860,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What the new chat shown leaves when its tab opens another chat (set below, cmux#32276).
   const newChatLeftover = useRef<() => { leave: () => void; cancel: () => void } | undefined>(() => undefined);
   const heldBack = useRef<{ text: string; attachments: ComposerAttachment[] }[] | undefined>(undefined);
+  const [queueReturns] = useState(() => new QueueReturns());
   /// A start an earlier page of this pane sent that failed (cloudStartResume.ts): its prompt returns to the
   /// composer once, as the sending page's failure puts it back, so Retry loses nothing.
   const resumedPromptBack = useRef<string | undefined>(undefined);
@@ -8169,11 +8219,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       steer: (promptId) => editQueued(promptId, { op: "send_now" }),
       remove: removeQueued,
       edit: async (promptId, text, images) => {
+        const chat = sessionIdRef.current;
+        if (!chat) return false;
         const attachments = await queuedAttachments(images, readQueuedImage);
         // An unreadable image would be lost with the prompt: it stays queued.
-        if (lacksImageBytes(attachments)) return false;
+        if (lacksImageBytes(attachments) || sessionIdRef.current !== chat) return false;
         const removed = await removeQueued(promptId);
-        if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
+        if (removed) queueReturns.put(chat, [{ text, attachments }]);
         return removed;
       },
       // The queue row's Move up/down: acpmux's `move` to a place in the whole queue.
@@ -8189,7 +8241,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           queueSideChatRef.current?.(promptId, text) ?? Promise.resolve(false),
       }),
     }),
-    [sideChatOffered, readQueuedImage, queueApproval],
+    [sideChatOffered, readQueuedImage, queueApproval, queueReturns],
   );
   // Read by the cards as they draw (TurnActions `queuedMessages`): set before the rows draw.
   queuedMessageActionsRef.current = queuedMessageActions;
@@ -8207,6 +8259,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           (untakenSends.current > 0 ||
           startingSends.busy ||
           trustHeldNow.current.holdsAny() ||
+          queueReturns.pending ||
           heldBack.current?.length ||
           heldQuotes.current?.length
             ? "composer.send-untaken"
@@ -8214,7 +8267,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           // A Sandboxed send runs: the reload waits for it (sandboxRun.ts SandboxTab.busy, bounded).
           (sandbox.busy() ? "sandbox.running" : null),
       ),
-    [startingSends, sandbox],
+    [startingSends, sandbox, queueReturns],
   );
   /// What a released page's composer held (the handshake's `wake`), for the composer on mount.
   const pendingWake = useRef<ComposerWake | undefined>(undefined);
@@ -8263,6 +8316,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const composerRef = useCallback((handle: ComposerHandle | null) => {
     composerHandle.current = handle;
+    if (handle && focusChatComposerAfterBoot.current) {
+      focusChatComposerAfterBoot.current = false;
+      handle.focus();
+    }
     if (handle && pendingWake.current) {
       handle.wake(pendingWake.current);
       pendingWake.current = undefined;
@@ -10593,7 +10650,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
   // never covers `#root`.
   useLayoutEffect(() => {
-    if (!showsWhatItIs) return;
+    // A chat is known as soon as the page stops being the New Tab, even while its rows are loading.
+    // Waiting for `showsWhatItIs` leaves the parse-time #nt-boot composer focused over the chat.
+    const chatViewIsKnown =
+      !showNewTab && !harnessesOpen && !contextOpen && !(replaying && replaying === snapshot.sessionId);
     const rendersMinimalNewTab =
       showNewTab &&
       !harnessesOpen &&
@@ -10603,8 +10663,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       !newTab.app &&
       !newTab.clock &&
       shownTemplate(newTab) !== "classic";
-    if (!rendersMinimalNewTab) dismissNewTabBoot();
-  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen]);
+    if (!chatViewIsKnown) focusChatComposerAfterBoot.current = false;
+    if (
+      activeNewTabBoot() !== undefined &&
+      newTabBootOutlivesPage({
+        showsWhatItIs,
+        rendersMinimalNewTab,
+        loadsChat: chatViewIsKnown,
+      })
+    ) {
+      focusChatComposerAfterBoot.current = chatViewIsKnown;
+      dismissNewTabBoot();
+      const handle = composerHandle.current;
+      if (handle) {
+        focusChatComposerAfterBoot.current = false;
+        handle.focus();
+      }
+    }
+  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen, replaying, snapshot.sessionId]);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
   const newTabApp = showNewTab ? pickedNewTabApp(newTab, newTabAppGone, newTabAdoptions) : undefined;
   /// The chat view (header, transcript, dock, composer) shows: no page or screen stands in.
@@ -11556,6 +11632,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     };
     return { sessionId, onAction };
   }, [remoteChat, snapshot.origin, snapshot.sessionId, readOnlySubagent, quick, shellRuns]);
+  const queueInTranscript = !childRows && !readOnlySubagent;
+  const hasQueuedPrompts = useMemo(() => ownQueue(composerDrawn.queue).length > 0, [composerDrawn.queue]);
+  const hasQueueNote = composerDrawn.summary?.queuePaused === true && composerDrawn.queue.length > 0;
+  const rowsWithQueue = useMemo(
+    () =>
+      queueInTranscript && (hasQueuedPrompts || hasQueueNote) && !snapshot.canLoadNewer
+        ? withWaitingRows(transcriptRows, [QUEUED_PROMPTS_ROW])
+        : transcriptRows,
+    [queueInTranscript, hasQueuedPrompts, hasQueueNote, snapshot.canLoadNewer, transcriptRows],
+  );
   const transcriptContent = (
     <TranscriptChief.Provider value={chatChief}>
       {/* Quick Chat's panel has no room beside it: its fences have no Open preview. */}
@@ -11619,7 +11705,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                     key={chatPresentation}
                                                                     topInset={soloUnder ? tabRow.height : 0}
                                                                     extraTopInset={shellCardUnder ? shellCardHeight : 0}
-                                                                    rows={transcriptRows}
+                                                                    rows={rowsWithQueue}
                                                                     streams={!childRows}
                                                                     earlier={
                                                                       !childRows ? snapshot.earlierPrompts : undefined
@@ -11631,6 +11717,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       !childRows
                                                                         ? (seq) =>
                                                                             directClient.current?.loadThrough(seq) ??
+                                                                            Promise.resolve(false)
+                                                                        : undefined
+                                                                    }
+                                                                    openAround={
+                                                                      !childRows
+                                                                        ? (seq) =>
+                                                                            directClient.current?.openAround(seq) ??
                                                                             Promise.resolve(false)
                                                                         : undefined
                                                                     }
@@ -11670,7 +11763,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       !quick && composerPlaceArm === "outside"
                                                                     }
                                                                     queueWithdrawn={snapshot.queueWithdrawn}
-                                                                    queueIds={quick ? undefined : queueIds}
                                                                     queuedTail={queuedRows}
                                                                     find={quick ? undefined : find}
                                                                     sessionId={
@@ -11687,6 +11779,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       !workflowTranscript.rows &&
                                                                       !childRows &&
                                                                       snapshot.noOlderTurns === true
+                                                                    }
+                                                                    turnWindowHistory={
+                                                                      !workflowTranscript.rows &&
+                                                                      !childRows &&
+                                                                      snapshot.turnWindowHistory === true
                                                                     }
                                                                     historyFrom={
                                                                       workflowTranscript.rows
@@ -11783,13 +11880,27 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       quick || childRows || !shownSessionId
                                                                         ? undefined
                                                                         : (anchor) =>
-                                                                            postScrollAnchor(shownSessionId, anchor)
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
                                                                     }
                                                                     onFollowingAnchor={
                                                                       quick || childRows || !shownSessionId
                                                                         ? undefined
                                                                         : (anchor) =>
-                                                                            postScrollAnchor(shownSessionId, anchor)
+                                                                            postScrollAnchor(
+                                                                              shownSessionId,
+                                                                              withRecord(
+                                                                                anchor,
+                                                                                directClient.current,
+                                                                                counted.current.transcriptRows,
+                                                                              ),
+                                                                            )
                                                                     }
                                                                     expanded={folds}
                                                                     showMinimap={minimapVisible}
@@ -11835,7 +11946,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                           )
                                                                     }
                                                                     registry={
-                                                                      readOnlySubagent ? noDismissRegistry : registry
+                                                                      readOnlySubagent
+                                                                        ? noDismissRegistry
+                                                                        : chatRegistry
                                                                     }
                                                                     githubRepository={githubRepository}
                                                                     fallbackRepository={
@@ -12525,6 +12638,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     harnessHealth,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     setUpdateOffer,
     setSignInNoticeVisible,
     rulesLocal,
@@ -12588,6 +12702,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudStarting,
     onCloudStartQueue: queueCloudStartSend,
     composerDrawn,
+    queueTranscriptTarget: queueInTranscript ? queueTranscriptTarget : undefined,
     guestsHere,
     composerSnapshot,
     isSideSession,
@@ -12696,6 +12811,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     trustAsk,
     holdPrompt,
     holdRefused,
+    queueReturns,
     sessionIdRef,
     startInBackground,
     heldBack,
@@ -12889,7 +13005,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         <section className="acpmux-shell" data-surface="quick">
           <QuickSurface
             transcript={
-              snapshot.rows.length > 0 || chatShellRuns.length > 0 || queuedRows.length > 0 ? transcript : undefined
+              snapshot.rows.length > 0 || chatShellRuns.length > 0 || queuedRows.length > 0 || hasQueuedPrompts
+                ? transcript
+                : undefined
             }
             asks={
               <>

@@ -166,25 +166,57 @@ impl Hub {
         let Some(after) = after.filter(|_| session.backgrounds_work.load(Ordering::SeqCst)) else {
             return answer.await;
         };
-        answer_once_written(written, answer, self.move_blocking_work(session, child, after)).await
+        let moving = async {
+            self.move_blocking_work(session, child, after, false).await;
+        };
+        answer_once_written(written, answer, moving).await
     }
 
-    /// Moves each foreground call of `session`'s turn that has run `after` to the background, then
-    /// sleeps until the next one would; returns when none runs in the foreground (or the agent
-    /// does not say).
-    async fn move_blocking_work(
+    /// [`Self::answer_moving_work`] for the person's Send now (`queue_edit.rs`): as soon as the
+    /// steer is written, each foreground subagent goes to the background, with no threshold. Send
+    /// now stops the step so the message is read now, but never a step a foreground subagent runs
+    /// in (it would die with it, `claude_stdio` `interrupt_ends_work`); that subagent is moved
+    /// instead, and runs on. Any other call the step's stop ends, as before (Leo, 2026-12-13: "the
+    /// send now button currently isn'tworking").
+    pub(super) async fn answer_moving_work_now<T>(
+        &self,
+        session: &Arc<Session>,
+        child: &ChildAgent,
+        written: &tokio::sync::Notify,
+        answer: impl std::future::Future<Output = T>,
+    ) -> T {
+        if !session.backgrounds_work.load(Ordering::SeqCst) {
+            return answer.await;
+        }
+        let moving = async {
+            self.move_blocking_work(session, child, std::time::Duration::ZERO, true).await;
+        };
+        answer_once_written(written, answer, moving).await
+    }
+
+    /// Moves each foreground call of `session`'s turn that has run `after` to the background (only
+    /// subagents when `subagents_only`), then sleeps until the next one would; returns when none
+    /// runs in the foreground (or the agent does not say), with how many calls it moved.
+    pub(super) async fn move_blocking_work(
         &self,
         session: &Arc<Session>,
         child: &ChildAgent,
         after: std::time::Duration,
-    ) {
+        subagents_only: bool,
+    ) -> usize {
         let params = json!({"sessionId": session.read_meta(|m| m.agent_session_id.clone())});
+        let mut moved = 0;
         loop {
             let ask = child.request(crate::claude_stdio::FOREGROUND_WORK, params.clone());
-            let Ok(Ok(answer)) = tokio::time::timeout(FOREGROUND_ASK, ask).await else { return };
+            let Ok(Ok(answer)) = tokio::time::timeout(FOREGROUND_ASK, ask).await else {
+                return moved;
+            };
             let mut next: Option<std::time::Duration> = None;
             for call in answer.get("work").and_then(Value::as_array).into_iter().flatten() {
                 let Some(tool) = call.get("toolCallId").and_then(Value::as_str) else { continue };
+                if subagents_only && call.get("subagent") != Some(&Value::Bool(true)) {
+                    continue;
+                }
                 let ran = std::time::Duration::from_millis(
                     call.get("runningMs").and_then(Value::as_u64).unwrap_or(0),
                 );
@@ -193,11 +225,15 @@ impl Hub {
                     continue;
                 }
                 tracing::info!(session = %session.id, tool, ran_ms = ran.as_millis() as u64, "the person's message waits: moving the call to the background");
-                if let Err(e) = self.background_session(session, Some(tool), true).await {
-                    tracing::debug!(tool, error = %e.message, "background for a waiting message refused");
+                match self.background_session(session, Some(tool), true).await {
+                    Ok(answer) if answer.get("backgrounded") == Some(&Value::Bool(false)) => {}
+                    Ok(_) => moved += 1,
+                    Err(e) => {
+                        tracing::debug!(tool, error = %e.message, "background for a waiting message refused");
+                    }
                 }
             }
-            let Some(wait) = next else { return };
+            let Some(wait) = next else { return moved };
             tokio::time::sleep(wait).await;
         }
     }

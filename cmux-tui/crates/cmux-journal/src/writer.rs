@@ -112,7 +112,7 @@ impl Drop for Ended {
         {
             let mut state = self.0.lock();
             state.ended = true;
-            state.closed = true;
+            self.0.close(&mut state);
             if panicked {
                 state.stats.failing =
                     Some("the journal writer stopped: a panic on its thread".into());
@@ -133,9 +133,10 @@ pub(crate) struct Writer {
     next_seq: u64,
     /// Every record taken from `pending` and not yet durable, encoded, in LSN order.
     retained: Vec<u8>,
-    /// A batch taken while `retained` held records, appended to it off the journal's lock
-    /// ([`Writer::merge_taken`]); empty otherwise. Its emptied buffer is the next `pending`.
-    taken: Vec<u8>,
+    /// The records of the batch `take` took, each its appender's encoding, appended to
+    /// `retained` off the journal's lock ([`Writer::merge_taken`]) before the job. Its emptied
+    /// list is the next `pending`.
+    taken: Vec<Vec<u8>>,
     /// The LSN of the last record in `retained` (and `taken`).
     retained_last: Lsn,
     retained_ack: bool,
@@ -270,29 +271,29 @@ impl Writer {
         }
     }
 
-    /// Moves the pending records into `retained`: one batch.
+    /// Moves the pending records into `taken`, joined to `retained` off the lock
+    /// ([`Writer::merge_taken`]): one batch.
     fn take(&mut self, state: &mut State) -> bool {
         if state.pending.is_empty() {
             return false;
         }
+        let bytes = std::mem::take(&mut state.pending_bytes);
         let stats = &mut state.stats;
         stats.batches = stats.batches.saturating_add(1);
         stats.records = stats.records.saturating_add(state.pending_records);
-        stats.bytes = stats.bytes.saturating_add(len64(state.pending.len()));
+        stats.bytes = stats.bytes.saturating_add(len64(bytes));
         stats.max_batch_records = stats.max_batch_records.max(state.pending_records);
-        if self.retained.is_empty() {
-            // The emptied buffer goes back as the next pending one.
-            std::mem::swap(&mut self.retained, &mut state.pending);
-        } else if self.taken.is_empty() {
-            // Unsynced records are held (a stream batch waits out its delay): the batch joins
-            // them after the lock goes (`merge_taken`). Copied here, every append waited for the
-            // copy, and for the page faults of `retained` growing to its sync (8 MiB and more):
-            // 15 chats streaming into one store reached 0.56 of the rate of the same chats in
-            // stores of their own (`acpmux` `stress::ingest`).
+        // The batch leaves the queue: its bytes are room for appends again.
+        self.shared.give_room(bytes);
+        // Only the list of records moves under the lock. Copied here, every append waited for
+        // the copy, and for the page faults of `retained` growing to its sync (8 MiB and more):
+        // 15 chats streaming into one store reached 0.56 of the rate of the same chats in stores
+        // of their own (`acpmux` `stress::ingest`).
+        if self.taken.is_empty() {
+            // The emptied list goes back as the next pending one.
             std::mem::swap(&mut self.taken, &mut state.pending);
         } else {
-            self.taken.extend_from_slice(&state.pending);
-            state.pending.clear();
+            self.taken.append(&mut state.pending);
         }
         self.retained_last = state.pending_last;
         self.retained_ack |= state.pending_ack;
@@ -304,11 +305,13 @@ impl Writer {
         true
     }
 
-    /// Appends the batch `take` set aside to `retained`, off the journal's lock: before each job.
+    /// Appends the records `take` set aside to `retained`, off the journal's lock: before each
+    /// job.
     fn merge_taken(&mut self) {
-        if !self.taken.is_empty() {
-            self.retained.extend_from_slice(&self.taken);
-            self.taken.clear();
+        let bytes = self.taken.iter().map(Vec::len).fold(0usize, usize::saturating_add);
+        self.retained.reserve(bytes);
+        for record in self.taken.drain(..) {
+            self.retained.extend_from_slice(&record);
         }
     }
 
@@ -318,7 +321,8 @@ impl Writer {
         if !std::mem::take(&mut state.sync_asked) {
             return false;
         }
-        if self.retained.is_empty() {
+        // A batch `take` just took waits in `taken` until the job starts.
+        if self.retained.is_empty() && self.taken.is_empty() {
             return false;
         }
         self.retained_ack = true;
@@ -626,6 +630,18 @@ impl Writer {
     }
 }
 
+/// A file at its size limit, not a full disk: a new file has room ([`cut_back`]).
+fn too_large(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::FileTooLarge {
+        return true;
+    }
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EFBIG) {
+        return true;
+    }
+    false
+}
+
 /// A full disk or quota.
 fn out_of_space(error: &io::Error) -> bool {
     if matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) {
@@ -642,6 +658,13 @@ fn out_of_space(error: &io::Error) -> bool {
 /// segment's use.
 fn cut_back(active: &mut Active, error: io::Error) -> Failure {
     match active.file.truncate(active.size) {
+        // A segment at its file's size limit (`EFBIG`: `RLIMIT_FSIZE`, or the file system's
+        // largest file) never takes another byte, so a retry into it fails forever; the next one
+        // goes into a new segment, which holds the records after `durable` (`fail`). An empty one
+        // is retried as it is: a record past the limit alone would make a segment per retry.
+        Ok(()) if too_large(&error) && active.size > len64(SEGMENT_HEADER_LEN) => {
+            Failure::Segment(error)
+        }
         Ok(()) => Failure::Write(error),
         Err(_) => Failure::Segment(error),
     }

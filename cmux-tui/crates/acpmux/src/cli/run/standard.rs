@@ -377,7 +377,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     )
                     .await?
                 }
-                crate::cli::place::Target::Host(h) => Some(h),
+                crate::cli::place::Target::Host(h) => {
+                    // A host reserved for someone is refused before anything starts there.
+                    crate::cli::place::refuse_reserved(&client, &h, args.reserved_ok).await?;
+                    Some(h)
+                }
                 crate::cli::place::Target::Here => None,
                 crate::cli::place::Target::HereForFolder => {
                     eprintln!("{}", crate::cli::place::FOLDER_HERE);

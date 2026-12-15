@@ -23,6 +23,13 @@ name = "pause-replay"
 path = "src/bin/pause_replay.rs"
 required-features = ["pause-replay"]
 
+# Dev only: prints or checks the protocol IR (src/bin/protocol_ir.rs) without the lib test target.
+# The landing check of a pull request that changes a protocol type runs it. Never in a shipped build.
+[[bin]]
+name = "acpmux-protocol-ir"
+path = "src/bin/protocol_ir.rs"
+required-features = ["protocol-ir"]
+
 [[bench]]
 name = "v2"
 harness = false
@@ -62,6 +69,8 @@ tailnet = ["dep:cmux-tailnet", "dep:cmux-tailnet-join", "dep:tokio-rustls", "cmu
 sim = []
 # Dev only: builds the pause-replay bin above. Never in a shipped build.
 pause-replay = []
+# Dev only: builds the acpmux-protocol-ir bin above. Never in a shipped build.
+protocol-ir = []
 # Another crate's tests' in-process daemon that serves the v2 list (src/test_support.rs; row 7c,
 # cmux-tui-core's list callers). Never in a shipped build: only a crate's dev-dependencies turn it
 # on. Its gates print and compare their rounds through `acpmux_book::gate_rounds`.
@@ -318,7 +327,7 @@ tar.workspace = true
 rustls.workspace = true
 # Codex over `codex app-server` as an ACP agent, in process
 # (src/codex_app_server.rs). Pinned to an exact commit.
-cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "dfa59bc25deb4328b06c6a8a1ada74e86f447408", default-features = false }
+cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "f8413d3ca02f7ac31e354b354ec1539378e78e33", default-features = false }
 cmux-host.workspace = true
 # Listening ports on macOS (src/listening_ports.rs); Linux reads /proc via cmux-host.
 cmux-tcp-listeners.workspace = true
