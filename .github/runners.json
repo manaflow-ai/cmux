@@ -83,7 +83,6 @@
     "linux_owned_small": {
       "why": "Kept in the maintainers' notes.",
       "members": [
-        "glaeda-linux-arm64",
         "blacksmith-2vcpu-ubuntu-2404",
         "cmux-linux-2vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
