@@ -50,7 +50,8 @@ import Testing
 
     @Test(arguments: variants)
     func theFirstTabKeepsTheStripsEndGap(style: ChromeStyle, density: Density) throws {
-        defer { reset() }
+        let saved = DesignSettingsHeld.Snapshot.take()
+        defer { reset(); saved.restore() }
         load(style, density: density)
         let model = TabStripModel(tabs: (0..<2).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)") }, selectedID: TabID("tab0"))
         let strip = TabStripView(model: model)
@@ -76,7 +77,8 @@ import Testing
 
     @Test(arguments: Density.allCases)
     func theTrailingButtonSitsOnThePanesTrailingControlColumn(density: Density) throws {
-        defer { reset() }
+        let saved = DesignSettingsHeld.Snapshot.take()
+        defer { reset(); saved.restore() }
         load(.shell, density: density)
         let toolbar = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 120, height: PaneChromeMetrics.current.resolvedStripHeight(scale: 2)))
         toolbar.show([PaneToolbarItem(id: "splitRight", title: "Split Right", symbol: "rectangle.split.2x1", shortcut: nil)])

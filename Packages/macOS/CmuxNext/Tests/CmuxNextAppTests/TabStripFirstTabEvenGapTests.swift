@@ -31,7 +31,8 @@ import Testing
 
     @Test(arguments: variants)
     func theFirstTabIsAsFarFromTheStripsLeadingEdgeAsFromItsTop(style: ChromeStyle, density: Density) throws {
-        defer { load(nil, density: .compact) }
+        let saved = DesignSettingsHeld.Snapshot.take()
+        defer { load(nil, density: .compact); saved.restore() }
         load(style, density: density)
         // A pinned first tab (icon only) and the selected tab after it, as in the person's strip.
         let tabs = (0..<3).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)", isPinned: $0 == 0) }
