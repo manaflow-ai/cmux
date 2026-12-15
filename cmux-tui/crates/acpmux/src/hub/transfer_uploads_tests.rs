@@ -133,3 +133,60 @@ fn a_guarded_move_takes_uploads_and_an_older_target_is_left_them_out() {
     assert_eq!(left, vec![path]);
     assert!(crate::capabilities::left_out_line(&left).unwrap().contains("uploaded files"));
 }
+
+#[cfg(unix)]
+#[test]
+fn cow_copy_keeps_distinct_inode_nlink_one_and_read_only_mode_on_bundle_and_restore() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let (source, target) = (chat(), chat());
+    let payload: Vec<u8> = (0..(2 << 20)).map(|i| ((i * 31) % 251) as u8).collect();
+    let (upload, src_path) = uploaded(&source, "archive.dmg", &payload);
+    let src_meta = std::fs::symlink_metadata(&src_path).unwrap();
+
+    let bundle = bundle_dir();
+    assert_eq!(bundle_uploads(&source, &bundle).unwrap(), 1);
+    let bundled = bundle.join(BUNDLE_DIR).join(&upload).join("archive.dmg");
+    let bundled_meta = std::fs::symlink_metadata(&bundled).unwrap();
+    assert_eq!(bundled_meta.nlink(), 1, "bundled clone must have nlink == 1");
+    assert_ne!(bundled_meta.ino(), src_meta.ino(), "bundled clone must have a distinct inode");
+    assert_eq!(bundled_meta.permissions().mode() & 0o777, src_meta.permissions().mode() & 0o777);
+    assert_eq!(std::fs::read(&bundled).unwrap(), payload);
+
+    assert_eq!(restore_uploads(&bundle, &target).unwrap(), 1);
+    let kept = file_uploads::finished_path(&target, &upload, "archive.dmg").unwrap();
+    let kept_meta = std::fs::symlink_metadata(&kept).unwrap();
+    assert_eq!(kept_meta.nlink(), 1, "restored upload must have nlink == 1 for open_finished");
+    assert_ne!(kept_meta.ino(), bundled_meta.ino(), "restored upload must have a distinct inode");
+    assert!(file_uploads::open_finished(&kept).is_ok());
+
+    // Removing source and bundle leaves the restored upload intact.
+    std::fs::remove_file(&src_path).unwrap();
+    std::fs::remove_file(&bundled).unwrap();
+    assert_eq!(std::fs::read(&kept).unwrap(), payload);
+}
+
+#[cfg(unix)]
+#[test]
+fn home_fs_copy_handles_empty_readonly_and_overwrite_files() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let dir = bundle_dir();
+    let empty_src = dir.join("empty.bin");
+    let empty_dst = dir.join("empty.copy");
+    std::fs::write(&empty_src, b"").unwrap();
+    assert_eq!(crate::home_fs::copy(&empty_src, &empty_dst).unwrap(), 0);
+    assert_eq!(std::fs::read(&empty_dst).unwrap(), b"");
+
+    let ro_src = dir.join("ro.bin");
+    let dst = dir.join("target.bin");
+    std::fs::write(&ro_src, b"readonly-payload").unwrap();
+    std::fs::set_permissions(&ro_src, std::fs::Permissions::from_mode(0o400)).unwrap();
+    std::fs::write(&dst, b"stale-contents").unwrap();
+
+    assert_eq!(crate::home_fs::copy(&ro_src, &dst).unwrap(), 16);
+    let meta = std::fs::symlink_metadata(&dst).unwrap();
+    assert_eq!(meta.nlink(), 1);
+    assert_eq!(meta.permissions().mode() & 0o777, 0o400);
+    assert_eq!(std::fs::read(&dst).unwrap(), b"readonly-payload");
+}
