@@ -34,14 +34,14 @@ extension PageWebView {
     /// The picture is a cover shown while the page draws again, so JPEG is plenty. The reply (a
     /// multi-megabyte base64 string) is parsed and decoded off the main actor.
     public func snapshot() async -> NSImage? {
-        let boxes = await stillOmissions()
+        let omissions = await stillOmissions()
         guard let image = await wholeSnapshot() else { return nil }
-        return await PageStillOmissions.omitting(boxes, from: image)
+        return await omissions.applying(to: image)
     }
 
     /// Where this page has parts no picture of it shows (``PageStillOmissions``), in whichever engine shows it.
-    func stillOmissions() async -> [CGRect] {
-        await PageStillOmissions.boxes { [weak self] body, arguments in
+    private func stillOmissions() async -> PageStillOmissions {
+        await PageStillOmissions.read { [weak self] body, arguments in
             try? await self?.callPageScript(body, arguments: arguments, timeout: PageStillOmissions.answerLimit)
         }
     }
@@ -126,9 +126,9 @@ extension PageWebView {
     /// out again), which costs the main thread more than ``snapshot()``'s JPEG: it is for a cover of a page the pane shows
     /// through (a New Tab page), taken at a quiet moment (a parked New Tab spare), once per size and content.
     public func clearAreaSnapshot() async -> NSImage? {
-        let boxes = await stillOmissions()
+        let omissions = await stillOmissions()
         guard let image = await wholeClearAreaSnapshot() else { return nil }
-        return await PageStillOmissions.omitting(boxes, from: image)
+        return await omissions.applying(to: image)
     }
 
     /// ``clearAreaSnapshot()`` with every part of the page in it.
@@ -162,9 +162,9 @@ extension PageWebView {
     public func picture(maxPixelWidth: CGFloat) async -> CGImage? {
         let size = bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
-        let boxes = await stillOmissions()
+        let omissions = await stillOmissions()
         guard let image = await wholePicture(maxPixelWidth: maxPixelWidth, size: size) else { return nil }
-        return await PageStillOmissions.omitting(boxes, from: image)
+        return await omissions.applying(to: image)
     }
 
     /// ``picture(maxPixelWidth:)`` with every part of the page in it, of a page `size` points large.

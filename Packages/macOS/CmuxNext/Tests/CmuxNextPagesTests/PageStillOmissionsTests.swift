@@ -49,29 +49,23 @@ struct PageStillOmissionsTests {
         return (0..<image.height).map { row in (0..<image.width).map { data[row * context.bytesPerRow + $0 * 4 + 3] } }
     }
 
-    @Test func aPageAnswerGivesBoxesInsideThePicture() {
-        #expect(PageStillOmissions.boxes([0.75, 0, 0.25, 1] as [Any]) == [CGRect(x: 0.75, y: 0, width: 0.25, height: 1)])
-        // A part's margin can reach past the viewport's edge: the box stops at it.
-        #expect(PageStillOmissions.boxes([0.75, -0.25, 0.5, 0.75] as [Any]) == [CGRect(x: 0.75, y: 0, width: 0.25, height: 0.5)])
-        // Two parts (the live rail and a drawn copy's), each its own box.
-        #expect(PageStillOmissions.boxes([0, 0, 0.1, 1, 0.9, 0, 0.1, 1] as [Any]).count == 2)
-        // No parts, an answer of another shape, or a box wholly outside: nothing to clear.
-        #expect(PageStillOmissions.boxes(nil).isEmpty)
-        #expect(PageStillOmissions.boxes([0.1, 0.2, 0.3] as [Any]).isEmpty)
-        #expect(PageStillOmissions.boxes(["a", 0, 1, 1] as [Any]).isEmpty)
-        #expect(PageStillOmissions.boxes([1.5, 0, 0.25, 1] as [Any]).isEmpty)
+    @Test func aClippedBoxAtTheTopClearsOnlyTheTopRows() throws {
+        let image = try Self.blue(width: 4, height: 4)
+        let omissions = PageStillOmissions(answer: [0.75, -0.25, 0.5, 0.75])
+        let rows = try Self.alphas(of: omissions.cleared(in: image))
+        #expect(rows.map(\.last) == [0, 0, 255, 255])
     }
 
     @Test func aClearedBoxLeavesItsPixelsClearAndTheRestAsTheyWere() throws {
         let image = try Self.blue(width: 20, height: 10)
-        let cleared = PageStillOmissions.cleared([CGRect(x: 0.75, y: 0, width: 0.25, height: 1)], in: image)
+        let cleared = PageStillOmissions(answer: [0.75, 0, 0.25, 1]).cleared(in: image)
         let rows = try Self.alphas(of: cleared)
         for row in rows {
             #expect(row[..<15].allSatisfy { $0 == 255 }, "a pixel left of the rail's strip went: \(row)")
             #expect(row[15...].allSatisfy { $0 == 0 }, "a pixel of the rail's strip stayed: \(row)")
         }
         // Nothing to clear: the picture itself.
-        #expect(PageStillOmissions.cleared([], in: image) === image)
+        #expect(PageStillOmissions(answer: []).cleared(in: image) === image)
     }
 
     /// A Chromium page whose rail is its right quarter: its picture holds no rail pixel, and the rest of the page.

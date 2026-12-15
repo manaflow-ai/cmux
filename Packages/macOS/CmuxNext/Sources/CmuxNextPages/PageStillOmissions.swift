@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextBrowserCore
 import CmuxNextWakeups
 import CoreGraphics
 public import WebKit
@@ -16,8 +17,8 @@ public import WebKit
 /// of a page (``PageWebView/snapshot()``, ``PageWebView/clearAreaSnapshot()``, ``PageWebView/picture(maxPixelWidth:)``,
 /// and a bare WebKit view's, ``WKWebView/stillWithoutOmissions()``) is taken with the rail's strip left clear, so only
 /// the live rail ever draws.
-public struct PageStillOmissions {
-    public init() {}
+nonisolated struct PageStillOmissions: Sendable {
+    let answer: [Double]
     /// The parts a picture leaves out: the agent chat's scroll rail (webviews threadMinimap `.acpmux-minimap__rail`),
     /// and anything a page marks `data-cmux-still-omit`.
     static let selector = ".acpmux-minimap__rail, [data-cmux-still-omit]"
@@ -50,101 +51,73 @@ public struct PageStillOmissions {
     /// The script's arguments.
     static var arguments: [String: Any] { ["selector": selector, "copyHost": copyHost, "margin": margin] }
 
-    /// The boxes in a script's answer (``script``), as fractions of the picture from its top left, each kept inside it;
-    /// none for anything else.
-    nonisolated static func boxes(_ answer: Any?) -> [CGRect] {
-        guard let values = answer as? [Any] else { return [] }
-        let numbers = values.compactMap { ($0 as? NSNumber)?.doubleValue }
-        guard numbers.count == values.count, numbers.count % 4 == 0 else { return [] }
-        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
-        return stride(from: 0, to: numbers.count, by: 4).compactMap { index in
-            let box = CGRect(x: numbers[index], y: numbers[index + 1], width: numbers[index + 2], height: numbers[index + 3])
-            guard box.width.isFinite, box.height.isFinite, box.minX.isFinite, box.minY.isFinite else { return nil }
-            let kept = box.intersection(unit)
-            return kept.isNull || kept.isEmpty ? nil : kept
-        }
-    }
-
     /// Where the page's parts are, read with `call` (a page script runner), or none once ``answerLimit`` passed.
     @MainActor
-    static func boxes(_ call: @escaping @MainActor (_ body: String, _ arguments: [String: Any]) async -> Any?) async -> [CGRect] {
+    static func read(_ call: @escaping @MainActor (_ body: String, _ arguments: [String: Any]) async -> Any?) async -> Self {
         let answer = OmissionsAnswer()
-        return await withCheckedContinuation { (done: CheckedContinuation<[CGRect], Never>) in
+        return await withCheckedContinuation { done in
             answer.done = done
-            answer.bound.schedule(after: answerLimit) { @MainActor in answer.finish([]) }
+            answer.bound.schedule(after: answerLimit) { @MainActor in answer.finish(nil) }
             // task-owner: one page script per picture; its answer is dropped when the bound came first
             Task {
                 let reply = await call(script, arguments)
-                answer.finish(boxes(reply))
+                answer.finish(reply)
             }
         }
     }
 
-    /// `image` with each of `boxes` (fractions of it from its top left) cleared, its other pixels as they were; `image`
-    /// itself when there is nothing to clear or no bitmap could be made.
-    nonisolated static func cleared(_ boxes: [CGRect], in image: CGImage) -> CGImage {
-        guard !boxes.isEmpty, image.width > 0, image.height > 0 else { return image }
+    func cleared(in image: CGImage) -> CGImage {
+        guard !answer.isEmpty,
+              let request = try? JSONSerialization.data(withJSONObject: ["answer": answer, "width": image.width, "height": image.height] as [String: Any]),
+              let reply = BrowserLinkRulesFFI.callData("browser_rules_page_still_rects", request),
+              let rects = try? JSONDecoder().decode([CGRect].self, from: reply), !rects.isEmpty else { return image }
         // The picture's own color space when a bitmap with alpha can take it (an indexed or gray one cannot), else sRGB.
         let spaces = [image.colorSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap { $0 }
         guard let context = spaces.lazy.compactMap({ space in
             CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         }).first else { return image }
-        let (width, height) = (CGFloat(image.width), CGFloat(image.height))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        for box in boxes {
-            // A bitmap context counts its rows from the bottom; the boxes count from the top.
-            let pixels = CGRect(x: box.minX * width, y: (1 - box.maxY) * height, width: box.width * width, height: box.height * height)
-            context.clear(pixels.integral)
-        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        for rect in rects { context.clear(rect) }
         return context.makeImage() ?? image
     }
 
-    /// `image` with `boxes` cleared (``cleared(_:in:)``), drawn off the main actor, at its own point size.
     @MainActor
-    static func omitting(_ boxes: [CGRect], from image: NSImage) async -> NSImage {
-        guard !boxes.isEmpty, let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return image }
-        let size = image.size
-        let shown = await Task.detached(priority: .userInitiated) { cleared(boxes, in: pixels) }.value
-        return NSImage(cgImage: shown, size: size)
+    func applying(to image: NSImage) async -> NSImage {
+        guard !answer.isEmpty, let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return image }
+        let shown = await applying(to: pixels)
+        return shown === pixels ? image : NSImage(cgImage: shown, size: image.size)
     }
 
-    /// `image` with `boxes` cleared (``cleared(_:in:)``), drawn off the main actor.
     @MainActor
-    static func omitting(_ boxes: [CGRect], from image: CGImage) async -> CGImage {
-        guard !boxes.isEmpty else { return image }
-        return await Task.detached(priority: .userInitiated) { cleared(boxes, in: image) }.value
+    func applying(to image: CGImage) async -> CGImage {
+        guard !answer.isEmpty else { return image }
+        return await Task.detached(priority: .userInitiated) { cleared(in: image) }.value
     }
 }
 
 /// One wait for a page's parts (``PageStillOmissions``): the first of the answer and the bound ends it.
 @MainActor
 private final class OmissionsAnswer {
-    var done: CheckedContinuation<[CGRect], Never>?
+    var done: CheckedContinuation<PageStillOmissions, Never>?
     let bound = DemandTimer(owner: "page.still-omissions.bound")
 
-    func finish(_ boxes: [CGRect]) {
+    func finish(_ reply: Any?) {
         guard let done else { return }
         self.done = nil
         bound.cancel()
-        done.resume(returning: boxes)
+        done.resume(returning: PageStillOmissions(answer: reply as? [Double] ?? []))
     }
 }
 
 extension WKWebView {
-    /// Where this view's page has parts no picture of it shows (``PageStillOmissions``).
-    @MainActor
-    public func stillOmissions() async -> [CGRect] {
-        await PageStillOmissions.boxes { [weak self] body, arguments in
-            try? await self?.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
-        }
-    }
-
     /// A picture of the page as it draws now, its scroll rail left clear (``PageStillOmissions``); nil when there is none.
     @MainActor
     public func stillWithoutOmissions() async -> NSImage? {
-        let boxes = await stillOmissions()
+        let omissions = await PageStillOmissions.read { [weak self] body, arguments in
+            try? await self?.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
+        }
         guard let image = try? await takeSnapshot(configuration: nil) else { return nil }
-        return await PageStillOmissions.omitting(boxes, from: image)
+        return await omissions.applying(to: image)
     }
 }
