@@ -15,7 +15,7 @@ import { harnessToolLabel } from "./harnessToolLabels";
 import { currentLanguage, translatorFor } from "./i18n";
 import { commandLine, commandLook, commandSaid } from "./conversation/commandActions";
 import { CANONICAL_VERB, canonicalCall, toolForName, type CanonicalCall } from "./toolNames";
-import type { AcpmuxActivity } from "./model";
+import type { AcpmuxActivity } from "./modelTypes";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

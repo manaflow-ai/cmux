@@ -20,7 +20,7 @@
 // or a layout that threw. A row in doubt is visited, as before.
 //
 // One per transcript, owned by its LayoutBuffers (model.ts). No React.
-import type { AcpmuxRow, ConversationLayout, RowHeights } from "../model";
+import type { AcpmuxRow, ConversationLayout, RowHeights } from "../modelTypes";
 import { keptPrefix } from "./prefixFlatMap";
 
 export class LayoutCarry {

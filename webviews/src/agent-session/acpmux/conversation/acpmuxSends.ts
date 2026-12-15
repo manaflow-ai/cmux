@@ -14,7 +14,7 @@
 // unknown when the prompt is stdin not in the line (`-`, or none) or holds an expansion: the row
 // then names only the target. The target is the word given (`name`, `host/name`, `host:name`,
 // `reports:person`), with no session-name list.
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../modelTypes";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

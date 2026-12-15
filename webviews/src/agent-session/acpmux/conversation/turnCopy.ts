@@ -5,7 +5,7 @@
 // tool calls between them as its one top-level line ("Ran 2 commands", "Read file.ts"), never its
 // output (a turn of calls alone adds its last call's output, ``turnCopyText``). Thoughts, steers and other agents' messages are not the agent's words, so they stay out.
 import type { Translate } from "../i18n";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../modelTypes";
 import { toolLabel } from "../toolPaths";
 import { isDraftCall } from "./toolGroups";
 import { toolRunSummary } from "./toolRunSummary";

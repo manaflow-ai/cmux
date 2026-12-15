@@ -4,7 +4,7 @@
 // A harness with no render tool writes the page in a ```cmux-render fence instead (renderFence).
 // A render that names an earlier render's id updates that card in place (cx-ncc.94, `renderPages`).
 import { createContext } from "react";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../modelTypes";
 import { documentName, type Artifact } from "./artifactPreview";
 import { isCmuxExec, readAnswer } from "./cmuxExec";
 import { mcpCall } from "./mcpCalls";

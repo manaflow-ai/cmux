@@ -22,7 +22,7 @@
 // output is piped into (`| tail -5`), and every step after it. One pass over the text, quotes kept
 // whole: nothing in here can backtrack.
 import type { StringKey, StringValues, Translate } from "../i18n";
-import { formatDuration } from "../conversation/turns";
+import { formatDuration } from "../conversation/formatDuration";
 import { commandWorkLabel } from "./commandWorkLabel";
 
 /// A place a command is about: a pull request or a workflow run.

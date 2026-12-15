@@ -1,4 +1,4 @@
-import type { AcpmuxRow, PromptContentPart } from "../model";
+import type { AcpmuxRow, PromptContentPart } from "../modelTypes";
 import { type FileAttachmentInfo } from "../FileAttachment";
 import { attachmentPath } from "../fileAttachmentModel";
 import { withoutAttachedFileNotes } from "../attachments";

@@ -20,7 +20,7 @@
 // same rows give the same row back, so the transcript keeps its identity.
 import { batchLaneNotices, flattenInboxRows, noticeOf } from "./laneNoticeBatches";
 import { PrefixFilter } from "./prefixFlatMap";
-import { isLiveLine, PENDING_MESSAGES, QUEUED_MESSAGE, type AcpmuxRow } from "../model";
+import { isLiveLine, PENDING_MESSAGES, QUEUED_MESSAGE, type AcpmuxRow } from "../modelTypes";
 
 /// The group's row id: one while any message waits.
 export const PENDING_MESSAGES_ROW_ID = "pending-messages";

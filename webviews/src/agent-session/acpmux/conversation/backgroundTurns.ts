@@ -12,7 +12,7 @@
 // failure always draws. Whatever the turn said is the agent's own message, never the call's
 // (direct.ts `settleReaction`). backgroundReaction.experiment.ts holds the looks.
 import { experimentArm } from "../../../experiments/experiment";
-import type { AcpmuxBackgroundCause, AcpmuxBackgroundTurn, AcpmuxBackgroundWeight, AcpmuxRow } from "../model";
+import type { AcpmuxBackgroundCause, AcpmuxBackgroundTurn, AcpmuxBackgroundWeight, AcpmuxRow } from "../modelTypes";
 import type { Folds } from "./viewFolds";
 import type { Translate } from "../i18n";
 import { backgroundReactionLook, reactsOnCall } from "./backgroundReaction.experiment";

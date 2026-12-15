@@ -1,3 +1,4 @@
+import { formatDuration } from "./formatDuration";
 // A turn in the transcript: prompt, "Worked for 15s" disclosure (commentary and tool calls), final answer, edited files, footer.
 // A pure pass over the client's rows (direct.ts, event order), so the virtualized transcript keeps one row per entry. After the prototype's derive.ts (`deriveTurn`, `formatDuration`).
 //
@@ -10,9 +11,9 @@ import {
   type AcpmuxActivity,
   type AcpmuxFileDiff,
   type AcpmuxRow,
-  onlyQuietThoughts,
   sentByPerson,
-} from "../model";
+} from "../modelTypes";
+import { onlyQuietThoughts } from "./thoughts";
 import type { Folds } from "./viewFolds";
 import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
@@ -134,15 +135,7 @@ export const SUPERSEDED = "superseded";
 /// Activity rows inside an open disclosure are copies under this suffix, so the post-answer edited-files card keeps the original id.
 const FOLDED = ":fold";
 
-/// "1m 16s", "42s", "1h 3m"; zero units dropped, under a second is "0s".
-export function formatDuration(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  if (total <= 0) return "0s";
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  return [h && `${h}h`, m && `${m}m`, s && `${s}s`].filter(Boolean).join(" ");
-}
+export { formatDuration };
 
 /// A turn's time on its "Worked for" / "Working for" line: `formatDuration`, so a turn under a second
 /// reads "0s" (Leo, 2026-11-27: "let's do not <1 but 0s and revert that situatoin", reverting

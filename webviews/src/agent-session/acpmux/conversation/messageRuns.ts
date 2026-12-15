@@ -21,7 +21,7 @@ import {
   type AcpmuxActivity,
   type AcpmuxMessageRun,
   type AcpmuxRow,
-} from "../model";
+} from "../modelTypes";
 import type { Translate } from "../i18n";
 import { inboxCounts } from "./inboxNotice";
 import { joinsReceivedRow } from "./laneNoticeBatches";

@@ -1,4 +1,4 @@
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../modelTypes";
 import { isToolDiscoveryNoise } from "./mcpPresentation";
 import { runStretches, type RunStretch, type ToolGroup } from "./toolGroups";
 

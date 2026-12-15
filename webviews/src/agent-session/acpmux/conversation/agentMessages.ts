@@ -3,7 +3,7 @@
 // cmux-sessions' send_to_session and the acpmux MCP server's send (`acpmux_send` behind the cmux
 // server, acpmux_mcp.rs), team_send and inbox_reply. The transcript draws them as message cards (MessageCard.tsx) instead of
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../modelTypes";
 import { mcpCall } from "./mcpCalls";
 
 /// How the message went out, for the card's quiet label.

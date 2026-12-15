@@ -7,7 +7,7 @@
 // read and at turn end, so the pane adds no timer and no per-token work for them.
 
 import type { Translate } from "./i18n";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "./modelTypes";
 import { intl } from "../../ui/intl";
 
 /** acpmux's `usageStats` (ao-vis-data's contract). Absent while the harness has no readable

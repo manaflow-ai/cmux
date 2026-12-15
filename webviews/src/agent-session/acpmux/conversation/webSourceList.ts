@@ -3,7 +3,7 @@
 // summary its search model wrote; a WebFetch reads the one page its title names ("Fetch <url>").
 // The doc that ranked this (leo-workspace research/2026-11-05-where-we-stand.md, "Rendering"):
 // web search and fetch drew as a generic row in every harness.
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../modelTypes";
 import { safeHref } from "../replyHref";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;

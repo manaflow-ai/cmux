@@ -1,6 +1,6 @@
 // A subagent as the pane models it and the kind of its transcript row: a leaf apart from
 // subagentFold.ts (the fold, which reads direct.ts), so model.ts names a subagent without loading it.
-import type { AcpmuxBackgroundReaction } from "../model";
+import type { AcpmuxBackgroundReaction } from "../modelTypes";
 import type { RetryState } from "./retryState";
 import type { WorkflowAgent, WorkflowPhase } from "./workflowAgents";
 

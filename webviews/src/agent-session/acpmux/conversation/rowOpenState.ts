@@ -15,7 +15,7 @@
 // `runOpen`, a run that starts open). The string changes whenever any of them changes for the row;
 // it does not decide what is open (the components do, with their links and defaults), so it is never
 // wrong about a change, only coarse.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../modelTypes";
 import { cardOpen } from "../turnChanges/openStore";
 import { inboxThreadKey } from "./inboxNotice";
 import { messageOpened } from "./incomingOpened";

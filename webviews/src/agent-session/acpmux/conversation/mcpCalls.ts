@@ -5,7 +5,7 @@
 // context blocks (`<in-app-browser-context>`) dropped.
 import { createContext } from "react";
 import type { Translate } from "../i18n";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../modelTypes";
 import {
   envelopeImages,
   formatToolText,

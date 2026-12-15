@@ -12,7 +12,7 @@
 // as the one row did, and nothing moves when a cut appears. A cut whose part would group its calls
 // otherwise on its own (toolGroups reads earlier calls: a message file a later send reads) is not
 // made.
-import { isEditCard, type AcpmuxActivity, type AcpmuxRow } from "../model";
+import { isEditCard, type AcpmuxActivity, type AcpmuxRow } from "../modelTypes";
 import { RUN_PART } from "./runPartId";
 import { visibleToolItems } from "./mcpPresentation";
 import { runStretches, toolGroups, type ToolGroup } from "./toolGroups";

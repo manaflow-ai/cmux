@@ -1,4 +1,4 @@
-import { isLineRow, LANE_NOTICE_BATCH, type AcpmuxRow } from "../model";
+import { isLineRow, LANE_NOTICE_BATCH, type AcpmuxRow } from "../modelTypes";
 import { PrefixFilter, keptWith } from "./prefixFlatMap";
 import { noticeRowLook } from "./noticeRowLook";
 import { inboxText, senderKey, type InboxNotice } from "./inboxNotice";

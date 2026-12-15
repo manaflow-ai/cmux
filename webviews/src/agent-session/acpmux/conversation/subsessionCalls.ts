@@ -8,7 +8,7 @@
 // text for the agent and the same facts as `structuredContent`; a harness hands the pane the text
 // (Claude Code) or the whole result (Codex), so both are read. A failed call, a call to its other
 // tools, and a result in neither form keep the generic MCP row (McpCallRows.tsx), which shows it.
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../modelTypes";
 import { type SessionWaiting, sessionWaiting } from "../sessionList";
 import { mcpCall, type McpCall } from "./mcpCalls";
 
