@@ -1356,3 +1356,5 @@ async fn a_signed_out_grok_whose_probe_failed_is_probed_again_after_its_login() 
 
 #[path = "model_probe_grok_tests.rs"]
 mod grok;
+#[path = "probe_sign_in_tests.rs"]
+mod sign_in;
