@@ -275,3 +275,44 @@ test("a signed-in harness whose probe timed out stays Unavailable with Refresh m
   expect(popup!.textContent).toContain("Unavailable");
   expect(action(popup!, /^Log In$/)).toBeUndefined();
 });
+
+// The person, 2026-12-14: `opencode auth login --provider github-copilot` said "Login successful"
+// and the picker still read GitHub Copilot (OpenCode) Signed out with Log In, a loop no login ends.
+// Their Copilot Free plan marks none of its models for OpenCode's picker (Copilot's /models
+// `model_picker_enabled`), so OpenCode drops the provider. Signed in with no Copilot model reads
+// as the plan's limit, and offers the native GitHub Copilot CLI instead of a login: its own tab in
+// the full picker, its route of the Copilot tab in the column picker (here not installed: Install).
+for (const [form, full] of [
+  ["column", false],
+  ["full", true],
+] as const)
+  test(`the ${form} picker reads a signed-in Copilot with no OpenCode model as its plan's, not signed out`, async () => {
+    const viaOpenCode = { id: "github-copilot", name: "GitHub Copilot (OpenCode)", models: [], top: [] } as Entry;
+    const copilotCli = {
+      id: "github-copilot-cli",
+      name: "GitHub Copilot CLI",
+      models: [{ id: "gpt-5-mini", name: "GPT-5 mini" }],
+      notInstalled: true,
+    } as Entry;
+    const { popup, logins, labels } = await openOn(
+      [claude, viaOpenCode, copilotCli],
+      full ? "GitHub Copilot (OpenCode)" : "GitHub Copilot",
+      full,
+      undefined,
+      { "github-copilot": "signedIn" },
+    );
+    expect(labels ?? []).toEqual([]);
+    const text = popup!.textContent ?? "";
+    expect(text).toContain("Your Copilot plan offers no models in OpenCode");
+    expect(text).not.toContain("Signed out");
+    expect(text).not.toContain("isn't signed in");
+    expect(action(popup!, /^Log In$/)).toBeUndefined();
+    const useCli = action(popup!, /^Use GitHub Copilot CLI$/);
+    expect(useCli).toBeDefined();
+    await act(async () => useCli!.click());
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(logins).toEqual([]);
+    const after = dom.window.document.querySelector<HTMLElement>(".acpmux-cols, .acpmux-mp");
+    expect(after?.textContent ?? "").not.toContain("Your Copilot plan offers no models in OpenCode");
+    expect(after?.textContent ?? "").toContain("GitHub Copilot CLI not installed");
+  });
