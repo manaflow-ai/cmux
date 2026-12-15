@@ -197,6 +197,7 @@ final class PaletteMenuRow: NSView {
     private let isSelected: Bool
     private let isDestructive: Bool
     private let cornerRadius: CGFloat?
+    private var hoverArea: NSTrackingArea?
 
     init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool, cornerRadius: CGFloat? = nil) {
         self.isSelected = isSelected
@@ -224,9 +225,8 @@ final class PaletteMenuRow: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-                                       owner: self))
+        // Its own area only: removing every area also dropped AppKit's tool-tip areas.
+        keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) {
