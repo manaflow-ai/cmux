@@ -45,6 +45,7 @@ env:
 jobs:
   test:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
     container: ${{ vars.CI_JOB_CONTAINER }}
     defaults:
       run:
@@ -88,6 +89,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 10
     concurrency:
       group: presence-deploy
       cancel-in-progress: false

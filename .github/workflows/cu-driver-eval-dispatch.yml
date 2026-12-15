@@ -2,11 +2,14 @@ name: cu driver eval dispatcher
 
 # HQ#7146 G3a. Leo, 2026-11-05: "honestly i'd rather us look at lot more at Petal and stuff like we
 # ought to be able to get a lot more efficient and start going towards crazy stuff... after being able
-# to do the basics end to end and adding eval measurements, ofc". The Computer Use driver eval
-# (feat-cmux-next's cu-driver-eval.yml, scripts/measure/cu-driver-eval/README.md) lives only on
-# feat-cmux-next, and scheduled workflows run only from the default branch. Once a day this file on
-# main starts it on feat-cmux-next, unless a run is already pending. Report only: nothing reads its
-# result but the next run's summary diff.
+# to do the basics end to end and adding eval measurements, ofc". The Computer Use eval
+# (feat-cmux-next's cu-driver-eval.yml: the evals/computer-use hill-climb suite, suite=cueval of
+# scripts/measure/cu-driver-bench.sh) lives only on feat-cmux-next, and scheduled workflows run only
+# from the default branch. Once a day this file on main starts it on feat-cmux-next. A day it starts
+# nothing is red, never green: from 2026-11-19 (cmux#37003 removed the eval workflow) this job found no
+# workflow, printed "no cu driver eval to start" and passed every day, so Computer Use had no eval for
+# weeks behind a green check (run 49528324291). A run still pending from the day before is red too: an
+# eval runs under 7 h, so one a day later is stuck, and waiting on it starts nothing.
 on:
   schedule:
     - cron: "17 11 * * *"
@@ -104,7 +107,7 @@ jobs:
           permission-actions: write
           permission-contents: read
 
-      - name: Start the cu driver eval on feat-cmux-next unless one is pending
+      - name: Start the cu driver eval on feat-cmux-next, or fail
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
@@ -115,14 +118,13 @@ jobs:
             const { owner, repo } = context.repo;
             const source = 'feat-cmux-next';
             const workflow = 'cu-driver-eval.yml';
-            // feat-cmux-next dropped its cu-driver-eval.yml in cmux#37003 (the Rust Computer Use
-            // engine). Without that copy GitHub answers a dispatch with 422 "does not have
-            // 'workflow_dispatch' trigger", which turned every daily tick red. Say so instead.
+            // Every path that starts no eval fails the job: a day without a Computer Use eval is
+            // never green.
             try {
               await github.rest.repos.getContent({ owner, repo, path: `.github/workflows/${workflow}`, ref: `refs/heads/${source}` });
             } catch (error) {
               if (error.status !== 404) throw error;
-              core.notice(`${source} has no ${workflow} (removed in cmux#37003); no cu driver eval to start`);
+              core.setFailed(`${source} has no ${workflow}; no Computer Use eval started today. Restore it (it runs scripts/measure/cu-driver-bench.sh suite=cueval) or point this dispatcher at its replacement.`);
               return;
             }
             for (const status of ['queued', 'in_progress', 'waiting', 'pending', 'requested']) {
@@ -130,7 +132,8 @@ jobs:
                 owner, repo, workflow_id: workflow, branch: source, status, per_page: 5,
               });
               if (data.total_count > 0) {
-                core.notice(`A cu driver eval run is already ${status} (run ${data.workflow_runs[0].id}); nothing to start`);
+                const run = data.workflow_runs[0];
+                core.setFailed(`cu driver eval run ${run.id} (${run.html_url}) is still ${status} from ${run.created_at}; no eval started today. A run a day old is stuck: cancel it or find what holds it.`);
                 return;
               }
             }

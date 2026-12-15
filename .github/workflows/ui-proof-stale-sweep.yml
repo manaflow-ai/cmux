@@ -42,10 +42,13 @@ jobs:
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
     # The step holds the CI pool tokens (secrets), so the job leads with the one-job secret JIT label.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
-    timeout-minutes: 5
+    # 12 min: the sweep reads every open PR and posts each stale pending; at 5 min two of the first three runs after
+    # cmux#84498 (12:35Z, 13:27Z on 2026-12-15) were cancelled at the bound, one right after it printed
+    # "5 pending past 6 h, 14 re-gated", and the one that passed took 4 m 39 s.
+    timeout-minutes: 12
     env:
       CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
-      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (feat-cmux-next scripts/ci/gh_http.py)
+      GH_HTTP_DEADLINE_S: "600"  # under timeout-minutes, less checkout: gh_http never waits past the job (scripts/ci/gh_http.py)
     permissions:
       contents: read
       pull-requests: read

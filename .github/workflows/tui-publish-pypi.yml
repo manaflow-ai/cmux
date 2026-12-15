@@ -29,6 +29,7 @@ jobs:
   validate-version:
     name: validate release source
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
     container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       actions: read
@@ -137,6 +138,7 @@ jobs:
   publish:
     needs: validate-version
     runs-on: ubuntu-latest # github-hosted-required: PyPI trusted publishing needs a GitHub-hosted runner
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
