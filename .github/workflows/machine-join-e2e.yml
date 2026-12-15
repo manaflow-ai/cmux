@@ -65,6 +65,7 @@ jobs:
   registration:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
     container: ${{ vars.CI_JOB_CONTAINER }}
     steps:
       - run: echo "Machine join E2E is implemented on feat-cmux-next; dispatch it with --ref feat-cmux-next"

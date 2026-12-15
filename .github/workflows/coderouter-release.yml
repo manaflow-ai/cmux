@@ -22,6 +22,7 @@ env:
 jobs:
   validate:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
     container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read
@@ -64,6 +65,7 @@ jobs:
     needs: validate
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/coderouter-v')
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -139,6 +141,7 @@ jobs:
             executable: coderouter.exe
             maturin_container: "off"
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
     defaults:
@@ -463,6 +466,7 @@ jobs:
     needs: [validate, prepare_release, build]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/coderouter-v')
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
