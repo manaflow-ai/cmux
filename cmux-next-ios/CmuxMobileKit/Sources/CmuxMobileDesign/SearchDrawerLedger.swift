@@ -5,13 +5,15 @@ import UIKit
 /// pull-down search list's rows and its search field were drawn, every frame, read as the
 /// accessibility value of one element on the window, `search.ledger`:
 ///
-/// `frames=N trace=MS,ROWS,FIELD,OFFSET,TOP;...`
+/// `frames=N trace=MS,ROWS,FIELD,OFFSET,TOP,LIST,DRAWN,PARENT,SAFE;...`
 ///
 /// - `MS`: ms since the readout started.
 /// - `ROWS`: the window y of the list's content top (its first row or header), as drawn
 ///   (presentation layers, so an animation's in-between frames count).
 /// - `FIELD`: the window y of the search field's bottom, as drawn; -1 with no field.
 /// - `OFFSET`, `TOP`: the list's `contentOffset.y` and `adjustedContentInset.top` (the model values).
+/// - `LIST`, `DRAWN`, `PARENT`: the window y of the list's frame top (model, then as drawn) and of its
+///   superview's top as drawn; `SAFE`: the list's `safeAreaInsets.top`.
 ///
 /// Only frames where something moved are kept, the last 240. XCUITest's own reads wait for the app to
 /// go idle, so they never see a jump that lasts a third of a second and comes back; this does.
@@ -71,7 +73,17 @@ final class SearchDrawerLedger {
                 field = Int(layer.convert(CGPoint(x: 0, y: layer.bounds.maxY), to: windowLayer).y.rounded())
             }
         }
-        let values = [Int(listTop.rounded()), field, Int(scroll.contentOffset.y.rounded()), Int(scroll.adjustedContentInset.top.rounded())]
+        // Where the list itself sits (its frame's top in the window: model, then as drawn), its
+        // superview's top as drawn, and the list's safe area top: which of them moved in a jump.
+        let modelTop = scroll.convert(CGPoint(x: 0, y: scroll.bounds.minY), to: window).y
+        let drawnTop = listLayer.convert(CGPoint(x: 0, y: listLayer.bounds.minY), to: windowLayer).y
+        var superTop = -9_999
+        if let parent = scroll.superview {
+            let layer = parent.layer.presentation() ?? parent.layer
+            superTop = Int(layer.convert(CGPoint(x: 0, y: layer.bounds.minY), to: windowLayer).y.rounded())
+        }
+        let values = [Int(listTop.rounded()), field, Int(scroll.contentOffset.y.rounded()), Int(scroll.adjustedContentInset.top.rounded()),
+                      Int(modelTop.rounded()), Int(drawnTop.rounded()), superTop, Int(scroll.safeAreaInsets.top.rounded())]
         guard values != last else { return }
         last = values
         count += 1

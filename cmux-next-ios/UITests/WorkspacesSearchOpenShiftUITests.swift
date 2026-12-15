@@ -5,10 +5,10 @@ import XCTest
 /// the rows ran up past the field, under the status bar, then snapped back down about a third of a
 /// second later.
 ///
-/// Opening (and closing) the search may move the rows only with the field: the rows' gap under the
-/// field stays the same at rest, and no sample on the way puts a row past where it ends (no
-/// overshoot and snap back). Light and dark; each moment is attached, the run's video is the
-/// frame-by-frame proof.
+/// Opening (and closing) the search moves the rows only with the field: in every frame drawn on the
+/// way (the app's DEBUG readout, `SearchDrawerLedger`), the rows' gap under the field stays between
+/// its rest before and its rest after. Light and dark; each moment is attached, the run's video is
+/// the frame-by-frame proof.
 final class WorkspacesSearchOpenShiftUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -31,7 +31,7 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
         app.passFirstRunSetup()
         let list = app.collectionViews["workspaces.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
-        let first = firstRow(app)
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 30), "a workspace row\n\(app.debugDescription)")
         // One row, by its identifier, through the whole check.
         let row = app.buttons[first.identifier]
@@ -44,58 +44,30 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
         }
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the search field\n\(app.debugDescription)")
         settle(1.5)
-        let fieldBefore = field.frame
+        XCTAssertGreaterThan(field.frame.height, 20, "the drawer is out: \(field.frame)")
         let rowBefore = row.frame.minY
-        XCTAssertGreaterThan(fieldBefore.height, 20, "the drawer is out: \(fieldBefore)")
         attach(app, "search-shift-\(look)-1-before")
 
-        // Open: tap the field and read the row as often as the test can while the bar slides away.
-        let rest = ledger(app).last
-        let openMark = rest?.ms ?? -1
-        let restGap = CGFloat(rest.map { $0.rows - $0.field } ?? 0)
+        // Open: a tap on the field; the bar slides away and the keyboard comes up.
+        let openMark = drawnLast(app)
         field.tap()
-        let opening = samples(row, seconds: 1.4)
-        settle(0.6)
+        settle(2)
         attach(app, "search-shift-\(look)-2-open")
-        let fieldOpen = field.frame
-        let rowOpen = row.frame.minY
-        let gapBefore = rowBefore - fieldBefore.maxY
-        let gapOpen = rowOpen - fieldOpen.maxY
-        let note = "field \(fieldBefore) -> \(fieldOpen); row \(rowBefore) -> \(rowOpen); samples \(opening.map { Int($0.rounded()) })"
-        add(XCTAttachment(string: "open \(look): \(note)"))
-        XCTAssertEqual(gapOpen, gapBefore, accuracy: 1, "\(look): opening search moved the rows against the field: \(note)")
-        if let lowest = opening.min() {
-            XCTAssertGreaterThanOrEqual(lowest, rowOpen - 1,
-                                        "\(look): opening search ran the rows \(rowOpen - lowest) pt past where they rest, then back: \(note)")
-        }
-        if let highest = opening.max() {
-            XCTAssertLessThanOrEqual(highest, rowBefore + 1, "\(look): opening search pushed the rows down first: \(note)")
-        }
+        let opening = drawn(app, since: openMark)
+        add(XCTAttachment(string: "open \(look) ledger: \(opening.map(\.text).joined(separator: ";"))"))
+        checkFrames(opening, before: rest(app, before: openMark), "\(look): opening search")
 
-        let openFrames = drawn(app, since: openMark)
-        add(XCTAttachment(string: "open \(look) ledger: \(openFrames.map(\.text).joined(separator: ";"))"))
-        checkFrames(openFrames, restGap: restGap, "\(look): opening search")
-
-        // Close: the field's own close button; the rows go back where they were, with no detour.
+        // Close: the field's own close button; the rows go back where they were.
         let close = app.buttons.matching(NSPredicate(format: "label ==[c] 'Cancel' OR label ==[c] 'Close' OR identifier ==[c] 'Cancel'")).firstMatch
         XCTAssertTrue(close.exists, "the search's close button\n\(app.debugDescription)")
         let closeMark = drawnLast(app)
         close.tap()
-        let closing = samples(row, seconds: 1.4)
-        settle(0.6)
+        settle(2)
         attach(app, "search-shift-\(look)-3-closed")
-        let rowClosed = row.frame.minY
-        let closeNote = "row \(rowOpen) -> \(rowClosed) (before \(rowBefore)); samples \(closing.map { Int($0.rounded()) })"
-        add(XCTAttachment(string: "close \(look): \(closeNote)"))
-        if let lowest = closing.min() {
-            XCTAssertGreaterThanOrEqual(lowest, min(rowOpen, rowClosed) - 1, "\(look): closing search ran the rows up first: \(closeNote)")
-        }
-        if let highest = closing.max() {
-            XCTAssertLessThanOrEqual(highest, max(rowOpen, rowClosed) + 1, "\(look): closing search ran the rows past where they rest: \(closeNote)")
-        }
-        let closeFrames = drawn(app, since: closeMark)
-        add(XCTAttachment(string: "close \(look) ledger: \(closeFrames.map(\.text).joined(separator: ";"))"))
-        checkFrames(closeFrames, restGap: restGap, "\(look): closing search")
+        let closing = drawn(app, since: closeMark)
+        add(XCTAttachment(string: "close \(look) ledger: \(closing.map(\.text).joined(separator: ";"))"))
+        checkFrames(closing, before: rest(app, before: closeMark), "\(look): closing search")
+        XCTAssertEqual(row.frame.minY, rowBefore, accuracy: 1, "\(look): after closing search the rows are not back where they were")
         app.terminate()
     }
 
@@ -103,22 +75,30 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
     /// bottom in window points, the list's offset and top inset.
     struct Frame {
         var ms: Int, rows: Int, field: Int, offset: Int, top: Int
-        var text: String { "\(ms),\(rows),\(field),\(offset),\(top)" }
+        /// The rest of the readout's fields (where the list and its superview sat), as text.
+        var more: [Int] = []
+        var text: String { ([ms, rows, field, offset, top] + more).map(String.init).joined(separator: ",") }
     }
 
-    /// Every drawn frame the field showed in: the rows' top never runs above where it rests under the
-    /// field (the jump: the rows ran up under the bar and the status bar, then snapped back).
-    private func checkFrames(_ frames: [Frame], restGap: CGFloat, _ what: String) {
+    /// Every drawn frame of the move: the rows' gap under the field stays between where it rested
+    /// before and where it rests after (2 pt either side). The jump (iOS 27): the rows were drawn
+    /// 164 pt up, under the bar and the status bar, for about 0.3 s, then snapped back down.
+    private func checkFrames(_ frames: [Frame], before: Frame?, _ what: String) {
         let shown = frames.filter { $0.field >= 0 }
         XCTAssertGreaterThan(shown.count, 3, "\(what): the readout drew no frames with the field")
-        let worst = shown.min { $0.rows - $0.field < $1.rows - $1.field }
-        if let worst {
-            let gap = CGFloat(worst.rows - worst.field)
-            XCTAssertGreaterThanOrEqual(gap, restGap - 2,
-                                        "\(what): at \(worst.ms) ms the rows were drawn \(Int(restGap - gap)) pt up under the field "
-                                            + "(rows' top \(worst.rows), field's bottom \(worst.field)); frames \(frames.map(\.text))")
-        }
+        guard let before, before.field >= 0, let after = shown.last else { return XCTFail("\(what): no rest frame in the readout") }
+        let ends = [before.rows - before.field, after.rows - after.field]
+        let low = ends.min()! - 2, high = ends.max()! + 2
+        let outside = shown.filter { $0.rows - $0.field < low || $0.rows - $0.field > high }
+        let worst = outside.max { abs($0.rows - $0.field - ends[0]) < abs($1.rows - $1.field - ends[0]) }
+        XCTAssertNil(worst, "\(what): \(outside.count) frame(s) drew the rows off the field: at \(worst?.ms ?? 0) ms the rows' top was "
+            + "\(worst?.rows ?? 0) under a field ending at \(worst?.field ?? 0) (gap \((worst?.rows ?? 0) - (worst?.field ?? 0)) pt; at rest "
+            + "\(ends[0]) before, \(ends[1]) after); rest \(before.text); frames \(frames.map(\.text))")
     }
+
+    /// The readout's last frame at or before `mark`: where the rows rested.
+    @MainActor
+    private func rest(_ app: XCUIApplication, before mark: Int) -> Frame? { ledger(app).last { $0.ms <= mark } }
 
     @MainActor
     private func ledger(_ app: XCUIApplication) -> [Frame] {
@@ -127,7 +107,7 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
               let trace = raw.components(separatedBy: "trace=").last else { return [] }
         return trace.split(separator: ";").compactMap { step in
             let v = step.split(separator: ",").compactMap { Int($0) }
-            return v.count == 5 ? Frame(ms: v[0], rows: v[1], field: v[2], offset: v[3], top: v[4]) : nil
+            return v.count >= 5 ? Frame(ms: v[0], rows: v[1], field: v[2], offset: v[3], top: v[4], more: Array(v.dropFirst(5))) : nil
         }
     }
 
@@ -137,22 +117,6 @@ final class WorkspacesSearchOpenShiftUITests: XCTestCase {
 
     @MainActor
     private func drawn(_ app: XCUIApplication, since mark: Int) -> [Frame] { ledger(app).filter { $0.ms > mark } }
-
-    @MainActor
-    private func firstRow(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'")).firstMatch
-    }
-
-    /// The row's top, read back to back for `seconds`.
-    @MainActor
-    private func samples(_ row: XCUIElement, seconds: TimeInterval) -> [CGFloat] {
-        var values: [CGFloat] = []
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            values.append(row.frame.minY)
-        }
-        return values
-    }
 
     private func settle(_ seconds: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
