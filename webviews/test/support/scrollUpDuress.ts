@@ -60,6 +60,61 @@ const percentile = (values: number[], p: number) => {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]!;
 };
 
+const update = (update: Record<string, unknown>) => ({
+  method: "session/update",
+  params: { sessionId: "agent-1", update },
+});
+const REPLY = [
+  "Checking the merge queue again. ",
+  "The three PRs that were waiting on the Swift compile are green now:\n\n",
+  "- #83894 merged at 08:51Z\n- #83928 is rebasing\n- #79420 waits on both\n\n",
+  "```ts\nconst landed = await land(pr, { sha });\nif (!landed.ok) throw new Error(landed.reason);\n```\n\n",
+  "Nothing for you yet. ",
+];
+
+/** A reply streaming into a new turn at the chat's end until `stop()`, which returns the chunks sent. */
+function streamReply(pane: { record(kind: string, msg: Record<string, unknown>, dir?: string): void }) {
+  pane.record("user_message", { text: "Keep landing the queue", promptId: "p-duress", turnId: "turn-duress" });
+  pane.record("turn_started", {});
+  let chunks = 0;
+  const timer = setInterval(() => {
+    chunks += 1;
+    if (chunks % 40 === 0) {
+      const toolCallId = `duress-tool-${chunks}`;
+      pane.record(
+        "tool_call",
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: "gh pr checks",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "gh pr checks" },
+        }),
+        "in",
+      );
+      pane.record(
+        "tool_call_update",
+        update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }),
+        "in",
+      );
+      return;
+    }
+    const text = REPLY[chunks % REPLY.length]!;
+    pane.record(
+      "agent_message_chunk",
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }),
+      "in",
+    );
+  }, 30);
+  return {
+    stop() {
+      clearInterval(timer);
+      return chunks;
+    },
+  };
+}
+
 /** Other panes' work on this main thread: 3 ms of every frame, and a 40 ms task every half second. */
 async function loadBackground(page: Page) {
   await page.evaluate(() => {
@@ -96,9 +151,10 @@ export async function runDuress(engine: BrowserType, name: string) {
     askedPageSize: true,
     production: {},
   });
+  let stopStream: (() => number) | undefined;
   try {
     const page = await pane.open({ width: 900, height: 800 }, async (page) => {
-      // DURESS_RULE=anchor: an A/B of useChatVirtualizer's resize rule (`adjustsScrollOnResize`), through its probe.
+      // DURESS_RULE=virtual-core: an A/B of useChatVirtualizer's resize rule (`resizeMovesScroll`), through its probe.
       if (process.env.DURESS_RULE)
         await page.addInitScript((rule: string) => {
           (globalThis as Record<string, unknown>).__cmuxResizeTrace = [];
@@ -124,13 +180,11 @@ export async function runDuress(engine: BrowserType, name: string) {
         }).observe({ type: "longtask", buffered: false });
       } catch {}
     });
-    const started = (await page.evaluate(() =>
-      (
-        window as unknown as { cmuxAcpmuxDebug?: { loadStreamStart(o: { seconds: number }): Promise<unknown> } }
-      ).cmuxAcpmuxDebug?.loadStreamStart({ seconds: 600 }),
-    )) as Record<string, unknown> | undefined;
-    const streaming = !!started && !started.error;
-    if (!streaming) console.log(`transcript-scroll-up-duress ${name} no stream: ${JSON.stringify(started ?? null)}`);
+    // A reply streams into a new turn at the chat's end for the whole run, through the stand-in daemon as acpmux
+    // sends it (a text chunk every 30 ms, code and lists among it, a tool call every 40 chunks), while the reader
+    // swipes up through the older turns above it.
+    const stream = streamReply(pane);
+    stopStream = stream.stop;
     await loadBackground(page);
 
     const frames: DuressFrame[] = [];
@@ -167,6 +221,8 @@ export async function runDuress(engine: BrowserType, name: string) {
         Number(document.querySelector(".acpmux-row")?.getAttribute("aria-posinset") ?? 0),
       );
     }
+    const streamed = stream.stop();
+    const streaming = streamed > SWIPES * ROUNDS;
     const long = (await page.evaluate(
       () => (window as unknown as { __duressLong: number[] }).__duressLong,
     )) as number[];
@@ -179,6 +235,7 @@ export async function runDuress(engine: BrowserType, name: string) {
       engine: name,
       turns: TURNS,
       streaming,
+      streamedChunks: streamed,
       frames: frames.length,
       compared: compared.length,
       wheelPixels: Math.round(wheelPixels),
@@ -227,6 +284,7 @@ export async function runDuress(engine: BrowserType, name: string) {
       console.log(`PERF_ROW ${JSON.stringify(row)}`);
     return { summary, jumps, reversals, compared: compared.length, streaming };
   } finally {
+    stopStream?.();
     await pane.close();
     await browser.close();
   }
