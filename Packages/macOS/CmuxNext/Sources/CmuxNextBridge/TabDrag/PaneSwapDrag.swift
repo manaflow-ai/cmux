@@ -14,7 +14,7 @@ public final class PaneSwapDrag: NSObject, NSGestureRecognizerDelegate {
     private let swap: (LayoutPaneID, LayoutPaneID) -> Void
     /// A drop on a pane's edge, a column gap or a dock band: the whole pane moves there (RFD 0022 item 2).
     private let move: (DropTarget) -> Void
-    /// A tab of the pane keys the tab drag's hit test, which empties the pane (`removing:`).
+    /// A tab of the pane keys the tab drag's hit test, which empties the pane (`removing:`); with none a drop finds nothing.
     private let dragKey: () -> String?
     /// A visible empty Dock owns its entire page, even when the move is refused (nil commit).
     public typealias DockHit = (page: DockEmptyView, commit: (@MainActor () -> Void)?)
