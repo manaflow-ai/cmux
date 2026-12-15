@@ -202,6 +202,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
 
       # Trees of feat-cmux-next's recent first-parent line, no blobs: enough to diff this nightly against the last
       # one measured. A base outside it makes every interaction touched, never none.

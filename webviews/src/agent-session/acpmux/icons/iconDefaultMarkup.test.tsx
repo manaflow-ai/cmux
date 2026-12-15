@@ -14,7 +14,8 @@ import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Icon } from "./Icon";
 import { IconsProvider } from "./IconsContext";
-import { bundledIconPack, customIconPack } from "./iconPack";
+import { customIconPack } from "./customIconPack";
+import { bundledIconPack } from "./iconPack";
 import type { IconAccent, IconPack } from "./types";
 
 // A deliberate redraw refreshes this snapshot in the same PR (UPDATE_ICON_MARKUP=1). It went stale once,
