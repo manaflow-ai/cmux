@@ -105,6 +105,38 @@ fn ms(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
 }
 
+/// What one frame's own work costs, for `dropped_frames`: this thread's CPU time, not wall time.
+/// A shared runner that takes the CPU away mid-frame (another job, a page fault storm) stretches
+/// the wall clock without the phone path doing any more work; the dropped-frame gate measures the
+/// path, so it reads the time the thread actually ran. `frame_ms` stays wall time.
+struct FrameClock {
+    cpu_ms: f64,
+}
+
+fn thread_cpu_ms() -> f64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid, writable timespec; the clock exists on macOS and Linux.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+    ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1_000_000.0
+}
+
+impl FrameClock {
+    fn start() -> Self {
+        Self { cpu_ms: thread_cpu_ms() }
+    }
+
+    /// The frame's work so far, in ms of this thread's CPU.
+    fn busy_ms(&self) -> f64 {
+        thread_cpu_ms() - self.cpu_ms
+    }
+
+    /// Whether the frame's work overran one 60 Hz frame.
+    fn dropped(&self) -> bool {
+        self.busy_ms() > FRAME_MS
+    }
+}
+
 fn terminal(cols: u16, rows: u16) -> Result<Terminal, String> {
     let mut term = Terminal::new(cols, rows, SCROLLBACK, ghostty_vt::Callbacks::default())
         .map_err(|error| format!("ghostty-vt terminal: {error:?}"))?;
@@ -249,6 +281,7 @@ fn terminal_run(scenario: &Scenario, inputs: &Inputs, metrics: &mut Metrics) -> 
             t = (due / FRAME_MS).ceil() * FRAME_MS;
         }
         let frame_started = Instant::now();
+        let frame_clock = FrameClock::start();
         let mut applied: Vec<(&'static str, f64)> = Vec::new();
         let mut resized_to = None;
         let mut themed = false;
@@ -302,7 +335,7 @@ fn terminal_run(scenario: &Scenario, inputs: &Inputs, metrics: &mut Metrics) -> 
         let build_ms = ms(build_started);
         let compute = ms(frame_started);
         metrics.push("frame_ms", "ms", compute);
-        metrics.count("dropped_frames", if compute > FRAME_MS { 1.0 } else { 0.0 });
+        metrics.count("dropped_frames", if frame_clock.dropped() { 1.0 } else { 0.0 });
         for (kind, apply_ms) in applied {
             metrics.push(&format!("{kind}_ms"), "ms", apply_ms + build_ms);
         }

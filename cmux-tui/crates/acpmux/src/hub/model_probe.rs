@@ -641,6 +641,7 @@ impl Hub {
         // after this point will be detected on the next `_acpmux/models` read.
         let program = resolved.argv.first().map(std::path::PathBuf::from);
         let family = crate::config::derive_family(name, profile);
+        let probed_family = family.clone();
         let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
         let (binary, auth) = tokio::task::spawn_blocking(move || {
@@ -671,6 +672,10 @@ impl Hub {
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            // oh-my-pi with no model provider signed in lists no model at all: a sign-in owed.
+            if let Some(refusal) = efforts::no_provider_refusal(&probed_family, &res) {
+                anyhow::bail!(refusal);
+            }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
             // mode or a config option, a profile that pins nothing included) keeps nothing. Read
             // once it answered, so an off that landed during the handshake counts.
