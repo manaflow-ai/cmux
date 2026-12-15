@@ -257,42 +257,33 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
   expect(closed).toBe(1);
 });
 
-test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+test("Antigravity's Add account uses terminal login even when localAccountSignIn is wired", async () => {
+  const { localAccountSignIn } = await import("./localAccountSignIn");
   const added: NewChatAccount[] = [];
-  const runs: AccountRunParams[] = [];
   const terminal: string[] = [];
-  const signIn = {
-    run: async (params: AccountRunParams) => {
-      runs.push(params);
-      if (params.action === ACCOUNT_ACTIONS.start)
-        return {
-          ok: true as const,
-          value: {
-            signIn: {
-              account: "antigravity",
-              loginId: "login-g",
-              url: "https://accounts.google.com/o/oauth2/auth",
-              needsCode: true,
-              expiresAtMs: Date.now() + 60_000,
-              added: false,
-            },
-          },
-        };
-      return { ok: true as const, value: {} };
-    },
-  };
+  let closed = 0;
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async () => {
+        throw new Error("should not call daemon accountSignInStart for antigravity");
+      },
+      accountSignInFinish: async () => ({ signedIn: false, account: "" }),
+      accountSignInCancel: async () => ({}),
+    }),
+    openURL: () => undefined,
+  });
   const dialog = await render("antigravity", added, [], undefined, {
     harnessName: "Antigravity",
     signIn,
     logIn: async () => (terminal.push("login"), "opened"),
+    onClose: () => closed++,
   });
-  expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
   await submit(dialog);
   await settleReact();
-  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
-  expect(terminal).toEqual([]);
+  expect(terminal).toEqual(["login"]);
   expect(added).toEqual([]);
-  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+  expect(closed).toBe(1);
+  expect(dialog.querySelector('[data-testid="add-account-signin"]')).toBeNull();
 });
 
 test("Copilot uses its product name and opens the terminal without adding an empty route", async () => {
@@ -551,7 +542,10 @@ for (const [family, text] of [
       onClose: () => events.push("close"),
     });
     await submit(sheet);
-    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }], "close"]);
+    expect(events).toEqual([
+      ["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }],
+      "close",
+    ]);
     expect(added).toEqual([]);
   });
 }

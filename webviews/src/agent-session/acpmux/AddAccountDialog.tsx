@@ -215,15 +215,18 @@ export function AddAccountPanel({
   const [error, setError] = useState<string>();
   const copilot = family === "copilot" || family === "github-copilot-cli";
   const muse = family === "muse" || family === "muse-code";
-  const brand = known ? t(known.brand) : copilot ? agentDisplayName("copilot") : muse ? agentDisplayName("muse") : (harnessName ?? family);
+  const brand = known
+    ? t(known.brand)
+    : copilot
+      ? agentDisplayName("copilot")
+      : muse
+        ? agentDisplayName("muse")
+        : (harnessName ?? family);
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
   const cli = known ? t(known.cli) : brand;
   // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
   const inPlace = !!signIn && signsInInPlace(family);
-  // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
-  // in the card (acpmux `account_sign_in`, family antigravity), never a terminal tab.
-  const googleInPlace = !!signIn && family === "antigravity";
   const signInVia = useMemo<AccountSignInTransport>(
     () => signIn ?? { run: async () => ({ ok: true, value: {} }) },
     [signIn],
@@ -244,9 +247,8 @@ export function AddAccountPanel({
     [],
   );
   const signedIn = session.running?.view.state === "signedIn";
-  // Antigravity's login is agy's own store, no route of cmux's: the daemon names it by the family.
   const signedInRouteId =
-    session.running?.view.state === "signedIn" && !googleInPlace
+    session.running?.view.state === "signedIn"
       ? (session.running.view.account ?? session.running.account ?? undefined)
       : undefined;
   const added = useRef(onAdded);
@@ -283,11 +285,7 @@ export function AddAccountPanel({
             detail: t(known ? "picker.addWay.cliDetail" : "picker.addWay.cliDetailAny"),
           }
         : value === "login"
-          ? {
-              way: value,
-              title: t("picker.addWay.login", { cli }),
-              detail: googleInPlace ? t("picker.addWay.loginDetailBrowser") : t("picker.addWay.loginDetail", { cli }),
-            }
+          ? { way: value, title: t("picker.addWay.login", { cli }), detail: t("picker.addWay.loginDetail", { cli }) }
           : value === "token"
             ? { way: value, title: t("picker.addWay.token"), detail: t("picker.addWay.tokenDetail") }
             : { way: value, title: t("picker.addWay.key"), detail: t("picker.addWay.keyDetail") },
@@ -296,17 +294,6 @@ export function AddAccountPanel({
   const ready = way === "key" ? !!secret.trim() : way === "token" ? tokenCheck === "valid" : true;
   const submit = () => {
     if (sending.current || !ready) return;
-    if (way === "login" && googleInPlace) {
-      setError(undefined);
-      // An older daemon with no in-place sign-in runs the terminal login it ran before.
-      session.start("antigravity", null, undefined, () => {
-        void logIn?.().then((opened) => {
-          if (opened === "opened") onClose();
-          else setError(t(opened === "none" ? "picker.loginNone" : "picker.loginRefused", { cli }));
-        });
-      });
-      return;
-    }
     if (way === "login" && logIn) {
       sending.current = true;
       setPendingState(true);
