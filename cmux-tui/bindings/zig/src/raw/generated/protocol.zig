@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+pub const ir_sha256 = "9d11891510c4b74edd6c2e574a87a9a1e6e3cc3515479ce5113521e05cec9a82";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1697,6 +1697,27 @@ pub const NewRowResult = struct {
         "transaction",
         "workspace_id",
     };
+};
+
+pub const NewWorkspacePlacement = enum {
+    top,
+    after_current,
+    bottom,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "top")) return .top;
+        if (std.mem.eql(u8, value, "after_current")) return .after_current;
+        if (std.mem.eql(u8, value, "bottom")) return .bottom;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .top => "top",
+            .after_current => "after_current",
+            .bottom => "bottom",
+        };
+    }
 };
 
 pub const NoteSizeActivityResult = struct {
@@ -4066,6 +4087,13 @@ pub const Workspace = struct {
         "short_id",
         "unread_count",
     };
+};
+
+pub const WorkspaceCreatePlace = struct {
+    /// The workspace the client's window shows at the press, by key. Absent or null: none (a top page). One that is not a live workspace of this daemon (closed since, another machine's) is no current workspace: the setting's top-level place, never a refusal.
+    current: wire.Field([]const u8) = .absent,
+    /// The person's workspaces.newPlacement as the client reads it. Absent or null: the daemon's own setting.
+    placement: wire.Field(NewWorkspacePlacement) = .absent,
 };
 
 pub const WorkspaceFirstTabBrowser = struct {
@@ -6697,6 +6725,8 @@ pub const CreateTerminalRequest = struct {
     mutation_id: wire.Field([]const u8) = .absent,
     name: wire.Field([]const u8) = .absent,
     origin: wire.Field([]const u8) = .absent,
+    /// With create_workspace: where the workspace it makes goes, as create-workspace's place.
+    place: wire.Field(WorkspaceCreatePlace) = .absent,
     rows: wire.Field(u16) = .absent,
     shell_args: wire.Field([]const []const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
@@ -6726,6 +6756,7 @@ pub fn createTerminal(client: anytype, request: CreateTerminalRequest) !wire.Dec
                 .{ .name = "detached", .since = 12, .capability = "detached-terminals-v1" },
                 .{ .name = "env", .since = 12, .capability = "terminal-env-v1" },
                 .{ .name = "keep", .since = 12, .capability = "terminal-reap-v1" },
+                .{ .name = "place", .since = 12, .capability = "workspace-create-place-v1" },
                 .{ .name = "shell_args", .since = 12, .capability = "terminal-shell-args-v1" },
                 .{ .name = "terminal_id", .since = 9, .capability = null },
                 .{ .name = "workspace_name", .since = 12, .capability = "create-terminal-workspace-v1" },
@@ -6746,6 +6777,8 @@ pub const CreateWorkspaceRequest = struct {
     /// user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace.
     name_source: wire.Field(NameSource) = .absent,
     origin: wire.Field([]const u8) = .absent,
+    /// Where the new workspace goes, as its client knows it at the press: the workspace its window shows (current) and the person's setting (placement). The daemon places the workspace once by them and does not read its own active workspace: top is first in current's group (below the group's pinned members), else first at the top level below a leading Home; after_current is right after current, in its group; bottom is the end of current's group, else after the last loose workspace. Absent: the daemon's active workspace and setting, as before. A client that sends it sends no move after the create.
+    place: wire.Field(WorkspaceCreatePlace) = .absent,
 };
 
 pub const CreateWorkspaceResult = WorkspaceMutationResult;
@@ -6760,6 +6793,7 @@ pub fn createWorkspace(client: anytype, request: CreateWorkspaceRequest) !wire.D
             .capability = "workspace-registry-v1",
             .fields = &.{
                 .{ .name = "first_tab", .since = null, .capability = "workspace-first-tab-v1" },
+                .{ .name = "place", .since = 12, .capability = "workspace-create-place-v1" },
             },
         },
         request,

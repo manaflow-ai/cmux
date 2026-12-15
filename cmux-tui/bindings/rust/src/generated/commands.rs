@@ -1675,6 +1675,9 @@ pub struct CreateTerminalRequest {
     pub name: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub origin: Optional<String>,
+    /// With create_workspace: where the workspace it makes goes, as create-workspace's place.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub place: Optional<T::WorkspaceCreatePlace>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub rows: Optional<u16>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -1712,6 +1715,9 @@ pub struct CreateWorkspaceRequest {
     pub name_source: Optional<T::NameSource>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub origin: Optional<String>,
+    /// Where the new workspace goes, as its client knows it at the press: the workspace its window shows (current) and the person's setting (placement). The daemon places the workspace once by them and does not read its own active workspace: top is first in current's group (below the group's pinned members), else first at the top level below a leading Home; after_current is right after current, in its group; bottom is the end of current's group, else after the last loose workspace. Absent: the daemon's active workspace and setting, as before. A client that sends it sends no move after the create.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub place: Optional<T::WorkspaceCreatePlace>,
 }
 
 #[rustfmt::skip]
@@ -5223,6 +5229,10 @@ impl CmuxClient {
             self.require_protocol_field("create-terminal", 12)?;
             self.require_capability_field("create-terminal", "terminal-reap-v1")?;
         }
+        if !request.place.is_missing() {
+            self.require_protocol_field("create-terminal", 12)?;
+            self.require_capability_field("create-terminal", "workspace-create-place-v1")?;
+        }
         if !request.shell_args.is_missing() {
             self.require_protocol_field("create-terminal", 12)?;
             self.require_capability_field("create-terminal", "terminal-shell-args-v1")?;
@@ -5240,6 +5250,10 @@ impl CmuxClient {
     pub fn create_workspace(&mut self, request: CreateWorkspaceRequest) -> Result<CreateWorkspaceResult> {
         if !request.first_tab.is_missing() {
             self.require_capability_field("create-workspace", "workspace-first-tab-v1")?;
+        }
+        if !request.place.is_missing() {
+            self.require_protocol_field("create-workspace", 12)?;
+            self.require_capability_field("create-workspace", "workspace-create-place-v1")?;
         }
         self.execute(&CREATE_WORKSPACE_METADATA, &request)
     }

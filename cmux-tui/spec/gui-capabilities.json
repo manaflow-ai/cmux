@@ -357,6 +357,11 @@
     {"case": "createTerminalWorkspace", "wire": "create-terminal-workspace-v1", "tier": "optional", "doc": [
       "`create-terminal {create_workspace}`: a workspace and its first terminal in one request."
     ]},
+    {"case": "workspaceCreatePlace", "wire": "workspace-create-place-v1", "tier": "optional", "doc": [
+      "`create-workspace {place}` and `create-terminal {create_workspace, place}`: the create carries the",
+      "workspace its window shows and the person's `workspaces.newPlacement`, and the daemon places the new",
+      "workspace once, where it rests. The app then sends no move of its own (`NewWorkspaceDefaultSlot`)."
+    ]},
     {"case": "personalTerminals", "wire": "personal-terminals-v1", "tier": "optional", "doc": [
       "Personal state kept only on the home (local) session",
       "(plans/cmux-next/data-model.md): a remote daemon never needs these.",

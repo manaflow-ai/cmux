@@ -889,6 +889,8 @@ export type NewRowResult = {
   "workspace_id"?: string;
 };
 
+export type NewWorkspacePlacement = "top" | "after_current" | "bottom";
+
 export type NoteSizeActivityResult = {
   "changed": boolean;
   "participant": string;
@@ -2154,6 +2156,13 @@ export type Workspace = {
   "title"?: (string) | null;
   /** Tabs with an unread notification. */
   "unread_count"?: bigint;
+};
+
+export type WorkspaceCreatePlace = {
+  /** The workspace the client's window shows at the press, by key. Absent or null: none (a top page). One that is not a live workspace of this daemon (closed since, another machine's) is no current workspace: the setting's top-level place, never a refusal. */
+  "current"?: (string) | null;
+  /** The person's workspaces.newPlacement as the client reads it. Absent or null: the daemon's own setting. */
+  "placement"?: (NewWorkspacePlacement) | null;
 };
 
 export type WorkspaceFirstTab = ({ "kind": "browser" } & {

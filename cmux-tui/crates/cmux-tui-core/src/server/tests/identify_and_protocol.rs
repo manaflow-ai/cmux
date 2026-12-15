@@ -113,18 +113,15 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
     let response = handle_command(
         &mux,
         client,
-        Command::CreateWorkspace {
-            name: Some("alt-n".into()),
-            key: Some("018f6e21-7b70-7e70-8000-0000000000aa".into()),
-            first_tab: None,
-            name_source: None,
-            mutation: MutationRequest {
-                origin: Some("chrome-gui".into()),
-                mutation_id: Some("alt-n-create".into()),
-                expected_generation: None,
-                expected_revision: Some(revision),
-            },
-        },
+        serde_json::from_value(json!({
+            "cmd": "create-workspace",
+            "name": "alt-n",
+            "key": "018f6e21-7b70-7e70-8000-0000000000aa",
+            "origin": "chrome-gui",
+            "mutation_id": "alt-n-create",
+            "expected_revision": revision,
+        }))
+        .unwrap(),
         &writer,
     )
     .unwrap();

@@ -8402,6 +8402,43 @@ func (value *NewRowResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type NewWorkspacePlacement string
+
+const (
+	NewWorkspacePlacementTop          NewWorkspacePlacement = "top"
+	NewWorkspacePlacementAfterCurrent NewWorkspacePlacement = "after_current"
+	NewWorkspacePlacementBottom       NewWorkspacePlacement = "bottom"
+)
+
+func (value NewWorkspacePlacement) valid() bool {
+	switch value {
+	case NewWorkspacePlacementTop, NewWorkspacePlacementAfterCurrent, NewWorkspacePlacementBottom:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value NewWorkspacePlacement) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "NewWorkspacePlacement", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *NewWorkspacePlacement) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := NewWorkspacePlacement(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "NewWorkspacePlacement", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
 type NoteSizeActivityResult struct {
 	Changed     bool   `json:"changed"`
 	Participant string `json:"participant"`
@@ -20024,6 +20061,69 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 		decoded.UnreadCount = &fields.UnreadCount.value
 	}
 	*value = Workspace(decoded)
+	return nil
+}
+
+type WorkspaceCreatePlace struct {
+	// The workspace the client's window shows at the press, by key. Absent or null: none (a top page). One that is not a live workspace of this daemon (closed since, another machine's) is no current workspace: the setting's top-level place, never a refusal.
+	Current Presence[string] `json:"-"`
+	// The person's workspaces.newPlacement as the client reads it. Absent or null: the daemon's own setting.
+	Placement Presence[NewWorkspacePlacement] `json:"-"`
+}
+
+func (value WorkspaceCreatePlace) MarshalJSON() ([]byte, error) {
+	type wire WorkspaceCreatePlace
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Current.IsAbsent() {
+		delete(object, "current")
+	} else if value.Current.IsNull() {
+		object["current"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Current.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode WorkspaceCreatePlace.Current: %w", err)
+		}
+		object["current"] = encodedField
+	}
+	if value.Placement.IsAbsent() {
+		delete(object, "placement")
+	} else if value.Placement.IsNull() {
+		object["placement"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Placement.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode WorkspaceCreatePlace.Placement: %w", err)
+		}
+		object["placement"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *WorkspaceCreatePlace) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode WorkspaceCreatePlace: expected object")
+	}
+	var fields struct {
+		Current   Presence[string]                `json:"current"`
+		Placement Presence[NewWorkspacePlacement] `json:"placement"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode WorkspaceCreatePlace: %w", err)
+	}
+	type wire WorkspaceCreatePlace
+	var decoded wire
+	decoded.Current = fields.Current
+	decoded.Placement = fields.Placement
+	*value = WorkspaceCreatePlace(decoded)
 	return nil
 }
 

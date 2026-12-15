@@ -384,6 +384,7 @@ fn create_terminal_rejects_partial_dimensions() {
                 detached: false,
                 create_workspace: false,
                 workspace_name: None,
+                place: None,
                 mutation: MutationRequest::default(),
             },
             &test_writer(),
@@ -414,6 +415,7 @@ fn mutation_specific_raw_terminal_create_updates_public_projection_once() {
         detached: false,
         create_workspace: false,
         workspace_name: None,
+        place: None,
         mutation: MutationRequest {
             origin: Some("raw-projection-test".to_string()),
             mutation_id: Some("raw-terminal-create-once".to_string()),

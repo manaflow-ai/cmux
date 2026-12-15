@@ -143,6 +143,11 @@ class NameSource(str, Enum):
     USER = 'user'
     AUTO = 'auto'
 
+class NewWorkspacePlacement(str, Enum):
+    TOP = 'top'
+    AFTER_CURRENT = 'after_current'
+    BOTTOM = 'bottom'
+
 class NotificationLevel(str, Enum):
     INFO = 'info'
     WARNING = 'warning'
@@ -2737,6 +2742,13 @@ class Workspace:
 
 
 @dataclass(frozen=True)
+class WorkspaceCreatePlace:
+    __cmux_schema_path__: ClassVar[str] = 'types/WorkspaceCreatePlace'
+    current: Union[str, None, MissingType] = field(default=MISSING)
+    placement: Union[NewWorkspacePlacement, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class WorkspaceFirstTabBrowser:
     __cmux_schema_path__: ClassVar[str] = 'types/WorkspaceFirstTab/variants/browser'
     engine: str
@@ -3975,6 +3987,7 @@ class CreateTerminalRequest:
     detached: Union[bool, MissingType] = field(default=MISSING)
     env: Union[Dict[str, str], None, MissingType] = field(default=MISSING)
     keep: Union[bool, MissingType] = field(default=MISSING)
+    place: Union[WorkspaceCreatePlace, None, MissingType] = field(default=MISSING)
     shell_args: Union[List[str], None, MissingType] = field(default=MISSING)
     workspace_name: Union[str, None, MissingType] = field(default=MISSING)
 
@@ -3990,6 +4003,7 @@ class CreateWorkspaceRequest:
     mutation_id: Union[str, None, MissingType] = field(default=MISSING)
     first_tab: Union[WorkspaceFirstTab, None, MissingType] = field(default=MISSING)
     name_source: Union[NameSource, None, MissingType] = field(default=MISSING)
+    place: Union[WorkspaceCreatePlace, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -7131,6 +7145,7 @@ __all__ = [
     'HomeInboxKind',
     'HostSizeMode',
     'NameSource',
+    'NewWorkspacePlacement',
     'NotificationLevel',
     'NotificationSource',
     'PaneDirection',
@@ -7380,6 +7395,7 @@ __all__ = [
     'VtStateResult',
     'WaitForResult',
     'Workspace',
+    'WorkspaceCreatePlace',
     'WorkspaceFirstTabBrowser',
     'WorkspaceGroup',
     'WorkspaceMutationResult',

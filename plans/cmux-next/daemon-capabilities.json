@@ -212,6 +212,7 @@
     "workspace-agent-start-v1",
     "workspace-checklist-v1",
     "workspace-create-focus-v1",
+    "workspace-create-place-v1",
     "workspace-description-v1",
     "workspace-first-tab-v1",
     "workspace-group-icon-v1",

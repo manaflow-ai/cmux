@@ -75,6 +75,10 @@ pub(crate) struct CreatedWorkspaces {
     /// the workspace it names: an agent or script create goes there.
     created_by: Option<CreatedBy>,
     creator: Option<String>,
+    /// The create carries its client's place (`workspace-create-place-v1`):
+    /// `current` is the row its window shows, or none, and not the session's
+    /// active workspace.
+    carried: bool,
 }
 
 /// The workspaces `patch` creates (no live resource row yet). Read before
@@ -100,8 +104,15 @@ pub(crate) fn created_workspaces(
             }
         }
     }
+    let carried = if keys.is_empty() { None } else { super::create_place::CreatePlace::current() };
     let current = if keys.is_empty() {
         None
+    } else if let Some(place) = &carried {
+        // The row the creating window shows; one that is gone is no row.
+        match place.current.as_deref() {
+            Some(named) => super::created_by::live_workspace_key(transaction, named)?,
+            None => None,
+        }
     } else {
         match crate::workspace_registry::meta_value(transaction, "active_workspace_id")? {
             Some(id) => transaction
@@ -120,7 +131,7 @@ pub(crate) fn created_workspaces(
         Some(named) => super::created_by::live_workspace_key(transaction, named)?,
         None => None,
     };
-    Ok(CreatedWorkspaces { keys, current, created_by, creator })
+    Ok(CreatedWorkspaces { keys, current, created_by, creator, carried: carried.is_some() })
 }
 
 /// Give each created workspace its personal row, unless it already has one
@@ -222,6 +233,7 @@ fn place_created_rows(
             current: created.current.as_deref(),
             creator: created.creator.as_deref(),
             by_creator,
+            carried: created.carried,
         };
         if super::sidebar_doc_create::place(transaction, &local, &placed, placement, &anchors)? {
             for key in &placed {

@@ -64,14 +64,14 @@ struct WorkspaceSpawner {
         let name = spawn.rowName(inWindow: windowID != nil) {
             SidebarMapping.nextWorkspaceName(in: daemon.store, reserved: PendingWorkspaceRows.shared.reservedNames(on: machine) { services.workspace(id: $0) != nil })
         }
-        let named = renamed(name)
+        let named = renamed(name), placed = rule?.placed(by: daemon) // a daemon that takes the create's place makes its one write the slot
         if let windowID, let name {
             let opensPage = WorkspaceCreation.opensPage(spawn, on: daemon, tabs: services.agentTabs)
             SidebarNewRowTimer.shared.began(key.rawValue)
             PendingWorkspaceRows.shared.add(creating: key.rawValue, window: windowID, machine: machine, name: name, opensPage: opensPage, slot: spawn.slot, byDefault: row)
         }
         WorkspaceLanes.shared.prune(windowID ?? "") { services.workspace(id: $0) != nil }
-        if let windowID, let name, let instant = shown(key, name: name, window: windowID, rule: rule) { return instant }
+        if let windowID, let name, let instant = shown(key, name: name, window: windowID, rule: placed) { return instant }
         if use?.key != nil { services.agentTabs.releaseReservedWorkspace(on: daemon.store, .unshown) } // its key names no other workspace
         let windowID = windowID
         return {
@@ -81,7 +81,7 @@ struct WorkspaceSpawner {
                     _ = await daemon.failure("close-workspace") { connection in
                         try await WorkspaceClose.close(WorkspaceKey(rawValue: id), terminals: terminals, on: connection)
                     }
-                }, settle: { await daemon.settledCheck() }) { try await named.create(key, rule: rule) }
+                }, settle: { await daemon.settledCheck() }) { try await WorkspaceCreatePlace.carrying(placed?.carriedPlace, for: key) { try await named.create(key, rule: placed) } }
             } catch {
                 windows.forgetCreate(key.rawValue)
                 throw windows.createFailed(key.rawValue, error)
@@ -120,7 +120,7 @@ struct WorkspaceSpawner {
                     // One late-reply budget for the pin, the create and the first tab.
                     let giveUp = DaemonConnection.lateReplyDeadline()
                     if try await services.machines.local.connection?.pinWorkspaceBeforeCreate(session: daemon.store.registryID, key: key, to: room?.id, until: giveUp) == true { BenchSpans.mark("cmdN.pinWorkspace.returned") }
-                    return try await shown.confirm(giveUp)
+                    return try await WorkspaceCreatePlace.carrying(rule?.carriedPlace, for: key) { try await shown.confirm(giveUp) }
                 }
             } catch {
                 shown.abandon()
