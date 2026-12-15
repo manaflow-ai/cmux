@@ -53,6 +53,64 @@ final class CodePasteUITests: XCTestCase {
         try buttonPastesEmailCode(look: .light, name: "ax-xxxl", extra: Self.largestText)
     }
 
+    /// A code the message writes in groups, inside the rest of the message, pasted from a hold:
+    /// it fills every box and signs in (the mock takes 424242). Light and dark.
+    @MainActor
+    func testHoldPastesAGroupedCodeFromAMessageLight() throws {
+        try holdPastesAndSignsIn(copied: "Your cmux code: 424 242", look: .light, name: "grouped-light")
+    }
+
+    @MainActor
+    func testHoldPastesAGroupedCodeFromAMessageDark() throws {
+        try holdPastesAndSignsIn(copied: "Your cmux code: 424 242", look: .dark, name: "grouped-dark")
+    }
+
+    /// An Arabic-region SMS writes the code in Arabic-Indic digits: the Paste button fills
+    /// the boxes with 424242 and signs in.
+    @MainActor
+    func testPasteButtonTakesArabicIndicDigits() throws {
+        UIPasteboard.general.string = "رمز cmux: ٤٢٤٢٤٢"
+        let app = launchEmailStep(look: .light, extra: [])
+        let field = try codeField(app)
+        let button = pasteButton(app)
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty boxes show a Paste button\n\(app.debugDescription)")
+        shoot(app, "arabic-01-empty")
+        button.tap()
+        XCTAssertTrue(waitForValue(field, "424242"), "Arabic-Indic digits paste as 424242; value \(String(describing: field.value))")
+        shoot(app, "arabic-02-pasted")
+        XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 30), "the pasted code signed in\n\(app.debugDescription)")
+        shoot(app, "arabic-03-signed-in")
+    }
+
+    /// Part of a code goes in and waits: no check, no error; typing the rest signs in.
+    @MainActor
+    func testAPartialPasteWaitsForTheRest() throws {
+        UIPasteboard.general.string = "424"
+        let app = launchEmailStep(look: .light, extra: [])
+        let field = try codeField(app)
+        try holdAndPaste(app, field, shot: "partial-01-hold-menu")
+        XCTAssertTrue(waitForValue(field, "424"), "the part fills three boxes; value \(String(describing: field.value))")
+        XCTAssertFalse(waitForValue(field, "", timeout: 3), "a part is not checked")
+        XCTAssertTrue(app.staticTexts["Check your email"].exists)
+        shoot(app, "partial-02-pasted")
+        field.typeText("242")
+        XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 30), "typing the rest signs in\n\(app.debugDescription)")
+        shoot(app, "partial-03-signed-in")
+    }
+
+    /// A copied link has no code in it: the boxes stay empty, nothing is checked, no error.
+    @MainActor
+    func testPastingTextWithNoCodeLeavesTheBoxes() throws {
+        UIPasteboard.general.string = "https://cmux.com/auth/sign-in?code=fwt88n&state=1"
+        let app = launchEmailStep(look: .dark, extra: [])
+        let field = try codeField(app)
+        try holdAndPaste(app, field, shot: "invalid-01-hold-menu")
+        XCTAssertFalse(waitForValue(field, "FWT88N", timeout: 2))
+        XCTAssertEqual(field.value as? String ?? "", "", "the boxes stay empty")
+        XCTAssertFalse(app.staticTexts["That code didn't work. Try again."].exists, "nothing was checked")
+        shoot(app, "invalid-02-unchanged")
+    }
+
     /// The pairing layout: a hold pastes "ABCD-EFGH" as ABCDEFGH.
     @MainActor
     func testHoldPastesThePairingCode() throws {
@@ -135,6 +193,20 @@ final class CodePasteUITests: XCTestCase {
         // The mock's good code: the step verifies at once and signs in, closing the sheet.
         XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 30), "the pasted code signed in\n\(app.debugDescription)")
         shoot(app, "button-\(name)-03-signed-in")
+    }
+
+    @MainActor
+    private func holdPastesAndSignsIn(copied: String, look: XCUIDevice.Appearance, name: String) throws {
+        UIPasteboard.general.string = copied
+        let app = launchEmailStep(look: look, extra: [])
+        let field = try codeField(app)
+        shoot(app, "\(name)-01-empty")
+        try holdAndPaste(app, field, shot: "\(name)-02-hold-menu")
+        XCTAssertTrue(waitForValue(field, "424242"), "the grouped code fills every box; value \(String(describing: field.value))")
+        shoot(app, "\(name)-03-pasted")
+        try assertNoPastePrompt(app)
+        XCTAssertTrue(app.staticTexts["Check your email"].waitForNonExistence(timeout: 30), "the pasted code signed in\n\(app.debugDescription)")
+        shoot(app, "\(name)-04-signed-in")
     }
 
     // MARK: Helpers
