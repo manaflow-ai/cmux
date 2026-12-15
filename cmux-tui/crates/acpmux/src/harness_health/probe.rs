@@ -118,12 +118,15 @@ pub(super) fn run_for(
     }
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let (tx, rx) = std::sync::mpsc::channel();
-    for pipe in [
+    // Indexed so stdout reads first however the pipes close: a version on stdout wins over a
+    // number in a stderr warning (OpenClaw's Node notice named Node's own version, 2026-12-14).
+    for (index, pipe) in [
         child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
         child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
     ]
     .into_iter()
-    .flatten()
+    .enumerate()
+    .filter_map(|(index, pipe)| pipe.map(|pipe| (index, pipe)))
     {
         let tx = tx.clone();
         std::thread::spawn(move || {
@@ -132,7 +135,7 @@ pub(super) fn run_for(
             // Keep the first 64 KiB, and keep reading so the program never waits on a full pipe.
             let _ = (&mut pipe).take(64 * 1024).read_to_end(&mut out);
             let _ = std::io::copy(&mut pipe, &mut std::io::sink());
-            let _ = tx.send(out);
+            let _ = tx.send((index, out));
         });
     }
     drop(tx);
@@ -147,17 +150,10 @@ pub(super) fn run_for(
         }
         Err(e) => return Err(e.to_string()),
     };
-    let mut text = Vec::new();
+    let mut parts: [Option<Vec<u8>>; 2] = [None, None];
     for _ in 0..2 {
         match rx.recv_timeout(limit.saturating_sub(started.elapsed())) {
-            Ok(part) => {
-                // Each pipe is its own stream: end a control the first left open (ST) so it does
-                // not hide the second's lines from the cleaned answer.
-                if !text.is_empty() {
-                    text.extend_from_slice(b"\x1b\\\n");
-                }
-                text.extend(part);
-            }
+            Ok((index, part)) => parts[index] = Some(part),
             // Both pipes closed.
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             // Something it started still holds the output.
@@ -166,6 +162,15 @@ pub(super) fn run_for(
                 return Err(did_not_finish());
             }
         }
+    }
+    let mut text = Vec::new();
+    for part in parts.into_iter().flatten() {
+        // Each pipe is its own stream: end a control the first left open (ST) so it does not hide
+        // the second's lines from the cleaned answer.
+        if !text.is_empty() {
+            text.extend_from_slice(b"\x1b\\\n");
+        }
+        text.extend(part);
     }
     Ok((status.success(), String::from_utf8_lossy(&text).into_owned()))
 }
