@@ -55,14 +55,20 @@ pub(super) fn scoped(
     (options, models)
 }
 
-/// The probe's refusal for a `session/new` answer of `family` that lists models but none of its
-/// own provider's: GitHub Copilot signed in whose OpenCode loaded no Copilot provider reads as
-/// Copilot's sign-in (its login writes a fresh token), OpenRouter as its connection owed. Never
-/// served as the harness's models.
+/// The probe's failure for a `session/new` answer of `family` that lists models but none of its
+/// own provider's. Never served as the harness's models.
+///
+/// GitHub Copilot reaches the probe only with its sign-in present: a signed-out one is refused
+/// before it starts (`model_probe_efforts::setup_owed_refusal`). OpenCode 1.19.6 drops the
+/// Copilot provider now and then with a valid sign-in (the person's Mac, 2026-12-15: 3 of 5 runs
+/// listed 29 Copilot models, later runs "Provider not found"), so a login cannot fix it: the
+/// failure is worded as transient (`recovery::probe_needs_person` reads it as no refusal), the
+/// probe retry runs again within its bound, and Copilot's models appear once OpenCode loads them.
+/// OpenRouter reads as its connection owed.
 pub(super) fn none_of_its_own(family: &str, session_new: &Value) -> Option<String> {
     let refusal = match family {
         "github-copilot" => {
-            "Authentication required: OpenCode lists no GitHub Copilot model for this sign-in. Run `opencode auth login --provider github-copilot`."
+            "GitHub Copilot listed no models yet: OpenCode could not load its Copilot provider."
         }
         "openrouter" => "Connect OpenRouter in Models",
         _ => return None,
