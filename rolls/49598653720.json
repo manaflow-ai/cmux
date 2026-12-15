@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49598653720",
+  "recorded_at": "2026-12-15T17:21:16Z",
+  "reason": "cmux-tui 0272ce67acd3 changes the image's cmux-tui (pinned 26d58f5ff5cc)",
+  "dry_run": false,
+  "cmux_tui": "0272ce67acd360000373afc9bdb6c44b42ab2948",
+  "fixes": [
+    {
+      "sha": "0272ce67acd360000373afc9bdb6c44b42ab2948",
+      "mergedAt": "2026-12-15T16:35:46Z",
+      "subject": "Name GitHub Copilot (OpenCode) and OpenRouter login commands, and read a Models connection as signed in (#84364)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-15T17:21:16Z",
+    "snapshot_id": "sh-84a1b00c30b24e0d86a5d9498fd344c8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49598653720): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8268a2a9ff43b9a4daf1b1426eb5b366594ab4d9",
+    "image": "cloud-native-auto-0272ce67-49598653720-1",
+    "revision": "ci-49598653720-1",
+    "at": "2026-12-15T17:21:16Z"
+  },
+  "rolled_back": false
+}
