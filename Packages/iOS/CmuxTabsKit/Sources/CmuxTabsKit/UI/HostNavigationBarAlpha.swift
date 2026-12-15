@@ -115,10 +115,14 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
             if let transition {
                 guard !settlesAfterTransition else { return }
                 settlesAfterTransition = true
+                // Set here, not through putBack(): the coordinator may still be the controller's
+                // while its completions run.
                 transition.animate(alongsideTransition: nil) { [weak self] _ in
                     guard let self else { return }
                     self.settlesAfterTransition = false
-                    self.putBack()
+                    guard self.window != nil, let bar = self.bar, bar.alpha != self.target else { return }
+                    HostBarAlphaReading.putBack += 1
+                    bar.alpha = self.target
                 }
                 return
             }
