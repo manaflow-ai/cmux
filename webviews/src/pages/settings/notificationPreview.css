@@ -1,0 +1,234 @@
+/* Live miniature macOS notification banner, Dock unread badge, and workspace attention ring preview. */
+:root[data-settings-look="refined"] .settings .notif-preview-wrap {
+  margin-bottom: var(--ds-space-4);
+}
+
+:root[data-settings-look="refined"] .settings .notif-preview-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 5%, var(--polish-base));
+  border: 1px solid var(--look-control-line);
+  transition: opacity var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner[data-off] {
+  opacity: 0.45;
+}
+
+:root[data-settings-look="refined"] .settings .notif-app-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--accent) 18%, var(--polish-base));
+  color: var(--polish-ink);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-app {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-emphasis);
+  color: var(--polish-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-time {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-text {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .notif-banner-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-top: var(--grid-half-step);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .notif-aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-aside-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .notif-dock-tile {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 7%, var(--polish-base));
+  border: 1px solid var(--look-control-line);
+  color: var(--polish-ink);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-dock-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 16px;
+  block-size: 16px;
+  padding: 0 var(--ds-space-1);
+  border-radius: 999px;
+  background: var(--danger);
+  color: var(--polish-ink);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 5%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-pill[data-mark="glow"] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--polish-base));
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-pill[data-ring="steady"],
+:root[data-settings-look="refined"] .settings .notif-ws-pill[data-ring="pulse"],
+:root[data-settings-look="refined"] .settings .notif-ws-pill[data-ring="blink"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+@keyframes notif-ring-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+}
+
+@keyframes notif-ring-blink {
+  0%,
+  49% {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+  50%,
+  100% {
+    border-color: var(--look-line);
+    box-shadow: none;
+  }
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-pill[data-ring="pulse"] {
+  animation: notif-ring-pulse var(--cmux-motion-emphasis) var(--cmux-ease-out) infinite;
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-pill[data-ring="blink"] {
+  animation: notif-ring-blink var(--cmux-motion-emphasis) step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-settings-look="refined"] .settings .notif-ws-pill[data-ring="pulse"],
+  :root[data-settings-look="refined"] .settings .notif-ws-pill[data-ring="blink"] {
+    animation: none;
+  }
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-name {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  color: var(--polish-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .notif-ws-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .notif-aside-caption {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  :root[data-settings-look="refined"] .settings .notif-preview-card {
+    grid-template-columns: 1fr;
+  }
+}
