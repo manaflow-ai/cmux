@@ -249,6 +249,12 @@ impl Ranker {
             Some(Installed { version, entries, prepared, narrowing: Mutex::default() });
     }
 
+    /// The version and entries [`Ranker::install`] holds, so a caller compares against them
+    /// instead of keeping a copy of its own.
+    pub fn installed_entries(&self) -> Option<(i64, &[Entry])> {
+        self.installed.as_ref().map(|installed| (installed.version, installed.entries.as_slice()))
+    }
+
     /// Holds `history` for `revision`; later requests name the revision and carry no history.
     pub fn install_history(&mut self, revision: i64, history: Frecency) {
         self.history = Some((revision, history));

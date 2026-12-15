@@ -163,6 +163,39 @@ fn typing_a_said_word_searches_only_the_last_hits_at_200_and_5000_chats() {
     }
 }
 
+/// A window that keeps its ranker across keystrokes (it compares the chats with the installed
+/// entries in place and builds them again only when they differ) shows exactly the rows a fresh
+/// rank of newly built entries shows, as the query and the chats it ranks change.
+#[test]
+fn a_kept_window_shows_the_rows_a_fresh_rank_shows() {
+    let home = tempfile::tempdir().unwrap();
+    let index = index_of(home.path(), 300);
+    let text = text_of(home.path(), &index, 300);
+    let activity = ChatActivity::default();
+    let excluded = key_text(&index.chats()[7].entry.key());
+    let steps = [
+        ("b", false),
+        ("bu", false),
+        ("build", false),
+        ("build", true),
+        ("chat 12", true),
+        ("chat 12", false),
+        ("p3", false),
+        ("zzz", false),
+        ("b", false),
+    ];
+    for (query, exclude) in steps {
+        let exclude: Vec<&str> = if exclude { vec![excluded.as_str()] } else { Vec::new() };
+        let spec = WindowSpec::from_params(&json!({"window": "all", "query": query,
+            "limit": LIMIT, "untitled": "New chat", "exclude": exclude}))
+        .unwrap();
+        let kept = rows(&spec, &index, &activity, Some(&text));
+        let fresh = rows(&spec, &index, &activity, None);
+        assert_eq!(kept, fresh, "query {query:?}, exclude {exclude:?}");
+        assert_eq!(kept.rows.is_empty(), query == "zzz", "query {query:?}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "manual opt-level-3 latency/allocation benchmark at 1k and 11k chats"]
